@@ -26,6 +26,12 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(80);
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     app::selection::wire(ui, app);
     app::folder_tools::wire(ui, app);
+    // A tip sits below its button: with a big mouse pointer it needs more room to be read.
+    // The pointer hangs about 24 px (a button's half height and the gap) below its hot spot
+    // without any extra room.
+    let scale = ui.window().scale_factor();
+    let reach = (crate::pointer::cursor_size() as f32 / scale - 24.0).max(0.0);
+    ui.global::<crate::TipState>().set_cursor_gap(reach);
     let a = app.clone();
     ui.on_key(move |text, ctrl, shift, alt, meta| {
         keys::handle(&mut a.borrow_mut(), &text, ctrl, shift, alt, meta)

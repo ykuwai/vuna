@@ -113,7 +113,7 @@ impl App {
         windows::each_other_app(|app| app.media_filter_changed());
         let strings = self.ui();
         let text = strings.global::<crate::Strings>().get_reloaded();
-        self.note_requested(text);
+        self.note_requested_for(text, 2000);
         true
     }
 

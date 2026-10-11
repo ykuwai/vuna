@@ -11,7 +11,7 @@
 
 import { ClickArea, NavTouch, RoundIconButton } from "buttons.slint";
 import { Icon, Icons } from "icons.slint";
-import { RecentItem } from "types.slint";
+import { FolderTile, RecentItem } from "types.slint";
 import { PickCheck, Selection, TileFocus } from "selection.slint";
 import { CardEdit } from "preview.slint";
 import { RenameField } from "renamefield.slint";
@@ -77,12 +77,8 @@ component SwitchHalf inherits Rectangle {
     }
 }
 
-// The buttons at the right end of the top row of a folder page: grid or list (a switch of two
-// icons), a new folder, and reload.
-export component PageTools inherits HorizontalLayout {
-    spacing: Theme.gap-m;
-    alignment: end;
-    Rectangle {
+// Grid or list: a switch of two icons, next to the thumbnail size buttons.
+export component ViewSwitch inherits Rectangle {
         width: 80px;
         height: 32px;
         border-radius: self.height / 2;
@@ -105,7 +101,12 @@ export component PageTools inherits HorizontalLayout {
                 FolderTools.set-list-view(true);
             }
         }
-    }
+}
+
+// The buttons at the right end of the top row of a folder page: a new folder, and reload.
+export component PageTools inherits HorizontalLayout {
+    spacing: Theme.gap-m;
+    alignment: end;
     RoundIconButton {
         icon: Icons.new-folder;
         tip: @tr("New folder");
@@ -498,6 +499,84 @@ export component DetailList inherits VerticalLayout {
     }
 }
 
+// A subfolder as a row: no picture, its name, and how many videos and photos it holds.
+component FolderRow inherits Rectangle {
+    in property <FolderTile> tile;
+    in property <length> pic-w;
+    callback open();
+    callback open-new();
+    callback menu(length, length);
+    height: 40px;
+    border-radius: Theme.radius-small;
+    background: ta.has-hover ? Theme.hover-fill : transparent;
+    animate background { duration: Theme.hover; }
+    clip: true;
+    ta := NavTouch {
+        intent: true;
+        activated => {
+            root.open();
+        }
+        open-new => {
+            root.open-new();
+        }
+        menu(x, y) => {
+            root.menu(x, y);
+        }
+    }
+    Icon {
+        x: 12px + (root.pic-w - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        source: Icons.folder;
+        size: 22px;
+        colorize: ta.has-hover ? Theme.accent-ink.transparentize(30%) : Theme.glyph-faint;
+        animate colorize { duration: Theme.hover; }
+    }
+    Text {
+        x: 12px + root.pic-w + 12px;
+        width: FolderTools.col-name;
+        height: parent.height;
+        text: root.tile.name;
+        color: Theme.text;
+        font-size: Theme.font-body;
+        font-weight: 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 12px + root.pic-w + 12px + FolderTools.col-name + 8px;
+        width: parent.width - self.x - 12px;
+        height: parent.height;
+        text: root.tile.detail != "" ? root.tile.badge + " · " + root.tile.detail : root.tile.badge;
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// The subfolders of a folder page as rows, in line with the rows of the files below them.
+export component FolderList inherits VerticalLayout {
+    in property <[FolderTile]> tiles;
+    in property <int> thumb-level: 3;
+    callback open(int);
+    callback open-new(int);
+    callback menu(int, length, length);
+    spacing: 0px;
+    for tile[i] in root.tiles: FolderRow {
+        tile: tile;
+        pic-w: (36px + root.thumb-level * 8px) * 16 / 9;
+        open => {
+            root.open(i);
+        }
+        open-new => {
+            root.open-new(i);
+        }
+        menu(x, y) => {
+            root.menu(i, x, y);
+        }
+    }
+}
+
 // A line of the pane: what it is, then its value.
 component Fact inherits VerticalLayout {
     in property <string> label;
@@ -521,8 +600,22 @@ component Fact inherits VerticalLayout {
 // with several picked, how many and what they add up to.
 export component SelectionPane inherits Rectangle {
     in property <[RecentItem]> items;
-    property <int> idx: FolderTools.panel-index;
-    property <bool> many: FolderTools.panel-count >= 2;
+    // What was shown last stays while the pane slides out.
+    property <int> kept-idx: -1;
+    property <bool> kept-many;
+    property <int> idx: FolderTools.panel-index >= 0 ? FolderTools.panel-index : (FolderTools.panel-count >= 2 ? -1 : root.kept-idx);
+    property <bool> many: FolderTools.panel-count >= 2 || (FolderTools.panel-index < 0 && root.kept-many);
+    changed idx => {
+        if FolderTools.panel-index >= 0 {
+            root.kept-idx = FolderTools.panel-index;
+            root.kept-many = false;
+        }
+    }
+    changed many => {
+        if FolderTools.panel-count >= 2 {
+            root.kept-many = true;
+        }
+    }
     property <bool> one: !root.many && root.idx >= 0 && root.idx < root.items.length;
     width: 320px;
     Rectangle {
