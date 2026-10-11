@@ -41,6 +41,14 @@ export global FolderTools {
     in-out property <length> col-length: 72px;
     in-out property <length> col-type: 60px;
     callback columns-changed();
+    // The space between columns, where the edge to drag sits.
+    out property <length> col-gap: 20px;
+    // Where the picture starts: the checkbox column comes first.
+    out property <length> x-pic: 44px;
+    // A click on a heading: sort by that column (0 name, 1 date, 2 size, 3 length); a click on the
+    // box in the heading picks everything listed (true) or lets go of it (false).
+    callback sort-by(int);
+    callback toggle-all(bool);
     // What the pane at the right shows (Rust keeps them): the row of the page's list when one
     // card is picked or has the keyboard (-1 for none), or, with several picked, how many and
     // what they add up to.
@@ -59,7 +67,7 @@ component SwitchHalf inherits Rectangle {
     width: 40px;
     height: 32px;
     border-radius: self.height / 2;
-    background: root.selected ? Theme.chip-selected : ta.has-hover ? Theme.chip-hover : transparent;
+    background: root.selected ? Theme.chip-selected : ta.has-hover ? Theme.chip-hover : Theme.chip;
     animate background { duration: Theme.quick; }
     Icon {
         source: root.icon;
@@ -94,7 +102,7 @@ export component ViewSwitch inherits Rectangle {
         }
         SwitchHalf {
             x: 40px;
-            icon: Icons.view-list;
+            icon: Icons.list;
             selected: FolderTools.list-view;
             tip: @tr("Show as a list");
             clicked => {
@@ -124,30 +132,56 @@ export component PageTools inherits HorizontalLayout {
     }
 }
 
-// A heading of a column, with the edge that is dragged to change its width.
+// A heading of a column: a click sorts by it (an arrow says which way), and the edge in the gap
+// after it is dragged to change its width.
 component ColumnHead inherits Rectangle {
     in property <string> text;
     in property <length> min-w: 60px;
     in property <bool> align-end;
+    // 0 not sorted by this column, 1 ascending, 2 descending.
+    in property <int> sorted;
+    in property <bool> sortable: true;
     // The column's width is the width of this element; `resized` gives the new one.
     callback resized(length);
     callback ended();
+    callback sort();
     property <length> start-w;
     property <length> start-x;
-    Text {
-        x: 0px;
-        width: parent.width - 8px;
-        text: root.text;
-        color: Theme.text-muted;
-        font-size: Theme.font-label;
-        font-weight: 600;
-        vertical-alignment: center;
-        horizontal-alignment: root.align-end ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
-        overflow: elide;
+    label := HorizontalLayout {
+        spacing: 2px;
+        alignment: root.align-end ? LayoutAlignment.end : LayoutAlignment.start;
+        if root.align-end && root.sorted != 0: Icon {
+            source: root.sorted == 1 ? Icons.move-up : Icons.move-down;
+            size: 14px;
+            y: (parent.height - 14px) / 2;
+            colorize: Theme.text;
+        }
+        Text {
+            text: root.text;
+            color: root.sorted != 0 || head-ta.has-hover ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !root.align-end && root.sorted != 0: Icon {
+            source: root.sorted == 1 ? Icons.move-up : Icons.move-down;
+            size: 14px;
+            y: (parent.height - 14px) / 2;
+            colorize: Theme.text;
+        }
     }
+    head-ta := TouchArea {
+        enabled: root.sortable;
+        mouse-cursor: root.sortable ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            root.sort();
+        }
+    }
+    // The edge: in the middle of the gap, clear of what the columns say.
     grip := TouchArea {
-        x: parent.width - 8px;
-        width: 8px;
+        x: parent.width + FolderTools.col-gap / 2 - 6px;
+        width: 12px;
         mouse-cursor: MouseCursor.col-resize;
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
@@ -165,11 +199,46 @@ component ColumnHead inherits Rectangle {
         }
     }
     Rectangle {
-        x: parent.width - 4px;
+        x: parent.width + FolderTools.col-gap / 2;
         width: 1px;
         height: 16px;
         y: (parent.height - self.height) / 2;
         background: grip.has-hover || grip.pressed ? Theme.accent-ink : Theme.divider;
+    }
+}
+
+// The box in the heading of the checkbox column: all of the rows picked, some, or none.
+component HeadCheck inherits Rectangle {
+    in property <int> total;
+    property <bool> all: Selection.count >= root.total && root.total > 0;
+    property <bool> some: Selection.count > 0 && !root.all;
+    width: 22px;
+    height: 22px;
+    border-radius: self.height / 2;
+    background: root.all || root.some ? Theme.accent-fill : ta.has-hover ? Theme.over-button.transparentize(55%) : transparent;
+    border-width: root.all || root.some ? 0px : 1.5px;
+    border-color: Theme.text-muted.transparentize(ta.has-hover ? 0% : 25%);
+    animate background { duration: Theme.quick; }
+    if root.all: Icon {
+        source: Icons.check;
+        size: 16px;
+        colorize: Theme.on-accent;
+    }
+    if root.some: Icon {
+        source: Icons.remove;
+        size: 16px;
+        colorize: Theme.on-accent;
+    }
+    ta := ClickArea {
+        x: -6px;
+        y: -6px;
+        width: parent.width + 12px;
+        height: parent.height + 12px;
+        accessible-role: checkbox;
+        accessible-label: @tr("Select all");
+        clicked => {
+            FolderTools.toggle-all(!root.all);
+        }
     }
 }
 
@@ -184,16 +253,16 @@ component DetailRow inherits Rectangle {
     callback open();
     callback menu(length, length);
     property <bool> edit-hover;
-    out property <bool> hovered: ta.has-hover || check.hovered || root.edit-hover;
+    out property <bool> hovered: ta.has-hover || check.hovered || root.edit-hover || dots.hovered;
     property <bool> pickable: Selection.can(root.section);
     property <bool> picked: root.pickable && Selection.on(root.item.path, root.section);
     property <bool> renaming: CardEdit.is-for(root.item.path, root.section);
     property <bool> focused: TileFocus.is(root.item.path, root.section);
-    property <length> x-name: 12px + root.pic-w + 12px;
-    property <length> x-date: root.x-name + FolderTools.col-name + 8px;
-    property <length> x-size: root.x-date + FolderTools.col-date + 8px;
-    property <length> x-length: root.x-size + FolderTools.col-size + 8px;
-    property <length> x-type: root.x-length + FolderTools.col-length + 8px;
+    property <length> x-name: FolderTools.x-pic + root.pic-w + 12px;
+    property <length> x-date: root.x-name + FolderTools.col-name + FolderTools.col-gap;
+    property <length> x-size: root.x-date + FolderTools.col-date + FolderTools.col-gap;
+    property <length> x-length: root.x-size + FolderTools.col-size + FolderTools.col-gap;
+    property <length> x-type: root.x-length + FolderTools.col-length + FolderTools.col-gap;
     border-radius: Theme.radius-small;
     background: root.picked ? Theme.hover-strong : root.hovered ? Theme.hover-fill : transparent;
     animate background { duration: Theme.hover; }
@@ -224,7 +293,7 @@ component DetailRow inherits Rectangle {
     }
     // The picture.
     Rectangle {
-        x: 12px;
+        x: FolderTools.x-pic;
         y: (parent.height - self.height) / 2;
         width: root.pic-w;
         height: root.pic-h;
@@ -355,13 +424,26 @@ component DetailRow inherits Rectangle {
         horizontal-alignment: right;
         overflow: elide;
     }
+    // The checkbox column.
     check := PickCheck {
-        x: 18px;
+        x: 11px;
         y: (parent.height - self.height) / 2;
         list: root.section;
         index: root.index;
         on: root.picked;
-        shown: root.pickable && (root.hovered || Selection.picking(root.section));
+        shown: root.pickable;
+    }
+    // The same menu as a right click, for when there is no right button.
+    dots := RoundIconButton {
+        x: parent.width - self.width - 8px;
+        y: (parent.height - self.height) / 2;
+        icon: Icons.more;
+        size: 28px;
+        icon-size: 18px;
+        tip: @tr("More");
+        clicked => {
+            root.menu(self.absolute-position.x, self.absolute-position.y + self.height);
+        }
     }
 }
 
@@ -374,6 +456,8 @@ export component DetailList inherits VerticalLayout {
     in property <bool> header: true;
     // The size slider of the page (a level, 0 the smallest): the picture and the rows follow it.
     in property <int> thumb-level: 3;
+    // The order in effect (an index into home::FolderSort::ALL), for the arrows on the headings.
+    in property <int> sort-index;
     callback open(int);
     callback menu(int, length, length);
     // The keyboard focus moved (see TileFocus): where the focused row is, for the page to
@@ -386,8 +470,13 @@ export component DetailList inherits VerticalLayout {
 
     if root.header: Rectangle {
         height: 30px;
+        HeadCheck {
+            x: 11px;
+            y: (parent.height - self.height) / 2;
+            total: root.count;
+        }
         Rectangle {
-            x: 12px + root.pic-w + 12px;
+            x: FolderTools.x-pic + root.pic-w + 12px;
             width: parent.width - self.x;
             height: parent.height;
             clip: true;
@@ -397,6 +486,10 @@ export component DetailList inherits VerticalLayout {
                 height: parent.height;
                 text: @tr("Name");
                 min-w: 120px;
+                sorted: root.sort-index == 0 ? 1 : root.sort-index == 7 ? 2 : 0;
+                sort => {
+                    FolderTools.sort-by(0);
+                }
                 resized(w) => {
                     FolderTools.col-name = w;
                 }
@@ -405,11 +498,15 @@ export component DetailList inherits VerticalLayout {
                 }
             }
             ColumnHead {
-                x: FolderTools.col-name + 8px;
+                x: FolderTools.col-name + FolderTools.col-gap;
                 width: FolderTools.col-date;
                 height: parent.height;
                 text: @tr("Date modified");
                 min-w: 90px;
+                sorted: root.sort-index == 4 ? 1 : root.sort-index == 1 ? 2 : 0;
+                sort => {
+                    FolderTools.sort-by(1);
+                }
                 resized(w) => {
                     FolderTools.col-date = w;
                 }
@@ -418,12 +515,16 @@ export component DetailList inherits VerticalLayout {
                 }
             }
             ColumnHead {
-                x: FolderTools.col-name + FolderTools.col-date + 16px;
+                x: FolderTools.col-name + FolderTools.col-date + 2 * FolderTools.col-gap;
                 width: FolderTools.col-size;
                 height: parent.height;
                 text: @tr("Size");
                 align-end: true;
                 min-w: 56px;
+                sorted: root.sort-index == 8 ? 1 : root.sort-index == 2 ? 2 : 0;
+                sort => {
+                    FolderTools.sort-by(2);
+                }
                 resized(w) => {
                     FolderTools.col-size = w;
                 }
@@ -432,12 +533,16 @@ export component DetailList inherits VerticalLayout {
                 }
             }
             ColumnHead {
-                x: FolderTools.col-name + FolderTools.col-date + FolderTools.col-size + 24px;
+                x: FolderTools.col-name + FolderTools.col-date + FolderTools.col-size + 3 * FolderTools.col-gap;
                 width: FolderTools.col-length;
                 height: parent.height;
                 text: @tr("Length");
                 align-end: true;
                 min-w: 56px;
+                sorted: root.sort-index == 9 ? 1 : root.sort-index == 3 ? 2 : 0;
+                sort => {
+                    FolderTools.sort-by(3);
+                }
                 resized(w) => {
                     FolderTools.col-length = w;
                 }
@@ -446,11 +551,12 @@ export component DetailList inherits VerticalLayout {
                 }
             }
             ColumnHead {
-                x: FolderTools.col-name + FolderTools.col-date + FolderTools.col-size + FolderTools.col-length + 32px;
+                x: FolderTools.col-name + FolderTools.col-date + FolderTools.col-size + FolderTools.col-length + 4 * FolderTools.col-gap;
                 width: FolderTools.col-type;
                 height: parent.height;
                 text: @tr("Type");
                 align-end: true;
+                sortable: false;
                 min-w: 44px;
                 resized(w) => {
                     FolderTools.col-type = w;
@@ -508,7 +614,7 @@ component FolderRow inherits Rectangle {
     callback menu(length, length);
     height: 40px;
     border-radius: Theme.radius-small;
-    background: ta.has-hover ? Theme.hover-fill : transparent;
+    background: ta.has-hover || dots.hovered ? Theme.hover-fill : transparent;
     animate background { duration: Theme.hover; }
     clip: true;
     ta := NavTouch {
@@ -523,8 +629,19 @@ component FolderRow inherits Rectangle {
             root.menu(x, y);
         }
     }
+    dots := RoundIconButton {
+        x: parent.width - self.width - 8px;
+        y: (parent.height - self.height) / 2;
+        icon: Icons.more;
+        size: 28px;
+        icon-size: 18px;
+        tip: @tr("More");
+        clicked => {
+            root.menu(self.absolute-position.x, self.absolute-position.y + self.height);
+        }
+    }
     Icon {
-        x: 12px + (root.pic-w - self.width) / 2;
+        x: FolderTools.x-pic + (root.pic-w - self.width) / 2;
         y: (parent.height - self.height) / 2;
         source: Icons.folder;
         size: 22px;
@@ -532,7 +649,7 @@ component FolderRow inherits Rectangle {
         animate colorize { duration: Theme.hover; }
     }
     Text {
-        x: 12px + root.pic-w + 12px;
+        x: FolderTools.x-pic + root.pic-w + 12px;
         width: FolderTools.col-name;
         height: parent.height;
         text: root.tile.name;
@@ -543,7 +660,7 @@ component FolderRow inherits Rectangle {
         overflow: elide;
     }
     Text {
-        x: 12px + root.pic-w + 12px + FolderTools.col-name + 8px;
+        x: FolderTools.x-pic + root.pic-w + 12px + FolderTools.col-name + FolderTools.col-gap;
         width: parent.width - self.x - 12px;
         height: parent.height;
         text: root.tile.detail != "" ? root.tile.badge + " · " + root.tile.detail : root.tile.badge;
