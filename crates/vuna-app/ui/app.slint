@@ -61,6 +61,7 @@ export { SavedFrame, FrameOptions } from "framesaved.slint";
 export { EditButton } from "videopill.slint";
 export { FileManager } from "filemanager.slint";
 export { HistoryUndo, Selection, TileFocus } from "selection.slint";
+export { FolderTools } from "detaillist.slint";
 export { ShuffleFade } from "shuffle.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
 export { SlideshowState } from "slideshow.slint";
@@ -146,6 +147,7 @@ export component AppWindow inherits Window {
     in property <image> bezel-icon;
     in property <string> bezel-text;
     in property <int> bezel-seq;            // incremented for each new flash
+    in property <duration> bezel-hold: 450ms;
     in property <string> end-hint;          // stays while a video is held at its end
     in property <int> end-ring-ms;          // the ring beside it sweeps over this long, 0 for none
     in property <int> end-ring-offset-ms;   // how far into the hold the ring was told
@@ -1715,6 +1717,7 @@ export component AppWindow inherits Window {
         bezel-icon: root.bezel-icon;
         bezel-text: root.bezel-text;
         bezel-seq: root.bezel-seq;
+        bezel-hold: root.bezel-hold;
         end-hint: root.end-hint;
         end-ring-ms: root.end-ring-ms;
         end-ring-offset-ms: root.end-ring-offset-ms;

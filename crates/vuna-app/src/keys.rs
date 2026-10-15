@@ -101,12 +101,23 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             if !ctrl && !alt && !meta && app.dupe_key(&cased(text, shift)) {
                 return true;
             }
-            // Delete (and the Finder's Cmd+Backspace) asks to move the picked cards to the
-            // trash. Plain Delete is no shortcut of the keymap: it belongs to text fields.
+            // Delete (and the Finder's Cmd+Backspace) moves the picked cards to the trash at once,
+            // with a note that puts them back. Plain Delete is no shortcut of the keymap: it
+            // belongs to text fields.
             if is_trash_key(text, ctrl, shift, alt, meta)
-                && (app.ask_trash_selection() || app.tile_trash())
+                && (app.trash_selection_now() || app.tile_trash())
             {
                 return true;
+            }
+            // Ctrl+R and F5 read the folder again; F2 renames the card the keyboard is on. Fixed
+            // keys, like Delete: nothing else in the keymap wants them.
+            if class == Class::Unhandled {
+                if is_reload_key(text, ctrl, shift, alt, meta) && app.reload_listing() {
+                    return true;
+                }
+                if is_rename_key(text, ctrl, shift, alt, meta) && app.rename_focused() {
+                    return true;
+                }
             }
             // Enter opens the card the arrow keys reached.
             if class == Class::Unhandled
@@ -181,6 +192,24 @@ fn is_trash_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> b
     }
     (text == DELETE && !ctrl && !meta)
         || (cfg!(target_os = "macos") && text == BACKSPACE && (ctrl || meta))
+}
+
+/// Ctrl+R (⌘R on a Mac) or F5.
+fn is_reload_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
+    keymap::KeyChord::from_event(text, ctrl, shift, alt, meta, cfg!(target_os = "macos"))
+        .is_some_and(|c| {
+            (c.key == keymap::Key::F(5) && !c.mods.any())
+                || (matches!(c.key, keymap::Key::Char(ch) if ch.eq_ignore_ascii_case(&'r'))
+                    && c.mods.cmd
+                    && !c.mods.alt
+                    && !c.mods.shift)
+        })
+}
+
+/// F2, with no modifier.
+fn is_rename_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
+    keymap::KeyChord::from_event(text, ctrl, shift, alt, meta, cfg!(target_os = "macos"))
+        .is_some_and(|c| c.key == keymap::Key::F(2) && !c.mods.any())
 }
 
 /// Enter, with no modifier.

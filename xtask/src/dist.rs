@@ -303,6 +303,11 @@ fn prepare(dist: &Path) -> Result<()> {
 }
 
 /// Removes everything inside `dir`. Links are removed as links, never followed.
+///
+/// On Windows a program that is running (and a DLL it has loaded) cannot be deleted, but it can
+/// be renamed: it is put aside as `name.old-N` and the new one takes its place, so vuna can stay
+/// open while the next build is made. Close it and start it again to run the new one. The
+/// leftovers are removed the next time, once the old program has been closed.
 fn empty(dir: &Path) -> Result<()> {
     for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
         let path = entry?.path();
@@ -312,14 +317,48 @@ fn empty(dir: &Path) -> Result<()> {
         } else {
             fs::remove_file(&path)
         };
-        result.with_context(|| {
+        let Err(err) = result else { continue };
+        let leftover = path
+            .extension()
+            .is_some_and(|e| e.to_string_lossy().starts_with("old-"));
+        if cfg!(windows) && err.kind() == std::io::ErrorKind::PermissionDenied && meta.is_file() {
+            // A leftover that is still in use stays where it is; anything else is put aside.
+            if !leftover {
+                set_aside(&path).with_context(|| {
+                    format!(
+                        "moving {} out of the way (is it still running?)",
+                        path.display()
+                    )
+                })?;
+            }
+            continue;
+        }
+        return Err(err).with_context(|| {
             format!(
                 "removing {} (is vuna from an earlier dist still running?)",
                 path.display()
             )
-        })?;
+        });
     }
     Ok(())
+}
+
+/// Renames `path` to `path.old-N` for the first N that is free.
+fn set_aside(path: &Path) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    for n in 0..100 {
+        let to = path.with_file_name(format!("{name}.old-{n}"));
+        if !to.exists() {
+            return fs::rename(path, &to);
+        }
+    }
+    Err(std::io::Error::other(
+        "too many leftovers of earlier builds",
+    ))
 }
 
 #[cfg(test)]
@@ -377,6 +416,33 @@ mod tests {
         prepare(&dist).unwrap();
         assert_eq!(fs::read_dir(&dist).unwrap().count(), 0);
         assert!(elsewhere.join("precious").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A running program cannot be deleted on Windows, but dist/ is still made ready: it is put
+    /// aside, so vuna can stay open while the next build is made.
+    #[cfg(windows)]
+    #[test]
+    fn prepare_puts_a_running_program_aside() {
+        let base = scratch("running");
+        let dist = base.join("dist");
+        fs::create_dir_all(&dist).unwrap();
+        let ping = Path::new(&std::env::var("SystemRoot").unwrap()).join("System32/PING.EXE");
+        fs::copy(&ping, dist.join("vuna.exe")).unwrap();
+        let mut running = Command::new(dist.join("vuna.exe"))
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let result = prepare(&dist);
+        let _ = running.kill();
+        let _ = running.wait();
+        result.unwrap();
+        assert!(!dist.join("vuna.exe").exists());
+        assert!(dist.join("vuna.exe.old-0").is_file());
+        // Once the old program is closed, the next run removes what was left.
+        prepare(&dist).unwrap();
+        assert_eq!(fs::read_dir(&dist).unwrap().count(), 0);
         let _ = fs::remove_dir_all(&base);
     }
 
