@@ -89,7 +89,9 @@ fn make_covers(
                 .then(|| {
                     let _reading = crate::volumes::read_guard(&path);
                     let media = vuna_library::fingerprint(&path).ok()?;
-                    let chosen = lib.as_ref().and_then(|l| l.thumbnail_time(&media).ok().flatten());
+                    let chosen = lib
+                        .as_ref()
+                        .and_then(|l| l.thumbnail_time(&media).ok().flatten());
                     let time = crate::thumbs::pick_time(chosen, Some(duration));
                     crate::thumbs::path_for(&media, time)
                         .filter(|p| p.is_file())
@@ -168,7 +170,12 @@ pub(in crate::edit_host) fn sync_page(app: &App) {
         })
         .collect();
     if !want.is_empty() {
-        make_covers(page.covers.clone(), want, app.library.clone(), app.ui.clone());
+        make_covers(
+            page.covers.clone(),
+            want,
+            app.library.clone(),
+            app.ui.clone(),
+        );
     }
 
     state.set_active_count(arranged.active.len() as i32);
@@ -411,8 +418,7 @@ mod tests {
                 while let Some(at) = rest.find("@tr(\"") {
                     rest = &rest[at + 5..];
                     let msgid = rest.split('"').next().unwrap();
-                    let entry =
-                        format!("msgctxt \"{component}\"\nmsgid \"{msgid}\"\nmsgstr \"");
+                    let entry = format!("msgctxt \"{component}\"\nmsgid \"{msgid}\"\nmsgstr \"");
                     let at = po
                         .find(&entry)
                         .unwrap_or_else(|| panic!("no entry for {component} / {msgid}"));
@@ -444,7 +450,10 @@ mod tests {
             let tab = crate::folder::canonical(&real.join("clip.mp4"));
             assert_ne!(indexed, tab);
             assert!(is_wanted(&crate::folder::canonical(&indexed), Some(&tab)));
-            assert!(!is_wanted(&crate::folder::canonical(&indexed), Some(&real.join("other.mp4"))));
+            assert!(!is_wanted(
+                &crate::folder::canonical(&indexed),
+                Some(&real.join("other.mp4"))
+            ));
         }
         assert!(!is_wanted(&real.join("clip.mp4"), None));
     }

@@ -193,7 +193,11 @@ mod tests {
         for sort in ALL {
             let a = arrange(sample(), sort);
             assert_eq!(a.active.len(), 3, "{sort:?}");
-            assert!(a.active.iter().all(|l| l.entry.state != EditState::Archived));
+            assert!(
+                a.active
+                    .iter()
+                    .all(|l| l.entry.state != EditState::Archived)
+            );
             assert_eq!(a.archived.len(), 2);
             assert_eq!(a.all().count(), 5);
         }
@@ -234,13 +238,85 @@ mod tests {
         assert_eq!(names(&a.archived), ["old.mp4", "ep10.mp4", "zz.mp4"]);
     }
 
+    /// The whole round trip of the page's actions on a real store and real sidecars: the row
+    /// moves to the archived section and back, a removal only takes it off the list, and a
+    /// discard deletes the sidecar too.
+    #[test]
+    fn archiving_and_bringing_back_move_the_row_between_the_sections() {
+        use vuna_videoedit::{EditList, EditStore, Sidecar, sidecar};
+        let dir = tempfile::tempdir().unwrap();
+        let store = EditStore::with_debounce(
+            dir.path().join("data").join("video-edits.json"),
+            std::time::Duration::from_secs(3600),
+        );
+        let make = |name: &str| {
+            let video = dir.path().join(name);
+            std::fs::write(&video, b"video").unwrap();
+            let mut edl = EditList::new(60.0);
+            edl.split(20.0);
+            edl.set_kept(1, false);
+            store.save_now(&video, Sidecar::new(&edl, EditState::Editing));
+            video
+        };
+        let (a, b, c) = (make("a.mp4"), make("b.mp4"), make("c.mp4"));
+        let sections = |sort| {
+            let arranged = arrange(store.list(), sort);
+            (names(&arranged.active), names(&arranged.archived))
+        };
+        let (active, archived) = sections(EditSort::NameAsc);
+        assert_eq!(active, ["a.mp4", "b.mp4", "c.mp4"]);
+        assert!(archived.is_empty());
+
+        // Archive: the row leaves the main list at once and is in the archived section.
+        store.set_state(&b, EditState::Archived);
+        let (active, archived) = sections(EditSort::NameAsc);
+        assert_eq!(active, ["a.mp4", "c.mp4"]);
+        assert_eq!(archived, ["b.mp4"]);
+        assert_eq!(
+            sidecar::read(&b).unwrap().unwrap().state,
+            EditState::Archived
+        );
+
+        // Bring back: it is in the main list again, and newest work is first.
+        store.set_state(&b, EditState::Editing);
+        let (active, archived) = sections(EditSort::NameAsc);
+        assert_eq!(active, ["a.mp4", "b.mp4", "c.mp4"]);
+        assert!(archived.is_empty());
+
+        // Remove from the list: gone from the page, the cuts stay next to the video.
+        store.forget(&a);
+        assert_eq!(sections(EditSort::NameAsc).0, ["b.mp4", "c.mp4"]);
+        assert!(sidecar::read(&a).unwrap().is_some());
+
+        // Discard: gone from the page and the cuts are gone; the video is not touched.
+        store.discard(&c).unwrap();
+        assert_eq!(sections(EditSort::NameAsc).0, ["b.mp4"]);
+        assert!(sidecar::read(&c).unwrap().is_none());
+        assert_eq!(std::fs::read(&c).unwrap(), b"video");
+    }
+
     #[test]
     fn a_click_on_the_order_in_effect_turns_it_round() {
-        assert_eq!(EditSort::Newest.after_pick(EditSort::Newest), EditSort::Oldest);
-        assert_eq!(EditSort::Oldest.after_pick(EditSort::Newest), EditSort::Newest);
-        assert_eq!(EditSort::Newest.after_pick(EditSort::NameAsc), EditSort::NameAsc);
-        assert_eq!(EditSort::NameDesc.after_pick(EditSort::NameAsc), EditSort::NameAsc);
-        assert_eq!(EditSort::StateAsc.after_pick(EditSort::StateAsc), EditSort::StateDesc);
+        assert_eq!(
+            EditSort::Newest.after_pick(EditSort::Newest),
+            EditSort::Oldest
+        );
+        assert_eq!(
+            EditSort::Oldest.after_pick(EditSort::Newest),
+            EditSort::Newest
+        );
+        assert_eq!(
+            EditSort::Newest.after_pick(EditSort::NameAsc),
+            EditSort::NameAsc
+        );
+        assert_eq!(
+            EditSort::NameDesc.after_pick(EditSort::NameAsc),
+            EditSort::NameAsc
+        );
+        assert_eq!(
+            EditSort::StateAsc.after_pick(EditSort::StateAsc),
+            EditSort::StateDesc
+        );
     }
 
     #[test]
