@@ -5660,3 +5660,7 @@ msgstr "編集を破棄"
 msgctxt "EditKeepConfirm"
 msgid "Keep the edit"
 msgstr "編集を残す"
+
+msgctxt "EditCard"
+msgid "Discard the edit?"
+msgstr "編集を破棄しますか？"

@@ -448,6 +448,19 @@ component EditCard inherits Rectangle {
                 y: 0;
                 opacity: root.hovered || root.asking ? 1 : 0;
                 animate opacity { duration: Theme.hover; }
+                // The question, where the three icons were.
+                if root.asking: Text {
+                    x: 12px;
+                    width: parent.width - 100px;
+                    height: 40px;
+                    y: 4px;
+                    text: @tr("Discard the edit?");
+                    color: Theme.over-text;
+                    font-size: Theme.font-label;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
                 actions := EditActions {
                     x: 4px;
                     y: 4px;
