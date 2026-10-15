@@ -10,6 +10,10 @@ use std::ffi::{c_char, c_void};
 use std::ptr::null_mut;
 use std::sync::Arc;
 
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_foundation::{NSDictionary, NSString, NSURL};
+
 use crate::source::Latch;
 
 type DiskCallback = unsafe extern "C" fn(disk: *const c_void, context: *mut c_void);
@@ -39,6 +43,12 @@ unsafe extern "C" {
         callback: DescriptionCallback,
         context: *mut c_void,
     );
+    fn DADiskCreateFromVolumePath(
+        allocator: *const c_void,
+        session: *mut c_void,
+        path: *const c_void,
+    ) -> *const c_void;
+    fn DADiskCopyDescription(disk: *const c_void) -> *const c_void;
     fn DAUnregisterCallback(session: *mut c_void, callback: *const c_void, context: *mut c_void);
 }
 
@@ -152,4 +162,37 @@ impl Drop for Watcher {
             drop(Arc::from_raw(self.context));
         }
     }
+}
+
+/// The DiskArbitration description (`DADiskCopyDescription`) of the disk that backs the volume
+/// mounted at `path`. `None` when the session or disk cannot be created. Reads metadata only.
+pub(crate) fn description(path: &str) -> Option<Retained<NSDictionary<NSString, AnyObject>>> {
+    // SAFETY: a null allocator selects the default one.
+    let session = unsafe { DASessionCreate(std::ptr::null()) };
+    if session.is_null() {
+        return None;
+    }
+    // SAFETY: a plain Foundation constructor given a valid string.
+    let url = unsafe { NSURL::fileURLWithPath(&NSString::from_str(path)) };
+    // SAFETY: `NSURL` is toll-free bridged to `CFURLRef` and `url` outlives the call; both
+    // `Create` and `Copy` return +1 objects, released below or owned by the returned `Retained`.
+    let dict = unsafe {
+        let disk = DADiskCreateFromVolumePath(
+            std::ptr::null(),
+            session,
+            Retained::as_ptr(&url).cast::<c_void>(),
+        );
+        let dict = if disk.is_null() {
+            std::ptr::null()
+        } else {
+            let d = DADiskCopyDescription(disk);
+            CFRelease(disk);
+            d
+        };
+        CFRelease(session);
+        dict
+    };
+    // SAFETY: `CFDictionaryRef` is toll-free bridged to `NSDictionary`, and the +1 reference from
+    // the Copy function is handed to the `Retained`.
+    unsafe { Retained::from_raw(dict.cast_mut().cast::<NSDictionary<NSString, AnyObject>>()) }
 }

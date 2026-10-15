@@ -213,6 +213,15 @@ fn main() -> Result<(), slint::PlatformError> {
             if tabghost::creating() {
                 return tabghost::attributes(attributes);
             }
+            // macOS: the traffic lights stay, over our own bar (the content fills the window).
+            #[cfg(target_os = "macos")]
+            let attributes = {
+                use slint::winit_030::winit::platform::macos::WindowAttributesExtMacOS;
+                attributes
+                    .with_titlebar_transparent(true)
+                    .with_fullsize_content_view(true)
+                    .with_title_hidden(true)
+            };
             attributes
         })
         .select()?;

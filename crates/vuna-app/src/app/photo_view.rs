@@ -128,7 +128,7 @@ impl App {
     pub fn viewer_escape(&self) -> Option<opening::Escape> {
         let front = opening::Front {
             overlay: self.overlay_open(),
-            fullscreen: self.ui().window().is_fullscreen(),
+            fullscreen: crate::app::chrome_fullscreen(&self.ui()),
             photo_tab: self.photo_mode(),
             other_tabs: self.photo_mode()
                 && !crate::browse::closing_empties_window(

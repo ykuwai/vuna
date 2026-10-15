@@ -251,7 +251,7 @@ impl App {
             self.adopt_front_page();
         }
         let ui = self.ui();
-        if ui.window().is_fullscreen() {
+        if crate::app::chrome_fullscreen(&ui) {
             self.toggle_fullscreen();
         }
         ui.set_panel_open(false);

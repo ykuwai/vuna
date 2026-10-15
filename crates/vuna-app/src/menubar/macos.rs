@@ -55,10 +55,28 @@ thread_local! {
     static EVENTS: RefCell<Option<Retained<AppEvents>>> = const { RefCell::new(None) };
 }
 
+/// The Dock shows the icon of the .app bundle; a bare binary (`cargo run`, `target/`) has none and
+/// would get the generic one. Setting it here covers both.
+fn set_dock_icon() {
+    use objc2_app_kit::NSImage;
+    use objc2_foundation::NSData;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let png = include_bytes!("../../../../assets/logo/vuna-1024.png");
+    let data = NSData::with_bytes(png);
+    let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+        tracing::warn!("dock icon: the logo could not be decoded");
+        return;
+    };
+    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+}
+
 pub fn install() {
     if BAR.with(|b| b.borrow().is_some()) {
         return;
     }
+    set_dock_icon();
     let Some(entry) = windows::last_active() else {
         tracing::warn!("menu bar: no window to take its texts from");
         return;

@@ -27,8 +27,8 @@ use objc2_foundation::{
 
 use crate::diff::normalize;
 use crate::macos_rules::{
-    c_field_to_string, can_eject, device_kind, eject_error, is_candidate_mount, is_read_only,
-    should_display,
+    c_field_to_string, can_eject, device_kind, eject_error, is_candidate_mount, is_disk_image,
+    is_read_only, should_display,
 };
 use crate::source::Latch;
 use crate::{EjectError, VolumeId, VolumeInfo, VolumeSource, Waker};
@@ -191,6 +191,14 @@ fn describe(path: &str) -> Option<VolumeInfo> {
         let browsable = flag(&values, keys.browsable).unwrap_or(false);
         if !should_display(local, browsable, removable, ejectable, internal) {
             return None;
+        }
+        // Disk images look like removable external drives to NSURL; DiskArbitration knows better.
+        if let Some(desc) = disk_arbitration::description(path) {
+            let protocol = string(&desc, &NSString::from_str("DADeviceProtocol"));
+            let model = string(&desc, &NSString::from_str("DADeviceModel"));
+            if is_disk_image(protocol.as_deref(), model.as_deref()) {
+                return None;
+            }
         }
         let label = string(&values, keys.name).unwrap_or_default();
         let capacity = number(&values, keys.capacity).and_then(|n| u64::try_from(n.as_i64()).ok());

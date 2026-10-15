@@ -197,6 +197,11 @@ export component TitleBar inherits Rectangle {
     in property <bool> vertical;
     /// Narrow caption cells with smaller glyphs (Linux) instead of the wide Windows-style ones.
     in property <bool> narrow-caption;
+    /// The OS draws the window buttons (macOS traffic lights): ours are left out, and the bar
+    /// leaves `lights-w` free at the left for them (0 while the OS has the window in full screen,
+    /// which hides them).
+    in property <bool> native-frame;
+    in property <length> lights-w;
     /// The logo opens the application menu (everywhere but macOS, whose menu bar has it all).
     in property <bool> logo-menu;
     in property <bool> menu-open;
@@ -306,7 +311,7 @@ export component TitleBar inherits Rectangle {
     // window. Tabs on top: left of the first tab, in the strip's 6px-less band. Tabs in the
     // column: left of the search box, in the bar's row.
     logo := LogoButton {
-        x: root.vertical ? 10px : 6px;
+        x: (root.vertical ? 10px : 6px) + root.lights-w;
         y: root.vertical ? root.tool-y + (root.bar-h - self.height) / 2 : (root.strip-h - self.height) / 2 + 3px;
         menu: root.logo-menu;
         open: root.menu-open;
@@ -362,7 +367,7 @@ export component TitleBar inherits Rectangle {
     out property <length> box-top: search.y;
     out property <length> box-bottom: search.y + search.height;
     // The window buttons at the right end of the strip.
-    out property <length> caption-w: caption-row.preferred-width;
+    out property <length> caption-w: root.native-frame ? 0px : caption-row.preferred-width;
     // Where the tabs are, for finding the strip of this window from outside (tabdrag.rs): the
     // strip runs from the left edge to `strip-right`, the first tab starts `strip-left` in,
     // and every tab is `tab-slot` wide (the same formula as the zone's `slot`).
@@ -548,6 +553,7 @@ export component TitleBar inherits Rectangle {
     }
     // The window buttons, at the right end of the tab strip.
     caption-row := HorizontalLayout {
+        visible: !root.native-frame;
         x: root.width - self.preferred-width;
         y: 0px;
         width: self.preferred-width;

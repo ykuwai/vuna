@@ -33,6 +33,8 @@ component NavItem inherits Rectangle {
     in property <string> tip-key;
     // Its list is open beside it: the name would only sit on top of the list.
     in property <bool> quiet;
+    // A small mark at the right end of the row (the open or closed state of "More").
+    in property <image> trailing;
     height: 40px;
     // Folded away (the rail's buttons without anything to list): a button of no height still
     // draws a sliver of its icon.
@@ -64,6 +66,13 @@ component NavItem inherits Rectangle {
             opacity: root.collapsed ? 0 : 1;
             animate opacity { duration: Theme.quick; easing: Ease.standard; }
         }
+    }
+    if root.trailing.width > 0 && !root.collapsed: Icon {
+        source: root.trailing;
+        size: 20px;
+        x: parent.width - self.width - 12px;
+        y: (parent.height - self.height) / 2;
+        colorize: Theme.text-muted;
     }
     ta := NavTouch { }
     Tip {
@@ -344,7 +353,21 @@ export component AppSidebar inherits Rectangle {
     // The less used pages (Mix lists, History, Duplicates) sit under "More"; it opens by itself while one
     // of them is the page showing.
     in-out property <bool> more-open;
-    property <bool> more-shown: root.more-open || root.page == 1 || root.page == 7 || root.page == 8;
+    // One of the pages under "More" is the page showing.
+    property <bool> more-page: root.page == 1 || root.page == 7 || root.page == 8;
+    property <bool> more-shown: root.more-open;
+    // Going to one of them opens "More" so the page is seen in its list; "More" can still be
+    // closed afterwards, and then it carries the highlight for the page it hides.
+    changed more-page => {
+        if root.more-page {
+            root.more-open = true;
+        }
+    }
+    init => {
+        if root.more-page {
+            root.more-open = true;
+        }
+    }
     callback resize(length);                  // the edge dragged: the width it asks for
     callback resized;                         // the drag ended
     callback reset-width;                     // double click on the edge
@@ -484,7 +507,8 @@ export component AppSidebar inherits Rectangle {
                     NavItem {
                         icon: Icons.more-horizontal;
                         text: @tr("More");
-                        active: false;
+                        active: root.more-page && !root.more-shown;
+                        trailing: root.more-shown ? Icons.expand-less : Icons.expand-more;
                         collapsed: root.rail;
                         clicked => {
                             root.more-open = !root.more-open;

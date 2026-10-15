@@ -648,7 +648,7 @@ fn escape(app: &mut App) -> bool {
         // Then the keyboard focus on the cards.
     } else if app.on_search_page() {
         app.search_cancel();
-    } else if ui.window().is_fullscreen() {
+    } else if crate::app::chrome_fullscreen(&ui) {
         app.toggle_fullscreen();
     } else {
         return false;
