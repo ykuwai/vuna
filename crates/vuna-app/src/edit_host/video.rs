@@ -75,6 +75,8 @@ pub(crate) struct Slot {
     listed: Mutex<Vec<PathBuf>>,
     /// A video opened from that page: its editor opens as soon as it plays.
     want_edit: Option<(PathBuf, Instant)>,
+    /// What the page keeps between syncs (the pictures of its rows).
+    page: page::PageState,
 }
 
 /// Reading the packet index.

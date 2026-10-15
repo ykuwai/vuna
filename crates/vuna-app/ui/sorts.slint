@@ -26,6 +26,7 @@ export global SortNames {
             : index == 8 ? 2
             : index == 9 ? 3
             : index == 10 ? 6
+            : index == 12 ? 11
             : index;
     }
 
@@ -37,7 +38,7 @@ export global SortNames {
 
     // Runs A to Z, smallest to largest, oldest to newest.
     public pure function ascending(index: int) -> bool {
-        return index == 0 || index == 4 || index == 8 || index == 9 || index == 10;
+        return index == 0 || index == 4 || index == 8 || index == 9 || index == 10 || index == 11;
     }
 
     // The words of an order in the folder page's toolbar and menu. They always say which way it
@@ -53,6 +54,8 @@ export global SortNames {
             : index == 9 ? @tr("Shortest")
             : index == 6 ? @tr("Date taken, newest first")
             : index == 10 ? @tr("Date taken, oldest first")
+            : index == 11 ? @tr("State, editing first")
+            : index == 12 ? @tr("State, exported first")
             : @tr("Shuffle");
     }
 }
