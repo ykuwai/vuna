@@ -268,6 +268,9 @@ pub(super) fn sync_history(app: &App) {
         _ => (0, 0),
     };
     let identity = page_identity(app, &home);
+    if matches!(app.page, Page::VideoEdits) {
+        crate::edit_host::sync_video_edits_page(app);
+    }
     let suggested = home
         .suggested
         .iter()
@@ -806,6 +809,7 @@ fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
         Page::Library => (5, String::new(), false),
         Page::Duplicates => (7, String::new(), false),
         Page::Mixes => (8, String::new(), false),
+        Page::VideoEdits => (12, String::new(), false),
         Page::MixDetail(key) => (
             11,
             home.mixes

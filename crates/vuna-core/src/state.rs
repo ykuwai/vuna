@@ -140,19 +140,22 @@ pub enum BrowseKind {
     Favorites,
     Duplicates,
     Mixes,
+    /// The videos with an edit in progress (the "Video editing" page).
+    VideoEdits,
     Folder,
     Playlist,
     Search,
 }
 
 impl BrowseKind {
-    pub const ALL: [BrowseKind; 9] = [
+    pub const ALL: [BrowseKind; 10] = [
         BrowseKind::Home,
         BrowseKind::Library,
         BrowseKind::History,
         BrowseKind::Favorites,
         BrowseKind::Duplicates,
         BrowseKind::Mixes,
+        BrowseKind::VideoEdits,
         BrowseKind::Folder,
         BrowseKind::Playlist,
         BrowseKind::Search,
@@ -166,6 +169,7 @@ impl BrowseKind {
             BrowseKind::Favorites => "favorites",
             BrowseKind::Duplicates => "duplicates",
             BrowseKind::Mixes => "mixes",
+            BrowseKind::VideoEdits => "video_edits",
             BrowseKind::Folder => "folder",
             BrowseKind::Playlist => "playlist",
             BrowseKind::Search => "search",

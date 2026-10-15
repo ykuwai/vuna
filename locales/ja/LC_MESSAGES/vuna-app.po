@@ -5492,3 +5492,55 @@ msgstr "この部分を削除"
 msgctxt "EditStrip"
 msgid "Keep only this part"
 msgstr "この部分だけ残す"
+
+msgctxt "AppSidebar"
+msgid "Video editing"
+msgstr "動画の編集"
+
+msgctxt "StartScreen"
+msgid "Video editing"
+msgstr "動画の編集"
+
+msgctxt "Strings"
+msgid "Video editing"
+msgstr "動画の編集"
+
+msgctxt "VideoEditsPage"
+msgid "Videos you have started cutting. Open one to carry on; the original is never changed."
+msgstr "カット編集を始めた動画です。開くと続きから編集できます。元の動画は変更されません。"
+
+msgctxt "VideoEditsPage"
+msgid "Nothing here yet. Cut a video with the editor and it is listed until you are done."
+msgstr "まだありません。エディターで動画をカットすると、終わるまでここに並びます。"
+
+msgctxt "EditRow"
+msgid "Video not found"
+msgstr "動画が見つかりません"
+
+msgctxt "EditRow"
+msgid "Bring back"
+msgstr "元に戻す"
+
+msgctxt "EditRow"
+msgid "Archive"
+msgstr "アーカイブ"
+
+msgctxt "EditRow"
+msgid "Remove from this list"
+msgstr "一覧から外す"
+
+msgctxt "EditRow"
+msgid "Discard the edit"
+msgstr "編集を破棄"
+
+msgctxt "EditRow"
+msgid "Discard the edit?"
+msgstr "編集を破棄しますか？"
+
+msgctxt "EditRow"
+msgid "Discard"
+msgstr "破棄"
+
+msgctxt "EditRow"
+msgid "Keep"
+msgstr "残す"

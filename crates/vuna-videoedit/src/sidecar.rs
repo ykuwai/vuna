@@ -1,0 +1,278 @@
+//! The edit of one video, remembered in a small file next to it: `<video file name>.vuna-edit.json`.
+//!
+//! The file holds the edit list's segments, the state of the work (editing, exported, archived)
+//! and when it last changed. The video itself is never modified. It is a plain JSON object with a
+//! `version`; a reader ignores fields it does not know and a writer keeps them (`extra`), so a
+//! newer vuna's fields survive being saved by an older one. The file is replaced atomically, and
+//! its name is not a media file name, so folder listings do not show it.
+
+use crate::edl::{EditList, Segment};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// What is appended to the video's file name.
+pub const SUFFIX: &str = ".vuna-edit.json";
+
+/// The format this build writes. A file with a larger number is still read, field by field.
+pub const VERSION: u32 = 1;
+
+/// Where the work on a video stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EditState {
+    /// The cut was exported.
+    Exported,
+    /// Put away by the user: kept, but out of the way.
+    Archived,
+    /// Being worked on (also what a state this build does not know reads as).
+    #[default]
+    #[serde(other)]
+    Editing,
+}
+
+/// The file's content.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sidecar {
+    #[serde(default = "first_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub state: EditState,
+    /// Unix seconds of the last change.
+    #[serde(default)]
+    pub modified: u64,
+    /// The length of the video the segments cover, seconds.
+    pub duration: f64,
+    pub segments: Vec<Segment>,
+    /// The file the last export made, when there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exported: Option<String>,
+    /// Fields written by a newer vuna, kept as they are.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+fn first_version() -> u32 {
+    1
+}
+
+/// Seconds since 1970.
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// The sidecar of `video`: its name with [`SUFFIX`], in the same folder.
+pub fn path_for(video: &Path) -> PathBuf {
+    let mut name = video.file_name().unwrap_or_default().to_os_string();
+    name.push(SUFFIX);
+    video.with_file_name(name)
+}
+
+/// Whether `path` names a sidecar (for code that lists folders).
+pub fn is_sidecar(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.ends_with(SUFFIX))
+}
+
+impl Sidecar {
+    /// A sidecar for `edl`, changed now.
+    pub fn new(edl: &EditList, state: EditState) -> Sidecar {
+        Sidecar {
+            version: VERSION,
+            state,
+            modified: now_secs(),
+            duration: edl.duration(),
+            segments: edl.segments().to_vec(),
+            exported: None,
+            extra: Map::new(),
+        }
+    }
+
+    /// This sidecar with the content of `edl` and `state`, changed now. Fields this build does not
+    /// know are kept, and so is the version when it is newer than this build's.
+    pub fn updated(&self, edl: &EditList, state: EditState) -> Sidecar {
+        Sidecar {
+            version: self.version.max(VERSION),
+            state,
+            modified: now_secs(),
+            duration: edl.duration(),
+            segments: edl.segments().to_vec(),
+            exported: self.exported.clone(),
+            extra: self.extra.clone(),
+        }
+    }
+
+    /// The edit list, or `None` when the segments are not a valid cover of the duration.
+    pub fn edit_list(&self) -> Option<EditList> {
+        EditList::from_segments(self.duration, self.segments.clone())
+    }
+
+    /// The length of the kept parts, seconds.
+    pub fn kept_secs(&self) -> f64 {
+        self.segments
+            .iter()
+            .filter(|s| s.kept)
+            .map(|s| s.end - s.start)
+            .sum()
+    }
+}
+
+/// Reads the sidecar of `video`: `Ok(None)` when there is none, an error when it cannot be read
+/// or is not a sidecar.
+pub fn read(video: &Path) -> io::Result<Option<Sidecar>> {
+    let bytes = match std::fs::read(path_for(video)) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Writes the sidecar of `video`, replacing the one there.
+pub fn write(video: &Path, sidecar: &Sidecar) -> io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(sidecar).map_err(io::Error::other)?;
+    vuna_edit::replace_file_atomic(&path_for(video), &bytes)
+}
+
+/// Removes the sidecar of `video`. Nothing there is not an error.
+pub fn remove(video: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path_for(video)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cut() -> EditList {
+        let mut e = EditList::new(100.0);
+        e.split(20.0);
+        e.split(40.0);
+        e.set_kept(1, false);
+        e
+    }
+
+    #[test]
+    fn the_name_is_the_video_name_plus_the_suffix_in_its_folder() {
+        assert_eq!(
+            path_for(Path::new("/a/b/clip.mp4")),
+            PathBuf::from("/a/b/clip.mp4.vuna-edit.json")
+        );
+        assert!(is_sidecar(Path::new("/a/clip.mp4.vuna-edit.json")));
+        assert!(!is_sidecar(Path::new("/a/clip.mp4")));
+    }
+
+    #[test]
+    fn a_sidecar_is_read_back_as_it_was_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        std::fs::write(&video, b"video").unwrap();
+        assert!(read(&video).unwrap().is_none());
+
+        let sc = Sidecar::new(&cut(), EditState::Exported);
+        write(&video, &sc).unwrap();
+        let back = read(&video).unwrap().unwrap();
+        assert_eq!(back, sc);
+        assert_eq!(back.edit_list().unwrap().kept_ranges(), cut().kept_ranges());
+        assert!((back.kept_secs() - 80.0).abs() < 1e-9);
+        // The video is untouched and no temporary file is left.
+        assert_eq!(std::fs::read(&video).unwrap(), b"video");
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+
+        // A second write replaces the first.
+        let mut e = cut();
+        e.set_kept(1, true);
+        write(&video, &sc.updated(&e, EditState::Editing)).unwrap();
+        assert_eq!(read(&video).unwrap().unwrap().state, EditState::Editing);
+
+        remove(&video).unwrap();
+        remove(&video).unwrap();
+        assert!(read(&video).unwrap().is_none());
+    }
+
+    #[test]
+    fn unknown_fields_and_states_are_ignored_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        let text = r#"{
+            "version": 7, "state": "polished", "modified": 5, "duration": 10.0,
+            "segments": [{"start": 0.0, "end": 4.0, "kept": true, "label": "x"},
+                         {"start": 4.0, "end": 10.0, "kept": false}],
+            "audio_tracks": [{"gain": 2}]
+        }"#;
+        std::fs::write(path_for(&video), text).unwrap();
+        let sc = read(&video).unwrap().unwrap();
+        assert_eq!(sc.version, 7);
+        assert_eq!(sc.state, EditState::Editing);
+        assert_eq!(sc.edit_list().unwrap().kept_ranges(), vec![(0.0, 4.0)]);
+
+        // Saving after an edit keeps the newer fields and version.
+        let mut e = sc.edit_list().unwrap();
+        e.set_kept(1, true);
+        let saved = sc.updated(&e, EditState::Archived);
+        write(&video, &saved).unwrap();
+        let value: Value =
+            serde_json::from_slice(&std::fs::read(path_for(&video)).unwrap()).unwrap();
+        assert_eq!(value["version"], 7);
+        assert_eq!(value["state"], "archived");
+        assert_eq!(value["audio_tracks"][0]["gain"], 2);
+    }
+
+    #[test]
+    fn a_missing_version_is_the_first_and_a_new_file_has_the_current_one() {
+        let text = r#"{"duration": 5.0, "segments": [{"start": 0.0, "end": 5.0, "kept": true}]}"#;
+        let sc: Sidecar = serde_json::from_str(text).unwrap();
+        assert_eq!(sc.version, 1);
+        assert_eq!(sc.state, EditState::Editing);
+        assert_eq!(
+            Sidecar::new(&EditList::new(5.0), EditState::Editing).version,
+            VERSION
+        );
+    }
+
+    #[test]
+    fn segments_that_do_not_cover_the_video_give_no_edit_list() {
+        let seg = |start, end, kept| Segment { start, end, kept };
+        let base = |segments| Sidecar {
+            duration: 10.0,
+            segments,
+            ..Sidecar::new(&EditList::new(10.0), EditState::Editing)
+        };
+        assert!(base(vec![seg(0.0, 10.0, true)]).edit_list().is_some());
+        assert!(base(vec![]).edit_list().is_none());
+        assert!(
+            base(vec![seg(0.0, 4.0, true), seg(5.0, 10.0, true)])
+                .edit_list()
+                .is_none()
+        );
+        assert!(
+            base(vec![seg(0.0, 4.0, true), seg(3.0, 10.0, true)])
+                .edit_list()
+                .is_none()
+        );
+        assert!(base(vec![seg(1.0, 10.0, true)]).edit_list().is_none());
+        assert!(base(vec![seg(0.0, 9.0, true)]).edit_list().is_none());
+        assert!(base(vec![seg(0.0, f64::NAN, true)]).edit_list().is_none());
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_sidecar_is_an_error_not_a_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        std::fs::write(path_for(&video), b"not json").unwrap();
+        assert!(read(&video).is_err());
+    }
+}
