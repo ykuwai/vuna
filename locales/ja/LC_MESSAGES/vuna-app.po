@@ -5640,3 +5640,23 @@ msgstr "一覧の下の「アーカイブ済み」に移しました"
 msgctxt "VideoEditsPage"
 msgid "No edits in progress. Archived ones are below."
 msgstr "編集中のものはありません。アーカイブ済みは下にあります。"
+
+msgctxt "EditKeepConfirm"
+msgid "Keep this edit?"
+msgstr "この編集を残しますか？"
+
+msgctxt "EditKeepConfirm"
+msgid "The cuts are saved next to the video and listed in Video editing, so you can carry on later. The video itself is never changed."
+msgstr "カットは動画のそばに保存され、「動画の編集」に並ぶので、あとで続きから編集できます。元の動画は変更されません。"
+
+msgctxt "EditKeepConfirm"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "EditKeepConfirm"
+msgid "Discard the edit"
+msgstr "編集を破棄"
+
+msgctxt "EditKeepConfirm"
+msgid "Keep the edit"
+msgstr "編集を残す"

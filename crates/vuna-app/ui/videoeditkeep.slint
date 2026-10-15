@@ -1,0 +1,92 @@
+// Closing the video editor (its x, or the tab or the window it is in) while an edit is not yet
+// exported asks what to do with the cuts: keep them (they are saved next to the video and listed
+// in Video editing), throw them away, or not close after all. Keep has the focus. The button
+// that throws the cuts away ignores presses for a moment after the question opens, so a held key
+// or a double click cannot answer it.
+//
+// Rust (edit_host/video/close_ask.rs) opens it and gets the answer.
+
+import { Theme } from "theme.slint";
+import { ModalSheet } from "modal.slint";
+import { PillButton, PillKind } from "buttons.slint";
+
+export global EditKeepState {
+    in property <bool> open;
+    // 0 keep (the default), 1 discard, 2 cancel.
+    in property <int> focus;
+    callback keep();
+    callback discard();
+    callback cancel();
+}
+
+export component EditKeepConfirm inherits ModalSheet {
+    property <bool> armed;
+    Timer {
+        interval: Theme.arm-delay;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.armed = true;
+        }
+    }
+    open: true;
+    card-width: 480px;
+    card-margin: 48px;
+    content-height: col.preferred-height;
+    radius: Theme.radius-popup;
+    lift: 8px;
+    clip-content: false;
+    close => {
+        EditKeepState.cancel();
+    }
+
+    col := VerticalLayout {
+        padding: 24px;
+        padding-bottom: 20px;
+        spacing: Theme.gap-xl;
+        Text {
+            text: @tr("Keep this edit?");
+            color: Theme.text;
+            font-size: Theme.font-title;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        Text {
+            text: @tr("The cuts are saved next to the video and listed in Video editing, so you can carry on later. The video itself is never changed.");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            padding-top: 6px;
+            spacing: Theme.gap-l;
+            PillButton {
+                font-weight: 500;
+                text: @tr("Cancel");
+                focused: EditKeepState.focus == 2;
+                clicked => {
+                    EditKeepState.cancel();
+                }
+            }
+            PillButton {
+                font-weight: 500;
+                dim-disabled: true;
+                text: @tr("Discard the edit");
+                focused: EditKeepState.focus == 1;
+                enabled: root.armed;
+                clicked => {
+                    EditKeepState.discard();
+                }
+            }
+            PillButton {
+                kind: PillKind.filled;
+                font-weight: 500;
+                text: @tr("Keep the edit");
+                clicked => {
+                    EditKeepState.keep();
+                }
+            }
+        }
+    }
+}
