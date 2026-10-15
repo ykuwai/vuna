@@ -54,7 +54,7 @@ jobs:
 
       - name: libmpv (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libmpv-dev ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y libmpv-dev libasound2-dev ffmpeg
       - name: libmpv (macOS)
         if: runner.os == 'macOS'
         run: brew install mpv
