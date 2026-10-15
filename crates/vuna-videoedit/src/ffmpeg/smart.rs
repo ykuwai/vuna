@@ -318,11 +318,26 @@ fn join_args(
     if let Some(ch) = job.chapters {
         push(&mut a, &["-f", "ffmetadata", "-i"]);
         a.push(ch.into());
+    }
+    // The sound made again reads the source (input 1) and the clips after the chapters.
+    let first_clip = 2 + usize::from(job.chapters.is_some());
+    let mixed = command::mix_filter(plan, 1, first_clip);
+    for c in mixed.iter().flat_map(|m| &m.1) {
+        a.push("-i".into());
+        a.push(c.into());
+    }
+    if job.chapters.is_some() {
         push(&mut a, &["-map_chapters", "2"]);
     } else {
         push(&mut a, &["-map_chapters", "-1"]);
     }
     push(&mut a, &["-map_metadata", "1", "-map", "0:v:0"]);
+    if let Some((graph, _)) = &mixed {
+        push(&mut a, &["-filter_complex", graph, "-c:0", "copy"]);
+        command::map_streams(&mut a, plan, index, 1, 1, job.container);
+        command::finish(&mut a, job.container, job.out);
+        return a;
+    }
     let streams = command::ordered_streams(plan);
     for sp in &streams {
         push(&mut a, &["-map", &format!("1:{}", sp.stream)]);

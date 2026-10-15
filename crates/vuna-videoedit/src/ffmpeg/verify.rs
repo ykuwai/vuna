@@ -139,7 +139,7 @@ pub(super) fn check(index: &MediaIndex, plan: &ExportPlan) -> VerifyReport {
             .count()
     } else {
         plan.audio_streams.len()
-    };
+    } + usize::from(plan.audio_mix.as_ref().is_some_and(|m| m.stream.is_none()));
     if video.is_empty() {
         problems.push(VerifyProblem::MissingStream(StreamKind::Video));
     }

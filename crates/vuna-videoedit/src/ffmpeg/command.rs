@@ -1,11 +1,12 @@
 //! ffmpeg command lines built from a plan. Pure functions, unit tested.
 
 use super::locate::Caps;
+use super::mix::{self, MixInputs};
 use crate::index::{MediaIndex, NO_TS, StreamInfo, StreamKind};
 use crate::naming::{self, Container};
 use crate::plan::{ExportPlan, PacketRange, Selector, StreamPlan};
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Options every run starts with: quiet, no stdin, machine readable progress on stdout.
 pub(super) fn base_args() -> Vec<OsString> {
@@ -146,9 +147,15 @@ pub(super) fn ordered_streams(plan: &ExportPlan) -> Vec<&StreamPlan> {
     v
 }
 
-/// The input options shared by every mode: the source, then the chapter file when there is one.
-/// Returns the `-map_chapters` value.
-fn inputs(args: &mut Vec<OsString>, source: &Path, seek_to: Option<f64>, chapters: Option<&Path>) {
+/// The input options shared by every mode: the source, then the chapter file when there is one,
+/// then the clip files of the sound's mix (`clips`, from input 1 or 2 on).
+fn inputs(
+    args: &mut Vec<OsString>,
+    source: &Path,
+    seek_to: Option<f64>,
+    chapters: Option<&Path>,
+    clips: &[PathBuf],
+) {
     push(args, &["-copyts"]);
     if let Some(ss) = seek_to {
         push(args, &["-ss", &format!("{ss:.3}")]);
@@ -158,11 +165,88 @@ fn inputs(args: &mut Vec<OsString>, source: &Path, seek_to: Option<f64>, chapter
     if let Some(ch) = chapters {
         push(args, &["-f", "ffmetadata", "-i"]);
         args.push(ch.into());
+    }
+    for c in clips {
+        args.push("-i".into());
+        args.push(c.into());
+    }
+    if chapters.is_some() {
         push(args, &["-map_chapters", "1"]);
     } else {
         push(args, &["-map_chapters", "-1"]);
     }
     push(args, &["-map_metadata", "0"]);
+}
+
+/// The sound's mix as a `-filter_complex` graph with its output labelled `[aout]`, cut and
+/// joined at the plan's kept ranges, and the clip files it reads (inputs from `first_clip` on).
+pub(super) fn mix_filter(
+    plan: &ExportPlan,
+    source_input: usize,
+    first_clip: usize,
+) -> Option<(String, Vec<PathBuf>)> {
+    let m = plan.audio_mix.as_ref()?;
+    let g = mix::mix_graph(
+        m,
+        &MixInputs {
+            source: source_input,
+            first_clip,
+        },
+        "mix",
+    );
+    let graph = g.graph + &mix::cut_and_join(m, "mix", "aout");
+    Some((mix::finish(graph), g.files))
+}
+
+/// The encoder options of a sound stream made again, as output stream `i`.
+pub(super) fn audio_encoder(args: &mut Vec<OsString>, i: usize, container: &Container) {
+    if container.muxer == "webm" {
+        push(
+            args,
+            &[&format!("-c:{i}"), "libopus", &format!("-b:{i}"), "128k"],
+        );
+    } else {
+        push(
+            args,
+            &[&format!("-c:{i}"), "aac", &format!("-b:{i}"), "192k"],
+        );
+    }
+}
+
+/// Maps the plan's copied streams of input `input` and the mixed sound (`[aout]`, first among
+/// the sound streams), with `-c` and `-bsf` per output stream; `first` is the number of output
+/// streams mapped before these. For plans with a mix.
+pub(super) fn map_streams(
+    args: &mut Vec<OsString>,
+    plan: &ExportPlan,
+    index: &MediaIndex,
+    input: usize,
+    first: usize,
+    container: &Container,
+) {
+    let mut i = first;
+    let mut mixed = false;
+    for sp in ordered_streams(plan) {
+        if !mixed && sp.kind != StreamKind::Video {
+            push(args, &["-map", "[aout]"]);
+            audio_encoder(args, i, container);
+            mixed = true;
+            i += 1;
+        }
+        push(args, &["-map", &format!("{input}:{}", sp.stream)]);
+        push(args, &[&format!("-c:{i}"), "copy"]);
+        if !plan.identity {
+            let chain = bsf_chain(index, sp);
+            if !chain.is_empty() {
+                push(args, &[&format!("-bsf:{i}"), &chain]);
+            }
+        }
+        i += 1;
+    }
+    if !mixed {
+        push(args, &["-map", "[aout]"]);
+        audio_encoder(args, i, container);
+    }
 }
 
 /// Container options and the output file.
@@ -188,17 +272,28 @@ pub fn fast_args(
     chapters: Option<&Path>,
 ) -> Vec<OsString> {
     let mut args = Vec::new();
-    inputs(&mut args, source, plan.seek_to, chapters);
-    let streams = ordered_streams(plan);
-    for sp in &streams {
-        push(&mut args, &["-map", &format!("0:{}", sp.stream)]);
-    }
-    push(&mut args, &["-c", "copy"]);
-    if !plan.identity {
-        for (i, sp) in streams.iter().enumerate() {
-            let chain = bsf_chain(index, sp);
-            if !chain.is_empty() {
-                push(&mut args, &[&format!("-bsf:{i}"), &chain]);
+    let first_clip = 1 + usize::from(chapters.is_some());
+    let mixed = mix_filter(plan, 0, first_clip);
+    let clips = mixed.as_ref().map_or(&[][..], |m| m.1.as_slice());
+    inputs(&mut args, source, plan.seek_to, chapters, clips);
+    match &mixed {
+        Some((graph, _)) => {
+            push(&mut args, &["-filter_complex", graph]);
+            map_streams(&mut args, plan, index, 0, 0, container);
+        }
+        None => {
+            let streams = ordered_streams(plan);
+            for sp in &streams {
+                push(&mut args, &["-map", &format!("0:{}", sp.stream)]);
+            }
+            push(&mut args, &["-c", "copy"]);
+            if !plan.identity {
+                for (i, sp) in streams.iter().enumerate() {
+                    let chain = bsf_chain(index, sp);
+                    if !chain.is_empty() {
+                        push(&mut args, &[&format!("-bsf:{i}"), &chain]);
+                    }
+                }
             }
         }
     }
@@ -283,11 +378,26 @@ fn pix_fmt(info: &StreamInfo) -> &'static str {
 
 /// The `-filter_complex` graph that keeps the plan's ranges: every range of the video and of each
 /// selected audio stream is cut with `trim` and joined by `concat`. Outputs `[v]`, `[a0]`, ...
-fn exact_graph(plan: &ExportPlan, index: &MediaIndex, video: usize) -> String {
+fn exact_graph(plan: &ExportPlan, index: &MediaIndex, video: usize, first_clip: usize) -> String {
     let n = plan.kept.len();
-    let audio = &plan.audio_streams;
+    let audio = exact_audio(plan);
     let offset = index.start_secs;
     let mut g = String::new();
+    // The mixed sound is cut by its own sample exact chain into `[a<k>t<i>]`.
+    if let Some(m) = &plan.audio_mix {
+        let mg = mix::mix_graph(
+            m,
+            &MixInputs {
+                source: 0,
+                first_clip,
+            },
+            "mix",
+        );
+        g.push_str(&mg.graph);
+        let k = audio.iter().position(Option::is_none).unwrap_or(0);
+        let (cut, _) = mix::cut_graph(m, "mix", &format!("a{k}t"));
+        g.push_str(&cut);
+    }
     let sources: Vec<(String, &str, &str, &str, String)> = std::iter::once((
         format!("0:{video}"),
         "split",
@@ -295,14 +405,16 @@ fn exact_graph(plan: &ExportPlan, index: &MediaIndex, video: usize) -> String {
         "setpts",
         "v".to_string(),
     ))
-    .chain(audio.iter().enumerate().map(|(k, &s)| {
-        (
-            format!("0:{s}"),
-            "asplit",
-            "atrim",
-            "asetpts",
-            format!("a{k}"),
-        )
+    .chain(audio.iter().enumerate().filter_map(|(k, s)| {
+        s.map(|s| {
+            (
+                format!("0:{s}"),
+                "asplit",
+                "atrim",
+                "asetpts",
+                format!("a{k}"),
+            )
+        })
     }))
     .collect();
     for (input, split, trim, setpts, name) in &sources {
@@ -341,6 +453,21 @@ fn exact_graph(plan: &ExportPlan, index: &MediaIndex, video: usize) -> String {
     g
 }
 
+/// The sound streams of an exact export in output order: the source's container indexes, the
+/// mixed one as `None` in its place (or first, when the source has no sound).
+fn exact_audio(plan: &ExportPlan) -> Vec<Option<usize>> {
+    let mix = plan.audio_mix.as_ref();
+    let mut audio: Vec<Option<usize>> = plan
+        .audio_streams
+        .iter()
+        .map(|&s| (mix.and_then(|m| m.stream) != Some(s) || mix.is_none()).then_some(s))
+        .collect();
+    if mix.is_some_and(|m| m.stream.is_none()) {
+        audio.insert(0, None);
+    }
+    audio
+}
+
 /// The full argument list of an exact export: one run that decodes, trims, joins and encodes.
 /// Subtitles of the plan are copied with their bitstream filters.
 pub(super) fn exact_args(
@@ -356,7 +483,8 @@ pub(super) fn exact_args(
     let info = &index.streams[video];
     let encoder = exact_video_encoder(info, container, caps)?;
     let webm = container.muxer == "webm";
-    if !plan.audio_streams.is_empty() {
+    let audio_count = exact_audio(plan).len();
+    if audio_count > 0 {
         let ok = if webm { caps.libopus } else { caps.aac };
         if !ok {
             return Err(format!(
@@ -366,13 +494,18 @@ pub(super) fn exact_args(
         }
     }
     let mut args = Vec::new();
-    inputs(&mut args, source, None, chapters);
+    let first_clip = 1 + usize::from(chapters.is_some());
+    let clips = mix_filter(plan, 0, first_clip).map_or_else(Vec::new, |m| m.1);
+    inputs(&mut args, source, None, chapters, &clips);
     push(
         &mut args,
-        &["-filter_complex", &exact_graph(plan, index, video)],
+        &[
+            "-filter_complex",
+            &exact_graph(plan, index, video, first_clip),
+        ],
     );
     push(&mut args, &["-map", "[v]"]);
-    for k in 0..plan.audio_streams.len() {
+    for k in 0..audio_count {
         push(&mut args, &["-map", &format!("[a{k}]")]);
     }
     let subs: Vec<&StreamPlan> = ordered_streams(plan)
@@ -403,7 +536,7 @@ pub(super) fn exact_args(
     }
     push(&mut args, &["-pix_fmt", pix_fmt(info)]);
     color_args(&mut args, info);
-    if !plan.audio_streams.is_empty() {
+    if audio_count > 0 {
         if webm {
             push(&mut args, &["-c:a", "libopus", "-b:a", "128k"]);
         } else {
@@ -413,7 +546,7 @@ pub(super) fn exact_args(
     if !subs.is_empty() {
         push(&mut args, &["-c:s", "copy"]);
     }
-    let first_sub = 1 + plan.audio_streams.len();
+    let first_sub = 1 + audio_count;
     for (i, sp) in subs.iter().enumerate() {
         let chain = bsf_chain(index, sp);
         if !chain.is_empty() {

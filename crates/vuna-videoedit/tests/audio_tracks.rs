@@ -1,0 +1,527 @@
+//! The edit's sound, end to end with a real ffmpeg on clips made here with lavfi: the original
+//! is a 440 Hz tone, every clip a 1000 Hz tone, so what is heard where can be measured. A test
+//! skips itself (with a note on stderr) when ffmpeg or an encoder it needs is missing.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use vuna_videoedit::audio::EDGE_FADE;
+use vuna_videoedit::plan::preview_mix;
+use vuna_videoedit::{
+    AudioClip, AudioTimeline, Backend, CancelFlag, ClipKind, ClipMode, ExportPlan, ExportRequest,
+    ExportResult, Ffmpeg, MediaIndex, PlanOptions, Precision, StreamKind, plan,
+};
+
+const RATE: u32 = 48_000;
+/// lavfi's `sine` amplitude.
+const TONE: f64 = 0.125;
+
+fn tools() -> Option<Ffmpeg> {
+    match Ffmpeg::locate(None) {
+        Ok(ff) if ff.caps.libx264 && ff.caps.aac => Some(ff),
+        Ok(_) => {
+            eprintln!("skipped: no libx264 or aac encoder");
+            None
+        }
+        Err(e) => {
+            eprintln!("skipped: {e}");
+            None
+        }
+    }
+}
+
+fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+fn ffmpeg(ff: &Ffmpeg, args: &[&str]) {
+    let out = Command::new(&ff.ffmpeg)
+        .args(["-hide_banner", "-nostdin", "-v", "error", "-y"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "ffmpeg {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// 640x360 30 fps H.264 with a keyframe every 2 s and two B frames; a 440 Hz tone (stereo
+/// unless `mono`, none when `audio` is false). `container` is `mp4` or `ts`.
+fn source(ff: &Ffmpeg, dir: &Path, secs: u32, container: &str, audio: bool) -> PathBuf {
+    let out = dir.join(format!("clip.{container}"));
+    let video = format!("testsrc2=s=640x360:r=30:d={secs}");
+    let tone = format!("sine=f=440:r={RATE}:d={secs}");
+    let mut args: Vec<&str> = vec!["-f", "lavfi", "-i", &video];
+    if audio {
+        args.extend(["-f", "lavfi", "-i", &tone]);
+    }
+    args.extend([
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-g",
+        "60",
+        "-keyint_min",
+        "60",
+        "-sc_threshold",
+        "0",
+        "-bf",
+        "2",
+        "-pix_fmt",
+        "yuv420p",
+    ]);
+    if audio {
+        args.extend(["-c:a", "aac", "-b:a", "192k", "-ac", "2"]);
+    }
+    if container == "ts" {
+        args.extend(["-f", "mpegts"]);
+    }
+    args.push(s(&out));
+    ffmpeg(ff, &args);
+    out
+}
+
+/// A 1000 Hz tone, `secs` long, mono 16-bit WAV.
+fn tone_wav(ff: &Ffmpeg, dir: &Path, name: &str, secs: f64) -> PathBuf {
+    let out = dir.join(name);
+    let tone = format!("sine=f=1000:r={RATE}:d={secs}");
+    ffmpeg(
+        ff,
+        &["-f", "lavfi", "-i", &tone, "-c:a", "pcm_s16le", s(&out)],
+    );
+    out
+}
+
+fn index_of(ff: &Ffmpeg, path: &Path) -> MediaIndex {
+    ff.probe(path, &CancelFlag::new()).unwrap()
+}
+
+struct Case {
+    plan: ExportPlan,
+    result: ExportResult,
+    index: MediaIndex,
+}
+
+fn export(
+    ff: &Ffmpeg,
+    src: &Path,
+    out: &Path,
+    keep: &[(f64, f64)],
+    precision: Precision,
+    audio: &AudioTimeline,
+) -> Case {
+    let index = Arc::new(index_of(ff, src));
+    let options = PlanOptions {
+        precision,
+        audio: Some(audio.clone()),
+        ..PlanOptions::default()
+    };
+    let plan = plan(&index, keep, &options).unwrap();
+    let request = ExportRequest {
+        source: src.to_path_buf(),
+        index,
+        plan: plan.clone(),
+        dest_dir: Some(out.to_path_buf()),
+        temps: Default::default(),
+    };
+    let result = ff
+        .export(&request, &mut |_| {}, &CancelFlag::new())
+        .unwrap_or_else(|e| panic!("export: {e}"));
+    let index = index_of(ff, &result.path);
+    Case {
+        plan,
+        result,
+        index,
+    }
+}
+
+/// The first audio stream of `path` decoded to mono f32 at [`RATE`], lined up by timestamps so
+/// that sample 0 is the moment the picture starts (as a player lines them up: an MPEG-TS file
+/// keeps the AAC encoder's priming before it, an MP4 hides it with an edit list).
+fn samples(ff: &Ffmpeg, path: &Path) -> Vec<f32> {
+    let index = index_of(ff, path);
+    let start = index.main_video().map_or(0.0, |v| {
+        let tb = index.streams[v].time_base.unwrap();
+        tb.secs(index.packets[v].iter().map(|p| p.pts).min().unwrap())
+    });
+    let align = format!(
+        "aresample=async=1:min_hard_comp=0.001:first_pts={}",
+        (start * f64::from(RATE)).round() as i64
+    );
+    let out = Command::new(&ff.ffmpeg)
+        .args([
+            "-hide_banner",
+            "-nostdin",
+            "-v",
+            "error",
+            "-copyts",
+            "-i",
+            s(path),
+        ])
+        .args([
+            "-map",
+            "0:a:0",
+            "-af",
+            &align,
+            "-ac",
+            "1",
+            "-ar",
+            &RATE.to_string(),
+        ])
+        .args(["-f", "f32le", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect()
+}
+
+/// The amplitude of the `hz` component in `window` seconds centred at `t` (Goertzel).
+fn amplitude(x: &[f32], hz: f64, t: f64, window: f64) -> f64 {
+    let n = (window * f64::from(RATE)) as usize;
+    let start = ((t - window / 2.0) * f64::from(RATE)).round().max(0.0) as usize;
+    let end = (start + n).min(x.len());
+    if end <= start {
+        return 0.0;
+    }
+    let w = 2.0 * std::f64::consts::PI * hz / f64::from(RATE);
+    let coeff = 2.0 * w.cos();
+    let (mut s1, mut s2) = (0.0f64, 0.0f64);
+    for &v in &x[start..end] {
+        let s0 = f64::from(v) + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    let power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+    2.0 * power.max(0.0).sqrt() / (end - start) as f64
+}
+
+/// Where the source moment `t` lands in the output of `plan` (seconds).
+fn out_time(plan: &ExportPlan, t: f64) -> f64 {
+    for k in &plan.kept {
+        if t >= k.effective.0 && t < k.effective.1 {
+            return k.out_start + (t - k.effective.0);
+        }
+    }
+    panic!("{t} is not kept");
+}
+
+/// The output's sound at output time `t`: (440 Hz, 1000 Hz) amplitudes over 40 ms.
+fn heard(x: &[f32], t: f64) -> (f64, f64) {
+    (amplitude(x, 440.0, t, 0.04), amplitude(x, 1000.0, t, 0.04))
+}
+
+fn assert_original(x: &[f32], t: f64) {
+    let (a, b) = heard(x, t);
+    assert!(
+        a > TONE * 0.8 && b < TONE * 0.05,
+        "at {t:.3}: 440 Hz {a:.4}, 1000 Hz {b:.4}"
+    );
+}
+
+fn assert_clip_alone(x: &[f32], t: f64) {
+    let (a, b) = heard(x, t);
+    assert!(
+        a < TONE * 0.05 && b > TONE * 0.8,
+        "at {t:.3}: 440 Hz {a:.4}, 1000 Hz {b:.4}"
+    );
+}
+
+fn assert_both(x: &[f32], t: f64) {
+    let (a, b) = heard(x, t);
+    assert!(
+        (a - TONE).abs() < TONE * 0.15 && (b - TONE).abs() < TONE * 0.15,
+        "at {t:.3}: 440 Hz {a:.4}, 1000 Hz {b:.4}"
+    );
+}
+
+/// The moment the 1000 Hz tone reaches half its level, searched in 0.5 ms steps around `near`
+/// with 4 ms windows.
+fn onset(x: &[f32], near: f64) -> f64 {
+    let mut t = near - 0.03;
+    while t < near + 0.03 {
+        if amplitude(x, 1000.0, t, 0.004) > TONE * 0.5 {
+            return t;
+        }
+        t += 0.0005;
+    }
+    panic!("no onset near {near}");
+}
+
+fn span(index: &MediaIndex, kind: StreamKind) -> f64 {
+    let i = (0..index.streams.len())
+        .find(|&i| index.streams[i].kind == Some(kind))
+        .expect("stream");
+    let tb = index.streams[i].time_base.unwrap();
+    let pk = &index.packets[i];
+    let first = pk.iter().map(|p| p.pts).min().unwrap().max(0);
+    let end = pk.iter().map(|p| p.pts + p.duration).max().unwrap();
+    tb.secs(end - first)
+}
+
+/// `framemd5` lines of the video stream in copy mode (timestamps, sizes, hashes).
+fn video_packets(ff: &Ffmpeg, path: &Path) -> Vec<String> {
+    let out = Command::new(&ff.ffmpeg)
+        .args(["-hide_banner", "-nostdin", "-v", "error", "-i", s(path)])
+        .args(["-map", "0:v:0", "-c", "copy", "-f", "framemd5", "-"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+fn take(file: &Path, secs: f64, at: f64, mode: ClipMode) -> AudioClip {
+    let mut c = AudioClip::new(file, secs, at, ClipKind::Recording);
+    c.mode = mode;
+    c
+}
+
+fn timeline(clips: Vec<AudioClip>) -> AudioTimeline {
+    let mut t = AudioTimeline::default();
+    for c in clips {
+        t.add(c);
+    }
+    t
+}
+
+#[test]
+fn a_sound_only_change_copies_the_picture_and_replaces_the_take_span() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 12, "mp4", true);
+    let before = fs::read(&src).unwrap();
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 3.0);
+    let out = tempfile::tempdir().unwrap();
+    let t = timeline(vec![take(&wav, 3.0, 5.0, ClipMode::Replace)]);
+    let case = export(&ff, &src, out.path(), &[(0.0, 12.0)], Precision::Fast, &t);
+    assert!(case.plan.identity);
+    assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
+    // The picture is the source's, packet for packet.
+    assert_eq!(
+        video_packets(&ff, &case.result.path),
+        video_packets(&ff, &src)
+    );
+    assert_eq!(fs::read(&src).unwrap(), before, "the source was modified");
+    // The sound: the original, the take alone for its span, the original again.
+    let x = samples(&ff, &case.result.path);
+    for t in [1.0, 4.9, 8.1, 11.5] {
+        assert_original(&x, t);
+    }
+    for t in [5.05, 6.5, 7.95] {
+        assert_clip_alone(&x, t);
+    }
+    // The take starts where it was put, within a couple of milliseconds (its edge fade
+    // reaches half level halfway).
+    let at = onset(&x, 5.0);
+    assert!(
+        (at - (5.0 + EDGE_FADE / 2.0)).abs() < 0.003,
+        "the take starts at {at:.4}"
+    );
+    // Sound and picture end together.
+    let (a, v) = (
+        span(&case.index, StreamKind::Audio),
+        span(&case.index, StreamKind::Video),
+    );
+    assert!((a - v).abs() < 0.03, "audio {a} video {v}");
+}
+
+#[test]
+fn a_mixed_clip_is_added_at_full_level() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 8, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "music.wav", 2.0);
+    let out = tempfile::tempdir().unwrap();
+    let t = timeline(vec![take(&wav, 2.0, 3.0, ClipMode::Mix)]);
+    let case = export(&ff, &src, out.path(), &[(0.0, 8.0)], Precision::Fast, &t);
+    assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
+    let x = samples(&ff, &case.result.path);
+    assert_original(&x, 2.0);
+    for t in [3.1, 4.0, 4.9] {
+        assert_both(&x, t);
+    }
+    assert_original(&x, 5.5);
+    // Muting the original leaves the clip alone over silence.
+    let mut t = t.clone();
+    t.set_original_muted(true);
+    let case = export(&ff, &src, out.path(), &[(0.0, 8.0)], Precision::Fast, &t);
+    let x = samples(&ff, &case.result.path);
+    assert_clip_alone(&x, 4.0);
+    let (a, b) = heard(&x, 6.0);
+    assert!(a < 0.005 && b < 0.005, "silence expected, {a} {b}");
+}
+
+#[test]
+fn a_take_across_a_cut_is_cut_with_the_picture() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 20, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 4.0);
+    let out = tempfile::tempdir().unwrap();
+    // The take covers 6 to 10 s; 8 to 12 s is removed (12 s is a keyframe).
+    let t = timeline(vec![take(&wav, 4.0, 6.0, ClipMode::Replace)]);
+    let case = export(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 8.0), (12.0, 20.0)],
+        Precision::Fast,
+        &t,
+    );
+    assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
+    let x = samples(&ff, &case.result.path);
+    assert_original(&x, out_time(&case.plan, 5.0));
+    assert_clip_alone(&x, out_time(&case.plan, 7.0));
+    assert_clip_alone(&x, out_time(&case.plan, 7.95));
+    assert_original(&x, out_time(&case.plan, 12.1));
+    assert_original(&x, out_time(&case.plan, 19.0));
+    let (a, v) = (
+        span(&case.index, StreamKind::Audio),
+        span(&case.index, StreamKind::Video),
+    );
+    assert!((a - v).abs() < 0.03, "audio {a} video {v}");
+    assert!((v - case.plan.duration).abs() < 0.05);
+}
+
+#[test]
+fn smart_and_exact_cuts_carry_the_new_sound_too() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 20, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0);
+    let index = index_of(&ff, &src);
+    let out = tempfile::tempdir().unwrap();
+    let t = timeline(vec![take(&wav, 2.0, 13.0, ClipMode::Replace)]);
+    for precision in [Precision::Smart, Precision::Exact] {
+        if let Err(why) = ff.supports(precision, &index) {
+            eprintln!("skipped {precision:?}: {why}");
+            continue;
+        }
+        // Cuts between keyframes: the picture is made again around them.
+        let case = export(
+            &ff,
+            &src,
+            out.path(),
+            &[(0.0, 7.5), (12.3, 20.0)],
+            precision,
+            &t,
+        );
+        assert_eq!(case.plan.precision, precision);
+        assert!(
+            case.result.report.ok(),
+            "{precision:?}: {:?}",
+            case.result.report.problems
+        );
+        let x = samples(&ff, &case.result.path);
+        assert_original(&x, out_time(&case.plan, 5.0));
+        assert_original(&x, out_time(&case.plan, 12.5));
+        assert_clip_alone(&x, out_time(&case.plan, 14.0));
+        assert_original(&x, out_time(&case.plan, 16.0));
+        let want = out_time(&case.plan, 13.0) + EDGE_FADE / 2.0;
+        let at = onset(&x, want);
+        assert!(
+            (at - want).abs() < 0.004,
+            "{precision:?}: {at} against {want}"
+        );
+        let (a, v) = (
+            span(&case.index, StreamKind::Audio),
+            span(&case.index, StreamKind::Video),
+        );
+        assert!((a - v).abs() < 0.04, "{precision:?}: audio {a} video {v}");
+    }
+}
+
+#[test]
+fn a_transport_stream_that_starts_late_keeps_the_take_in_place() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 12, "ts", true);
+    let index = index_of(&ff, &src);
+    assert!(index.start_secs > 0.5, "start {}", index.start_secs);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0);
+    let out = tempfile::tempdir().unwrap();
+    let t = timeline(vec![take(&wav, 2.0, 3.0, ClipMode::Replace)]);
+    let case = export(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 6.0), (8.0, 12.0)],
+        Precision::Fast,
+        &t,
+    );
+    assert_eq!(case.result.path.extension().unwrap(), "ts");
+    assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
+    let x = samples(&ff, &case.result.path);
+    assert_original(&x, out_time(&case.plan, 2.0));
+    assert_clip_alone(&x, out_time(&case.plan, 4.0));
+    assert_original(&x, out_time(&case.plan, 9.0));
+    let want = out_time(&case.plan, 3.0) + EDGE_FADE / 2.0;
+    let at = onset(&x, want);
+    assert!((at - want).abs() < 0.004, "{at} against {want}");
+}
+
+#[test]
+fn a_video_without_sound_gets_a_track_for_its_clips() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 8, "mp4", false);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0);
+    let out = tempfile::tempdir().unwrap();
+    let t = timeline(vec![take(&wav, 2.0, 2.0, ClipMode::Mix)]);
+    let case = export(&ff, &src, out.path(), &[(0.0, 8.0)], Precision::Fast, &t);
+    assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
+    let x = samples(&ff, &case.result.path);
+    assert_clip_alone(&x, 3.0);
+    let (a, b) = heard(&x, 6.0);
+    assert!(a < 0.005 && b < 0.005, "silence expected, {a} {b}");
+    let (a, v) = (
+        span(&case.index, StreamKind::Audio),
+        span(&case.index, StreamKind::Video),
+    );
+    assert!((a - v).abs() < 0.03, "audio {a} video {v}");
+}
+
+#[test]
+fn the_preview_renders_the_uncut_mix() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 8, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0);
+    let index = index_of(&ff, &src);
+    let t = timeline(vec![take(&wav, 2.0, 3.0, ClipMode::Replace)]);
+    let out = dir.path().join("preview.wav");
+    let mix = preview_mix(&index, &t);
+    ff.render_mix(&src, &mix, &out, &CancelFlag::new(), &mut |_| {})
+        .unwrap();
+    let x = samples(&ff, &out);
+    assert!(
+        (x.len() as f64 / f64::from(RATE) - index.duration_secs).abs() < 0.002,
+        "{} samples",
+        x.len()
+    );
+    assert_original(&x, 2.0);
+    assert_clip_alone(&x, 4.0);
+    assert_original(&x, 6.0);
+    // The file's length as ffprobe says it, for a dropped file.
+    let secs = ff.audio_secs(&wav, &CancelFlag::new()).unwrap();
+    assert!((secs - 2.0).abs() < 0.01, "{secs}");
+    assert_eq!(
+        ff.audio_secs(&dir.path().join("nothing.wav"), &CancelFlag::new()),
+        None
+    );
+}

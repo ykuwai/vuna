@@ -52,8 +52,8 @@ pub use job::ExportJob;
 pub use leftovers::TempLedger;
 pub use peaks::{PeakBuilder, Peaks};
 pub use plan::{
-    ExportPlan, KeptPlan, PacketRange, PlanError, PlanOptions, PlanWarning, Precision, Selector,
-    StartSnap, StreamPlan, VideoPiece, plan,
+    AudioMix, ExportPlan, KeptPlan, PacketRange, PlanError, PlanOptions, PlanWarning, Precision,
+    Selector, StartSnap, StreamPlan, VideoPiece, plan,
 };
 pub use sidecar::{EditState, Sidecar};
 pub use store::{EditStore, IndexEntry, Listed};

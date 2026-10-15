@@ -61,6 +61,7 @@ fn plan(precision: Precision, duration: f64, audio: usize) -> ExportPlan {
         seek_to: None,
         warnings: vec![],
         identity: false,
+        audio_mix: None,
     }
 }
 

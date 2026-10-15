@@ -21,6 +21,7 @@
 
 mod command;
 mod locate;
+mod mix;
 mod run;
 mod smart;
 mod verify;
@@ -270,6 +271,26 @@ impl Backend for Ffmpeg {
             Precision::Exact => command::exact_container(&request.source, index, &self.caps),
             _ => naming::container_for(&request.source, &index.format_name),
         };
+        if let Some(mix) = &plan.audio_mix {
+            let (ok, name) = if container.muxer == "webm" {
+                (self.caps.libopus, "libopus")
+            } else {
+                (self.caps.aac, "aac")
+            };
+            if !ok {
+                return Err(ExportError::Unsupported(format!(
+                    "this ffmpeg has no {name} encoder for the new sound"
+                )));
+            }
+            for c in &mix.timeline.clips {
+                if !c.muted && !c.file.exists() {
+                    return Err(ExportError::Unsupported(format!(
+                        "the sound file {} is missing",
+                        c.file.display()
+                    )));
+                }
+            }
+        }
         let dir = request
             .dest_dir
             .clone()
