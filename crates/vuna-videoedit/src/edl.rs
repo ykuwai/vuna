@@ -238,6 +238,44 @@ impl EditList {
         changed.then_some(found).flatten()
     }
 
+    /// Removes the range `[from, to)` (the segments are split at its ends), as one undo step.
+    /// Everything else stays as it is. Returns the segments that now make up the range, or
+    /// `None` when nothing changed (a range shorter than [`MIN_SEGMENT`], or one that was
+    /// removed already).
+    pub fn remove_range(&mut self, from: f64, to: f64) -> Option<std::ops::Range<usize>> {
+        let (from, to) = (from.max(0.0), to.min(self.duration));
+        if to - from < MIN_SEGMENT {
+            return None;
+        }
+        let mut found = None;
+        let changed = self.one_step(|e| {
+            let before = e.kept_ranges();
+            let first = if from <= MIN_SEGMENT {
+                Some(0)
+            } else {
+                e.boundary_at(from)
+            };
+            let end = if to >= e.duration - MIN_SEGMENT {
+                Some(e.segments.len())
+            } else {
+                e.boundary_at(to)
+            };
+            let (Some(first), Some(end)) = (first, end) else {
+                return false;
+            };
+            if first >= end {
+                return false;
+            }
+            e.segments[first..end]
+                .iter_mut()
+                .for_each(|s| s.kept = false);
+            found = Some(first..end);
+            // Splitting inside a part that was removed already is no change.
+            e.kept_ranges() != before
+        });
+        changed.then_some(found).flatten()
+    }
+
     /// Removes the boundary between segment `i` and `i + 1`; the merged segment takes the state
     /// of segment `i`.
     pub fn merge_with_next(&mut self, i: usize) -> bool {
@@ -469,6 +507,28 @@ mod tests {
         assert!(!e.is_modified());
         assert_eq!(e.kept_ranges(), vec![(0.0, 100.0)]);
         assert!(!e.toggle(7));
+    }
+
+    #[test]
+    fn a_range_in_the_middle_is_removed_as_one_step() {
+        let mut e = EditList::new(100.0);
+        assert_eq!(e.remove_range(30.0, 40.0), Some(1..2));
+        assert_eq!(kept_flags(&e), vec![true, false, true]);
+        assert_eq!(e.kept_ranges(), vec![(0.0, 30.0), (40.0, 100.0)]);
+        // Again is no change, and so is a range too short to see.
+        assert_eq!(e.remove_range(32.0, 38.0), None);
+        assert_eq!(e.remove_range(60.0, 60.001), None);
+        // The ends of the video need no split.
+        assert_eq!(e.remove_range(-5.0, 10.0), Some(0..1));
+        assert_eq!(e.kept_ranges(), vec![(10.0, 30.0), (40.0, 100.0)]);
+        assert!(e.remove_range(90.0, 120.0).is_some());
+        assert_eq!(e.kept_ranges(), vec![(10.0, 30.0), (40.0, 90.0)]);
+        // One undo step each.
+        assert!(e.undo());
+        assert_eq!(e.kept_ranges(), vec![(10.0, 30.0), (40.0, 100.0)]);
+        assert!(e.undo());
+        assert!(e.undo());
+        assert!(!e.is_modified());
     }
 
     #[test]

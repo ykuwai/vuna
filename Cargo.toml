@@ -43,6 +43,14 @@ dbg_macro = "warn"
 [patch.crates-io]
 i-slint-backend-winit = { path = "third_party/i-slint-backend-winit" }
 
+# The debug build was 55 GB in target/: most of it is debug info (and the incremental cache that
+# grows with it). Line tables keep backtraces readable; the dependencies get none.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

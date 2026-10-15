@@ -101,6 +101,8 @@ struct Editor {
     anchor: Option<usize>,
     /// The in-point set with I, waiting for O.
     mark_in: Option<f64>,
+    /// The range dragged on the strip (start before end): Delete removes it, the tools act on it.
+    range: Option<(f64, f64)>,
     view: (f64, f64),
     strip_px: f64,
     /// The strip's height, in steps of 24 px so dragging the band does not remake the frames at
@@ -133,6 +135,7 @@ struct Pushed {
     strip_h: u64,
     selected: Vec<usize>,
     mark_in: Option<u64>,
+    range: Option<(u64, u64)>,
     load_state: i32,
     precision: Precision,
     plans_for: u64,
@@ -329,6 +332,7 @@ impl Editor {
             selected: Vec::new(),
             anchor: None,
             mark_in: None,
+            range: None,
             view: full,
             strip_px: 800.0,
             strip_h: 64.0,
@@ -403,6 +407,7 @@ impl Editor {
 
     fn changed(&mut self) {
         self.version += 1;
+        self.range = None;
         let n = self.edl.segments().len();
         self.selected.retain(|&i| i < n);
         if self.anchor.is_some_and(|i| i >= n) {
@@ -468,6 +473,41 @@ impl Editor {
         let add = self.edl.is_modified();
         if let Some(range) = self.edl.keep_range(from, to, add) {
             self.select(range.collect());
+        }
+        self.changed();
+    }
+
+    /// The range dragged on the strip, ends swapped when needed and put onto close keyframes.
+    /// A range too short to see is no range.
+    fn set_range(&mut self, a: f64, b: f64) {
+        let total = self.edl.duration();
+        let (a, b) = (a.clamp(0.0, total), b.clamp(0.0, total));
+        let (a, b) = (self.snapped(a.min(b)), self.snapped(a.max(b)));
+        let range = (b - a > self.frame * 0.5).then_some((a, b));
+        if self.range != range {
+            self.range = range;
+            self.selected.clear();
+            self.anchor = None;
+            self.previewing = false;
+            self.pushed = None;
+        }
+    }
+
+    /// Removes the dragged range (split at its ends), as one undo step.
+    fn remove_dragged_range(&mut self) {
+        let Some((a, b)) = self.range else { return };
+        if let Some(r) = self.edl.remove_range(a, b) {
+            self.select(r.collect());
+        }
+        self.changed();
+    }
+
+    /// Keeps only the dragged range, or adds it to what is kept when something is removed.
+    fn keep_dragged_range(&mut self) {
+        let Some((a, b)) = self.range else { return };
+        let add = self.edl.is_modified();
+        if let Some(r) = self.edl.keep_range(a, b, add) {
+            self.select(r.collect());
         }
         self.changed();
     }
@@ -707,6 +747,9 @@ impl App {
                     e.changed();
                 }
             }
+            EditKey::Remove if e.range.is_some() => {
+                e.remove_dragged_range();
+            }
             EditKey::Remove => {
                 let chosen = e.targets(position);
                 if e.edl.toggle_many(&chosen) {
@@ -725,6 +768,9 @@ impl App {
                 let all = (0..e.edl.segments().len()).collect();
                 e.select(all);
                 e.pushed = None;
+            }
+            EditKey::KeepOnly if e.range.is_some() => {
+                e.keep_dragged_range();
             }
             EditKey::KeepOnly => {
                 let chosen = e.targets(position);
@@ -968,6 +1014,9 @@ impl App {
         };
         let t = t.clamp(0.0, e.edl.duration());
         let i = e.edl.segment_at(t);
+        if mode != 3 || !e.range.is_some_and(|(a, b)| t >= a && t <= b) {
+            e.range = None;
+        }
         match mode {
             1 => {
                 match e.selected.binary_search(&i) {
@@ -996,6 +1045,15 @@ impl App {
         if mode == 0 || mode == 3 {
             self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
         }
+        self.video_edit_sync();
+    }
+
+    /// A drag on the strip from `a` to `b` seconds.
+    fn video_edit_range(&mut self, a: f64, b: f64) {
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        e.set_range(a, b);
         self.video_edit_sync();
     }
 
@@ -1300,6 +1358,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         strip_h: e.strip_h as u64,
         selected: e.selected.clone(),
         mark_in: e.mark_in.map(f64::to_bits),
+        range: e.range.map(|(a, b)| (a.to_bits(), b.to_bits())),
         load_state: e.load_state(),
         precision: e.effective(),
         plans_for: e.plans_for,
@@ -1364,6 +1423,8 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_has_selection(!e.selected.is_empty());
     st.set_selected_count(e.selected.len() as i32);
     st.set_mark_in(e.mark_in.map_or(-1.0, |t| t as f32));
+    st.set_range_start(e.range.map_or(-1.0, |r| r.0 as f32));
+    st.set_range_end(e.range.map_or(-1.0, |r| r.1 as f32));
     st.set_mark_in_text(e.mark_in.map(fine_clock).unwrap_or_default().into());
     st.set_can_undo(e.edl.can_undo());
     st.set_can_redo(e.edl.can_redo());
@@ -1680,6 +1741,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_scroll(move |fraction| a.borrow_mut().video_edit_scroll(f64::from(fraction)));
     let a = app.clone();
     st.on_pick(move |t, mode| a.borrow_mut().video_edit_pick(f64::from(t), mode));
+    let a = app.clone();
+    st.on_range(move |from, to| a.borrow_mut().video_edit_range(f64::from(from), f64::from(to)));
     let a = app.clone();
     st.on_scrub(move |t| a.borrow_mut().video_edit_scrub(f64::from(t)));
     let a = app.clone();
