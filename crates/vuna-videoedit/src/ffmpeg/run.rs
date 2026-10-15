@@ -268,6 +268,62 @@ pub fn run_ffmpeg(
     }
 }
 
+/// Runs `cmd` and hands its stdout to `sink` in blocks as it arrives (for decoded audio).
+/// Cancel is checked between blocks and at least every 100 ms while ffmpeg is quiet; a cancelled
+/// child is killed and waited for.
+pub fn run_stream(
+    cmd: &mut Command,
+    cancel: &CancelFlag,
+    sink: &mut dyn FnMut(&[u8]),
+) -> Result<(), ExportError> {
+    if cancel.is_cancelled() {
+        return Err(ExportError::Cancelled);
+    }
+    let mut child = spawn(cmd)?;
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let tail = LogTail::start(stderr);
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(8);
+    let reader = thread::spawn(move || {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match stdout.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    loop {
+        if cancel.is_cancelled() {
+            kill_and_wait(&mut child);
+            let _ = reader.join();
+            let _ = tail.finish();
+            return Err(ExportError::Cancelled);
+        }
+        match rx.recv_timeout(POLL) {
+            Ok(block) => sink(&block),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let _ = reader.join();
+    let status = child.wait().map_err(|source| ExportError::Io {
+        op: "wait for",
+        path: cmd.get_program().into(),
+        source,
+    })?;
+    let log = tail.finish();
+    if status.success() {
+        Ok(())
+    } else {
+        Err(failure(status, log))
+    }
+}
+
 /// Runs `program args`, returns its stdout. For ffprobe. Cancel is checked at least every
 /// 100 ms. A failing run is an [`ExportError::Ffmpeg`] with the end of stderr.
 pub fn run_capture(

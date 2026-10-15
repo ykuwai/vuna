@@ -25,7 +25,7 @@ use vuna_core::{Clock, MediaId, PlayerCommand, SeekTarget, TabId};
 use vuna_videoedit::edl::{neighbour_keyframes, snap};
 use vuna_videoedit::{
     Backend, CancelFlag, EditList, ExportError, ExportJob, ExportPlan, ExportRequest, ExportResult,
-    Ffmpeg, MediaIndex, PlanError, PlanOptions, PlanWarning, Precision, StreamKind, TempLedger,
+    Ffmpeg, MediaIndex, Peaks, PlanError, PlanOptions, PlanWarning, Precision, StreamKind, TempLedger,
     VerifyProblem, naming, plan,
 };
 
@@ -119,6 +119,12 @@ struct Editor {
     sheet_open: bool,
     job: Job,
     thumbs: Option<ChapterThumbs>,
+    /// The waveform behind the strip: read on a worker thread of its own once the index says
+    /// there is audio, stopped when the editor goes. Nothing is shown (and nothing said) when
+    /// there is no audio or no ffmpeg.
+    wave: Wave,
+    /// Wakes the window when the waveform is ready (none in tests).
+    wake: Option<slint::Weak<AppWindow>>,
     /// Bumped on every change of the edit list.
     version: u64,
     /// What the window last got, so an unchanged state is not pushed again.
@@ -299,7 +305,9 @@ impl Editor {
         ui: &slint::Weak<AppWindow>,
     ) -> Editor {
         let load = start_load(&path, ui);
-        Editor::with_load(tab, path, duration, edl, load)
+        let mut e = Editor::with_load(tab, path, duration, edl, load);
+        e.wake = Some(ui.clone());
+        e
     }
 
     /// An editor whose index comes through `load`.
@@ -340,6 +348,8 @@ impl Editor {
             sheet_open: false,
             job: Job::Idle,
             thumbs: None,
+            wave: Wave::default(),
+            wake: None,
             version: 0,
             pushed: None,
         }
@@ -396,6 +406,10 @@ impl Editor {
         if let Ok(tools) = find_tools() {
             self.smart_ok = tools.supports(Precision::Smart, &index).is_ok();
             self.exact_ok = tools.supports(Precision::Exact, &index).is_ok();
+        }
+        let has_audio = index.streams.iter().any(|s| s.kind == Some(StreamKind::Audio));
+        if has_audio && let Some(wake) = self.wake.clone() {
+            self.wave.start(&self.path, index.duration_secs, wake);
         }
         self.index = Some(index);
         self.version += 1;
@@ -532,6 +546,48 @@ impl Editor {
             })
             .filter(|(s, e, _)| e > s)
             .collect()
+    }
+}
+
+/// The waveform's reader. Dropping it stops the ffmpeg it started.
+#[derive(Default)]
+struct Wave {
+    cancel: CancelFlag,
+    ready: Arc<Mutex<Option<Arc<Peaks>>>>,
+    /// Told to the window as `wave-id` (never 0).
+    id: i32,
+    peaks: Option<Arc<Peaks>>,
+}
+
+impl Wave {
+    fn start(&mut self, path: &Path, duration: f64, wake: slint::Weak<AppWindow>) {
+        let (out, cancel, path) = (self.ready.clone(), self.cancel.clone(), path.to_path_buf());
+        crate::spawn::named("vuna-edit-wave", move || {
+            let Ok(tools) = find_tools() else { return };
+            // An eject waits for this read (see `volumes::pending_work`).
+            let _reading = crate::volumes::read_guard(&path);
+            if let Ok(Some(peaks)) = tools.waveform(&path, duration, &cancel) {
+                *out.locked() = Some(Arc::new(peaks));
+                crate::app::notify::tick(&wake);
+            }
+        });
+    }
+
+    /// Takes the peaks once the worker has them.
+    fn pick_up(&mut self) {
+        if self.peaks.is_none()
+            && let Some(p) = self.ready.locked().take()
+        {
+            static NEXT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
+            self.id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.peaks = Some(p);
+        }
+    }
+}
+
+impl Drop for Wave {
+    fn drop(&mut self) {
+        self.cancel.cancel();
     }
 }
 
@@ -1318,6 +1374,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     // Frames arrive on their own: the strip's are looked at on every sync while the editor
     // shows (cheap, `ChapterThumbs` keeps the images it made).
     push_frames(e, ui);
+    push_wave(e, ui);
     if same {
         return;
     }
@@ -1525,6 +1582,28 @@ fn push_frames(e: &mut Editor, ui: &AppWindow) {
         return;
     }
     st.set_thumbs(ModelRc::new(VecModel::from(model)));
+}
+
+/// The waveform, once, and again when another editor comes to the front.
+fn push_wave(e: &mut Editor, ui: &AppWindow) {
+    e.wave.pick_up();
+    let st = ui.global::<VideoEditState>();
+    if st.get_wave_id() == e.wave.id {
+        return;
+    }
+    st.set_wave_id(e.wave.id);
+    match &e.wave.peaks {
+        Some(p) => {
+            st.set_wave_commands(p.outline().into());
+            st.set_wave_buckets(p.levels.len() as f32);
+            st.set_wave_span(p.span_secs() as f32);
+        }
+        None => {
+            st.set_wave_commands(SharedString::default());
+            st.set_wave_buckets(0.0);
+            st.set_wave_span(0.0);
+        }
+    }
 }
 
 /// The places where the output is cut, as the sheet lists them: the first few, then a count.
