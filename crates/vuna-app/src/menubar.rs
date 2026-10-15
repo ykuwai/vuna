@@ -82,7 +82,7 @@ pub fn state_of(app: &App, ui: &AppWindow, windows: usize) -> State {
         windows,
         has_path: ctx.has_media || ctx.photo,
         ctx,
-        fullscreen: ui.window().is_fullscreen(),
+        fullscreen: crate::app::chrome_fullscreen(ui),
         paused: front.is_none_or(|t| t.state.paused || t.state.eof),
         looping: front.is_some_and(|t| t.sync.looping),
         maximized: ui.window().is_maximized(),

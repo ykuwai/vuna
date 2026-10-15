@@ -197,7 +197,7 @@ impl App {
         }
         let fullscreen = !quiet
             && self.prefs.borrow().slideshow_fullscreen
-            && !self.ui().window().is_fullscreen();
+            && !crate::app::chrome_fullscreen(&self.ui());
         tracing::info!(
             "slideshow started: {} s, {}, {}",
             settings.interval.as_secs(),
@@ -405,7 +405,7 @@ impl App {
         if Some(run.owner) == self.viewer_owner() {
             self.with_photo(|s, _| s.set_ahead(None));
         }
-        if run.fullscreen && self.ui().window().is_fullscreen() {
+        if run.fullscreen && crate::app::chrome_fullscreen(&self.ui()) {
             self.toggle_fullscreen();
         }
         if let Some(text) = note {

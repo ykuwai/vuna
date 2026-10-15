@@ -266,6 +266,8 @@ export global Theme {
 
     // Motion (Material 3 / YouTube)
     out property <duration> show: 250ms;
+    // The side panel sliding in and out: longer than `show`, with `Ease.panel`.
+    out property <duration> panel: 340ms;
     out property <duration> hide: 100ms;
     out property <duration> hover: 200ms;
     out property <duration> quick: 120ms;
@@ -327,6 +329,9 @@ export global Ease {
     out property <easing> decelerate: cubic-bezier(0, 0, 0.2, 1);
     out property <easing> accelerate: cubic-bezier(0.4, 0, 1, 1);
     out property <easing> standard: cubic-bezier(0.2, 0, 0, 1);
+    // The side panel: `standard` does nearly all of its travel in the first 60 ms, so a panel
+    // looks like it pops. This one starts gently and settles slowly.
+    out property <easing> panel: cubic-bezier(0.3, 0, 0.1, 1);
     out property <easing> seek: cubic-bezier(0.05, 0, 0, 1);
     // Tabs sliding and resizing: a plain ease-out, like Chrome's tab strip (gentler at the
     // start than `standard`, so the motion reads as a slide rather than a jump).

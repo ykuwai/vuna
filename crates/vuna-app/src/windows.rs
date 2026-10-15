@@ -340,7 +340,7 @@ pub fn drop_candidates() -> Vec<crate::tabdrag::Candidate> {
             // Each window is measured by its own layout: a strip along the top, or a column.
             let line = crate::tabdrive::line_of(&e.ui);
             let strip_h = f64::from(e.ui.get_strip_h()) * scale;
-            let strip = if window.is_fullscreen() {
+            let strip = if crate::app::chrome_fullscreen(&e.ui) {
                 Rect::default()
             } else if line.vertical {
                 Rect::new(

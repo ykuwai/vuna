@@ -211,8 +211,12 @@ export component SeekBar inherits Rectangle {
 
     // Hover preview: thumbnail + "time · chapter"
     preview := Rectangle {
-        property <length> tw: 240px;
-        property <length> th: self.tw / root.thumbnail-aspect;
+        // A 16:9 picture is 240 x 135. A taller picture (portrait video) keeps that height and
+        // gets narrower instead of growing past the window.
+        property <length> th: min(240px / root.thumbnail-aspect, 135px);
+        property <length> pw: self.th * root.thumbnail-aspect;
+        // The box is at least as wide as the time pill under the picture.
+        property <length> tw: max(self.pw, label.preferred-width + 20px);
         visible: self.opacity > 0;
         // A bar this narrow (the small picture in picture window) has no room for a picture
         // that is half of its width.
@@ -225,6 +229,8 @@ export component SeekBar inherits Rectangle {
 
         Rectangle {
             y: 0;
+            x: (parent.width - self.width) / 2;
+            width: parent.pw;
             height: parent.th;
             border-radius: Theme.radius-control;
             clip: true;

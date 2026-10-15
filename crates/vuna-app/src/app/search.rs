@@ -81,7 +81,7 @@ impl App {
     /// `/`: to the search box (leaving full screen, where the title bar is hidden).
     pub fn focus_search(&mut self) {
         let ui = self.ui();
-        if ui.window().is_fullscreen() {
+        if crate::app::chrome_fullscreen(&ui) {
             self.toggle_fullscreen();
         }
         ui.set_menu_open(false);
