@@ -68,13 +68,17 @@ fn dragging_changes_a_close_keyframe_or_adds_one() {
         10.0,
         Rect::new(0.0, 0.0, 0.2, 0.2),
     );
-    // A still mask just moves, wherever the playhead is.
-    m.set_key(5.0, Rect::new(0.4, 0.4, 0.2, 0.2), 0.05);
+    // Dragged at its own keyframe's moment, a still mask just moves.
+    m.set_key(0.02, Rect::new(0.4, 0.4, 0.2, 0.2), 0.05);
     assert_eq!(m.keyframes.len(), 1);
     assert_eq!(m.keyframes[0].t, 0.0);
     assert!(close(m.rect_at(5.0), Rect::new(0.4, 0.4, 0.2, 0.2)));
-    // Once it moves, a drag elsewhere adds a keyframe and one near a keyframe changes it.
-    m.insert_key(4.0, Rect::new(0.6, 0.4, 0.2, 0.2));
+    assert!(!m.moves());
+    // Dragged at another moment, it gets a keyframe there and moves.
+    assert_eq!(m.set_key(4.0, Rect::new(0.6, 0.4, 0.2, 0.2), 0.05), 1);
+    assert!(m.moves());
+    assert!(close(m.rect_at(2.0), Rect::new(0.5, 0.4, 0.2, 0.2)));
+    // A drag elsewhere adds a keyframe and one near a keyframe changes it.
     assert_eq!(m.set_key(8.0, Rect::new(0.7, 0.7, 0.2, 0.2), 0.05), 2);
     assert_eq!(m.set_key(4.02, Rect::new(0.5, 0.5, 0.2, 0.2), 0.05), 1);
     assert_eq!(m.keyframes.len(), 3);

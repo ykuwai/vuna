@@ -512,6 +512,12 @@ impl Player {
         let _ = self.set_async("sub-margin-y", margin.round() as i64);
     }
 
+    /// The video filters (mpv's `vf`, in mpv's option syntax), as the video editor's masks use
+    /// them to show what the export will draw. An empty string removes them.
+    pub fn set_video_filter(&self, filters: &str) {
+        let _ = self.command_async(&["set", "vf", filters]);
+    }
+
     /// Plays every file over and over (`loop-file`), for previews: they never run out.
     pub fn set_looping(&self, on: bool) {
         let _ = self.set_async("loop-file", if on { "inf" } else { "no" });

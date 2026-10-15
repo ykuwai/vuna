@@ -44,6 +44,7 @@ import { PhotoEditState } from "photoedit.slint";
 import { PhotoExportSheet, PhotoExportState } from "photoexport.slint";
 import { ScrollKeys } from "scrollkeys.slint";
 import { EditPanel, ExportStopConfirm, VideoEditState, EditSegment, EditThumb, EditMark } from "videoedit.slint";
+import { MaskOverlay, MaskState } from "masks.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
 // come from the system's fonts as before. SIL Open Font License, see assets/fonts.
 import "../../../assets/fonts/Inter-Regular.ttf";
@@ -66,6 +67,7 @@ export { ShuffleFade } from "shuffle.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
 export { SlideshowState } from "slideshow.slint";
 export { VideoEditState, EditSegment, EditThumb, EditMark, ExportProblem } from "videoedit.slint";
+export { MaskState, MaskBar, MaskBox } from "masks.slint";
 export { VideoEditsState, VideoEditRow } from "videoedits.slint";
 export { PhotoEditState } from "photoedit.slint";
 export { PhotoExportState } from "photoexport.slint";
@@ -1017,6 +1019,17 @@ export component AppWindow inherits Window {
         open-list(tab) => {
             root.panel-tab = tab;
             root.panel-open = true;
+        }
+    }
+
+    // ---- the video editor's masks over the picture (masks.slint) ----
+    if root.edit-inset > 0 && (MaskState.count > 0 || MaskState.picking): MaskOverlay {
+        x: root.left-shown;
+        y: root.top-inset;
+        width: root.video-shown-width;
+        height: root.height - root.top-inset - root.edit-inset;
+        focus-keys => {
+            keys.focus();
         }
     }
 
