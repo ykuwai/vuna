@@ -59,6 +59,8 @@ export component Toasts inherits Rectangle {
     in property <image> bezel-icon;
     in property <string> bezel-text;
     in property <int> bezel-seq;
+    // How long a flash stays before it fades.
+    in property <duration> bezel-hold: 450ms;
     // Stays while a video is held at its end; empty hides it.
     in property <string> end-hint;
     // The ring beside the hint: it sweeps once over `end-ring-ms` (0 = no ring). The hold had
@@ -226,7 +228,7 @@ export component Toasts inherits Rectangle {
         }
     }
     bezel-timer := Timer {
-        interval: 450ms;
+        interval: root.bezel-hold;
         running: false;
         triggered => {
             bezel.on = false;

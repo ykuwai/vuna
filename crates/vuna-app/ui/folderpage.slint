@@ -4,6 +4,7 @@
 // a videos-only page leaves out.
 
 import { CardGrid } from "videocards.slint";
+import { DetailList, FolderList, FolderTools } from "detaillist.slint";
 import { FolderGrid, HiddenFold } from "folders.slint";
 import { FolderTile, PhotoSlot, RecentItem } from "types.slint";
 import { GhostButton, LinkButton, SectionTitle } from "pageparts.slint";
@@ -11,7 +12,7 @@ import { Icon, Icons } from "icons.slint";
 import { JustifiedGrid } from "justifiedgrid.slint";
 import { FolderToolbar } from "listtoolbar.slint";
 import { KindNames } from "sorts.slint";
-import { Theme } from "theme.slint";
+import { Ease, Theme } from "theme.slint";
 
 export component FolderPage inherits VerticalLayout {
     in property <[RecentItem]> page-videos;
@@ -22,6 +23,24 @@ export component FolderPage inherits VerticalLayout {
     in property <bool> page-gone;
     in property <string> gone-name;
     callback reload;
+    // Switching between the grid and the list: what is listed fades in instead of changing at
+    // once.
+    property <bool> view: FolderTools.list-view;
+    property <bool> settling;
+    property <float> view-opacity: root.settling ? 0 : 1;
+    animate view-opacity { duration: root.settling ? 0ms : 220ms; easing: Ease.decelerate; }
+    changed view => {
+        root.settling = true;
+        settle.running = true;
+    }
+    settle := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.settling = false;
+        }
+    }
     // Still reading after this long: the drive may just be slow.
     property <bool> slow;
     changed page-loading => {
@@ -129,7 +148,22 @@ export component FolderPage inherits VerticalLayout {
         if root.page-folders.length > 0: SectionTitle {
             text: @tr("Folders");
         }
-        if root.page-folders.length > 0: FolderGrid {
+        if FolderTools.list-view && root.page-folders.length > 0: FolderList {
+            tiles: root.page-folders;
+            thumb-level: root.thumb-level;
+            opacity: root.view-opacity;
+            open(i) => {
+                root.open-subfolder(i);
+            }
+            open-new(i) => {
+                root.open-subfolder-new(i);
+            }
+            menu(i, x, y) => {
+                root.subfolder-menu(i, x, y);
+            }
+        }
+        if !FolderTools.list-view && root.page-folders.length > 0: FolderGrid {
+            opacity: root.view-opacity;
             tiles: root.page-folders;
             open(i) => {
                 root.open-subfolder(i);
@@ -144,9 +178,8 @@ export component FolderPage inherits VerticalLayout {
         if root.page-folders.length > 0 && root.page-videos.length > 0: SectionTitle {
             text: root.folder-kinds == 1 ? @tr("Videos") : root.folder-kinds == 2 ? @tr("Photos") : @tr("Videos and photos");
         }
-        // Which kinds, the order and the size of the thumbnails. Without two kinds to choose
-        // between, or anything to order or size, there is nothing to put here.
-        if root.folder-present == 3 || root.page-videos.length > 0 || root.page-folders.length > 0 || root.include-subfolders: FolderToolbar {
+        // Which kinds, the order, the size of the thumbnails, and the grid/list switch.
+        FolderToolbar {
             kinds: root.folder-kinds;
             present: root.folder-present;
             count: root.page-videos.length - root.page-hidden;
@@ -218,7 +251,24 @@ export component FolderPage inherits VerticalLayout {
                 }
             }
         }
-        if root.page-videos.length - root.page-hidden > 0: JustifiedGrid {
+        if FolderTools.list-view && root.page-videos.length - root.page-hidden > 0: DetailList {
+            items: root.page-videos;
+            count: root.page-videos.length - root.page-hidden;
+            sort-index: root.folder-base-sort;
+            opacity: root.view-opacity;
+            thumb-level: root.thumb-level;
+            open(i) => {
+                root.open-page-video(i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-2, i, x, y);
+            }
+            reveal(y, h) => {
+                root.reveal(y, h);
+            }
+        }
+        if !FolderTools.list-view && root.page-videos.length - root.page-hidden > 0: JustifiedGrid {
+            opacity: root.view-opacity;
             items: root.page-videos;
             slots: root.photo-slots;
             ghosts: root.photo-ghosts;
@@ -252,7 +302,23 @@ export component FolderPage inherits VerticalLayout {
             count: root.page-hidden;
             open <=> root.page-hidden-open;
         }
-        if root.page-hidden > 0 && root.page-hidden-open: CardGrid {
+        if FolderTools.list-view && root.page-hidden > 0 && root.page-hidden-open: DetailList {
+            items: root.page-videos;
+            first: root.page-videos.length - root.page-hidden;
+            count: root.page-hidden;
+            header: false;
+            thumb-level: root.thumb-level;
+            open(i) => {
+                root.open-page-video(i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-2, i, x, y);
+            }
+            reveal(y, h) => {
+                root.reveal(y, h);
+            }
+        }
+        if !FolderTools.list-view && root.page-hidden > 0 && root.page-hidden-open: CardGrid {
             items: root.page-videos;
             first: root.page-videos.length - root.page-hidden;
             removable: false;

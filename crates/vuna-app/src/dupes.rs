@@ -943,6 +943,99 @@ impl vuna_library::Trasher for TrashCan {
     }
 }
 
+/// Whether the OS trash can give a file back to the program that put it there (not the Finder's
+/// Trash: there the file can only be dragged out by hand).
+pub const CAN_PUT_BACK: bool = cfg!(any(
+    target_os = "windows",
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
+));
+
+/// Puts the files that were moved to the trash since `since` (seconds since the epoch) back where
+/// they were. Returns the files that are back and how many could not be: not in the trash any
+/// more, or something new has taken the old name. A file that is not back is left in the trash.
+#[cfg(any(
+    target_os = "windows",
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
+))]
+pub fn put_back(paths: &[PathBuf], since: i64) -> (Vec<PathBuf>, usize) {
+    let items = match trash::os_limited::list() {
+        Ok(items) => items,
+        Err(e) => {
+            tracing::warn!("trash list: {e}");
+            return (Vec::new(), paths.len());
+        }
+    };
+    let mut chosen: Vec<(PathBuf, trash::TrashItem)> = Vec::new();
+    for path in paths {
+        // The newest copy of that name from that folder (older ones are other files).
+        let best = items
+            .iter()
+            .filter(|item| item.time_deleted >= since && same_file(&item.original_path(), path))
+            .max_by_key(|item| item.time_deleted);
+        if let Some(item) = best {
+            chosen.push((path.clone(), item.clone()));
+        }
+    }
+    let mut back = Vec::new();
+    let mut failed = paths.len() - chosen.len();
+    for (path, item) in chosen {
+        // One at a time: a name that is taken again must not stop the others.
+        if path.exists() {
+            failed += 1;
+            continue;
+        }
+        match trash::os_limited::restore_all([item]) {
+            Ok(()) => back.push(path),
+            Err(e) => {
+                tracing::warn!("restore {}: {e}", path.display());
+                failed += 1;
+            }
+        }
+    }
+    (back, failed)
+}
+
+#[cfg(not(any(
+    target_os = "windows",
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
+)))]
+pub fn put_back(paths: &[PathBuf], _since: i64) -> (Vec<PathBuf>, usize) {
+    (Vec::new(), paths.len())
+}
+
+/// The same path, as the OS spells it (Windows ignores case in file names).
+#[cfg(any(
+    target_os = "windows",
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
+))]
+fn same_file(a: &Path, b: &Path) -> bool {
+    if cfg!(windows) {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    } else {
+        a == b
+    }
+}
+
 /// Refuses a file the OS trash could not hold. On Windows the recycle bin only exists on fixed
 /// local disks: for a network share or a removable drive the shell would delete the file for good
 /// (`FOF_NO_UI` keeps it from asking, and `FOF_WANTNUKEWARNING` only partly brings the prompt

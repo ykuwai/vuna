@@ -32,8 +32,6 @@ export global Selection {
     // 2 nothing is playing): see `selection::Blocked`.
     in-out property <int> playlist-block;
     in-out property <int> queue-block;
-    // Goes up when the Delete key asks for the trash: the bar opens the question at its button.
-    in-out property <int> trash-serial;
     // Whether the file is picked; `rev` is passed so the answer is asked for again.
     pure callback has(string, int) -> bool;
     // A card of the list `list` (its section) at `index` was clicked to pick: 0 takes it or
@@ -171,6 +169,8 @@ export global HistoryUndo {
     in-out property <string> text;
     // Goes up for every removal: the note shows again and its time starts over.
     in-out property <int> serial;
+    // How long the note stays up.
+    in-out property <duration> hold: 7s;
     callback undo();
     // The time to undo ran out: what was kept can go.
     callback expired();
@@ -186,7 +186,7 @@ export component UndoToast inherits Rectangle {
         timer.running = true;
     }
     timer := Timer {
-        interval: 7s;
+        interval: HistoryUndo.hold;
         running: false;
         triggered => {
             self.running = false;
@@ -365,14 +365,6 @@ export component SelectionBar inherits Rectangle {
     property <string> summary: Selection.videos > 0 && Selection.photos > 0
         ? @tr("{} videos and {} photos selected", Selection.videos, Selection.photos)
         : @tr("{} selected", Selection.count);
-
-    // The Delete key: the question opens at the trash button.
-    property <int> trash-serial: Selection.trash-serial;
-    changed trash-serial => {
-        if root.shown {
-            Selection.act("trash", trash-btn.absolute-position.x, trash-btn.absolute-position.y);
-        }
-    }
 
     bar-row := HorizontalLayout {
         padding-left: Theme.gap-m;
