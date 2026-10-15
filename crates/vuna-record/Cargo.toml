@@ -1,0 +1,26 @@
+[package]
+name = "vuna-record"
+description = "vuna's voice re-recording: microphone capture to a mono 48 kHz WAV file with a count-in, a level meter and timing for placing the take on the video's timeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Temporary file in the destination folder, published under a name that did not exist.
+vuna-edit.workspace = true
+cpal.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The microphone permission (AVCaptureDevice), through the runtime cpal already pulls in.
+objc2 = "0.6"
+block2 = "0.6"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
