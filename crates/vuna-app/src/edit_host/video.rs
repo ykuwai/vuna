@@ -10,6 +10,7 @@
 //! the editor stops the export, kills ffmpeg and removes the unfinished file. The export's news
 //! is picked up on every sync of the window, whichever tab is in front.
 
+mod arrange;
 mod page;
 
 use page::push_edit_flags;
