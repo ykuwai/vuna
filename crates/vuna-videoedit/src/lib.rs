@@ -4,6 +4,7 @@
 //! | Need | Item |
 //! |---|---|
 //! | Which parts of the source are kept, with undo and redo | [`EditList`] |
+//! | The sound: the original plus recorded and imported clips | [`AudioTimeline`] |
 //! | Every packet of the source, from `ffprobe` | [`MediaIndex`] |
 //! | Kept ranges turned into exact packet ranges per stream | [`plan()`], [`ExportPlan`] |
 //! | Running the export off the UI thread | [`Backend`], [`Ffmpeg`], [`ExportJob`] |
@@ -25,6 +26,7 @@
 //! The crate is pure Rust apart from spawning `ffmpeg` and `ffprobe`; no GUI, no mpv. The app
 //! reaches it through `edit_host.rs` only (D-110).
 
+pub mod audio;
 pub mod backend;
 pub mod edl;
 pub mod ffmpeg;
@@ -38,6 +40,7 @@ pub mod sidecar;
 pub mod store;
 pub mod time;
 
+pub use audio::{AudioClip, AudioTimeline, ClipKind, ClipMode, Layer, OriginalAudio, Piece};
 pub use backend::{
     Backend, CancelFlag, ExportError, ExportRequest, ExportResult, Progress, Stage, VerifyProblem,
     VerifyReport,

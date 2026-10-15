@@ -6,6 +6,7 @@
 //! newer vuna's fields survive being saved by an older one. The file is replaced atomically, and
 //! its name is not a media file name, so folder listings do not show it.
 
+use crate::audio::AudioTimeline;
 use crate::edl::{EditList, Segment};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -17,7 +18,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const SUFFIX: &str = ".vuna-edit.json";
 
 /// The format this build writes. A file with a larger number is still read, field by field.
-pub const VERSION: u32 = 1;
+/// 2 added `audio` (an older build keeps it as an unknown field).
+pub const VERSION: u32 = 2;
 
 /// Where the work on a video stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +51,10 @@ pub struct Sidecar {
     /// The file the last export made, when there was one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exported: Option<String>,
+    /// The sound: the original's mute and gain and the clips on the timeline. Absent when the
+    /// sound is untouched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioTimeline>,
     /// Fields written by a newer vuna, kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -56,6 +62,48 @@ pub struct Sidecar {
 
 fn first_version() -> u32 {
     1
+}
+
+fn audio_of(edl: &EditList) -> Option<AudioTimeline> {
+    edl.audio().has_content().then(|| edl.audio().clone())
+}
+
+/// The folder of `video`'s own files (recorded takes): `.<video file name>.vuna-edit` next to
+/// it. Hidden (a leading dot), so folder pages and the sidebar never list it.
+pub fn files_dir(video: &Path) -> PathBuf {
+    let mut name = std::ffi::OsString::from(".");
+    name.push(video.file_name().unwrap_or_default());
+    name.push(".vuna-edit");
+    video.with_file_name(name)
+}
+
+/// Where takes recorded for `video` are written.
+pub fn takes_dir(video: &Path) -> PathBuf {
+    files_dir(video).join("takes")
+}
+
+/// Removes the takes recorded for `video` (the `.wav` files vuna wrote in [`takes_dir`]), then
+/// the folders if nothing else is in them. Nothing else is touched.
+pub fn remove_takes(video: &Path) -> io::Result<()> {
+    let dir = takes_dir(video);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let is_wav = p
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("wav"));
+        if is_wav && entry.file_type().is_ok_and(|t| t.is_file()) {
+            std::fs::remove_file(&p)?;
+        }
+    }
+    // Only empty folders go.
+    let _ = std::fs::remove_dir(&dir);
+    let _ = std::fs::remove_dir(files_dir(video));
+    Ok(())
 }
 
 /// Seconds since 1970.
@@ -89,6 +137,7 @@ impl Sidecar {
             duration: edl.duration(),
             segments: edl.segments().to_vec(),
             exported: None,
+            audio: audio_of(edl),
             extra: Map::new(),
         }
     }
@@ -103,13 +152,16 @@ impl Sidecar {
             duration: edl.duration(),
             segments: edl.segments().to_vec(),
             exported: self.exported.clone(),
+            audio: audio_of(edl),
             extra: self.extra.clone(),
         }
     }
 
-    /// The edit list, or `None` when the segments are not a valid cover of the duration.
+    /// The edit list with its sound, or `None` when the segments are not a valid cover of the
+    /// duration.
     pub fn edit_list(&self) -> Option<EditList> {
         EditList::from_segments(self.duration, self.segments.clone())
+            .map(|e| e.with_audio(self.audio.clone().unwrap_or_default()))
     }
 
     /// The length of the kept parts, seconds.
@@ -211,7 +263,7 @@ mod tests {
             "version": 7, "state": "polished", "modified": 5, "duration": 10.0,
             "segments": [{"start": 0.0, "end": 4.0, "kept": true, "label": "x"},
                          {"start": 4.0, "end": 10.0, "kept": false}],
-            "audio_tracks": [{"gain": 2}]
+            "overlays": [{"gain": 2}]
         }"#;
         std::fs::write(path_for(&video), text).unwrap();
         let sc = read(&video).unwrap().unwrap();
@@ -228,7 +280,7 @@ mod tests {
             serde_json::from_slice(&std::fs::read(path_for(&video)).unwrap()).unwrap();
         assert_eq!(value["version"], 7);
         assert_eq!(value["state"], "archived");
-        assert_eq!(value["audio_tracks"][0]["gain"], 2);
+        assert_eq!(value["overlays"][0]["gain"], 2);
     }
 
     #[test]
@@ -266,6 +318,51 @@ mod tests {
         assert!(base(vec![seg(1.0, 10.0, true)]).edit_list().is_none());
         assert!(base(vec![seg(0.0, 9.0, true)]).edit_list().is_none());
         assert!(base(vec![seg(0.0, f64::NAN, true)]).edit_list().is_none());
+    }
+
+    #[test]
+    fn the_sound_is_remembered_with_the_cuts() {
+        use crate::audio::{AudioClip, ClipKind};
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        let mut e = cut();
+        e.edit_audio(|a| {
+            a.add(AudioClip::new(".clip.mp4.vuna-edit/takes/1.wav", 2.0, 3.0, ClipKind::Recording));
+            true
+        });
+        let sc = Sidecar::new(&e, EditState::Editing);
+        assert_eq!(sc.version, 2);
+        write(&video, &sc).unwrap();
+        let back = read(&video).unwrap().unwrap();
+        let list = back.edit_list().unwrap();
+        assert_eq!(list.audio().clips.len(), 1);
+        assert_eq!(list.audio(), e.audio());
+        // Untouched sound is not written at all, so a version 1 reader sees what it knows.
+        let plain = Sidecar::new(&cut(), EditState::Editing);
+        let text = serde_json::to_string(&plain).unwrap();
+        assert!(!text.contains("audio"), "{text}");
+    }
+
+    #[test]
+    fn takes_live_in_a_hidden_folder_and_go_with_the_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        assert_eq!(
+            takes_dir(&video),
+            dir.path().join(".clip.mp4.vuna-edit").join("takes")
+        );
+        std::fs::create_dir_all(takes_dir(&video)).unwrap();
+        std::fs::write(takes_dir(&video).join("1.wav"), b"RIFF").unwrap();
+        remove_takes(&video).unwrap();
+        assert!(!files_dir(&video).exists());
+        // A file vuna did not write keeps its folder.
+        std::fs::create_dir_all(takes_dir(&video)).unwrap();
+        std::fs::write(takes_dir(&video).join("2.wav"), b"RIFF").unwrap();
+        std::fs::write(takes_dir(&video).join("notes.txt"), b"mine").unwrap();
+        remove_takes(&video).unwrap();
+        assert!(takes_dir(&video).join("notes.txt").exists());
+        assert!(!takes_dir(&video).join("2.wav").exists());
+        remove_takes(&dir.path().join("other.mp4")).unwrap();
     }
 
     #[test]

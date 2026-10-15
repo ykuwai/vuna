@@ -1,6 +1,7 @@
 //! The edit list of one source: the timeline split into contiguous segments, each kept or
 //! removed. Removing a segment only flips a flag here; the file is never touched.
 
+use crate::audio::AudioTimeline;
 use serde::{Deserialize, Serialize};
 
 /// Split points closer than this to an existing boundary or to either end are ignored, in
@@ -18,13 +19,23 @@ pub struct Segment {
     pub kept: bool,
 }
 
-/// Segments cover `[0, duration)` without gaps, in order. Every change can be undone.
+/// What one undo step brings back: the cuts and the sound together, so a single history
+/// covers both.
+#[derive(Clone, Debug, PartialEq)]
+struct Snapshot {
+    segments: Vec<Segment>,
+    audio: AudioTimeline,
+}
+
+/// Segments cover `[0, duration)` without gaps, in order, and the sound of the edit
+/// ([`AudioTimeline`]) lies on the same source timeline. Every change can be undone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditList {
     duration: f64,
     segments: Vec<Segment>,
-    undo: Vec<Vec<Segment>>,
-    redo: Vec<Vec<Segment>>,
+    audio: AudioTimeline,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
 }
 
 impl EditList {
@@ -37,6 +48,7 @@ impl EditList {
                 end: duration,
                 kept: true,
             }],
+            audio: AudioTimeline::default(),
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -61,15 +73,72 @@ impl EditList {
         sane.then(|| EditList {
             duration,
             segments,
+            audio: AudioTimeline::default(),
             undo: Vec::new(),
             redo: Vec::new(),
         })
     }
 
-    /// Something worth remembering: a part is removed or the timeline is cut (a list that is
-    /// one kept segment is the same as no list).
+    /// This list with `audio` as its sound (no undo step; for lists read back from a file).
+    pub fn with_audio(mut self, audio: AudioTimeline) -> EditList {
+        self.audio = audio;
+        self
+    }
+
+    /// Something worth remembering: a part is removed, the timeline is cut, or the sound has
+    /// clips or changes (a list that is one kept segment with the original sound is the same as
+    /// no list).
     pub fn has_work(&self) -> bool {
-        self.segments.len() > 1 || self.is_modified()
+        self.segments.len() > 1 || self.is_modified() || self.audio.has_content()
+    }
+
+    /// Something to export: a part is removed or the sound differs from the original.
+    pub fn has_changes(&self) -> bool {
+        self.is_modified() || self.audio.changes_sound()
+    }
+
+    /// The sound of the edit.
+    pub fn audio(&self) -> &AudioTimeline {
+        &self.audio
+    }
+
+    /// Changes the sound as one undo step (shared with the cuts). `edit` says whether it changed
+    /// something; `false` when nothing did (no undo step).
+    pub fn edit_audio(&mut self, edit: impl FnOnce(&mut AudioTimeline) -> bool) -> bool {
+        self.one_step(|e| edit(&mut e.audio))
+    }
+
+    /// Changes the sound without an undo step, for a drag in progress: call
+    /// [`EditList::checkpoint_audio`] once when it starts.
+    pub fn audio_mut_untracked(&mut self) -> &mut AudioTimeline {
+        &mut self.audio
+    }
+
+    /// Remembers the state now as one undo step, for a change made in pieces (a drag).
+    pub fn checkpoint_audio(&mut self) {
+        self.checkpoint();
+    }
+
+    /// Drops the last undo step when the change it was taken for came to nothing (a drag that
+    /// ended where it started).
+    pub fn drop_checkpoint_if_unchanged(&mut self) {
+        if self.undo.last().is_some_and(|s| *s == self.snapshot()) {
+            self.undo.pop();
+        }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            segments: self.segments.clone(),
+            audio: self.audio.clone(),
+        }
+    }
+
+    fn restore(&mut self, s: Snapshot) -> Snapshot {
+        let now = self.snapshot();
+        self.segments = s.segments;
+        self.audio = s.audio;
+        now
     }
 
     pub fn duration(&self) -> f64 {
@@ -85,7 +154,8 @@ impl EditList {
         if self.undo.len() >= UNDO_DEPTH {
             self.undo.remove(0);
         }
-        self.undo.push(self.segments.clone());
+        let now = self.snapshot();
+        self.undo.push(now);
         self.redo.clear();
     }
 
@@ -167,9 +237,9 @@ impl EditList {
 
     /// Runs `edit` on a copy and keeps it as one undo step only when something changed.
     fn one_step(&mut self, edit: impl FnOnce(&mut EditList) -> bool) -> bool {
-        let before = self.segments.clone();
+        let before = self.snapshot();
         let ok = edit(self);
-        if ok && self.segments != before {
+        if ok && self.snapshot() != before {
             if self.undo.len() >= UNDO_DEPTH {
                 self.undo.remove(0);
             }
@@ -177,7 +247,7 @@ impl EditList {
             self.redo.clear();
             true
         } else {
-            self.segments = before;
+            self.restore(before);
             false
         }
     }
@@ -318,7 +388,7 @@ impl EditList {
         true
     }
 
-    /// Back to one kept segment, as one undo step.
+    /// Back to one kept segment, as one undo step (the sound stays as it is).
     pub fn reset(&mut self) -> bool {
         if self.segments.len() == 1 && self.segments[0].kept {
             return false;
@@ -335,7 +405,7 @@ impl EditList {
     pub fn undo(&mut self) -> bool {
         match self.undo.pop() {
             Some(prev) => {
-                let now = std::mem::replace(&mut self.segments, prev);
+                let now = self.restore(prev);
                 self.redo.push(now);
                 true
             }
@@ -346,7 +416,7 @@ impl EditList {
     pub fn redo(&mut self) -> bool {
         match self.redo.pop() {
             Some(next) => {
-                let now = std::mem::replace(&mut self.segments, next);
+                let now = self.restore(next);
                 self.undo.push(now);
                 true
             }
@@ -711,6 +781,44 @@ mod tests {
         assert_eq!(e.output_time(70.0), 40.0);
         assert_eq!(e.output_time(100.0), 40.0);
         assert_eq!(e.output_time(0.0), 0.0);
+    }
+
+    #[test]
+    fn cuts_and_sound_share_one_history() {
+        use crate::audio::{AudioClip, ClipKind};
+        let mut e = EditList::new(100.0);
+        assert!(!e.has_work() && !e.has_changes());
+        e.split(50.0);
+        let mut id = 0;
+        assert!(e.edit_audio(|a| {
+            id = a.add(AudioClip::new("t.wav", 2.0, 10.0, ClipKind::Recording));
+            true
+        }));
+        assert!(e.has_changes());
+        assert!(!e.is_modified(), "a sound change removes no part");
+        // A change that changes nothing is no step.
+        assert!(!e.edit_audio(|a| a.move_clip(id, 10.0)));
+        assert!(e.set_kept(1, false));
+        assert!(e.edit_audio(|a| a.move_clip(id, 20.0)));
+        // Undo goes back through both, in order.
+        assert!(e.undo());
+        assert_eq!(e.audio().clip(id).unwrap().at, 10.0);
+        assert!(e.is_modified());
+        assert!(e.undo());
+        assert!(!e.is_modified());
+        assert_eq!(e.audio().clips.len(), 1);
+        assert!(e.undo());
+        assert!(e.audio().clips.is_empty());
+        assert_eq!(e.segments().len(), 2);
+        assert!(e.redo() && e.redo() && e.redo());
+        assert_eq!(e.audio().clip(id).unwrap().at, 20.0);
+        // A drag: one step taken at its start; one that ended where it began leaves none.
+        e.checkpoint_audio();
+        e.audio_mut_untracked().move_clip(id, 30.0);
+        e.audio_mut_untracked().move_clip(id, 20.0);
+        e.drop_checkpoint_if_unchanged();
+        assert!(e.undo());
+        assert_eq!(e.audio().clip(id).unwrap().at, 10.0);
     }
 
     #[test]
