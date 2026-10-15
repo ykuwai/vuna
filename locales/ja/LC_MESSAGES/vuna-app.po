@@ -5485,8 +5485,10 @@ msgctxt "ViewSwitch"
 msgid "Show as a list"
 msgstr "リストで表示"
 
+msgctxt "EditStrip"
 msgid "Remove this part"
 msgstr "この部分を削除"
 
+msgctxt "EditStrip"
 msgid "Keep only this part"
 msgstr "この部分だけ残す"
