@@ -376,6 +376,13 @@ impl Tab {
         }
     }
 
+    /// See `Player::set_video_filter`.
+    pub fn set_video_filter(&self, filters: &str) {
+        if let Some(p) = &self.player {
+            p.set_video_filter(filters);
+        }
+    }
+
     /// See `Player::set_bottom_inset`.
     pub fn set_bottom_inset(&self, fraction: f64) {
         if let Some(p) = &self.player {

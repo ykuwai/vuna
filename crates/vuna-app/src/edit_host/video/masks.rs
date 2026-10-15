@@ -1,0 +1,859 @@
+//! The video editor's masks: a mosaic, a blur or a colour over a region of the picture for a
+//! stretch of time, moving with keyframes (`vuna_videoedit::mask`). They are part of the edit:
+//! remembered in the sidecar under their own key, undone with the cuts, and drawn by the export.
+//!
+//! **Preview.** The player of the editor's tab draws them itself: its `vf` gets the same ffmpeg
+//! filter chain the export uses (`lavfi`), on the frames as decoded (mpv turns the picture after
+//! its filters, as the export's re-encoded pieces do), and mpv's filter time is the media time
+//! the masks are in. So the preview is live while playing and paused, moving masks move, and it is
+//! what the export makes. The filter is set again only when the masks change, and taken off when
+//! the editor closes. Over the video, Slint draws only the boxes to drag (`MaskOverlay`).
+//!
+//! **Colour picker.** It reads the frame at the playhead from the file with ffmpeg, upright as
+//! shown, on a worker thread: the player's own picture already has the masks on it.
+
+use super::{App, Editor, find_tools};
+use crate::AppWindow;
+use crate::sync::MutexExt;
+use crate::{MaskBar, MaskBox, MaskState};
+use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use vuna_videoedit::mask::{self, Mask, MaskKind, MaskShape, Picture, Rect};
+use vuna_videoedit::{CancelFlag, MediaIndex};
+
+/// How many changes of the masks can be undone.
+const UNDO_DEPTH: usize = 200;
+/// A new mask lasts this long, seconds.
+const NEW_LENGTH: f64 = 5.0;
+/// The label of the player's filter, so it is recognisable in mpv's logs.
+const FILTER_LABEL: &str = "@vunamasks";
+
+/// Which list an undo step belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    Cuts,
+    Masks,
+}
+
+#[derive(Default)]
+pub(super) struct Masks {
+    list: Vec<Mask>,
+    selected: Option<u64>,
+    undo: Vec<Vec<Mask>>,
+    redo: Vec<Vec<Mask>>,
+    /// The editor's undo steps in order, newest last, so Undo takes back the last change of
+    /// either list; and the steps that Redo can bring back.
+    steps: Vec<Step>,
+    redo_steps: Vec<Step>,
+    /// The colour picker waits for a click on the picture.
+    picking: bool,
+    /// The colour the picker read, from its worker.
+    picked: Arc<Mutex<Option<[u8; 3]>>>,
+    /// The filter last handed to the player of the editor's tab.
+    applied: Option<String>,
+    /// Bumped on every change, and what the window got last.
+    version: u64,
+    pushed: Option<u64>,
+    boxes: Vec<(i32, [u64; 4], bool, i32)>,
+}
+
+impl Masks {
+    pub(super) fn from_list(mut list: Vec<Mask>) -> Masks {
+        list.retain(Mask::is_valid);
+        Masks {
+            list,
+            ..Masks::default()
+        }
+    }
+
+    pub(super) fn list(&self) -> &[Mask] {
+        &self.list
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    pub(super) fn selected(&self) -> Option<u64> {
+        self.selected
+            .filter(|id| self.list.iter().any(|m| m.id == *id))
+    }
+
+    pub(super) fn deselect(&mut self) {
+        if self.selected.take().is_some() {
+            self.picking = false;
+            self.version += 1;
+        }
+    }
+
+    fn get_mut(&mut self, id: u64) -> Option<&mut Mask> {
+        self.list.iter_mut().find(|m| m.id == id)
+    }
+
+    /// Before a change: the list as it is becomes an undo step.
+    fn snapshot(&mut self) {
+        self.undo.push(self.list.clone());
+        if self.undo.len() > UNDO_DEPTH {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.push_step(Step::Masks);
+    }
+
+    fn push_step(&mut self, step: Step) {
+        self.steps.push(step);
+        if self.steps.len() > UNDO_DEPTH * 2 {
+            self.steps.remove(0);
+        }
+        self.redo_steps.clear();
+    }
+
+    /// The cuts changed (a new change, not an undo).
+    pub(super) fn note_cuts(&mut self) {
+        self.push_step(Step::Cuts);
+    }
+
+    pub(super) fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub(super) fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Which list Undo takes back now. For the masks, it is done here.
+    pub(super) fn take_undo(&mut self) -> Step {
+        match self.steps.pop() {
+            Some(Step::Masks) if !self.undo.is_empty() => {
+                let back = self.undo.pop().unwrap_or_default();
+                self.redo.push(std::mem::replace(&mut self.list, back));
+                self.redo_steps.push(Step::Masks);
+                self.after_restore();
+                Step::Masks
+            }
+            Some(_) | None => {
+                self.redo_steps.push(Step::Cuts);
+                Step::Cuts
+            }
+        }
+    }
+
+    /// Which list Redo brings back now. For the masks, it is done here.
+    pub(super) fn take_redo(&mut self) -> Step {
+        match self.redo_steps.pop() {
+            Some(Step::Masks) if !self.redo.is_empty() => {
+                let again = self.redo.pop().unwrap_or_default();
+                self.undo.push(std::mem::replace(&mut self.list, again));
+                self.steps.push(Step::Masks);
+                self.after_restore();
+                Step::Masks
+            }
+            Some(_) | None => {
+                self.steps.push(Step::Cuts);
+                Step::Cuts
+            }
+        }
+    }
+
+    fn after_restore(&mut self) {
+        if self.selected().is_none() {
+            self.selected = None;
+            self.picking = false;
+        }
+        self.version += 1;
+    }
+
+    /// A new mask at `t`, lasting [`NEW_LENGTH`] (less at the end), a mosaic in the middle of the
+    /// picture. It is chosen.
+    fn add(&mut self, t: f64, duration: f64, picture_height: f64) -> u64 {
+        self.snapshot();
+        let id = self.list.iter().map(|m| m.id).max().unwrap_or(0) + 1;
+        let len = NEW_LENGTH.min(duration);
+        let start = t.clamp(0.0, (duration - len).max(0.0));
+        let block = (picture_height / 30.0).round().clamp(8.0, 64.0);
+        let m = Mask::new(
+            id,
+            MaskKind::Mosaic { block },
+            start,
+            start + len,
+            Rect::new(0.35, 0.35, 0.3, 0.3),
+        );
+        // The rectangle is where the playhead is, even when the mask had to start earlier.
+        let mut m = m;
+        m.keyframes[0].t = t.clamp(start, start + len);
+        self.list.push(m);
+        self.list.sort_by(|a, b| a.start.total_cmp(&b.start));
+        self.selected = Some(id);
+        self.version += 1;
+        id
+    }
+
+    /// Changes mask `id` (an undo step).
+    fn change(&mut self, id: u64, f: impl FnOnce(&mut Mask)) -> bool {
+        if !self.list.iter().any(|m| m.id == id) {
+            return false;
+        }
+        self.snapshot();
+        if let Some(m) = self.get_mut(id) {
+            f(m);
+            m.normalise();
+        }
+        self.list.sort_by(|a, b| a.start.total_cmp(&b.start));
+        self.version += 1;
+        true
+    }
+
+    fn delete_selected(&mut self) -> bool {
+        let Some(id) = self.selected() else {
+            return false;
+        };
+        self.snapshot();
+        self.list.retain(|m| m.id != id);
+        self.selected = None;
+        self.picking = false;
+        self.version += 1;
+        true
+    }
+}
+
+/// The mosaic's block (4 to 96 pixels) and the blur's strength (1.5 to 60) from a slider's 0 to 1,
+/// on a scale that gives the small values room.
+fn strength_value(kind: &MaskKind, s: f64) -> f64 {
+    let s = s.clamp(0.0, 1.0);
+    match kind {
+        MaskKind::Mosaic { .. } => (4.0 * 24f64.powf(s)).round(),
+        MaskKind::Blur { .. } => 1.5 * 40f64.powf(s),
+        MaskKind::Solid { .. } => 0.0,
+    }
+}
+
+/// The slider's 0 to 1 for a kind's strength.
+fn strength_slider(kind: &MaskKind) -> f64 {
+    match *kind {
+        MaskKind::Mosaic { block } => ((block / 4.0).max(1.0).ln() / 24f64.ln()).clamp(0.0, 1.0),
+        MaskKind::Blur { sigma } => ((sigma / 1.5).max(1.0).ln() / 40f64.ln()).clamp(0.0, 1.0),
+        MaskKind::Solid { .. } => 0.0,
+    }
+}
+
+/// A colour typed in: `#RRGGBB`, `RRGGBB`, `#RGB`, or three numbers 0 to 255 (`10, 20, 30`).
+pub(super) fn parse_colour(text: &str) -> Option<[u8; 3]> {
+    let t = text.trim();
+    let numbers: Vec<&str> = t
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if numbers.len() == 3
+        && numbers
+            .iter()
+            .all(|n| n.chars().all(|c| c.is_ascii_digit()))
+    {
+        let v: Vec<u8> = numbers.iter().filter_map(|n| n.parse().ok()).collect();
+        return (v.len() == 3).then(|| [v[0], v[1], v[2]]);
+    }
+    let hex = t.strip_prefix('#').unwrap_or(t);
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let byte = |s: &str| u8::from_str_radix(s, 16).ok();
+    match hex.len() {
+        6 => Some([byte(&hex[0..2])?, byte(&hex[2..4])?, byte(&hex[4..6])?]),
+        3 => {
+            let d = |i: usize| byte(&hex[i..=i]).map(|v| v * 17);
+            Some([d(0)?, d(1)?, d(2)?])
+        }
+        _ => None,
+    }
+}
+
+fn hex_of(rgb: [u8; 3]) -> String {
+    format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
+}
+
+fn kind_code(kind: &MaskKind) -> i32 {
+    match kind {
+        MaskKind::Mosaic { .. } => 0,
+        MaskKind::Blur { .. } => 1,
+        MaskKind::Solid { .. } => 2,
+    }
+}
+
+fn shape_code(shape: MaskShape) -> i32 {
+    match shape {
+        MaskShape::Rect => 0,
+        MaskShape::Rounded => 1,
+        MaskShape::Ellipse => 2,
+    }
+}
+
+/// The picture the player's filters get, and the shown picture's width over height.
+fn picture_of(index: &MediaIndex) -> Option<(Picture, f64)> {
+    let v = index.main_video()?;
+    let pic = Picture::coded(&index.streams[v]);
+    let (w, h) = pic.display_size();
+    (w > 0 && h > 0).then(|| (pic, f64::from(w) / f64::from(h)))
+}
+
+/// What the player's `vf` is set to for these masks: empty for none.
+pub(super) fn player_filter(masks: &[Mask], index: &MediaIndex) -> String {
+    let Some((pic, _)) = picture_of(index) else {
+        return String::new();
+    };
+    match mask::filter_chain(masks, &pic, 0.0, None) {
+        // mpv's own quoting: the length in bytes between percent signs, then the text as it is.
+        Some(chain) => format!("{FILTER_LABEL}:lavfi=graph=%{}%{chain}", chain.len()),
+        None => String::new(),
+    }
+}
+
+impl Editor {
+    /// After a change of the masks: remembered, planned and shown again.
+    pub(super) fn masks_changed(&mut self) {
+        self.version += 1;
+        self.remember();
+        self.pushed = None;
+    }
+}
+
+impl App {
+    fn mask_editor(&mut self) -> Option<&mut Editor> {
+        self.front_editor_mut().filter(|e| e.index.is_some())
+    }
+
+    fn mask_add(&mut self) {
+        let position = self.state().position;
+        let Some(e) = self.mask_editor() else { return };
+        let height = e
+            .index
+            .as_ref()
+            .and_then(|i| picture_of(i))
+            .map_or(720.0, |(p, _)| f64::from(p.display_size().1));
+        e.masks.add(position, e.edl.duration(), height);
+        e.selected.clear();
+        e.range = None;
+        e.masks_changed();
+        self.video_edit_sync();
+    }
+
+    fn mask_select(&mut self, id: u64) {
+        let position = self.state().position;
+        let Some(e) = self.mask_editor() else { return };
+        let Some(m) = e.masks.list.iter().find(|m| m.id == id) else {
+            return;
+        };
+        // The playhead goes inside the mask, so its box shows over the video.
+        let seek = (!m.active_at(position)).then_some(m.start);
+        e.masks.selected = Some(id);
+        e.masks.picking = false;
+        e.masks.version += 1;
+        e.selected.clear();
+        e.range = None;
+        e.pushed = None;
+        if let Some(t) = seek {
+            self.apply(vuna_core::PlayerCommand::Seek(
+                vuna_core::SeekTarget::Absolute(t),
+            ));
+        }
+        self.video_edit_sync();
+    }
+
+    /// Applies `f` to mask `id` as one undo step.
+    fn mask_change(&mut self, id: u64, f: impl FnOnce(&mut Mask, f64, f64)) {
+        let Some(e) = self.mask_editor() else { return };
+        let (duration, frame) = (e.edl.duration(), e.frame);
+        if e.masks.change(id, |m| f(m, duration, frame)) {
+            e.masks_changed();
+        }
+        self.video_edit_sync();
+    }
+
+    fn mask_selected_change(&mut self, f: impl FnOnce(&mut Mask, f64, f64)) {
+        let id = self.front_editor().and_then(|e| e.masks.selected());
+        if let Some(id) = id {
+            self.mask_change(id, f);
+        }
+    }
+
+    fn mask_moved(&mut self, id: u64, r: Rect) {
+        let position = self.state().position;
+        self.mask_change(id, move |m, _, frame| {
+            m.set_key(position, r, frame * 0.5);
+        });
+    }
+
+    fn mask_delete(&mut self) {
+        let Some(e) = self.mask_editor() else { return };
+        if e.masks.delete_selected() {
+            e.masks_changed();
+        }
+        self.video_edit_sync();
+    }
+
+    /// Delete: removes the chosen mask. `false` when none is chosen.
+    pub(super) fn mask_delete_key(&mut self) -> bool {
+        if self
+            .front_editor()
+            .is_some_and(|e| e.masks.selected().is_some())
+        {
+            self.mask_delete();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn mask_set_kind(&mut self, code: i32) {
+        self.mask_selected_change(move |m, _, _| {
+            let old = m.kind;
+            m.kind = match code {
+                1 => MaskKind::Blur {
+                    sigma: match old {
+                        MaskKind::Blur { sigma } => sigma,
+                        _ => 12.0,
+                    },
+                },
+                2 => MaskKind::Solid {
+                    rgba: match old {
+                        MaskKind::Solid { rgba } => rgba,
+                        _ => [0, 0, 0, 255],
+                    },
+                },
+                _ => MaskKind::Mosaic {
+                    block: match old {
+                        MaskKind::Mosaic { block } => block,
+                        _ => 16.0,
+                    },
+                },
+            };
+        });
+    }
+
+    fn mask_set_shape(&mut self, code: i32) {
+        self.mask_selected_change(move |m, _, _| {
+            m.shape = match code {
+                1 => MaskShape::Rounded,
+                2 => MaskShape::Ellipse,
+                _ => MaskShape::Rect,
+            };
+        });
+    }
+
+    fn mask_set_strength(&mut self, s: f64) {
+        self.mask_selected_change(move |m, _, _| {
+            let v = strength_value(&m.kind, s);
+            match &mut m.kind {
+                MaskKind::Mosaic { block } => *block = v,
+                MaskKind::Blur { sigma } => *sigma = v,
+                MaskKind::Solid { .. } => {}
+            }
+        });
+    }
+
+    fn mask_set_opacity(&mut self, a: f64) {
+        self.mask_selected_change(move |m, _, _| {
+            if let MaskKind::Solid { rgba } = &mut m.kind {
+                rgba[3] = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        });
+    }
+
+    fn mask_set_colour(&mut self, rgb: [u8; 3]) {
+        self.mask_selected_change(move |m, _, _| {
+            if let MaskKind::Solid { rgba } = &mut m.kind {
+                rgba[..3].copy_from_slice(&rgb);
+            }
+        });
+    }
+
+    fn mask_pick(&mut self) {
+        let Some(e) = self.mask_editor() else { return };
+        e.masks.picking = !e.masks.picking && e.masks.selected().is_some();
+        e.masks.version += 1;
+        self.video_edit_sync();
+    }
+
+    /// A click on the picture while the picker is on, at `(x, y)` (fractions of the picture as
+    /// shown): the frame at the playhead is read from the file on a worker thread.
+    fn mask_picked(&mut self, x: f64, y: f64) {
+        let position = self.state().position;
+        let weak = self.ui.clone();
+        let Some(e) = self.mask_editor() else { return };
+        e.masks.picking = false;
+        e.masks.version += 1;
+        let (path, out) = (e.path.clone(), e.masks.picked.clone());
+        crate::spawn::named("vuna-mask-colour", move || {
+            let Ok(tools) = find_tools() else { return };
+            match tools.frame_at(&path, position, &CancelFlag::new()) {
+                Ok(frame) => {
+                    if let Some(rgb) = frame.sample(x, y, 1) {
+                        *out.locked() = Some(rgb);
+                        crate::app::notify::tick(&weak);
+                    }
+                }
+                Err(err) => tracing::warn!("colour not read from {}: {err}", path.display()),
+            }
+        });
+        self.video_edit_sync();
+    }
+
+    /// On every sync of the window: the colour the picker read, the player's filter, and what
+    /// the window shows of the masks.
+    pub(super) fn masks_sync(&mut self) {
+        let ui = self.ui();
+        let st = ui.global::<MaskState>();
+        let position = self.state().position;
+        let picked = self
+            .front_editor()
+            .and_then(|e| e.masks.picked.locked().take());
+        if let Some(rgb) = picked {
+            self.mask_set_colour(rgb);
+            return;
+        }
+        let Some(e) = self.front_editor() else {
+            if st.get_count() != 0 || st.get_picking() || st.get_has_selected() {
+                clear_window(&st);
+            }
+            // An editor behind another tab gives the window everything again when it is back.
+            if let Some(e) = self.slot_mut().editor.as_mut() {
+                e.masks.pushed = None;
+                e.masks.boxes.clear();
+            }
+            return;
+        };
+        let tab = e.tab;
+        let wanted = e
+            .index
+            .as_ref()
+            .map(|i| player_filter(&e.masks.list, i))
+            .unwrap_or_default();
+        let applied = e.masks.applied.clone().unwrap_or_default();
+        if wanted != applied {
+            if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+                t.set_video_filter(&wanted);
+            }
+            if let Some(e) = self.front_editor_mut() {
+                e.masks.applied = (!wanted.is_empty()).then_some(wanted);
+            }
+        }
+        if let Some(e) = self.front_editor_mut() {
+            push_window(e, &ui, position);
+        }
+    }
+
+    /// Takes the masks off the player of the editor's tab (the editor is closing).
+    pub(super) fn masks_release(&mut self) {
+        let Some((tab, applied)) = self
+            .slot()
+            .editor
+            .as_ref()
+            .map(|e| (e.tab, e.masks.applied.is_some()))
+        else {
+            return;
+        };
+        if applied && let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+            t.set_video_filter("");
+        }
+        if let Some(e) = self.slot_mut().editor.as_mut() {
+            e.masks.applied = None;
+        }
+        clear_window(&self.ui().global::<MaskState>());
+    }
+}
+
+fn clear_window(st: &MaskState<'_>) {
+    st.set_count(0);
+    st.set_bars(ModelRc::default());
+    st.set_boxes(ModelRc::default());
+    st.set_has_selected(false);
+    st.set_picking(false);
+}
+
+/// Hands the window the masks: the bars when they changed, the boxes at the playhead when they
+/// moved.
+fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
+    let st = ui.global::<MaskState>();
+    let m = &mut e.masks;
+    let selected = m.selected();
+    let boxes: Vec<(i32, [u64; 4], bool, i32)> = m
+        .list
+        .iter()
+        .filter(|k| k.active_at(position))
+        .map(|k| {
+            let r = k.rect_at(position);
+            (
+                k.id as i32,
+                [r.x.to_bits(), r.y.to_bits(), r.w.to_bits(), r.h.to_bits()],
+                Some(k.id) == selected,
+                shape_code(k.shape),
+            )
+        })
+        .collect();
+    if boxes != m.boxes || m.pushed != Some(m.version) {
+        let model: Vec<MaskBox> = boxes
+            .iter()
+            .map(|(id, r, sel, shape)| MaskBox {
+                id: *id,
+                x: f64::from_bits(r[0]) as f32,
+                y: f64::from_bits(r[1]) as f32,
+                w: f64::from_bits(r[2]) as f32,
+                h: f64::from_bits(r[3]) as f32,
+                selected: *sel,
+                shape: *shape,
+            })
+            .collect();
+        st.set_boxes(ModelRc::new(VecModel::from(model)));
+        m.boxes = boxes;
+    }
+    if m.pushed == Some(m.version) {
+        return;
+    }
+    m.pushed = Some(m.version);
+    let bars: Vec<MaskBar> = m
+        .list
+        .iter()
+        .map(|k| MaskBar {
+            id: k.id as i32,
+            start: k.start as f32,
+            end: k.end as f32,
+            selected: Some(k.id) == selected,
+            keys: ModelRc::new(VecModel::from(
+                k.keyframes.iter().map(|f| f.t as f32).collect::<Vec<_>>(),
+            )),
+        })
+        .collect();
+    st.set_bars(ModelRc::new(VecModel::from(bars)));
+    st.set_count(m.list.len() as i32);
+    if let Some((_, aspect)) = e.index.as_ref().and_then(|i| picture_of(i)) {
+        st.set_aspect(aspect as f32);
+    }
+    st.set_picking(m.picking);
+    let chosen = selected.and_then(|id| m.list.iter().find(|k| k.id == id));
+    st.set_has_selected(chosen.is_some());
+    if let Some(k) = chosen {
+        st.set_kind(kind_code(&k.kind));
+        st.set_shape(shape_code(k.shape));
+        st.set_strength(strength_slider(&k.kind) as f32);
+        if let MaskKind::Solid { rgba } = k.kind {
+            st.set_color(Color::from_argb_u8(255, rgba[0], rgba[1], rgba[2]));
+            st.set_opacity(f32::from(rgba[3]) / 255.0);
+            st.set_hex(hex_of([rgba[0], rgba[1], rgba[2]]).into());
+        }
+    }
+}
+
+/// Connects the masks' callbacks of a window.
+pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    let st = ui.global::<MaskState>();
+    let a = app.clone();
+    st.on_add(move || a.borrow_mut().mask_add());
+    let a = app.clone();
+    st.on_select(move |id| a.borrow_mut().mask_select(id as u64));
+    let a = app.clone();
+    st.on_move_time(move |id, dt| {
+        a.borrow_mut()
+            .mask_change(id as u64, move |m, duration, _| {
+                m.shift(f64::from(dt), duration)
+            });
+    });
+    let a = app.clone();
+    st.on_set_span(move |id, start, end| {
+        a.borrow_mut()
+            .mask_change(id as u64, move |m, duration, frame| {
+                m.set_span(f64::from(start), f64::from(end), frame * 2.0, duration);
+            });
+    });
+    let a = app.clone();
+    st.on_moved(move |id, x, y, w, h| {
+        let r = Rect::new(f64::from(x), f64::from(y), f64::from(w), f64::from(h));
+        a.borrow_mut().mask_moved(id as u64, r);
+    });
+    let a = app.clone();
+    st.on_remove_key(move |id, i| {
+        a.borrow_mut().mask_change(id as u64, move |m, _, _| {
+            m.remove_key(i.max(0) as usize);
+        });
+    });
+    let a = app.clone();
+    st.on_delete(move || a.borrow_mut().mask_delete());
+    let a = app.clone();
+    st.on_set_kind(move |k| a.borrow_mut().mask_set_kind(k));
+    let a = app.clone();
+    st.on_set_shape(move |k| a.borrow_mut().mask_set_shape(k));
+    let a = app.clone();
+    st.on_set_strength(move |v| a.borrow_mut().mask_set_strength(f64::from(v)));
+    let a = app.clone();
+    st.on_set_opacity(move |v| a.borrow_mut().mask_set_opacity(f64::from(v)));
+    let a = app.clone();
+    st.on_set_hex(move |text: SharedString| {
+        if let Some(rgb) = parse_colour(&text) {
+            a.borrow_mut().mask_set_colour(rgb);
+        } else {
+            // Not a colour: the field shows the mask's own again.
+            if let Some(e) = a.borrow_mut().front_editor_mut() {
+                e.masks.version += 1;
+            }
+            a.borrow_mut().video_edit_sync();
+        }
+    });
+    let a = app.clone();
+    st.on_pick(move || a.borrow_mut().mask_pick());
+    let a = app.clone();
+    st.on_picked(move |x, y| a.borrow_mut().mask_picked(f64::from(x), f64::from(y)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn masks() -> Masks {
+        let mut m = Masks::default();
+        m.add(2.0, 60.0, 720.0);
+        m
+    }
+
+    #[test]
+    fn colours_are_read_in_the_usual_ways() {
+        assert_eq!(parse_colour("#336699"), Some([0x33, 0x66, 0x99]));
+        assert_eq!(parse_colour(" 336699 "), Some([0x33, 0x66, 0x99]));
+        assert_eq!(parse_colour("#fff"), Some([255, 255, 255]));
+        assert_eq!(parse_colour("10, 20, 30"), Some([10, 20, 30]));
+        assert_eq!(parse_colour("10 20 30"), Some([10, 20, 30]));
+        assert_eq!(parse_colour("300, 20, 30"), None);
+        assert_eq!(parse_colour("#12345"), None);
+        assert_eq!(parse_colour("blue"), None);
+        assert_eq!(hex_of([1, 171, 255]), "#01ABFF");
+    }
+
+    #[test]
+    fn strength_goes_both_ways() {
+        for s in [0.0, 0.25, 0.5, 1.0] {
+            let blur = MaskKind::Blur {
+                sigma: strength_value(&MaskKind::Blur { sigma: 0.0 }, s),
+            };
+            assert!((strength_slider(&blur) - s).abs() < 1e-9);
+        }
+        let mosaic = |s| strength_value(&MaskKind::Mosaic { block: 0.0 }, s);
+        assert_eq!((mosaic(0.0), mosaic(1.0)), (4.0, 96.0));
+    }
+
+    #[test]
+    fn a_new_mask_starts_at_the_playhead_and_is_chosen() {
+        let m = masks();
+        assert_eq!(m.list.len(), 1);
+        assert_eq!(m.selected(), Some(1));
+        assert_eq!((m.list[0].start, m.list[0].end), (2.0, 7.0));
+        // Near the end it starts earlier but its rectangle is at the playhead.
+        let mut m = Masks::default();
+        m.add(58.0, 60.0, 1080.0);
+        assert_eq!((m.list[0].start, m.list[0].end), (55.0, 60.0));
+        assert_eq!(m.list[0].keyframes[0].t, 58.0);
+        assert_eq!(m.list[0].kind, MaskKind::Mosaic { block: 36.0 });
+    }
+
+    #[test]
+    fn undo_takes_back_the_last_change_of_either_list() {
+        let mut m = masks();
+        m.note_cuts();
+        assert!(m.change(1, |k| k.shift(3.0, 60.0)));
+        // Undo: the move of the mask, then the cut (done by the caller), then the new mask.
+        assert_eq!(m.take_undo(), Step::Masks);
+        assert_eq!(m.list[0].start, 2.0);
+        assert_eq!(m.take_undo(), Step::Cuts);
+        assert_eq!(m.take_undo(), Step::Masks);
+        assert!(m.list.is_empty());
+        assert_eq!(m.selected(), None);
+        // Redo brings them back in order.
+        assert_eq!(m.take_redo(), Step::Masks);
+        assert_eq!(m.list.len(), 1);
+        assert_eq!(m.take_redo(), Step::Cuts);
+        assert_eq!(m.take_redo(), Step::Masks);
+        assert_eq!(m.list[0].start, 5.0);
+        // A new change ends the redo.
+        assert_eq!(m.take_undo(), Step::Masks);
+        m.note_cuts();
+        assert!(!m.can_redo() || m.redo_steps.is_empty());
+        assert_eq!(m.take_redo(), Step::Cuts);
+    }
+
+    #[test]
+    fn deleting_the_chosen_mask() {
+        let mut m = masks();
+        assert!(m.delete_selected());
+        assert!(m.list.is_empty());
+        assert!(!m.delete_selected());
+        assert_eq!(m.take_undo(), Step::Masks);
+        assert_eq!(m.list.len(), 1);
+    }
+
+    #[test]
+    fn the_player_gets_the_exports_filters_in_mpvs_quoting() {
+        let index = MediaIndex {
+            streams: vec![vuna_videoedit::StreamInfo {
+                index: 0,
+                kind: Some(vuna_videoedit::StreamKind::Video),
+                codec: "h264".into(),
+                time_base: vuna_videoedit::TimeBase::new(1, 30000),
+                width: Some(1280),
+                height: Some(720),
+                rotation: Some(-90.0),
+                ..Default::default()
+            }],
+            packets: vec![Vec::new()],
+            ..Default::default()
+        };
+        assert_eq!(player_filter(&[], &index), "");
+        let m = masks();
+        let f = player_filter(&m.list, &index);
+        let chain =
+            mask::filter_chain(&m.list, &Picture::coded(&index.streams[0]), 0.0, None).unwrap();
+        assert_eq!(
+            f,
+            format!("@vunamasks:lavfi=graph=%{}%{chain}", chain.len())
+        );
+        // Shown upright: 720 wide, 1280 high.
+        let (_, aspect) = picture_of(&index).unwrap();
+        assert!((aspect - 720.0 / 1280.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn every_text_of_the_masks_has_japanese_in_its_place() {
+        let po = include_str!("../../../../../locales/ja/LC_MESSAGES/vuna-app.po");
+        let check = |source: &str, fixed: Option<&str>| {
+            let mut context = "";
+            for line in source.lines() {
+                let l = line.trim_start();
+                if let Some(rest) = l
+                    .strip_prefix("export component ")
+                    .or_else(|| l.strip_prefix("component "))
+                {
+                    context = rest.split_whitespace().next().unwrap_or("");
+                }
+                for part in line.split("@tr(\"").skip(1) {
+                    let msgid = part.split('"').next().unwrap();
+                    let ctx = fixed.unwrap_or(context);
+                    let entry = format!("msgctxt \"{ctx}\"\nmsgid \"{msgid}\"\nmsgstr \"");
+                    let at = po
+                        .find(&entry)
+                        .unwrap_or_else(|| panic!("no translation of {msgid} in {ctx}"));
+                    let rest = &po[at + entry.len()..];
+                    assert!(!rest.starts_with('"'), "empty translation of {msgid}");
+                }
+            }
+        };
+        check(include_str!("../../../ui/masks.slint"), None);
+        // What the band and the sheet say about masks.
+        let band = include_str!("../../../ui/videoedit.slint");
+        for (msgid, ctx) in [
+            ("Hide part of the picture", "EditPanel"),
+            (
+                "The moments with a hidden part of the picture are made again too.",
+                "ExportSheet",
+            ),
+        ] {
+            assert!(band.contains(msgid));
+            check(&format!("@tr(\"{msgid}\")"), Some(ctx));
+        }
+    }
+}

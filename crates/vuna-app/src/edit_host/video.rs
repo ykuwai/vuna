@@ -29,8 +29,10 @@ use vuna_videoedit::edl::{neighbour_keyframes, snap};
 use vuna_videoedit::{
     Backend, CancelFlag, EditList, EditState, EditStore, ExportError, ExportJob, ExportPlan,
     ExportRequest, ExportResult, Ffmpeg, MediaIndex, Peaks, PlanError, PlanOptions, PlanWarning,
-    Precision, Sidecar, StreamKind, TempLedger, VerifyProblem, naming, plan, sidecar,
+    Precision, Sidecar, StreamKind, TempLedger, VerifyProblem, naming, plan_with_masks, sidecar,
 };
+
+mod masks;
 
 /// How many earlier edit lists a window keeps, so closing and reopening the editor (or coming
 /// back to a video) finds the cuts again.
@@ -147,6 +149,8 @@ struct Editor {
     state: EditState,
     /// What the window last got, so an unchanged state is not pushed again.
     pushed: Option<Pushed>,
+    /// Mosaic, blur or colour over parts of the picture (`masks.rs`).
+    masks: masks::Masks,
 }
 
 #[derive(Clone, PartialEq)]
@@ -339,6 +343,12 @@ impl Editor {
         let mut e = Editor::with_load(tab, path, duration, edl, load);
         e.wake = Some(ui.clone());
         e.state = loaded.as_ref().map_or(EditState::Editing, |sc| sc.state);
+        e.masks = masks::Masks::from_list(
+            loaded
+                .as_ref()
+                .map(vuna_videoedit::mask::read)
+                .unwrap_or_default(),
+        );
         e.loaded = loaded;
         e.store = edit_store();
         e
@@ -390,6 +400,7 @@ impl Editor {
             loaded: None,
             state: EditState::Editing,
             pushed: None,
+            masks: masks::Masks::default(),
         }
     }
 
@@ -406,6 +417,9 @@ impl Editor {
             Precision::Exact
         } else if self.smart_ok && matches!(self.plans[1], Some(Ok(_))) {
             Precision::Smart
+        } else if !self.masks.is_empty() && self.exact_ok {
+            // Masks are drawn by re-encoding: without smart pieces, everything is made again.
+            Precision::Exact
         } else {
             Precision::Fast
         }
@@ -445,7 +459,10 @@ impl Editor {
             self.smart_ok = tools.supports(Precision::Smart, &index).is_ok();
             self.exact_ok = tools.supports(Precision::Exact, &index).is_ok();
         }
-        let has_audio = index.streams.iter().any(|s| s.kind == Some(StreamKind::Audio));
+        let has_audio = index
+            .streams
+            .iter()
+            .any(|s| s.kind == Some(StreamKind::Audio));
         if has_audio && let Some(wake) = self.wake.clone() {
             self.wave.start(&self.path, index.duration_secs, wake);
         }
@@ -459,11 +476,12 @@ impl Editor {
     fn remember(&mut self) {
         let Some(store) = self.store else { return };
         self.state = EditState::Editing;
-        if self.edl.has_work() {
-            let sc = match &self.loaded {
+        if self.edl.has_work() || !self.masks.is_empty() {
+            let mut sc = match &self.loaded {
                 Some(old) => old.updated(&self.edl, EditState::Editing),
                 None => Sidecar::new(&self.edl, EditState::Editing),
             };
+            vuna_videoedit::mask::write(&mut sc, self.masks.list());
             self.loaded = Some(sc.clone());
             store.schedule(&self.path, sc);
         } else {
@@ -475,13 +493,14 @@ impl Editor {
     /// The export made `made`: the work is marked finished (at once, it is a rare event).
     fn remember_export(&mut self, made: &Path) {
         let Some(store) = self.store else { return };
-        if !self.edl.has_work() {
+        if !self.edl.has_work() && self.masks.is_empty() {
             return;
         }
         let mut sc = match &self.loaded {
             Some(old) => old.updated(&self.edl, EditState::Exported),
             None => Sidecar::new(&self.edl, EditState::Exported),
         };
+        vuna_videoedit::mask::write(&mut sc, self.masks.list());
         sc.exported = Some(made.to_string_lossy().into_owned());
         self.state = EditState::Exported;
         self.loaded = Some(sc.clone());
@@ -489,6 +508,12 @@ impl Editor {
     }
 
     fn changed(&mut self) {
+        self.masks.note_cuts();
+        self.refreshed();
+    }
+
+    /// After the edit list changed (also by Undo and Redo).
+    fn refreshed(&mut self) {
         self.remember();
         self.version += 1;
         self.range = None;
@@ -520,13 +545,11 @@ impl Editor {
             return;
         }
         let keep = self.edl.kept_ranges();
-        self.plans[0] = Some(plan(&index, &keep, &Self::options(Precision::Fast)));
-        self.plans[1] = self
-            .smart_ok
-            .then(|| plan(&index, &keep, &Self::options(Precision::Smart)));
-        self.plans[2] = self
-            .exact_ok
-            .then(|| plan(&index, &keep, &Self::options(Precision::Exact)));
+        let masks = self.masks.list().to_vec();
+        let planned = |p| plan_with_masks(&index, &keep, &Self::options(p), &masks);
+        self.plans[0] = Some(planned(Precision::Fast));
+        self.plans[1] = self.smart_ok.then(|| planned(Precision::Smart));
+        self.plans[2] = self.exact_ok.then(|| planned(Precision::Exact));
         self.plans_for = self.version;
     }
 
@@ -816,6 +839,7 @@ impl App {
 
     /// Puts the open editor's edit list aside and drops the editor (stopping its export).
     fn stash_editor(&mut self) {
+        self.masks_release();
         let slot = self.slot_mut();
         if let Some(e) = slot.editor.take()
             && e.edl.is_modified()
@@ -865,6 +889,9 @@ impl App {
     pub fn video_edit_key(&mut self, key: EditKey) {
         let position = self.state().position;
         let paused = self.state().paused;
+        if key == EditKey::Remove && self.mask_delete_key() {
+            return;
+        }
         let Some(e) = self.front_editor_mut() else {
             return;
         };
@@ -933,18 +960,25 @@ impl App {
                     after
                 };
             }
-            EditKey::Undo => {
-                if e.edl.undo() {
-                    e.select(Vec::new());
-                    e.changed();
+            // The last change of the cuts or of the masks, whichever came last.
+            EditKey::Undo => match e.masks.take_undo() {
+                masks::Step::Masks => e.masks_changed(),
+                masks::Step::Cuts => {
+                    if e.edl.undo() {
+                        e.select(Vec::new());
+                        e.refreshed();
+                    }
                 }
-            }
-            EditKey::Redo => {
-                if e.edl.redo() {
-                    e.select(Vec::new());
-                    e.changed();
+            },
+            EditKey::Redo => match e.masks.take_redo() {
+                masks::Step::Masks => e.masks_changed(),
+                masks::Step::Cuts => {
+                    if e.edl.redo() {
+                        e.select(Vec::new());
+                        e.refreshed();
+                    }
                 }
-            }
+            },
             EditKey::Preview => {
                 if e.previewing {
                     e.previewing = false;
@@ -1014,6 +1048,7 @@ impl App {
                 state.set_open(false);
                 state.set_sheet_open(false);
             }
+            self.masks_sync();
             return;
         };
         e.pick_up_index();
@@ -1067,6 +1102,7 @@ impl App {
         if pause {
             self.apply(PlayerCommand::Pause);
         }
+        self.masks_sync();
         self.want_strip_frames();
     }
 
@@ -1154,6 +1190,7 @@ impl App {
             return;
         };
         let t = t.clamp(0.0, e.edl.duration());
+        e.masks.deselect();
         let i = e.edl.segment_at(t);
         if mode != 3 || !e.range.is_some_and(|(a, b)| t >= a && t <= b) {
             e.range = None;
@@ -1272,7 +1309,7 @@ impl App {
             return;
         };
         let Some(index) = e.index.clone() else { return };
-        if e.exporting() || !e.edl.is_modified() {
+        if e.exporting() || (!e.edl.is_modified() && e.masks.is_empty()) {
             return;
         }
         let tools = match find_tools() {
@@ -1285,7 +1322,8 @@ impl App {
         };
         e.previewing = false;
         let keep = e.edl.kept_ranges();
-        let planned = match plan(&index, &keep, &Editor::options(e.effective())) {
+        let options = Editor::options(e.effective());
+        let planned = match plan_with_masks(&index, &keep, &options, e.masks.list()) {
             Ok(p) => p,
             Err(err) => {
                 e.job = Job::Failed(ExportError::Plan(err));
@@ -1739,8 +1777,8 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_range_start(e.range.map_or(-1.0, |r| r.0 as f32));
     st.set_range_end(e.range.map_or(-1.0, |r| r.1 as f32));
     st.set_mark_in_text(e.mark_in.map(fine_clock).unwrap_or_default().into());
-    st.set_can_undo(e.edl.can_undo());
-    st.set_can_redo(e.edl.can_redo());
+    st.set_can_undo(e.edl.can_undo() || e.masks.can_undo());
+    st.set_can_redo(e.edl.can_redo() || e.masks.can_redo());
     st.set_modified(e.edl.is_modified());
     st.set_kept_length(Clock(e.edl.kept_duration()).to_string().into());
     // What the sheet says is what the plan of the chosen precision will really give.
@@ -2067,6 +2105,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             a.open_in_new_tab(&p);
         }
     }));
+    masks::wire(ui, app);
     let pages = ui.global::<VideoEditsState>();
     push_edit_flags(ui);
     let a = app.clone();

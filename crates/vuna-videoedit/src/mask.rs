@@ -243,12 +243,11 @@ impl Mask {
     }
 
     /// Puts the mask at `rect` at time `t`: the keyframe within `tolerance` seconds of `t` is
-    /// changed, otherwise one is added. A still mask (one keyframe) dragged at any time just
-    /// moves. Returns the keyframe's index.
+    /// changed, otherwise one is added there (a still mask dragged at another moment starts to
+    /// move). Returns the keyframe's index.
     pub fn set_key(&mut self, t: f64, rect: Rect, tolerance: f64) -> usize {
         let rect = rect.clamped();
-        if self.keyframes.len() <= 1 {
-            let t = self.keyframes.first().map_or(t, |k| k.t);
+        if self.keyframes.is_empty() {
             self.keyframes = vec![MaskKey::at(t, rect)];
             return 0;
         }
