@@ -491,6 +491,7 @@ impl App {
                 Some(BrowseKind::Search) => icons.get_search(),
                 Some(BrowseKind::Duplicates) => icons.get_duplicates_fill(),
                 Some(BrowseKind::Mixes) => icons.get_playlist(),
+                Some(BrowseKind::VideoEdits) => icons.get_edit_video(),
                 None => icons.get_movie(),
             };
             out.push(Entry {

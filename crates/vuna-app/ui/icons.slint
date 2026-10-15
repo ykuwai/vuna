@@ -101,6 +101,9 @@ export global Icons {
     out property <image> duplicates: @image-url("../../../assets/icons/difference.svg");
     out property <image> duplicates-fill: @image-url("../../../assets/icons/difference-fill.svg");
     out property <image> more: @image-url("../../../assets/icons/more-vert.svg");
+    // The video editing page: putting an edit away, and bringing it back.
+    out property <image> archive: @image-url("../../../assets/icons/archive.svg");
+    out property <image> unarchive: @image-url("../../../assets/icons/unarchive.svg");
     out property <image> more-horizontal: @image-url("../../../assets/icons/more-horiz.svg");
     out property <image> move-up: @image-url("../../../assets/icons/arrow-upward.svg");
     out property <image> move-down: @image-url("../../../assets/icons/arrow-downward.svg");
@@ -171,6 +174,7 @@ export global KindIcon {
         if kind == 8 { return Icons.duplicates-fill; }
         if kind == 9 { return Icons.image; }
         if kind == 10 { return Icons.playlist; }
+        if kind == 11 { return Icons.edit-video; }
         return Icons.search;
     }
 }

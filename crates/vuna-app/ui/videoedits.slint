@@ -1,0 +1,173 @@
+// The "Video editing" page: the videos that have an edit (cuts) remembered, so the work can be
+// picked up again. A row opens its video in the editor; the icons at its end put it away
+// (archive), take it off the list (the cuts stay next to the video) or throw the cuts away (asks
+// once, in place). The video itself is never changed by any of them.
+//
+// The rows come from Rust (`VideoEditsState`, the edit store); this file only draws them.
+
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { ClickArea, RoundIconButton } from "buttons.slint";
+
+export struct VideoEditRow {
+    name: string,
+    folder: string,
+    length: string,       // what is kept of the whole: 1:20 / 3:45
+    when: string,         // the day it was last changed
+    state: int,           // 0 being edited, 1 exported, 2 archived
+    missing: bool,        // the video is not where it was
+}
+
+export global VideoEditsState {
+    in property <[VideoEditRow]> rows;
+    // Editing can be used in this build (the sidebar shows the entry only then).
+    in property <bool> available;
+    // Something is on the list or about to be: the sidebar shows its entry only then.
+    in property <bool> has-edits;
+    // The row waiting for "throw the cuts away?" (-1 none).
+    in-out property <int> confirm: -1;
+    callback open(int);
+    callback archive(int);        // archives, or brings an archived one back
+    callback forget(int);
+    callback discard(int);
+}
+
+component EditRow inherits Rectangle {
+    in property <VideoEditRow> item;
+    in property <int> index;
+    property <bool> asking: VideoEditsState.confirm == root.index;
+    height: 64px;
+    border-radius: Theme.radius-card;
+    background: open-ta.has-hover ? Theme.hover-soft : transparent;
+    animate background { duration: Theme.quick; }
+
+    open-ta := ClickArea {
+        enabled: !root.item.missing && !root.asking;
+        accessible-role: button;
+        accessible-label: root.item.name;
+        clicked => {
+            VideoEditsState.open(root.index);
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: Theme.gap-xl;
+        // Where the work stands: being edited, exported, or put away.
+        Icon {
+            source: root.item.state == 1 ? Icons.check : root.item.state == 2 ? Icons.archive : Icons.edit-video;
+            size: 22px;
+            y: (parent.height - 22px) / 2;
+            colorize: root.item.state == 0 ? Theme.accent-ink : Theme.text-muted;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            opacity: root.item.state == 2 || root.item.missing ? 0.6 : 1;
+            Text {
+                text: root.item.name;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.missing ? @tr("Video not found") : root.item.length + " · " + root.item.when + (root.item.folder == "" ? "" : " · " + root.item.folder);
+                color: Theme.text-muted;
+                font-size: Theme.font-label;
+                overflow: elide;
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 2px;
+            if !root.asking: HorizontalLayout {
+                spacing: 2px;
+                VerticalLayout {
+                    alignment: center;
+                    RoundIconButton {
+                        icon: root.item.state == 2 ? Icons.unarchive : Icons.archive;
+                        tip: root.item.state == 2 ? @tr("Bring back") : @tr("Archive");
+                        clicked => {
+                            VideoEditsState.archive(root.index);
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    RoundIconButton {
+                        icon: Icons.close;
+                        tip: @tr("Remove from this list");
+                        clicked => {
+                            VideoEditsState.forget(root.index);
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    RoundIconButton {
+                        icon: Icons.delete;
+                        tip: @tr("Discard the edit");
+                        clicked => {
+                            VideoEditsState.confirm = root.index;
+                        }
+                    }
+                }
+            }
+            // "Discard the edit?" is answered here, with a check (do it) and a cross (keep it).
+            if root.asking: HorizontalLayout {
+                spacing: 2px;
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: @tr("Discard the edit?");
+                        color: Theme.danger-text;
+                        font-size: Theme.font-label;
+                        horizontal-alignment: right;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    RoundIconButton {
+                        icon: Icons.check;
+                        tint: Theme.danger-text;
+                        tip: @tr("Discard");
+                        clicked => {
+                            VideoEditsState.discard(root.index);
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    RoundIconButton {
+                        icon: Icons.close;
+                        tip: @tr("Keep");
+                        clicked => {
+                            VideoEditsState.confirm = -1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component VideoEditsPage inherits VerticalLayout {
+    spacing: Theme.gap-s;
+
+    Text {
+        text: @tr("Videos you have started cutting. Open one to carry on; the original is never changed.");
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        wrap: word-wrap;
+    }
+    if VideoEditsState.rows.length == 0: Text {
+        text: @tr("Nothing here yet. Cut a video with the editor and it is listed until you are done.");
+        color: Theme.text-muted;
+        font-size: Theme.font-body;
+        wrap: word-wrap;
+    }
+    for row[i] in VideoEditsState.rows: EditRow {
+        item: row;
+        index: i;
+    }
+}

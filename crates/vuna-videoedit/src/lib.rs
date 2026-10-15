@@ -10,6 +10,7 @@
 //! | Temporary files left by a crash, removed later | [`leftovers`] |
 //! | The name of the new file | [`naming`] |
 //! | Audio peaks for the strip's waveform | [`PeakBuilder`], [`Ffmpeg::waveform`] |
+//! | An edit remembered next to its video, and the list of edited videos | [`sidecar`], [`EditStore`] |
 //!
 //! Times. The UI and the edit list speak *media seconds*: 0 is the start of the file as mpv's
 //! `time-pos` shows it, which is the container's `start_time` (an MPEG-TS file often starts at
@@ -33,6 +34,8 @@ pub mod leftovers;
 pub mod naming;
 pub mod peaks;
 pub mod plan;
+pub mod sidecar;
+pub mod store;
 pub mod time;
 
 pub use backend::{
@@ -49,4 +52,6 @@ pub use plan::{
     ExportPlan, KeptPlan, PacketRange, PlanError, PlanOptions, PlanWarning, Precision, Selector,
     StartSnap, StreamPlan, VideoPiece, plan,
 };
+pub use sidecar::{EditState, Sidecar};
+pub use store::{EditStore, IndexEntry, Listed};
 pub use time::TimeBase;
