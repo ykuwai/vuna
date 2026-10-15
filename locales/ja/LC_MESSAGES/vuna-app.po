@@ -5484,3 +5484,9 @@ msgstr "グリッドで表示"
 msgctxt "ViewSwitch"
 msgid "Show as a list"
 msgstr "リストで表示"
+
+msgid "Remove this part"
+msgstr "この部分を削除"
+
+msgid "Keep only this part"
+msgstr "この部分だけ残す"

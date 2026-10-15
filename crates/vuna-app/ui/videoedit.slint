@@ -1000,6 +1000,42 @@ component EditStrip inherits Rectangle {
             accept
         }
     }
+
+    // What can be done with the dragged range: remove it, or keep only it. Above the range,
+    // inside the strip, and kept clear of the strip's ends.
+    if VideoEditState.range-start >= 0: Rectangle {
+        property <length> mid: (root.x-of(VideoEditState.range-start) + root.x-of(VideoEditState.range-end)) / 2;
+        width: 76px;
+        height: 36px;
+        x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
+        y: 18px;
+        border-radius: self.height / 2;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.outline;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 2px;
+            padding: 1px;
+            Tool {
+                icon: Icons.delete;
+                tip: @tr("Remove this part");
+                key: KeyHints.edit-remove;
+                clicked => {
+                    VideoEditState.toggle-selected();
+                    root.focus-keys();
+                }
+            }
+            Tool {
+                icon: Icons.keep-only;
+                tip: @tr("Keep only this part");
+                clicked => {
+                    VideoEditState.keep-only();
+                    root.focus-keys();
+                }
+            }
+        }
+    }
 }
 
 // The band under the video.
