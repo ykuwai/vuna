@@ -928,8 +928,7 @@ impl App {
         self.pick_up_browsed();
         self.open_wanted_editor();
         let ui = self.ui();
-        ui.global::<VideoEditsState>()
-            .set_available(video_edit_available());
+        push_edit_flags(&ui);
         let state = ui.global::<VideoEditState>();
         // The export's news first, whichever tab is in front.
         let finished = self.slot_mut().editor.as_mut().is_some_and(poll_job);
@@ -1391,12 +1390,18 @@ fn edit_row(l: &vuna_videoedit::Listed) -> VideoEditRow {
     }
 }
 
+/// Tells the sidebar whether to show its "Video editing" entry.
+fn push_edit_flags(ui: &AppWindow) {
+    let state = ui.global::<VideoEditsState>();
+    state.set_available(video_edit_available());
+    state.set_has_edits(edit_store().is_some_and(EditStore::has_any));
+}
+
 /// Fills the "Video editing" page with the videos that have an edit (the store, not a search of
 /// any folder). Waiting saves are written first so the page is up to date.
 pub(super) fn sync_page(app: &App) {
     let ui = app.ui();
     let state = ui.global::<VideoEditsState>();
-    state.set_available(video_edit_available());
     let listed = match edit_store() {
         Some(store) => {
             store.flush();
@@ -1404,7 +1409,13 @@ pub(super) fn sync_page(app: &App) {
         }
         None => Vec::new(),
     };
-    *app.slot().listed.locked() = listed.iter().map(|l| l.entry.path.clone()).collect();
+    // The question "discard the edit?" belongs to one row: if the rows moved under it, it goes.
+    let paths: Vec<PathBuf> = listed.iter().map(|l| l.entry.path.clone()).collect();
+    if *app.slot().listed.locked() != paths {
+        state.set_confirm(-1);
+    }
+    *app.slot().listed.locked() = paths;
+    push_edit_flags(&ui);
     let rows: Vec<VideoEditRow> = listed.iter().map(edit_row).collect();
     state.set_rows(ModelRc::new(VecModel::from(rows)));
 }
@@ -1979,7 +1990,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         }
     }));
     let pages = ui.global::<VideoEditsState>();
-    pages.set_available(video_edit_available());
+    push_edit_flags(ui);
     let a = app.clone();
     pages.on_open(move |row| a.borrow_mut().video_edits_open(row));
     let a = app.clone();

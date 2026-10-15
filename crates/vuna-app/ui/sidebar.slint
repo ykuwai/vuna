@@ -506,7 +506,7 @@ export component AppSidebar inherits Rectangle {
                     }
                     // The videos with an edit in progress (shown while editing is allowed).
                     NavItem {
-                        height: VideoEditsState.available ? 40px : 0px;
+                        height: VideoEditsState.available && (VideoEditsState.has-edits || root.page == 12) ? 40px : 0px;
                         icon: Icons.edit-video;
                         text: @tr("Video editing");
                         active: root.page == 12;
