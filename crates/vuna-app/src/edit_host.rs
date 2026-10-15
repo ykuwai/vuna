@@ -112,6 +112,7 @@ pub enum EditKey {
 pub enum Closing {
     Tab(vuna_core::TabId),
     /// The editor's own close (its x, E or Esc), the tab and the window staying.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     Editor,
     Window,
     /// The whole app (Cmd+Q on macOS).
