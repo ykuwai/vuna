@@ -2186,6 +2186,7 @@ mod tests {
                 seek_to: None,
                 warnings: Vec::new(),
                 identity: false,
+                masks: Vec::new(),
             },
             dest_dir: None,
             temps: TempLedger::default(),

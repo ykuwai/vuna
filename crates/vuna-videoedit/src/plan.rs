@@ -64,6 +64,7 @@
 //! against the exact requested ranges.
 
 use crate::index::{Chapter, MediaIndex, NO_TS, Packet, StreamKind};
+use crate::mask::Mask;
 use crate::time::TimeBase;
 use serde::{Deserialize, Serialize};
 
@@ -231,6 +232,10 @@ pub struct ExportPlan {
     pub warnings: Vec<PlanWarning>,
     /// Nothing is removed and the whole file is kept.
     pub identity: bool,
+    /// Drawn on the picture ([`plan_with_masks`]): on the re-encoded pieces in smart mode, on
+    /// everything in exact mode.
+    #[serde(default)]
+    pub masks: Vec<Mask>,
 }
 
 /// Plans an export of `keep` (media seconds, sorted, not overlapping; adjacent ranges are merged
@@ -240,7 +245,7 @@ pub fn plan(
     keep: &[(f64, f64)],
     options: &PlanOptions,
 ) -> Result<ExportPlan, PlanError> {
-    plan_impl(index, keep, options)
+    plan_impl(index, keep, options, true)
 }
 
 /// A rough export time in seconds, for the UI: fast mode reads the selected bytes at an assumed
@@ -697,10 +702,12 @@ struct Group {
 
 /// Plans an export of `keep` (media seconds, sorted, not overlapping; adjacent ranges are merged
 /// first, and everything is clamped to the file's duration).
+/// `allow_identity`: an untouched file may be planned as a plain copy (not when masks are drawn).
 fn plan_impl(
     index: &MediaIndex,
     keep: &[(f64, f64)],
     options: &PlanOptions,
+    allow_identity: bool,
 ) -> Result<ExportPlan, PlanError> {
     let ranges = normalize(keep, index.duration_secs);
     if ranges.is_empty() {
@@ -726,8 +733,8 @@ fn plan_impl(
     let audio_pos = audio_positions(index, options);
     let sub_pos = subtitle_positions(index, options);
 
-    let identity =
-        ranges.len() == 1 && ranges[0].0 <= hf_secs && ranges[0].1 >= index.duration_secs - hf_secs;
+    let identity = allow_identity
+        && ranges.len() == 1 && ranges[0].0 <= hf_secs && ranges[0].1 >= index.duration_secs - hf_secs;
     let precision = if identity {
         Precision::Fast
     } else {
@@ -1090,6 +1097,7 @@ fn plan_impl(
         seek_to,
         warnings,
         identity,
+        masks: Vec::new(),
     })
 }
 
@@ -1105,6 +1113,9 @@ fn identity_ranges(index: &MediaIndex, pos: usize) -> Vec<PacketRange> {
         src_end: index.presentation_end(pos).unwrap_or(0),
     }]
 }
+
+mod masks;
+pub use masks::{encoded_seconds, plan_with_masks};
 
 #[cfg(test)]
 mod tests;

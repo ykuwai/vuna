@@ -1,0 +1,224 @@
+//! Plans with masks: only the stretches of video the masks touch are made again.
+//!
+//! The rules, on top of the plan without masks (each has a unit test in `tests.rs`):
+//! - **Exact.** Nothing changes but `masks`: the backend draws them on the whole video.
+//! - **Fast and smart** need what smart mode needs (H.264, progressive, ...; otherwise
+//!   [`PlanError::SmartUnavailable`], and the caller may plan an exact export instead). The plan
+//!   is made as without masks, never as the plain copy of an untouched file, and its video
+//!   becomes smart mode pieces: a fast plan's copied ranges are the pieces to begin with. Every
+//!   copied piece that a mask's time range overlaps is split. The re-encoded stretch starts at the
+//!   keyframe at or before where the mask starts (the copy before it ends at the clean boundary
+//!   there) and ends at the first keyframe at or after where the mask ends (the copy after it
+//!   starts there, dropping open GOP leading pictures as fast mode does); with no such keyframe
+//!   inside the piece, the stretch runs to the piece's end. Masks that overlap or touch the same
+//!   GOPs give one stretch. Neighbouring re-encoded pieces (a smart cut's head next to a mask) are
+//!   joined. The kept ranges, the output timeline, audio, subtitles and chapters are those of the
+//!   plan without masks, so the sound stays in step exactly as it would.
+//! - The size estimate counts the re-encoded seconds at the source's bit rate.
+
+use super::{
+    ExportPlan, PacketRange, PlanError, PlanOptions, Precision, StreamKind, Video, VideoPiece,
+    check_smart, plan_impl, range_bytes,
+};
+use crate::index::MediaIndex;
+use crate::mask::{Mask, covered};
+
+/// [`super::plan`] with masks drawn on the picture.
+pub fn plan_with_masks(
+    index: &MediaIndex,
+    keep: &[(f64, f64)],
+    options: &PlanOptions,
+    masks: &[Mask],
+) -> Result<ExportPlan, PlanError> {
+    let masks: Vec<Mask> = masks.iter().filter(|m| m.is_valid()).cloned().collect();
+    if masks.is_empty() {
+        return plan_impl(index, keep, options, true);
+    }
+    let v = index.main_video().ok_or(PlanError::NoVideo)?;
+    if options.precision != Precision::Exact {
+        check_smart(index, v)?;
+    }
+    let mut p = plan_impl(index, keep, options, false)?;
+    p.masks = masks;
+    if p.precision == Precision::Exact {
+        return Ok(p);
+    }
+    let vtb = index.streams[v].time_base.ok_or(PlanError::NoVideo)?;
+    let vid = Video::new(&index.packets[v], vtb);
+    if vid.keys.is_empty() {
+        return Err(PlanError::NoKeyframe);
+    }
+    let pieces: Vec<VideoPiece> = if p.precision == Precision::Fast {
+        let pos = p
+            .streams
+            .iter()
+            .position(|s| s.kind == StreamKind::Video)
+            .ok_or(PlanError::NoVideo)?;
+        let video = p.streams.remove(pos);
+        video.ranges.into_iter().map(VideoPiece::Copy).collect()
+    } else {
+        std::mem::take(&mut p.video_pieces)
+    };
+    let windows = covered(&p.masks);
+    let media = |t: i64| index.media_secs(v, t);
+    let ticks = |s: f64| index.source_ticks(v, s);
+    let mut out: Vec<VideoPiece> = Vec::new();
+    for piece in pieces {
+        match piece {
+            VideoPiece::Copy(r) => split_copy(&vid, r, &windows, &media, &ticks, vtb, &mut out),
+            enc => out.push(enc),
+        }
+    }
+    p.video_pieces = join_encodes(out);
+    p.precision = Precision::Smart;
+    p.estimated_bytes = estimate(index, v, &p);
+    Ok(p)
+}
+
+/// Splits one copied range around the mask windows it overlaps.
+fn split_copy(
+    vid: &Video<'_>,
+    r: PacketRange,
+    windows: &[(f64, f64)],
+    media: &dyn Fn(i64) -> f64,
+    ticks: &dyn Fn(f64) -> i64,
+    vtb: crate::time::TimeBase,
+    out: &mut Vec<VideoPiece>,
+) {
+    let (a, b) = (media(r.src_start), media(r.src_end));
+    let mut cur_first = r.first;
+    let mut cur_src = r.src_start;
+    let mut cur_floor = r.pts_floor;
+    let mut out_pos = r.out_start;
+    let mut ended = false;
+    for &(ms, me) in windows.iter().filter(|w| w.0 < b && w.1 > a) {
+        if ended {
+            break;
+        }
+        // Already re-encoded past this window's end (it shares GOPs with the one before).
+        if ticks(me) <= cur_src {
+            continue;
+        }
+        let tms = ticks(ms);
+        // Where the re-encoded stretch starts: the keyframe at or before the mask's start.
+        let mut enc_from = cur_src;
+        if tms > cur_src + vid.hf {
+            let p = vid.keys.partition_point(|k| k.0 <= tms + vid.ms);
+            let ka = p
+                .checked_sub(1)
+                .map(|i| vid.keys[i])
+                .filter(|&(pts, idx)| pts > cur_src && idx > cur_first && pts < r.src_end);
+            if let Some((kpts, _)) = ka
+                && let Some(e) = vid.end_packet_within(cur_first, kpts)
+                && e > cur_first
+                && e <= r.end
+                && vid.pend(e) > cur_src
+            {
+                let ce = vid.pend(e);
+                out.push(VideoPiece::Copy(PacketRange {
+                    first: cur_first,
+                    end: e,
+                    pts_floor: cur_floor,
+                    src_start: cur_src,
+                    out_start: out_pos,
+                    src_end: ce,
+                }));
+                out_pos += ce - cur_src;
+                enc_from = ce;
+            }
+        }
+        // Where it ends: the first keyframe at or after the mask's end, inside this piece.
+        let tme = ticks(me);
+        let q = vid.keys.partition_point(|k| k.0 < tme - vid.ms);
+        let kb = vid.keys[q..]
+            .iter()
+            .copied()
+            .find(|&(pts, idx)| pts > enc_from && idx > cur_first && idx < r.end);
+        match kb {
+            Some((kpts, kidx)) if kpts < r.src_end - vid.hf => {
+                out.push(VideoPiece::Encode {
+                    start: media(enc_from),
+                    end: media(kpts),
+                    out_start: vtb.secs(out_pos),
+                });
+                out_pos += kpts - enc_from;
+                cur_first = kidx;
+                cur_src = kpts;
+                cur_floor = Some(kpts);
+            }
+            _ => {
+                out.push(VideoPiece::Encode {
+                    start: media(enc_from),
+                    end: b,
+                    out_start: vtb.secs(out_pos),
+                });
+                ended = true;
+            }
+        }
+    }
+    if !ended {
+        out.push(VideoPiece::Copy(PacketRange {
+            first: cur_first,
+            end: r.end,
+            pts_floor: cur_floor,
+            src_start: cur_src,
+            out_start: out_pos,
+            src_end: r.src_end,
+        }));
+    }
+}
+
+/// Re-encoded pieces that follow each other become one.
+fn join_encodes(pieces: Vec<VideoPiece>) -> Vec<VideoPiece> {
+    let mut out: Vec<VideoPiece> = Vec::with_capacity(pieces.len());
+    for p in pieces {
+        if let VideoPiece::Encode { start, end, .. } = p
+            && let Some(VideoPiece::Encode { end: last_end, .. }) = out.last_mut()
+            && (start - *last_end).abs() < 1e-6
+        {
+            *last_end = end;
+            continue;
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// Copied bytes plus re-encoded seconds at the source's video bit rate, plus the copied streams.
+fn estimate(index: &MediaIndex, v: usize, p: &ExportPlan) -> u64 {
+    let video_bytes: u64 = index.packets[v].iter().map(|k| u64::from(k.size)).sum();
+    let rate = video_bytes as f64 / index.duration_secs.max(1e-3);
+    let mut bytes = 0.0;
+    for piece in &p.video_pieces {
+        match piece {
+            VideoPiece::Copy(r) => bytes += range_bytes(&index.packets[v], r) as f64,
+            VideoPiece::Encode { start, end, .. } => bytes += rate * (end - start).max(0.0),
+        }
+    }
+    for s in &p.streams {
+        if let Some(pos) = index.streams.iter().position(|x| x.index == s.stream) {
+            bytes += s
+                .ranges
+                .iter()
+                .map(|r| range_bytes(&index.packets[pos], r))
+                .sum::<u64>() as f64;
+        }
+    }
+    (bytes * 1.01 + super::OVERHEAD_BYTES) as u64
+}
+
+/// The seconds of video a plan makes again (0 for a copy, everything for an exact export).
+pub fn encoded_seconds(plan: &ExportPlan) -> f64 {
+    match plan.precision {
+        Precision::Fast => 0.0,
+        Precision::Exact => plan.duration,
+        Precision::Smart => plan
+            .video_pieces
+            .iter()
+            .map(|p| match p {
+                VideoPiece::Encode { start, end, .. } => (end - start).max(0.0),
+                VideoPiece::Copy(_) => 0.0,
+            })
+            .sum(),
+    }
+}
