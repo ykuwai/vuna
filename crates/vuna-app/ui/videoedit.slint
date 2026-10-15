@@ -775,6 +775,9 @@ component EditStrip inherits Rectangle {
     // The right-click menu, at these window coordinates.
     callback menu-request(length, length);
     property <float> span: max(0.001, VideoEditState.view-end - VideoEditState.view-start);
+    // The sound has a track of its own under the picture's.
+    property <length> lane: VideoEditState.wave-buckets > 0 ? min(44px, max(24px, root.height * 0.32)) : 0px;
+    property <length> picture-h: root.height - root.lane;
     function x-of(t: float) -> length {
         return (t - VideoEditState.view-start) / root.span * root.width;
     }
@@ -798,43 +801,32 @@ component EditStrip inherits Rectangle {
         x: root.x-of(th.start);
         width: max(1px, root.x-of(th.end) - root.x-of(th.start));
         y: 0;
-        height: root.height;
+        height: root.picture-h;
         source: th.image;
         image-fit: cover;
         opacity: 0.9;
     }
 
-    // The audio: light over the frames, dimmed with the removed parts below it.
+    // The sound's track.
+    if root.lane > 0: Rectangle {
+        y: root.picture-h;
+        height: root.lane;
+        background: Theme.video.darker(30%);
+        Rectangle {
+            height: 1px;
+            background: Theme.over-fg;
+            opacity: 0.25;
+        }
+    }
     if VideoEditState.wave-buckets > 0: Path {
         x: root.x-of(0);
-        y: root.height * 0.12;
+        y: root.picture-h + root.lane * 0.08;
         width: max(1px, root.x-of(VideoEditState.wave-span) - root.x-of(0));
-        height: root.height * 0.76;
+        height: root.lane * 0.84;
         viewbox-width: VideoEditState.wave-buckets;
         viewbox-height: 1000;
         commands: VideoEditState.wave-commands;
-        fill: Theme.over-fg.transparentize(35%);
-    }
-
-    // Kept parts, once something is removed: an accent tint and a bar along the bottom.
-    for seg in VideoEditState.segments: Rectangle {
-        visible: seg.kept && VideoEditState.modified;
-        x: root.x-of(seg.start);
-        width: max(1px, root.x-of(seg.end) - root.x-of(seg.start));
-        y: 0;
-        height: root.height;
-        background: Theme.accent.transparentize(86%);
-        Rectangle {
-            y: parent.height - self.height;
-            height: 4px;
-            background: Theme.accent;
-        }
-        if parent.width >= 80px: PartLabel {
-            x: 6px;
-            y: 12px;
-            text: @tr("Use");
-            used: true;
-        }
+        fill: Theme.accent.transparentize(15%);
     }
 
     // Removed parts: dimmed and hatched.
@@ -1005,7 +997,7 @@ component EditStrip inherits Rectangle {
     // inside the strip, and kept clear of the strip's ends.
     if VideoEditState.range-start >= 0: Rectangle {
         property <length> mid: (root.x-of(VideoEditState.range-start) + root.x-of(VideoEditState.range-end)) / 2;
-        width: 76px;
+        width: 40px;
         height: 36px;
         x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
         y: 18px;
@@ -1023,14 +1015,6 @@ component EditStrip inherits Rectangle {
                 key: KeyHints.edit-remove;
                 clicked => {
                     VideoEditState.toggle-selected();
-                    root.focus-keys();
-                }
-            }
-            Tool {
-                icon: Icons.keep-only;
-                tip: @tr("Keep only this part");
-                clicked => {
-                    VideoEditState.keep-only();
                     root.focus-keys();
                 }
             }
@@ -1067,48 +1051,22 @@ export component EditPanel inherits Rectangle {
         alignment: stretch;
 
         Tool {
-            icon: Icons.cut;
-            tip: @tr("Split at the playhead, so each side can be used or not on its own");
-            key: KeyHints.edit-split;
-            enabled: VideoEditState.ready;
+            icon: Icons.undo;
+            tip: @tr("Undo");
+            key: KeyHints.edit-undo;
+            enabled: VideoEditState.can-undo;
             clicked => {
-                VideoEditState.split();
-                root.focus-keys();
-            }
-        }
-        PartToggle {
-            // With no part chosen it acts on the one under the playhead.
-            enabled: VideoEditState.ready;
-            used: VideoEditState.selected-kept;
-            use-part => {
-                VideoEditState.use-part();
-                root.focus-keys();
-            }
-            skip-part => {
-                VideoEditState.skip-part();
-                root.focus-keys();
-            }
-        }
-        Rectangle {
-            width: 4px;
-        }
-        Tool {
-            icon: Icons.keep-only;
-            tip: @tr("Use only this part and skip all the others");
-            key: KeyHints.edit-keep-only;
-            enabled: VideoEditState.ready && VideoEditState.has-selection;
-            clicked => {
-                VideoEditState.keep-only();
+                VideoEditState.undo();
                 root.focus-keys();
             }
         }
         Tool {
-            icon: Icons.invert;
-            tip: @tr("Swap the used and the unused parts");
-            key: KeyHints.edit-invert;
-            enabled: VideoEditState.ready && VideoEditState.modified;
+            icon: Icons.redo;
+            tip: @tr("Redo");
+            key: KeyHints.edit-redo;
+            enabled: VideoEditState.can-redo;
             clicked => {
-                VideoEditState.invert();
+                VideoEditState.redo();
                 root.focus-keys();
             }
         }
@@ -1117,23 +1075,23 @@ export component EditPanel inherits Rectangle {
             ToolDivider { }
         }
         Tool {
-            icon: Icons.trim-start;
-            tint: VideoEditState.mark-in >= 0 ? Theme.accent-ink : Theme.text-soft;
-            tip: @tr("The part to use starts at the playhead");
-            key: KeyHints.edit-start;
+            icon: Icons.split;
+            tip: @tr("Split at the playhead");
+            key: KeyHints.edit-split;
             enabled: VideoEditState.ready;
             clicked => {
-                VideoEditState.start-here();
+                VideoEditState.split();
                 root.focus-keys();
             }
         }
+        // With no part chosen it acts on the one under the playhead.
         Tool {
-            icon: Icons.trim-end;
-            tip: @tr("The part to use ends at the playhead");
-            key: KeyHints.edit-end;
+            icon: Icons.delete;
+            tip: VideoEditState.selected-kept ? @tr("Remove this part") : @tr("Bring this part back");
+            key: KeyHints.edit-remove;
             enabled: VideoEditState.ready;
             clicked => {
-                VideoEditState.end-here();
+                VideoEditState.toggle-selected();
                 root.focus-keys();
             }
         }
@@ -1162,30 +1120,6 @@ export component EditPanel inherits Rectangle {
             }
         }
         if root.width >= 700px: Rectangle {
-            width: 10px;
-            ToolDivider { }
-        }
-        Tool {
-            icon: Icons.undo;
-            tip: @tr("Undo");
-            key: KeyHints.edit-undo;
-            enabled: VideoEditState.can-undo;
-            clicked => {
-                VideoEditState.undo();
-                root.focus-keys();
-            }
-        }
-        Tool {
-            icon: Icons.redo;
-            tip: @tr("Redo");
-            key: KeyHints.edit-redo;
-            enabled: VideoEditState.can-redo;
-            clicked => {
-                VideoEditState.redo();
-                root.focus-keys();
-            }
-        }
-        Rectangle {
             width: 10px;
             ToolDivider { }
         }
