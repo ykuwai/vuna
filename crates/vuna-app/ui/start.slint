@@ -15,6 +15,7 @@ import { FolderPage } from "folderpage.slint";
 import { HomePage } from "homepage.slint";
 import { LibraryPage } from "librarypage.slint";
 import { MixesPage } from "mixespage.slint";
+import { VideoEditsPage } from "videoedits.slint";
 import { FolderSortOverlay } from "listtoolbar.slint";
 import { FilterState } from "filterstate.slint";
 import { PhotoFoldersPage } from "photopages.slint";
@@ -320,7 +321,7 @@ export component StartScreen inherits Rectangle {
                     }
                     if root.page != 2: Text {
                         horizontal-stretch: 1;
-                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 9 ? (root.fav-kinds == 1 ? @tr("Favorite videos") : root.fav-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos")) : root.page == 10 ? @tr("Videos with favorite scenes") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists")
+                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 9 ? (root.fav-kinds == 1 ? @tr("Favorite videos") : root.fav-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos")) : root.page == 10 ? @tr("Videos with favorite scenes") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists") : root.page == 12 ? @tr("Video editing")
                             : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
                         color: Theme.text;
                         font-size: Theme.font-heading;
@@ -686,6 +687,7 @@ export component StartScreen inherits Rectangle {
                         root.mix-menu(i, x, y);
                     }
                 }
+                if root.page == 12: VideoEditsPage { }
                 if root.page == 7: DuplicatesPage {
                     wide: root.width > 760px;
                     view-top: flick.absolute-position.y;

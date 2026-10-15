@@ -42,6 +42,36 @@ impl EditList {
         }
     }
 
+    /// An edit list holding `segments` (no undo history), or `None` when they are not a valid
+    /// cover of `[0, duration)`: empty, not finite, not in order, with a gap or an overlap, or
+    /// not reaching both ends. For lists read back from a file.
+    pub fn from_segments(duration: f64, segments: Vec<Segment>) -> Option<EditList> {
+        const EPS: f64 = 1e-6;
+        let (first, last) = (segments.first()?, segments.last()?);
+        let sane = duration.is_finite()
+            && duration > 0.0
+            && first.start.abs() < EPS
+            && (last.end - duration).abs() < EPS
+            && segments
+                .iter()
+                .all(|s| s.start.is_finite() && s.end.is_finite() && s.end > s.start)
+            && segments
+                .windows(2)
+                .all(|w| (w[0].end - w[1].start).abs() < EPS);
+        sane.then(|| EditList {
+            duration,
+            segments,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        })
+    }
+
+    /// Something worth remembering: a part is removed or the timeline is cut (a list that is
+    /// one kept segment is the same as no list).
+    pub fn has_work(&self) -> bool {
+        self.segments.len() > 1 || self.is_modified()
+    }
+
     pub fn duration(&self) -> f64 {
         self.duration
     }

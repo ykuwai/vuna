@@ -6,6 +6,7 @@ import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, NavTouch, RoundIconButton } from "buttons.slint";
 import { VideoDrag } from "preview.slint";
+import { VideoEditsState } from "videoedits.slint";
 import { SidebarDevice, SidebarFolder } from "types.slint";
 import { Scrollbar } from "scrollbar.slint";
 
@@ -501,6 +502,20 @@ export component AppSidebar inherits Rectangle {
                         }
                         open-new => {
                             root.open-new(0, 3);
+                        }
+                    }
+                    // The videos with an edit in progress (shown while editing is allowed).
+                    NavItem {
+                        height: VideoEditsState.available ? 40px : 0px;
+                        icon: Icons.edit-video;
+                        text: @tr("Video editing");
+                        active: root.page == 12;
+                        collapsed: root.rail;
+                        clicked => {
+                            root.nav(13);
+                        }
+                        open-new => {
+                            root.open-new(0, 13);
                         }
                     }
                     // The pages that are used less sit under "More".

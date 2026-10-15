@@ -47,7 +47,7 @@ pub mod transform;
 pub use adjust::{Adjustments, Levels, Slider};
 pub use atomic::{
     EDITED, RESIZED, copy_file_name, create_temp_file, edited_file_name, publish_copy,
-    publish_new_file, write_copy, write_edited_copy, write_new_file_atomic,
+    publish_new_file, replace_file_atomic, write_copy, write_edited_copy, write_new_file_atomic,
 };
 pub use error::{Error, Result};
 pub use geometry::{Handle, Orient, Recipe, RectF};
