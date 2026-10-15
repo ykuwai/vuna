@@ -23,6 +23,11 @@ vuna-videoedit = { path = "crates/vuna-videoedit" }
 # rustls with the ring provider for the TLS of Google Cast, mdns-sd for discovery (no async runtime),
 # getrandom for the token of a send. rust_cast was not used (aws-lc-rs, exact protobuf pin, no tracks).
 vuna-cast = { path = "crates/vuna-cast" }
+vuna-record = { path = "crates/vuna-record" }
+# Microphone capture and the count-in beeps of vuna-record. cpal is Apache-2.0 (compatible with
+# GPL-3.0, not with GPL-2.0-only). On Linux it links ALSA (libasound2-dev to build); no optional
+# backends (JACK, PulseAudio, PipeWire, ASIO) are enabled.
+cpal = "0.18.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
