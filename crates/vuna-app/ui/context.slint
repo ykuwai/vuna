@@ -205,6 +205,13 @@ export component ContextMenu inherits Rectangle {
         if action == "rename" || action == "rename-playlist" || action == "rename-file" { return @tr("Rename"); }
         if action == "open-playlist" { return @tr("Open"); }
         if action == "play-all" { return @tr("Play all"); }
+        if action == "open-edit" { return @tr("Open and carry on editing"); }
+        if action == "archive-edit" { return @tr("Archive"); }
+        if action == "unarchive-edit" { return @tr("Bring back"); }
+        if action == "forget-edit" { return @tr("Remove from this list"); }
+        if action == "discard-edit" { return @tr("Discard the edit…"); }
+        if action == "ask-discard-edit" { return @tr("Discard this edit? The video stays as it is."); }
+        if action == "discard-edit-confirm" { return @tr("Discard the edit"); }
         if action == "save-mix" { return @tr("Save as playlist"); }
         if action == "dismiss-mix" { return @tr("Don't suggest this"); }
         if action == "delete-playlist" { return @tr("Delete playlist"); }
@@ -314,6 +321,11 @@ export component ContextMenu inherits Rectangle {
         if action == "rename" || action == "rename-playlist" || action == "rename-file" { return Icons.edit; }
         if action == "open-playlist" { return Icons.playlist; }
         if action == "play-all" { return Icons.play; }
+        if action == "open-edit" { return Icons.edit-video; }
+        if action == "archive-edit" { return Icons.archive; }
+        if action == "unarchive-edit" { return Icons.unarchive; }
+        if action == "forget-edit" { return Icons.close; }
+        if action == "discard-edit" || action == "discard-edit-confirm" { return Icons.delete; }
         if action == "save-mix" { return Icons.playlist-add; }
         if action == "dismiss-mix" { return Icons.close; }
         if action == "delete-playlist" || action == "delete-playlist-confirm" || action == "remove-chapter" || action == "remove-favorite-scene" { return Icons.delete; }

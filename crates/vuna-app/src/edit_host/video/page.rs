@@ -1,9 +1,34 @@
 //! The "Video editing" page: the videos that have an edit remembered, and what its rows do.
+//!
+//! The page works like a folder page: the rows are in the chosen order (kept in the settings), the
+//! archived ones in a section of their own, the pictures come from the same thumbnail cache the
+//! folder pages use, and a right click asks for a menu. Which rows there are comes from the edit
+//! store (`EditStore::list`), never from a search of any folder.
 
+use super::arrange::{EditSort, arrange};
 use super::*;
+use crate::edit_host::EditRowAction;
+use slint::Model;
+use std::cell::RefCell as Cell;
+use std::collections::{HashMap, HashSet};
+
+/// How long a row that was just archived or brought back stays lit.
+const FLASH_FOR: Duration = Duration::from_millis(2200);
+
+/// What the page keeps between syncs.
+#[derive(Default)]
+pub(super) struct PageState {
+    /// Pictures the worker has made: the video, and the file of its thumbnail (none when it
+    /// could not be made).
+    covers: Arc<Mutex<HashMap<PathBuf, Option<PathBuf>>>>,
+    /// Videos handed to the worker, so that no picture is asked for twice.
+    asked: Cell<HashSet<PathBuf>>,
+    /// The pictures as images, loaded once.
+    images: Cell<HashMap<PathBuf, slint::Image>>,
+}
 
 /// A row of the "Video editing" page.
-fn edit_row(l: &vuna_videoedit::Listed) -> VideoEditRow {
+fn edit_row(l: &vuna_videoedit::Listed, cover: Option<slint::Image>) -> VideoEditRow {
     let e = &l.entry;
     let name = e
         .path
@@ -15,14 +40,20 @@ fn edit_row(l: &vuna_videoedit::Listed) -> VideoEditRow {
         .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
         .map(|t| {
             t.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d")
+                .format("%Y-%m-%d %H:%M")
                 .to_string()
         })
         .unwrap_or_default();
     VideoEditRow {
         name: name.into(),
         folder: crate::dupes::short_folder(&e.path, &[], None, 36).into(),
-        length: format!("{} / {}", Clock(e.kept), Clock(e.duration)).into(),
+        kept: Clock(e.kept).to_string().into(),
+        whole: Clock(e.duration).to_string().into(),
+        fraction: if e.duration > 0.0 {
+            (e.kept / e.duration).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        },
         when: when.into(),
         state: match e.state {
             EditState::Editing => 0,
@@ -30,6 +61,8 @@ fn edit_row(l: &vuna_videoedit::Listed) -> VideoEditRow {
             EditState::Archived => 2,
         },
         missing: !l.exists,
+        has_thumb: cover.is_some(),
+        thumb: cover.unwrap_or_default(),
     }
 }
 
@@ -38,6 +71,54 @@ pub(super) fn push_edit_flags(ui: &AppWindow) {
     let state = ui.global::<VideoEditsState>();
     state.set_available(video_edit_available());
     state.set_has_edits(edit_store().is_some_and(EditStore::has_any));
+}
+
+/// Makes the pictures of `videos` (path and length) on a worker thread, one after the other, the
+/// way the folder pages do: the video's fingerprint names the picture in the cache, and the
+/// moment is the one the user picked for the video, else a bit into it. The window is woken as
+/// each is done.
+fn make_covers(
+    covers: Arc<Mutex<HashMap<PathBuf, Option<PathBuf>>>>,
+    videos: Vec<(PathBuf, f64)>,
+    lib: Option<Arc<vuna_library::Library>>,
+    ui: slint::Weak<AppWindow>,
+) {
+    crate::spawn::named("vuna-edit-covers", move || {
+        for (path, duration) in videos {
+            let made = (!crate::volumes::is_released(&path))
+                .then(|| {
+                    let _reading = crate::volumes::read_guard(&path);
+                    let media = vuna_library::fingerprint(&path).ok()?;
+                    let chosen = lib.as_ref().and_then(|l| l.thumbnail_time(&media).ok().flatten());
+                    let time = crate::thumbs::pick_time(chosen, Some(duration));
+                    crate::thumbs::path_for(&media, time)
+                        .filter(|p| p.is_file())
+                        .or_else(|| crate::thumbs::ensure(&media, &path, time))
+                })
+                .flatten();
+            covers.locked().insert(path, made);
+            crate::app::notify::tick(&ui);
+        }
+    });
+}
+
+/// Puts `rows` in the page's model. When the same videos are listed in the same order only the
+/// rows that changed are written, so the rows on screen keep their hover and their animations.
+fn put_rows(state: &VideoEditsState<'_>, rows: Vec<VideoEditRow>, same_videos: bool) {
+    let model = state.get_rows();
+    if let Some(vec) = model.as_any().downcast_ref::<VecModel<VideoEditRow>>() {
+        if same_videos && vec.row_count() == rows.len() {
+            for (i, row) in rows.into_iter().enumerate() {
+                if vec.row_data(i).as_ref() != Some(&row) {
+                    vec.set_row_data(i, row);
+                }
+            }
+        } else {
+            vec.set_vec(rows);
+        }
+    } else {
+        state.set_rows(ModelRc::new(VecModel::from(rows)));
+    }
 }
 
 /// Fills the "Video editing" page with the videos that have an edit (the store, not a search of
@@ -52,15 +133,47 @@ pub(in crate::edit_host) fn sync_page(app: &App) {
         }
         None => Vec::new(),
     };
+    let sort = EditSort::from_code(app.prefs.borrow().video_edits_sort);
+    let arranged = arrange(listed, sort);
+    let paths: Vec<PathBuf> = arranged.all().map(|l| l.entry.path.clone()).collect();
     // The question "discard the edit?" belongs to one row: if the rows moved under it, it goes.
-    let paths: Vec<PathBuf> = listed.iter().map(|l| l.entry.path.clone()).collect();
-    if *app.slot().listed.locked() != paths {
+    let same_videos = *app.slot().listed.locked() == paths;
+    if !same_videos {
         state.set_confirm(-1);
     }
     *app.slot().listed.locked() = paths;
     push_edit_flags(&ui);
-    let rows: Vec<VideoEditRow> = listed.iter().map(edit_row).collect();
-    state.set_rows(ModelRc::new(VecModel::from(rows)));
+
+    // The pictures: those already made become images (once), the others are asked for.
+    let page = &app.slot().page;
+    let mut want: Vec<(PathBuf, f64)> = Vec::new();
+    let rows: Vec<VideoEditRow> = arranged
+        .all()
+        .map(|l| {
+            let path = &l.entry.path;
+            let image = page.images.borrow().get(path).cloned().or_else(|| {
+                let file = page.covers.locked().get(path).cloned().flatten()?;
+                let image = slint::Image::load_from_path(&file).ok()?;
+                page.images.borrow_mut().insert(path.clone(), image.clone());
+                Some(image)
+            });
+            if image.is_none()
+                && l.exists
+                && !page.covers.locked().contains_key(path)
+                && page.asked.borrow_mut().insert(path.clone())
+            {
+                want.push((path.clone(), l.entry.duration));
+            }
+            edit_row(l, image)
+        })
+        .collect();
+    if !want.is_empty() {
+        make_covers(page.covers.clone(), want, app.library.clone(), app.ui.clone());
+    }
+
+    state.set_active_count(arranged.active.len() as i32);
+    state.set_sort(sort.menu_index());
+    put_rows(&state, rows, same_videos);
 }
 
 impl App {
@@ -69,13 +182,40 @@ impl App {
         self.slot().listed.locked().get(row).cloned()
     }
 
+    /// The video of a row of the page, for a menu opened on it.
+    pub(crate) fn video_edit_listed(&self, row: i32) -> Option<PathBuf> {
+        self.listed_edit(row)
+    }
+
+    /// Whether the edit of `path` is archived.
+    pub(crate) fn video_edit_archived(&self, path: &Path) -> bool {
+        edit_store().is_some_and(|s| {
+            s.list()
+                .iter()
+                .any(|l| l.entry.path == path && l.entry.state == EditState::Archived)
+        })
+    }
+
+    /// What a row's icon or menu item does, for the video `path`.
+    pub(crate) fn video_edit_row_do(&mut self, action: EditRowAction, path: &Path) {
+        match action {
+            EditRowAction::Open => self.open_edit_of(path),
+            EditRowAction::Archive => self.archive_edit_of(path),
+            EditRowAction::Forget => self.forget_edit_of(path),
+            EditRowAction::Discard => self.discard_edit_of(path),
+        }
+    }
+
     /// A row was clicked: the video opens in a tab of its own, and its editor with it.
     fn video_edits_open(&mut self, row: i32) {
-        let Some(path) = self.listed_edit(row) else {
-            return;
-        };
-        self.slot_mut().want_edit = Some((crate::folder::canonical(&path), Instant::now()));
-        self.open_in_new_tab(&path);
+        if let Some(path) = self.listed_edit(row) {
+            self.open_edit_of(&path);
+        }
+    }
+
+    fn open_edit_of(&mut self, path: &Path) {
+        self.slot_mut().want_edit = Some((crate::folder::canonical(path), Instant::now()));
+        self.open_in_new_tab(path);
         self.video_edit_sync();
     }
 
@@ -87,7 +227,7 @@ impl App {
         let in_front = self.has_media()
             && !self.photo_mode()
             && !self.showing_home
-            && self.tab().path.as_deref() == Some(want.as_path());
+            && is_wanted(&want, self.tab().path.as_deref());
         if since.elapsed() > EDIT_WAIT || self.front_editor().is_some() {
             self.slot_mut().want_edit = None;
         } else if in_front && self.duration() > 0.0 {
@@ -98,16 +238,16 @@ impl App {
 
     /// Archives the edit of a row, or brings an archived one back.
     fn video_edits_archive(&mut self, row: i32) {
-        let (Some(path), Some(store)) = (self.listed_edit(row), edit_store()) else {
-            return;
-        };
-        let archived = store
-            .list()
-            .iter()
-            .any(|l| l.entry.path == path && l.entry.state == EditState::Archived);
-        let to = if !archived {
+        if let Some(path) = self.listed_edit(row) {
+            self.archive_edit_of(&path);
+        }
+    }
+
+    fn archive_edit_of(&mut self, path: &Path) {
+        let Some(store) = edit_store() else { return };
+        let to = if !self.video_edit_archived(path) {
             EditState::Archived
-        } else if sidecar::read(&path)
+        } else if sidecar::read(path)
             .ok()
             .flatten()
             .is_some_and(|sc| sc.exported.is_some())
@@ -116,19 +256,54 @@ impl App {
         } else {
             EditState::Editing
         };
-        store.set_state(&path, to);
+        store.set_state(path, to);
         // An editor open on this video keeps in step.
         if let Some(e) = self.slot_mut().editor.as_mut().filter(|e| e.path == path) {
-            e.loaded = sidecar::read(&path).ok().flatten();
+            e.loaded = sidecar::read(path).ok().flatten();
             e.state = to;
         }
         self.video_edits_refresh();
+        // The row is seen to move: the section it went to is opened for this visit, the row
+        // is lit where it landed, and a note says where it went (it may be out of sight).
+        let landed = self
+            .slot()
+            .listed
+            .locked()
+            .iter()
+            .position(|p| p == path)
+            .and_then(|i| i32::try_from(i).ok());
+        let ui = self.ui();
+        let state = ui.global::<VideoEditsState>();
+        if to == EditState::Archived {
+            state.set_archive_open(true);
+        }
+        if let Some(i) = landed {
+            state.set_flash(i);
+            let weak = self.ui.clone();
+            slint::Timer::single_shot(FLASH_FOR, move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.global::<VideoEditsState>().set_flash(-1);
+                }
+            });
+        }
+        let strings = ui.global::<crate::Strings>();
+        self.note(if to == EditState::Archived {
+            strings.get_edit_archived()
+        } else {
+            strings.get_edit_unarchived()
+        });
     }
 
     /// Takes the video off the list. Its cuts stay next to it.
     fn video_edits_forget(&mut self, row: i32) {
-        if let (Some(path), Some(store)) = (self.listed_edit(row), edit_store()) {
-            store.forget(&path);
+        if let Some(path) = self.listed_edit(row) {
+            self.forget_edit_of(&path);
+        }
+    }
+
+    fn forget_edit_of(&mut self, path: &Path) {
+        if let Some(store) = edit_store() {
+            store.forget(path);
         }
         self.video_edits_refresh();
     }
@@ -136,32 +311,47 @@ impl App {
     /// Throws the cuts away: the sidecar goes and so does the row. An editor open on the video
     /// starts over from the whole video. The video itself is not touched.
     fn video_edits_discard(&mut self, row: i32) {
-        let (Some(path), Some(store)) = (self.listed_edit(row), edit_store()) else {
-            return;
-        };
-        if let Err(e) = store.discard(&path) {
+        if let Some(path) = self.listed_edit(row) {
+            self.discard_edit_of(&path);
+        }
+    }
+
+    pub(super) fn discard_edit_of(&mut self, path: &Path) {
+        let Some(store) = edit_store() else { return };
+        self.discard_edit_in(store, path);
+        self.video_edits_refresh();
+        self.video_edit_sync();
+    }
+
+    /// The part of discarding that does not depend on the page: the sidecar and the entry go,
+    /// the edit list kept in memory goes, and an editor open on the video is emptied.
+    pub(super) fn discard_edit_in(&mut self, store: &EditStore, path: &Path) {
+        if let Err(e) = store.discard(path) {
             tracing::warn!("edit of {} not discarded: {e}", path.display());
         }
         let slot = self.slot_mut();
-        slot.kept.retain(|(p, _)| *p != path);
+        slot.kept.retain(|(p, _)| p != path);
         if let Some(e) = slot
             .editor
             .as_mut()
             .filter(|e| e.path == path && !e.exporting())
         {
-            e.edl = EditList::new(e.edl.duration());
-            e.view = (0.0, e.edl.duration());
-            e.loaded = None;
-            e.state = EditState::Editing;
-            e.selected.clear();
-            e.anchor = None;
-            e.range = None;
-            e.mark_in = None;
-            e.version += 1;
-            e.pushed = None;
+            e.start_over();
         }
-        self.video_edits_refresh();
-        self.video_edit_sync();
+    }
+
+    fn video_edits_set_sort(&mut self, menu_index: i32) {
+        let Some(picked) = EditSort::from_menu_index(menu_index) else {
+            return;
+        };
+        let current = EditSort::from_code(self.prefs.borrow().video_edits_sort);
+        let next = current.after_pick(picked);
+        crate::prefs::update(&self.prefs, |p| p.video_edits_sort = next.code());
+        sync_page(self);
+    }
+
+    fn video_edits_archive_toggled(&mut self, open: bool) {
+        crate::prefs::update(&self.prefs, |p| p.video_edits_archive_open = open);
     }
 
     fn video_edits_refresh(&self) {
@@ -170,10 +360,34 @@ impl App {
     }
 }
 
+impl Editor {
+    /// The edit goes back to the whole video, as if it had just been opened on a video that
+    /// has none.
+    pub(super) fn start_over(&mut self) {
+        self.edl = EditList::new(self.edl.duration());
+        self.view = (0.0, self.edl.duration());
+        self.loaded = None;
+        self.state = EditState::Editing;
+        self.selected.clear();
+        self.anchor = None;
+        self.range = None;
+        self.mark_in = None;
+        self.version += 1;
+        self.pushed = None;
+    }
+}
+
+/// Whether the tab showing `tab_path` is the one a row asked for (`want` is the canonical path
+/// the tab is looked up by: a tab's path is always canonical, whatever way the index spelled it).
+fn is_wanted(want: &Path, tab_path: Option<&Path>) -> bool {
+    tab_path == Some(want)
+}
+
 /// Connects the page's callbacks.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let pages = ui.global::<VideoEditsState>();
     push_edit_flags(ui);
+    pages.set_archive_open(app.borrow().prefs.borrow().video_edits_archive_open);
     let a = app.clone();
     pages.on_open(move |row| a.borrow_mut().video_edits_open(row));
     let a = app.clone();
@@ -182,4 +396,13 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     pages.on_forget(move |row| a.borrow_mut().video_edits_forget(row));
     let a = app.clone();
     pages.on_discard(move |row| a.borrow_mut().video_edits_discard(row));
+    let a = app.clone();
+    pages.on_set_sort(move |index| a.borrow_mut().video_edits_set_sort(index));
+    let a = app.clone();
+    pages.on_archive_toggled(move |open| a.borrow_mut().video_edits_archive_toggled(open));
+    let a = app.clone();
+    pages.on_menu(move |row, x, y| {
+        a.borrow_mut()
+            .open_menu(crate::app::MenuKind::VideoEdit, row, 0, x, y)
+    });
 }
