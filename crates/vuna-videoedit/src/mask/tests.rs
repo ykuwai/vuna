@@ -15,7 +15,10 @@ fn moving() -> Mask {
 }
 
 fn close(a: Rect, b: Rect) -> bool {
-    (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9 && (a.w - b.w).abs() < 1e-9 && (a.h - b.h).abs() < 1e-9
+    (a.x - b.x).abs() < 1e-9
+        && (a.y - b.y).abs() < 1e-9
+        && (a.w - b.w).abs() < 1e-9
+        && (a.h - b.h).abs() < 1e-9
 }
 
 #[test]
@@ -34,7 +37,10 @@ fn a_rectangle_moves_in_a_straight_line_between_keyframes() {
     let mut m = moving();
     m.insert_key(7.0, Rect::new(0.5, 0.5, 0.4, 0.2));
     assert!(close(m.rect_at(6.5), Rect::new(0.5, 0.4, 0.4, 0.2)));
-    assert_eq!(m.keyframes.iter().map(|k| k.t).collect::<Vec<_>>(), [2.0, 6.0, 7.0]);
+    assert_eq!(
+        m.keyframes.iter().map(|k| k.t).collect::<Vec<_>>(),
+        [2.0, 6.0, 7.0]
+    );
 }
 
 #[test]
@@ -121,7 +127,10 @@ fn turning_display_rectangles_into_frame_rectangles() {
         let f = p.to_frame(Rect::new(0.25, 0.75, 0.0, 0.0));
         let (x, y) = p.frame_to_display(f.x, f.y);
         // The corner of an empty rectangle is the point itself, up to which corner it is.
-        assert!((x - 0.25).abs() < 1e-9 && (y - 0.75).abs() < 1e-9, "q {q}: {x} {y}");
+        assert!(
+            (x - 0.25).abs() < 1e-9 && (y - 0.75).abs() < 1e-9,
+            "q {q}: {x} {y}"
+        );
     }
     assert_eq!(quarter_turns(Some(-90.0)), 1);
     assert_eq!(quarter_turns(Some(90.0)), 3);
@@ -135,9 +144,10 @@ fn pixel_boxes_are_even_and_inside_the_frame() {
     let b = pixel_box(Rect::new(0.1, 0.1, 0.5, 0.5), 641, 361).unwrap();
     assert_eq!((b.x % 2, b.y % 2), (0, 0));
     assert!(b.x + b.w <= 641 && b.y + b.h <= 361);
-    // At the odd edge the box ends with the frame.
+    // At the odd edge the box ends a pixel short, its size even (as `crop` makes it).
     let b = pixel_box(Rect::new(0.5, 0.5, 0.5, 0.5), 641, 361).unwrap();
-    assert_eq!((b.x + b.w, b.y + b.h), (641, 361));
+    assert_eq!((b.x + b.w, b.y + b.h), (640, 360));
+    assert_eq!((b.w % 2, b.h % 2), (0, 0));
     // Covers what was asked for.
     let b = pixel_box(Rect::new(0.123, 0.456, 0.2, 0.1), 1000, 1000).unwrap();
     assert!(b.x <= 123 && b.x + b.w >= 323 && b.y <= 456 && b.y + b.h >= 556);
@@ -179,7 +189,7 @@ fn a_still_rectangle_is_a_crop_and_an_overlay_and_a_still_colour_one_drawbox() {
         "drawbox=x=160:y=180:w=160:h=90:color=0xFF0010@0.501961:t=fill:enable='gte(t,-0.0005)*lt(t,1.9995)'"
     );
     // Masks outside the window are left out; none at all is no chain.
-    assert!(filter_chain(&[m.clone()], &pic, 0.0, Some((5.0, 9.0))).is_none());
+    assert!(filter_chain(std::slice::from_ref(&m), &pic, 0.0, Some((5.0, 9.0))).is_none());
     assert!(filter_chain(&[], &pic, 0.0, None).is_none());
     // Two masks are chained through a label.
     let g = labelled_chain(&[m, solid], &pic, 0.0, None, "[0:0]", "[vm]").unwrap();
@@ -210,7 +220,10 @@ fn a_moving_or_round_mask_gets_an_alpha() {
     );
     round.shape = MaskShape::Ellipse;
     let g = filter_chain(&[round], &pic, 0.0, None).unwrap();
-    assert!(g.contains("gblur=sigma=10") && g.contains("pow(ld(5)"), "{g}");
+    assert!(
+        g.contains("gblur=sigma=10") && g.contains("pow(ld(5)"),
+        "{g}"
+    );
 }
 
 #[test]
@@ -261,7 +274,13 @@ fn masks_are_kept_in_the_edit_file_with_what_this_build_does_not_know() {
     assert_eq!(v["audio_tracks"][0], 1);
     // Clearing keeps what could not be read.
     write(&mut sc, &[]);
-    assert_eq!(serde_json::to_value(&sc).unwrap()["masks"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        serde_json::to_value(&sc).unwrap()["masks"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     // A sidecar with no masks at all has no key.
     let mut plain = Sidecar::new(&e, EditState::Editing);
     write(&mut plain, &[]);
@@ -274,8 +293,26 @@ fn masks_are_kept_in_the_edit_file_with_what_this_build_does_not_know() {
 
 #[test]
 fn covered_ranges_merge() {
-    let a = Mask::new(1, MaskKind::Blur { sigma: 2.0 }, 1.0, 3.0, Rect::new(0.0, 0.0, 0.1, 0.1));
-    let b = Mask::new(2, MaskKind::Blur { sigma: 2.0 }, 2.0, 4.0, Rect::new(0.0, 0.0, 0.1, 0.1));
-    let c = Mask::new(3, MaskKind::Blur { sigma: 2.0 }, 6.0, 7.0, Rect::new(0.0, 0.0, 0.1, 0.1));
+    let a = Mask::new(
+        1,
+        MaskKind::Blur { sigma: 2.0 },
+        1.0,
+        3.0,
+        Rect::new(0.0, 0.0, 0.1, 0.1),
+    );
+    let b = Mask::new(
+        2,
+        MaskKind::Blur { sigma: 2.0 },
+        2.0,
+        4.0,
+        Rect::new(0.0, 0.0, 0.1, 0.1),
+    );
+    let c = Mask::new(
+        3,
+        MaskKind::Blur { sigma: 2.0 },
+        6.0,
+        7.0,
+        Rect::new(0.0, 0.0, 0.1, 0.1),
+    );
     assert_eq!(covered(&[c, a, b]), vec![(1.0, 4.0), (6.0, 7.0)]);
 }

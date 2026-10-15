@@ -45,7 +45,7 @@ pub use backend::{
     VerifyReport,
 };
 pub use edl::{EditList, Segment};
-pub use ffmpeg::Ffmpeg;
+pub use ffmpeg::{Ffmpeg, RgbFrame};
 pub use index::{Chapter, IndexError, MediaIndex, NO_TS, Packet, StreamInfo, StreamKind};
 pub use job::ExportJob;
 pub use leftovers::TempLedger;

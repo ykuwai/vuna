@@ -19,6 +19,8 @@ pub struct Caps {
     pub libopus: bool,
     /// `libvpx-vp9`.
     pub libvpx_vp9: bool,
+    /// Apple's `h264_videotoolbox` (macOS): used for exact exports when libx264 is missing.
+    pub h264_videotoolbox: bool,
 }
 
 const FFMPEG: &str = if cfg!(windows) {
@@ -139,6 +141,7 @@ fn parse_caps(encoders: &str) -> Caps {
         aac: has("aac"),
         libopus: has("libopus"),
         libvpx_vp9: has("libvpx-vp9"),
+        h264_videotoolbox: has("h264_videotoolbox"),
     }
 }
 

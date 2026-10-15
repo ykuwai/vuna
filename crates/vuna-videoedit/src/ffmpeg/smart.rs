@@ -122,6 +122,8 @@ enum Piece {
         first: f64,
         frames: usize,
         duration: f64,
+        /// The masks drawn on this piece (`-vf`), when any covers part of it.
+        filters: Option<String>,
     },
     Copy {
         range: PacketRange,
@@ -162,10 +164,21 @@ fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Vec<Piece> {
                     continue;
                 }
                 let first = frames.times[i0];
+                let duration = frames.time_or_end(i1) - first;
+                // The piece's frames start at 0 (`setpts`), so a mask's media time is `t + first`.
+                // These frames keep the coded orientation (`-noautorotate`).
+                let filters = crate::mask::filter_chain(
+                    &plan.masks,
+                    &crate::mask::Picture::coded(&index.streams[v]),
+                    first,
+                    Some((first - EPS, first + duration)),
+                )
+                .map(|chain| format!("setpts=PTS-STARTPTS,{chain}"));
                 out.push(Piece::Encode {
                     first,
                     frames: i1 - i0,
-                    duration: frames.time_or_end(i1) - first,
+                    duration,
+                    filters,
                 });
             }
             VideoPiece::Copy(range) => {
@@ -202,6 +215,7 @@ fn encode_args(
     out: &Path,
     first: f64,
     frames: usize,
+    filters: Option<&str>,
 ) -> Vec<OsString> {
     let info = &index.streams[v];
     let mut a = Vec::new();
@@ -215,6 +229,9 @@ fn encode_args(
     a.push(source.into());
     push(&mut a, &["-map", &format!("0:{v}"), "-an", "-sn", "-dn"]);
     push(&mut a, &["-frames:v", &frames.to_string()]);
+    if let Some(f) = filters {
+        push(&mut a, &["-vf", f]);
+    }
     push(
         &mut a,
         &["-c:v", "libx264", "-preset", "medium", "-crf", "16"],
@@ -392,14 +409,27 @@ pub(super) fn run(
         drop(file);
         files.add_noted(path.clone());
         let (stage, args) = match piece {
-            Piece::Encode { first, frames, .. } => {
+            Piece::Encode {
+                first,
+                frames,
+                filters,
+                ..
+            } => {
                 encoded += 1;
                 (
                     Stage::Encode {
                         piece: encoded,
                         of: encodes,
                     },
-                    encode_args(index, v, &request.source, &path, *first, *frames),
+                    encode_args(
+                        index,
+                        v,
+                        &request.source,
+                        &path,
+                        *first,
+                        *frames,
+                        filters.as_deref(),
+                    ),
                 )
             }
             Piece::Copy {

@@ -734,7 +734,9 @@ fn plan_impl(
     let sub_pos = subtitle_positions(index, options);
 
     let identity = allow_identity
-        && ranges.len() == 1 && ranges[0].0 <= hf_secs && ranges[0].1 >= index.duration_secs - hf_secs;
+        && ranges.len() == 1
+        && ranges[0].0 <= hf_secs
+        && ranges[0].1 >= index.duration_secs - hf_secs;
     let precision = if identity {
         Precision::Fast
     } else {
