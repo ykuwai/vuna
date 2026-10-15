@@ -57,6 +57,9 @@ export global VideoEditState {
     in property <[float]> keyframes;
     in property <[EditThumb]> thumbs;
     in property <[EditMark]> marks;
+    // The range dragged on the strip, in seconds; below 0 when there is none.
+    in property <float> range-start: -1;
+    in property <float> range-end: -1;
     in property <bool> has-selection;
     // How many parts are chosen.
     in property <int> selected-count;
@@ -140,6 +143,8 @@ export global VideoEditState {
     callback pick(float, int);
     // Dragged along the strip.
     callback scrub(float);
+    // A range dragged on the strip, from this second to that one.
+    callback range(float, float);
     callback strip-resized(length, length);
     callback open-sheet();
     callback close-sheet();
@@ -910,6 +915,17 @@ component EditStrip inherits Rectangle {
         }
     }
 
+    // The range dragged on the strip.
+    if VideoEditState.range-start >= 0: Rectangle {
+        x: root.x-of(VideoEditState.range-start);
+        width: max(2px, root.x-of(VideoEditState.range-end) - root.x-of(VideoEditState.range-start));
+        y: 0;
+        height: root.height;
+        background: Theme.danger-text.transparentize(75%);
+        border-width: 2px;
+        border-color: Theme.danger-text;
+    }
+
     // The playhead.
     Rectangle {
         x: root.x-of(VideoEditState.position) - 1px;
@@ -930,6 +946,9 @@ component EditStrip inherits Rectangle {
 
     // A press with Ctrl, Command or Shift only changes the choice: it does not move the playhead.
     property <bool> choosing;
+    // 0 nothing, 1 moving the playhead (pressed on the ruler along the top), 2 dragging a range.
+    property <int> drag;
+    property <float> drag-from;
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         pointer-event(e) => {
@@ -940,13 +959,17 @@ component EditStrip inherits Rectangle {
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.choosing = e.modifiers.control || e.modifiers.meta || e.modifiers.shift;
+                root.drag = root.choosing ? 0 : self.mouse-y < 16px ? 1 : 2;
+                root.drag-from = root.t-of(self.mouse-x);
                 VideoEditState.pick(root.t-of(self.mouse-x), e.modifiers.shift ? 2 : root.choosing ? 1 : 0);
                 root.focus-keys();
             }
         }
         moved => {
-            if self.pressed && !root.choosing {
+            if self.pressed && root.drag == 1 {
                 VideoEditState.scrub(root.t-of(self.mouse-x));
+            } else if self.pressed && root.drag == 2 && abs(self.mouse-x - root.x-of(root.drag-from)) > 4px {
+                VideoEditState.range(root.drag-from, root.t-of(self.mouse-x));
             }
         }
         scroll-event(e) => {
