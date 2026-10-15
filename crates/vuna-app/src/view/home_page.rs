@@ -439,6 +439,7 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
         return false;
     }
     let flat = home.flat.is_some();
+    let list = list_mode(app);
     let mut images = app.view.thumb_images.borrow_mut();
     let mut photos = app.view.photos.borrow_mut();
     for &row in rows {
@@ -452,6 +453,7 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
         // cards always hold their pictures, as in a full build.
         let picture = photos.video_window.contains(&row)
             || !justified_page(app, home, true)
+            || list
             || vec
                 .row_data(row)
                 .is_some_and(|c| c.kind == 0 && c.has_thumb);
@@ -459,6 +461,7 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
             &app.page,
             strings,
             flat,
+            list,
             e,
             &mut images,
             &mut photos,
@@ -472,11 +475,48 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
     true
 }
 
+/// The folder page shows its files as a list.
+fn list_mode(app: &App) -> bool {
+    app.list_view_showing()
+}
+
+/// What the list view adds to a card: the name and extension apart, the size and date as the
+/// disk has them now, and the type.
+fn list_facts(item: &mut RecentItem, e: &VideoEntry) {
+    let meta = std::fs::metadata(&e.path).ok();
+    let ext = e
+        .path
+        .extension()
+        .map(|x| x.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    item.name = crate::folder::stem_title(&e.path).into();
+    item.name_ext = if ext.is_empty() {
+        String::new().into()
+    } else {
+        format!(".{ext}").into()
+    };
+    item.ftype = ext.to_uppercase().into();
+    item.size = meta
+        .as_ref()
+        .map(|m| crate::dupes::format_size(m.len()))
+        .unwrap_or_default()
+        .into();
+    item.modified = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(crate::viewer::info::local_time)
+        .unwrap_or_default()
+        .into();
+    // A photo has no length; a video's is shown by the card already.
+    item.dimmed = e.not_interested;
+}
+
 /// The card of one file of the page's list.
+#[allow(clippy::too_many_arguments)]
 fn page_video_card(
     page: &Page,
     strings: &Strings<'_>,
     flat: bool,
+    list: bool,
     e: &VideoEntry,
     images: &mut ImageCache,
     photos: &mut PhotoView,
@@ -497,6 +537,9 @@ fn page_video_card(
     if e.kind == EntryKind::Photo {
         let mut item = photo_grid::card(photos, e, caption);
         item.rel = rel.into();
+        if list {
+            list_facts(&mut item, e);
+        }
         return item;
     }
     let d = match (page, e.resume) {
@@ -524,6 +567,9 @@ fn page_video_card(
     };
     let mut item = card_with(images, e, d, picture);
     item.rel = rel.into();
+    if list {
+        list_facts(&mut item, e);
+    }
     item
 }
 
@@ -588,7 +634,9 @@ fn build_cards(
     // A listing that includes the subfolders says where each file is.
     let flat = loaded && matches!(app.page, Page::Folder(_)) && home.flat.is_some();
     // On a folder page only the cards near the window hold their pictures.
-    let window = justified_page(app, home, loaded)
+    let list = list_mode(app);
+    // The list shows every row's picture (it is not laid out by rows of Rust's).
+    let window = (justified_page(app, home, loaded) && !list)
         .then(|| photo_grid::video_window(photos.range.as_ref(), home.laid_out()));
     let page_videos: Vec<RecentItem> = home
         .page_videos
@@ -599,7 +647,8 @@ fn build_cards(
             // Cards past the laid-out rows (the favorite scenes section) always hold theirs.
             let picture =
                 row >= home.laid_out() || window.as_ref().is_none_or(|w| w.contains(&row));
-            let mut item = page_video_card(&app.page, strings, flat, e, images, photos, picture);
+            let mut item =
+                page_video_card(&app.page, strings, flat, list, e, images, photos, picture);
             item.favorite = home.favorites.has(&e.path);
             item
         })

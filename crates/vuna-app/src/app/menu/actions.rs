@@ -47,6 +47,28 @@ impl App {
                 }
                 self.refresh_history();
             }
+            Input::NewFolder(dir) => {
+                match crate::app::folder_tools::make_folder(&dir, text, cfg!(windows)) {
+                    Ok(_) => self.folder_made(&dir),
+                    Err(e) => {
+                        // The menu opens again with the name as typed and what went wrong above it.
+                        let message = self.rename_error_text(&e);
+                        self.menu_input = Some(Input::NewFolder(dir.clone()));
+                        self.reopen_menu(
+                            Target::FolderPage(dir),
+                            vec![
+                                ContextItem {
+                                    kind: 3,
+                                    checked: true,
+                                    text: message.into(),
+                                    ..Default::default()
+                                },
+                                field(MenuAction::NameFolder, text),
+                            ],
+                        );
+                    }
+                }
+            }
             Input::RenameFile(path) => {
                 if let Err(e) = self.rename_file(&path, text) {
                     // The menu opens again with the name as typed and what went wrong above it.
@@ -263,6 +285,20 @@ impl App {
                     let items = self.info_items(&p);
                     self.reopen_menu(target, items);
                 }
+            }
+            // A folder page's card: to the trash at once, as the Delete key does.
+            (MenuAction::TrashNow, _) => {
+                if let Some(p) = path {
+                    self.trash_file_now(&p);
+                }
+            }
+            (MenuAction::NewFolder, Target::FolderPage(dir)) => {
+                let name = self.new_folder_name();
+                self.menu_input = Some(Input::NewFolder(dir.clone()));
+                self.reopen_menu(target.clone(), vec![field(MenuAction::NameFolder, &name)]);
+            }
+            (MenuAction::Reload, _) => {
+                self.reload_listing();
             }
             (MenuAction::Trash, _) => {
                 if let Some(p) = path {

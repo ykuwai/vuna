@@ -11,6 +11,7 @@ import { KeyHints } from "tip.slint";
 import { Ease, Theme } from "theme.slint";
 import { ListKeys, PopupSurface, SortOptionRow } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
+import { ViewSwitch } from "detaillist.slint";
 
 // A check box with its label, for a setting of the page that is on or off.
 export component CheckToggle inherits Rectangle {
@@ -192,7 +193,8 @@ export component FolderToolbar inherits Rectangle {
     property <length> meet: 25px;
     property <length> aw: root.both ? ga.preferred-width : 0px;
     property <length> bw: root.sortable ? gb.preferred-width : 0px;
-    property <length> cw: root.sizable ? gc.preferred-width : 0px;
+    // The group of the grid/list switch and the size buttons is always there: the switch is.
+    property <length> cw: gc.preferred-width;
     property <length> dw: gd.preferred-width;
     // The chips of the order and of shuffle lose their words when even a row of their own is
     // too narrow (a width, not their size, so the two do not chase each other).
@@ -271,13 +273,13 @@ export component FolderToolbar inherits Rectangle {
         }
     }
     gc := HorizontalLayout {
-        visible: root.sizable;
         x: root.width - (root.cd-together ? root.right-w : root.cw);
         y: root.row-c * (root.row-h + root.row-gap);
         width: self.preferred-width;
         height: root.row-h;
         spacing: Theme.gap-s;
-        RoundIconButton {
+        ViewSwitch { }
+        if root.sizable: RoundIconButton {
             icon: Icons.zoom-out;
             tip: @tr("Smaller thumbnails");
             key: root.kinds >= 2 ? KeyHints.zoom-out : "";
@@ -286,7 +288,7 @@ export component FolderToolbar inherits Rectangle {
                 root.set-thumb-level(root.thumb-level - 1);
             }
         }
-        SizeSlider {
+        if root.sizable: SizeSlider {
             level: root.thumb-level;
             levels: root.thumb-levels;
             label: @tr("Thumbnail size");
@@ -294,7 +296,7 @@ export component FolderToolbar inherits Rectangle {
                 root.set-thumb-level(l);
             }
         }
-        RoundIconButton {
+        if root.sizable: RoundIconButton {
             icon: Icons.zoom-in;
             tip: @tr("Larger thumbnails");
             key: root.kinds >= 2 ? KeyHints.zoom-in : "";

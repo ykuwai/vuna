@@ -226,7 +226,7 @@ fn save_settings_path(path: &str) {
 }
 
 fn ledger_file() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", "vuna").map(|d| d.data_dir().join(LEDGER_FILE))
+    vuna_library::profile::profile().map(|p| p.data.join(LEDGER_FILE))
 }
 
 /// A new ledger for one export (in memory only when there is no data folder).

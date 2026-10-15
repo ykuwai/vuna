@@ -42,6 +42,11 @@ pub fn scan_allowed(_dir: &Path) -> bool {
     true
 }
 
+/// Whether `dir` can be read and holds nothing at all.
+fn is_empty_dir(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
+}
+
 pub fn is_system_folder(name: &str) -> bool {
     SYSTEM_FOLDERS.iter().any(|s| s.eq_ignore_ascii_case(name))
 }
@@ -496,7 +501,7 @@ impl Scanner {
     }
 
     /// The readable, non-hidden subfolders of `dir` that are worth showing: not system
-    /// folders, and holding media as far as is known.
+    /// folders, and holding media as far as is known (or nothing at all).
     pub fn visible_subfolders(
         &self,
         dir: &Path,
@@ -506,7 +511,9 @@ impl Scanner {
         subfolders(dir)
             .into_iter()
             .filter(|p| !is_system_folder(&file_name(p)))
-            .filter(|p| self.media_below(p, kinds, deadline).shown())
+            // A folder with nothing in it yet (one just made) is shown too: it is where the
+            // next files are going.
+            .filter(|p| self.media_below(p, kinds, deadline).shown() || is_empty_dir(p))
             .collect()
     }
 
@@ -653,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn folders_without_media_are_hidden_and_chains_are_compacted() {
+    fn folders_without_media_are_hidden_except_empty_ones_and_chains_are_compacted() {
         let tmp = card();
         let entries = page_entries(tmp.path(), true, V, far());
         let labels: Vec<String> = entries.iter().map(|c| c.names.join(" / ")).collect();
@@ -662,17 +669,19 @@ mod tests {
             [
                 "DCIM / 100MSDCF",
                 "deep / a / b / c / d / e",
+                // Nothing in it at all: a folder just made, where files are going next.
+                "empty",
                 "mixed",
                 "PRIVATE / AVCHD / BDMV / STREAM",
             ]
         );
-        let avchd = &entries[3];
+        let avchd = &entries[4];
         assert_eq!(avchd.head, tmp.path().join("PRIVATE"));
         assert_eq!(avchd.deepest, tmp.path().join("PRIVATE/AVCHD/BDMV/STREAM"));
         assert_eq!(avchd.folders, 0);
         // "mixed" has two branches, so the chain stops there and it shows two folders.
-        assert_eq!(entries[2].deepest, tmp.path().join("mixed"));
-        assert_eq!(entries[2].folders, 2);
+        assert_eq!(entries[3].deepest, tmp.path().join("mixed"));
+        assert_eq!(entries[3].folders, 2);
     }
 
     #[test]

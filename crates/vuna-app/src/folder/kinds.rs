@@ -215,19 +215,6 @@ pub fn is_video_file(path: &Path) -> bool {
     is_media_file(path, MediaKinds::VIDEO)
 }
 
-/// Whether `ext` (no dot, any case) is an extension of a media kind vuna lists right now. A
-/// rename that types one keeps it instead of appending the old one.
-pub fn is_media_extension(ext: &str) -> bool {
-    is_media_extension_in(ext, active_media_kinds())
-}
-
-/// `is_media_extension` for the kinds in `kinds`.
-pub fn is_media_extension_in(ext: &str, kinds: MediaKinds) -> bool {
-    MediaKind::real()
-        .into_iter()
-        .any(|k| kinds.overlaps(MediaKinds::of(k)) && lists(k.facts(), ext))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,10 +339,6 @@ mod tests {
         for e in ["mp3", "flac", "jpg", "png", "srt", "txt", "wtv", "y4m"] {
             assert!(!videos.contains(&e), "{e} must not be listed");
         }
-        for e in ["mp3", "flac", "srt", "txt", "wtv", "y4m"] {
-            assert!(!is_media_extension_in(e, MediaKinds::ALL_VISUAL), "{e}");
-        }
-        assert!(is_media_extension_in("MKV", MediaKinds::VIDEO));
     }
 
     #[test]
@@ -403,14 +386,6 @@ mod tests {
         }
         assert!(MediaKinds::IMAGE.extensions().contains(&"jpg"));
         assert!(!MediaKinds::VIDEO.extensions().contains(&"jpg"));
-    }
-
-    #[test]
-    fn a_rename_keeps_a_typed_extension_of_any_listed_kind() {
-        assert!(is_media_extension("jpg"));
-        assert!(is_media_extension("MP4"));
-        assert!(!is_media_extension("txt"));
-        assert_eq!(active_media_kinds(), MediaKinds::ALL_VISUAL);
     }
 
     #[test]

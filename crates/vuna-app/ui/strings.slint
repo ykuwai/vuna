@@ -247,6 +247,17 @@ export global Strings {
     public pure function history-restored(count: int) -> string {
         return @tr("Put {} back in the history", count);
     }
+    // What the name field of a new folder starts with.
+    out property <string> new-folder-name: @tr("New folder");
+    // The note after Ctrl+R or the Reload button on a page.
+    out property <string> reloaded: @tr("Reloaded");
+    // The note after Delete moved a file to the trash (with "Undo" beside it), and after the undo.
+    out property <string> trashed-one: @tr("Moved to the trash");
+    out property <string> put-back: @tr("Put back where it was");
+    out property <string> put-back-failed: @tr("Could not put it back. It is still in the trash.");
+    public pure function put-back-some(back: int, failed: int) -> string {
+        return @tr("Put {} files back. {} could not be put back and are still in the trash.", back, failed);
+    }
     public pure function picked-trashed(sent: int, kept: int) -> string {
         if sent == 0 {
             return @tr("Nothing was moved to the trash. Files open in a tab and files on a removable drive stay where they are.");

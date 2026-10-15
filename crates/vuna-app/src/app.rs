@@ -14,6 +14,7 @@ pub mod duplicates;
 mod endhold;
 pub mod filters;
 mod flat;
+pub(crate) mod folder_tools;
 pub(crate) mod frames;
 mod hover;
 mod keyfeedback;

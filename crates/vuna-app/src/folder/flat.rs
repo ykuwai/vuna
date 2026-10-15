@@ -69,12 +69,12 @@ impl Limits {
 /// vuna's cache, settings and data folders, as the OS names them (they are not dot folders on
 /// macOS and Windows), in the spelling a walk compares with.
 fn own_folders() -> Vec<PathBuf> {
-    let Some(dirs) = directories::ProjectDirs::from("", "", "vuna") else {
+    let Some(profile) = vuna_library::profile::profile() else {
         return Vec::new();
     };
-    [dirs.cache_dir(), dirs.config_dir(), dirs.data_dir()]
-        .into_iter()
-        .map(super::canonical)
+    [profile.cache, profile.config, profile.data]
+        .iter()
+        .map(|p| super::canonical(p))
         .collect()
 }
 

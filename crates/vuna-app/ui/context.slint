@@ -167,7 +167,10 @@ export component ContextMenu inherits Rectangle {
         if action == "info-taken" { return @tr("Taken"); }
         if action == "info-camera" { return @tr("Camera"); }
         if action == "trash" { return @tr("Move to the trash…"); }
-        if action == "trash-confirm" { return @tr("Move to the trash"); }
+        if action == "trash-confirm" || action == "trash-now" { return @tr("Move to the trash"); }
+        if action == "new-folder" { return @tr("New folder"); }
+        if action == "name-folder" { return @tr("Folder name"); }
+        if action == "reload" { return @tr("Reload"); }
         if action == "ask-trash" { return @tr("Move this photo to the trash?"); }
         if action == "play-next" { return @tr("Play next"); }
         if action == "queue" { return @tr("Add to queue"); }
@@ -298,7 +301,9 @@ export component ContextMenu inherits Rectangle {
         if action == "edit-photo" { return Icons.edit; }
         if action == "resize-photo" { return Icons.view-fit; }
         if action == "photo-info" { return Icons.info; }
-        if action == "trash" || action == "trash-confirm" { return Icons.delete; }
+        if action == "trash" || action == "trash-confirm" || action == "trash-now" { return Icons.delete; }
+        if action == "new-folder" { return Icons.new-folder; }
+        if action == "reload" { return Icons.refresh; }
         if action == "locations" { return Icons.duplicates; }
         if action == "reveal" || action == "reveal-copy" || action == "save-folder" || action == "add-suggested" { return Icons.folder; }
         if action == "choose-folder" || action == "add-folder-more" { return Icons.new-folder; }
