@@ -64,6 +64,7 @@ fn plan_of(streams: Vec<StreamPlan>) -> ExportPlan {
         seek_to: None,
         warnings: vec![],
         identity: false,
+        masks: Vec::new(),
     }
 }
 
