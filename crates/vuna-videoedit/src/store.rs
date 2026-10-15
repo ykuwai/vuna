@@ -240,6 +240,16 @@ impl EditStore {
         out
     }
 
+    /// Whether anything is on the list or waits to be (a cheap look: no file is touched). A
+    /// waiting removal does not count, so the first save shows at once and the last removal too.
+    pub fn has_any(&self) -> bool {
+        let g = lock(&self.shared.inner);
+        !g.file.edits.is_empty()
+            || g.pending
+                .values()
+                .any(|(job, _)| matches!(job, Job::Save(_)))
+    }
+
     /// Whether `video` is on the list.
     pub fn contains(&self, video: &Path) -> bool {
         lock(&self.shared.inner)
@@ -489,6 +499,22 @@ mod tests {
         assert!(sidecar::read(&a).unwrap().is_none());
         assert!(a.is_file() && b.is_file());
         assert!(s.list().is_empty());
+    }
+
+    #[test]
+    fn a_waiting_save_counts_for_the_list_and_a_waiting_removal_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(dir.path(), 60_000);
+        let a = video(dir.path(), "a.mp4");
+        assert!(!s.has_any());
+        s.schedule(&a, Sidecar::new(&cut(true), EditState::Editing));
+        assert!(s.has_any() && s.list().is_empty());
+        s.flush();
+        assert!(s.has_any());
+        s.schedule_remove(&a);
+        assert!(s.has_any(), "still listed until the removal is done");
+        s.flush();
+        assert!(!s.has_any());
     }
 
     #[test]

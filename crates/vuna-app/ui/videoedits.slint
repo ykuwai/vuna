@@ -22,6 +22,8 @@ export global VideoEditsState {
     in property <[VideoEditRow]> rows;
     // Editing can be used in this build (the sidebar shows the entry only then).
     in property <bool> available;
+    // Something is on the list or about to be: the sidebar shows its entry only then.
+    in property <bool> has-edits;
     // The row waiting for "throw the cuts away?" (-1 none).
     in-out property <int> confirm: -1;
     callback open(int);
