@@ -354,7 +354,7 @@ impl App {
         crate::prefs::update(&self.prefs, |p| p.video_edits_archive_open = open);
     }
 
-    fn video_edits_refresh(&self) {
+    pub(super) fn video_edits_refresh(&self) {
         self.ui().global::<VideoEditsState>().set_confirm(-1);
         sync_page(self);
     }
@@ -381,6 +381,73 @@ impl Editor {
 /// the tab is looked up by: a tab's path is always canonical, whatever way the index spelled it).
 fn is_wanted(want: &Path, tab_path: Option<&Path>) -> bool {
     tab_path == Some(want)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every sentence of the page and of the question has Japanese under the component it is in
+    /// (the catalogue is by component, so a text under another name would show in English).
+    #[test]
+    fn the_page_and_the_question_are_translated_under_their_own_components() {
+        let po = include_str!("../../../../../locales/ja/LC_MESSAGES/vuna-app.po");
+        let files = [
+            include_str!("../../../ui/videoedits.slint"),
+            include_str!("../../../ui/videoeditkeep.slint"),
+        ];
+        let mut seen = 0;
+        for text in files {
+            let mut component = String::new();
+            for line in text.lines() {
+                let t = line.strip_prefix("export ").unwrap_or(line);
+                if let Some(rest) = t
+                    .strip_prefix("component ")
+                    .or_else(|| t.strip_prefix("global "))
+                {
+                    component = rest.split_whitespace().next().unwrap().to_owned();
+                }
+                let mut rest = line;
+                while let Some(at) = rest.find("@tr(\"") {
+                    rest = &rest[at + 5..];
+                    let msgid = rest.split('"').next().unwrap();
+                    let entry =
+                        format!("msgctxt \"{component}\"\nmsgid \"{msgid}\"\nmsgstr \"");
+                    let at = po
+                        .find(&entry)
+                        .unwrap_or_else(|| panic!("no entry for {component} / {msgid}"));
+                    let translated = &po[at + entry.len()..];
+                    assert!(
+                        !translated.starts_with('"'),
+                        "{component} / {msgid} is not translated"
+                    );
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 20, "only {seen} texts found");
+    }
+
+    #[test]
+    fn a_row_finds_its_tab_whatever_way_the_index_spelled_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("clip.mp4"), b"video").unwrap();
+        // The index may hold a path through a link (or `/var` for `/private/var`); the tab
+        // always has the canonical one, and the row looks the tab up by that.
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            let indexed = link.join("clip.mp4");
+            let tab = crate::folder::canonical(&real.join("clip.mp4"));
+            assert_ne!(indexed, tab);
+            assert!(is_wanted(&crate::folder::canonical(&indexed), Some(&tab)));
+            assert!(!is_wanted(&crate::folder::canonical(&indexed), Some(&real.join("other.mp4"))));
+        }
+        assert!(!is_wanted(&real.join("clip.mp4"), None));
+    }
 }
 
 /// Connects the page's callbacks.

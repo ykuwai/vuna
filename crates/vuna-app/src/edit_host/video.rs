@@ -11,6 +11,7 @@
 //! is picked up on every sync of the window, whichever tab is in front.
 
 mod arrange;
+mod close_ask;
 mod page;
 
 use page::push_edit_flags;
@@ -77,6 +78,8 @@ pub(crate) struct Slot {
     want_edit: Option<(PathBuf, Instant)>,
     /// What the page keeps between syncs (the pictures of its rows).
     page: page::PageState,
+    /// The question "keep this edit?" before the editor closes.
+    ask: close_ask::KeepAsk,
 }
 
 /// Reading the packet index.
@@ -153,6 +156,9 @@ struct Editor {
     store: Option<&'static EditStore>,
     loaded: Option<Sidecar>,
     state: EditState,
+    /// The edit was changed in this editor (what is only opened and looked at is not asked
+    /// about when it closes).
+    touched: bool,
     /// What the window last got, so an unchanged state is not pushed again.
     pushed: Option<Pushed>,
 }
@@ -397,6 +403,7 @@ impl Editor {
             store: None,
             loaded: None,
             state: EditState::Editing,
+            touched: false,
             pushed: None,
         }
     }
@@ -465,6 +472,7 @@ impl Editor {
     /// An edit that is back to nothing is forgotten. Any change makes the work "being edited"
     /// again, also after an export.
     fn remember(&mut self) {
+        self.touched = true;
         let Some(store) = self.store else { return };
         self.state = EditState::Editing;
         if self.edl.has_work() {
@@ -840,6 +848,14 @@ impl App {
         if self.slot().editor.as_ref().is_some_and(Editor::exporting) {
             return;
         }
+        // An edit that is not exported asks what to do with its cuts first.
+        if self.ask_keep(Closing::Editor) {
+            return;
+        }
+        self.video_edit_close_now();
+    }
+
+    fn video_edit_close_now(&mut self) {
         self.stash_editor();
         let ui = self.ui();
         ui.global::<VideoEditState>().set_open(false);
@@ -1344,7 +1360,8 @@ impl App {
     /// export and close?" opens instead, and `true` says to wait for the answer.
     pub fn video_edit_hold_close(&mut self, closing: Closing) -> bool {
         if !self.slot_mut().hold(closing) {
-            return false;
+            // No export runs; an edit that is worth keeping asks about its cuts instead.
+            return self.ask_keep(closing);
         }
         let ui = self.ui();
         let st = ui.global::<VideoEditState>();
@@ -1388,6 +1405,8 @@ impl App {
         self.video_edit_stop();
         match closing {
             Closing::Tab(id) => self.close_by_id(id),
+            // Only a tab, a window or the app can wait for an export to stop.
+            Closing::Editor => self.video_edit_close_now(),
             Closing::Window => crate::windows::request_close(self.window),
             // Not from inside this window's callback (see `windows::quit_now`).
             Closing::Quit => {
@@ -1401,6 +1420,9 @@ impl App {
     /// exporting.
     pub fn video_edit_confirm_key(&mut self, text: &str) -> bool {
         use slint::platform::Key;
+        if self.keep_confirm_key(text) {
+            return true;
+        }
         if self.slot().confirm.is_none() {
             return false;
         }
@@ -1457,7 +1479,7 @@ impl Slot {
 /// How much a closing takes with it: the app, then a window, then a tab.
 fn breadth(closing: Closing) -> u8 {
     match closing {
-        Closing::Tab(_) => 0,
+        Closing::Tab(_) | Closing::Editor => 0,
         Closing::Window => 1,
         Closing::Quit => 2,
     }
@@ -1908,6 +1930,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         }
     }));
     page::wire(ui, app);
+    close_ask::wire(ui, app);
     let a = app.clone();
     st.on_zoom(move |factor, anchor| {
         a.borrow_mut()

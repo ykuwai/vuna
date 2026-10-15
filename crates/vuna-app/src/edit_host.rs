@@ -111,6 +111,8 @@ pub enum EditKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Closing {
     Tab(vuna_core::TabId),
+    /// The editor's own close (its x, E or Esc), the tab and the window staying.
+    Editor,
     Window,
     /// The whole app (Cmd+Q on macOS).
     Quit,
