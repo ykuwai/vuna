@@ -19,7 +19,6 @@ use crate::backend::{
 };
 use crate::error::RecordError;
 use crate::rt::{BeepRenderer, InputSink};
-use crate::writer::FILE_RATE;
 
 /// The system's audio through its default host.
 pub struct SystemAudio {
@@ -135,25 +134,24 @@ fn usable(f: SampleFormat) -> bool {
     )
 }
 
-/// The input config: the default one when it is at 48 kHz in a usable format, else a config
-/// that offers 48 kHz (fewest channels, float first), else the default (resampled later).
+/// The input config: the device's default, at the device's current rate. Asking for another
+/// rate is avoided on purpose: on macOS cpal then changes the device's nominal rate for the
+/// whole system, and a USB headset's output (playing the video's pre-roll) would glitch.
+/// Rates other than 48 kHz are converted by the writer. Only when the default sample type is
+/// one the callback does not handle is another config at the same rate looked for.
 fn input_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfig, RecordError> {
     let default = device.default_input_config().map_err(map_error)?;
-    if default.sample_rate() == FILE_RATE && usable(default.sample_format()) {
+    if usable(default.sample_format()) {
         return Ok(default);
     }
-    let at_48k = device
+    let rate = default.sample_rate();
+    device
         .supported_input_configs()
         .map_err(map_error)?
-        .filter(|r| r.contains_rate(FILE_RATE) && usable(r.sample_format()))
-        .min_by_key(|r| (r.channels(), r.sample_format() != SampleFormat::F32));
-    match at_48k {
-        Some(range) => Ok(range.with_sample_rate(FILE_RATE)),
-        None if usable(default.sample_format()) => Ok(default),
-        None => Err(RecordError::UnsupportedFormat(format_name(
-            default.sample_format(),
-        ))),
-    }
+        .filter(|r| r.contains_rate(rate) && usable(r.sample_format()))
+        .min_by_key(|r| (r.channels(), r.sample_format() != SampleFormat::F32))
+        .map(|r| r.with_sample_rate(rate))
+        .ok_or_else(|| RecordError::UnsupportedFormat(format_name(default.sample_format())))
 }
 
 fn build_input<T>(

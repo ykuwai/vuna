@@ -15,6 +15,9 @@
 //!
 //! How a take goes, in the app:
 //!
+//! 0. Before the first take, if [`microphone_permission`] is
+//!    [`MicPermission::NotDetermined`], call [`request_microphone_access`] and wait for the
+//!    answer; otherwise the first take records silence while the system prompt is on screen.
 //! 1. `let take = recorder.start(TakeRequest { count_in: CountIn::default()
 //!    .lead_for_pre_roll(pre_roll, min_lead), .. })?` returns before the first beep, with the
 //!    microphone already open and the count-in's [`Timeline`] known.

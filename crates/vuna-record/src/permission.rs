@@ -108,3 +108,20 @@ pub fn microphone_permission() -> MicPermission {
 pub fn request_microphone_access(done: impl FnOnce(bool) + Send + 'static) {
     imp::request_microphone_access(Box::new(done));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads the permission through AVFoundation for real (no prompt; read-only), which checks
+    /// the message's types at run time on macOS. `cargo test -p vuna-record -- --ignored`.
+    #[test]
+    #[ignore = "reads the system's privacy settings"]
+    fn the_permission_can_be_read() {
+        let p = microphone_permission();
+        println!("{p:?}");
+        if cfg!(target_os = "macos") {
+            assert_ne!(p, MicPermission::NotApplicable);
+        }
+    }
+}

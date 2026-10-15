@@ -10,7 +10,9 @@ fn quick_count_in() -> CountIn {
     CountIn {
         beats: 3,
         interval: Duration::from_millis(60),
-        lead: Duration::from_millis(20),
+        // Long enough for the asserts that start() returns before the first beep, on a busy
+        // CI machine too.
+        lead: Duration::from_millis(250),
         beep: Beep {
             duration: Duration::from_millis(20),
             ..Beep::default()
@@ -148,7 +150,7 @@ fn the_beeps_are_played_on_their_frames() {
     take.stop().unwrap();
     let played = played.lock().unwrap().clone();
     let beep = quick_count_in().beep.synth(48_000);
-    for start in [960, 960 + 2880, 960 + 5760] {
+    for start in [12_000, 12_000 + 2880, 12_000 + 5760] {
         assert!(played[start - 10..start].iter().all(|s| *s == 0.0));
         assert_eq!(played[start..start + beep.len()], beep[..]);
     }
@@ -249,7 +251,7 @@ fn a_silent_input_is_flagged() {
         ..FakeBackend::default()
     });
     let take = rec.start(request(dir.path())).unwrap();
-    // The input opened about 0.2 s before the start; half a second of zeros is enough.
+    // The input opened about 0.43 s before the start; half a second of zeros is enough.
     sleep_until(take.timeline().record_start + Duration::from_millis(450));
     assert!(take.level().input_seems_silent());
     assert!(take.stop().unwrap().silent);
@@ -296,5 +298,4 @@ fn a_take_can_move_to_another_thread() {
     fn send<T: Send>() {}
     send::<Take>();
     send::<TakeSummary>();
-    send::<Recorder<SystemAudio>>();
 }

@@ -114,8 +114,10 @@ impl Drop for FakeStream {
     }
 }
 
-/// Runs `block(k)` for k = 0, 1, ... every `period`, on schedule, until stopped.
-fn paced(period: Duration, mut block: impl FnMut(u64) + Send + 'static) -> FakeStream {
+/// Runs `block(k, due)` for k = 0, 1, ... at `due = t0 + k * period`, until stopped. The
+/// blocks are stamped with `due`, not with the moment the thread woke: like a device clock,
+/// the stamps stay exactly a period apart however late the thread runs on a busy machine.
+fn paced(period: Duration, mut block: impl FnMut(u64, Instant) + Send + 'static) -> FakeStream {
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
     let thread = std::thread::spawn(move || {
@@ -126,7 +128,7 @@ fn paced(period: Duration, mut block: impl FnMut(u64) + Send + 'static) -> FakeS
             if let Some(wait) = due.checked_duration_since(Instant::now()) {
                 std::thread::sleep(wait);
             }
-            block(k);
+            block(k, due);
             k += 1;
         }
     });
@@ -155,8 +157,7 @@ impl AudioBackend for FakeBackend {
         let period = Duration::from_secs_f64(input.block as f64 / f64::from(input.rate));
         let ch = usize::from(input.channels);
         let mut data = vec![0f32; input.block * ch];
-        let stream = paced(period, move |k| {
-            let now = Instant::now();
+        let stream = paced(period, move |k, now| {
             let first = k * input.block as u64;
             for (i, frame) in data.chunks_mut(ch).enumerate() {
                 frame.fill(input.sample(first + i as u64));
@@ -185,8 +186,8 @@ impl AudioBackend for FakeBackend {
         renderer.prepare(out.rate);
         let played = self.played.clone();
         let period = Duration::from_secs_f64(out.block as f64 / f64::from(out.rate));
-        let stream = paced(period, move |_| {
-            renderer.begin_block(Instant::now() + out.latency);
+        let stream = paced(period, move |_, now| {
+            renderer.begin_block(now + out.latency);
             let block: Vec<f32> = (0..out.block).map(|_| renderer.next_sample()).collect();
             if let Ok(mut p) = played.lock() {
                 p.extend(block);
