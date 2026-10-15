@@ -420,6 +420,7 @@ fn caps() -> Caps {
         aac: true,
         libopus: true,
         libvpx_vp9: true,
+        h264_videotoolbox: false,
     }
 }
 

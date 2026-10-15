@@ -222,3 +222,7 @@ pub fn encoded_seconds(plan: &ExportPlan) -> f64 {
             .sum(),
     }
 }
+
+#[cfg(test)]
+#[path = "masks_tests.rs"]
+mod tests;

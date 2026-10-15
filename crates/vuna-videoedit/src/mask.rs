@@ -267,7 +267,11 @@ impl Mask {
     /// Adds a keyframe at `t` (also to a still mask, which then starts to move).
     pub fn insert_key(&mut self, t: f64, rect: Rect) -> usize {
         let i = self.keyframes.partition_point(|k| k.t < t);
-        if self.keyframes.get(i).is_some_and(|k| (k.t - t).abs() < 1e-6) {
+        if self
+            .keyframes
+            .get(i)
+            .is_some_and(|k| (k.t - t).abs() < 1e-6)
+        {
             self.keyframes[i] = MaskKey::at(t, rect.clamped());
         } else {
             self.keyframes.insert(i, MaskKey::at(t, rect.clamped()));
@@ -477,6 +481,8 @@ struct PixelBox {
 }
 
 fn pixel_box(r: Rect, fw: u32, fh: u32) -> Option<PixelBox> {
+    // Even sizes too: `crop` rounds an odd size of a 4:2:0 frame down, and the alpha must match.
+    let (fw, fh) = (fw & !1, fh & !1);
     let even_down = |v: f64| ((v / 2.0).floor() * 2.0).max(0.0) as u32;
     let even_up = |v: f64, limit: u32| (((v / 2.0).ceil() * 2.0) as u32).min(limit);
     let x = even_down(r.x * f64::from(fw)).min(fw.saturating_sub(2));
@@ -619,12 +625,18 @@ fn mask_filters(
     let k = (f64::from(b.w.max(b.h)) / ALPHA_SIZE).ceil().max(1.0);
     let mw = ((f64::from(b.w) / k).ceil() as u32).max(1);
     let mh = ((f64::from(b.h) / k).ceil() as u32).max(1);
-    let (sx, sy) = (f64::from(b.w) / f64::from(mw), f64::from(b.h) / f64::from(mh));
+    let (sx, sy) = (
+        f64::from(b.w) / f64::from(mw),
+        f64::from(b.h) / f64::from(mh),
+    );
     let grow_x = sx + 2.0 * m.feather.max(0.0);
     let grow_y = sy + 2.0 * m.feather.max(0.0);
     let key_px = |key: &MaskKey| {
         let r = pic.to_frame(key.rect().clamped());
-        let (x, y) = (r.x * f64::from(fw) - f64::from(b.x), r.y * f64::from(fh) - f64::from(b.y));
+        let (x, y) = (
+            r.x * f64::from(fw) - f64::from(b.x),
+            r.y * f64::from(fh) - f64::from(b.y),
+        );
         let (w, h) = (r.w * f64::from(fw), r.h * f64::from(fh));
         (x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0)
     };
@@ -663,12 +675,12 @@ fn mask_filters(
     } else {
         String::new()
     };
-    let (d, al, x) = (
-        format!("[m{i}d]"),
-        format!("[m{i}m]"),
-        format!("[m{i}x]"),
-    );
-    let alpha_format = if pic.ten_bit { "yuva420p10le" } else { "yuva420p" };
+    let (d, al, x) = (format!("[m{i}d]"), format!("[m{i}m]"), format!("[m{i}x]"));
+    let alpha_format = if pic.ten_bit {
+        "yuva420p10le"
+    } else {
+        "yuva420p"
+    };
     Some(format!(
         "{input}split{a}{c};{c}{crop},split{f}{d};{f}{fx},format={alpha_format}[m{i}e];\
          {d}scale={mw}:{mh},format=gray,geq=lum='{expr}':enable='{en}'{soften},scale={}:{}:flags=bilinear{al};\
