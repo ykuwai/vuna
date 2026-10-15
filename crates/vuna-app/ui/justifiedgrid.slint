@@ -16,6 +16,8 @@ import { FavoriteMark } from "favoritemark.slint";
 import { Ease, Theme } from "theme.slint";
 import { Tip } from "tip.slint";
 import { ListFocus } from "intent.slint";
+import { CardEdit } from "preview.slint";
+import { RenameField } from "renamefield.slint";
 
 // A photo: only the picture, as tight as the layout puts it. Its name comes up over the bottom
 // of the picture while the pointer is on it, or stays under it when names are shown.
@@ -34,6 +36,8 @@ component PhotoTile inherits Rectangle {
     in property <bool> live: true;
     property <bool> pickable: Selection.can(root.list) && root.live;
     property <bool> picked: root.pickable && Selection.on(root.item.path, root.list);
+    // Its name is being edited in place (F2, see CardEdit).
+    property <bool> renaming: root.live && CardEdit.is-for(root.item.path, root.list);
 
     // The keyboard focus (see TileFocus), a little outside the picture.
     FocusRing {
@@ -170,6 +174,26 @@ component PhotoTile inherits Rectangle {
         index: root.index;
         on: root.picked;
         shown: root.pickable && (root.hovered || Selection.picking(root.list));
+    }
+    // The name field, over the foot of the picture, with the reason a name was refused above it.
+    if root.renaming: Rectangle {
+        x: 4px;
+        y: max(0px, root.picture-height - 40px);
+        width: parent.width - 8px;
+        height: 32px;
+        RenameField {
+            path: root.item.path;
+            width: parent.width;
+        }
+    }
+    if root.renaming && CardEdit.error != "": Text {
+        x: 4px;
+        y: max(0px, root.picture-height - 40px) - 18px;
+        width: parent.width - 8px;
+        text: CardEdit.error;
+        color: Theme.danger-text;
+        font-size: Theme.font-caption;
+        overflow: elide;
     }
     Tip {
         hover: ta.has-hover;

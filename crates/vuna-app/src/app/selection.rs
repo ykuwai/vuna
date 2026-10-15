@@ -48,18 +48,17 @@ enum Done {
         photos: usize,
     },
     /// How many files were starred (videos and photos alike).
-    Favorites {
-        count: usize,
-    },
+    Favorites { count: usize },
     Trashed {
         sent: Vec<PathBuf>,
         kept: usize,
+        /// When they were sent (seconds since the epoch), to find them again in the trash.
+        at: i64,
     },
+    /// Put back from the trash by "undo": the files that are back, and how many are not.
+    PutBack { back: Vec<PathBuf>, failed: usize },
     /// Every video a search finds, to go into the playlist named after it.
-    SearchFound {
-        name: String,
-        videos: Vec<PathBuf>,
-    },
+    SearchFound { name: String, videos: Vec<PathBuf> },
     /// Taken out of the history; kept for "undo".
     HistoryRemoved(vuna_library::RemovedHistory),
     /// Put back by "undo": how many entries.
@@ -83,6 +82,8 @@ pub struct State {
     in_history: RefCell<HashSet<PathBuf>>,
     /// What the last removal from the history took out, while "undo" is on offer.
     undo: RefCell<Option<vuna_library::RemovedHistory>>,
+    /// What the last move to the trash took, and when, while "undo" is on offer.
+    trashed: RefCell<Option<(Vec<PathBuf>, i64)>>,
 }
 
 /// The pages whose cards can be picked.
@@ -130,10 +131,12 @@ pub(crate) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     let undo = ui.global::<HistoryUndo>();
     let a = app.clone();
-    undo.on_undo(move || a.borrow_mut().undo_history_removal());
+    undo.on_undo(move || a.borrow_mut().undo_last_removal());
     let a = app.clone();
     undo.on_expired(move || {
-        *a.borrow().selection.undo.borrow_mut() = None;
+        let app = a.borrow();
+        *app.selection.undo.borrow_mut() = None;
+        *app.selection.trashed.borrow_mut() = None;
     });
 }
 
@@ -316,17 +319,17 @@ impl App {
         true
     }
 
-    /// The Delete key: the question of the trash, at the bar's button. Never moves anything
-    /// by itself. False when nothing is picked on the page in front (the key then does what it
-    /// did before: nothing).
-    pub fn ask_trash_selection(&self) -> bool {
-        if !self.can_pick() || self.overlay_exists() || self.selection.picked.borrow().is_empty() {
-            return false;
+    /// The file of the one card that is picked on the page in front.
+    pub(super) fn single_picked_path(&self) -> Option<PathBuf> {
+        if !self.can_pick() {
+            return None;
         }
-        let ui = self.ui();
-        let g = ui.global::<Selection>();
-        g.set_trash_serial(g.get_trash_serial().wrapping_add(1));
-        true
+        let picked = self.selection.picked.borrow();
+        if picked.len() == 1 {
+            picked.paths().pop()
+        } else {
+            None
+        }
     }
 
     /// How many cards are picked on the page in front (MCP's status reads it, no paths).
@@ -353,6 +356,7 @@ impl App {
         g.set_history(in_history as i32);
         self.publish_offer(&g, videos, photos);
         g.set_rev(g.get_rev().wrapping_add(1));
+        self.update_panel();
     }
 
     /// How many of the picked files have a history entry (a read of the library's own rows by
@@ -449,7 +453,7 @@ impl App {
     }
 
     /// The picked files in the order the page shows them.
-    fn picked_in_order(&self) -> Vec<(PathBuf, Kind)> {
+    pub(super) fn picked_in_order(&self) -> Vec<(PathBuf, Kind)> {
         let home = self.home.locked();
         if !shown_in(&home, &self.page) {
             return Vec::new();
@@ -838,6 +842,9 @@ impl App {
                 Path::exists,
             );
             let mut kept = plan.removable + plan.open + plan.missing;
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
             let mut sent = Vec::with_capacity(plan.send.len());
             for p in plan.send {
                 match crate::dupes::TrashCan.send_to_trash(&p) {
@@ -848,7 +855,7 @@ impl App {
                     }
                 }
             }
-            done.locked().push(Done::Trashed { sent, kept });
+            done.locked().push(Done::Trashed { sent, kept, at });
             super::notify::tick(&ui);
         });
     }
@@ -893,17 +900,34 @@ impl App {
                         n => strings.invoke_picked_favorited(n as i32),
                     });
                 }
-                Done::Trashed { sent, kept } => {
+                Done::Trashed { sent, kept, at } => {
                     for p in &sent {
                         self.forget_photo_in_viewers(p);
                     }
                     crate::dupes::get().remove(&sent);
                     *self.folder.locked() = None;
-                    let text = strings.invoke_picked_trashed(sent.len() as i32, kept as i32);
+                    let text = if kept == 0 && sent.len() == 1 {
+                        strings.get_trashed_one()
+                    } else {
+                        strings.invoke_picked_trashed(sent.len() as i32, kept as i32)
+                    };
                     if sent.is_empty() {
                         self.note_error(text);
+                    } else if crate::dupes::CAN_PUT_BACK {
+                        self.offer_put_back(text, sent, at);
                     } else {
                         self.note(text);
+                    }
+                }
+                Done::PutBack { back, failed } => {
+                    *self.folder.locked() = None;
+                    self.refresh_history();
+                    if back.is_empty() {
+                        self.note_error(strings.get_put_back_failed());
+                    } else if failed > 0 {
+                        self.note(strings.invoke_put_back_some(back.len() as i32, failed as i32));
+                    } else {
+                        self.note(strings.get_put_back());
                     }
                 }
                 Done::HistoryRemoved(removed) => {
@@ -946,8 +970,60 @@ impl App {
         });
     }
 
+    /// Shows the note for files moved to the trash, with "undo" for a few seconds
+    /// (`HistoryUndo`); the files are put back from the trash if it is pressed.
+    fn offer_put_back(&self, text: slint::SharedString, sent: Vec<PathBuf>, at: i64) {
+        *self.selection.undo.borrow_mut() = None;
+        *self.selection.trashed.borrow_mut() = Some((sent, at));
+        let ui = self.ui();
+        let g = ui.global::<HistoryUndo>();
+        g.set_text(text);
+        g.set_hold(5000);
+        g.set_serial(g.get_serial().wrapping_add(1));
+    }
+
+    /// Delete: what is picked goes to the trash at once, with an "undo" note. False when
+    /// nothing is picked on the page in front (the key then does what it did before).
+    pub fn trash_selection_now(&mut self) -> bool {
+        if !self.can_pick() || self.overlay_exists() || self.selection.picked.borrow().is_empty() {
+            return false;
+        }
+        let paths: Vec<PathBuf> = self.picked_in_order().into_iter().map(|(p, _)| p).collect();
+        self.selection.picked.borrow_mut().clear();
+        self.publish_selection();
+        self.trash_in_background(paths);
+        true
+    }
+
+    /// The right-click menu's trash on one card of a folder page: the same as Delete on it.
+    pub(super) fn trash_file_now(&mut self, path: &Path) -> bool {
+        let row = self.with_home(|h| h.page_videos.iter().position(|e| e.path == path));
+        match row {
+            Some(row) if self.pick_only_at(row) => self.trash_selection_now(),
+            _ => false,
+        }
+    }
+
+    /// "Undo" on the note: whatever the note was about comes back.
+    fn undo_last_removal(&mut self) {
+        let trashed = self.selection.trashed.borrow_mut().take();
+        let Some((paths, at)) = trashed else {
+            self.undo_history_removal();
+            return;
+        };
+        let done = self.selection.done.clone();
+        let ui = self.ui.clone();
+        crate::spawn::named("vuna-put-back", move || {
+            // The clock of the trash may be a second off from ours.
+            let (back, failed) = crate::dupes::put_back(&paths, at - 2);
+            done.locked().push(Done::PutBack { back, failed });
+            super::notify::tick(&ui);
+        });
+    }
+
     /// Keeps what a removal took out and shows the note with "undo" (`HistoryUndo`).
     pub(super) fn offer_undo(&self, removed: vuna_library::RemovedHistory) {
+        *self.selection.trashed.borrow_mut() = None;
         let ui = self.ui();
         let text = ui
             .global::<Strings>()
@@ -955,6 +1031,7 @@ impl App {
         *self.selection.undo.borrow_mut() = Some(removed);
         let g = ui.global::<HistoryUndo>();
         g.set_text(text);
+        g.set_hold(7000);
         g.set_serial(g.get_serial().wrapping_add(1));
     }
 

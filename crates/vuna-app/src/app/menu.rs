@@ -35,6 +35,10 @@ named_enum! {
         RailFolders = "rail-folders",
         Device = "device",
         RailDevices = "rail-devices",
+        // The empty part of a folder page.
+        FolderPage = "folder-page",
+        // The folder page's "new folder" button: straight to the name field.
+        NewFolder = "new-folder-here",
     }
 }
 
@@ -71,6 +75,10 @@ named_enum! {
         Trash = "trash",
         AskTrash = "ask-trash",
         TrashConfirm = "trash-confirm",
+        TrashNow = "trash-now",
+        NewFolder = "new-folder",
+        NameFolder = "name-folder",
+        Reload = "reload",
         RemoveHistory = "remove-history",
         Rename = "rename",
         Jump = "jump",

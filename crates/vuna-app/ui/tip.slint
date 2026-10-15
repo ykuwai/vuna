@@ -66,6 +66,8 @@ export global TipState {
     in-out property <length> aw;
     in-out property <length> ah;
     in-out property <int> side;
+    // Extra room under a button for a big mouse pointer, so the tip does not sit behind it.
+    in-out property <length> cursor-gap;
     // Asked for, and the rest before it shows is still running / over.
     in-out property <bool> pending;
     in-out property <bool> shown;
@@ -156,7 +158,7 @@ export component TipLayer inherits Rectangle {
         // The row already includes its own left and right padding.
         property <length> w: row.preferred-width;
         property <length> h: 28px;
-        property <length> below: TipState.ay + TipState.ah + 8px;
+        property <length> below: TipState.ay + TipState.ah + 8px + TipState.cursor-gap;
         property <length> above: TipState.ay - self.h - 8px;
         // Flips to the other side when it would leave the window.
         property <bool> flip: TipState.side == 0 ? self.below + self.h > root.height - 6px

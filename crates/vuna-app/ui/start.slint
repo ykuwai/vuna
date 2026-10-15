@@ -9,6 +9,7 @@ import { FilterState } from "filterstate.slint";
 import { DuplicatesPage, DupeConfirm, DupeState } from "duplicates.slint";
 import { Crumb, FolderSection, FolderTile, PhotoSlot, RecentItem } from "types.slint";
 import { Breadcrumb } from "folders.slint";
+import { FolderTools, PageTools, SelectionPane } from "detaillist.slint";
 import { GhostButton, LinkButton, OpenButton } from "pageparts.slint";
 import { FolderPage } from "folderpage.slint";
 import { HomePage } from "homepage.slint";
@@ -148,7 +149,9 @@ export component StartScreen inherits Rectangle {
     in property <int> fade-serial;
     property <bool> fade-snap;
     property <bool> fade-shown: true;
-    property <float> fade-t: root.fade-shown ? 1 : 0;
+    // The page dips to this much and rises back. Not to nothing: on a dark theme an empty page is
+    // black, and the new folder's content (read in the background) comes a moment after the dip.
+    property <float> fade-t: root.fade-shown ? 1 : 0.35;
     animate fade-t { duration: root.fade-snap || WindowResize.active ? 0ms : 140ms; easing: Ease.decelerate; }
     changed fade-serial => {
         fade-timer.running = false;
@@ -253,6 +256,9 @@ export component StartScreen inherits Rectangle {
         FilterState.folder-sort-open = false;
     }
 
+    // The pane at the right of a folder page shown as a list, while something is picked or has
+    // the keyboard.
+    property <bool> pane-shown: root.page == 2 && !root.page-gone && FolderTools.list-view && (FolderTools.panel-index >= 0 || FolderTools.panel-count >= 2);
     HorizontalLayout {
         // ---- content ----
         flick := Flickable {
@@ -279,6 +285,18 @@ export component StartScreen inherits Rectangle {
                     root.keep-in-range();
                 }
             }
+            // The empty part of a folder page: a right click there asks for "New folder".
+            if root.page == 2 && !root.page-gone: TouchArea {
+                x: 0px;
+                y: 0px;
+                width: flick.width;
+                height: max(flick.height, page-col.preferred-height);
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                        FolderTools.page-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
             page-col := VerticalLayout {
                 padding: 28px;
                 padding-top: 22px;
@@ -294,6 +312,11 @@ export component StartScreen inherits Rectangle {
                         open(i) => {
                             root.open-crumb(i);
                         }
+                    }
+                    // Grid or list, a new folder, and reload, level with the breadcrumb.
+                    if root.page == 2 && !root.page-gone: VerticalLayout {
+                        alignment: center;
+                        PageTools { }
                     }
                     if root.page != 2: Text {
                         horizontal-stretch: 1;
@@ -673,11 +696,25 @@ export component StartScreen inherits Rectangle {
                 }
             }
         }
+        // What is picked in the list, beside it: its picture and facts, or what several add up to.
+        // It slides in from the right edge, and the page gives way as it grows.
+        pane-slot := Rectangle {
+            width: root.pane-shown ? 320px : 0px;
+            animate width { duration: 300ms; easing: Ease.decelerate; }
+            opacity: root.pane-shown ? 1 : 0;
+            animate opacity { duration: root.pane-shown ? 260ms : 160ms; easing: Ease.standard; }
+            clip: true;
+            SelectionPane {
+                x: parent.width - self.width;
+                height: parent.height;
+                items: root.page-videos;
+            }
+        }
     }
 
     // The page's scrollbar, along its right edge (the window's resize border takes the last 6px).
     Scrollbar {
-        x: root.width - self.width;
+        x: root.width - self.width - pane-slot.width;
         height: root.height;
         inset: 6px;
         content-height: flick.content-height;
