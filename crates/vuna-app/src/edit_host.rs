@@ -138,6 +138,15 @@ pub fn clean_export_leftovers(saved: Vec<std::path::PathBuf>) {
 #[cfg(not(feature = "edit"))]
 pub fn clean_export_leftovers(_saved: Vec<std::path::PathBuf>) {}
 
+/// Fills the "Video editing" page with the videos that have an edit in progress.
+#[cfg(feature = "edit")]
+pub fn sync_video_edits_page(app: &crate::app::App) {
+    video::sync_page(app);
+}
+
+#[cfg(not(feature = "edit"))]
+pub fn sync_video_edits_page(_app: &crate::app::App) {}
+
 /// Without the editor its entry points do nothing.
 #[cfg(not(feature = "edit"))]
 impl crate::app::App {

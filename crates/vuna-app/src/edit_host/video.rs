@@ -14,7 +14,10 @@ use super::{Closing, EditKey, video_edit_available};
 use crate::app::App;
 use crate::chapter_thumbs::ChapterThumbs;
 use crate::sync::MutexExt;
-use crate::{AppWindow, EditMark, EditSegment, EditThumb, ExportProblem, VideoEditState};
+use crate::{
+    AppWindow, EditMark, EditSegment, EditThumb, ExportProblem, VideoEditRow, VideoEditState,
+    VideoEditsState,
+};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -24,9 +27,9 @@ use std::time::{Duration, Instant, SystemTime};
 use vuna_core::{Clock, MediaId, PlayerCommand, SeekTarget, TabId};
 use vuna_videoedit::edl::{neighbour_keyframes, snap};
 use vuna_videoedit::{
-    Backend, CancelFlag, EditList, ExportError, ExportJob, ExportPlan, ExportRequest, ExportResult,
-    Ffmpeg, MediaIndex, PlanError, PlanOptions, PlanWarning, Precision, StreamKind, TempLedger,
-    VerifyProblem, naming, plan,
+    Backend, CancelFlag, EditList, EditState, EditStore, ExportError, ExportJob, ExportPlan,
+    ExportRequest, ExportResult, Ffmpeg, MediaIndex, PlanError, PlanOptions, PlanWarning,
+    Precision, Sidecar, StreamKind, TempLedger, VerifyProblem, naming, plan, sidecar,
 };
 
 /// How many earlier edit lists a window keeps, so closing and reopening the editor (or coming
@@ -47,6 +50,10 @@ const SNAP_PX: f64 = 6.0;
 const ARM_AFTER: Duration = Duration::from_millis(450);
 /// The ledger of temporary export files, in the app's own data folder.
 const LEDGER_FILE: &str = "video-edit-temp.json";
+/// The list of videos with an edit, in the app's data folder (the sidecars are next to the videos).
+const EDITS_FILE: &str = "video-edits.json";
+/// How long a video opened from the "Video editing" page waits for its editor.
+const EDIT_WAIT: Duration = Duration::from_secs(15);
 
 /// The editor state of one window.
 #[derive(Default)]
@@ -58,6 +65,10 @@ pub(crate) struct Slot {
     browsed: Arc<Mutex<Option<PathBuf>>>,
     /// Closing that waits for "stop the export and close?", and when the question opened.
     confirm: Option<(Closing, Instant)>,
+    /// The videos on the "Video editing" page, in the order of its rows.
+    listed: Mutex<Vec<PathBuf>>,
+    /// A video opened from that page: its editor opens as soon as it plays.
+    want_edit: Option<(PathBuf, Instant)>,
 }
 
 /// Reading the packet index.
@@ -123,6 +134,11 @@ struct Editor {
     thumbs: Option<ChapterThumbs>,
     /// Bumped on every change of the edit list.
     version: u64,
+    /// Where the edit is remembered (none in tests), what the sidecar held when it was last
+    /// read or written, and the state of the work.
+    store: Option<&'static EditStore>,
+    loaded: Option<Sidecar>,
+    state: EditState,
     /// What the window last got, so an unchanged state is not pushed again.
     pushed: Option<Pushed>,
 }
@@ -228,6 +244,17 @@ fn save_settings_path(path: &str) {
     *tools().locked() = None;
 }
 
+/// The list of edited videos and the saver of their sidecars. `None` without a data folder.
+fn edit_store() -> Option<&'static EditStore> {
+    static STORE: OnceLock<Option<EditStore>> = OnceLock::new();
+    STORE
+        .get_or_init(|| {
+            let file = vuna_library::profile::profile()?.data.join(EDITS_FILE);
+            Some(EditStore::new(file))
+        })
+        .as_ref()
+}
+
 fn ledger_file() -> Option<PathBuf> {
     vuna_library::profile::profile().map(|p| p.data.join(LEDGER_FILE))
 }
@@ -299,10 +326,15 @@ impl Editor {
         path: PathBuf,
         duration: f64,
         edl: Option<EditList>,
+        loaded: Option<Sidecar>,
         ui: &slint::Weak<AppWindow>,
     ) -> Editor {
         let load = start_load(&path, ui);
-        Editor::with_load(tab, path, duration, edl, load)
+        let mut e = Editor::with_load(tab, path, duration, edl, load);
+        e.state = loaded.as_ref().map_or(EditState::Editing, |sc| sc.state);
+        e.loaded = loaded;
+        e.store = edit_store();
+        e
     }
 
     /// An editor whose index comes through `load`.
@@ -345,6 +377,9 @@ impl Editor {
             job: Job::Idle,
             thumbs: None,
             version: 0,
+            store: None,
+            loaded: None,
+            state: EditState::Editing,
             pushed: None,
         }
     }
@@ -405,7 +440,43 @@ impl Editor {
         self.version += 1;
     }
 
+    /// Remembers the edit list next to the video (saved a moment later, once the changes stop).
+    /// An edit that is back to nothing is forgotten. Any change makes the work "being edited"
+    /// again, also after an export.
+    fn remember(&mut self) {
+        let Some(store) = self.store else { return };
+        self.state = EditState::Editing;
+        if self.edl.has_work() {
+            let sc = match &self.loaded {
+                Some(old) => old.updated(&self.edl, EditState::Editing),
+                None => Sidecar::new(&self.edl, EditState::Editing),
+            };
+            self.loaded = Some(sc.clone());
+            store.schedule(&self.path, sc);
+        } else {
+            self.loaded = None;
+            store.schedule_remove(&self.path);
+        }
+    }
+
+    /// The export made `made`: the work is marked finished (at once, it is a rare event).
+    fn remember_export(&mut self, made: &Path) {
+        let Some(store) = self.store else { return };
+        if !self.edl.has_work() {
+            return;
+        }
+        let mut sc = match &self.loaded {
+            Some(old) => old.updated(&self.edl, EditState::Exported),
+            None => Sidecar::new(&self.edl, EditState::Exported),
+        };
+        sc.exported = Some(made.to_string_lossy().into_owned());
+        self.state = EditState::Exported;
+        self.loaded = Some(sc.clone());
+        store.save_now(&self.path, sc);
+    }
+
     fn changed(&mut self) {
+        self.remember();
         self.version += 1;
         self.range = None;
         let n = self.edl.segments().len();
@@ -580,6 +651,10 @@ impl Drop for Editor {
     /// killed and the unfinished file removed).
     fn drop(&mut self) {
         self.load_cancel.cancel();
+        // What waits for its moment is written now: the editor is going away.
+        if let Some(store) = self.store {
+            store.flush_one(&self.path);
+        }
     }
 }
 
@@ -660,17 +735,26 @@ impl App {
         }
         self.stash_editor();
         let tab = self.tab().id;
+        // The cuts remembered next to the video, unless the file is a different one now.
+        let loaded = match sidecar::read(&path) {
+            Ok(sc) => sc.filter(|sc| (sc.duration - duration).abs() <= 1.0),
+            Err(e) => {
+                tracing::warn!("edit of {} not read: {e}", path.display());
+                None
+            }
+        };
         let slot = self.slot_mut();
         let edl = slot
             .kept
             .iter()
             .position(|(p, _)| *p == path)
-            .map(|i| slot.kept.remove(i).1);
+            .map(|i| slot.kept.remove(i).1)
+            .or_else(|| loaded.as_ref().and_then(Sidecar::edit_list));
         // Unfinished files that a crash left in this folder go now: the user is working here.
         if let Some(dir) = path.parent().map(Path::to_path_buf) {
             clean_leftovers(move |p| p.parent() == Some(dir.as_path()));
         }
-        let editor = Editor::new(tab, path, duration, edl, &self.ui.clone());
+        let editor = Editor::new(tab, path, duration, edl, loaded, &self.ui.clone());
         self.slot_mut().editor = Some(editor);
         self.video_edit_sync();
     }
@@ -842,7 +926,10 @@ impl App {
     /// skips removed parts while previewing, and hands the window what changed.
     pub fn video_edit_sync(&mut self) {
         self.pick_up_browsed();
+        self.open_wanted_editor();
         let ui = self.ui();
+        ui.global::<VideoEditsState>()
+            .set_available(video_edit_available());
         let state = ui.global::<VideoEditState>();
         // The export's news first, whichever tab is in front.
         let finished = self.slot_mut().editor.as_mut().is_some_and(poll_job);
@@ -1273,6 +1360,162 @@ impl App {
     }
 }
 
+/// A row of the "Video editing" page.
+fn edit_row(l: &vuna_videoedit::Listed) -> VideoEditRow {
+    let e = &l.entry;
+    let name = e
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let when = i64::try_from(e.modified)
+        .ok()
+        .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        })
+        .unwrap_or_default();
+    VideoEditRow {
+        name: name.into(),
+        folder: crate::dupes::short_folder(&e.path, &[], None, 36).into(),
+        length: format!("{} / {}", Clock(e.kept), Clock(e.duration)).into(),
+        when: when.into(),
+        state: match e.state {
+            EditState::Editing => 0,
+            EditState::Exported => 1,
+            EditState::Archived => 2,
+        },
+        missing: !l.exists,
+    }
+}
+
+/// Fills the "Video editing" page with the videos that have an edit (the store, not a search of
+/// any folder). Waiting saves are written first so the page is up to date.
+pub(super) fn sync_page(app: &App) {
+    let ui = app.ui();
+    let state = ui.global::<VideoEditsState>();
+    state.set_available(video_edit_available());
+    let listed = match edit_store() {
+        Some(store) => {
+            store.flush();
+            store.list()
+        }
+        None => Vec::new(),
+    };
+    *app.slot().listed.locked() = listed.iter().map(|l| l.entry.path.clone()).collect();
+    let rows: Vec<VideoEditRow> = listed.iter().map(edit_row).collect();
+    state.set_rows(ModelRc::new(VecModel::from(rows)));
+}
+
+impl App {
+    fn listed_edit(&self, row: i32) -> Option<PathBuf> {
+        let row = usize::try_from(row).ok()?;
+        self.slot().listed.locked().get(row).cloned()
+    }
+
+    /// A row was clicked: the video opens in a tab of its own, and its editor with it.
+    fn video_edits_open(&mut self, row: i32) {
+        let Some(path) = self.listed_edit(row) else {
+            return;
+        };
+        self.slot_mut().want_edit = Some((crate::folder::canonical(&path), Instant::now()));
+        self.open_in_new_tab(&path);
+        self.video_edit_sync();
+    }
+
+    /// Opens the editor of a video opened from the page, once it plays in the tab in front.
+    fn open_wanted_editor(&mut self) {
+        let Some((want, since)) = self.slot().want_edit.clone() else {
+            return;
+        };
+        let in_front = self.has_media()
+            && !self.photo_mode()
+            && !self.showing_home
+            && self.tab().path.as_deref() == Some(want.as_path());
+        if since.elapsed() > EDIT_WAIT || self.front_editor().is_some() {
+            self.slot_mut().want_edit = None;
+        } else if in_front && self.duration() > 0.0 {
+            self.slot_mut().want_edit = None;
+            self.video_edit_open();
+        }
+    }
+
+    /// Archives the edit of a row, or brings an archived one back.
+    fn video_edits_archive(&mut self, row: i32) {
+        let (Some(path), Some(store)) = (self.listed_edit(row), edit_store()) else {
+            return;
+        };
+        let archived = store
+            .list()
+            .iter()
+            .any(|l| l.entry.path == path && l.entry.state == EditState::Archived);
+        let to = if !archived {
+            EditState::Archived
+        } else if sidecar::read(&path)
+            .ok()
+            .flatten()
+            .is_some_and(|sc| sc.exported.is_some())
+        {
+            EditState::Exported
+        } else {
+            EditState::Editing
+        };
+        store.set_state(&path, to);
+        // An editor open on this video keeps in step.
+        if let Some(e) = self.slot_mut().editor.as_mut().filter(|e| e.path == path) {
+            e.loaded = sidecar::read(&path).ok().flatten();
+            e.state = to;
+        }
+        self.video_edits_refresh();
+    }
+
+    /// Takes the video off the list. Its cuts stay next to it.
+    fn video_edits_forget(&mut self, row: i32) {
+        if let (Some(path), Some(store)) = (self.listed_edit(row), edit_store()) {
+            store.forget(&path);
+        }
+        self.video_edits_refresh();
+    }
+
+    /// Throws the cuts away: the sidecar goes and so does the row. An editor open on the video
+    /// starts over from the whole video. The video itself is not touched.
+    fn video_edits_discard(&mut self, row: i32) {
+        let (Some(path), Some(store)) = (self.listed_edit(row), edit_store()) else {
+            return;
+        };
+        if let Err(e) = store.discard(&path) {
+            tracing::warn!("edit of {} not discarded: {e}", path.display());
+        }
+        let slot = self.slot_mut();
+        slot.kept.retain(|(p, _)| *p != path);
+        if let Some(e) = slot
+            .editor
+            .as_mut()
+            .filter(|e| e.path == path && !e.exporting())
+        {
+            e.edl = EditList::new(e.edl.duration());
+            e.view = (0.0, e.edl.duration());
+            e.loaded = None;
+            e.state = EditState::Editing;
+            e.selected.clear();
+            e.anchor = None;
+            e.range = None;
+            e.mark_in = None;
+            e.version += 1;
+            e.pushed = None;
+        }
+        self.video_edits_refresh();
+        self.video_edit_sync();
+    }
+
+    fn video_edits_refresh(&self) {
+        self.ui().global::<VideoEditsState>().set_confirm(-1);
+        sync_page(self);
+    }
+}
+
 impl Slot {
     /// Whether `closing` stops a running export and must wait for the user's answer. If so, it
     /// is what the question now waits for.
@@ -1323,7 +1566,10 @@ fn poll_job(e: &mut Editor) -> bool {
         return false;
     };
     e.job = match result {
-        Ok(r) => Job::Done(r),
+        Ok(r) => {
+            e.remember_export(&r.path);
+            Job::Done(r)
+        }
         Err(ExportError::Cancelled) => Job::Cancelled,
         Err(err) => Job::Failed(err),
     };
@@ -1732,6 +1978,16 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             a.open_in_new_tab(&p);
         }
     }));
+    let pages = ui.global::<VideoEditsState>();
+    pages.set_available(video_edit_available());
+    let a = app.clone();
+    pages.on_open(move |row| a.borrow_mut().video_edits_open(row));
+    let a = app.clone();
+    pages.on_archive(move |row| a.borrow_mut().video_edits_archive(row));
+    let a = app.clone();
+    pages.on_forget(move |row| a.borrow_mut().video_edits_forget(row));
+    let a = app.clone();
+    pages.on_discard(move |row| a.borrow_mut().video_edits_discard(row));
     let a = app.clone();
     st.on_zoom(move |factor, anchor| {
         a.borrow_mut()
@@ -1742,7 +1998,10 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     st.on_pick(move |t, mode| a.borrow_mut().video_edit_pick(f64::from(t), mode));
     let a = app.clone();
-    st.on_range(move |from, to| a.borrow_mut().video_edit_range(f64::from(from), f64::from(to)));
+    st.on_range(move |from, to| {
+        a.borrow_mut()
+            .video_edit_range(f64::from(from), f64::from(to))
+    });
     let a = app.clone();
     st.on_scrub(move |t| a.borrow_mut().video_edit_scrub(f64::from(t)));
     let a = app.clone();
@@ -2181,5 +2440,85 @@ mod tests {
         assert_eq!(nice_step(11.0), 15.0);
         assert_eq!(nice_step(5000.0), 7200.0);
         assert_eq!(nice_step(9000.0), 9000.0);
+    }
+
+    /// An editor on a real (temporary) video file whose edit is remembered in `dir`.
+    fn remembering(dir: &Path) -> (Editor, PathBuf) {
+        let video = dir.join("clip.mp4");
+        std::fs::write(&video, b"video").unwrap();
+        let store: &'static EditStore = Box::leak(Box::new(EditStore::with_debounce(
+            dir.join("data").join(EDITS_FILE),
+            Duration::from_secs(3600),
+        )));
+        let load = (Arc::new(Mutex::new(Load::Reading)), CancelFlag::new());
+        let mut e = Editor::with_load(1, video.clone(), 60.0, None, load);
+        e.store = Some(store);
+        (e, video)
+    }
+
+    #[test]
+    fn an_edit_is_remembered_next_to_the_video_and_found_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        assert!(sidecar::read(&video).unwrap().is_none());
+
+        e.edl.split(20.0);
+        e.edl.set_kept(1, false);
+        e.changed();
+        // Written a moment later, or when the editor goes away.
+        assert!(sidecar::read(&video).unwrap().is_none());
+        drop(e);
+        let sc = sidecar::read(&video).unwrap().expect("saved on close");
+        assert_eq!(sc.state, EditState::Editing);
+        assert_eq!(sc.edit_list().unwrap().kept_ranges(), vec![(0.0, 20.0)]);
+        assert_eq!(std::fs::read(&video).unwrap(), b"video");
+
+        // The next editor starts from it; an export marks it finished; the next change
+        // makes it work in progress again.
+        let (mut again, _) = remembering(dir.path());
+        again.edl = sc.edit_list().unwrap();
+        again.loaded = Some(sc);
+        again.remember_export(Path::new("/out/clip cut.mp4"));
+        let done = sidecar::read(&video).unwrap().unwrap();
+        assert_eq!(done.state, EditState::Exported);
+        assert_eq!(done.exported.as_deref(), Some("/out/clip cut.mp4"));
+        again.edl.split(30.0);
+        again.changed();
+        assert_eq!(again.state, EditState::Editing);
+        drop(again);
+        assert_eq!(
+            sidecar::read(&video).unwrap().unwrap().state,
+            EditState::Editing
+        );
+    }
+
+    #[test]
+    fn an_edit_that_is_back_to_nothing_is_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        e.edl.split(20.0);
+        e.changed();
+        e.store.unwrap().flush();
+        assert!(sidecar::read(&video).unwrap().is_some());
+        assert!(e.edl.undo());
+        e.changed();
+        drop(e);
+        assert!(sidecar::read(&video).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_video_editing_page_has_japanese_for_every_sentence() {
+        let page = include_str!("../../ui/videoedits.slint");
+        let po = include_str!("../../../../locales/ja/LC_MESSAGES/vuna-app.po");
+        for msgid in page
+            .split("@tr(\"")
+            .skip(1)
+            .filter_map(|s| s.split('"').next())
+        {
+            assert!(
+                po.contains(&format!("msgid \"{msgid}\"\nmsgstr \"")),
+                "no translation for {msgid}"
+            );
+        }
     }
 }

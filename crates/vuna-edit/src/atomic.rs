@@ -41,6 +41,32 @@ pub fn write_new_file_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Writes `bytes` as the file `dest`, replacing it if it exists, in one step: the bytes go to a
+/// hidden temporary file in the same directory, are flushed, and are then renamed over `dest`,
+/// so a reader (or a crash) sees the old file or the new one, never half of either. For the
+/// app's own small files (a sidecar, an index); a user's picture or video is never replaced this
+/// way (see [`write_new_file_atomic`]).
+pub fn replace_file_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = dest
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?
+        .to_string_lossy();
+    let (tmp, mut file) = create_temp_file(dir, &name)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let done = written.and_then(|()| fs::rename(&tmp, dest));
+    if let Err(e) = done {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    sync_dir(dir);
+    Ok(())
+}
+
 /// Gives the finished file `tmp` the name `dest`, which must not exist (`ErrorKind::AlreadyExists`
 /// otherwise, and the existing file is left alone). On success `tmp` is gone. On any error `tmp`
 /// is left for the caller to remove. Same hard link, then reservation and rename, as

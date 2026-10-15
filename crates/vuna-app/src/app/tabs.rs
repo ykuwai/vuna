@@ -530,6 +530,7 @@ impl App {
             Page::History => strings.get_tab_history().into(),
             Page::Duplicates => strings.get_tab_duplicates().into(),
             Page::Mixes => strings.get_tab_mixes().into(),
+            Page::VideoEdits => strings.get_tab_video_edits().into(),
             Page::Favorites => strings.get_tab_favorites().into(),
             Page::FavoriteVideos => strings.get_tab_favorite_videos().into(),
             Page::FavoriteScenes => strings.get_tab_favorite_scenes().into(),
@@ -640,6 +641,7 @@ impl App {
                     | Page::History
                     | Page::Duplicates
                     | Page::Mixes
+                    | Page::VideoEdits
                     | Page::Favorites
                     | Page::FavoriteVideos
                     | Page::FavoriteScenes => String::new(),
