@@ -56,6 +56,13 @@ export global VideoEditState {
     in property <[EditSegment]> segments;
     in property <[float]> keyframes;
     in property <[EditThumb]> thumbs;
+    // The audio waveform behind the strip: a closed outline (see `Peaks::outline`) over
+    // `wave-buckets` x 1000 units that covers the first `wave-span` seconds. `wave-id` tells
+    // which one is shown; 0 and an empty outline when there is none.
+    in-out property <int> wave-id;
+    in property <string> wave-commands;
+    in property <float> wave-buckets;
+    in property <float> wave-span;
     in property <[EditMark]> marks;
     // The range dragged on the strip, in seconds; below 0 when there is none.
     in property <float> range-start: -1;
@@ -795,6 +802,18 @@ component EditStrip inherits Rectangle {
         source: th.image;
         image-fit: cover;
         opacity: 0.9;
+    }
+
+    // The audio: light over the frames, dimmed with the removed parts below it.
+    if VideoEditState.wave-buckets > 0: Path {
+        x: root.x-of(0);
+        y: root.height * 0.12;
+        width: max(1px, root.x-of(VideoEditState.wave-span) - root.x-of(0));
+        height: root.height * 0.76;
+        viewbox-width: VideoEditState.wave-buckets;
+        viewbox-height: 1000;
+        commands: VideoEditState.wave-commands;
+        fill: Theme.over-fg.transparentize(35%);
     }
 
     // Kept parts, once something is removed: an accent tint and a bar along the bottom.

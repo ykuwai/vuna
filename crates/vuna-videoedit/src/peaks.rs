@@ -1,0 +1,202 @@
+//! Coarse audio peaks for the strip's waveform: mono 16-bit samples reduced to the loudest
+//! sample of each small slice of time. Pure; the decoding is in `ffmpeg::waveform`.
+
+use std::fmt::Write;
+
+/// Sample rate the waveform is decoded at. Plenty for seeing speech and silence.
+pub const RATE: u32 = 8000;
+/// About how many buckets the whole file is reduced to.
+pub const TARGET_BUCKETS: usize = 4000;
+/// Peaks below this (of 32768) count as silence: a quiet file is not stretched to full height.
+const FLOOR: u16 = 1024;
+
+/// Reduces little-endian `i16` PCM to peaks as it streams in.
+pub struct PeakBuilder {
+    per_bucket: usize,
+    rate: u32,
+    peak: u16,
+    n: usize,
+    carry: Option<u8>,
+    out: Vec<u16>,
+}
+
+impl PeakBuilder {
+    /// `duration_secs` is the file's, so that it comes to about `buckets` buckets.
+    pub fn new(duration_secs: f64, rate: u32, buckets: usize) -> PeakBuilder {
+        let total = duration_secs.max(0.0) * f64::from(rate);
+        let per_bucket = (total / buckets.max(1) as f64).round().max(1.0) as usize;
+        PeakBuilder {
+            per_bucket,
+            rate,
+            peak: 0,
+            n: 0,
+            carry: None,
+            out: Vec::new(),
+        }
+    }
+
+    pub fn push_samples(&mut self, samples: &[i16]) {
+        for &s in samples {
+            self.peak = self.peak.max(s.unsigned_abs());
+            self.n += 1;
+            if self.n == self.per_bucket {
+                self.out.push(self.peak);
+                self.peak = 0;
+                self.n = 0;
+            }
+        }
+    }
+
+    /// Raw bytes from a pipe, which may split a sample.
+    pub fn push_bytes(&mut self, bytes: &[u8]) {
+        let mut bytes = bytes;
+        if let Some(lo) = self.carry.take() {
+            let Some((&hi, rest)) = bytes.split_first() else {
+                self.carry = Some(lo);
+                return;
+            };
+            self.push_samples(&[i16::from_le_bytes([lo, hi])]);
+            bytes = rest;
+        }
+        let pairs = bytes.chunks_exact(2);
+        if let [lo] = pairs.remainder() {
+            self.carry = Some(*lo);
+        }
+        let mut block = [0i16; 512];
+        let mut k = 0;
+        for p in pairs {
+            block[k] = i16::from_le_bytes([p[0], p[1]]);
+            k += 1;
+            if k == block.len() {
+                self.push_samples(&block);
+                k = 0;
+            }
+        }
+        self.push_samples(&block[..k]);
+    }
+
+    /// The peaks, 0..=255 against the loudest one (or against [`FLOOR`] when all is quiet).
+    /// `None` when there was nothing to see.
+    pub fn finish(mut self) -> Option<Peaks> {
+        if self.n > 0 {
+            self.out.push(self.peak);
+        }
+        let top = self.out.iter().copied().max()?.max(FLOOR);
+        let levels = self
+            .out
+            .iter()
+            .map(|&p| (u32::from(p) * 255 / u32::from(top)) as u8)
+            .collect();
+        Some(Peaks {
+            bucket_secs: self.per_bucket as f64 / f64::from(self.rate),
+            levels,
+        })
+    }
+}
+
+/// Loudness per slice of time, from the start of the audio.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Peaks {
+    pub bucket_secs: f64,
+    pub levels: Vec<u8>,
+}
+
+impl Peaks {
+    /// The seconds the peaks cover.
+    pub fn span_secs(&self) -> f64 {
+        self.bucket_secs * self.levels.len() as f64
+    }
+
+    /// A closed outline, mirrored around the middle, for a Slint `Path` with a view box
+    /// `levels.len()` wide and 1000 high. A thin line stays where it is quiet.
+    pub fn outline(&self) -> String {
+        let half = |l: u8| (f32::from(l) / 255.0 * 500.0).max(4.0);
+        let mut s = String::with_capacity(self.levels.len() * 24 + 16);
+        let first = self.levels.first().copied().unwrap_or(0);
+        let _ = write!(s, "M 0 {:.0}", 500.0 - half(first));
+        for (i, &l) in self.levels.iter().enumerate() {
+            let y = 500.0 - half(l);
+            let _ = write!(s, " L {} {:.0} L {} {:.0}", i, y, i + 1, y);
+        }
+        for (i, &l) in self.levels.iter().enumerate().rev() {
+            let y = 500.0 + half(l);
+            let _ = write!(s, " L {} {:.0} L {} {:.0}", i + 1, y, i, y);
+        }
+        s.push_str(" Z");
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pcm(samples: &[i16]) -> Vec<u8> {
+        samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn the_file_comes_to_about_the_target_number_of_buckets() {
+        let mut b = PeakBuilder::new(10.0, 8000, 100);
+        b.push_samples(&vec![1000; 80_000]);
+        let p = b.finish().unwrap();
+        assert_eq!(p.levels.len(), 100);
+        assert!((p.bucket_secs - 0.1).abs() < 1e-9);
+        assert!((p.span_secs() - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_bucket_keeps_its_loudest_sample_whatever_the_sign() {
+        let mut b = PeakBuilder::new(0.0, 8000, 1);
+        b.per_bucket = 4;
+        b.push_samples(&[0, -20000, 5, 0, 100, 200, 300, 400]);
+        let p = b.finish().unwrap();
+        assert_eq!(p.levels, vec![255, (400u32 * 255 / 20000) as u8]);
+    }
+
+    #[test]
+    fn a_short_last_bucket_is_kept_and_nothing_is_none() {
+        let mut b = PeakBuilder::new(0.0, 8000, 1);
+        b.per_bucket = 3;
+        b.push_samples(&[10, 20, 30, 5]);
+        assert_eq!(b.finish().unwrap().levels.len(), 2);
+        assert!(PeakBuilder::new(1.0, 8000, 10).finish().is_none());
+    }
+
+    #[test]
+    fn a_quiet_file_is_not_stretched_to_full_height() {
+        let mut b = PeakBuilder::new(0.0, 8000, 1);
+        b.per_bucket = 2;
+        b.push_samples(&[100, 50]);
+        assert!(b.finish().unwrap().levels[0] < 30);
+    }
+
+    #[test]
+    fn bytes_may_split_a_sample_anywhere() {
+        let samples: Vec<i16> = (0..2000).map(|i| ((i * 37) % 3000 - 1500) as i16).collect();
+        let bytes = pcm(&samples);
+        let mut whole = PeakBuilder::new(0.0, 8000, 1);
+        whole.per_bucket = 7;
+        whole.push_samples(&samples);
+        let mut cut = PeakBuilder::new(0.0, 8000, 1);
+        cut.per_bucket = 7;
+        for piece in bytes.chunks(13) {
+            cut.push_bytes(piece);
+        }
+        assert_eq!(whole.finish(), cut.finish());
+    }
+
+    #[test]
+    fn the_outline_is_closed_and_mirrored() {
+        let p = Peaks {
+            bucket_secs: 1.0,
+            levels: vec![255, 0],
+        };
+        let s = p.outline();
+        assert!(s.starts_with("M 0 0 "));
+        assert!(s.ends_with(" Z"));
+        assert!(s.contains("L 0 1000"));
+        assert!(s.contains("L 1 496") && s.contains("L 2 496"));
+        assert!(s.contains("L 2 504"));
+    }
+}
