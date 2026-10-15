@@ -93,9 +93,7 @@ pub fn remove_takes(video: &Path) -> io::Result<()> {
     };
     for entry in entries.flatten() {
         let p = entry.path();
-        let is_wav = p
-            .extension()
-            .is_some_and(|x| x.eq_ignore_ascii_case("wav"));
+        let is_wav = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav"));
         if is_wav && entry.file_type().is_ok_and(|t| t.is_file()) {
             std::fs::remove_file(&p)?;
         }
@@ -327,7 +325,12 @@ mod tests {
         let video = dir.path().join("clip.mp4");
         let mut e = cut();
         e.edit_audio(|a| {
-            a.add(AudioClip::new(".clip.mp4.vuna-edit/takes/1.wav", 2.0, 3.0, ClipKind::Recording));
+            a.add(AudioClip::new(
+                ".clip.mp4.vuna-edit/takes/1.wav",
+                2.0,
+                3.0,
+                ClipKind::Recording,
+            ));
             true
         });
         let sc = Sidecar::new(&e, EditState::Editing);

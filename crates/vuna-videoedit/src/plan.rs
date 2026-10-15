@@ -63,6 +63,7 @@
 //! is more than half a frame from `b`, an `Encode` of `[clean end, b)` follows. Audio is planned
 //! against the exact requested ranges.
 
+use crate::audio::AudioTimeline;
 use crate::index::{Chapter, MediaIndex, NO_TS, Packet, StreamKind};
 use crate::time::TimeBase;
 use serde::{Deserialize, Serialize};
@@ -101,6 +102,11 @@ pub struct PlanOptions {
     /// More kept ranges than this are refused ([`PlanError::TooManySegments`]): the bitstream
     /// filter expressions must fit on a Windows command line.
     pub max_ranges: usize,
+    /// The edit's sound, with the clips' files as absolute paths
+    /// ([`AudioTimeline::resolved`]). When it changes the sound, the first audio stream is
+    /// rebuilt from it ([`ExportPlan::audio_mix`]) while the picture is planned as always.
+    #[serde(default)]
+    pub audio: Option<AudioTimeline>,
 }
 
 impl Default for PlanOptions {
@@ -112,6 +118,7 @@ impl Default for PlanOptions {
             subtitles: true,
             chapters: true,
             max_ranges: 40,
+            audio: None,
         }
     }
 }
@@ -156,6 +163,71 @@ pub struct StreamPlan {
     pub kind: StreamKind,
     pub selector: Selector,
     pub ranges: Vec<PacketRange>,
+}
+
+/// The sound rebuilt from the edit's [`AudioTimeline`]: mixed over the source's timeline, then
+/// cut at the kept ranges the picture really has (so the two stay together to the sample) and
+/// encoded again (AAC; Opus in WebM). Only the sound is made again: the picture is copied (fast
+/// and smart mode) exactly as without it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AudioMix {
+    /// The container index of the source's audio stream the mix replaces; `None` when the
+    /// source has no sound (the mix is a new track).
+    pub stream: Option<usize>,
+    pub timeline: AudioTimeline,
+    /// The timeline's length: the source's, media seconds.
+    pub duration: f64,
+    /// The mix's sample rate and channel layout: the source sound's where sane.
+    pub rate: u32,
+    pub layout: String,
+    /// Media time 0 in the source's own timestamps (`-copyts`), seconds.
+    pub start_secs: f64,
+    /// The kept ranges as the picture has them (after snapping), media seconds, in order.
+    pub cuts: Vec<(f64, f64)>,
+}
+
+/// Bytes per second of a rebuilt sound track (192 kbit/s).
+pub const MIX_BYTES_PER_SEC: f64 = 24_000.0;
+/// How many times faster than real time the sound is decoded, mixed and encoded, for the
+/// estimate.
+const MIX_SPEED: f64 = 150.0;
+
+/// The rate and layout a mix of `stream` (a position in `index.streams`) uses.
+fn mix_format(index: &MediaIndex, stream: Option<usize>) -> (u32, String) {
+    let Some(s) = stream.map(|p| &index.streams[p]) else {
+        return (48_000, "stereo".into());
+    };
+    let rate = s
+        .sample_rate
+        .filter(|r| (8_000..=96_000).contains(r))
+        .unwrap_or(48_000);
+    let layout = match s.channel_layout.as_deref() {
+        Some(l) if !l.is_empty() && l != "unknown" && s.channels.is_none_or(|c| c <= 8) => {
+            l.to_string()
+        }
+        _ => match s.channels {
+            Some(1) => "mono".into(),
+            _ => "stereo".into(),
+        },
+    };
+    (rate, layout)
+}
+
+/// A mix of the whole timeline, uncut, for hearing the result while editing.
+pub fn preview_mix(index: &MediaIndex, timeline: &AudioTimeline) -> AudioMix {
+    let pos = audio_positions(index, &PlanOptions::default())
+        .first()
+        .copied();
+    let (rate, layout) = mix_format(index, pos);
+    AudioMix {
+        stream: pos.map(|p| index.streams[p].index),
+        timeline: timeline.clone(),
+        duration: index.duration_secs,
+        rate,
+        layout,
+        start_secs: index.start_secs,
+        cuts: vec![(0.0, index.duration_secs)],
+    }
 }
 
 /// One requested range and where it really lands (video).
@@ -231,6 +303,10 @@ pub struct ExportPlan {
     pub warnings: Vec<PlanWarning>,
     /// Nothing is removed and the whole file is kept.
     pub identity: bool,
+    /// The sound made again from the edit's audio timeline, when it changes the sound. Its
+    /// stream is then not among the copied `streams` (but still in `audio_streams`).
+    #[serde(default)]
+    pub audio_mix: Option<AudioMix>,
 }
 
 /// Plans an export of `keep` (media seconds, sorted, not overlapping; adjacent ranges are merged
@@ -262,7 +338,11 @@ pub fn estimate_seconds(plan: &ExportPlan, index: &MediaIndex) -> f64 {
             .sum(),
         Precision::Exact => plan.duration,
     };
-    read + encoded / speed
+    let mixed = plan
+        .audio_mix
+        .as_ref()
+        .map_or(0.0, |m| m.duration / MIX_SPEED);
+    read + encoded / speed + mixed
 }
 
 /// Encoding speed as a multiple of real time: 8x for 1080p30, scaled on the pixel rate.
@@ -725,6 +805,9 @@ fn plan_impl(
     let media = |t: i64| index.media_secs(v, t);
     let audio_pos = audio_positions(index, options);
     let sub_pos = subtitle_positions(index, options);
+    // The sound made again replaces the first kept audio stream (or is a new track).
+    let mixing = options.audio.as_ref().filter(|t| t.changes_sound());
+    let mixed_pos = mixing.and(audio_pos.first().copied());
 
     let identity =
         ranges.len() == 1 && ranges[0].0 <= hf_secs && ranges[0].1 >= index.duration_secs - hf_secs;
@@ -972,6 +1055,9 @@ fn plan_impl(
     }
     let video_selector = selector_of(&index.packets[v]);
     for &p in &audio_pos {
+        if Some(p) == mixed_pos {
+            continue;
+        }
         let ranges = if identity {
             identity_ranges(index, p)
         } else if precision == Precision::Exact {
@@ -1032,6 +1118,11 @@ fn plan_impl(
             }
         }
     }
+    if mixing.is_some() {
+        // The mixed stream's packets are not copied, so not counted above (except in exact
+        // mode, which scales the whole source).
+        bytes += MIX_BYTES_PER_SEC * duration;
+    }
     let estimated_bytes = (bytes * 1.01 + OVERHEAD_BYTES) as u64;
 
     // Seeking to the first needed packet.
@@ -1068,6 +1159,8 @@ fn plan_impl(
             }
         }
     }
+    // The mix reads the source's sound from its start.
+    can_seek &= mixing.is_none();
     let seek_to = earliest
         .filter(|_| can_seek)
         .map(|e| e - 2.0)
@@ -1078,6 +1171,18 @@ fn plan_impl(
     } else {
         Vec::new()
     };
+    let audio_mix = mixing.map(|t| {
+        let (rate, layout) = mix_format(index, mixed_pos);
+        AudioMix {
+            stream: mixed_pos.map(|p| index.streams[p].index),
+            timeline: t.clone(),
+            duration: index.duration_secs,
+            rate,
+            layout,
+            start_secs: index.start_secs,
+            cuts: kept.iter().map(|k| k.effective).collect(),
+        }
+    });
     Ok(ExportPlan {
         precision,
         kept,
@@ -1090,6 +1195,7 @@ fn plan_impl(
         seek_to,
         warnings,
         identity,
+        audio_mix,
     })
 }
 

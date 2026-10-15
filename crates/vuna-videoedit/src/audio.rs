@@ -246,6 +246,16 @@ impl AudioTimeline {
         !self.clips.is_empty() || self.original.muted || self.original.gain_db.abs() > 1e-9
     }
 
+    /// This timeline with every clip's file as an absolute path (relative ones taken against
+    /// `video_dir`), for the planner and the renderer.
+    pub fn resolved(&self, video_dir: &Path) -> AudioTimeline {
+        let mut t = self.clone();
+        for c in &mut t.clips {
+            c.file = c.resolved(video_dir);
+        }
+        t
+    }
+
     /// A new clip id.
     pub fn next_id(&self) -> u64 {
         self.clips.iter().map(|c| c.id).max().map_or(1, |m| m + 1)
@@ -375,7 +385,9 @@ impl AudioTimeline {
         let mut out = Vec::new();
         let n = self.clips.len();
         let holes_above = |first: usize| -> Vec<(f64, f64)> {
-            (first..n).filter_map(|j| self.covers(j, duration)).collect()
+            (first..n)
+                .filter_map(|j| self.covers(j, duration))
+                .collect()
         };
         let fade_for = |edge_is_own: bool, own_fade: f64| {
             if edge_is_own {
@@ -466,7 +478,10 @@ mod tests {
         );
         // Overlapping holes, holes over the ends, a hole that covers everything.
         assert_eq!(
-            subtract(&[(0.0, 10.0)], &[(2.0, 5.0), (4.0, 6.0), (-1.0, 1.0), (9.0, 12.0)]),
+            subtract(
+                &[(0.0, 10.0)],
+                &[(2.0, 5.0), (4.0, 6.0), (-1.0, 1.0), (9.0, 12.0)]
+            ),
             vec![(1.0, 2.0), (6.0, 9.0)]
         );
         assert!(subtract(&[(3.0, 4.0)], &[(0.0, 10.0)]).is_empty());
@@ -480,7 +495,10 @@ mod tests {
         let p = t.pieces(20.0);
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].layer, Layer::Original);
-        assert_eq!((p[0].from, p[0].to, p[0].fade_in, p[0].fade_out), (0.0, 20.0, 0.0, 0.0));
+        assert_eq!(
+            (p[0].from, p[0].to, p[0].fade_in, p[0].fade_out),
+            (0.0, 20.0, 0.0, 0.0)
+        );
     }
 
     #[test]
@@ -643,7 +661,12 @@ mod tests {
 
     #[test]
     fn relative_files_are_found_next_to_the_video() {
-        let c = AudioClip::new(".clip.mp4.vuna-edit/takes/1.wav", 1.0, 0.0, ClipKind::Recording);
+        let c = AudioClip::new(
+            ".clip.mp4.vuna-edit/takes/1.wav",
+            1.0,
+            0.0,
+            ClipKind::Recording,
+        );
         assert_eq!(
             c.resolved(Path::new("/v")),
             PathBuf::from("/v/.clip.mp4.vuna-edit/takes/1.wav")

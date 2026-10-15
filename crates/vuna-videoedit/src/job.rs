@@ -213,6 +213,7 @@ mod tests {
                 seek_to: None,
                 warnings: Vec::new(),
                 identity: false,
+                audio_mix: None,
             },
             dest_dir: None,
             temps: ledger,
