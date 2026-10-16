@@ -266,15 +266,8 @@ mod tests {
     use super::*;
 
     fn editor(dir: &Path) -> Editor {
-        let video = dir.join("clip.mp4");
-        std::fs::write(&video, b"video").unwrap();
-        let store: &'static EditStore = Box::leak(Box::new(EditStore::with_debounce(
-            dir.join("data").join(EDITS_FILE),
-            Duration::from_secs(3600),
-        )));
-        let load = (Arc::new(Mutex::new(Load::Reading)), CancelFlag::new());
-        let mut e = Editor::with_load(7, video, 60.0, None, load);
-        e.store = Some(store);
+        let (mut e, _) = super::super::testing::remembering(dir);
+        e.tab = 7;
         e
     }
 
@@ -402,7 +395,12 @@ mod tests {
         assert_eq!(take_count(&video), 0);
         let takes = sidecar::takes_dir(&video);
         std::fs::create_dir_all(&takes).unwrap();
-        for name in ["take-1.wav", "take-2.WAV", "notes.wav", ".take-3.wav.vuna-tmp-1-1"] {
+        for name in [
+            "take-1.wav",
+            "take-2.WAV",
+            "notes.wav",
+            ".take-3.wav.vuna-tmp-1-1",
+        ] {
             std::fs::write(takes.join(name), b"x").unwrap();
         }
         assert_eq!(take_count(&video), 2);

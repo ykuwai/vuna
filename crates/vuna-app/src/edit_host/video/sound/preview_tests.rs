@@ -10,37 +10,46 @@ use vuna_record::fake::{FakeBackend, FakeInput};
 use vuna_record::{CountIn, MicPermission, Recorder};
 use vuna_videoedit::{Backend, Ffmpeg};
 
-/// The tests' own profile folder (the preview's mixes go to its cache), never the user's.
-pub(crate) fn test_profile() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        if std::env::var_os("VUNA_PROFILE_DIR").is_none() {
-            // One folder for every run (the mixes a run makes are removed by its test).
-            let dir = std::env::temp_dir().join("vuna-test-profile");
-            let _ = std::fs::create_dir_all(&dir);
-            // SAFETY: set once, before any thread of these tests reads it.
-            unsafe { std::env::set_var("VUNA_PROFILE_DIR", &dir) };
-        }
-    });
-}
-
 /// A 6 s video with a 440 Hz tone as its sound.
 fn video(ff: &Ffmpeg, dir: &Path) -> PathBuf {
     let src = dir.join("clip.mp4");
     let codec: &[&str] = if ff.caps.libx264 {
-        &["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
+        &[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+        ]
     } else {
         &["-c:v", "mpeg4"]
     };
     let made = Command::new(&ff.ffmpeg)
-        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=6"])
-        .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=6"])
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x90:r=25:d=6",
+        ])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=6",
+        ])
         .args(codec)
         .args(["-c:a", "aac", "-shortest", "-y"])
         .arg(&src)
         .output()
         .unwrap();
-    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
     src
 }
 
@@ -60,12 +69,24 @@ fn tone(samples: &[f32], hz: f64) -> f64 {
 /// The mix from `from` to `to` seconds, 16 kHz mono.
 fn decode(ff: &Ffmpeg, file: &Path, from: f64, to: f64) -> Vec<f32> {
     let out = Command::new(&ff.ffmpeg)
-        .args(["-v", "error", "-ss", &format!("{from}"), "-t", &format!("{}", to - from), "-i"])
+        .args([
+            "-v",
+            "error",
+            "-ss",
+            &format!("{from}"),
+            "-t",
+            &format!("{}", to - from),
+            "-i",
+        ])
         .arg(file)
         .args(["-ac", "1", "-ar", "16000", "-f", "f32le", "-"])
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     out.stdout
         .as_chunks::<4>()
         .0
@@ -147,7 +168,6 @@ fn editor_on(ff: &Ffmpeg, src: &Path) -> Editor {
 
 #[test]
 fn a_replacing_take_is_what_the_preview_plays_over_its_range() {
-    test_profile();
     let Ok(ff) = Ffmpeg::locate(None) else {
         eprintln!("skipped: no ffmpeg");
         return;
@@ -158,7 +178,13 @@ fn a_replacing_take_is_what_the_preview_plays_over_its_range() {
     // A take over 2 .. 3.5 s, replacing the original there.
     let ended = take(&src, (2.0, 3.5), ClipMode::Replace);
     let rewind = finish_take(&mut e, ended);
-    let clip = e.edl.audio().clips.last().cloned().expect("the take is a clip");
+    let clip = e
+        .edl
+        .audio()
+        .clips
+        .last()
+        .cloned()
+        .expect("the take is a clip");
     // The player goes back to the take's start: the next Space plays it (the take stopped
     // after its range, where the original plays on).
     assert_eq!(rewind, Some(clip.at));
@@ -170,7 +196,10 @@ fn a_replacing_take_is_what_the_preview_plays_over_its_range() {
     let inside = decode(&ff, &mix, 2.4, 3.2);
     let (take_hz, original_hz) = (tone(&inside, 1000.0), tone(&inside, 440.0));
     assert!(take_hz > 0.1, "the take is heard: {take_hz}");
-    assert!(original_hz < 0.01, "the original is silenced: {original_hz}");
+    assert!(
+        original_hz < 0.01,
+        "the original is silenced: {original_hz}"
+    );
     // Outside: the original, and no take.
     let before = decode(&ff, &mix, 0.5, 1.5);
     assert!(tone(&before, 440.0) > 0.05, "{}", tone(&before, 440.0));

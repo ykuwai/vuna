@@ -35,8 +35,7 @@ use crate::app::App;
 use crate::chapter_thumbs::ChapterThumbs;
 use crate::sync::MutexExt;
 use crate::{
-    AppWindow, EditSegment, EditThumb, ExportProblem, VideoEditRow, VideoEditState,
-    VideoEditsState,
+    AppWindow, EditSegment, EditThumb, ExportProblem, VideoEditRow, VideoEditState, VideoEditsState,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -47,8 +46,8 @@ use std::time::{Duration, Instant, SystemTime};
 use vuna_core::{Clock, MediaId, PlayerCommand, SeekTarget, TabId};
 use vuna_videoedit::{
     Backend, CancelFlag, EditList, EditState, EditStore, ExportError, ExportJob, ExportPlan,
-    ExportRequest, ExportResult, Ffmpeg, MediaIndex, Peaks, PlanError, PlanOptions,
-    Precision, Sidecar, StreamKind, TempLedger, VerifyProblem, naming, plan_with_masks, sidecar,
+    ExportRequest, ExportResult, Ffmpeg, MediaIndex, Peaks, PlanError, PlanOptions, Precision,
+    Sidecar, StreamKind, TempLedger, VerifyProblem, naming, plan_with_masks, sidecar,
 };
 
 mod masks;
@@ -60,6 +59,8 @@ mod popovers;
 mod preview_files;
 /// A renamed video takes its edit along.
 mod renamed;
+#[cfg(test)]
+mod testing;
 
 /// How many earlier edit lists a window keeps, so closing and reopening the editor (or coming
 /// back to a video) finds the cuts again.
@@ -360,9 +361,22 @@ fn find_tools() -> Result<Arc<Ffmpeg>, ToolProblem> {
     found
 }
 
+/// The app's folders. Tests get folders of their own in the temporary folder, never the user's.
+fn profile() -> Option<vuna_library::profile::Profile> {
+    if cfg!(test) {
+        let base = std::env::temp_dir().join("vuna-test-profile");
+        return Some(vuna_library::profile::Profile {
+            config: base.join("config"),
+            data: base.join("data"),
+            cache: base.join("cache"),
+        });
+    }
+    vuna_library::profile::profile()
+}
+
 /// Where the editor's own settings live: only the ffmpeg path so far.
 fn settings_file() -> Option<PathBuf> {
-    crate::prefs::config_dir().map(|d| d.join("video-edit.json"))
+    profile().map(|p| p.config.join("video-edit.json"))
 }
 
 fn settings_path() -> Option<PathBuf> {
@@ -382,14 +396,14 @@ fn edit_store() -> Option<&'static EditStore> {
     static STORE: OnceLock<Option<EditStore>> = OnceLock::new();
     STORE
         .get_or_init(|| {
-            let file = vuna_library::profile::profile()?.data.join(EDITS_FILE);
+            let file = profile()?.data.join(EDITS_FILE);
             Some(EditStore::new(file))
         })
         .as_ref()
 }
 
 fn ledger_file() -> Option<PathBuf> {
-    vuna_library::profile::profile().map(|p| p.data.join(LEDGER_FILE))
+    profile().map(|p| p.data.join(LEDGER_FILE))
 }
 
 /// A new ledger for one export (in memory only when there is no data folder).
@@ -704,7 +718,11 @@ impl Editor {
     /// up to date (what this build does not know is kept), or a new one. A sidecar whose cuts
     /// cannot be taken over is set aside first, never written over.
     fn sidecar_now(&mut self, state: EditState) -> Sidecar {
-        let mut sc = match self.loaded.as_ref().map(|old| old.try_updated(&self.edl, state)) {
+        let mut sc = match self
+            .loaded
+            .as_ref()
+            .map(|old| old.try_updated(&self.edl, state))
+        {
             Some(Ok(sc)) => sc,
             Some(Err(e)) => {
                 tracing::warn!("edit of {} set aside: {e}", self.path.display());
@@ -1332,7 +1350,10 @@ impl App {
             Adopt::Refuse(why) => {
                 tracing::warn!("edit of {} not opened: {why}", path.display());
                 let ui = self.ui();
-                self.note_error(ui.global::<crate::Strings>().invoke_edit_unreadable(why.into()));
+                self.note_error(
+                    ui.global::<crate::Strings>()
+                        .invoke_edit_unreadable(why.into()),
+                );
                 return;
             }
             Adopt::SetAside(why) => {
@@ -1673,7 +1694,9 @@ impl App {
         // A change made without telling the editor still gets its place in the order of steps.
         e.note_edl_steps();
         if let Some(name) = e.set_aside.take() {
-            let text = ui.global::<crate::Strings>().invoke_edit_set_aside(name.into());
+            let text = ui
+                .global::<crate::Strings>()
+                .invoke_edit_set_aside(name.into());
             self.note_error(text);
         }
         let Some(e) = self.front_editor_mut() else {
@@ -2122,7 +2145,10 @@ impl App {
         };
         // Masks this build cannot draw (made by a newer vuna) would leave what they hide as it
         // is: no export.
-        let undrawable = e.loaded.as_ref().map_or(0, vuna_videoedit::mask::undrawable);
+        let undrawable = e
+            .loaded
+            .as_ref()
+            .map_or(0, vuna_videoedit::mask::undrawable);
         if undrawable > 0 {
             e.job = Job::UndrawableMasks(undrawable);
             e.sheet_open = true;
@@ -2470,7 +2496,6 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_kept_count(e.edl.kept_ranges().len() as i32);
     st.set_cut_points(cut_points_text(&e.edl.cut_points()).into());
     st.set_full_length(Clock(total).to_string().into());
-
 
     // The sheet.
     st.set_sheet_open(e.sheet_open);
@@ -2894,6 +2919,7 @@ mod tests {
         assert!((zoom_anchor((10.0, 20.0), 12.5) - 0.25).abs() < 1e-12);
         assert_eq!(zoom_anchor((10.0, 20.0), 30.0), 0.5);
     }
+    use super::testing::{editor, remembering};
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use vuna_videoedit::{Progress, Stage, VerifyReport};
@@ -2940,14 +2966,10 @@ mod tests {
 
     type Finish = Arc<Mutex<Option<Result<ExportResult, ExportError>>>>;
 
-    fn editor(tab: TabId) -> Editor {
-        let load = (Arc::new(Mutex::new(Load::Reading)), CancelFlag::new());
-        Editor::with_load(tab, PathBuf::from("/videos/clip.mp4"), 60.0, None, load)
-    }
-
     /// An editor on tab `tab` with an export running on a fake backend.
     fn exporting(tab: TabId) -> (Editor, Finish, Arc<AtomicBool>) {
-        let mut e = editor(tab);
+        let mut e = editor();
+        e.tab = tab;
         let (finish, saw_cancel) = start_fake_export(&mut e);
         (e, finish, saw_cancel)
     }
@@ -3052,7 +3074,7 @@ mod tests {
     fn only_closing_what_exports_waits_for_the_question() {
         let mut slot = Slot::default();
         assert!(!slot.hold(Closing::Window));
-        slot.editor = Some(editor(1));
+        slot.editor = Some(editor());
         assert!(!slot.hold(Closing::Window));
         assert!(!slot.hold(Closing::Quit));
         let (e, _, _) = exporting(1);
@@ -3180,7 +3202,7 @@ mod tests {
 
     #[test]
     fn the_tools_act_on_the_chosen_segments_or_the_one_under_the_playhead() {
-        let mut e = editor(1);
+        let mut e = editor();
         e.edl.split(20.0);
         e.edl.split(40.0);
         assert_eq!(e.targets(30.0), vec![1]);
@@ -3197,7 +3219,7 @@ mod tests {
 
     #[test]
     fn the_switch_reads_the_part_under_the_playhead_when_none_is_chosen() {
-        let mut e = editor(1);
+        let mut e = editor();
         e.edl.split(20.0);
         e.edl.split(40.0);
         assert!(e.edl.set_kept_many(&[1], false));
@@ -3213,7 +3235,7 @@ mod tests {
 
     #[test]
     fn using_and_skipping_with_nothing_chosen_act_on_the_part_under_the_playhead() {
-        let mut e = editor(1);
+        let mut e = editor();
         e.edl.split(20.0);
         e.edl.split(40.0);
         assert!(e.selected.is_empty());
@@ -3233,7 +3255,7 @@ mod tests {
 
     #[test]
     fn i_and_o_add_ranges_instead_of_clearing() {
-        let mut e = editor(1);
+        let mut e = editor();
         e.exact_ok = true;
         e.reencode_all = true;
         // Two pairs on an untouched list give two kept ranges.
@@ -3264,7 +3286,7 @@ mod tests {
 
     #[test]
     fn o_alone_keeps_from_the_start() {
-        let mut e = editor(1);
+        let mut e = editor();
         e.keep_range_to(25.0);
         assert_eq!(e.edl.kept_ranges(), vec![(0.0, 25.0)]);
         // The same spot twice changes nothing.
@@ -3281,9 +3303,9 @@ mod tests {
         assert_eq!(ordered_range(12.0, 30.0, 60.0), (12.0, 30.0));
         // The pointer may leave the strip at either end.
         assert_eq!(ordered_range(70.0, -5.0, 60.0), (0.0, 60.0));
-        let mut left_to_right = editor(1);
+        let mut left_to_right = editor();
         left_to_right.set_range(12.0, 30.0);
-        let mut right_to_left = editor(1);
+        let mut right_to_left = editor();
         right_to_left.set_range(30.0, 12.0);
         assert_eq!(left_to_right.range, Some((12.0, 30.0)));
         assert_eq!(right_to_left.range, left_to_right.range);
@@ -3294,9 +3316,13 @@ mod tests {
 
     #[test]
     fn a_range_that_plays_pauses_and_plays_on_from_its_button() {
-        let mut e = editor(1);
+        let mut e = editor();
         e.set_range(10.0, 20.0);
-        assert_eq!(e.range_released(5.0, true), (Some(10.0), None), "a new range: its start");
+        assert_eq!(
+            e.range_released(5.0, true),
+            (Some(10.0), None),
+            "a new range: its start"
+        );
         // Paused at its start: it plays from there, no seek.
         assert_eq!(e.range_play_press(10.0, true), (None, Some(true)));
         assert!(e.range_playing(false));
@@ -3313,7 +3339,7 @@ mod tests {
 
     #[test]
     fn the_end_edge_of_a_playing_range_moves_where_it_stops_and_never_jumps_back() {
-        let mut e = editor(1);
+        let mut e = editor();
         e.set_range(10.0, 20.0);
         e.range_released(10.0, true);
         e.range_play_press(10.0, true);
@@ -3333,12 +3359,15 @@ mod tests {
         e.range_play_press(27.0, false);
         e.set_range_edge(2, 35.0);
         assert_eq!(e.range_released(27.0, true), (None, None));
-        assert!(e.range_play.is_some_and(|rp| rp.held && rp.range == (10.0, 35.0)));
+        assert!(
+            e.range_play
+                .is_some_and(|rp| rp.held && rp.range == (10.0, 35.0))
+        );
     }
 
     #[test]
     fn the_start_edge_of_a_range_starts_a_playing_range_again_and_otherwise_only_moves() {
-        let mut e = editor(1);
+        let mut e = editor();
         e.set_range(10.0, 20.0);
         e.range_released(10.0, true);
         // Playing: let go of the start edge at 12 s, it plays again from there.
@@ -3378,18 +3407,18 @@ mod tests {
         // A video shorter than the minimum still has a range.
         assert_eq!(moved_edge((0.0, 0.1), 2, 0.0, 0.1, MIN_RANGE), (0.0, 0.1));
 
-        let mut e = editor(1);
+        let mut e = editor();
         e.set_range(10.0, 20.0);
         e.set_range_edge(1, 14.0);
         assert_eq!(e.range, Some((14.0, 20.0)));
         e.set_range_edge(2, 14.05);
         assert_eq!(e.range, Some((14.0, 14.2)));
         // Without a range there is nothing to drag.
-        let mut none = editor(1);
+        let mut none = editor();
         none.set_range_edge(1, 3.0);
         assert_eq!(none.range, None);
         // An edge is exactly where it was dragged (no keyframe pulls it).
-        let mut k = editor(1);
+        let mut k = editor();
         k.set_range(10.0, 20.0);
         k.set_range_edge(2, 19.95);
         assert_eq!(k.range, Some((10.0, 19.95)));
@@ -3429,7 +3458,7 @@ mod tests {
 
     #[test]
     fn the_export_is_made_the_best_way_without_asking_and_cuts_stay_where_they_are() {
-        let mut e = editor(1);
+        let mut e = editor();
         // Nothing is known yet and nothing can be made again: a copy is all there is.
         assert_eq!(e.effective(), Precision::Fast);
         // A copy that lands where the cuts are (on keyframes, or only the sound changed): copy.
@@ -3487,7 +3516,7 @@ mod tests {
 
     #[test]
     fn using_and_skipping_set_the_chosen_parts_instead_of_toggling() {
-        let mut e = editor(1);
+        let mut e = editor();
         e.edl.split(20.0);
         e.edl.split(40.0);
         assert!(e.edl.set_kept_many(&[1], false));
@@ -3516,7 +3545,7 @@ mod tests {
     #[test]
     fn undo_takes_back_masks_sound_and_cuts_in_the_order_they_came() {
         use vuna_videoedit::{AudioClip, ClipKind};
-        let mut e = editor(1);
+        let mut e = editor();
         e.masks.add(2.0, 60.0, 1080.0);
         assert!(e.edl.edit_audio(|a| {
             a.add(AudioClip::new("t.wav", 1.0, 5.0, ClipKind::Recording));
@@ -3533,20 +3562,6 @@ mod tests {
         assert_eq!(e.masks.list().len(), 1);
         undo_once(&mut e);
         assert!(e.masks.is_empty(), "then the mask");
-    }
-
-    /// An editor on a real (temporary) video file whose edit is remembered in `dir`.
-    fn remembering(dir: &Path) -> (Editor, PathBuf) {
-        let video = dir.join("clip.mp4");
-        std::fs::write(&video, b"video").unwrap();
-        let store: &'static EditStore = Box::leak(Box::new(EditStore::with_debounce(
-            dir.join("data").join(EDITS_FILE),
-            Duration::from_secs(3600),
-        )));
-        let load = (Arc::new(Mutex::new(Load::Reading)), CancelFlag::new());
-        let mut e = Editor::with_load(1, video.clone(), 60.0, None, load);
-        e.store = Some(store);
-        (e, video)
     }
 
     #[test]
@@ -3632,7 +3647,7 @@ mod tests {
     #[test]
     fn one_thing_is_chosen_at_a_time_so_delete_removes_what_was_chosen_last() {
         use vuna_videoedit::{AudioClip, ClipKind};
-        let mut e = editor(1);
+        let mut e = editor();
         let mut clip = 0;
         e.edl.edit_audio(|a| {
             clip = a.add(AudioClip::new("t.wav", 4.0, 10.0, ClipKind::Recording));
@@ -3684,7 +3699,10 @@ mod tests {
         e.tail.at = Some(61.0);
 
         e.start_over();
-        assert!(e.masks.is_empty() && !e.masks.can_undo(), "no masks, no undo of them");
+        assert!(
+            e.masks.is_empty() && !e.masks.can_undo(),
+            "no masks, no undo of them"
+        );
         assert!(!e.edl.can_undo() && e.edl.audio().clips.is_empty());
         assert_eq!(e.sound.selected, None);
         assert_eq!(e.sound.armed, None);
@@ -3713,7 +3731,10 @@ mod tests {
         // Cuts that are no edit list.
         let mut broken = good;
         broken.segments.clear();
-        assert!(matches!(adopt_sidecar(Ok(Some(broken))), Adopt::SetAside(_)));
+        assert!(matches!(
+            adopt_sidecar(Ok(Some(broken))),
+            Adopt::SetAside(_)
+        ));
         // Damaged: set aside. From a newer vuna, or unreadable now: the editor does not open.
         let invalid = serde_json::from_str::<Sidecar>("{").unwrap_err();
         assert!(matches!(
@@ -3747,7 +3768,10 @@ mod tests {
         }));
         e.pick_up_index();
         assert!(e.set_aside.is_some(), "said");
-        assert!(sidecar::read(&video).unwrap().is_none(), "not under its name");
+        assert!(
+            sidecar::read(&video).unwrap().is_none(),
+            "not under its name"
+        );
         let kept = std::fs::read_dir(dir.path())
             .unwrap()
             .flatten()

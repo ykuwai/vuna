@@ -53,7 +53,8 @@ fn set_lane(m: &mut Mask, lane: u32) {
     if lane == 0 {
         m.extra.remove(LANE_KEY);
     } else {
-        m.extra.insert(LANE_KEY.into(), serde_json::Value::from(lane));
+        m.extra
+            .insert(LANE_KEY.into(), serde_json::Value::from(lane));
     }
 }
 
@@ -786,7 +787,8 @@ impl App {
                 return None;
             }
             let t = self.tabs.iter().find(|t| t.id == tab)?;
-            t.video_filter_refused(applied).map(|why| (applied.clone(), why))
+            t.video_filter_refused(applied)
+                .map(|why| (applied.clone(), why))
         });
         if let Some((filter, why)) = refused {
             tracing::warn!("the player refused the masks' filter: {why}");
@@ -896,9 +898,11 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
     st.set_picking(m.picking);
     let chosen = selected.and_then(|id| m.list.iter().find(|k| k.id == id));
     st.set_has_selected(chosen.is_some());
-    st.set_mirrored(e.index.as_ref().is_some_and(|i| {
-        i.main_video().is_some_and(|v| i.streams[v].mirrored)
-    }));
+    st.set_mirrored(
+        e.index
+            .as_ref()
+            .is_some_and(|i| i.main_video().is_some_and(|v| i.streams[v].mirrored)),
+    );
     if let Some(k) = chosen {
         st.set_kind(kind_code(&k.kind));
         st.set_shape(shape_code(k.shape));
@@ -977,6 +981,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testing::remembering;
     use super::*;
 
     fn masks() -> Masks {
@@ -1026,7 +1031,10 @@ mod tests {
             ten_bit: false,
             mirrored: false,
         };
-        for kind in [MaskKind::Mosaic { block: 0.0 }, MaskKind::Blur { sigma: 0.0 }] {
+        for kind in [
+            MaskKind::Mosaic { block: 0.0 },
+            MaskKind::Blur { sigma: 0.0 },
+        ] {
             let mut last: Option<(f64, String)> = None;
             for i in 0..=50 {
                 let s = f64::from(i) / 50.0;
@@ -1115,13 +1123,17 @@ mod tests {
         let c = m.add(5.0, 60.0, 720.0); // 5 to 10: over both
         let d = m.add(20.0, 60.0, 720.0); // alone
         let lane = |m: &Masks, id| lane_of(m.list.iter().find(|k| k.id == id).unwrap());
-        assert_eq!(
-            [a, b, c, d].map(|id| lane(&m, id)),
-            [0, 1, 2, 0]
-        );
+        assert_eq!([a, b, c, d].map(|id| lane(&m, id)), [0, 1, 2, 0]);
         assert_eq!(lane_count(&m.list), 3);
         // Lane 0 is not written: a mask from before lanes reads the same.
-        assert!(!m.list.iter().find(|k| k.id == a).unwrap().extra.contains_key("lane"));
+        assert!(
+            !m.list
+                .iter()
+                .find(|k| k.id == a)
+                .unwrap()
+                .extra
+                .contains_key("lane")
+        );
         // Drawn lane by lane from the lowest.
         let order: Vec<u64> = m.list.iter().map(|k| k.id).collect();
         assert_eq!(order, vec![a, d, b, c]);
@@ -1215,7 +1227,10 @@ mod tests {
         change(&mut m, &|k| k.kind = kind_for(2, k.kind));
         change(&mut m, &|k| set_colour(k, [200, 30, 40]));
         let solid = player_filter(&m.list, &index);
-        assert!(solid.contains("0xC81E28") || solid.to_ascii_lowercase().contains("c81e28"), "{solid}");
+        assert!(
+            solid.contains("0xC81E28") || solid.to_ascii_lowercase().contains("c81e28"),
+            "{solid}"
+        );
         change(&mut m, &|k| k.kind = kind_for(0, k.kind));
         assert!(matches!(m.list[0].kind, MaskKind::Mosaic { .. }));
         let mosaic = player_filter(&m.list, &index);
@@ -1223,10 +1238,18 @@ mod tests {
         assert!(matches!(m.list[0].kind, MaskKind::Blur { .. }));
         let blur = player_filter(&m.list, &index);
         assert!(solid != mosaic && mosaic != blur && solid != blur);
-        assert!(!mosaic.to_ascii_lowercase().contains("c81e28"), "no colour left: {mosaic}");
+        assert!(
+            !mosaic.to_ascii_lowercase().contains("c81e28"),
+            "no colour left: {mosaic}"
+        );
         // Back to a colour: the one chosen before is gone with the kind, black again.
         change(&mut m, &|k| k.kind = kind_for(2, k.kind));
-        assert_eq!(m.list[0].kind, MaskKind::Solid { rgba: [0, 0, 0, 255] });
+        assert_eq!(
+            m.list[0].kind,
+            MaskKind::Solid {
+                rgba: [0, 0, 0, 255]
+            }
+        );
     }
 
     #[test]
@@ -1319,13 +1342,23 @@ mod tests {
         let made = Command::new(&ff.ffmpeg)
             .args(["-v", "error", "-f", "lavfi", "-i"])
             .arg("testsrc2=s=320x180:r=25:d=5")
-            .args(["-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p", "-f", "mpegts"])
+            .args([
+                "-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p", "-f", "mpegts",
+            ])
             .arg(&src)
             .output()
             .unwrap();
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
         let index = ff.probe(&src, &CancelFlag::new()).unwrap();
-        assert!(index.start_secs > 0.5, "a TS starts late: {}", index.start_secs);
+        assert!(
+            index.start_secs > 0.5,
+            "a TS starts late: {}",
+            index.start_secs
+        );
         let black = Mask::new(
             1,
             MaskKind::Solid {
@@ -1357,7 +1390,11 @@ mod tests {
                 .arg(&src)
                 .output()
                 .unwrap();
-            assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+            assert!(
+                run.status.success(),
+                "{}",
+                String::from_utf8_lossy(&run.stderr)
+            );
             let mean = |n: u32| {
                 let gray = Command::new(&ff.ffmpeg)
                     .args(["-v", "error", "-i"])
@@ -1373,27 +1410,14 @@ mod tests {
         };
         let (before, inside) = means(&vf);
         let (plain_before, plain_inside) = means("");
-        assert!(inside < 20.0, "masked at 2.5 s: {inside} (plain {plain_inside})");
+        assert!(
+            inside < 20.0,
+            "masked at 2.5 s: {inside} (plain {plain_inside})"
+        );
         assert!(
             (before - plain_before).abs() < 4.0,
             "not masked at 1 s: {before} vs {plain_before}"
         );
-    }
-
-    /// An editor on a real (temporary) video whose edit is remembered in `dir`.
-    fn remembering(dir: &std::path::Path) -> (Editor, std::path::PathBuf) {
-        use super::super::{EDITS_FILE, Load};
-        let video = dir.join("clip.mp4");
-        std::fs::write(&video, b"video").unwrap();
-        let store: &'static vuna_videoedit::EditStore =
-            Box::leak(Box::new(vuna_videoedit::EditStore::with_debounce(
-                dir.join("data").join(EDITS_FILE),
-                std::time::Duration::from_secs(3600),
-            )));
-        let load = (Arc::new(Mutex::new(Load::Reading)), CancelFlag::new());
-        let mut e = Editor::with_load(1, video.clone(), 60.0, None, load);
-        e.store = Some(store);
-        (e, video)
     }
 
     #[test]

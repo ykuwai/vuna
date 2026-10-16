@@ -538,7 +538,9 @@ impl App {
 
     /// The trash of a row: the question "delete the edit (and its N recordings)?" opens on it.
     fn video_edits_ask_discard(&mut self, row: i32) {
-        let Some(path) = self.listed_edit(row) else { return };
+        let Some(path) = self.listed_edit(row) else {
+            return;
+        };
         let takes = super::close_ask::take_count(&path);
         let ui = self.ui();
         let state = ui.global::<VideoEditsState>();

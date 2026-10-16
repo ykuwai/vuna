@@ -97,11 +97,7 @@ impl Editor {
     /// leaves a place in the tail once the player plays or is somewhere else.
     pub(super) fn tail_position(&mut self, player: f64, paused: bool, now: Instant) -> f64 {
         let video_end = self.edl.duration();
-        let take_at = self
-            .sound
-            .record
-            .as_ref()
-            .and_then(|r| r.timeline_at(now));
+        let take_at = self.sound.record.as_ref().and_then(|r| r.timeline_at(now));
         match take_at {
             Some(t) => self.tail.recording_at = Some(t),
             None => {
@@ -260,7 +256,11 @@ mod tests {
         let mut e = EditList::new(10.0).with_tail_mode(TailMode::Black);
         let mut sc = Sidecar::new(&e, vuna_videoedit::EditState::Editing);
         adopt_setting(&mut e, Some(&sc), TailMode::Hold);
-        assert_eq!(e.tail_mode(), TailMode::Black, "the edit's own choice stays");
+        assert_eq!(
+            e.tail_mode(),
+            TailMode::Black,
+            "the edit's own choice stays"
+        );
         sc.tail = None;
         adopt_setting(&mut e, Some(&sc), TailMode::Hold);
         assert_eq!(e.tail_mode(), TailMode::Hold);
@@ -271,13 +271,8 @@ mod tests {
 
     #[test]
     fn the_view_grows_with_the_tail_and_a_take_past_the_end() {
-        use std::sync::{Arc, Mutex};
-        use vuna_videoedit::{AudioClip, CancelFlag, ClipKind};
-        let load = (
-            Arc::new(Mutex::new(super::super::Load::Reading)),
-            CancelFlag::new(),
-        );
-        let mut e = Editor::with_load(1, "/v/clip.mp4".into(), 10.0, None, load);
+        use vuna_videoedit::{AudioClip, ClipKind};
+        let mut e = super::super::testing::editor_on("/v/clip.mp4", 10.0);
         e.tail.fitted = 10.0;
         assert_eq!(e.view, (0.0, 10.0));
         e.edl.edit_audio(|a| {

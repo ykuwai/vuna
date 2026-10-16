@@ -170,7 +170,10 @@ mod tests {
         );
         // Nothing new: nothing closes; one closed by itself is simply gone.
         assert_eq!(settle(&[P::Volume], &[P::Volume]), (None, vec![]));
-        assert_eq!(settle(&[P::Volume, P::Export], &[P::Export]), (None, vec![]));
+        assert_eq!(
+            settle(&[P::Volume, P::Export], &[P::Export]),
+            (None, vec![])
+        );
         // Two at once (a right click selects a mask and opens nothing else): the later kept.
         assert_eq!(
             settle(&[], &[P::Volume, P::TrackMenu]),
@@ -180,11 +183,7 @@ mod tests {
 
     #[test]
     fn the_editor_closes_its_own_panels_and_keeps_the_new_one() {
-        let load = (
-            std::sync::Arc::new(std::sync::Mutex::new(super::super::Load::Reading)),
-            vuna_videoedit::CancelFlag::new(),
-        );
-        let mut e = Editor::with_load(1, "/nowhere/clip.mp4".into(), 60.0, None, load);
+        let mut e = super::super::testing::editor();
         e.sheet_open = true;
         assert!(e.settle_popovers(false, false).is_empty());
         // The volume slider opens: the sheet goes.
