@@ -629,6 +629,7 @@ impl App {
         &self.tab().state
     }
 
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub fn duration(&self) -> f64 {
         self.tab().duration()
     }

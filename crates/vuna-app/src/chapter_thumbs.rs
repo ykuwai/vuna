@@ -109,6 +109,7 @@ impl ChapterThumbs {
     }
 
     /// Asks for these chapter times, most urgent first, replacing the previous ask.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub fn want(&self, times: &[f64]) {
         let moments: Vec<Wanted> = times
             .iter()
