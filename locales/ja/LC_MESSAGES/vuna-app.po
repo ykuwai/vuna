@@ -5513,34 +5513,154 @@ msgctxt "VideoEditsPage"
 msgid "Nothing here yet. Cut a video with the editor and it is listed until you are done."
 msgstr "まだありません。エディターで動画をカットすると、終わるまでここに並びます。"
 
-msgctxt "EditRow"
+msgctxt "StateTag"
 msgid "Video not found"
 msgstr "動画が見つかりません"
 
-msgctxt "EditRow"
+msgctxt "EditActions"
 msgid "Bring back"
 msgstr "元に戻す"
 
-msgctxt "EditRow"
+msgctxt "EditActions"
 msgid "Archive"
 msgstr "アーカイブ"
 
-msgctxt "EditRow"
+msgctxt "EditActions"
 msgid "Remove from this list"
 msgstr "一覧から外す"
 
-msgctxt "EditRow"
+msgctxt "EditActions"
 msgid "Discard the edit"
 msgstr "編集を破棄"
 
-msgctxt "EditRow"
+msgctxt "EditActions"
 msgid "Discard the edit?"
 msgstr "編集を破棄しますか？"
 
-msgctxt "EditRow"
+msgctxt "EditActions"
 msgid "Discard"
 msgstr "破棄"
 
-msgctxt "EditRow"
+msgctxt "EditActions"
 msgid "Keep"
 msgstr "残す"
+
+msgctxt "ArchiveFold"
+msgid "Archived ({})"
+msgstr "アーカイブ済み（{}）"
+
+msgctxt "ContextMenu"
+msgid "Archive"
+msgstr "アーカイブ"
+
+msgctxt "ContextMenu"
+msgid "Bring back"
+msgstr "元に戻す"
+
+msgctxt "ContextMenu"
+msgid "Discard the edit"
+msgstr "編集を破棄"
+
+msgctxt "ContextMenu"
+msgid "Discard the edit…"
+msgstr "編集を破棄…"
+
+msgctxt "ContextMenu"
+msgid "Discard this edit? The video stays as it is."
+msgstr "この編集を破棄しますか？動画はそのまま残ります。"
+
+msgctxt "ContextMenu"
+msgid "Open and carry on editing"
+msgstr "開いて編集を続ける"
+
+msgctxt "ContextMenu"
+msgid "Remove from this list"
+msgstr "一覧から外す"
+
+msgctxt "EditList"
+msgid "Kept / whole"
+msgstr "残す長さ / 全体"
+
+msgctxt "EditList"
+msgid "Last edited"
+msgstr "最終編集"
+
+msgctxt "EditList"
+msgid "Name"
+msgstr "名前"
+
+msgctxt "EditList"
+msgid "State"
+msgstr "状態"
+
+msgctxt "EditText"
+msgid "Archived"
+msgstr "アーカイブ済み"
+
+msgctxt "EditText"
+msgid "Editing"
+msgstr "編集中"
+
+msgctxt "EditText"
+msgid "Exported"
+msgstr "書き出し済み"
+
+msgctxt "EditToolbar"
+msgid "Change the order"
+msgstr "並べ替え"
+
+msgctxt "EditToolbar"
+msgid "Larger thumbnails"
+msgstr "サムネイルを大きくする"
+
+msgctxt "EditToolbar"
+msgid "Smaller thumbnails"
+msgstr "サムネイルを小さくする"
+
+msgctxt "EditToolbar"
+msgid "Thumbnail size"
+msgstr "サムネイルの大きさ"
+
+msgctxt "SortNames"
+msgid "State, editing first"
+msgstr "状態順（編集中が先）"
+
+msgctxt "SortNames"
+msgid "State, exported first"
+msgstr "状態順（書き出し済みが先）"
+
+msgctxt "Strings"
+msgid "Brought back to the list"
+msgstr "一覧に戻しました"
+
+msgctxt "Strings"
+msgid "Moved to Archived, at the bottom of the list"
+msgstr "一覧の下の「アーカイブ済み」に移しました"
+
+msgctxt "VideoEditsPage"
+msgid "No edits in progress. Archived ones are below."
+msgstr "編集中のものはありません。アーカイブ済みは下にあります。"
+
+msgctxt "EditKeepConfirm"
+msgid "Keep this edit?"
+msgstr "この編集を残しますか？"
+
+msgctxt "EditKeepConfirm"
+msgid "The cuts are saved next to the video and listed in Video editing, so you can carry on later. The video itself is never changed."
+msgstr "カットは動画のそばに保存され、「動画の編集」に並ぶので、あとで続きから編集できます。元の動画は変更されません。"
+
+msgctxt "EditKeepConfirm"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "EditKeepConfirm"
+msgid "Discard the edit"
+msgstr "編集を破棄"
+
+msgctxt "EditKeepConfirm"
+msgid "Keep the edit"
+msgstr "編集を残す"
+
+msgctxt "EditCard"
+msgid "Discard the edit?"
+msgstr "編集を破棄しますか？"
