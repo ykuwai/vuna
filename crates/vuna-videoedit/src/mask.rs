@@ -691,16 +691,15 @@ pub fn frame_window(t: f64) -> (f64, f64) {
     (at, at + 1e-9)
 }
 
-/// The weakest a mosaic block or a blur is drawn on a box of `w` x `h` pixels: a block of at
-/// least a sixteenth of the box's shorter side (8 pixels or more), a blur of at least a
-/// twentyfourth of it (4 pixels or more). Weaker settings can leave text readable; they are
-/// drawn at this strength (in the export and the preview alike). 0 for a solid colour, whose
-/// opacity is the user's: see [`MaskKind::is_weak`].
-pub fn strength_floor(kind: &MaskKind, w: u32, h: u32) -> f64 {
-    let side = f64::from(w.min(h));
+/// The weakest a mosaic block or a blur is drawn: a small safety only (blocks of 2 pixels, a blur
+/// of half a pixel), so a fine mosaic stays a mosaic and a light blur a blur; how strong it is
+/// otherwise is the user's choice (small blocks hide text well). The same in the export and the
+/// preview. 0 for a solid colour, whose opacity is the user's: see [`MaskKind::is_weak`]. The
+/// box's size (`_w` x `_h`) no longer matters; it is kept in the signature for the callers.
+pub fn strength_floor(kind: &MaskKind, _w: u32, _h: u32) -> f64 {
     match kind {
-        MaskKind::Mosaic { .. } => (side / 16.0).max(8.0),
-        MaskKind::Blur { .. } => (side / 24.0).max(4.0),
+        MaskKind::Mosaic { .. } => 2.0,
+        MaskKind::Blur { .. } => 0.5,
         MaskKind::Solid { .. } => 0.0,
     }
 }

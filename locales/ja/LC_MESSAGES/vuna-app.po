@@ -5782,10 +5782,6 @@ msgid "Click the colour to use"
 msgstr "使う色をクリック"
 
 msgctxt "MaskInspector"
-msgid "This may be too weak to hide text."
-msgstr "文字を隠すには弱すぎるかもしれません。"
-
-msgctxt "MaskInspector"
 msgid "This video is mirrored: the preview may show the masks in the wrong place. The export places them right."
 msgstr "この動画は左右反転しています。プレビューではマスクの位置がずれることがありますが、書き出しでは正しい位置にかかります。"
 
