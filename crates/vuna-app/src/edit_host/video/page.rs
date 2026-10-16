@@ -712,46 +712,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 mod tests {
     use super::*;
 
-    /// Every sentence of the page and of the question has Japanese under the component it is in
-    /// (the catalogue is by component, so a text under another name would show in English).
-    #[test]
-    fn the_page_and_the_question_are_translated_under_their_own_components() {
-        let po = include_str!("../../../../../locales/ja/LC_MESSAGES/vuna-app.po");
-        let files = [
-            include_str!("../../../ui/videoedits.slint"),
-            include_str!("../../../ui/videoeditkeep.slint"),
-        ];
-        let mut seen = 0;
-        for text in files {
-            let mut component = String::new();
-            for line in text.lines() {
-                let t = line.strip_prefix("export ").unwrap_or(line);
-                if let Some(rest) = t
-                    .strip_prefix("component ")
-                    .or_else(|| t.strip_prefix("global "))
-                {
-                    component = rest.split_whitespace().next().unwrap().to_owned();
-                }
-                let mut rest = line;
-                while let Some(at) = rest.find("@tr(\"") {
-                    rest = &rest[at + 5..];
-                    let msgid = rest.split('"').next().unwrap();
-                    let entry = format!("msgctxt \"{component}\"\nmsgid \"{msgid}\"\nmsgstr \"");
-                    let at = po
-                        .find(&entry)
-                        .unwrap_or_else(|| panic!("no entry for {component} / {msgid}"));
-                    let translated = &po[at + entry.len()..];
-                    assert!(
-                        !translated.starts_with('"'),
-                        "{component} / {msgid} is not translated"
-                    );
-                    seen += 1;
-                }
-            }
-        }
-        assert!(seen > 20, "only {seen} texts found");
-    }
-
     /// Regression: the page panicked ("already borrowed") when a picture made by the worker was
     /// first turned into an image, because the image map was still borrowed for reading.
     #[test]

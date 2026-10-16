@@ -1279,20 +1279,4 @@ mod tests {
         assert!(kept.extra.contains_key("chapters"));
         assert_eq!(kept.edit_list().unwrap().segments().len(), 1);
     }
-
-    #[test]
-    fn the_video_editing_page_has_japanese_for_every_sentence() {
-        let page = include_str!("../../ui/videoedits.slint");
-        let po = include_str!("../../../../locales/ja/LC_MESSAGES/vuna-app.po");
-        for msgid in page
-            .split("@tr(\"")
-            .skip(1)
-            .filter_map(|s| s.split('"').next())
-        {
-            assert!(
-                po.contains(&format!("msgid \"{msgid}\"\nmsgstr \"")),
-                "no translation for {msgid}"
-            );
-        }
-    }
 }

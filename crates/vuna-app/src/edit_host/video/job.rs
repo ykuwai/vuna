@@ -905,7 +905,6 @@ mod tests {
     #[test]
     fn every_finding_has_a_sentence_in_the_sheet() {
         let sheet = include_str!("../../../ui/videoedit.slint");
-        let po = include_str!("../../../../../locales/ja/LC_MESSAGES/vuna-app.po");
         let body = sheet
             .split("function problem-text")
             .nth(1)
@@ -914,16 +913,6 @@ mod tests {
         // Kinds 0 to 8 by number, 9 as the last word.
         for kind in 0..=8 {
             assert!(body.contains(&format!("p.kind == {kind}")), "kind {kind}");
-        }
-        for msgid in body
-            .split("@tr(\"")
-            .skip(1)
-            .filter_map(|s| s.split('"').next())
-        {
-            assert!(
-                po.contains(&format!("msgctxt \"ExportSheet\"\nmsgid \"{msgid}\"")),
-                "no translation for {msgid}"
-            );
         }
     }
 

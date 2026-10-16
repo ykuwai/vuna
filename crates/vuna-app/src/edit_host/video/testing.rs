@@ -36,3 +36,53 @@ pub(super) fn remembering_for(dir: &Path, duration: f64) -> (Editor, PathBuf) {
 pub(super) fn remembering(dir: &Path) -> (Editor, PathBuf) {
     remembering_for(dir, 60.0)
 }
+
+/// Every text of the editor's windows has Japanese under the component (or global) it is in: the
+/// catalogue is by component, so a text moved to another one would show in English.
+#[test]
+fn every_text_of_the_editor_has_japanese_under_its_component() {
+    let po = include_str!("../../../../../locales/ja/LC_MESSAGES/vuna-app.po");
+    let files = [
+        include_str!("../../../ui/videoedit.slint"),
+        include_str!("../../../ui/videosound.slint"),
+        include_str!("../../../ui/videotracks.slint"),
+        include_str!("../../../ui/videotail.slint"),
+        include_str!("../../../ui/masks.slint"),
+        include_str!("../../../ui/overlays.slint"),
+        include_str!("../../../ui/videoedits.slint"),
+        include_str!("../../../ui/videoeditkeep.slint"),
+    ];
+    let mut seen = 0;
+    for text in files {
+        let mut component = "";
+        for line in text.lines() {
+            let t = line.strip_prefix("export ").unwrap_or(line);
+            if let Some(rest) = t
+                .strip_prefix("component ")
+                .or_else(|| t.strip_prefix("global "))
+            {
+                component = rest.split_whitespace().next().unwrap();
+            }
+            for part in line.split("@tr(\"").skip(1) {
+                let msgid = part.split('"').next().unwrap();
+                let entry = format!("msgctxt \"{component}\"\nmsgid \"{msgid}\"\n");
+                let at = po
+                    .find(&entry)
+                    .unwrap_or_else(|| panic!("no entry for {component} / {msgid}"));
+                let rest = &po[at + entry.len()..];
+                // A plural's first form stands for the others.
+                let rest = rest
+                    .find("msgstr")
+                    .map(|i| &rest[i..])
+                    .and_then(|r| r.split_once('"'))
+                    .map_or("\"", |(_, r)| r);
+                assert!(
+                    !rest.starts_with('"'),
+                    "{component} / {msgid} is not translated"
+                );
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 200, "only {seen} texts found");
+}
