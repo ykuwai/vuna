@@ -1006,6 +1006,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     on!(app, st.on_range_edge, |a, edge, t| a
         .video_edit_range_edge(edge, f64::from(t)));
+    on!(app, st.on_range_edge_pressed, |a, edge| a
+        .video_edit_range_edge_pressed(edge));
     on!(app, st.on_range_done, |a| a.video_edit_range_done());
     on!(app, st.on_play_range, |a| a.video_edit_play_range());
     on!(app, st.on_view_to, |a, t| a
