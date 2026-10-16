@@ -359,7 +359,6 @@ fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
                 start: c.at as f32,
                 end: c.end() as f32,
                 muted: c.muted,
-                replace: c.mode == ClipMode::Replace,
                 selected: e.sound.selected == Some(c.id),
                 recording: c.kind == ClipKind::Recording,
                 bars: ModelRc::new(VecModel::from(bars)),

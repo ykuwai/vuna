@@ -47,8 +47,6 @@ export struct EditClip {
     start: float,
     end: float,
     muted: bool,
-    // It silences what is under it (else it is layered on top).
-    replace: bool,
     selected: bool,
     // Recorded in vuna (else a dropped file).
     recording: bool,
@@ -414,7 +412,6 @@ component ClipBox inherits Rectangle {
     in property <EditClip> item;
     // Seconds per pixel of the strip.
     in property <float> secs-per-px;
-    in property <float> view-start;
     // The first clip track's top in the window, and a track's height: which lane the pointer
     // is over while the clip is dragged.
     in property <length> rows-top;
@@ -613,7 +610,6 @@ export component SoundLanes inherits Rectangle {
             y: c.row * root.track-h + root.audio-top + 2px;
             height: root.track-h - 4px;
             secs-per-px: root.span / max(1, root.width / 1px);
-            view-start: root.view-start;
             rows-top: lanes.absolute-position.y + root.audio-top;
             track-h: root.track-h;
         }
