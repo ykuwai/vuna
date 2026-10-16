@@ -4040,8 +4040,8 @@ msgid "Redo an edit"
 msgstr "編集をやり直す"
 
 msgctxt "ShortcutState"
-msgid "Play the result, skipping the removed parts"
-msgstr "削除した部分を飛ばして仕上がりを再生"
+msgid "Preview the edit: removed parts skipped, the edited sound"
+msgstr "編集後をプレビュー(削除部分を飛ばし、編集した音で再生)"
 
 msgctxt "EditPanel"
 msgid "Previous keyframe"
@@ -4060,8 +4060,8 @@ msgid "Redo"
 msgstr "やり直す"
 
 msgctxt "EditPanel"
-msgid "Stop playing the result"
-msgstr "仕上がりの再生をやめる"
+msgid "Stop previewing"
+msgstr "プレビューを止める"
 
 msgctxt "EditPanel"
 msgid "Zoom out"
@@ -4079,10 +4079,6 @@ msgstr "編集を閉じる"
 
 
 
-
-msgctxt "EditPanel"
-msgid "Play the result, skipping the unused parts"
-msgstr "使わない区間を飛ばして再生"
 
 msgctxt "EditPanel"
 msgid "Using {0} part, {1} in all (the original is {2})"
@@ -4767,8 +4763,8 @@ msgid "Redo"
 msgstr "やり直す"
 
 msgctxt "ContextMenu"
-msgid "Play the result"
-msgstr "仕上がりを再生"
+msgid "Preview the edit"
+msgstr "編集後をプレビュー"
 
 msgctxt "ShortcutState"
 msgid "Edit the photo"
@@ -5890,3 +5886,40 @@ msgstr "名前"
 msgctxt "FolderList"
 msgid "Size"
 msgstr "サイズ"
+
+msgctxt "ClipTools"
+msgid "Volume of this sound"
+msgstr "この音の音量"
+
+msgctxt "EditPanel"
+msgid "Preview the edit: unused parts skipped, the edited sound. {0} does the same, {1} plays the original."
+msgstr "編集後をプレビュー(使わない区間を飛ばし、編集した音で再生)。{0} でも同じ、{1} で元のまま再生"
+
+msgctxt "ShortcutState"
+msgid "Play the original, as it was recorded"
+msgstr "元のまま再生"
+
+msgctxt "VideoSoundState"
+msgid "+{0} dB"
+msgstr "+{0} dB"
+
+msgctxt "VideoSoundState"
+msgid "{0} dB"
+msgstr "{0} dB"
+
+msgctxt "VolumePopover"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "VolumePopover"
+msgid "Reset"
+msgstr "リセット"
+
+msgctxt "VolumePopover"
+msgid "Volume of the original sound"
+msgstr "元の音の音量"
+
+msgctxt "VolumePopover"
+msgid "Volume of this sound"
+msgstr "この音の音量"
+

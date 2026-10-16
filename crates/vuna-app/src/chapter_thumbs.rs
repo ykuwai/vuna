@@ -39,8 +39,8 @@ pub struct Wanted {
     pub chapter: Option<Option<f64>>,
 }
 
-fn cache_path(media: &MediaId, ms: i64) -> Option<PathBuf> {
-    png_cache::dir(CACHE_DIR).map(|d| d.join(png_cache::file_name(media, ms)))
+fn cache_path(dir: &str, media: &MediaId, ms: i64) -> Option<PathBuf> {
+    png_cache::dir(dir).map(|d| d.join(png_cache::file_name(media, ms)))
 }
 
 #[derive(Default)]
@@ -74,11 +74,27 @@ pub struct ChapterThumbs {
 
 impl ChapterThumbs {
     pub fn new(media: MediaId, path: &Path, wake: impl Fn() + Send + 'static) -> Self {
+        Self::sized(media, path, WIDTH, wake)
+    }
+
+    /// Frames `width` pixels wide, kept in a cache folder of their own (the width is in its
+    /// name, so a size is never mistaken for another).
+    pub fn sized(
+        media: MediaId,
+        path: &Path,
+        width: u32,
+        wake: impl Fn() + Send + 'static,
+    ) -> Self {
+        let dir = if width == WIDTH {
+            CACHE_DIR.to_string()
+        } else {
+            format!("strip-thumbs-1-{width}")
+        };
         let shared = Arc::new(Shared::default());
         let worker = shared.clone();
         let video = path.to_path_buf();
         crate::spawn::named("vuna-chapter-thumbs", move || {
-            run(&worker, &media, &video, &wake)
+            run(&worker, &media, &video, width, &dir, &wake)
         });
         ChapterThumbs {
             path: path.to_path_buf(),
@@ -158,7 +174,7 @@ impl Drop for ChapterThumbs {
     }
 }
 
-fn run(shared: &Shared, media: &MediaId, video: &Path, wake: &dyn Fn()) {
+fn run(shared: &Shared, media: &MediaId, video: &Path, width: u32, dir: &str, wake: &dyn Fn()) {
     // While this worker lives it may hold the file open: an eject waits for it to end.
     let _reading = crate::volumes::read_guard(video);
     let mut thumbnailer: Option<(Thumbnailer, mpsc::Receiver<vuna_player::Thumbnail>)> = None;
@@ -179,14 +195,14 @@ fn run(shared: &Shared, media: &MediaId, video: &Path, wake: &dyn Fn()) {
             }
         };
         let chapter = shared.state.locked().chapters.get(&ms).copied();
-        let frame = load_cached(media, ms).or_else(|| {
+        let frame = load_cached(dir, media, ms).or_else(|| {
             // mpv is started only once a frame is missing from the cache.
             if thumbnailer.is_none() {
                 if unavailable {
                     return None;
                 }
                 let (tx, rx) = mpsc::channel();
-                let started = Thumbnailer::new(video, WIDTH, move |t| {
+                let started = Thumbnailer::new(video, width, move |t| {
                     let _ = tx.send(t);
                 });
                 match started {
@@ -226,7 +242,7 @@ fn run(shared: &Shared, media: &MediaId, video: &Path, wake: &dyn Fn()) {
                 let end = end.map(|e| e as f64 / 1000.0);
                 frame = brighter(frame, start, end, &mut take);
             }
-            store(media, ms, &frame);
+            store(dir, media, ms, &frame);
             Some(frame)
         });
         {
@@ -265,12 +281,12 @@ fn brighter(
     tried.swap_remove(best)
 }
 
-fn load_cached(media: &MediaId, ms: i64) -> Option<Frame> {
-    png_cache::read(&cache_path(media, ms)?)
+fn load_cached(dir: &str, media: &MediaId, ms: i64) -> Option<Frame> {
+    png_cache::read(&cache_path(dir, media, ms)?)
 }
 
-fn store(media: &MediaId, ms: i64, frame: &Frame) {
-    let Some(out) = cache_path(media, ms) else {
+fn store(dir: &str, media: &MediaId, ms: i64, frame: &Frame) {
+    let Some(out) = cache_path(dir, media, ms) else {
         return;
     };
     if let Err(e) = png_cache::write(&out, frame.width, frame.height, &frame.rgba) {

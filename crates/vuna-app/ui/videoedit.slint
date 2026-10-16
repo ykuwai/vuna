@@ -155,6 +155,10 @@ export global VideoEditState {
     // A range dragged on the strip, from this second to that one.
     callback range(float, float);
     callback strip-resized(length, length);
+    // The picture's height wanted by the divider in the strip (0: the default split), and the
+    // divider being let go, to remember it.
+    in-out property <length> picture-pref: 0px;
+    callback split-saved(length);
     callback open-sheet();
     callback close-sheet();
     callback set-reencode-all(bool);
@@ -794,9 +798,21 @@ component EditStrip inherits Rectangle {
     property <float> span: max(0.001, VideoEditState.view-end - VideoEditState.view-start);
     // The sound has a track of its own under the picture's, and the clips (takes, dropped
     // files) one under that.
-    property <length> lane: VideoEditState.wave-buckets > 0 ? min(96px, max(28px, root.height * 0.26)) : 0px;
-    property <length> clip-lane: VideoEditState.ready ? min(64px, max(24px, root.height * 0.2)) : 0px;
-    property <length> picture-h: root.height - root.lane - root.clip-lane;
+    // The picture above and the sound under it are divided by a handle the user can drag
+    // (`picture-pref`, 0 until dragged). Left alone the picture stops growing at 140 px and a
+    // taller band gives its height to the sound.
+    property <length> lane-min: VideoEditState.wave-buckets > 0 ? 28px : 0px;
+    property <length> clip-min: VideoEditState.ready ? 24px : 0px;
+    property <length> sound-min: root.lane-min + root.clip-min;
+    property <length> picture-max: max(48px, root.height - root.sound-min);
+    property <length> picture-h: root.sound-min == 0px ? root.height : clamp(VideoEditState.picture-pref > 0px ? VideoEditState.picture-pref : min(140px, root.height - 76px), 48px, root.picture-max);
+    property <length> sound-h: root.height - root.picture-h;
+    property <length> lane: root.lane-min == 0px ? 0px : (root.clip-min == 0px ? root.sound-h : clamp(root.sound-h * 0.5, root.lane-min, root.sound-h - root.clip-min));
+    property <length> clip-lane: root.sound-h - root.lane;
+    // The divider being dragged: where the pointer and the picture's height were at the press.
+    property <bool> splitting;
+    property <length> split-from;
+    property <length> split-h;
     function x-of(t: float) -> length {
         return (t - VideoEditState.view-start) / root.span * root.width;
     }
@@ -1033,6 +1049,45 @@ component EditStrip inherits Rectangle {
         }
     }
 
+    // The handle between the picture and the sound: drag to give either more height, double
+    // click for the default split.
+    if root.sound-min > 0px: Rectangle {
+        y: root.picture-h - 4px;
+        height: 8px;
+        Rectangle {
+            width: 28px;
+            height: 3px;
+            border-radius: 1.5px;
+            background: Theme.over-fg;
+            opacity: split-ta.has-hover || root.splitting ? 0.9 : 0.35;
+        }
+        split-ta := TouchArea {
+            mouse-cursor: MouseCursor.ns-resize;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    root.splitting = true;
+                    root.split-from = self.absolute-position.y + self.mouse-y;
+                    root.split-h = root.picture-h;
+                    root.focus-keys();
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.splitting {
+                    root.splitting = false;
+                    VideoEditState.split-saved(VideoEditState.picture-pref);
+                }
+            }
+            moved => {
+                if self.pressed && root.splitting {
+                    VideoEditState.picture-pref = clamp(root.split-h + (self.absolute-position.y + self.mouse-y - root.split-from), 48px, root.picture-max);
+                }
+            }
+            double-clicked => {
+                root.splitting = false;
+                VideoEditState.picture-pref = 0px;
+                VideoEditState.split-saved(0px);
+            }
+        }
+    }
+
     // What can be done with the dragged range: remove it, or record it again. Above the range,
     // inside the strip, and kept clear of the strip's ends.
     if VideoEditState.range-start >= 0: Rectangle {
@@ -1214,7 +1269,7 @@ export component EditPanel inherits Rectangle {
         }
         Tool {
             icon: VideoEditState.previewing ? Icons.pause : Icons.play;
-            tip: VideoEditState.previewing ? @tr("Stop playing the result") : @tr("Play the result, skipping the unused parts. {0} does the same, {1} plays the original.", KeyHints.play-pause, KeyHints.edit-play-original);
+            tip: VideoEditState.previewing ? @tr("Stop previewing") : @tr("Preview the edit: unused parts skipped, the edited sound. {0} does the same, {1} plays the original.", KeyHints.play-pause, KeyHints.edit-play-original);
             key: KeyHints.edit-preview;
             enabled: VideoEditState.ready && VideoEditState.changed;
             clicked => {

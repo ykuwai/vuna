@@ -152,6 +152,10 @@ struct Editor {
     sheet_open: bool,
     job: Job,
     thumbs: Option<ChapterThumbs>,
+    /// The width (device pixels) the strip's frames are made at, and the set made at the size
+    /// before, which keeps standing in for frames the new size has not made yet.
+    thumbs_width: u32,
+    thumbs_prev: Option<ChapterThumbs>,
     /// The waveform behind the strip: read on a worker thread of its own once the index says
     /// there is audio, stopped when the editor goes. Nothing is shown (and nothing said) when
     /// there is no audio or no ffmpeg.
@@ -410,6 +414,8 @@ impl Editor {
             sheet_open: false,
             job: Job::Idle,
             thumbs: None,
+            thumbs_width: 0,
+            thumbs_prev: None,
             wave: Wave::default(),
             wake: None,
             version: 0,
@@ -698,12 +704,17 @@ impl Editor {
         }
     }
 
+    /// How wide a frame is shown, points.
+    fn tile_width(&self, aspect: f64) -> f64 {
+        (self.strip_h * aspect).clamp(48.0, 480.0)
+    }
+
     /// The strip's frame times: a grid of steps that stays put while scrolling, so frames are
     /// reused. Each tile is `(start, end, time of its frame)`.
     fn tiles(&self, aspect: f64) -> Vec<(f64, f64, f64)> {
         let (a, b) = self.view;
         let span = (b - a).max(1e-3);
-        let tile_px = (self.strip_h * aspect).clamp(48.0, 480.0);
+        let tile_px = self.tile_width(aspect);
         let count = (self.strip_px / tile_px).ceil().max(1.0);
         let step = nice_step(span / count);
         let first = (a / step).floor() as i64;
@@ -721,6 +732,18 @@ impl Editor {
             .filter(|(s, e, _)| e > s)
             .collect()
     }
+}
+
+/// The widths the strip's frames are made at, device pixels.
+const FRAME_WIDTHS: [u32; 6] = [192, 256, 384, 512, 768, 1024];
+
+/// The least step that is at least `px` wide (the biggest when none is).
+fn frame_width(px: f64) -> u32 {
+    FRAME_WIDTHS
+        .iter()
+        .copied()
+        .find(|w| f64::from(*w) >= px - 1.0)
+        .unwrap_or(FRAME_WIDTHS[FRAME_WIDTHS.len() - 1])
 }
 
 /// The waveform's reader. Dropping it stops the ffmpeg it started.
@@ -891,6 +914,7 @@ impl App {
             }
         }
         self.masks_release();
+        self.settle_editor();
         let slot = self.slot_mut();
         if let Some(e) = slot.editor.take()
             && e.edl.has_work()
@@ -914,7 +938,6 @@ impl App {
         self.video_edit_close_now();
     }
 
-        self.settle_editor();
     fn video_edit_close_now(&mut self) {
         self.stash_editor();
         let ui = self.ui();
@@ -1120,6 +1143,7 @@ impl App {
     /// Runs on every sync of the window: follows the tab in front, picks up the workers' news,
     /// skips removed parts while previewing, and hands the window what changed.
     pub fn video_edit_sync(&mut self) {
+        self.settle_hidden_editor();
         self.pick_up_browsed();
         self.open_wanted_editor();
         let ui = self.ui();
@@ -1143,7 +1167,6 @@ impl App {
                     Job::Done(_) => self.note(strings.get_export_done()),
                     Job::Failed(_) => self.note_error(strings.get_export_failed()),
                     _ => {}
-        self.settle_hidden_editor();
                 }
             }
             self.stash_editor();
@@ -1229,6 +1252,7 @@ impl App {
             .as_ref()
             .and_then(|m| Some(f64::from(m.width?) / f64::from(m.height?.max(1))))
             .unwrap_or(16.0 / 9.0);
+        let scale = f64::from(self.ui().window().scale_factor());
         let weak = self.ui.clone();
         let Some(e) = self.front_editor_mut() else {
             return;
@@ -1236,14 +1260,22 @@ impl App {
         if e.index.is_none() {
             return;
         }
-        if e.thumbs.is_none() {
-            let Some(media) = media else { return };
-            e.thumbs = Some(ChapterThumbs::new(media, &e.path, move || {
-                crate::app::notify::tick(&weak)
-            }));
-        }
         if !e.aspect_from_frame {
             e.aspect = aspect;
+        }
+        // Frames are made at the size they are shown at, in device pixels (twice the points on
+        // a Retina screen), in a few steps: a band that is dragged taller makes a new set only
+        // when it crosses a step, and the set before stands in until the new frames are in.
+        let width = frame_width(e.tile_width(e.aspect) * scale);
+        if e.thumbs.is_some() && e.thumbs_width != width {
+            e.thumbs_prev = e.thumbs.take();
+        }
+        if e.thumbs.is_none() {
+            let Some(media) = media else { return };
+            e.thumbs_width = width;
+            e.thumbs = Some(ChapterThumbs::sized(media, &e.path, width, move || {
+                crate::app::notify::tick(&weak)
+            }));
         }
         let tiles = e.tiles(e.aspect);
         let Some(thumbs) = e.thumbs.as_ref() else {
@@ -1875,7 +1907,20 @@ fn push_frames(e: &mut Editor, ui: &AppWindow) {
     };
     let tiles = e.tiles(e.aspect);
     let times: Vec<f64> = tiles.iter().map(|t| t.2).collect();
-    let images = thumbs.images_for(&times);
+    let mut images = thumbs.images_for(&times);
+    // Frames of the size before stand in for the ones not made yet; once every tile has its
+    // own, the old set goes.
+    if let Some(prev) = e.thumbs_prev.as_ref() {
+        if images.iter().all(Option::is_some) {
+            e.thumbs_prev = None;
+        } else {
+            for (image, old) in images.iter_mut().zip(prev.images_for(&times)) {
+                if image.is_none() {
+                    *image = old;
+                }
+            }
+        }
+    }
     // The first frame tells the real shape (a phone video turned upright is narrow).
     if !e.aspect_from_frame
         && let Some(size) = images.iter().flatten().map(slint::Image::size).next()
@@ -2103,6 +2148,17 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_scrub(move |t| a.borrow_mut().video_edit_scrub(f64::from(t)));
     let a = app.clone();
     st.on_strip_resized(move |w, h| a.borrow_mut().video_edit_strip(f64::from(w), f64::from(h)));
+    st.on_split_saved(|px| {
+        // The divider between the picture and the sound, remembered (0: the default again).
+        sound::write_setting(
+            "strip_split",
+            if px > 0.0 {
+                serde_json::json!(f64::from(px).round())
+            } else {
+                serde_json::Value::Null
+            },
+        );
+    });
     let a = app.clone();
     st.on_set_reencode_all(move |on| a.borrow_mut().video_edit_reencode_all(on));
     let a = app.clone();

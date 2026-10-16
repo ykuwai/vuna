@@ -293,6 +293,9 @@ enum Why {
     /// The A-B repeat, the subtitle and audio delays, adding a chapter and saving a frame are new:
     /// the old cascade did nothing with their keys.
     Playback,
+    /// Shift+Space plays the original while the video editor is open: the old cascade took it
+    /// for the Space of play and pause.
+    EditPlayOriginal,
     /// Picture in picture is new: the old cascade did nothing with Ctrl+Shift+P.
     PictureInPicture,
 }
@@ -366,6 +369,9 @@ fn allowed(
         )
     {
         return Some(Why::Playback);
+    }
+    if old == Class::Act(Action::PlayPause) && new == Class::Act(Action::EditPlayOriginal) {
+        return Some(Why::EditPlayOriginal);
     }
     if old == Class::Unhandled && matches!(new, Class::Act(Action::PipToggle)) {
         return Some(Why::PictureInPicture);
