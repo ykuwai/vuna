@@ -6106,10 +6106,6 @@ msgctxt "ClipBox"
 msgid "{0}%"
 msgstr "{0}%"
 
-msgctxt "EditStrip"
-msgid "Play only this part (the video as it is)"
-msgstr "この部分だけ再生（元の動画のまま）"
-
 msgctxt "RecordTools"
 msgid "Microphone settings"
 msgstr "マイクの設定"
@@ -6321,3 +6317,23 @@ msgstr "不透明度"
 msgctxt "OverlayInspector"
 msgid "Rounded corners"
 msgstr "角の丸み"
+
+msgctxt "EditPanel"
+msgid "Playing the chosen part (edited sound)"
+msgstr "選んだ部分を再生中（編集後の音）"
+
+msgctxt "EditPanel"
+msgid "Playing the edit (edited sound)"
+msgstr "編集結果を再生中（編集後の音）"
+
+msgctxt "EditPanel"
+msgid "Playing the original"
+msgstr "元の動画を再生中"
+
+msgctxt "EditStrip"
+msgid "Pause"
+msgstr "一時停止"
+
+msgctxt "EditStrip"
+msgid "Play only this part"
+msgstr "この部分だけ再生"

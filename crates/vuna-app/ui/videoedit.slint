@@ -88,6 +88,9 @@ export global VideoEditState {
     // Something to export: a cut, or a sound that differs from the original.
     in property <bool> changed;
     in property <bool> previewing;
+    // The player plays (the result when previewing, the dragged range, or the original).
+    in property <bool> playing;
+    in property <bool> range-playing;
     in property <string> kept-length;
     // The length the export will really have (cuts at keyframes move it a little).
     in property <string> result-length;
@@ -1331,10 +1334,11 @@ component EditStrip inherits Rectangle {
             padding: 1px;
             padding-left: 3px;
             padding-right: 3px;
-            // Only this part, as the video is: to judge whether it is what to cut.
+            // Only this part, with the edited sound (to hear a take over it); pauses it while
+            // it plays.
             Tool {
-                icon: Icons.play;
-                tip: @tr("Play only this part (the video as it is)");
+                icon: VideoEditState.range-playing ? Icons.pause : Icons.play;
+                tip: VideoEditState.range-playing ? @tr("Pause") : @tr("Play only this part");
                 clicked => {
                     VideoEditState.play-range();
                     root.focus-keys();
@@ -1555,8 +1559,12 @@ export component EditPanel inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             vertical-alignment: center;
-            text: VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.kept-length, VideoEditState.full-length) : "";
-            color: Theme.text-muted;
+            // What is heard is said while it plays: the edit, the chosen part, or the original.
+            text: VideoEditState.playing && VideoEditState.previewing ? @tr("Playing the edit (edited sound)")
+                : VideoEditState.playing && VideoEditState.range-playing ? @tr("Playing the chosen part (edited sound)")
+                : VideoEditState.playing && VideoEditState.changed ? @tr("Playing the original")
+                : VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.kept-length, VideoEditState.full-length) : "";
+            color: VideoEditState.playing && (VideoEditState.previewing || VideoEditState.range-playing) ? Theme.accent : Theme.text-muted;
             font-size: Theme.font-label;
             overflow: elide;
             horizontal-alignment: center;
