@@ -67,7 +67,9 @@ pub(super) struct LaneUi {
     /// Bumped on every change of what the window shows of them.
     version: u64,
     bars: Last<u64>,
-    boxes: Vec<PictureBox>,
+    /// The boxes the window has; `None` when it may have anything (new, or cleared), so the next
+    /// list goes to it even when empty (an empty list after "Start over" must clear old boxes).
+    boxes: Option<Vec<PictureBox>>,
 }
 
 impl LaneUi {
@@ -103,16 +105,16 @@ impl LaneUi {
 
     /// Gives the window `boxes` when they differ from what it has.
     pub fn boxes(&mut self, boxes: Vec<PictureBox>, set: impl FnOnce(ModelRc<PictureBox>)) {
-        if boxes != self.boxes {
+        if self.boxes.as_ref() != Some(&boxes) {
             set(ModelRc::new(VecModel::from(boxes.clone())));
-            self.boxes = boxes;
+            self.boxes = Some(boxes);
         }
     }
 
     /// The window was cleared (another tab, the editor closed): everything goes to it again.
     pub fn forget(&mut self) {
         self.bars.forget();
-        self.boxes.clear();
+        self.boxes = None;
     }
 }
 
@@ -405,3 +407,24 @@ macro_rules! clear_lanes {
     }};
 }
 pub(super) use clear_lanes;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// After "Start over" (a new `LaneUi`) or a cleared window, an empty list still goes to the
+    /// window, so no box of the old edit stays there to be dragged.
+    #[test]
+    fn an_empty_list_reaches_a_window_that_may_still_show_boxes() {
+        let sent = std::cell::Cell::new(0);
+        let count = |_: ModelRc<PictureBox>| sent.set(sent.get() + 1);
+        let mut ui = LaneUi::default();
+        ui.boxes(Vec::new(), count);
+        assert_eq!(sent.get(), 1, "a new editor clears what the window had");
+        ui.boxes(Vec::new(), count);
+        assert_eq!(sent.get(), 1, "the same list is not sent twice");
+        ui.forget();
+        ui.boxes(Vec::new(), count);
+        assert_eq!(sent.get(), 2, "a cleared window gets it again");
+    }
+}
