@@ -1294,11 +1294,17 @@ mod tests {
             eprintln!("skipped: no ffmpeg");
             return;
         };
-        if !ff.caps.libx264 || Command::new("mpv").arg("--version").output().is_err() {
+        let dir = tempfile::tempdir().unwrap();
+        // mpv with a config folder of its own, which it makes even with `--no-config`.
+        let mpv = || {
+            let mut c = Command::new("mpv");
+            c.env("MPV_HOME", dir.path());
+            c
+        };
+        if !ff.caps.libx264 || mpv().arg("--version").output().is_err() {
             eprintln!("skipped: no libx264 or no mpv");
             return;
         }
-        let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("clip.ts");
         let made = Command::new(&ff.ffmpeg)
             .args(["-v", "error", "-f", "lavfi", "-i"])
@@ -1337,7 +1343,7 @@ mod tests {
         // The mean brightness of the frames at 1 s and 2.5 s.
         let means = |vf: &str| -> (f64, f64) {
             let out = tempfile::tempdir_in(dir.path()).unwrap();
-            let run = Command::new("mpv")
+            let run = mpv()
                 .args([
                     "--no-config",
                     "--really-quiet",

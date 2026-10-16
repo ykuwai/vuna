@@ -49,6 +49,7 @@ fn every_text_of_the_editor_has_japanese_under_its_component() {
         include_str!("../../../ui/videotail.slint"),
         include_str!("../../../ui/masks.slint"),
         include_str!("../../../ui/overlays.slint"),
+        include_str!("../../../ui/videolanes.slint"),
         include_str!("../../../ui/videoedits.slint"),
         include_str!("../../../ui/videoeditkeep.slint"),
     ];
