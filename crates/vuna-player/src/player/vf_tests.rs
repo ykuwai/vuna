@@ -81,13 +81,7 @@ fn mean_rgb(f: &crate::Frame, r: Rect) -> [f64; 3] {
 }
 
 fn vf_of(m: &Mask) -> String {
-    let pic = Picture {
-        width: W as u32,
-        height: H as u32,
-        quarter_turns: 0,
-        ten_bit: false,
-        mirrored: false,
-    };
+    let pic = Picture::new(W as u32, H as u32);
     let chain = filter_chain(std::slice::from_ref(m), &pic, 0.0, None).expect("a chain");
     format!("@vunamasks:lavfi=graph=%{}%{chain}", chain.len())
 }

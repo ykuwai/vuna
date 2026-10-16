@@ -156,13 +156,7 @@ fn pixel_boxes_are_even_and_inside_the_frame() {
     // Short of the edge it stays even.
     let b = pixel_box(Rect::new(0.5, 0.5, 0.4, 0.4), 641, 361).unwrap();
     assert_eq!((b.w % 2, b.h % 2), (0, 0));
-    let pic = Picture {
-        width: 641,
-        height: 361,
-        quarter_turns: 0,
-        ten_bit: false,
-        mirrored: false,
-    };
+    let pic = Picture::new(641, 361);
     let edge = Mask::new(
         1,
         MaskKind::Blur { sigma: 20.0 },
@@ -179,13 +173,7 @@ fn pixel_boxes_are_even_and_inside_the_frame() {
 
 #[test]
 fn a_still_rectangle_is_a_crop_and_an_overlay_and_a_still_colour_one_drawbox() {
-    let pic = Picture {
-        width: 640,
-        height: 360,
-        quarter_turns: 0,
-        ten_bit: false,
-        mirrored: false,
-    };
+    let pic = Picture::new(640, 360);
     let m = Mask::new(
         1,
         MaskKind::Mosaic { block: 16.0 },
@@ -225,13 +213,7 @@ fn a_still_rectangle_is_a_crop_and_an_overlay_and_a_still_colour_one_drawbox() {
 
 #[test]
 fn a_moving_or_round_mask_gets_an_alpha() {
-    let pic = Picture {
-        width: 1280,
-        height: 720,
-        quarter_turns: 0,
-        ten_bit: false,
-        mirrored: false,
-    };
+    let pic = Picture::new(1280, 720);
     let g = filter_chain(&[moving()], &pic, 2.0, None).unwrap();
     assert!(g.contains("geq=lum='st(0,T+2);"), "{g}");
     assert!(g.contains("alphamerge"), "{g}");
@@ -258,13 +240,7 @@ fn the_floor_is_only_a_small_safety_whatever_the_box() {
     // Blocks of at least 2 px and a blur of at least half a pixel, on any box.
     assert_eq!(MaskKind::Mosaic { block: 0.0 }.floor(), 2.0);
     assert_eq!(MaskKind::Blur { sigma: 0.0 }.floor(), 0.5);
-    let pic = Picture {
-        width: 1280,
-        height: 720,
-        quarter_turns: 0,
-        ten_bit: false,
-        mirrored: false,
-    };
+    let pic = Picture::new(1280, 720);
     let fine = Mask::new(
         1,
         MaskKind::Mosaic { block: 4.0 },
@@ -333,13 +309,7 @@ fn keyframes_far_from_a_piece_are_left_out_of_its_chain() {
         let x = if k % 2 == 0 { 0.1 } else { 0.6 };
         m.insert_key(f64::from(k), Rect::new(x, 0.1, 0.2, 0.2));
     }
-    let pic = Picture {
-        width: 1280,
-        height: 720,
-        quarter_turns: 0,
-        ten_bit: false,
-        mirrored: false,
-    };
+    let pic = Picture::new(1280, 720);
     let whole = filter_chain(std::slice::from_ref(&m), &pic, 0.0, None).unwrap();
     let piece = filter_chain(std::slice::from_ref(&m), &pic, 0.0, Some((10.2, 11.5))).unwrap();
     assert!(
@@ -361,13 +331,7 @@ fn an_export_refuses_masks_it_cannot_place() {
         1.0,
         Rect::new(0.1, 0.1, 0.2, 0.2),
     );
-    let unknown = Picture {
-        width: 0,
-        height: 0,
-        quarter_turns: 0,
-        ten_bit: false,
-        mirrored: false,
-    };
+    let unknown = Picture::new(0, 0);
     assert_eq!(
         try_labelled_chain(std::slice::from_ref(&m), &unknown, 0.0, None, "", ""),
         Err(MaskError::UnknownSize)
@@ -476,13 +440,7 @@ fn masks_are_kept_in_the_edit_file_with_what_this_build_does_not_know() {
 
 #[test]
 fn a_held_frame_gets_exactly_the_masks_the_body_draws_on_it() {
-    let pic = Picture {
-        width: 640,
-        height: 360,
-        quarter_turns: 0,
-        ten_bit: false,
-        mirrored: false,
-    };
+    let pic = Picture::new(640, 360);
     let r = Rect::new(0.1, 0.1, 0.2, 0.2);
     let held = 9.4667;
     // Starts 0.3 ms after the frame: `enable` draws it there (the slack), so the tail must too.
@@ -511,13 +469,7 @@ fn a_held_frame_gets_exactly_the_masks_the_body_draws_on_it() {
 
 #[test]
 fn a_moving_mask_is_as_strong_in_every_chain() {
-    let pic = Picture {
-        width: 1920,
-        height: 1080,
-        quarter_turns: 0,
-        ten_bit: false,
-        mirrored: false,
-    };
+    let pic = Picture::new(1920, 1080);
     // 48 x 54 px, moving across the whole picture.
     let mut m = Mask::new(
         1,
@@ -559,13 +511,7 @@ fn a_moving_mask_is_as_strong_in_every_chain() {
 
 #[test]
 fn a_colour_stays_on_top_of_a_mosaic_it_overlaps() {
-    let pic = Picture {
-        width: 640,
-        height: 360,
-        quarter_turns: 0,
-        ten_bit: false,
-        mirrored: false,
-    };
+    let pic = Picture::new(640, 360);
     let r = Rect::new(0.1, 0.1, 0.4, 0.4);
     let solid = Mask::new(
         1,

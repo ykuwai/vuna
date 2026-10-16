@@ -918,13 +918,7 @@ fn location_tags_can_be_left_out() {
 #[test]
 fn thirty_masks_run_as_fast_as_a_few() {
     let Some(ff) = tools() else { return };
-    let pic = Picture {
-        width: 640,
-        height: 360,
-        quarter_turns: 0,
-        ten_bit: false,
-        mirrored: false,
-    };
+    let pic = Picture::new(640, 360);
     let masks: Vec<Mask> = (0..30)
         .map(|k| {
             let mut m = mosaic(0.0, 2.0, Rect::new(0.0, 0.0, 0.1, 0.1));
