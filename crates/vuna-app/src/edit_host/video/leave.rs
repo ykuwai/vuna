@@ -34,6 +34,8 @@ impl Editor {
             steps = more;
             finish_take(self, ended);
         }
+        // A microphone test is not left running where nothing shows or stops it.
+        self.sound.leave();
         if let Some(store) = self.store {
             store.flush_one(&self.path);
         }
@@ -178,5 +180,34 @@ mod tests {
         // Settling again changes nothing.
         let _ = e.settle();
         assert_eq!(e.edl.audio().clips.len(), 1);
+    }
+
+    #[test]
+    fn a_microphone_test_ends_when_the_editor_is_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, _) = editor(dir.path());
+        let backend = FakeBackend::default();
+        let open = backend.open_inputs.clone();
+        let rec = Arc::new(Recorder::new(backend));
+        let opener: super::super::mictest::Opener = Arc::new(move |c| rec.monitor(c));
+        e.sound.mic.start(
+            DeviceChoice::Default,
+            MicPermission::Granted,
+            opener.clone(),
+            Arc::new(|| {}),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !e.sound.mic.is_live() {
+            e.sound
+                .mic
+                .pump(Instant::now(), || opener.clone(), Arc::new(|| {}));
+            assert!(Instant::now() < deadline, "the test never opened");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(open.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // Another tab comes in front: the editor settles, the microphone is let go.
+        let _ = e.settle();
+        assert!(!e.sound.mic.is_on());
+        assert_eq!(open.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 }

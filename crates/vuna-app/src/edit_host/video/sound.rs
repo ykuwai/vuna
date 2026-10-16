@@ -257,6 +257,15 @@ impl Drop for Sound {
 }
 
 impl Sound {
+    /// The editor is left (another tab in front, closed): the microphone test ends, and the
+    /// window stops looking at the sound often unless a take still runs.
+    pub fn leave(&mut self) {
+        self.mic.stop();
+        if self.record.is_none() {
+            self.ticker = None;
+        }
+    }
+
     pub fn new() -> Sound {
         let mut s = Sound::default();
         s.take_replace = true;
@@ -543,6 +552,123 @@ impl Editor {
         }
         self.sound.stamp += 1;
         true
+    }
+}
+
+/// Dragging clips: in time, by their edges, and onto other tracks.
+impl Editor {
+    /// A press on clip `id` (`edge`: 0 the clip, 1 its start, 2 its end) at `t`.
+    pub(super) fn press_clip(&mut self, id: u64, edge: i32, t: f64) {
+        {
+            let e = self;
+            let Some(c) = e.edl.audio().clip(id) else {
+                return;
+            };
+            e.sound.drag = Some(Drag {
+                id: c.id,
+                made: Vec::new(),
+                edge,
+                from: t,
+                at: c.at,
+                start: c.at,
+                end: c.end(),
+                moved: false,
+            });
+            e.select_clip(Some(c.id));
+            // A press elsewhere puts the volume popover away.
+            e.sound.volume = None;
+        }
+    }
+
+    /// The pointer moved by `t` seconds from the press, over the lane `row` (0 the first clip
+    /// track; -1 when the clip is not moved to another track, past the last one a new track).
+    pub(super) fn drag_clip(&mut self, t: f64, row: i32) {
+        {
+            let e = self;
+            let Some(mut d) = e.sound.drag.clone() else {
+                return;
+            };
+            let by = t - d.from;
+            let current = e.edl.audio().clip(d.id).map(|c| c.track);
+            let wanted = if d.edge == 0 && row >= 0 {
+                let rows = &e.edl.audio().tracks;
+                match rows.get(row as usize) {
+                    Some(tr) => Some(tr.id),
+                    // Below the last track: a new one (made once per drag).
+                    None => Some(0),
+                }
+            } else {
+                None
+            };
+            let to_track = wanted.filter(|w| Some(*w) != current);
+            if !d.moved {
+                if by.abs() < 1e-6 && to_track.is_none() {
+                    return;
+                }
+                e.edl.checkpoint_audio();
+                d.moved = true;
+            }
+            let a = e.edl.audio_mut_untracked();
+            let mut changed = match d.edge {
+                1 => a.trim_start(d.id, d.start + by),
+                2 => a.trim_end(d.id, d.end + by),
+                _ => a.move_clip(d.id, d.at + by),
+            };
+            if let Some(mut track) = to_track {
+                if track == 0 {
+                    // Below the last track: one made during this drag, or a new one.
+                    let kind = match a.clip(d.id).map(|c| c.kind) {
+                        Some(ClipKind::Recording) => vuna_videoedit::TrackKind::Voice,
+                        _ => vuna_videoedit::TrackKind::Audio,
+                    };
+                    track = match d.made.last() {
+                        Some(&m) if Some(m) != current => m,
+                        Some(_) => 0,
+                        None => {
+                            let id = a.add_track(kind, usize::MAX);
+                            d.made.push(id);
+                            id
+                        }
+                    };
+                }
+                if track != 0 {
+                    changed |= a.set_clip_track(d.id, track);
+                }
+            }
+            e.sound.drag = Some(d);
+            if changed {
+                e.version += 1;
+                e.sound.stamp += 1;
+            }
+        }
+    }
+
+    /// The press ends: one undo step for the whole drag (none when it ended where it began).
+    pub(super) fn release_clip(&mut self) {
+        {
+            let e = self;
+            if let Some(d) = e.sound.drag.take()
+                && d.moved
+            {
+                // Tracks this drag made and left empty go again.
+                let a = e.edl.audio_mut_untracked();
+                for id in &d.made {
+                    if !a.clips.iter().any(|c| c.track == *id) {
+                        a.remove_track(*id);
+                    }
+                }
+                // One undo step for the drag (noted in the editor's order of steps), or none
+                // when it ended where it began.
+                if e.edl.drop_checkpoint_if_unchanged() {
+                    e.version += 1;
+                } else {
+                    // The clip moved is the one heard where it now overlaps another of its
+                    // track.
+                    e.edl.audio_mut_untracked().raise_clip(d.id);
+                    e.changed();
+                }
+            }
+        }
     }
 }
 
@@ -1017,112 +1143,15 @@ impl App {
     }
 
     fn clip_press(&mut self, id: i32, edge: i32, t: f64) {
-        self.with_sound(|e| {
-            let Some(c) = e.edl.audio().clip(id as u64) else {
-                return;
-            };
-            e.sound.drag = Some(Drag {
-                id: c.id,
-                made: Vec::new(),
-                edge,
-                from: t,
-                at: c.at,
-                start: c.at,
-                end: c.end(),
-                moved: false,
-            });
-            e.select_clip(Some(c.id));
-            // A press elsewhere puts the volume popover away.
-            e.sound.volume = None;
-        });
+        self.with_sound(|e| e.press_clip(id as u64, edge, t));
     }
 
-    /// The pointer moved by `t` seconds from the press, over the lane `row` (0 the first clip
-    /// track; -1 when the clip is not moved to another track, past the last one a new track).
     fn clip_drag(&mut self, t: f64, row: i32) {
-        self.with_sound(|e| {
-            let Some(mut d) = e.sound.drag.clone() else {
-                return;
-            };
-            let by = t - d.from;
-            let current = e.edl.audio().clip(d.id).map(|c| c.track);
-            let wanted = if d.edge == 0 && row >= 0 {
-                let rows = &e.edl.audio().tracks;
-                match rows.get(row as usize) {
-                    Some(tr) => Some(tr.id),
-                    // Below the last track: a new one (made once per drag).
-                    None => Some(0),
-                }
-            } else {
-                None
-            };
-            let to_track = wanted.filter(|w| Some(*w) != current);
-            if !d.moved {
-                if by.abs() < 1e-6 && to_track.is_none() {
-                    return;
-                }
-                e.edl.checkpoint_audio();
-                d.moved = true;
-            }
-            let a = e.edl.audio_mut_untracked();
-            let mut changed = match d.edge {
-                1 => a.trim_start(d.id, d.start + by),
-                2 => a.trim_end(d.id, d.end + by),
-                _ => a.move_clip(d.id, d.at + by),
-            };
-            if let Some(mut track) = to_track {
-                if track == 0 {
-                    // Below the last track: one made during this drag, or a new one.
-                    let kind = match a.clip(d.id).map(|c| c.kind) {
-                        Some(ClipKind::Recording) => vuna_videoedit::TrackKind::Voice,
-                        _ => vuna_videoedit::TrackKind::Audio,
-                    };
-                    track = match d.made.last() {
-                        Some(&m) if Some(m) != current => m,
-                        Some(_) => 0,
-                        None => {
-                            let id = a.add_track(kind, usize::MAX);
-                            d.made.push(id);
-                            id
-                        }
-                    };
-                }
-                if track != 0 {
-                    changed |= a.set_clip_track(d.id, track);
-                }
-            }
-            e.sound.drag = Some(d);
-            if changed {
-                e.version += 1;
-                e.sound.stamp += 1;
-            }
-        });
+        self.with_sound(|e| e.drag_clip(t, row));
     }
 
     fn clip_release(&mut self) {
-        self.with_sound(|e| {
-            if let Some(d) = e.sound.drag.take()
-                && d.moved
-            {
-                // Tracks this drag made and left empty go again.
-                let a = e.edl.audio_mut_untracked();
-                for id in &d.made {
-                    if !a.clips.iter().any(|c| c.track == *id) {
-                        a.remove_track(*id);
-                    }
-                }
-                // One undo step for the drag (noted in the editor's order of steps), or none
-                // when it ended where it began.
-                if e.edl.drop_checkpoint_if_unchanged() {
-                    e.version += 1;
-                } else {
-                    // The clip moved is the one heard where it now overlaps another of its
-                    // track.
-                    e.edl.audio_mut_untracked().raise_clip(d.id);
-                    e.changed();
-                }
-            }
-        });
+        self.with_sound(|e| e.release_clip());
     }
 
     fn clip_mute(&mut self, id: i32) {
@@ -1643,5 +1672,104 @@ mod tests {
             message_for(&RecordError::Backend("?".into())),
             Message::Failed
         );
+    }
+
+    /// An editor with two takes on two tracks (the first at 10..15 s on the first track, the
+    /// second at 20..23 s on it too: free there) and a third track with one at 11..13 s.
+    fn editor_with_tracks() -> (Editor, Vec<u64>, Vec<u64>) {
+        let mut e = editor_with_a_take();
+        e.previewing = false;
+        let mut ids = vec![e.edl.audio().clips[0].id];
+        e.edl.edit_audio(|a| {
+            ids.push(a.place(
+                AudioClip::new("b.wav", 3.0, 20.0, ClipKind::Recording),
+                None,
+            ));
+            ids.push(a.place(
+                AudioClip::new("c.wav", 2.0, 11.0, ClipKind::Recording),
+                None,
+            ));
+            true
+        });
+        let tracks: Vec<u64> = e.edl.audio().tracks.iter().map(|t| t.id).collect();
+        assert_eq!(tracks.len(), 2);
+        (e, ids, tracks)
+    }
+
+    fn track_of(e: &Editor, clip: u64) -> u64 {
+        e.edl.audio().clip(clip).unwrap().track
+    }
+
+    #[test]
+    fn a_clip_dragged_onto_another_lane_moves_there_in_one_undo_step() {
+        let (mut e, ids, tracks) = editor_with_tracks();
+        let steps = e.edl.undo_steps();
+        // The 20 s take, dragged down a lane and a second to the right.
+        e.press_clip(ids[1], 0, 0.0);
+        e.drag_clip(0.5, 1);
+        e.drag_clip(1.0, 1);
+        e.release_clip();
+        assert_eq!(track_of(&e, ids[1]), tracks[1]);
+        assert!((e.edl.audio().clip(ids[1]).unwrap().at - 21.0).abs() < 1e-9);
+        assert_eq!(e.edl.undo_steps(), steps + 1);
+        assert!(e.edl.undo());
+        assert_eq!(track_of(&e, ids[1]), tracks[0]);
+        assert_eq!(e.edl.audio().clip(ids[1]).unwrap().at, 20.0);
+    }
+
+    #[test]
+    fn a_drag_below_the_last_lane_makes_a_track_and_one_left_empty_goes_again() {
+        let (mut e, ids, tracks) = editor_with_tracks();
+        let steps = e.edl.undo_steps();
+        e.press_clip(ids[2], 0, 0.0);
+        e.drag_clip(0.0, 5);
+        assert_eq!(e.edl.audio().tracks.len(), 3, "a new track below the last");
+        let made = e.edl.audio().tracks[2].id;
+        assert_eq!(track_of(&e, ids[2]), made);
+        // Further down: still that track, not one more.
+        e.drag_clip(0.0, 7);
+        assert_eq!(e.edl.audio().tracks.len(), 3);
+        // Back up to where it was, and let go: nothing happened.
+        e.drag_clip(0.0, 1);
+        e.release_clip();
+        assert_eq!(track_of(&e, ids[2]), tracks[1]);
+        assert_eq!(
+            e.edl.audio().tracks.len(),
+            2,
+            "the empty track made by the drag went"
+        );
+        assert_eq!(
+            e.edl.undo_steps(),
+            steps,
+            "no undo step for a drag that changed nothing"
+        );
+        // Left on the new track, it stays there in one step.
+        e.press_clip(ids[2], 0, 0.0);
+        e.drag_clip(0.0, 2);
+        e.release_clip();
+        assert_eq!(e.edl.audio().tracks.len(), 3);
+        assert_eq!(e.edl.undo_steps(), steps + 1);
+        assert!(e.edl.undo());
+        assert_eq!(e.edl.audio().tracks.len(), 2);
+    }
+
+    #[test]
+    fn a_clip_dropped_over_another_of_its_new_track_is_the_one_heard() {
+        let (mut e, ids, _) = editor_with_tracks();
+        // The 11..13 s take dragged onto the first lane, over the 10..15 s one.
+        e.press_clip(ids[2], 0, 0.0);
+        e.drag_clip(0.0, 0);
+        e.release_clip();
+        let a = e.edl.audio();
+        assert_eq!(a.clips.last().unwrap().id, ids[2], "raised");
+        let first = a.position(ids[0]).unwrap();
+        assert_eq!(a.covered(first), vec![(11.0, 13.0)]);
+        // Moved and put back exactly: no step.
+        let steps = e.edl.undo_steps();
+        e.press_clip(ids[1], 0, 0.0);
+        e.drag_clip(2.0, -1);
+        e.drag_clip(0.0, -1);
+        e.release_clip();
+        assert_eq!(e.edl.undo_steps(), steps);
     }
 }

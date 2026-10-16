@@ -51,6 +51,15 @@ pub(super) fn push(a: &AudioTimeline, armed: Option<u64>, ui: &AppWindow) {
     st.set_silenced(ModelRc::new(VecModel::from(silenced)));
 }
 
+/// Puts the headers' own state back (a rename, a menu, the scroll): it belongs to the editor
+/// that was open, and track ids repeat from one video to the next.
+pub(super) fn reset_ui(ui: &AppWindow) {
+    let st = ui.global::<VideoSoundState>();
+    st.set_renaming(-2);
+    st.set_track_menu(-2);
+    st.set_lanes_scroll(0.0);
+}
+
 impl Editor {
     /// One undo step of a change to the tracks; `false` when nothing changed.
     fn edit_tracks(&mut self, f: impl FnOnce(&mut AudioTimeline) -> bool) -> bool {
