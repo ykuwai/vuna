@@ -4,7 +4,7 @@
 use super::Ffmpeg;
 use super::run::{command, run_stream};
 use crate::backend::{CancelFlag, ExportError};
-use crate::peaks::{PeakBuilder, Peaks, RATE, TARGET_BUCKETS};
+use crate::peaks::{PeakBuilder, Peaks, RATE, buckets_for};
 use std::path::Path;
 
 impl Ffmpeg {
@@ -23,7 +23,7 @@ impl Ffmpeg {
             .args(["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar"])
             .arg(RATE.to_string())
             .args(["-f", "s16le", "-"]);
-        let mut builder = PeakBuilder::new(duration_secs, RATE, TARGET_BUCKETS);
+        let mut builder = PeakBuilder::new(duration_secs, RATE, buckets_for(duration_secs));
         match run_stream(&mut cmd, cancel, &mut |b| builder.push_bytes(b)) {
             Ok(()) => Ok(builder.finish()),
             // `-map 0:a:0` matches nothing: no audio, which is no waveform and no error.
