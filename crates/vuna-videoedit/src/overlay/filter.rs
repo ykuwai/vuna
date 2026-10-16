@@ -64,8 +64,11 @@ fn turn(q: u8) -> &'static str {
     }
 }
 
-/// A rectangle of the display, in pixels of the filter's frames: `(x, y, w, h)`.
-fn slot(pic: &Picture, r: Rect) -> (f64, f64, f64, f64) {
+/// A rectangle in pixels of the filter's frames: `(x, y, w, h)`.
+type Slot = (f64, f64, f64, f64);
+
+/// A rectangle of the display, in pixels of the filter's frames.
+fn slot(pic: &Picture, r: Rect) -> Slot {
     let f = pic.to_frame(r.clamped());
     let (fw, fh) = (f64::from(pic.width), f64::from(pic.height));
     (f.x * fw, f.y * fh, f.w * fw, f.h * fh)
@@ -114,36 +117,14 @@ fn draw_one(
     };
     let aspect = cw / ch;
     let net = (4 + o.media.quarter_turns() - pic.quarter_turns % 4) % 4;
-    let (opaque_fmt, alpha_fmt, overlay_fmt) = graph::formats(pic.ten_bit);
-    let keys: Vec<(f64, (f64, f64, f64, f64))> = o
+    let (_, _, overlay_fmt) = graph::formats(pic.ten_bit);
+    let keys: Vec<(f64, Slot)> = o
         .keys()
         .iter()
         .map(|k| (k.t, slot(pic, k.rect())))
         .collect();
     let moving = o.moves() && keys.len() > 1;
-    let first = keys.first().map_or((0.0, 0.0, 2.0, 2.0), |k| k.1);
-    // The size the branch makes before any per frame scaling: the final size for a still
-    // overlay, the largest for a moving one (and the first rectangle's proportions for a cover
-    // or a stretch).
-    let (bw, bh) = if moving {
-        match o.fit {
-            Fit::Contain => {
-                let w = keys
-                    .iter()
-                    .map(|(_, r)| fitted(Fit::Contain, aspect, r.2, r.3).0)
-                    .fold(2.0, f64::max);
-                (w, w / aspect)
-            }
-            _ => {
-                let a0 = first.2 / first.3.max(1.0);
-                let w = keys.iter().map(|(_, r)| r.2).fold(2.0, f64::max);
-                (w, w / a0)
-            }
-        }
-    } else {
-        fitted(o.fit, aspect, first.2, first.3)
-    };
-    let (bw, bh) = (even(bw), even(bh));
+    let (bw, bh) = branch_size(o.fit, &keys, aspect, moving);
     let mut g = String::new();
     // A millisecond early: the main frames' times come rounded from their ticks (a padded tail's
     // are a hair short of the frame), and the overlay's frame for a moment must not miss it.
@@ -175,6 +156,55 @@ fn draw_one(
             let _ = write!(g, "scale={bw}:{bh}:flags=bicubic");
         }
     }
+    let (tw, th) = border_and_alpha(&mut g, o, (bw, bh), pic.ten_bit, (&lab_c, &lab_a));
+    // Where it goes, and its size per frame when it moves.
+    let (scale, x, y) = placement(o.fit, &keys, (tw, th), offset, moving);
+    g.push_str(&scale);
+    let _ = write!(
+        g,
+        "{lab_o};{base}{lab_o}overlay=x={x}:y={y}:eof_action=pass:format={overlay_fmt}:enable='{}'{out}",
+        graph::enable(from, to, offset)
+    );
+    Some(g)
+}
+
+/// The size the branch makes before any per frame scaling: the final size for a still overlay,
+/// the largest for a moving one (and the first rectangle's proportions for a cover or a
+/// stretch). Even numbers of pixels.
+fn branch_size(fit: Fit, keys: &[(f64, Slot)], aspect: f64, moving: bool) -> (u32, u32) {
+    let first = keys.first().map_or((0.0, 0.0, 2.0, 2.0), |k| k.1);
+    let (bw, bh) = if moving {
+        match fit {
+            Fit::Contain => {
+                let w = keys
+                    .iter()
+                    .map(|(_, r)| fitted(Fit::Contain, aspect, r.2, r.3).0)
+                    .fold(2.0, f64::max);
+                (w, w / aspect)
+            }
+            _ => {
+                let a0 = first.2 / first.3.max(1.0);
+                let w = keys.iter().map(|(_, r)| r.2).fold(2.0, f64::max);
+                (w, w / a0)
+            }
+        }
+    } else {
+        fitted(fit, aspect, first.2, first.3)
+    };
+    (even(bw), even(bh))
+}
+
+/// The border (the picture padded with its colour) and the alpha of the rounded corners and the
+/// opacity, written after the branch's scaling; the labels `lab_c`, `lab_a` for the merge.
+/// Returns the size with the border.
+fn border_and_alpha(
+    g: &mut String,
+    o: &OverlayClip,
+    (bw, bh): (u32, u32),
+    ten_bit: bool,
+    (lab_c, lab_a): (&str, &str),
+) -> (u32, u32) {
+    let (opaque_fmt, alpha_fmt, _) = graph::formats(ten_bit);
     // The border: the picture padded with its colour.
     let b = o
         .border
@@ -222,8 +252,20 @@ fn draw_one(
     } else {
         let _ = write!(g, ",format={opaque_fmt}");
     }
-    // Where it goes, and its size per frame when it moves.
-    let series = |pick: fn(&(f64, f64, f64, f64)) -> f64| -> String {
+    (tw, th)
+}
+
+/// The per frame `scale` of a moving overlay (empty for a still one) and the `overlay`'s `x` and
+/// `y`: the rectangle's place, the picture of `tw` x `th` centred in it.
+fn placement(
+    fit: Fit,
+    keys: &[(f64, Slot)],
+    (tw, th): (u32, u32),
+    offset: f64,
+    moving: bool,
+) -> (String, String, String) {
+    let first = keys.first().map_or((0.0, 0.0, 2.0, 2.0), |k| k.1);
+    let series = |pick: fn(&Slot) -> f64| -> String {
         piecewise(
             &keys
                 .iter()
@@ -231,7 +273,7 @@ fn draw_one(
                 .collect::<Vec<(f64, f64)>>(),
         )
     };
-    let (x, y) = if moving {
+    if moving {
         let clock = format!("st(0,t+{});", num(offset));
         let (sx, sy, sw, sh) = (
             series(|r| r.0),
@@ -240,7 +282,7 @@ fn draw_one(
             series(|r| r.3),
         );
         let ta = f64::from(tw) / f64::from(th);
-        let (wexpr, hexpr) = match o.fit {
+        let (wexpr, hexpr) = match fit {
             Fit::Contain => (
                 format!("{clock}trunc(max(2,min({sw},({sh})*{}))/2)*2", num(ta)),
                 format!("trunc(max(2,ow/{})/2)*2", num(ta)),
@@ -250,24 +292,19 @@ fn draw_one(
                 format!("{clock}trunc(max(2,{sh})/2)*2"),
             ),
         };
-        let _ = write!(g, ",scale=w='{wexpr}':h='{hexpr}':eval=frame");
         (
+            format!(",scale=w='{wexpr}':h='{hexpr}':eval=frame"),
             format!("'{clock}({sx})+(({sw})-w)/2'"),
             format!("'{clock}({sy})+(({sh})-h)/2'"),
         )
     } else {
         let (sx, sy, sw, sh) = first;
         (
+            String::new(),
             format!("{}", (sx + (sw - f64::from(tw)) / 2.0).round() as i64),
             format!("{}", (sy + (sh - f64::from(th)) / 2.0).round() as i64),
         )
-    };
-    let _ = write!(
-        g,
-        "{lab_o};{base}{lab_o}overlay=x={x}:y={y}:eof_action=pass:format={overlay_fmt}:enable='{}'{out}",
-        graph::enable(from, to, offset)
-    );
-    Some(g)
+    }
 }
 
 /// The graph that draws `sources` (in that order, the first lowest) over the frames labelled

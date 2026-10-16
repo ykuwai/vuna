@@ -57,7 +57,7 @@ impl LevelMeter {
         f32::from_bits(self.max_bits.load(Ordering::Relaxed))
     }
 
-    /// Samples at or above [`CLIP_LEVEL`] since the input opened.
+    /// Samples at or above `CLIP_LEVEL` since the input opened.
     pub fn clipped_samples(&self) -> u64 {
         self.clipped.load(Ordering::Relaxed)
     }
@@ -67,7 +67,7 @@ impl LevelMeter {
         self.frames.load(Ordering::Relaxed)
     }
 
-    /// True once at least [`SILENCE_SECS`] of input arrived and every sample was exactly zero.
+    /// True once at least `SILENCE_SECS` of input arrived and every sample was exactly zero.
     pub fn input_seems_silent(&self) -> bool {
         let rate = self.rate.load(Ordering::Relaxed);
         rate > 0

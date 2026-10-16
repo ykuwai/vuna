@@ -173,7 +173,7 @@ impl MeterDisplay {
         self.hold
     }
 
-    /// The input reached the red zone in the last [`PEAK_HOLD`].
+    /// The input reached the red zone in the last `PEAK_HOLD`.
     pub fn clipping(&self, now: Instant) -> bool {
         self.clip_until.is_some_and(|t| now < t)
     }

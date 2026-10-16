@@ -177,7 +177,7 @@ mod tests {
             cancel: &CancelFlag,
         ) -> Result<ExportResult, ExportError> {
             let tmp = self.dir.join(format!(
-                ".clip cut.mp4.vuna-tmp-{}-{}",
+                ".clip edit.mp4.vuna-tmp-{}-{}",
                 std::process::id(),
                 self.dir.as_os_str().len()
             ));
@@ -190,7 +190,7 @@ mod tests {
             let started = Instant::now();
             loop {
                 if self.finish.load(Ordering::Relaxed) {
-                    let dest = self.dir.join("clip cut.mp4");
+                    let dest = self.dir.join("clip edit.mp4");
                     std::fs::rename(&tmp, &dest).unwrap();
                     request.temps.forget(&tmp);
                     return Ok(ExportResult {

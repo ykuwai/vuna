@@ -217,9 +217,9 @@ impl Mask {
 /// An item this build cannot read (a kind of mask from a newer vuna) but whose time range and
 /// keyframes it can is given as a **stand-in**: an opaque black rectangle over the same place
 /// and time, so that a privacy mask is never left out of an export by an older build. The
-/// stand-in carries the item itself; [`write`] puts the item back as it was unless the stand-in
+/// stand-in carries the item itself; [`write()`] puts the item back as it was unless the stand-in
 /// was changed (then the changed mask is written). Items that cannot be placed at all are kept by
-/// [`write`] and counted by [`undrawable`].
+/// [`write()`] and counted by [`undrawable`].
 pub fn read(sc: &Sidecar) -> Vec<Mask> {
     let mut out: Vec<Mask> = sidecar::block_items(&sc.extra, KEY)
         .iter()

@@ -195,7 +195,7 @@ pub struct AudioMix {
     pub layout: String,
     /// Media time 0 in the source's own timestamps (`-copyts`), seconds.
     pub start_secs: f64,
-    /// The kept ranges as the picture has them (after snapping), media seconds, in order.
+    /// The kept ranges as the picture has them (their effective ends), media seconds, in order.
     pub cuts: Vec<(f64, f64)>,
     /// Clip files whose sound is mono, filled in by the backend right before it mixes (the
     /// planner reads no files): into a stereo mix they go to both sides at their own level
@@ -287,7 +287,8 @@ pub fn preview_mix_to(index: &MediaIndex, timeline: &AudioTimeline, end: f64) ->
 pub struct KeptPlan {
     /// As asked, media seconds.
     pub requested: (f64, f64),
-    /// After snapping, media seconds.
+    /// Where it really starts and ends (a fast copy starts on a keyframe and ends on a clean
+    /// boundary), media seconds.
     pub effective: (f64, f64),
     /// Where it starts in the output, seconds.
     pub out_start: f64,

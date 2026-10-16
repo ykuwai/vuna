@@ -45,7 +45,7 @@ pub(crate) fn instant_at(epoch: Instant, ns: i64) -> Instant {
 }
 
 /// The input callback's side: downmixes each block to mono into the sample ring, describes it
-/// with a [`Marker`], updates the level. Without rings it only measures the level.
+/// with a `Marker`, updates the level. Without rings it only measures the level.
 pub struct InputSink {
     rings: Option<(SampleProducer, MarkerProducer)>,
     level: Arc<LevelMeter>,
@@ -207,7 +207,7 @@ impl OutputClock {
 }
 
 /// The output callback's side: plays the count-in's beeps at their frames. Frame 0 is the
-/// count-in's origin; its instant goes to the [`OutputClock`].
+/// count-in's origin; its instant goes to the `OutputClock`.
 pub struct BeepRenderer {
     count_in: CountIn,
     clock: Arc<OutputClock>,

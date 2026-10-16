@@ -823,7 +823,7 @@ fn m2ts_keeps_its_packet_size_and_extension() {
 
 #[test]
 fn program_streams_are_written_as_mkv() {
-    let Some(ff) = tools() else {
+    let Some(ff) = tools_with(&[]) else {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
@@ -870,7 +870,7 @@ fn program_streams_are_written_as_mkv() {
 
 #[test]
 fn webm_stays_webm_when_it_can() {
-    let Some(ff) = tools() else {
+    let Some(ff) = tools_with(&[]) else {
         return;
     };
     if !(ff.caps.libvpx_vp9 && ff.caps.libopus) {
@@ -1261,7 +1261,7 @@ fn missing_tools_are_reported() {
 
 #[test]
 fn a_configured_folder_is_used_first() {
-    let Some(ff) = tools() else {
+    let Some(ff) = tools_with(&[]) else {
         return;
     };
     let dir = ff.ffmpeg.parent().unwrap().to_path_buf();
@@ -1275,7 +1275,7 @@ fn a_configured_folder_is_used_first() {
 #[test]
 #[ignore]
 fn measure_long_clip() {
-    let Some(ff) = tools() else {
+    let Some(ff) = tools_with(&[]) else {
         return;
     };
     let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/edit/long1080.mp4");

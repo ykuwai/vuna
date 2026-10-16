@@ -1063,7 +1063,7 @@ mod tests {
         sc.extra.insert("stickers".into(), serde_json::json!([1]));
         assert!(!sc.is_empty_edit(), "a newer vuna's field");
         let mut sc = Sidecar::new(&EditList::new(10.0), EditState::Editing);
-        sc.exported = Some("clip cut.mp4".into());
+        sc.exported = Some("clip edit.mp4".into());
         assert!(!sc.is_empty_edit());
         assert!(!Sidecar::new(&cut(), EditState::Editing).is_empty_edit());
     }
@@ -1117,7 +1117,7 @@ mod tests {
           "version": 9, "state": "exported", "modified": 5, "duration": 20.0,
           "segments": [{"start": 0.0, "end": 8.0, "kept": true, "label": "intro"},
                        {"start": 8.0, "end": 20.0, "kept": false}],
-          "exported": "clip cut.mp4",
+          "exported": "clip edit.mp4",
           "audio": {"original": {"gain_db": -3.0, "muted": false, "eq": "warm"},
                     "tracks": [{"id": 1, "kind": "voice", "number": 1, "muted": false,
                                 "solo": false, "gain_db": 0.0, "colour": "red"}],

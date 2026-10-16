@@ -95,7 +95,7 @@ impl PeakBuilder {
         self.push_samples(&block[..k]);
     }
 
-    /// The peaks, 0..=255 against the 98th percentile (or against [`FLOOR`] when all is quiet).
+    /// The peaks, 0..=255 against the 98th percentile (or against a floor when all is quiet).
     /// `None` when there was nothing to see.
     pub fn finish(mut self) -> Option<Peaks> {
         if self.n > 0 {
