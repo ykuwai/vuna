@@ -66,8 +66,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, v.on_toggle_list, |a, tab| a
         .overlay_video_toggle_list(tab));
     on!(app, v.on_open_list, |a, tab| a.overlay_video_open_list(tab));
-    on_ref!(app, v.on_pick_chapter, |a, index| a
-        .overlay_video_pick_chapter(index));
     on!(app, v.on_seek_hover, |a, p| if page(a) {
         a.overlay_video_seek_hover(p)
     } else {
