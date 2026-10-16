@@ -175,11 +175,12 @@ fn adopt_desktop_cursor() {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // A panic of any mode, the MCP bridge's too, goes to the crash log.
+    crashlog::install();
     // Before anything else (logging to stdout, single-instance forwarding): `vuna mcp`.
     if std::env::args_os().nth(1).is_some_and(|a| a == "mcp") {
         return run_mcp_bridge();
     }
-    crashlog::install();
     app::limit_malloc_arenas();
 
     init_logging(false);
