@@ -28,23 +28,12 @@
 
 use super::command;
 use super::locate::Caps;
-use super::{COPY_END, Ffmpeg, TempFiles, free_space, push};
-use crate::backend::{CancelFlag, ExportError, ExportOptions, ExportRequest, Progress, Stage};
+use super::{COPY_END, Cut, Ffmpeg, TempFiles, free_space, push};
+use crate::backend::{CancelFlag, ExportError, Progress, Stage};
 use crate::index::{MediaIndex, NO_TS, StreamInfo, StreamKind};
-use crate::naming::Container;
 use crate::plan::{ExportPlan, PacketRange, Selector, StreamPlan, VideoPiece};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-
-/// What one smart export works on.
-pub(super) struct Job<'a> {
-    pub request: &'a ExportRequest,
-    pub container: &'a Container,
-    pub dir: &'a Path,
-    pub out: &'a Path,
-    pub chapters: Option<&'a Path>,
-    pub options: &'a ExportOptions,
-}
 
 /// Seconds of slack when a time is compared with a frame's presentation time.
 const EPS: f64 = 1e-6;
@@ -508,7 +497,7 @@ fn concat_list(pieces: &[(PathBuf, f64)]) -> String {
 fn join_args(
     plan: &ExportPlan,
     index: &MediaIndex,
-    job: &Job<'_>,
+    job: &Cut<'_>,
     list: &Path,
     rotation: Option<f64>,
 ) -> Vec<OsString> {
@@ -605,7 +594,7 @@ fn temp_error(dir: &Path, e: std::io::Error) -> ExportError {
 
 pub(super) fn run(
     ff: &Ffmpeg,
-    job: &Job<'_>,
+    job: &Cut<'_>,
     files: &mut TempFiles,
     progress: &mut dyn FnMut(Progress),
     cancel: &CancelFlag,

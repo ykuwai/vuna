@@ -318,7 +318,7 @@ mod tests {
     const DEAD: u32 = 999_001;
 
     fn temp(dir: &Path, pid: u32, n: u32) -> PathBuf {
-        dir.join(format!(".clip cut.mp4.vuna-tmp-{pid}-{n}"))
+        dir.join(format!(".clip edit.mp4.vuna-tmp-{pid}-{n}"))
     }
 
     fn book_of(file: &Path) -> Book {
@@ -351,12 +351,12 @@ mod tests {
         let d = Path::new("/videos");
         assert!(is_temp_name_of(&temp(d, 12, 0), 12));
         assert!(is_temp_name_of(
-            &d.join(".clip cut.mp4.part3.vuna-tmp-12-40"),
+            &d.join(".clip edit.mp4.part3.vuna-tmp-12-40"),
             12
         ));
         assert!(!is_temp_name_of(&temp(d, 12, 0), 13));
         assert!(!is_temp_name_of(&d.join("clip.mp4"), 12));
-        assert!(!is_temp_name_of(&d.join("clip cut.mp4.vuna-tmp-12-0"), 12));
+        assert!(!is_temp_name_of(&d.join("clip edit.mp4.vuna-tmp-12-0"), 12));
         assert!(!is_temp_name_of(&d.join(".vuna-tmp-12-0"), 12));
         assert!(!is_temp_name_of(&d.join(".a.vuna-tmp-12-"), 12));
         assert!(!is_temp_name_of(&d.join(".a.vuna-tmp-12-1x"), 12));

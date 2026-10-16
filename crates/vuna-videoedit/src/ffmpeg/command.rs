@@ -288,7 +288,7 @@ pub(super) fn finish(args: &mut Vec<OsString>, container: &Container, out: &Path
     args.push(out.into());
 }
 
-/// The full argument list (without the program and the [`base_args`]) of a fast mode export of
+/// The full argument list (without the program and the options of every run) of a fast mode export of
 /// `source` into `out`; `chapters` is an ffmetadata file with the plan's chapters, if any.
 pub fn fast_args(
     plan: &ExportPlan,

@@ -647,7 +647,7 @@ pub fn read_extra(extra: &Map<String, Value>) -> Vec<OverlayClip> {
 }
 
 /// Writes `list` into the sidecar's fields, keeping the items this build cannot read and the
-/// block's other fields ([`sidecar::write_block`]).
+/// block's other fields.
 pub fn write_extra(extra: &mut Map<String, Value>, list: &[OverlayClip]) {
     let items = list
         .iter()

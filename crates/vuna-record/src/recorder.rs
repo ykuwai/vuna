@@ -249,12 +249,14 @@ pub struct TakeSummary {
     /// manual offset setting.
     pub input_latency: Duration,
     pub latency_estimated: bool,
-    /// Always [`FILE_RATE`].
+    /// Always 48 kHz.
     pub sample_rate: u32,
     pub frames: u64,
     pub duration: Duration,
     pub device_rate: u32,
-    /// See [`CoreStats::measured_rate`].
+    /// The device's rate as measured against the monotonic clock over the take, when it
+    /// lasted long enough to say (at least 2 s): off the nominal rate by the device clock's
+    /// drift, typically tens of parts per million.
     pub measured_device_rate: Option<f64>,
     /// Frames lost after the start (the writer fell behind) and written as silence.
     pub dropped_frames: u64,
@@ -269,8 +271,8 @@ pub struct TakeSummary {
     /// Writing stopped early (the disk is full, the 4 GiB a WAV file holds were reached): the
     /// file holds what was written before, and is published all the same.
     pub warning: Option<RecordError>,
-    /// Frames of silence put in where the device delivered nothing for a while (see
-    /// [`CoreStats::gap_frames`]), part of `dropped_frames`.
+    /// Frames of silence put in where the device delivered nothing for a while (its blocks'
+    /// capture times jumped ahead), part of `dropped_frames`.
     pub gap_frames: u64,
 }
 
