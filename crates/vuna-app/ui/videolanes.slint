@@ -391,6 +391,29 @@ export component Choice inherits RoundIconButton {
     tint: root.on ? Theme.accent-ink : Theme.text-muted;
 }
 
+// One of a row of choices.
+export struct ChoiceItem {
+    icon: image,
+    tip: string,
+}
+
+// A row of choices, `chosen` ringed (-1: none of them); `picked` says which was clicked.
+export component Choices inherits HorizontalLayout {
+    in property <[ChoiceItem]> items;
+    in property <int> chosen: -1;
+    callback picked(int);
+    spacing: 2px;
+    for c[i] in root.items: Choice {
+        icon: c.icon;
+        tip: c.tip;
+        on: i == root.chosen;
+        clicked => {
+            root.picked(i);
+            KeyFocus.focus();
+        }
+    }
+}
+
 // Between groups of choices.
 export component ChoiceDivider inherits Rectangle {
     width: 9px;

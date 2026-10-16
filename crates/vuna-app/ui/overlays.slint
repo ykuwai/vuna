@@ -8,7 +8,7 @@
 
 import { Theme, KeyFocus } from "theme.slint";
 import { Icons } from "icons.slint";
-import { LaneBar, PictureBox, PictureBoxes, Inspector, ChoiceRow, Choice, ChoiceDivider, PanelSlider } from "videolanes.slint";
+import { LaneBar, PictureBox, PictureBoxes, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider } from "videolanes.slint";
 
 export global OverlayState {
     in property <[LaneBar]> bars;
@@ -75,89 +75,31 @@ export component OverlayFrames inherits PictureBoxes {
 export component OverlayInspector inherits Inspector {
     width: 330px;
     ChoiceRow {
-        Choice {
-            icon: Icons.place-full;
-            tip: @tr("The whole picture");
-            clicked => {
-                OverlayState.preset(0);
-                KeyFocus.focus();
-            }
-        }
-        Choice {
-            icon: Icons.place-left;
-            tip: @tr("The left half");
-            clicked => {
-                OverlayState.preset(1);
-                KeyFocus.focus();
-            }
-        }
-        Choice {
-            icon: Icons.place-right;
-            tip: @tr("The right half");
-            clicked => {
-                OverlayState.preset(2);
-                KeyFocus.focus();
-            }
-        }
-        Choice {
-            icon: Icons.place-bottom-right;
-            tip: @tr("Bottom right");
-            clicked => {
-                OverlayState.preset(3);
-                KeyFocus.focus();
-            }
-        }
-        Choice {
-            icon: Icons.place-bottom-left;
-            tip: @tr("Bottom left");
-            clicked => {
-                OverlayState.preset(4);
-                KeyFocus.focus();
-            }
-        }
-        Choice {
-            icon: Icons.place-top-right;
-            tip: @tr("Top right");
-            clicked => {
-                OverlayState.preset(5);
-                KeyFocus.focus();
-            }
-        }
-        Choice {
-            icon: Icons.place-top-left;
-            tip: @tr("Top left");
-            clicked => {
-                OverlayState.preset(6);
-                KeyFocus.focus();
+        Choices {
+            items: [
+                { icon: Icons.place-full, tip: @tr("The whole picture") },
+                { icon: Icons.place-left, tip: @tr("The left half") },
+                { icon: Icons.place-right, tip: @tr("The right half") },
+                { icon: Icons.place-bottom-right, tip: @tr("Bottom right") },
+                { icon: Icons.place-bottom-left, tip: @tr("Bottom left") },
+                { icon: Icons.place-top-right, tip: @tr("Top right") },
+                { icon: Icons.place-top-left, tip: @tr("Top left") },
+            ];
+            picked(i) => {
+                OverlayState.preset(i);
             }
         }
     }
     ChoiceRow {
-        Choice {
-            icon: Icons.fit-contain;
-            tip: @tr("Show all of it");
-            on: OverlayState.fit == 0;
-            clicked => {
-                OverlayState.set-fit(0);
-                KeyFocus.focus();
-            }
-        }
-        Choice {
-            icon: Icons.fit-cover;
-            tip: @tr("Fill the rectangle (its edges are cut off)");
-            on: OverlayState.fit == 1;
-            clicked => {
-                OverlayState.set-fit(1);
-                KeyFocus.focus();
-            }
-        }
-        Choice {
-            icon: Icons.fit-stretch;
-            tip: @tr("Stretch to the rectangle");
-            on: OverlayState.fit == 2;
-            clicked => {
-                OverlayState.set-fit(2);
-                KeyFocus.focus();
+        Choices {
+            items: [
+                { icon: Icons.fit-contain, tip: @tr("Show all of it") },
+                { icon: Icons.fit-cover, tip: @tr("Fill the rectangle (its edges are cut off)") },
+                { icon: Icons.fit-stretch, tip: @tr("Stretch to the rectangle") },
+            ];
+            chosen: OverlayState.fit;
+            picked(i) => {
+                OverlayState.set-fit(i);
             }
         }
         ChoiceDivider { }
