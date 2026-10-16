@@ -522,8 +522,28 @@ impl App {
         }
         if let Some(store) = edit_store() {
             store.forget(path);
+            // Only a row went: said, with "undo" for a few seconds.
+            self.offer_unforget(path.to_path_buf());
         }
         self.video_edits_refresh();
+    }
+
+    /// "Undo" after a row was taken off the page: it comes back as it was, when the edit is
+    /// still saved next to the video.
+    pub(crate) fn video_edits_unforget(&mut self, path: &Path) {
+        if edit_store().is_some_and(|s| s.relist(path)) {
+            self.video_edits_refresh();
+        }
+    }
+
+    /// The trash of a row: the question "delete the edit (and its N recordings)?" opens on it.
+    fn video_edits_ask_discard(&mut self, row: i32) {
+        let Some(path) = self.listed_edit(row) else { return };
+        let takes = super::close_ask::take_count(&path);
+        let ui = self.ui();
+        let state = ui.global::<VideoEditsState>();
+        state.set_confirm_takes(i32::try_from(takes).unwrap_or(i32::MAX));
+        state.set_confirm(row);
     }
 
     /// Throws the cuts away: the sidecar goes and so does the row. An editor open on the video
@@ -673,6 +693,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     pages.on_forget(move |row| a.borrow_mut().video_edits_forget(row));
     let a = app.clone();
     pages.on_discard(move |row| a.borrow_mut().video_edits_discard(row));
+    let a = app.clone();
+    pages.on_ask_discard(move |row| a.borrow_mut().video_edits_ask_discard(row));
     let a = app.clone();
     pages.on_set_sort(move |index| a.borrow_mut().video_edits_set_sort(index));
     let a = app.clone();

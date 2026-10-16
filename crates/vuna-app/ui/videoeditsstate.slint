@@ -31,12 +31,16 @@ export global VideoEditsState {
     in-out property <bool> archive-open;
     // The row waiting for "discard the edit?" (-1 none).
     in-out property <int> confirm: -1;
+    // The recordings that discarding that row deletes with it.
+    in property <int> confirm-takes;
     // The row that was just archived or brought back (-1 none): lit for a moment.
     in property <int> flash: -1;
     callback open(int);
     callback archive(int);        // archives, or brings an archived one back
     callback forget(int);
     callback discard(int);
+    // The trash of a row: its recordings are counted, then the question opens (`confirm`).
+    callback ask-discard(int);
     callback menu(int, length, length);
     callback set-sort(int);
     // The section was opened or closed by the user.

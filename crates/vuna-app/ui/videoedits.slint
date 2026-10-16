@@ -88,10 +88,19 @@ component EditActions inherits HorizontalLayout {
                     root.hovered = self.hovered;
                 }
                 icon: Icons.close;
-                tip: @tr("Remove from this list");
+                tip: @tr("Remove from this list (the edit stays saved)");
                 clicked => {
                     VideoEditsState.forget(root.index);
                 }
+            }
+        }
+        // The one that deletes stands apart from the two that only move the row.
+        Rectangle {
+            width: 13px;
+            Rectangle {
+                width: 1px;
+                height: 18px;
+                background: root.over ? Theme.over-fg.transparentize(60%) : Theme.divider;
             }
         }
         VerticalLayout {
@@ -102,9 +111,10 @@ component EditActions inherits HorizontalLayout {
                     root.hovered = self.hovered;
                 }
                 icon: Icons.delete;
+                tint: Theme.danger-text;
                 tip: @tr("Discard the edit");
                 clicked => {
-                    VideoEditsState.confirm = root.index;
+                    VideoEditsState.ask-discard(root.index);
                 }
             }
         }
@@ -114,7 +124,7 @@ component EditActions inherits HorizontalLayout {
         if !root.over: VerticalLayout {
             alignment: center;
             Text {
-                text: @tr("Delete the edit and its recordings?");
+                text: VideoEditsState.confirm-takes > 0 ? @tr("Delete the edit and its recordings ({0})?", VideoEditsState.confirm-takes) : @tr("Delete the edit?");
                 color: Theme.danger-text;
                 font-size: Theme.font-label;
                 horizontal-alignment: right;
