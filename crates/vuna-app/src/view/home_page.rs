@@ -276,6 +276,14 @@ pub(super) fn sync_history(app: &App) {
     let identity = page_identity(app, &home);
     if matches!(app.page, Page::VideoEdits) {
         crate::edit_host::sync_video_edits_page(app);
+    } else {
+        // An archive opened the archived edits for that visit only: another page puts back
+        // what the user chose for the section.
+        let open = app.prefs.borrow().video_edits_archive_open;
+        let state = ui.global::<crate::VideoEditsState>();
+        if state.get_archive_open() != open {
+            state.set_archive_open(open);
+        }
     }
     let suggested = home
         .suggested
