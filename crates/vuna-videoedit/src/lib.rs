@@ -31,6 +31,7 @@
 
 pub mod audio;
 pub mod backend;
+pub mod cleanup;
 pub mod edl;
 pub mod ffmpeg;
 pub mod index;
