@@ -47,7 +47,7 @@ impl TailMode {
 /// not count: they make no sound to run on.
 pub fn sound_end(audio: &AudioTimeline) -> f64 {
     (0..audio.clips.len())
-        .filter(|&i| audio.clip_heard(i))
+        .filter(|&i| audio.clip_heard(i) && !audio.clip_silent(i))
         .map(|i| audio.clips[i].end())
         .filter(|e| e.is_finite())
         .fold(0.0, f64::max)

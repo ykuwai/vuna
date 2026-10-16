@@ -39,6 +39,7 @@ pub enum EditState {
 
 /// The file's content.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "RawSidecar", into = "RawSidecar")]
 pub struct Sidecar {
     #[serde(default = "first_version")]
     pub version: u32,
@@ -62,8 +63,105 @@ pub struct Sidecar {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<TailMode>,
     /// Fields written by a newer vuna, kept as they are.
-    #[serde(flatten)]
     pub extra: Map<String, Value>,
+    /// Fields of single segments written by a newer vuna, by the segment's `(start, end)`: put
+    /// back on a segment with the same ends when the file is written again.
+    pub segment_extra: Vec<SegmentExtra>,
+}
+
+/// The fields a newer vuna wrote on one segment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SegmentExtra {
+    pub start: f64,
+    pub end: f64,
+    pub extra: Map<String, Value>,
+}
+
+/// One segment as the file has it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct RawSegment {
+    #[serde(flatten)]
+    seg: Segment,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+/// The file as written: [`Sidecar`] with its segments' own unknown fields in place.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct RawSidecar {
+    #[serde(default = "first_version")]
+    version: u32,
+    #[serde(default)]
+    state: EditState,
+    #[serde(default)]
+    modified: u64,
+    duration: f64,
+    segments: Vec<RawSegment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exported: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    audio: Option<AudioTimeline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tail: Option<TailMode>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+impl From<RawSidecar> for Sidecar {
+    fn from(r: RawSidecar) -> Sidecar {
+        let segment_extra = r
+            .segments
+            .iter()
+            .filter(|s| !s.extra.is_empty())
+            .map(|s| SegmentExtra {
+                start: s.seg.start,
+                end: s.seg.end,
+                extra: s.extra.clone(),
+            })
+            .collect();
+        Sidecar {
+            version: r.version,
+            state: r.state,
+            modified: r.modified,
+            duration: r.duration,
+            segments: r.segments.into_iter().map(|s| s.seg).collect(),
+            exported: r.exported,
+            audio: r.audio,
+            tail: r.tail,
+            extra: r.extra,
+            segment_extra,
+        }
+    }
+}
+
+impl From<Sidecar> for RawSidecar {
+    fn from(s: Sidecar) -> RawSidecar {
+        let same = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        let segments = s
+            .segments
+            .iter()
+            .map(|seg| RawSegment {
+                seg: *seg,
+                extra: s
+                    .segment_extra
+                    .iter()
+                    .find(|x| same(x.start, seg.start) && same(x.end, seg.end))
+                    .map(|x| x.extra.clone())
+                    .unwrap_or_default(),
+            })
+            .collect();
+        RawSidecar {
+            version: s.version,
+            state: s.state,
+            modified: s.modified,
+            duration: s.duration,
+            segments,
+            exported: s.exported,
+            audio: s.audio,
+            tail: s.tail,
+            extra: s.extra,
+        }
+    }
 }
 
 fn first_version() -> u32 {
@@ -76,11 +174,41 @@ fn audio_of(edl: &EditList) -> Option<AudioTimeline> {
 
 /// The folder of `video`'s own files (recorded takes): `.<video file name>.vuna-edit` next to
 /// it. Hidden (a leading dot), so folder pages and the sidebar never list it.
+///
+/// A video whose name is too long for that (see [`MAX_NAME`]) gets a shorter one: the start of
+/// its name and a hash of all of it.
 pub fn files_dir(video: &Path) -> PathBuf {
     let mut name = std::ffi::OsString::from(".");
-    name.push(video.file_name().unwrap_or_default());
+    name.push(fitted_name(video, ".vuna-edit".len() + 1));
     name.push(".vuna-edit");
     video.with_file_name(name)
+}
+
+/// The longest file name (bytes) made here, with room left for a temporary name made from it
+/// (`.<name>.vuna-tmp-<pid>-<n>`, about 30 bytes more); most file systems allow 255.
+pub const MAX_NAME: usize = 200;
+
+/// The video's file name, or, when it and `extra` bytes more would be longer than [`MAX_NAME`],
+/// its first bytes (whole characters), `~` and 16 hex digits of a hash of the whole name.
+fn fitted_name(video: &Path, extra: usize) -> std::ffi::OsString {
+    let name = video.file_name().unwrap_or_default();
+    if name.len() + extra <= MAX_NAME {
+        return name.to_os_string();
+    }
+    let text = name.to_string_lossy();
+    let keep = MAX_NAME.saturating_sub(extra + 17).min(120);
+    let mut cut = keep.min(text.len());
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}~{:016x}", &text[..cut], fnv1a(name.as_encoded_bytes())).into()
+}
+
+/// FNV-1a, 64 bits: a hash that is the same in every build and on every system.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 /// Where takes recorded for `video` are written.
@@ -88,26 +216,153 @@ pub fn takes_dir(video: &Path) -> PathBuf {
     files_dir(video).join("takes")
 }
 
-/// Removes the takes recorded for `video` (the `.wav` files vuna wrote in [`takes_dir`]), then
-/// the folders if nothing else is in them. Nothing else is touched.
+/// Whether `name` is a take vuna recorded (`take-....wav`) or a temporary file vuna left
+/// (`.<name>.vuna-tmp-<pid>-<n>`, a take that was being written when vuna stopped).
+fn is_ours(name: &str) -> bool {
+    let wav = name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(".wav");
+    (name.starts_with("take-") && wav) || (name.starts_with('.') && name.contains(".vuna-tmp-"))
+}
+
+/// Whether `p` is a real folder (not a link to one somewhere else).
+fn real_dir(p: &Path) -> io::Result<bool> {
+    match std::fs::symlink_metadata(p) {
+        Ok(m) => Ok(m.file_type().is_dir()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Removes the takes recorded for `video` (`take-*.wav` files vuna wrote in [`takes_dir`], and
+/// temporary takes left behind), then the folders if nothing else is in them. Nothing else is
+/// touched: other files stay (a `.wav` the user put there too), a folder that is a link to
+/// somewhere else is not followed (an error), and a file that cannot be removed (still open on
+/// Windows) does not stop the others: the first error is returned at the end.
 pub fn remove_takes(video: &Path) -> io::Result<()> {
+    let files = files_dir(video);
     let dir = takes_dir(video);
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let is_wav = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav"));
-        if is_wav && entry.file_type().is_ok_and(|t| t.is_file()) {
-            std::fs::remove_file(&p)?;
+    for d in [&files, &dir] {
+        if std::fs::symlink_metadata(d).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(io::Error::other(format!(
+                "{} is a link, not followed",
+                d.display()
+            )));
+        }
+    }
+    if !real_dir(&dir)? {
+        let _ = std::fs::remove_dir(&files);
+        return Ok(());
+    }
+    let mut first_error: Option<io::Error> = None;
+    for entry in std::fs::read_dir(&dir)?.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !is_ours(name) || !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        if let Err(e) = std::fs::remove_file(entry.path()) {
+            tracing::warn!("take {} not removed: {e}", entry.path().display());
+            first_error.get_or_insert(e);
         }
     }
     // Only empty folders go.
     let _ = std::fs::remove_dir(&dir);
-    let _ = std::fs::remove_dir(files_dir(video));
-    Ok(())
+    let _ = std::fs::remove_dir(&files);
+    first_error.map_or(Ok(()), Err)
+}
+
+/// A take found half written by a vuna that stopped (crashed, killed) while recording, made
+/// whole by [`recover_takes`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecoveredTake {
+    /// The take, now under a `take-....wav` name in [`takes_dir`].
+    pub path: PathBuf,
+    /// Its length, seconds.
+    pub secs: f64,
+}
+
+/// Finds the takes of `video` that a vuna no longer running was writing (temporary files of
+/// a dead process in [`takes_dir`]), makes each a whole WAV file (the sizes in its header are
+/// set from what is in the file: a crash leaves them at 0 or unknown) and gives it a free
+/// `take-....wav` name. Returns them, for the editor to offer as clips; a file that is not a
+/// WAV it can mend is left alone. Temporary files of a running vuna (this one included) are not
+/// touched.
+pub fn recover_takes(video: &Path) -> io::Result<Vec<RecoveredTake>> {
+    let dir = takes_dir(video);
+    if !real_dir(&dir)? {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(&dir)?.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some((base, pid)) = temp_take(name) else {
+            continue;
+        };
+        if pid == std::process::id() || crate::leftovers::pid_alive(pid) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(secs) = crate::wav::mend(&path) else {
+            continue;
+        };
+        let stem = base.trim_end_matches(".wav").trim_end_matches(".WAV");
+        for n in 1..1000 {
+            let dest = if n == 1 {
+                dir.join(format!("{stem}.wav"))
+            } else {
+                dir.join(format!("{stem}-r{n}.wav"))
+            };
+            match vuna_edit::publish_new_file(&path, &dest) {
+                Ok(()) => {
+                    out.push(RecoveredTake { path: dest, secs });
+                    break;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `(take name, pid)` of a temporary take `.take-....wav.vuna-tmp-<pid>-<n>`.
+fn temp_take(name: &str) -> Option<(&str, u32)> {
+    let rest = name.strip_prefix('.')?;
+    let (base, tail) = rest.rsplit_once(".vuna-tmp-")?;
+    if !base.starts_with("take-") {
+        return None;
+    }
+    let pid = tail.split('-').next()?.parse().ok()?;
+    Some((base, pid))
+}
+
+/// Hides `dir` in Explorer on Windows (its leading dot hides it elsewhere): call it on
+/// [`files_dir`] after creating it. Does nothing on other systems.
+pub fn hide_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_HIDDEN, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW,
+        };
+        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: `wide` is a NUL terminated UTF-16 path that lives across both calls.
+        unsafe {
+            let now = GetFileAttributesW(wide.as_ptr());
+            if now == INVALID_FILE_ATTRIBUTES {
+                return Err(io::Error::last_os_error());
+            }
+            if SetFileAttributesW(wide.as_ptr(), now | FILE_ATTRIBUTE_HIDDEN) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        Ok(())
+    }
 }
 
 /// Seconds since 1970.
@@ -117,8 +372,17 @@ pub fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The sidecar of `video`: its name with [`SUFFIX`], in the same folder.
+/// The sidecar of `video`: its name with [`SUFFIX`], in the same folder. A name too long for
+/// that is shortened (its start and a hash of all of it, see [`MAX_NAME`]); [`read`] also looks
+/// under the plain name.
 pub fn path_for(video: &Path) -> PathBuf {
+    let mut name = fitted_name(video, SUFFIX.len());
+    name.push(SUFFIX);
+    video.with_file_name(name)
+}
+
+/// The sidecar's plain name (the video's name and [`SUFFIX`]) whatever its length.
+fn plain_path_for(video: &Path) -> PathBuf {
     let mut name = video.file_name().unwrap_or_default().to_os_string();
     name.push(SUFFIX);
     video.with_file_name(name)
@@ -146,15 +410,38 @@ impl Sidecar {
             audio: audio_of(edl),
             tail: Some(edl.tail_mode()),
             extra,
+            segment_extra: Vec::new(),
         }
     }
 
     /// This sidecar with the content of `edl` and `state`, changed now. Fields this build does not
     /// know are kept, and so is the version when it is newer than this build's.
+    ///
+    /// When this sidecar's own segments are no edit list this build can read
+    /// ([`Sidecar::edit_list`] is `None`), `edl` cannot have come from them: its segments and
+    /// sound are not written over the ones kept here (which would lose them); only the state
+    /// changes. Use [`Sidecar::try_updated`] to be told.
     pub fn updated(&self, edl: &EditList, state: EditState) -> Sidecar {
+        match self.try_updated(edl, state) {
+            Ok(sc) => sc,
+            Err(_) => Sidecar {
+                state,
+                modified: now_secs(),
+                ..self.clone()
+            },
+        }
+    }
+
+    /// [`Sidecar::updated`], or an error when this sidecar's segments are no edit list this
+    /// build can read (the caller should set the file aside with [`quarantine`] before it
+    /// writes anything else there).
+    pub fn try_updated(&self, edl: &EditList, state: EditState) -> Result<Sidecar, ReadError> {
+        if self.edit_list().is_none() {
+            return Err(ReadError::Unadoptable);
+        }
         let mut extra = self.extra.clone();
         crate::overlay::write_extra(&mut extra, edl.overlays());
-        Sidecar {
+        Ok(Sidecar {
             version: self.version.max(VERSION),
             state,
             modified: now_secs(),
@@ -164,7 +451,28 @@ impl Sidecar {
             audio: audio_of(edl),
             tail: Some(edl.tail_mode()),
             extra,
-        }
+            segment_extra: self.segment_extra.clone(),
+        })
+    }
+
+    /// Whether this sidecar holds nothing worth keeping: one kept segment over the video (or
+    /// all kept), the sound untouched, nothing exported, and no other field but empty blocks of
+    /// masks and overlays. A sidecar with fields of a newer vuna is never empty: deleting it
+    /// when this build's edit goes back to nothing would lose them.
+    pub fn is_empty_edit(&self) -> bool {
+        let empty_block = |v: &Value| {
+            v.get("items")
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty)
+        };
+        self.segments.iter().all(|s| s.kept)
+            && self.audio.as_ref().is_none_or(|a| !a.has_content())
+            && self.exported.is_none()
+            && self.segment_extra.is_empty()
+            && self
+                .extra
+                .iter()
+                .all(|(k, v)| (k == crate::mask::KEY || k == crate::overlay::KEY) && empty_block(v))
     }
 
     /// The edit list with its sound and the videos over its picture, or `None` when the segments
@@ -192,17 +500,99 @@ impl Sidecar {
     }
 }
 
-/// Reads the sidecar of `video`: `Ok(None)` when there is none, an error when it cannot be read
-/// or is not a sidecar.
-pub fn read(video: &Path) -> io::Result<Option<Sidecar>> {
-    let bytes = match std::fs::read(path_for(video)) {
-        Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+/// Why a sidecar could not be read or used.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadError {
+    /// The file is there but could not be read (permissions, a disk error).
+    #[error("the edit file could not be read: {0}")]
+    Unreadable(io::Error),
+    /// The file is not a sidecar this build can read (damaged, cut short).
+    #[error("the edit file is not valid: {0}")]
+    Invalid(serde_json::Error),
+    /// The file was written by a newer vuna in a form this build cannot read.
+    #[error("the edit file was written by a newer vuna (version {version})")]
+    TooNew { version: u64 },
+    /// The file was read but its segments are no edit list this build can use.
+    #[error("the edit file's cuts cannot be used")]
+    Unadoptable,
+}
+
+impl ReadError {
+    /// Whether the file should be set aside ([`quarantine`]) before anything is written there:
+    /// it holds something this build cannot read.
+    pub fn should_quarantine(&self) -> bool {
+        !matches!(self, ReadError::Unreadable(_))
+    }
+}
+
+impl From<ReadError> for io::Error {
+    fn from(e: ReadError) -> io::Error {
+        match e {
+            ReadError::Unreadable(e) => e,
+            other => io::Error::new(io::ErrorKind::InvalidData, other.to_string()),
+        }
+    }
+}
+
+/// Reads the sidecar of `video`: `Ok(None)` when there is none, an error saying why when it
+/// cannot be read or is not a sidecar this build can read. Never overwrite a sidecar that gave
+/// an error: set it aside with [`quarantine`] first.
+pub fn read(video: &Path) -> Result<Option<Sidecar>, ReadError> {
+    let mut found = None;
+    for p in [path_for(video), plain_path_for(video)] {
+        match std::fs::read(&p) {
+            Ok(b) => {
+                found = Some(b);
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            // A name too long for this file system is no file.
+            Err(e) if e.kind() == io::ErrorKind::InvalidFilename => continue,
+            Err(e) => return Err(ReadError::Unreadable(e)),
+        }
+    }
+    let Some(bytes) = found else { return Ok(None) };
+    match serde_json::from_slice(&bytes) {
+        Ok(sc) => Ok(Some(sc)),
+        Err(e) => {
+            let version = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|v| v.get("version").and_then(Value::as_u64));
+            match version {
+                Some(v) if v > u64::from(VERSION) => Err(ReadError::TooNew { version: v }),
+                _ => Err(ReadError::Invalid(e)),
+            }
+        }
+    }
+}
+
+/// Sets the sidecar of `video` aside, renamed to `<its name>.bad-<unix seconds>` (with `-<n>`
+/// when that is taken), so nothing written later replaces what could not be read. Returns the
+/// new name. No sidecar is an error of kind `NotFound`.
+pub fn quarantine(video: &Path) -> io::Result<PathBuf> {
+    let path = [path_for(video), plain_path_for(video)]
+        .into_iter()
+        .find(|p| p.symlink_metadata().is_ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no edit file"))?;
+    let stamp = now_secs();
+    for n in 0..1000 {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(if n == 0 {
+            format!(".bad-{stamp}")
+        } else {
+            format!(".bad-{stamp}-{n}")
+        });
+        let dest = path.with_file_name(name);
+        if dest.symlink_metadata().is_ok() {
+            continue;
+        }
+        std::fs::rename(&path, &dest)?;
+        return Ok(dest);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free name to set the edit file aside",
+    ))
 }
 
 /// Writes the sidecar of `video`, replacing the one there.
@@ -213,10 +603,18 @@ pub fn write(video: &Path, sidecar: &Sidecar) -> io::Result<()> {
 
 /// Removes the sidecar of `video`. Nothing there is not an error.
 pub fn remove(video: &Path) -> io::Result<()> {
-    match std::fs::remove_file(path_for(video)) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+    for p in [path_for(video), plain_path_for(video)] {
+        match std::fs::remove_file(p) {
+            Err(e)
+                if e.kind() != io::ErrorKind::NotFound
+                    && e.kind() != io::ErrorKind::InvalidFilename =>
+            {
+                return Err(e);
+            }
+            _ => {}
+        }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -463,17 +861,197 @@ mod tests {
             dir.path().join(".clip.mp4.vuna-edit").join("takes")
         );
         std::fs::create_dir_all(takes_dir(&video)).unwrap();
-        std::fs::write(takes_dir(&video).join("1.wav"), b"RIFF").unwrap();
+        std::fs::write(takes_dir(&video).join("take-1.wav"), b"RIFF").unwrap();
+        std::fs::write(
+            takes_dir(&video).join(".take-2.wav.vuna-tmp-99999999-0"),
+            b"RIFF",
+        )
+        .unwrap();
         remove_takes(&video).unwrap();
         assert!(!files_dir(&video).exists());
-        // A file vuna did not write keeps its folder.
+        // Files vuna did not write stay, a .wav of the user's too, and keep their folder.
         std::fs::create_dir_all(takes_dir(&video)).unwrap();
-        std::fs::write(takes_dir(&video).join("2.wav"), b"RIFF").unwrap();
+        std::fs::write(takes_dir(&video).join("take-3.WAV"), b"RIFF").unwrap();
+        std::fs::write(takes_dir(&video).join("my narration backup.WAV"), b"RIFF").unwrap();
         std::fs::write(takes_dir(&video).join("notes.txt"), b"mine").unwrap();
         remove_takes(&video).unwrap();
         assert!(takes_dir(&video).join("notes.txt").exists());
-        assert!(!takes_dir(&video).join("2.wav").exists());
+        assert!(takes_dir(&video).join("my narration backup.WAV").exists());
+        assert!(!takes_dir(&video).join("take-3.WAV").exists());
         remove_takes(&dir.path().join("other.mp4")).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_takes_folder_that_is_a_link_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mine = dir.path().join("my recordings");
+        std::fs::create_dir(&mine).unwrap();
+        std::fs::write(mine.join("take-1.wav"), b"RIFF").unwrap();
+        let video = dir.path().join("clip.mp4");
+        std::fs::create_dir_all(files_dir(&video)).unwrap();
+        std::os::unix::fs::symlink(&mine, takes_dir(&video)).unwrap();
+        assert!(remove_takes(&video).is_err());
+        assert!(mine.join("take-1.wav").exists());
+        // The whole folder a link: the same.
+        let video2 = dir.path().join("clip2.mp4");
+        std::os::unix::fs::symlink(dir.path(), files_dir(&video2)).unwrap();
+        assert!(remove_takes(&video2).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_take_of_a_vuna_that_stopped_is_recovered() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        let takes = takes_dir(&video);
+        std::fs::create_dir_all(&takes).unwrap();
+        // A torn 16-bit mono 8 kHz WAV of half a second, from a process that is gone.
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF\0\0\0\0WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend([1, 0, 1, 0]);
+        wav.extend(8000u32.to_le_bytes());
+        wav.extend(16000u32.to_le_bytes());
+        wav.extend([2, 0, 16, 0]);
+        wav.extend(b"data\0\0\0\0");
+        wav.extend(vec![1u8; 8000]);
+        let dead = takes.join(".take-20261016-120000.wav.vuna-tmp-99999999-3");
+        std::fs::write(&dead, &wav).unwrap();
+        // One of this process: left alone.
+        let mine = takes.join(format!(
+            ".take-20261016-130000.wav.vuna-tmp-{}-0",
+            std::process::id()
+        ));
+        std::fs::write(&mine, &wav).unwrap();
+        let got = recover_takes(&video).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, takes.join("take-20261016-120000.wav"));
+        assert!((got[0].secs - 0.5).abs() < 1e-9);
+        assert!(!dead.exists() && mine.exists());
+        let b = std::fs::read(&got[0].path).unwrap();
+        assert_eq!(u32::from_le_bytes([b[40], b[41], b[42], b[43]]), 8000);
+    }
+
+    #[test]
+    fn a_damaged_or_newer_file_is_an_error_that_says_so_and_is_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        std::fs::write(path_for(&video), br#"{"duration": 10.0, "segm"#).unwrap();
+        assert!(matches!(read(&video), Err(ReadError::Invalid(_))));
+        std::fs::write(path_for(&video), br#"{"version": 99, "duration": "long"}"#).unwrap();
+        let err = read(&video).unwrap_err();
+        assert!(matches!(err, ReadError::TooNew { version: 99 }), "{err}");
+        assert!(err.should_quarantine());
+        let bad = quarantine(&video).unwrap();
+        assert!(
+            bad.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains(".vuna-edit.json.bad-")
+        );
+        assert!(read(&video).unwrap().is_none());
+        assert_eq!(
+            std::fs::read(&bad).unwrap(),
+            br#"{"version": 99, "duration": "long"}"#
+        );
+        // A second one is set aside next to it, not over it.
+        std::fs::write(path_for(&video), b"x").unwrap();
+        let bad2 = quarantine(&video).unwrap();
+        assert_ne!(bad, bad2);
+        assert!(bad.exists() && bad2.exists());
+    }
+
+    #[test]
+    fn cuts_that_cannot_be_read_are_not_written_over() {
+        let text = r#"{"version": 3, "duration": 10.0,
+            "segments": [{"start": 0.0, "end": 4.0, "kept": true}],
+            "audio": {"original": {"muted": true, "gain_db": 0.0}, "clips": []}}"#;
+        let sc: Sidecar = serde_json::from_str(text).unwrap();
+        assert!(sc.edit_list().is_none());
+        let fresh = cut();
+        assert!(matches!(
+            sc.try_updated(&fresh, EditState::Editing),
+            Err(ReadError::Unadoptable)
+        ));
+        let kept = sc.updated(&fresh, EditState::Exported);
+        assert_eq!(kept.segments, sc.segments);
+        assert_eq!(kept.audio, sc.audio);
+        assert_eq!(kept.state, EditState::Exported);
+    }
+
+    #[test]
+    fn a_segments_own_fields_survive_a_save() {
+        let text = r#"{"version": 7, "duration": 10.0,
+            "segments": [{"start": 0.0, "end": 4.0, "kept": true, "label": "intro"},
+                         {"start": 4.0, "end": 10.0, "kept": false}]}"#;
+        let sc: Sidecar = serde_json::from_str(text).unwrap();
+        let mut e = sc.edit_list().unwrap();
+        e.set_kept(1, true);
+        let v = serde_json::to_value(sc.updated(&e, EditState::Editing)).unwrap();
+        assert_eq!(v["segments"][0]["label"], "intro");
+        assert!(v["segments"][1].get("label").is_none());
+        assert_eq!(v["segments"][1]["kept"], true);
+    }
+
+    #[test]
+    fn an_edit_back_to_nothing_is_empty_unless_it_holds_more() {
+        let mut sc = Sidecar::new(&EditList::new(10.0), EditState::Editing);
+        assert!(sc.is_empty_edit());
+        crate::mask::write(&mut sc, &[]);
+        assert!(sc.is_empty_edit());
+        sc.extra.insert(
+            crate::mask::KEY.into(),
+            serde_json::json!({"version": 1, "items": []}),
+        );
+        assert!(sc.is_empty_edit(), "an empty masks block");
+        sc.extra.insert("stickers".into(), serde_json::json!([1]));
+        assert!(!sc.is_empty_edit(), "a newer vuna's field");
+        let mut sc = Sidecar::new(&EditList::new(10.0), EditState::Editing);
+        sc.exported = Some("clip cut.mp4".into());
+        assert!(!sc.is_empty_edit());
+        assert!(!Sidecar::new(&cut(), EditState::Editing).is_empty_edit());
+    }
+
+    #[test]
+    fn a_long_name_gets_a_short_sidecar_and_files_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("{}.mp4", "動画".repeat(40)); // 240 bytes
+        let video = dir.path().join(&name);
+        let sc_path = path_for(&video);
+        let n = sc_path.file_name().unwrap().len();
+        assert!(n <= MAX_NAME, "{n}");
+        assert!(is_sidecar(&sc_path));
+        assert!(files_dir(&video).file_name().unwrap().len() <= MAX_NAME);
+        // Written, read, removed.
+        write(&video, &Sidecar::new(&cut(), EditState::Editing)).unwrap();
+        assert!(read(&video).unwrap().is_some());
+        remove(&video).unwrap();
+        assert!(read(&video).unwrap().is_none());
+        // A short name stays as it is.
+        assert_eq!(
+            path_for(Path::new("/a/clip.mp4")),
+            PathBuf::from("/a/clip.mp4.vuna-edit.json")
+        );
+    }
+
+    #[test]
+    fn a_take_path_written_on_windows_reads_everywhere() {
+        let text = r#"{"version": 3, "duration": 10.0,
+            "segments": [{"start": 0.0, "end": 10.0, "kept": true}],
+            "audio": {"original": {"muted": false, "gain_db": 0.0},
+                      "clips": [{"id": 1, "file": ".clip.mp4.vuna-edit\\takes\\take-1.wav",
+                                 "source_in": 0.0, "source_out": 2.0, "at": 3.0,
+                                 "kind": "recording", "mode": "replace"}]}}"#;
+        let sc: Sidecar = serde_json::from_str(text).unwrap();
+        let list = sc.edit_list().unwrap();
+        let clip = &list.audio().clips[0];
+        assert_eq!(clip.file.file_name().unwrap(), "take-1.wav");
+        let v = serde_json::to_value(&sc).unwrap();
+        assert_eq!(
+            v["audio"]["clips"][0]["file"],
+            ".clip.mp4.vuna-edit/takes/take-1.wav"
+        );
     }
 
     #[test]

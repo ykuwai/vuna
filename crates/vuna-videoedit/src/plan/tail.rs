@@ -138,6 +138,8 @@ pub(super) fn extend(
             layout,
             start_secs: index.start_secs,
             cuts: p.kept.iter().map(|k| k.effective).collect(),
+            mono_clips: Vec::new(),
+            limit: true,
         });
         // The mix reads the source's sound from its start.
         p.seek_to = None;

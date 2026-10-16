@@ -144,6 +144,7 @@ pub struct OverlayClip {
     /// Unique within the edit; never reused.
     pub id: u64,
     /// The video file. A relative path is relative to the main video's folder.
+    #[serde(with = "crate::portable_path")]
     pub file: PathBuf,
     /// The used part of the file, seconds of its source time.
     pub source_in: f64,

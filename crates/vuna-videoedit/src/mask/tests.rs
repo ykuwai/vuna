@@ -196,8 +196,8 @@ fn a_still_rectangle_is_a_crop_and_an_overlay_and_a_still_colour_one_drawbox() {
     let g = filter_chain(std::slice::from_ref(&m), &pic, 0.0, None).unwrap();
     assert_eq!(
         g,
-        "split[m0a][m0c];[m0c]crop=160:90:160:180,scale=10:6:flags=area,scale=160:90:flags=neighbor[m0f];\
-         [m0a][m0f]overlay=x=160:y=180:format=yuv420:enable='gte(t,0.9995)*lt(t,2.9995)'"
+        "split=2[mmain][ms0];[ms0]crop=160:90:160:180,scale=10:6:flags=area,scale=160:90:flags=neighbor[m0f];\
+         [mmain][m0f]overlay=x=160:y=180:format=yuv420:enable='gte(t,0.9995)*lt(t,2.9995)'"
     );
     let solid = Mask::new(
         2,
@@ -218,7 +218,7 @@ fn a_still_rectangle_is_a_crop_and_an_overlay_and_a_still_colour_one_drawbox() {
     assert!(filter_chain(&[], &pic, 0.0, None).is_none());
     // Two masks are chained through a label.
     let g = labelled_chain(&[m, solid], &pic, 0.0, None, "[0:0]", "[vm]").unwrap();
-    assert!(g.starts_with("[0:0]split[m0a][m0c];"), "{g}");
+    assert!(g.starts_with("[0:0]split=2[mmain][ms0];"), "{g}");
     assert!(g.contains("[m0o];[m0o]drawbox="), "{g}");
     assert!(g.ends_with("[vm]"), "{g}");
 }

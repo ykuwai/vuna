@@ -735,14 +735,30 @@ fn effect(kind: &MaskKind, b: PixelBox) -> String {
     }
 }
 
-/// The filters of one mask: from `input` (a label like `[x]`, or empty for the chain's own
-/// input) to `output` (a label, or empty).
+/// Whether a mask is drawn by a single `drawbox` on the frames (a still solid rectangle) and
+/// needs no copy of them.
+fn drawbox_only(m: &Mask) -> bool {
+    !m.moves()
+        && m.shape == MaskShape::Rect
+        && m.feather <= 0.0
+        && matches!(m.kind, MaskKind::Solid { .. })
+}
+
+/// The filters of one mask: drawn on the frames from `input` (a label like `[x]`, or empty for
+/// the chain's own input) out to `output` (a label, or empty), its effect made from the copy of
+/// the source frames `src` (unused by a [`drawbox_only`] mask).
+///
+/// Every mask takes its copy from one `split` of the chain's input rather than splitting the
+/// frames it gets: a chain of masks each splitting and overlaying the previous one's output
+/// makes libavfilter's frame requests double with every mask (14 masks took a minute before a
+/// frame came out, 30 never finished).
 fn mask_filters(
     m: &Mask,
     i: usize,
     pic: &Picture,
     offset: f64,
     input: &str,
+    src: &str,
     output: &str,
 ) -> Option<String> {
     let (fw, fh) = (pic.width, pic.height);
@@ -779,7 +795,7 @@ fn mask_filters(
             num(alpha)
         ));
     }
-    let (a, c, f) = (format!("[m{i}a]"), format!("[m{i}c]"), format!("[m{i}f]"));
+    let f = format!("[m{i}f]");
     // ffmpeg's `crop` takes an odd size (`exact`) except one as long as an odd frame: such a
     // frame is padded to even sizes first (the padding is cropped away again).
     let crop = if b.w % 2 == 1 || b.h % 2 == 1 {
@@ -797,7 +813,7 @@ fn mask_filters(
     let overlay_format = if pic.ten_bit { "yuv420p10" } else { "yuv420" };
     if still {
         return Some(format!(
-            "{input}split{a}{c};{c}{crop},{fx}{f};{a}{f}overlay=x={}:y={}:format={overlay_format}:enable='{en}'{output}",
+            "{src}{crop},{fx}{f};{input}{f}overlay=x={}:y={}:format={overlay_format}:enable='{en}'{output}",
             b.x, b.y
         ));
     }
@@ -862,9 +878,9 @@ fn mask_filters(
         "yuva420p"
     };
     Some(format!(
-        "{input}split{a}{c};{c}{crop},split{f}{d};{f}{fx},format={alpha_format}[m{i}e];\
+        "{src}{crop},split{f}{d};{f}{fx},format={alpha_format}[m{i}e];\
          {d}scale={mw}:{mh},format=gray,geq=lum='{expr}':enable='{en}'{soften},scale={}:{}:flags=bilinear{al};\
-         [m{i}e]{al}alphamerge{x};{a}{x}overlay=x={}:y={}:format={overlay_format}:enable='{en}'{output}",
+         [m{i}e]{al}alphamerge{x};{input}{x}overlay=x={}:y={}:format={overlay_format}:enable='{en}'{output}",
         b.w, b.h, b.x, b.y
     ))
 }
@@ -959,31 +975,53 @@ fn chain(
     if strict && (pic.width < 2 || pic.height < 2) {
         return Err(MaskError::UnknownSize);
     }
+    if strict
+        && let Some(m) = chosen
+            .iter()
+            .find(|m| mask_filters(m, 0, pic, offset, "", "", "").is_none())
+    {
+        return Err(MaskError::Undrawable { id: m.id });
+    }
+    // Masks that draw nothing (lenient: no size) are left out.
+    let chosen: Vec<&Mask> = chosen
+        .iter()
+        .filter(|m| mask_filters(m, 0, pic, offset, "", "", "").is_some())
+        .collect();
+    if chosen.is_empty() {
+        return Ok(None);
+    }
     let mut parts: Vec<String> = Vec::new();
-    let mut drawn = false;
     let n = chosen.len();
+    // One copy of the input frames per mask that makes its effect from them, and the main line.
+    let copies = chosen.iter().filter(|m| !drawbox_only(m)).count();
+    let mut main = input.to_string();
+    if copies > 0 {
+        let mut split = format!("{input}split={}[mmain]", copies + 1);
+        for k in 0..copies {
+            let _ = write!(split, "[ms{k}]");
+        }
+        parts.push(split);
+        main = "[mmain]".to_string();
+    }
+    let mut copy = 0;
     for (i, m) in chosen.iter().enumerate() {
-        let from = if i == 0 {
-            input.to_string()
-        } else {
-            format!("[m{}o]", i - 1)
-        };
         let to = if i + 1 == n {
             output.to_string()
         } else {
             format!("[m{i}o]")
         };
-        match mask_filters(m, i, pic, offset, &from, &to) {
-            Some(f) => {
-                drawn = true;
-                parts.push(f);
-            }
-            None if strict => return Err(MaskError::Undrawable { id: m.id }),
-            // Keeps the chain connected: a mask that draws nothing passes its frames on.
-            None => parts.push(format!("{from}null{to}")),
+        let src = if drawbox_only(m) {
+            String::new()
+        } else {
+            copy += 1;
+            format!("[ms{}]", copy - 1)
+        };
+        if let Some(f) = mask_filters(m, i, pic, offset, &main, &src, &to) {
+            parts.push(f);
         }
+        main = to;
     }
-    Ok(drawn.then(|| parts.join(";")))
+    Ok(Some(parts.join(";")))
 }
 
 /// What a player's video filter (mpv's `vf`) is set to for `masks` on the video `index`

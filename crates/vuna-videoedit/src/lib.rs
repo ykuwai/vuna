@@ -41,10 +41,12 @@ pub mod naming;
 pub mod overlay;
 pub mod peaks;
 pub mod plan;
+pub mod portable_path;
 pub mod sidecar;
 pub mod store;
 pub mod tail;
 pub mod time;
+pub mod wav;
 
 pub use audio::{
     AudioClip, AudioTimeline, ClipKind, ClipMode, Layer, MAX_PERCENT, OriginalAudio, Piece, Track,
