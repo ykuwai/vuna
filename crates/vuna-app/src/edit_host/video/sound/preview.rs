@@ -1,0 +1,308 @@
+//! Hearing the edited sound while the result plays: the uncut mix rendered to a WAV file by
+//! ffmpeg on a worker (in the app's cache, again whenever the sound changes), played by mpv as an
+//! external audio track (`audio-add ... select`) for as long as the preview runs; the video's own
+//! track comes back after. (mpv cannot mix files live in a way that follows the editor's seeks.)
+
+use super::*;
+
+/// What `Editor::preview_sound` found to do about the player's sound.
+#[derive(Debug, PartialEq)]
+pub(in crate::edit_host::video) enum PreviewSound {
+    Idle,
+    /// Play this mix as the sound.
+    Attach(PathBuf),
+    /// A newer mix replaces the one playing.
+    Swap(PathBuf),
+    /// The preview is over: the video's own track (this id) comes back, and the mix file that
+    /// was attached.
+    Detach(Option<i64>, PathBuf),
+}
+
+/// What a render left: its file, or why there is none (ffmpeg's last words).
+pub(in crate::edit_host::video) type Rendered = Arc<Mutex<Option<Result<PathBuf, String>>>>;
+
+/// A render in progress: its timeline, its stop flag, and where its file lands.
+pub(in crate::edit_host::video) type Rendering = (AudioTimeline, CancelFlag, Rendered);
+
+/// The rendered mix for hearing the result.
+#[derive(Default)]
+pub(in crate::edit_host::video) struct Preview {
+    /// The newest file and the timeline it was made from.
+    pub(in crate::edit_host::video) ready: Option<(AudioTimeline, PathBuf)>,
+    /// A render in progress: its timeline, its stop flag, and where its file lands.
+    pub(in crate::edit_host::video) rendering: Option<Rendering>,
+    /// The mix plays in the player now: the video's own track to select again after, and the
+    /// file that was attached.
+    pub(in crate::edit_host::video) attached: Option<(Option<i64>, PathBuf)>,
+    /// The preview waits for its sound before it plays.
+    pub(in crate::edit_host::video) waiting: bool,
+    /// The timeline whose render failed: it is not made again (that would start ffmpeg on
+    /// every sync), and the preview plays the video's own sound, until the sound changes.
+    pub(in crate::edit_host::video) failed: Option<AudioTimeline>,
+}
+
+impl Editor {
+    /// What a render left: the newest mix (the one before goes, unless it is the one playing),
+    /// or a failure that is remembered for this sound and said under the strip.
+    pub(in crate::edit_host::video) fn rendered(
+        &mut self,
+        timeline: AudioTimeline,
+        result: Result<PathBuf, String>,
+    ) {
+        match result {
+            Ok(path) => {
+                self.sound.preview.failed = None;
+                if let Some((_, old)) = self.sound.preview.ready.replace((timeline, path))
+                    && self
+                        .sound
+                        .preview
+                        .attached
+                        .as_ref()
+                        .is_none_or(|(_, playing)| *playing != old)
+                {
+                    super::super::preview_files::remove(old);
+                }
+            }
+            Err(why) => {
+                self.sound.preview.failed = Some(timeline);
+                // The preview does not wait for a sound that will not come.
+                self.sound.preview.waiting = false;
+                self.sound.say(Message::MixFailed, why);
+            }
+        }
+        self.sound.stamp += 1;
+    }
+
+    /// The clip files that are not there (looked at again when the edit changes, never on
+    /// every sync).
+    pub(in crate::edit_host::video) fn missing_clips(&mut self) -> &[PathBuf] {
+        if self.sound.missing_for != Some(self.version) {
+            let dir = video_dir(self);
+            let mut missing: Vec<PathBuf> = Vec::new();
+            for c in &self.edl.audio().clips {
+                let file = c.resolved(&dir);
+                if !missing.contains(&file) && !file.is_file() {
+                    missing.push(file);
+                }
+            }
+            self.sound.missing = missing;
+            self.sound.missing_for = Some(self.version);
+        }
+        &self.sound.missing
+    }
+
+    /// The sound is asked for again (the result is played): a render that failed, or a clip
+    /// file that was missing, is tried once more.
+    pub(in crate::edit_host::video) fn sound_retry(&mut self) {
+        self.sound.preview.failed = None;
+        self.sound.missing_for = None;
+    }
+
+    /// Looks for the clip files again now (before an export or a render that would need them).
+    /// The first missing one, by name, when one is.
+    pub(in crate::edit_host::video) fn first_missing_clip(&mut self) -> Option<String> {
+        self.sound.missing_for = None;
+        self.missing_clips().first().map(|p| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| p.display().to_string())
+        })
+    }
+
+    /// Starts rendering the mix of the current sound when it changes the sound and no file of
+    /// it exists or is being made. Not while a clip is dragged or a take runs, not again for a
+    /// sound whose render failed, and not when a clip's file is missing (that is said instead).
+    pub(in crate::edit_host::video) fn want_preview_mix(&mut self) {
+        if self.sound.drag.is_some()
+            || self.sound.volume_drag.is_some()
+            || self.sound.record.is_some()
+        {
+            return;
+        }
+        let Some(index) = self.index.clone() else {
+            return;
+        };
+        let Some(timeline) = plan_audio(self) else {
+            return;
+        };
+        if self.sound.preview.failed.as_ref() == Some(&timeline) {
+            return;
+        }
+        if let Some(name) = self
+            .missing_clips()
+            .first()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+        {
+            self.sound.preview.failed = Some(timeline);
+            self.sound.preview.waiting = false;
+            self.sound.say(Message::ClipMissing, name);
+            return;
+        }
+        if self
+            .sound
+            .preview
+            .ready
+            .as_ref()
+            .is_some_and(|(t, _)| *t == timeline)
+            || self
+                .sound
+                .preview
+                .rendering
+                .as_ref()
+                .is_some_and(|(t, _, _)| *t == timeline)
+        {
+            return;
+        }
+        if let Some((_, c, _)) = self.sound.preview.rendering.take() {
+            c.cancel();
+        }
+        let Ok(tools) = find_tools() else { return };
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let out = preview_dir().join(format!("mix-{}-{n}.wav", std::process::id()));
+        let slot: Rendered = Arc::default();
+        let cancel = CancelFlag::new();
+        self.sound.preview.rendering = Some((timeline.clone(), cancel.clone(), slot.clone()));
+        let (source, wake) = (self.path.clone(), self.wake.clone());
+        let end = self.edl.timeline_end();
+        crate::spawn::named("vuna-edit-mix", move || {
+            let _ = std::fs::create_dir_all(out.parent().unwrap_or(Path::new(".")));
+            let mix = vuna_videoedit::plan::preview_mix_to(&index, &timeline, end);
+            let made = match tools.render_mix(&source, &mix, &out, &cancel, &mut |_| {}) {
+                // Made, but no longer wanted (the sound changed, the editor went): nobody
+                // reads this slot any more, so the file goes now.
+                Ok(()) if cancel.is_cancelled() => {
+                    super::super::preview_files::remove(out);
+                    return;
+                }
+                Ok(()) => Ok(out),
+                Err(e) => {
+                    if !cancel.is_cancelled() {
+                        tracing::warn!("the edited sound was not rendered: {e}");
+                    }
+                    let _ = std::fs::remove_file(&out);
+                    if cancel.is_cancelled() {
+                        return;
+                    }
+                    Err(super::super::error_detail(&e))
+                }
+            };
+            *slot.locked() = Some(made);
+            if let Some(w) = wake {
+                crate::app::notify::tick(&w);
+            }
+        });
+    }
+
+    /// The rendered mix of the current sound, when it is ready.
+    pub(in crate::edit_host::video) fn mix_file(&self) -> Option<PathBuf> {
+        let timeline = plan_audio(self)?;
+        self.sound
+            .preview
+            .ready
+            .as_ref()
+            .filter(|(t, _)| *t == timeline)
+            .map(|(_, p)| p.clone())
+    }
+
+    /// When the result is about to play: whether it must wait for its sound (which then starts
+    /// being made). The preview plays once the sound is there.
+    pub(in crate::edit_host::video) fn preview_hold(&mut self) -> bool {
+        if plan_audio(self).is_none() || self.mix_file().is_some() {
+            return false;
+        }
+        self.want_preview_mix();
+        // Also when the render cannot start this moment: the sync starts it, and the result
+        // does not play the original meanwhile. A sound that cannot be made is not waited for.
+        let wait = self.render_coming();
+        if wait {
+            self.sound.preview.waiting = true;
+            self.sound.stamp += 1;
+        }
+        wait
+    }
+
+    /// The preview waits for its sound.
+    pub(in crate::edit_host::video) fn preview_waiting(&self) -> bool {
+        self.sound.preview.waiting
+    }
+
+    /// The editor is going or its preview stops: the player gets its own sound back. Returns
+    /// the track to select again when the mix was playing. A mix that was playing and is no
+    /// longer the newest goes (once the player has let it go).
+    pub(in crate::edit_host::video) fn take_preview_track(&mut self) -> Option<Option<i64>> {
+        self.sound.preview.waiting = false;
+        let (aid, file) = self.sound.preview.attached.take()?;
+        if self
+            .sound
+            .preview
+            .ready
+            .as_ref()
+            .is_none_or(|(_, p)| *p != file)
+        {
+            super::super::preview_files::remove(file);
+        }
+        Some(aid)
+    }
+
+    /// Whether the edited sound can be made at all (the video is read and ffmpeg is there).
+    pub(in crate::edit_host::video) fn can_render(&self) -> bool {
+        self.index.is_some() && find_tools().is_ok()
+    }
+
+    /// Whether the mix of the current sound is being made or will be: not when its render
+    /// failed (or a clip's file is missing), so the preview never waits forever.
+    pub(in crate::edit_host::video) fn render_coming(&self) -> bool {
+        let failed = self.sound.preview.failed.is_some()
+            && self.sound.preview.failed.as_ref() == plan_audio(self).as_ref();
+        !failed && (self.sound.preview.rendering.is_some() || self.can_render())
+    }
+
+    /// What the player's sound should be doing while the result plays, from the editor's state
+    /// alone (no clip need be chosen): the mix of the current sound is attached when it is made,
+    /// swapped when the sound changed and a newer mix came in, waited for while it is made.
+    /// Starts the render when none runs.
+    pub(in crate::edit_host::video) fn preview_sound(&mut self) -> PreviewSound {
+        // The result plays, or only the dragged range (to hear a take over it): the edited
+        // sound. Shift+Space alone plays the video's own.
+        let wanted = self.previewing || self.range_play.is_some();
+        if !(wanted && plan_audio(self).is_some()) {
+            return match self.sound.preview.attached.take() {
+                Some((aid, file)) => {
+                    self.sound.preview.waiting = false;
+                    self.sound.stamp += 1;
+                    PreviewSound::Detach(aid, file)
+                }
+                None => {
+                    self.sound.preview.waiting = false;
+                    self.want_preview_mix();
+                    PreviewSound::Idle
+                }
+            };
+        }
+        let mix = self.mix_file();
+        match (self.sound.preview.attached.clone(), mix) {
+            (None, Some(file)) => PreviewSound::Attach(file),
+            (Some((_, current)), Some(file)) if current != file => PreviewSound::Swap(file),
+            (Some(_), Some(_)) => PreviewSound::Idle,
+            // The sound changed while the old mix plays: it goes on until the new one is made.
+            (Some(_), None) => {
+                self.want_preview_mix();
+                PreviewSound::Idle
+            }
+            (None, None) => {
+                self.want_preview_mix();
+                // A render that cannot start yet (a clip is being dragged) is waited for too;
+                // only a sound that cannot be made at all plays the original. A range that
+                // plays does not wait: the sound comes in once it is made.
+                let wait = self.previewing && self.render_coming();
+                if self.sound.preview.waiting != wait {
+                    self.sound.preview.waiting = wait;
+                    self.sound.stamp += 1;
+                }
+                PreviewSound::Idle
+            }
+        }
+    }
+}
