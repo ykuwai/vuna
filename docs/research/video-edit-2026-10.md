@@ -278,3 +278,42 @@ Verified here [V]: everything marked so above, on synthetic clips. Needs real fi
   time and lets extra B frames through [V].
 - Known small gap: in smart mode a chapter boundary at a cut can land one frame after the cut
   (the video itself is exact) [V].
+
+## 10. Videos placed over the picture (2026-10-16)
+
+The model, the export and the preview of overlays (`crates/vuna-videoedit/src/overlay.rs`,
+`plan/masks.rs`, `ffmpeg/smart.rs`, `ffmpeg/command.rs`, `vuna-player/src/player/composite.rs`).
+Measured with FFmpeg 9.0.2 and mpv 0.41 on macOS (Apple Silicon), synthetic clips only.
+
+- **Export.** An overlay is one more input of the run that makes a piece again (`-noautorotate`,
+  `-noaccurate_seek -ss` a little before the part needed): its frames keep their times relative
+  to the seek point, so `setpts` places them exactly, and the frame before the seek point is
+  there. With `-noaccurate_seek` an input `-t` counts from the keyframe decoding starts at, not
+  from the seek point, and cut the overlay short; the graph's `trim=end` ends the input instead
+  [V]. Accurate seeking drops the frame that a screen recording holds through a still stretch
+  (no frame for seconds); `overlay` holds the latest frame by itself [V]. The frames of `tpad`
+  after `concat` come a few microseconds short of their nominal times, so an overlay placed
+  exactly showed one frame late in an exact export's tail: overlays are placed 1 ms early [V].
+  `alphamerge` keeps using a single alpha frame (made once by `geq` on a `color` source) for every
+  frame, also with negative times [V]. Only the GOPs an overlay touches are made again; the
+  copied ones decode to identical frames [V, `tests/overlays.rs`].
+- **Preview: a `movie=` source in the `vf` graph** is exact (mpv rebuilds the graph on every
+  seek) but decodes the overlay from its start (or a fixed seek point) after every seek: 2.0 s
+  for a 150 s seek into an 886x1920 60 fps clip [V]. Not used.
+- **Preview: an extra video track and `lavfi-complex` (used).** The overlay is added with
+  `video-add edl://...,start=<source_in - at>,length=...` (a negative start lines its source time
+  up with the main timeline), and the graph is `[vid1]...[vidN]...overlay...[vo]`. Seeks cost what
+  a seek costs (0.66 s for the whole run against 0.63 s without), frame for frame the same as the
+  export (a constant difference of about 2 levels in mid gray from mpv's own conversion) [V],
+  real time playback of a long overlay drops no frame [V], a Japanese path with a space works
+  (the EDL length is in bytes) [V], a TS main video with a start time of 2.8 s lines up [V].
+  mpv's precise seek drops each track's frames before the target, so after a seek into a still
+  stretch the overlay was missing until its next frame; the track runs 4 s ahead (and the graph
+  moves its frames back), which holds still stretches up to that long for 40 to 80 ms more per
+  seek [V]. Setting `lavfi-complex` to empty leaves no video selected: `vid` is set again [V].
+  `--vf` runs after `lavfi-complex`, so while overlays are shown the masks move into the graph,
+  before the overlays [V]. Hardware decoding with `lavfi-complex` in the app's own video output
+  could not be checked here (no window); the player switches to `hwdec=auto-copy` while a graph is
+  set.
+- **Not here.** HDR overlays are converted to 8 bit without tone mapping. After the end of the
+  video the player has no picture to draw over: the editor shows a still of the overlay there.
