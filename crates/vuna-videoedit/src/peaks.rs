@@ -1,8 +1,6 @@
 //! Coarse audio peaks for the strip's waveform: mono 16-bit samples reduced to the loudest
 //! sample of each small slice of time. Pure; the decoding is in `ffmpeg::waveform`.
 
-use std::fmt::Write;
-
 /// Sample rate the waveform is decoded at. Plenty for seeing speech and silence.
 pub const RATE: u32 = 8000;
 /// Buckets per second of audio the waveform is reduced to: 10 ms each, so zooming in on a long
@@ -131,11 +129,6 @@ pub struct Peaks {
 }
 
 impl Peaks {
-    /// The seconds the peaks cover.
-    pub fn span_secs(&self) -> f64 {
-        self.bucket_secs * self.levels.len() as f64
-    }
-
     /// The peaks of `[from, to)` seconds only (a trimmed clip shows the part it uses).
     pub fn slice(&self, from: f64, to: f64) -> Peaks {
         let b = self.bucket_secs.max(1e-9);
@@ -170,25 +163,6 @@ impl Peaks {
             })
             .collect()
     }
-
-    /// A closed outline, mirrored around the middle, for a Slint `Path` with a view box
-    /// `levels.len()` wide and 1000 high. A thin line stays where it is quiet.
-    pub fn outline(&self) -> String {
-        let half = |l: u8| (f32::from(l) / 255.0 * 500.0).max(4.0);
-        let mut s = String::with_capacity(self.levels.len() * 24 + 16);
-        let first = self.levels.first().copied().unwrap_or(0);
-        let _ = write!(s, "M 0 {:.0}", 500.0 - half(first));
-        for (i, &l) in self.levels.iter().enumerate() {
-            let y = 500.0 - half(l);
-            let _ = write!(s, " L {} {:.0} L {} {:.0}", i, y, i + 1, y);
-        }
-        for (i, &l) in self.levels.iter().enumerate().rev() {
-            let y = 500.0 + half(l);
-            let _ = write!(s, " L {} {:.0} L {} {:.0}", i + 1, y, i, y);
-        }
-        s.push_str(" Z");
-        s
-    }
 }
 
 #[cfg(test)]
@@ -206,7 +180,7 @@ mod tests {
         let p = b.finish().unwrap();
         assert_eq!(p.levels.len(), 100);
         assert!((p.bucket_secs - 0.1).abs() < 1e-9);
-        assert!((p.span_secs() - 10.0).abs() < 1e-9);
+        assert!((p.bucket_secs * p.levels.len() as f64 - 10.0).abs() < 1e-9);
     }
 
     #[test]
@@ -330,19 +304,5 @@ mod tests {
         assert_eq!(p.slice(1.2, 2.1).levels, vec![2, 3, 4]);
         assert_eq!(p.slice(-1.0, 99.0).levels.len(), 10);
         assert!(p.slice(9.0, 3.0).levels.is_empty());
-    }
-
-    #[test]
-    fn the_outline_is_closed_and_mirrored() {
-        let p = Peaks {
-            bucket_secs: 1.0,
-            levels: vec![255, 0],
-        };
-        let s = p.outline();
-        assert!(s.starts_with("M 0 0 "));
-        assert!(s.ends_with(" Z"));
-        assert!(s.contains("L 0 1000"));
-        assert!(s.contains("L 1 496") && s.contains("L 2 496"));
-        assert!(s.contains("L 2 504"));
     }
 }

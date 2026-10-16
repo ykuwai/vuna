@@ -145,7 +145,7 @@ pub(super) fn locate_with(
 fn check(ffmpeg: &Path, ffprobe: &Path) -> Result<Caps, String> {
     let noise = run_quick(ffmpeg, &["-hide_banner", "-h", "bsf=noise"])
         .ok_or_else(|| "a working ffmpeg".to_string())?;
-    if !has_option(&noise, "drop") {
+    if !lists_option(&noise, "-drop") {
         return Err("the noise bitstream filter with a drop option (FFmpeg 5.1 or later)".into());
     }
     let setts = run_quick(ffmpeg, &["-hide_banner", "-h", "bsf=setts"])
@@ -165,17 +165,12 @@ fn check(ffmpeg: &Path, ffprobe: &Path) -> Result<Caps, String> {
     Ok(caps)
 }
 
-/// Whether a filter's help (`-h filter=...`) lists the option `name`.
-fn lists_option(help: &str, name: &str) -> bool {
+/// Whether help text (`-h bsf=...`, `-h filter=...`) has a line starting with the word `word`
+/// (an option: `-drop` of a bitstream filter, `normalize` of a filter; `-drop` is not
+/// `-dropamount`).
+fn lists_option(help: &str, word: &str) -> bool {
     help.lines()
-        .any(|line| line.split_whitespace().next() == Some(name))
-}
-
-/// Whether help text lists the option `-name` (a whole word, not `-dropamount`).
-fn has_option(help: &str, name: &str) -> bool {
-    let flag = format!("-{name}");
-    help.lines()
-        .any(|line| line.split_whitespace().next() == Some(flag.as_str()))
+        .any(|line| line.split_whitespace().next() == Some(word))
 }
 
 /// Reads `ffmpeg -encoders`: lines like ` V....D libx264   libx264 H.264 ...`.
@@ -252,8 +247,8 @@ mod tests {
     fn drop_option_is_a_whole_word() {
         let new = "noise AVOptions:\n  -amount <string>\n  -drop   <string>\n  -dropamount <int>\n";
         let old = "noise AVOptions:\n  -amount <string>\n  -dropamount <int>\n";
-        assert!(has_option(new, "drop"));
-        assert!(!has_option(old, "drop"));
+        assert!(lists_option(new, "-drop"));
+        assert!(!lists_option(old, "-drop"));
     }
 
     #[test]
