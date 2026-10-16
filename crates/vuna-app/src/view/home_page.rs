@@ -1127,6 +1127,9 @@ mod totals_text_tests {
             totals_text(Some(&t(1, 2_000_000, 0.0, 1))),
             (String::new(), "2.0 MB".to_string())
         );
-        assert_eq!(totals_text(Some(&t(0, 0, 0.0, 0))), (String::new(), String::new()));
+        assert_eq!(
+            totals_text(Some(&t(0, 0, 0.0, 0))),
+            (String::new(), String::new())
+        );
     }
 }

@@ -168,8 +168,13 @@ impl App {
             {
                 let todo = crate::folder::totals::todo(&slot.locked());
                 if !todo.is_empty() {
-                    let (lib, slot, ui, dir, latest) =
-                        (lib.clone(), slot.clone(), ui.clone(), dir.clone(), latest.clone());
+                    let (lib, slot, ui, dir, latest) = (
+                        lib.clone(),
+                        slot.clone(),
+                        ui.clone(),
+                        dir.clone(),
+                        latest.clone(),
+                    );
                     crate::spawn::named("vuna-folder-totals", move || {
                         crate::folder::totals::run(
                             &lib,

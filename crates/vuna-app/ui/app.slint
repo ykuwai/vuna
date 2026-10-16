@@ -234,14 +234,14 @@ export component AppWindow inherits Window {
     // Removable volumes (D-085): the sidebar's Devices section, and whether the folder page
     // shown is on one of them.
     in property <[SidebarDevice]> sidebar-devices;
-    in property <bool> page-on-device;
-    callback open-device(int);
-    callback eject-device(int);
-    // Library page
     // The pages under Home in the sidebar, as the user arranged them (sidebar_layout.rs).
     in property <[SidebarSlot]> sidebar-slots;
     in property <[bool]> sidebar-in-more;
     callback sidebar-move(int, bool, int);
+    in property <bool> page-on-device;
+    callback open-device(int);
+    callback eject-device(int);
+    // Library page
     in property <[PlaylistTile]> library-playlists;
     in property <[RecentItem]> library-queue;
     in property <int> favorites-total;
@@ -1240,10 +1240,6 @@ export component AppWindow inherits Window {
         saved-folders: root.saved-folders;
         playlists: root.sidebar-playlists;
         devices: root.sidebar-devices;
-        page-on-device: root.page-on-device;
-        incoming: root.drop-hover ? root.drop-folders : [];
-        open-device(i) => {
-            root.open-device(i);
         nav-slots: root.sidebar-slots;
         nav-in-more: root.sidebar-in-more;
         nav-move(id, more, at) => {
@@ -1252,6 +1248,10 @@ export component AppWindow inherits Window {
         nav-menu(id, x, y) => {
             root.menu-request("sidebar-nav", id, 0, x, y);
         }
+        page-on-device: root.page-on-device;
+        incoming: root.drop-hover ? root.drop-folders : [];
+        open-device(i) => {
+            root.open-device(i);
             keys.focus();
         }
         eject-device(i) => {

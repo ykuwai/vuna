@@ -597,11 +597,11 @@ impl App {
             Target::Tab(id) => self.tab_items(*id),
             Target::BrowseTab(_) => self.browse_tab_items(),
             Target::TabBar => self.tab_bar_items(),
+            Target::SidebarNav(id) => self.sidebar_nav_items(*id),
             Target::FolderPage(_) => vec![item(MenuAction::NewFolder), item(MenuAction::Reload)],
             Target::HomeFolder(_) => {
                 let Some(dir) = path else { return Vec::new() };
                 let mut items = vec![
-            Target::SidebarNav(id) => self.sidebar_nav_items(*id),
                     item(MenuAction::OpenFolder),
                     item(MenuAction::OpenFolderNewTab),
                 ];

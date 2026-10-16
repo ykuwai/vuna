@@ -6,8 +6,8 @@ use crate::codes::named_enum;
 mod actions;
 mod photo;
 mod resume;
-mod target;
 mod sidebar;
+mod target;
 mod video;
 
 pub(super) use actions::{remember_path, remember_photo_path};
@@ -39,9 +39,9 @@ named_enum! {
         RailFolders = "rail-folders",
         Device = "device",
         RailDevices = "rail-devices",
-        // The empty part of a folder page.
         // A page of the sidebar under Home, or its "More" row.
         SidebarNav = "sidebar-nav",
+        // The empty part of a folder page.
         FolderPage = "folder-page",
         // The folder page's "new folder" button: straight to the name field.
         NewFolder = "new-folder-here",
@@ -164,12 +164,12 @@ named_enum! {
         LocationsHeading = "locations-heading",
         PlaylistsHeading = "playlists-heading",
         SavedFolders = "saved-folders",
-        AskDeletePlaylist = "ask-delete-playlist",
-        OpenDevice = "open-device",
-        Eject = "eject",
         SidebarToMore = "sidebar-to-more",
         SidebarToBar = "sidebar-to-bar",
         SidebarReset = "sidebar-reset",
+        AskDeletePlaylist = "ask-delete-playlist",
+        OpenDevice = "open-device",
+        Eject = "eject",
         DevicesHeading = "devices-heading",
     }
 }

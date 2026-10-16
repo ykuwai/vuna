@@ -1169,7 +1169,8 @@ impl HomeData {
     }
 
     fn bump_patch(&mut self, rows: Vec<usize>, relayout: bool) {
-        if self.patch.expected == self.version && (!self.patch.rows.is_empty() || self.patch.tiles) {
+        if self.patch.expected == self.version && (!self.patch.rows.is_empty() || self.patch.tiles)
+        {
             self.patch.rows.extend(rows);
             self.patch.relayout |= relayout;
         } else {
@@ -1249,7 +1250,7 @@ impl HomeData {
             && self.patch.expected == self.version
             && self.version != applied
             && (!self.patch.rows.is_empty() || self.patch.tiles))
-        .then_some(self.patch.rows.as_slice())
+            .then_some(self.patch.rows.as_slice())
     }
 
     /// A video was watched up to `position` of `duration` seconds while this page lay under it:

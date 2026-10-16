@@ -189,20 +189,17 @@ pub struct Prefs {
     /// this build cannot read costs nothing else (see `pip`).
     #[serde(deserialize_with = "tolerant_pip")]
     pub pip: Option<crate::pip::Saved>,
-    /// Settings, Playback, "Play on a device" switched off (it is on by default): no button and
-    /// no menu rows for it, and nothing looks for devices.
-    pub cast_off: bool,
     /// The sidebar's pages: which are listed and which sit under "More", in order. A value
     /// this build cannot read is left out (the default layout).
     #[serde(deserialize_with = "tolerant_sidebar_layout")]
     pub sidebar_layout: Option<crate::sidebar_layout::Stored>,
+    /// Settings, Playback, "Play on a device" switched off (it is on by default): no button and
+    /// no menu rows for it, and nothing looks for devices.
+    pub cast_off: bool,
     /// The question before the first send to a device was answered with yes (D-205). Asked once.
     pub cast_consented: bool,
 }
 
-fn tolerant_pip<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Option<crate::pip::Saved>, D::Error> {
 fn tolerant_sidebar_layout<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<crate::sidebar_layout::Stored>, D::Error> {
@@ -210,6 +207,9 @@ fn tolerant_sidebar_layout<'de, D: serde::Deserializer<'de>>(
     Ok(serde_json::from_value(raw).ok())
 }
 
+fn tolerant_pip<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<crate::pip::Saved>, D::Error> {
     let raw = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(raw).ok())
 }
