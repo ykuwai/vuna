@@ -30,13 +30,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use vuna_player::Composite;
-use vuna_videoedit::mask::{Picture, Rect};
+use vuna_videoedit::mask::{Mask, Picture, Rect};
 use vuna_videoedit::overlay::{
     self, Fit, MAX_RADIUS, OverlayClip, Preset, preview_graph, preview_tracks,
 };
 use vuna_videoedit::{CancelFlag, MediaIndex, OverlayMedia, RgbFrame};
 
+/// How often the files of the overlays are looked for again while nothing changes.
+const RECHECK: Duration = Duration::from_secs(2);
 /// The widest a bar's picture is read, pixels.
 const THUMB_WIDTH: u32 = 160;
 /// The widest the picture shown after the end of the video is read, pixels.
@@ -61,8 +64,18 @@ pub(super) struct Overlays {
     thumbs: HashMap<(PathBuf, u64), (Reading, Option<Image>)>,
     /// The frame shown after the end of the video: for which overlay and second, and it.
     still: Option<((u64, u64), Reading, Option<Image>)>,
-    /// The composite and the `vf` last handed to the player of the editor's tab.
+    /// The composite last handed to the player of the editor's tab.
     applied: Option<Composite>,
+    /// The composite wanted, and what it was made from (the overlays, the masks, whether the
+    /// video is read) and when: made again when that changes, or a moment later (a file may
+    /// have come or gone).
+    wanted: Option<(
+        Vec<OverlayClip>,
+        Vec<Mask>,
+        bool,
+        Instant,
+        Option<Composite>,
+    )>,
     /// Stops the readers when the editor goes.
     cancel: CancelFlag,
 }
@@ -505,8 +518,10 @@ impl App {
             return;
         };
         let tab = e.tab;
-        let wanted = wanted_composite(e);
-        if wanted != e.overlays.applied {
+        let Some(wanted) = self.front_editor_mut().map(cached_composite) else {
+            return;
+        };
+        if wanted != self.front_editor().and_then(|e| e.overlays.applied.clone()) {
             if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
                 t.set_composite(wanted.clone());
             }
@@ -547,8 +562,34 @@ impl App {
 
 /// Whether the editor draws its overlays through the player's composite (the masks are then part
 /// of it, not of the `vf`).
-pub(super) fn composite_on(e: &Editor) -> bool {
-    e.overlays.applied.is_some() || wanted_composite(e).is_some()
+pub(super) fn composite_on(e: &mut Editor) -> bool {
+    e.overlays.applied.is_some() || cached_composite(e).is_some()
+}
+
+/// [`wanted_composite`], made again only when what it is made from changed (or every
+/// [`RECHECK`], for files that came or went): the window syncs often.
+fn cached_composite(e: &mut Editor) -> Option<Composite> {
+    let fresh = e
+        .overlays
+        .wanted
+        .as_ref()
+        .is_some_and(|(o, m, ready, at, _)| {
+            o.as_slice() == e.edl.overlays()
+                && m.as_slice() == e.masks.list()
+                && *ready == e.index.is_some()
+                && at.elapsed() < RECHECK
+        });
+    if !fresh {
+        let made = wanted_composite(e);
+        e.overlays.wanted = Some((
+            e.edl.overlays().to_vec(),
+            e.masks.list().to_vec(),
+            e.index.is_some(),
+            Instant::now(),
+            made,
+        ));
+    }
+    e.overlays.wanted.as_ref().and_then(|w| w.4.clone())
 }
 
 /// Starts reading the bars' pictures not read yet, and the still frame after the end of the
@@ -907,6 +948,32 @@ mod tests {
         assert!(e.edl.undo());
         assert_eq!(e.edl.overlays().len(), 1);
         assert_eq!(e.edl.audio().clips.len(), 1);
+    }
+
+    #[test]
+    fn an_overlay_past_the_end_makes_the_sound_run_on_for_the_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, _) = remembering(dir.path());
+        assert!(super::super::sound::plan_audio(&e).is_none());
+        let silent = OverlayMedia {
+            has_audio: false,
+            ..media()
+        };
+        let clip = OverlayClip::new(
+            dir.path().join("screen.mov"),
+            silent,
+            50.0,
+            20.0,
+            overlay::default_rect(16.0 / 9.0, silent.aspect()),
+        );
+        e.edl.edit_overlays(|list, audio| {
+            overlay::add(list, audio, clip, true);
+            true
+        });
+        assert!(e.edl.audio().clips.is_empty(), "no sound to add");
+        assert!((e.edl.tail() - 10.0).abs() < 1e-9);
+        let a = super::super::sound::plan_audio(&e).expect("the sound runs on");
+        assert!(!a.changes_sound(), "as it was, only longer");
     }
 
     #[test]

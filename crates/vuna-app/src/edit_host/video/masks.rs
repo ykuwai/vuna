@@ -513,6 +513,9 @@ impl App {
             self.mask_set_colour(rgb);
             return;
         }
+        let composite = self
+            .front_editor_mut()
+            .is_some_and(super::overlays::composite_on);
         let Some(e) = self.front_editor() else {
             if st.get_count() != 0 || st.get_picking() || st.get_has_selected() {
                 clear_window(&st);
@@ -527,7 +530,7 @@ impl App {
         let tab = e.tab;
         // With videos over the picture the masks are drawn in the player's composite, before
         // them (`overlays.rs`), not in its `vf`.
-        let wanted = if super::overlays::composite_on(e) {
+        let wanted = if composite {
             String::new()
         } else {
             e.index

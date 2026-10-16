@@ -291,11 +291,12 @@ fn video_dir(e: &Editor) -> PathBuf {
     e.path.parent().map(Path::to_path_buf).unwrap_or_default()
 }
 
-/// The edit's sound with absolute file paths, for the planner, when it changes anything.
+/// The edit's sound with absolute file paths, for the planner, when it changes anything, or when
+/// the timeline runs on past the end of the video (an overlay does): the sound is then made
+/// again to run on too, so the preview plays through that tail.
 pub(super) fn plan_audio(e: &Editor) -> Option<AudioTimeline> {
     let a = e.edl.audio();
-    a.changes_sound()
-        .then(|| a.sound_only().resolved(&video_dir(e)))
+    (a.changes_sound() || e.edl.tail() > 0.0).then(|| a.sound_only().resolved(&video_dir(e)))
 }
 
 /// Where the preview's mix files go: the app's cache, never next to the video.
@@ -425,9 +426,10 @@ impl Editor {
         let cancel = CancelFlag::new();
         self.sound.preview.rendering = Some((timeline.clone(), cancel.clone(), slot.clone()));
         let (source, wake) = (self.path.clone(), self.wake.clone());
+        let end = self.edl.timeline_end();
         crate::spawn::named("vuna-edit-mix", move || {
             let _ = std::fs::create_dir_all(out.parent().unwrap_or(Path::new(".")));
-            let mix = vuna_videoedit::plan::preview_mix(&index, &timeline);
+            let mix = vuna_videoedit::plan::preview_mix_to(&index, &timeline, end);
             let made = match tools.render_mix(&source, &mix, &out, &cancel, &mut |_| {}) {
                 Ok(()) => Some(out),
                 Err(e) => {
