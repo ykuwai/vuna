@@ -19,6 +19,8 @@ pub(super) use page::sync_page;
 
 use super::{Closing, EditKey, video_edit_available};
 
+/// Ending a take and writing the edit whenever the editor is left.
+mod leave;
 /// Recording a take over the dragged range (`vuna-record`).
 mod record;
 /// The clips under the picture, the take's controls, hearing the edited sound.
@@ -770,10 +772,9 @@ impl Drop for Editor {
     /// killed and the unfinished file removed).
     fn drop(&mut self) {
         self.load_cancel.cancel();
-        // What waits for its moment is written now: the editor is going away.
-        if let Some(store) = self.store {
-            store.flush_one(&self.path);
-        }
+        // A take still running becomes a clip, and what waits for its moment is written now:
+        // the editor is going away.
+        let _ = self.settle();
     }
 }
 
@@ -913,6 +914,7 @@ impl App {
         self.video_edit_close_now();
     }
 
+        self.settle_editor();
     fn video_edit_close_now(&mut self) {
         self.stash_editor();
         let ui = self.ui();
@@ -1141,6 +1143,7 @@ impl App {
                     Job::Done(_) => self.note(strings.get_export_done()),
                     Job::Failed(_) => self.note_error(strings.get_export_failed()),
                     _ => {}
+        self.settle_hidden_editor();
                 }
             }
             self.stash_editor();
