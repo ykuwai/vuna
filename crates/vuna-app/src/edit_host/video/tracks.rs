@@ -85,7 +85,8 @@ impl Editor {
     fn edit_tracks(&mut self, f: impl FnOnce(&mut AudioTimeline) -> bool) -> bool {
         let done = self.edl.edit_audio(f);
         if done {
-            self.changed();
+            // A track's header leaves the timeline as it is: the range stays.
+            self.changed_keeping_range();
         }
         self.sound.stamp += 1;
         done
@@ -219,6 +220,26 @@ mod tests {
     use super::super::sound;
     use super::super::testing::editor;
     use vuna_videoedit::{AudioClip, ClipKind};
+
+    #[test]
+    fn a_tracks_mute_or_name_keeps_the_dragged_range_and_its_play() {
+        let mut e = editor();
+        e.edl.edit_audio(|a| {
+            a.place(
+                AudioClip::new("t1.wav", 3.0, 5.0, ClipKind::Recording),
+                None,
+            );
+            true
+        });
+        let track = e.edl.audio().tracks[0].id;
+        e.set_range(10.0, 20.0);
+        e.range_released(10.0, true);
+        e.range_play_press(10.0, true);
+        assert!(e.edit_tracks(|a| a.set_track_muted(track, true)));
+        assert!(e.edit_tracks(|a| a.rename_track(track, "Retake")));
+        assert_eq!(e.parts.range, Some((10.0, 20.0)));
+        assert!(e.range_playing(false), "the range plays on");
+    }
 
     #[test]
     fn track_changes_are_undone_one_by_one_and_a_rename_keeps_the_preview_mix() {

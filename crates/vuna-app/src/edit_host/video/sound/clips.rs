@@ -271,11 +271,11 @@ impl App {
     }
 
     pub(in crate::edit_host::video) fn clip_press(&mut self, id: i32, edge: i32, t: f64) {
-        self.with_sound(|e| e.press_clip(id as u64, edge, t));
+        self.with_clips(|e| e.press_clip(id as u64, edge, t));
     }
 
     pub(in crate::edit_host::video) fn clip_drag(&mut self, t: f64, row: i32) {
-        self.with_sound(|e| e.drag_clip(t, row));
+        self.with_clips(|e| e.drag_clip(t, row));
     }
 
     pub(in crate::edit_host::video) fn clip_release(&mut self) {
@@ -283,7 +283,7 @@ impl App {
     }
 
     pub(in crate::edit_host::video) fn clip_set_replace(&mut self, replace: bool) {
-        self.with_sound(|e| {
+        self.with_clips(|e| {
             let Some(id) = e.sound.selected else { return };
             let mode = if replace {
                 ClipMode::Replace

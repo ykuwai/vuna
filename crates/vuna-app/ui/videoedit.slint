@@ -1793,14 +1793,14 @@ export component EditPanel inherits Rectangle {
         y: max(4px - root.absolute-position.y, VideoSoundState.volume-y - root.absolute-position.y - self.height - 3px);
     }
 
-    if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length: DismissArea {
+    if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length && VideoSoundState.tracks[VideoSoundState.track-menu-row].id == VideoSoundState.track-menu: DismissArea {
         x: -root.absolute-position.x;
         y: -root.absolute-position.y;
         clicked => {
             VideoSoundState.track-menu = -2;
         }
     }
-    if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length: TrackMenu {
+    if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length && VideoSoundState.tracks[VideoSoundState.track-menu-row].id == VideoSoundState.track-menu: TrackMenu {
         x: 12px + 24px;
         y: max(-self.height - 8px, min(VideoSoundState.track-menu-y - root.absolute-position.y, root.height - self.height - 4px));
     }
