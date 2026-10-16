@@ -144,8 +144,11 @@ impl App {
         };
         let closed = e.settle_popovers(mic, menu);
         // A volume button opens its slider on hover only while no other panel is open (a click
-        // opens it all the same, and closes the others).
-        let others = e.popovers_seen.iter().any(|p| *p != Popover::Volume);
+        // opens it all the same, and closes the others). The window's own two (the microphone
+        // settings, a track's menu) it looks at live: they may close without a sync.
+        let others = e.popovers_seen.iter().any(|p| {
+            !matches!(p, Popover::Volume | Popover::MicSettings | Popover::TrackMenu)
+        });
         for p in closed {
             // The editor's part is closed already.
             if matches!(

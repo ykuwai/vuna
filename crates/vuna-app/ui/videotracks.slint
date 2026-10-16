@@ -201,11 +201,8 @@ component TrackHead inherits Rectangle {
                 accessible-role: button;
                 accessible-label: @tr("Track menu");
                 clicked => {
-                    if VideoSoundState.track-menu == root.track.id {
-                        VideoSoundState.track-menu = -2;
-                    } else {
-                        root.open-menu(self.absolute-position.y + self.height);
-                    }
+                    // An open menu is closed by the click-away area over everything first.
+                    root.open-menu(self.absolute-position.y + self.height);
                 }
             }
         }
@@ -368,10 +365,7 @@ export component TrackHeads inherits Rectangle {
                     self.select-all();
                 }
                 accepted => {
-                    if VideoSoundState.renaming >= 0 {
-                        VideoSoundState.track-rename(VideoSoundState.renaming, self.text);
-                    }
-                    VideoSoundState.renaming = -2;
+                    VideoSoundState.commit-rename(self.text);
                     KeyFocus.focus();
                 }
                 key-pressed(e) => {
@@ -385,8 +379,7 @@ export component TrackHeads inherits Rectangle {
                 changed has-focus => {
                     // Clicking elsewhere keeps what was typed.
                     if !self.has-focus && VideoSoundState.renaming >= 0 {
-                        VideoSoundState.track-rename(VideoSoundState.renaming, self.text);
-                        VideoSoundState.renaming = -2;
+                        VideoSoundState.commit-rename(self.text);
                     }
                 }
             }

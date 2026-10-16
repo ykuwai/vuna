@@ -148,6 +148,10 @@ impl Sound {
     /// The editor is left (another tab in front, closed): the microphone test ends, and the
     /// window stops looking at the sound often unless a take still runs.
     pub fn leave(&mut self) {
+        // The volume slider is not brought back at its old place when the tab is in front again.
+        if self.volume.take().is_some() {
+            self.stamp += 1;
+        }
         self.mic.stop();
         if self.record.is_none() {
             self.ticker = None;
@@ -614,6 +618,15 @@ impl App {
         }
         self.video_edit_sync();
     }
+
+    /// As `with_sound`, for what changes the clips: nothing while a take records (the timeline
+    /// is the take's then), as `with_tracks` does for the tracks.
+    fn with_clips(&mut self, f: impl FnOnce(&mut Editor)) {
+        if self.front_editor().is_some_and(|e| e.sound.recording()) {
+            return;
+        }
+        self.with_sound(f);
+    }
 }
 
 /// Connects the sound's callbacks of a window.
@@ -629,12 +642,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         .clip_drag(f64::from(t), row));
     on!(app, st.on_clip_release, |a| a.clip_release());
     on!(app, st.on_clip_set_replace, |a, on| a.clip_set_replace(on));
-    on!(app, st.on_clip_delete, |a| {
-        if let Some(e) = a.front_editor_mut() {
-            e.delete_selected_clip();
-        }
-        a.video_edit_sync();
-    });
+    on!(app, st.on_clip_delete, |a| a.with_clips(|e| {
+        e.delete_selected_clip();
+    }));
     on!(app, st.on_show_volume, |a, kind, id| {
         a.open_volume_of(match kind {
             0 => VolumeOf::Original,
@@ -644,7 +654,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     on!(app, st.on_close_volume, |a| a.close_volume());
     on!(app, st.on_volume_begin, |a| a.volume_begin());
-    on!(app, st.on_volume_set, |a, db| a.volume_set(f64::from(db)));
+    on!(app, st.on_volume_set, |a, percent| a
+        .volume_set(f64::from(percent)));
     on!(app, st.on_volume_end, |a| a.volume_end());
     on!(app, st.on_volume_reset, |a| a.volume_reset());
     on!(app, st.on_volume_mute, |a| a.volume_mute());
@@ -685,6 +696,17 @@ mod preview_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Back in front later, the tab's editor shows no volume slider it had open before.
+    #[test]
+    fn leaving_puts_the_volume_slider_away() {
+        let mut s = Sound::new();
+        s.volume = Some(VolumeOf::Original);
+        let stamp = s.stamp;
+        s.leave();
+        assert!(s.volume.is_none());
+        assert_ne!(s.stamp, stamp, "the window is told");
+    }
 
     fn editor_with_a_take() -> Editor {
         let mut e = super::super::testing::editor();

@@ -158,7 +158,7 @@ impl App {
             e.sound.volume_drag = None;
             let done = e.edl.edit_audio(|a| set_volume(a, target, 0.0));
             if done {
-                e.changed();
+                e.changed_keeping_range();
             }
             e.sound.stamp += 1;
         });
@@ -170,7 +170,7 @@ impl App {
             let Some(target) = e.sound.volume else { return };
             e.sound.volume_drag = None;
             if e.edl.edit_audio(|a| toggle_mute(a, target)) {
-                e.changed();
+                e.changed_keeping_range();
             }
             e.sound.stamp += 1;
         });

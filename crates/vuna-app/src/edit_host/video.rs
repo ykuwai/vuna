@@ -479,11 +479,17 @@ impl Editor {
     /// After the edit list changed (also by Undo and Redo): remembered, the plans and the window
     /// made again, a choice that is gone let go.
     fn changed(&mut self) {
+        self.parts.range = None;
+        self.changed_keeping_range();
+    }
+
+    /// `changed` for an edit that leaves the timeline as it is (a track's mute, solo, volume or
+    /// name): the dragged range stays, and a range that plays goes on.
+    fn changed_keeping_range(&mut self) {
         self.remember();
         self.version += 1;
         self.masks.ui.touch();
         self.overlays.ui.touch();
-        self.parts.range = None;
         let n = self.edl.segments().len();
         self.parts.selected.retain(|&i| i < n);
         if self.parts.anchor.is_some_and(|i| i >= n) {

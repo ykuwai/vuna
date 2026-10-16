@@ -91,6 +91,8 @@ export global VideoSoundState {
     in-out property <int> renaming: -2;
     in-out property <int> renaming-row;
     in-out property <string> rename-text;
+    // The name shown when the editing began.
+    property <string> rename-from;
     // The sound differs from the original (the export makes it again).
     in property <bool> sound-changed;
     // The volume popover: whose it is (-2 closed, -1 the original sound, -3 the track
@@ -201,8 +203,18 @@ export global VideoSoundState {
     // Track `t` (at `row`) gets its name edited, starting from the one it shows.
     public function start-rename(t: EditTrack, row: int) {
         root.rename-text = root.track-name(t);
+        root.rename-from = root.rename-text;
         root.renaming-row = row;
         root.renaming = t.id;
+    }
+
+    // The edited name is kept, unless it is still the one shown (a numbered "Voice 2" stays
+    // unnamed, so it is numbered again with the others, and no undo step is made of it).
+    public function commit-rename(text: string) {
+        if root.renaming >= 0 && text != root.rename-from {
+            root.track-rename(root.renaming, text);
+        }
+        root.renaming = -2;
     }
 
     // A press on a clip: its id, the part pressed (0 the clip, 1 its start edge, 2 its end
@@ -256,8 +268,9 @@ export global VideoSoundState {
     callback track-arm(int);
     // A panel the window opened by itself (a track's menu): the editor closes the others.
     callback panel-opened();
-    // Another floating panel than a volume slider is open (the export sheet, the microphone
-    // settings, a track's menu, an inspector): the volume buttons open on a click only.
+    // Another floating panel of the editor than a volume slider is open (the export sheet, an
+    // inspector): the volume buttons open on a click only. The microphone settings and a
+    // track's menu are looked at here directly (`settings-open`, `track-menu`).
     in property <bool> panel-open;
 }
 
@@ -293,7 +306,7 @@ export component VolumeButton inherits Rectangle {
     }
     Timer {
         interval: 140ms;
-        running: ta.has-hover && !root.mine && VideoSoundState.rec-stage == 0 && !VideoSoundState.panel-open;
+        running: ta.has-hover && !root.mine && VideoSoundState.rec-stage == 0 && !VideoSoundState.panel-open && !VideoSoundState.settings-open && VideoSoundState.track-menu == -2;
         triggered => {
             root.open(false);
         }
@@ -620,13 +633,15 @@ export component SoundLanes inherits Rectangle {
             background: Theme.over-shade-soft;
         }
     }
-    // Over the chosen clip, above its lane.
+    // Over the chosen clip, above its lane; under it when the rows of the masks and the videos
+    // are above it (they are drawn over the strip and would take the tools' clicks).
     for c in VideoSoundState.clips: ClipTools {
         property <length> mid: (root.x-of(c.start) + root.x-of(c.end)) / 2;
         property <length> top: root.tracks-y + c.row * root.track-h + root.audio-top;
+        property <bool> under: root.visual-h > root.scroll && self.top - self.height - 6px < root.tracks-y + root.audio-top;
         visible: c.selected && VideoSoundState.rec-stage == 0 && self.top >= root.tracks-y - 2px && self.top < root.tracks-y + root.tracks-h - 8px;
         x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
-        y: max(2px, self.top - self.height - 6px);
+        y: self.under ? self.top + root.track-h + 2px : max(2px, self.top - self.height - 6px);
     }
 }
 
@@ -761,7 +776,7 @@ export component VolumePopover inherits PopupSurface {
     // The percent while dragging, else the model's.
     property <float> drag;
     property <float> shown: self.dragging ? self.drag : VideoSoundState.pct(VideoSoundState.volume-db);
-    property <bool> hot: bg.has-hover || ta.has-hover || read-ta.has-hover;
+    property <bool> hot: bg.has-hover || ta.has-hover || read-ta.has-hover || mute-ta.has-hover;
     // The slider's track inside its zone: 8 px from either end.
     property <length> zone-h: 130px;
     property <length> track-len: self.zone-h - 16px;
