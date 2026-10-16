@@ -14,7 +14,7 @@
 //! setting of the editor (`tail` in `video-edit.json`, the sheet beside the microphone) and is
 //! kept in each edit's sidecar.
 
-use super::{Editor, sound};
+use super::Editor;
 use crate::app::App;
 use crate::{AppWindow, VideoEditState, VideoTailState};
 use slint::ComponentHandle;
@@ -24,8 +24,6 @@ use std::time::Instant;
 use vuna_core::{PlayerCommand, SeekTarget};
 use vuna_videoedit::{EditList, Sidecar, TailMode};
 
-/// The key of the setting in `video-edit.json`.
-const SETTING: &str = "tail";
 /// How far before the end of the video the player waits when the playhead is in the tail: past
 /// the player's own end hold, which a seek closer to the end would start.
 const WAIT_BEFORE_END: f64 = vuna_core::seek_end::END_MARGIN + 0.05;
@@ -44,10 +42,7 @@ pub(super) struct Tail {
 
 /// The setting: what the picture shows after the end of the video.
 pub(super) fn setting() -> TailMode {
-    sound::read_settings()
-        .get(SETTING)
-        .and_then(|v| v.as_str())
-        .map_or(TailMode::Hold, TailMode::from_name)
+    super::settings::Settings::load().tail()
 }
 
 /// An edit opened from a sidecar that does not say (or from nothing) takes the setting.
@@ -192,7 +187,7 @@ impl App {
         } else {
             TailMode::Hold
         };
-        sound::write_setting(SETTING, serde_json::json!(mode.as_str()));
+        super::settings::Settings::change(|s| s.set_tail(mode));
         if let Some(e) = self.front_editor_mut()
             && e.edl.set_tail_mode(mode)
         {
