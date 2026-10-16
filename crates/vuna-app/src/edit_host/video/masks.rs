@@ -9,6 +9,14 @@
 //! what the export makes. The filter is set again only when the masks change, and taken off when
 //! the editor closes. Over the video, Slint draws only the boxes to drag (`MaskOverlay`).
 //!
+//! **Lanes.** Masks sit on lanes, as the videos over the picture do: a new one goes to the lowest
+//! lane free over its time, a bar is dragged up or down to another, and two masks never share a
+//! lane where they overlap in time (one moved onto another goes up to the next free lane). The
+//! lane is kept in the mask's own fields (`extra["lane"]`, which the sidecar keeps as it is), so
+//! the file format needs nothing new. Masks draw lane by lane from the lowest, so a higher lane is
+//! over a lower one where they overlap, in the preview and in the export alike (both get the list
+//! in that order).
+//!
 //! **Colour picker.** It reads the frame at the playhead from the file with ffmpeg, upright as
 //! shown, on a worker thread: the player's own picture already has the masks on it.
 
@@ -29,6 +37,66 @@ const UNDO_DEPTH: usize = 200;
 const NEW_LENGTH: f64 = 5.0;
 /// The label of the player's filter, so it is recognisable in mpv's logs.
 const FILTER_LABEL: &str = "@vunamasks";
+/// The mask's own field that holds its lane.
+const LANE_KEY: &str = "lane";
+
+/// The lane of mask `m` (0 the lowest; a mask from before lanes is on 0).
+pub(super) fn lane_of(m: &Mask) -> u32 {
+    m.extra
+        .get(LANE_KEY)
+        .and_then(serde_json::Value::as_u64)
+        .map_or(0, |l| l.min(u64::from(u32::MAX)) as u32)
+}
+
+/// Puts `m` on `lane` (lane 0 is left unwritten, as a mask from before lanes has it).
+fn set_lane(m: &mut Mask, lane: u32) {
+    if lane == 0 {
+        m.extra.remove(LANE_KEY);
+    } else {
+        m.extra.insert(LANE_KEY.into(), serde_json::Value::from(lane));
+    }
+}
+
+/// Whether two masks' times overlap.
+fn overlap(a: (f64, f64), b: (f64, f64)) -> bool {
+    a.0 < b.1 - 1e-9 && a.1 > b.0 + 1e-9
+}
+
+/// The lowest lane from `from` up with no mask over `[start, end)` (but `except`).
+fn free_lane(list: &[Mask], start: f64, end: f64, from: u32, except: Option<u64>) -> u32 {
+    let mut lane = from;
+    while list.iter().any(|m| {
+        Some(m.id) != except && lane_of(m) == lane && overlap((m.start, m.end), (start, end))
+    }) {
+        lane += 1;
+    }
+    lane
+}
+
+/// How many lanes the masks use (the highest lane plus one; 0 with none).
+pub(super) fn lane_count(list: &[Mask]) -> u32 {
+    list.iter().map(|m| lane_of(m) + 1).max().unwrap_or(0)
+}
+
+/// Mask `id` goes up to the next free lane when it overlaps another on its own.
+fn settle_lane(list: &mut [Mask], id: u64) {
+    let Some(m) = list.iter().find(|m| m.id == id) else {
+        return;
+    };
+    let lane = free_lane(list, m.start, m.end, lane_of(m), Some(id));
+    if let Some(m) = list.iter_mut().find(|m| m.id == id) {
+        set_lane(m, lane);
+    }
+}
+
+/// The drawing order: lane by lane from the lowest, by start within a lane.
+fn sort(list: &mut [Mask]) {
+    list.sort_by(|a, b| {
+        lane_of(a)
+            .cmp(&lane_of(b))
+            .then(a.start.total_cmp(&b.start))
+    });
+}
 
 /// Which list an undo step belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +130,17 @@ pub(super) struct Masks {
 impl Masks {
     pub(super) fn from_list(mut list: Vec<Mask>) -> Masks {
         list.retain(Mask::is_valid);
+        // Masks from before lanes all sit on lane 0: those that overlap move up, in the order
+        // they start.
+        list.sort_by(|a, b| a.start.total_cmp(&b.start));
+        let ids: Vec<u64> = list.iter().map(|m| m.id).collect();
+        for (i, id) in ids.iter().enumerate() {
+            let (before, _) = list.split_at(i);
+            let m = &list[i];
+            let lane = free_lane(before, m.start, m.end, lane_of(m), Some(*id));
+            set_lane(&mut list[i], lane);
+        }
+        sort(&mut list);
         Masks {
             list,
             ..Masks::default()
@@ -183,8 +262,10 @@ impl Masks {
         // The rectangle is where the playhead is, even when the mask had to start earlier.
         let mut m = m;
         m.keyframes[0].t = t.clamp(start, start + len);
+        // The lowest lane free over its time.
+        set_lane(&mut m, free_lane(&self.list, start, start + len, 0, None));
         self.list.push(m);
-        self.list.sort_by(|a, b| a.start.total_cmp(&b.start));
+        sort(&mut self.list);
         self.selected = Some(id);
         self.version += 1;
         id
@@ -200,7 +281,9 @@ impl Masks {
             f(m);
             m.normalise();
         }
-        self.list.sort_by(|a, b| a.start.total_cmp(&b.start));
+        // Moved or made longer over another on its lane: up to the next free one.
+        settle_lane(&mut self.list, id);
+        sort(&mut self.list);
         self.version += 1;
         true
     }
@@ -574,6 +657,7 @@ impl App {
 
 fn clear_window(st: &MaskState<'_>) {
     st.set_count(0);
+    st.set_lanes(0);
     st.set_bars(ModelRc::default());
     st.set_boxes(ModelRc::default());
     st.set_has_selected(false);
@@ -586,7 +670,8 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
     let st = ui.global::<MaskState>();
     let m = &mut e.masks;
     let selected = m.selected();
-    let boxes: Vec<(i32, [u64; 4], bool, i32)> = m
+    // The chosen one last, so its box (and its handles) is over the others where they overlap.
+    let mut boxes: Vec<(i32, [u64; 4], bool, i32)> = m
         .list
         .iter()
         .filter(|k| k.active_at(position))
@@ -600,6 +685,7 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
             )
         })
         .collect();
+    boxes.sort_by_key(|b| b.2);
     if boxes != m.boxes || m.pushed != Some(m.version) {
         let model: Vec<MaskBox> = boxes
             .iter()
@@ -628,6 +714,7 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
             start: k.start as f32,
             end: k.end as f32,
             selected: Some(k.id) == selected,
+            lane: lane_of(k) as i32,
             keys: ModelRc::new(VecModel::from(
                 k.keyframes.iter().map(|f| f.t as f32).collect::<Vec<_>>(),
             )),
@@ -635,6 +722,7 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
         .collect();
     st.set_bars(ModelRc::new(VecModel::from(bars)));
     st.set_count(m.list.len() as i32);
+    st.set_lanes(lane_count(&m.list) as i32);
     if let Some((_, aspect)) = e.index.as_ref().and_then(|i| picture_of(i)) {
         st.set_aspect(aspect as f32);
     }
@@ -661,10 +749,14 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     st.on_select(move |id| a.borrow_mut().mask_select(id as u64));
     let a = app.clone();
-    st.on_move_time(move |id, dt| {
+    st.on_move_time(move |id, dt, lane| {
         a.borrow_mut()
             .mask_change(id as u64, move |m, duration, _| {
-                m.shift(f64::from(dt), duration)
+                m.shift(f64::from(dt), duration);
+                // A lane below 0: it stays on its own (a busy one sends it further up).
+                if lane >= 0 {
+                    set_lane(m, lane as u32);
+                }
             });
     });
     let a = app.clone();
@@ -788,6 +880,91 @@ mod tests {
     }
 
     #[test]
+    fn new_masks_take_the_lowest_lane_free_over_their_time() {
+        let mut m = Masks::default();
+        let a = m.add(2.0, 60.0, 720.0); // 2 to 7
+        let b = m.add(4.0, 60.0, 720.0); // 4 to 9: over a
+        let c = m.add(5.0, 60.0, 720.0); // 5 to 10: over both
+        let d = m.add(20.0, 60.0, 720.0); // alone
+        let lane = |m: &Masks, id| lane_of(m.list.iter().find(|k| k.id == id).unwrap());
+        assert_eq!(
+            [a, b, c, d].map(|id| lane(&m, id)),
+            [0, 1, 2, 0]
+        );
+        assert_eq!(lane_count(&m.list), 3);
+        // Lane 0 is not written: a mask from before lanes reads the same.
+        assert!(!m.list.iter().find(|k| k.id == a).unwrap().extra.contains_key("lane"));
+        // Drawn lane by lane from the lowest.
+        let order: Vec<u64> = m.list.iter().map(|k| k.id).collect();
+        assert_eq!(order, vec![a, d, b, c]);
+    }
+
+    #[test]
+    fn a_mask_moved_onto_a_busy_lane_goes_up_to_a_free_one() {
+        let mut m = Masks::default();
+        let a = m.add(2.0, 60.0, 720.0); // lane 0
+        let b = m.add(30.0, 60.0, 720.0); // lane 0, later
+        let lane = |m: &Masks, id| lane_of(m.list.iter().find(|k| k.id == id).unwrap());
+        // Moved in time over a, on the same lane: it goes up.
+        assert!(m.change(b, |k| k.shift(-27.0, 60.0)));
+        assert_eq!((lane(&m, a), lane(&m, b)), (0, 1));
+        // Dragged down onto a's lane: still over a, so it stays up.
+        assert!(m.change(b, |k| set_lane(k, 0)));
+        assert_eq!(lane(&m, b), 1);
+        // Moved clear of a, then down: lane 0 is free there.
+        assert!(m.change(b, |k| {
+            k.shift(20.0, 60.0);
+            set_lane(k, 0);
+        }));
+        assert_eq!(lane(&m, b), 0);
+        // Dragged to a new lane above the others: it is there, alone.
+        assert!(m.change(b, |k| set_lane(k, 3)));
+        assert_eq!((lane(&m, b), lane_count(&m.list)), (3, 4));
+        // Undo puts the lane back with the rest.
+        assert_eq!(m.take_undo(), Step::Masks);
+        assert_eq!(lane(&m, b), 0);
+    }
+
+    #[test]
+    fn masks_from_before_lanes_are_spread_over_lanes_where_they_overlap() {
+        let rect = Rect::new(0.1, 0.1, 0.2, 0.2);
+        let mosaic = MaskKind::Mosaic { block: 16.0 };
+        let list = vec![
+            Mask::new(1, mosaic, 0.0, 10.0, rect),
+            Mask::new(2, mosaic, 5.0, 15.0, rect),
+            Mask::new(3, mosaic, 12.0, 20.0, rect),
+        ];
+        let m = Masks::from_list(list);
+        let lanes: Vec<(u64, u32)> = m.list.iter().map(|k| (k.id, lane_of(k))).collect();
+        // 3 starts after 1 ends: back on lane 0. Lane 0 first, then lane 1.
+        assert_eq!(lanes, vec![(1, 0), (3, 0), (2, 1)]);
+    }
+
+    #[test]
+    fn overlapping_masks_on_different_lanes_are_all_drawn() {
+        let mut m = Masks::default();
+        m.add(2.0, 60.0, 720.0);
+        m.add(3.0, 60.0, 720.0);
+        assert_eq!(lane_count(&m.list), 2);
+        let pic = Picture::coded(&vuna_videoedit::StreamInfo {
+            index: 0,
+            kind: Some(vuna_videoedit::StreamKind::Video),
+            codec: "h264".into(),
+            time_base: vuna_videoedit::TimeBase::new(1, 30000),
+            width: Some(1280),
+            height: Some(720),
+            ..Default::default()
+        });
+        // The preview's chain and the export's for the time they share both draw the two.
+        // Each mask drawn has its own labels, `[m0a]` for the first and `[m1a]` for the second.
+        let both = |chain: String| chain.contains("[m0a]") && chain.contains("[m1a]");
+        assert!(both(mask::filter_chain(&m.list, &pic, 0.0, None).unwrap()));
+        assert!(both(
+            mask::filter_chain(&m.list, &pic, 0.0, Some((3.0, 7.0))).unwrap()
+        ));
+    }
+
+    #[test]
     fn deleting_the_chosen_mask() {
         let mut m = masks();
         assert!(m.delete_selected());
@@ -873,6 +1050,22 @@ mod tests {
         e.masks_changed();
         e.store.unwrap().flush();
         assert!(sidecar::read(&video).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_masks_lane_is_remembered_with_it() {
+        use vuna_videoedit::sidecar;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        e.masks.add(3.0, 60.0, 720.0);
+        e.masks.add(4.0, 60.0, 720.0);
+        e.masks_changed();
+        e.store.unwrap().flush();
+        let sc = sidecar::read(&video).unwrap().unwrap();
+        let back = Masks::from_list(mask::read(&sc));
+        let lanes: Vec<u32> = back.list().iter().map(lane_of).collect();
+        assert_eq!(lanes, vec![0, 1]);
+        assert_eq!(back.list(), e.masks.list());
     }
 
     #[test]
