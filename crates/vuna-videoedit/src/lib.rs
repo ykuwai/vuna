@@ -54,6 +54,12 @@ pub mod tail;
 pub mod time;
 pub mod wav;
 
+/// A new id: one more than the largest of `ids` (1 with none), so none is reused while a larger
+/// one exists.
+pub(crate) fn fresh_id(ids: impl IntoIterator<Item = u64>) -> u64 {
+    ids.into_iter().max().map_or(1, |m| m + 1)
+}
+
 /// Sets `slot` to `value`; `false` when it was that already (no change, no undo step).
 pub(crate) fn change<T: PartialEq>(slot: &mut T, value: T) -> bool {
     if *slot == value {

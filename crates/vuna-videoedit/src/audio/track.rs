@@ -87,14 +87,10 @@ impl AudioTimeline {
         self.tracks.iter().position(|t| t.id == id)
     }
 
-    fn next_track_id(&self) -> u64 {
-        self.tracks.iter().map(|t| t.id).max().map_or(1, |m| m + 1)
-    }
-
     /// Adds an empty track of `kind` at `index` (clamped: past the end is the bottom) and
     /// returns its id. Its default name takes the next number of its kind.
     pub fn add_track(&mut self, kind: TrackKind, index: usize) -> u64 {
-        let id = self.next_track_id();
+        let id = crate::fresh_id(self.tracks.iter().map(|t| t.id));
         let number = self
             .tracks
             .iter()

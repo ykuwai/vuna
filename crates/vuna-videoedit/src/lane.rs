@@ -25,9 +25,9 @@ pub fn get_mut<T: OnLane>(list: &mut [T], id: u64) -> Option<&mut T> {
     list.iter_mut().find(|o| o.id() == id)
 }
 
-/// A new id: one more than the largest (never reused while the larger one exists).
+/// A new id ([`crate::fresh_id`]).
 pub fn next_id<T: OnLane>(list: &[T]) -> u64 {
-    list.iter().map(OnLane::id).max().map_or(1, |m| m + 1)
+    crate::fresh_id(list.iter().map(OnLane::id))
 }
 
 /// The lowest lane from `from` up with nothing over `span` (but `except`).
