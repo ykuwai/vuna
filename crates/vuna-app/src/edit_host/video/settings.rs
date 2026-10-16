@@ -5,7 +5,7 @@
 
 use super::record::DELAY_OFFSET_RANGE;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::path::{Path, PathBuf};
 use vuna_record::DeviceChoice;
 use vuna_videoedit::TailMode;
@@ -13,9 +13,26 @@ use vuna_videoedit::TailMode;
 /// The pre-roll when none is set, seconds.
 const DEFAULT_PRE_ROLL: f64 = 2.0;
 
-/// A field that reads as unset when its value is not of its type.
-fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
-    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
+/// A value that reads as unset when the file holds something else than its type.
+#[derive(Clone, Debug, PartialEq)]
+struct Lenient<T>(Option<T>);
+
+impl<T> Default for Lenient<T> {
+    fn default() -> Self {
+        Lenient(None)
+    }
+}
+
+impl<T: Serialize> Serialize for Lenient<T> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(s)
+    }
+}
+
+impl<'de, T: DeserializeOwned> Deserialize<'de> for Lenient<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Lenient(serde_json::from_value(serde_json::Value::deserialize(d)?).ok()))
+    }
 }
 
 /// The microphone chosen, by its id and (when the id changed) its name.
@@ -28,71 +45,22 @@ struct Mic {
 
 /// What `video-edit.json` holds. Unset fields are left out of the file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub(super) struct Settings {
-    #[serde(
-        default,
-        deserialize_with = "lenient",
-        skip_serializing_if = "Option::is_none"
-    )]
-    ffmpeg: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "lenient",
-        skip_serializing_if = "Option::is_none"
-    )]
-    mic: Option<Mic>,
-    #[serde(
-        default,
-        deserialize_with = "lenient",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pre_roll: Option<f64>,
-    #[serde(
-        default,
-        deserialize_with = "lenient",
-        skip_serializing_if = "Option::is_none"
-    )]
-    hear_video: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "lenient",
-        skip_serializing_if = "Option::is_none"
-    )]
-    take_replace: Option<bool>,
+    ffmpeg: Lenient<String>,
+    mic: Lenient<Mic>,
+    pre_roll: Lenient<f64>,
+    hear_video: Lenient<bool>,
+    take_replace: Lenient<bool>,
     /// `"loudest"`: a take is the loudest input channel (else the mean of all of them).
-    #[serde(
-        default,
-        deserialize_with = "lenient",
-        skip_serializing_if = "Option::is_none"
-    )]
-    input_channel: Option<String>,
+    input_channel: Lenient<String>,
     /// The user's "Audio delay for recording", milliseconds added to the player's delay.
-    #[serde(
-        default,
-        deserialize_with = "lenient",
-        skip_serializing_if = "Option::is_none"
-    )]
-    audio_delay_ms: Option<f64>,
+    audio_delay_ms: Lenient<f64>,
     /// The divider between the picture and the sound, and the track headers' column, px.
-    #[serde(
-        default,
-        deserialize_with = "lenient",
-        skip_serializing_if = "Option::is_none"
-    )]
-    strip_split: Option<f64>,
-    #[serde(
-        default,
-        deserialize_with = "lenient",
-        skip_serializing_if = "Option::is_none"
-    )]
-    head_w: Option<f64>,
+    strip_split: Lenient<f64>,
+    head_w: Lenient<f64>,
     /// What the picture shows after the end of the video (`TailMode::as_str`).
-    #[serde(
-        default,
-        deserialize_with = "lenient",
-        skip_serializing_if = "Option::is_none"
-    )]
-    tail: Option<String>,
+    tail: Lenient<String>,
     /// Keys of a newer vuna, kept as they are.
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
@@ -132,24 +100,33 @@ impl Settings {
         if let Some(dir) = file.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let text = serde_json::to_string(&s).unwrap_or_default();
+        let text = s.to_text();
         if let Err(e) = vuna_edit::replace_file_atomic(&file, text.as_bytes()) {
             tracing::warn!("video editor settings not saved: {e}");
         }
     }
 
+    /// The file's text: the unset fields left out.
+    fn to_text(&self) -> String {
+        let mut v = serde_json::to_value(self).unwrap_or_default();
+        if let Some(all) = v.as_object_mut() {
+            all.retain(|_, v| !v.is_null());
+        }
+        v.to_string()
+    }
+
     /// The ffmpeg chosen by the user, if any.
     pub fn ffmpeg(&self) -> Option<PathBuf> {
-        let path = self.ffmpeg.as_deref()?.trim();
+        let path = self.ffmpeg.0.as_deref()?.trim();
         (!path.is_empty()).then(|| PathBuf::from(path))
     }
 
     pub fn set_ffmpeg(&mut self, path: &str) {
-        self.ffmpeg = Some(path.trim().to_string());
+        self.ffmpeg.0 = Some(path.trim().to_string());
     }
 
     pub fn mic(&self) -> DeviceChoice {
-        match &self.mic {
+        match &self.mic.0 {
             Some(Mic { id, name }) if !id.is_empty() || !name.is_empty() => DeviceChoice::Saved {
                 id: id.clone(),
                 name: name.clone(),
@@ -160,49 +137,49 @@ impl Settings {
 
     /// The microphone by its id and name, or `None` for the system's default one.
     pub fn set_mic(&mut self, mic: Option<(String, String)>) {
-        self.mic = mic.map(|(id, name)| Mic { id, name });
+        self.mic.0 = mic.map(|(id, name)| Mic { id, name });
     }
 
     /// Seconds of video played before a take, 0 to 10.
     pub fn pre_roll(&self) -> f64 {
-        self.pre_roll
+        self.pre_roll.0
             .filter(|p| p.is_finite())
             .map_or(DEFAULT_PRE_ROLL, |p| p.clamp(0.0, 10.0))
     }
 
     pub fn set_pre_roll(&mut self, secs: f64) {
-        self.pre_roll = Some(secs.clamp(0.0, 10.0));
+        self.pre_roll.0 = Some(secs.clamp(0.0, 10.0));
     }
 
     /// The video's own sound plays during a take.
     pub fn hear_video(&self) -> bool {
-        self.hear_video.unwrap_or(true)
+        self.hear_video.0.unwrap_or(true)
     }
 
     pub fn set_hear_video(&mut self, on: bool) {
-        self.hear_video = Some(on);
+        self.hear_video.0 = Some(on);
     }
 
     /// A take replaces the original sound where it is (else it is layered on top).
     pub fn take_replace(&self) -> bool {
-        self.take_replace.unwrap_or(true)
+        self.take_replace.0.unwrap_or(true)
     }
 
     pub fn set_take_replace(&mut self, on: bool) {
-        self.take_replace = Some(on);
+        self.take_replace.0 = Some(on);
     }
 
     pub fn loudest(&self) -> bool {
-        self.input_channel.as_deref() == Some("loudest")
+        self.input_channel.0.as_deref() == Some("loudest")
     }
 
     pub fn set_loudest(&mut self, on: bool) {
-        self.input_channel = on.then(|| "loudest".to_string());
+        self.input_channel.0 = on.then(|| "loudest".to_string());
     }
 
     /// Whole milliseconds within [`DELAY_OFFSET_RANGE`], 0 when unset.
     pub fn delay_ms(&self) -> f64 {
-        self.audio_delay_ms
+        self.audio_delay_ms.0
             .filter(|d| d.is_finite())
             .map_or(0.0, |d| {
                 d.round().clamp(DELAY_OFFSET_RANGE.0, DELAY_OFFSET_RANGE.1)
@@ -211,35 +188,35 @@ impl Settings {
 
     pub fn set_delay_ms(&mut self, ms: f64) {
         let ms = ms.round().clamp(DELAY_OFFSET_RANGE.0, DELAY_OFFSET_RANGE.1);
-        self.audio_delay_ms = (ms != 0.0).then_some(ms);
+        self.audio_delay_ms.0 = (ms != 0.0).then_some(ms);
     }
 
     /// The picture's height above the sound, px (0: the default).
     pub fn strip_split(&self) -> f64 {
-        length(self.strip_split).unwrap_or(0.0)
+        length(self.strip_split.0).unwrap_or(0.0)
     }
 
     pub fn set_strip_split(&mut self, px: f64) {
-        self.strip_split = length(Some(px.round()));
+        self.strip_split.0 = length(Some(px.round()));
     }
 
     /// The track headers' width, px (0: the default).
     pub fn head_w(&self) -> f64 {
-        length(self.head_w).unwrap_or(0.0)
+        length(self.head_w.0).unwrap_or(0.0)
     }
 
     pub fn set_head_w(&mut self, px: f64) {
-        self.head_w = length(Some(px.round()));
+        self.head_w.0 = length(Some(px.round()));
     }
 
     pub fn tail(&self) -> TailMode {
-        self.tail
+        self.tail.0
             .as_deref()
             .map_or(TailMode::Hold, TailMode::from_name)
     }
 
     pub fn set_tail(&mut self, mode: TailMode) {
-        self.tail = Some(mode.as_str().to_string());
+        self.tail.0 = Some(mode.as_str().to_string());
     }
 }
 
@@ -264,13 +241,8 @@ mod tests {
         assert_eq!(s.pre_roll(), 3.5);
         assert!(!s.hear_video());
         // Written again: the same, with the key of a newer vuna still there.
-        let again = Settings::parse(&serde_json::to_string(&s).unwrap());
-        assert_eq!(again, s);
-        assert!(
-            serde_json::to_string(&s)
-                .unwrap()
-                .contains("\"newer\":[1,2]")
-        );
+        assert_eq!(Settings::parse(&s.to_text()), s);
+        assert!(s.to_text().contains("\"newer\":[1,2]"));
     }
 
     #[test]
@@ -319,6 +291,6 @@ mod tests {
         s.set_loudest(false);
         s.set_head_w(0.0);
         s.set_mic(None);
-        assert_eq!(serde_json::to_string(&s).unwrap(), "{}");
+        assert_eq!(s.to_text(), "{}");
     }
 }
