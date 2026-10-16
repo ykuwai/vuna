@@ -234,6 +234,9 @@ struct Editor {
     /// The edit was changed in this editor (what is only opened and looked at is not asked
     /// about when it closes).
     touched: bool,
+    /// The edit list's undo steps already noted in the editor's order of steps (the masks keep
+    /// their own list): see [`Editor::note_edl_steps`].
+    seen_pushes: u64,
     /// Bumped on every change that is remembered, and its value when the running export
     /// started: an export is marked as the edit's only when nothing changed while it ran (the
     /// file it made does not have those changes).
@@ -519,6 +522,7 @@ impl Editor {
             loaded: None,
             state: EditState::Editing,
             touched: false,
+            seen_pushes: 0,
             edits: 0,
             export_for: 0,
             pushed: None,
@@ -704,12 +708,73 @@ impl Editor {
     }
 
     fn changed(&mut self) {
-        self.masks.note_cuts();
         self.refreshed();
+    }
+
+    /// Every undo step the edit list took since the last look (cuts, sound, tracks, overlays)
+    /// goes into the editor's order of steps beside the masks', so Undo takes back whichever
+    /// change came last. Counted from the list itself, so a change that took no step adds none
+    /// and one made without telling the editor is still counted.
+    fn note_edl_steps(&mut self) {
+        let pushes = self.edl.undo_pushes();
+        let new = pushes.saturating_sub(self.seen_pushes);
+        for _ in 0..new.min(vuna_videoedit::edl::UNDO_DEPTH as u64) {
+            self.masks.note_cuts();
+        }
+        // A drag's step that was dropped again (it changed nothing) leaves no step either.
+        for _ in 0..self.seen_pushes.saturating_sub(pushes).min(16) {
+            self.masks.unnote_cuts();
+        }
+        self.seen_pushes = pushes;
+    }
+
+    /// Undo: the last change of the cuts, the sound, the tracks, the overlays or the masks,
+    /// whichever came last. A drag still held ends first (as one step, which this takes back).
+    fn undo_step(&mut self) -> bool {
+        self.end_drags();
+        self.note_edl_steps();
+        match self.masks.take_undo() {
+            masks::Step::Masks => {
+                self.masks_changed();
+                true
+            }
+            masks::Step::Cuts => {
+                let done = self.edl.undo();
+                if done {
+                    self.select(Vec::new());
+                    self.select_clip(None);
+                    self.refreshed();
+                }
+                done
+            }
+        }
+    }
+
+    /// Redo: the step Undo took back last, of whichever list.
+    fn redo_step(&mut self) -> bool {
+        self.end_drags();
+        self.note_edl_steps();
+        match self.masks.take_redo() {
+            None => false,
+            Some(masks::Step::Masks) => {
+                self.masks_changed();
+                true
+            }
+            Some(masks::Step::Cuts) => {
+                let done = self.edl.redo();
+                if done {
+                    self.select(Vec::new());
+                    self.select_clip(None);
+                    self.refreshed();
+                }
+                done
+            }
+        }
     }
 
     /// After the edit list changed (also by Undo and Redo).
     fn refreshed(&mut self) {
+        self.note_edl_steps();
         self.remember();
         self.version += 1;
         self.overlays.touch();
@@ -1473,26 +1538,12 @@ impl App {
                 };
             }
             // The last change of the cuts or of the masks, whichever came last.
-            EditKey::Undo => match e.masks.take_undo() {
-                masks::Step::Masks => e.masks_changed(),
-                masks::Step::Cuts => {
-                    if e.edl.undo() {
-                        e.select(Vec::new());
-                        e.select_clip(None);
-                        e.refreshed();
-                    }
-                }
-            },
-            EditKey::Redo => match e.masks.take_redo() {
-                masks::Step::Masks => e.masks_changed(),
-                masks::Step::Cuts => {
-                    if e.edl.redo() {
-                        e.select(Vec::new());
-                        e.select_clip(None);
-                        e.refreshed();
-                    }
-                }
-            },
+            EditKey::Undo => {
+                e.undo_step();
+            }
+            EditKey::Redo => {
+                e.redo_step();
+            }
             EditKey::Preview => {
                 if e.previewing {
                     e.previewing = false;
@@ -1588,6 +1639,8 @@ impl App {
             return;
         };
         e.pick_up_index();
+        // A change made without telling the editor still gets its place in the order of steps.
+        e.note_edl_steps();
         if let Some(name) = e.set_aside.take() {
             let text = ui.global::<crate::Strings>().invoke_edit_set_aside(name.into());
             self.note_error(text);
@@ -2373,7 +2426,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_range_end(e.range.map_or(-1.0, |r| r.1 as f32));
     st.set_mark_in_text(e.mark_in.map(fine_clock).unwrap_or_default().into());
     st.set_can_undo(e.edl.can_undo() || e.masks.can_undo());
-    st.set_can_redo(e.edl.can_redo() || e.masks.can_redo());
+    st.set_can_redo(e.masks.can_redo_any());
     st.set_modified(e.edl.is_modified());
     st.set_changed(e.edl.has_changes());
     st.set_kept_length(Clock(e.edl.output_duration()).to_string().into());
@@ -3398,14 +3451,7 @@ mod tests {
 
     /// What the Undo key does (without the window).
     fn undo_once(e: &mut Editor) {
-        match e.masks.take_undo() {
-            masks::Step::Masks => e.masks_changed(),
-            masks::Step::Cuts => {
-                if e.edl.undo() {
-                    e.refreshed();
-                }
-            }
-        }
+        e.undo_step();
     }
 
     #[test]

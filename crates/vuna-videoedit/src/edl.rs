@@ -48,6 +48,9 @@ pub struct EditList {
     tail_mode: TailMode,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
+    /// Undo steps taken so far (never less after a step is dropped for its depth), so a caller
+    /// that keeps a history of its own beside this one can tell a new step was taken.
+    pushes: u64,
 }
 
 impl EditList {
@@ -65,6 +68,7 @@ impl EditList {
             tail_mode: TailMode::Hold,
             undo: Vec::new(),
             redo: Vec::new(),
+            pushes: 0,
         }
     }
 
@@ -92,6 +96,7 @@ impl EditList {
             tail_mode: TailMode::Hold,
             undo: Vec::new(),
             redo: Vec::new(),
+            pushes: 0,
         })
     }
 
@@ -227,6 +232,7 @@ impl EditList {
     pub fn drop_checkpoint_if_unchanged(&mut self) -> bool {
         if self.undo.last().is_some_and(|s| *s == self.snapshot()) {
             self.undo.pop();
+            self.pushes = self.pushes.saturating_sub(1);
             return true;
         }
         false
@@ -264,6 +270,7 @@ impl EditList {
         let now = self.snapshot();
         self.undo.push(now);
         self.redo.clear();
+        self.pushes += 1;
     }
 
     /// The boundary (a segment start) within [`MIN_SEGMENT`] of `t`, as a segment index.
@@ -352,6 +359,7 @@ impl EditList {
             }
             self.undo.push(before);
             self.redo.clear();
+            self.pushes += 1;
             true
         } else {
             self.restore(before);
@@ -529,6 +537,13 @@ impl EditList {
             }
             None => false,
         }
+    }
+
+    /// How many undo steps were taken since this list was made (a step dropped again by
+    /// [`EditList::drop_checkpoint_if_unchanged`] does not count; undo and redo do not change
+    /// it). Grows by one with every change that can be undone, also once the history is full.
+    pub fn undo_pushes(&self) -> u64 {
+        self.pushes
     }
 
     /// How many steps Undo can take back.
@@ -851,6 +866,26 @@ mod tests {
         assert!(!e.reset());
         assert!(e.undo());
         assert_eq!(kept_flags(&e), vec![true, false]);
+    }
+
+    #[test]
+    fn every_new_undo_step_is_counted_also_when_the_history_is_full() {
+        let mut e = EditList::new(1000.0);
+        assert_eq!(e.undo_pushes(), 0);
+        for i in 1..=(UNDO_DEPTH + 5) {
+            e.split(i as f64 * 2.0);
+        }
+        assert_eq!(e.undo_pushes(), (UNDO_DEPTH + 5) as u64);
+        // Undo and redo take no new step; a change that came to nothing neither.
+        e.undo();
+        e.redo();
+        assert!(!e.edit_audio(|_| false));
+        assert_eq!(e.undo_pushes(), (UNDO_DEPTH + 5) as u64);
+        // A drag's step, dropped again when it changed nothing.
+        e.checkpoint_audio();
+        assert_eq!(e.undo_pushes(), (UNDO_DEPTH + 6) as u64);
+        assert!(e.drop_checkpoint_if_unchanged());
+        assert_eq!(e.undo_pushes(), (UNDO_DEPTH + 5) as u64);
     }
 
     #[test]

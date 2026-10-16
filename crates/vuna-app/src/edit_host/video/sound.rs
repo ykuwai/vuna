@@ -2385,6 +2385,70 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_of_change_is_undone_and_redone_in_order_with_the_masks_between() {
+        let (mut e, ids, tracks) = editor_with_tracks();
+        let start = e.edl.audio().clone();
+        // 1. a cut, 2. a mask, 3. a clip dragged onto the other track, 4. a track added,
+        // 5. a track's volume, 6. a mask again, 7. a track renamed by a path that does not tell
+        // the editor (only the sync notes it), 8. a drag that changed nothing (no step).
+        assert!(e.edl.remove_range(30.0, 40.0).is_some());
+        e.changed();
+        e.masks.add(2.0, 60.0, 1080.0);
+        e.masks_changed();
+        e.press_clip(ids[1], 0, 0.0);
+        e.drag_clip(0.0, 1);
+        e.release_clip();
+        assert_eq!(track_of(&e, ids[1]), tracks[1]);
+        assert!(e.edl.edit_audio(|a| {
+            a.add_track(vuna_videoedit::TrackKind::Audio, 0);
+            true
+        }));
+        e.changed();
+        assert!(e.edl.edit_audio(|a| a.set_track_gain(tracks[0], -6.0)));
+        e.changed();
+        e.masks.add(5.0, 60.0, 1080.0);
+        e.masks_changed();
+        assert!(e.edl.edit_audio(|a| a.rename_track(tracks[1], "Music")));
+        e.note_edl_steps();
+        let row = e.edl.audio().track_index(track_of(&e, ids[0])).unwrap() as i32;
+        e.press_clip(ids[0], 0, 0.0);
+        e.drag_clip(0.0, row);
+        e.release_clip();
+        e.note_edl_steps();
+        let end = (e.edl.audio().clone(), e.masks.list().to_vec());
+
+        let gain = |e: &Editor| e.edl.audio().track(tracks[0]).unwrap().gain_db;
+        // Undo, newest first.
+        assert!(e.undo_step());
+        assert_eq!(e.edl.audio().track(tracks[1]).unwrap().name, "", "the rename");
+        assert!(e.undo_step());
+        assert_eq!(e.masks.list().len(), 1, "the second mask");
+        assert!(e.undo_step());
+        assert_eq!(gain(&e), 0.0, "the volume");
+        assert!(e.undo_step());
+        assert_eq!(e.edl.audio().tracks.len(), 2, "the added track");
+        assert!(e.undo_step());
+        assert_eq!(track_of(&e, ids[1]), tracks[0], "the drag to another track");
+        assert!(e.undo_step());
+        assert!(e.masks.is_empty(), "the first mask");
+        assert!(e.edl.is_modified(), "the cut is still there");
+        assert!(e.undo_step());
+        assert!(!e.edl.is_modified(), "the cut");
+        assert_eq!(*e.edl.audio(), start);
+        // Redo, oldest first, back to where it was.
+        for _ in 0..7 {
+            assert!(e.redo_step());
+        }
+        assert!(!e.redo_step(), "nothing more to redo");
+        assert_eq!((e.edl.audio().clone(), e.masks.list().to_vec()), end);
+        // A new change after an undo ends the redo of both lists.
+        assert!(e.undo_step());
+        assert!(e.edl.edit_audio(|a| a.set_track_gain(tracks[0], 3.0)));
+        e.changed();
+        assert!(!e.masks.can_redo_any() && !e.redo_step());
+    }
+
+    #[test]
     fn a_drag_below_the_last_lane_makes_a_track_and_one_left_empty_goes_again() {
         let (mut e, ids, tracks) = editor_with_tracks();
         let steps = e.edl.undo_steps();
