@@ -242,11 +242,20 @@ fn mix_format(index: &MediaIndex, stream: Option<usize>) -> (u32, String) {
 /// A mix of the whole timeline, uncut, for hearing the result while editing. It runs on to the
 /// end of the last clip when that is past the end of the video (the tail).
 pub fn preview_mix(index: &MediaIndex, timeline: &AudioTimeline) -> AudioMix {
+    preview_mix_to(index, timeline, 0.0)
+}
+
+/// [`preview_mix`] running on at least to `end` (media seconds): the end of the timeline when an
+/// overlay runs on past the video, silent after the sound.
+pub fn preview_mix_to(index: &MediaIndex, timeline: &AudioTimeline, end: f64) -> AudioMix {
     let pos = audio_positions(index, &PlanOptions::default())
         .first()
         .copied();
     let (rate, layout) = mix_format(index, pos);
-    let duration = index.duration_secs.max(crate::tail::sound_end(timeline));
+    let duration = index
+        .duration_secs
+        .max(crate::tail::sound_end(timeline))
+        .max(if end.is_finite() { end } else { 0.0 });
     AudioMix {
         stream: pos.map(|p| index.streams[p].index),
         timeline: timeline.clone(),

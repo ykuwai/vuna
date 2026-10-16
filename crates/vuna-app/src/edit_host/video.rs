@@ -1045,6 +1045,11 @@ impl App {
                 sound.set_track_menu(-2);
                 return true;
             }
+            let overlays = ui.global::<crate::OverlayState>();
+            if overlays.get_menu_open() {
+                overlays.set_menu_open(false);
+                return true;
+            }
             if sound.get_settings_open() {
                 sound.set_settings_open(false);
                 self.mic_test(false);
