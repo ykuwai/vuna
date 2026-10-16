@@ -4,64 +4,26 @@
 
 #![cfg(target_os = "linux")]
 
+mod common;
+
+use common::*;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use vuna_videoedit::{
-    Backend, CancelFlag, ExportJob, ExportRequest, Ffmpeg, PlanOptions, Precision, TempLedger, plan,
-};
-
-fn tools() -> Option<Ffmpeg> {
-    match Ffmpeg::locate(None) {
-        Ok(ff) if ff.caps.libx264 && ff.caps.aac => Some(ff),
-        Ok(_) => {
-            eprintln!("skipped: no libx264 or aac encoder");
-            None
-        }
-        Err(e) => {
-            eprintln!("skipped: {e}");
-            None
-        }
-    }
-}
+use vuna_videoedit::{ExportJob, ExportRequest, Ffmpeg, PlanOptions, Precision, TempLedger, plan};
 
 /// 1280x720 30 fps H.264 with AAC, `secs` long, made quickly.
 fn clip(ff: &Ffmpeg, dir: &Path, secs: u32) -> PathBuf {
-    let out = dir.join("clip.mp4");
-    let status = Command::new(&ff.ffmpeg)
-        .args([
-            "-hide_banner",
-            "-nostdin",
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-        ])
-        .arg(format!("testsrc2=s=1280x720:r=30:d={secs}"))
-        .args(["-f", "lavfi", "-i"])
-        .arg(format!("sine=f=440:r=48000:d={secs}"))
-        .args([
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-g",
-            "60",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-        ])
-        .arg(&out)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    out
+    let video = format!("testsrc2=s=1280x720:r=30:d={secs}");
+    let tone = format!("sine=f=440:r=48000:d={secs}");
+    encode(
+        ff,
+        &dir.join("clip.mp4"),
+        &["-f", "lavfi", "-i", &video, "-f", "lavfi", "-i", &tone],
+        &["-preset", "ultrafast", "-c:a", "aac"],
+    )
 }
 
 /// The processes whose command line mentions `needle`.
@@ -101,7 +63,7 @@ fn request(
     precision: Precision,
     ledger: TempLedger,
 ) -> ExportRequest {
-    let index = Arc::new(ff.probe(src, &CancelFlag::new()).unwrap());
+    let index = Arc::new(index_of(ff, src));
     let options = PlanOptions {
         precision,
         ..PlanOptions::default()

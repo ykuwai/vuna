@@ -92,10 +92,7 @@ pub fn cut_file_name(stem: &str, extension: &str, n: u32) -> String {
 
 fn strip_cut_suffix(stem: &str) -> &str {
     for word in [SUFFIX, OLD_SUFFIX] {
-        if let Some(s) = stem
-            .strip_suffix(word)
-            .and_then(|s| s.strip_suffix(' '))
-        {
+        if let Some(s) = stem.strip_suffix(word).and_then(|s| s.strip_suffix(' ')) {
             return s;
         }
         if let Some(rest) = stem.strip_suffix(')')
@@ -163,7 +160,10 @@ mod tests {
         assert_eq!(cut_file_name("trip", "mp4", 2), "trip edit (2).mp4");
         assert_eq!(cut_file_name("trip edit", "mp4", 1), "trip edit.mp4");
         assert_eq!(cut_file_name("trip edit (4)", "MP4", 1), "trip edit.MP4");
-        assert_eq!(cut_file_name("trip edit (4)", "mp4", 3), "trip edit (3).mp4");
+        assert_eq!(
+            cut_file_name("trip edit (4)", "mp4", 3),
+            "trip edit (3).mp4"
+        );
         assert_eq!(
             cut_file_name("trip edit ()", "mp4", 1),
             "trip edit () edit.mp4"

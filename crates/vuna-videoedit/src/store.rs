@@ -593,7 +593,11 @@ mod tests {
         assert!(s.contains(&b));
         let back = s.list().into_iter().find(|l| l.entry.path == b).unwrap();
         assert_eq!(back.entry.state, EditState::Exported);
-        assert_eq!(sidecar::read(&b).unwrap().unwrap(), before, "nothing written");
+        assert_eq!(
+            sidecar::read(&b).unwrap().unwrap(),
+            before,
+            "nothing written"
+        );
         s.forget(&b);
 
         // Discarding deletes them, and never the video.
