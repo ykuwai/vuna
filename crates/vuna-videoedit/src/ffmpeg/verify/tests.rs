@@ -284,3 +284,31 @@ fn missing_streams_and_unreadable() {
     );
     assert!(matches!(r.problems[..], [VerifyProblem::Unreadable(_)]));
 }
+
+/// Variable frame rate whose steps alternate (an even count of them): the typical step is the
+/// upper median, so the long step of each pair is not taken for a hole.
+#[test]
+fn alternating_frame_steps_are_not_a_gap() {
+    let mut v = Vec::new();
+    let mut t = 0;
+    for k in 0..91 {
+        let step = if k % 2 == 0 { 1500 } else { 4500 };
+        v.push(packet(t, t, step));
+        t += step;
+    }
+    assert_eq!(median_delta(&v.iter().map(|p| p.pts).collect::<Vec<_>>()), 4500);
+    let idx = file(vec![
+        (StreamKind::Video, v),
+        (StreamKind::Audio, audio(0, 141)),
+    ]);
+    for precision in [Precision::Fast, Precision::Smart, Precision::Exact] {
+        let r = check(&idx, &plan(precision, 3.0, 1));
+        assert!(
+            !r.problems
+                .iter()
+                .any(|p| matches!(p, VerifyProblem::Gap { .. })),
+            "{precision:?}: {:?}",
+            r.problems
+        );
+    }
+}

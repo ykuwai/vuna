@@ -2,7 +2,7 @@
 
 use super::run;
 use crate::backend::{CancelFlag, VerifyProblem, VerifyReport};
-use crate::index::{MediaIndex, NO_TS, Packet, StreamKind, median_gap};
+use crate::index::{MediaIndex, NO_TS, Packet, StreamKind};
 use crate::plan::{ExportPlan, Precision};
 use std::path::Path;
 
@@ -19,7 +19,6 @@ pub fn verify(ffprobe: &Path, out: &Path, plan: &ExportPlan, cancel: &CancelFlag
     }
 }
 
-/// The median distance between neighbouring times, in ticks (0 when there are fewer than two).
 /// One stream of the new file, with times in seconds.
 struct Timeline {
     index: usize,
@@ -36,6 +35,23 @@ struct Timeline {
     tick: f64,
 }
 
+/// The median distance between neighbouring times, in ticks (0 when there are fewer than two).
+/// The upper one of an even count (unlike [`crate::index::median_gap`]): with frame steps that
+/// alternate (variable frame rate) the typical step, and so the limits made of it, are the
+/// larger of the two, not the smaller.
+fn median_delta(sorted: &[i64]) -> i64 {
+    let mut gaps: Vec<i64> = sorted
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .filter(|&g| g > 0)
+        .collect();
+    if gaps.is_empty() {
+        return 0;
+    }
+    let mid = gaps.len() / 2;
+    *gaps.select_nth_unstable(mid).1
+}
+
 fn timeline(index: &MediaIndex, stream: usize) -> Option<Timeline> {
     let info = &index.streams[stream];
     let tb = info.time_base?;
@@ -49,7 +65,7 @@ fn timeline(index: &MediaIndex, stream: usize) -> Option<Timeline> {
     }
     items.sort_unstable();
     let times: Vec<i64> = items.iter().map(|i| i.0).collect();
-    let typical = median_gap(&times).unwrap_or(0).max(1);
+    let typical = median_delta(&times).max(1);
     let lengths_ticks: Vec<i64> = items
         .iter()
         .map(|&(_, d)| if d > 0 { d } else { typical })
