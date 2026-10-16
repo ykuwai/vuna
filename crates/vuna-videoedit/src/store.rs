@@ -71,7 +71,7 @@ struct IndexFile {
 }
 
 enum Job {
-    Save(Sidecar),
+    Save(Box<Sidecar>),
     Remove,
 }
 
@@ -133,7 +133,7 @@ impl EditStore {
     /// Saves `sc` as the sidecar of `video` a moment from now (a later call before then replaces
     /// it and moves the moment).
     pub fn schedule(&self, video: &Path, sc: Sidecar) {
-        self.queue(video, Job::Save(sc));
+        self.queue(video, Job::Save(Box::new(sc)));
     }
 
     /// Takes the sidecar of `video` and its place in the index away a moment from now (the edit
@@ -152,7 +152,7 @@ impl EditStore {
     /// Writes the sidecar of `video` now (and drops its waiting save).
     pub fn save_now(&self, video: &Path, sc: Sidecar) {
         lock(&self.shared.inner).pending.remove(video);
-        apply(&self.shared, video, Job::Save(sc));
+        apply(&self.shared, video, Job::Save(Box::new(sc)));
     }
 
     /// Does everything that waits now.
