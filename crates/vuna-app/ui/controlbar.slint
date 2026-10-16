@@ -124,7 +124,12 @@ export component ControlBar inherits Rectangle {
     property <bool> autoplay-shown: root.plan.autoplay;
     property <length> chapter-room: root.plan.chapter-room;
     property <bool> chapter-shown: root.plan.chapter;
-    property <bool> slider-ok: root.plan.slider;
+    property <bool> slider-ok: root.plan.slider && (!root.center-play || root.left-room >= 128px + root.time-w + 2 * root.gap);
+    // While editing, play and pause sit in the middle of the bar (as in a media player): the
+    // volume and the time on its left, the rest on its right. Only when the left part fits
+    // beside it; else it goes back to the left, as in the viewer.
+    property <length> left-room: (root.width - 24px - transport.preferred-width) / 2 - root.gap;
+    property <bool> center-play: root.editing && root.left-room >= (root.vol-shown ? 48px : 0px) + root.time-w + root.gap;
     pure function make-plan(free: length, has-subs: bool, has-cast: bool, compact: bool, editing: bool, has-chapter: bool, gap: length) -> BarPlan {
         let vol = free >= 0px;
         let f1 = vol ? free : free + 48px + gap;
@@ -232,6 +237,10 @@ export component ControlBar inherits Rectangle {
         // Previous, play/pause and next in one pill (YouTube's order). The two skips drop on
         // narrow bars, leaving play/pause as its own circle.
         transport := TransportPill {
+            // Drawn in the middle instead while editing (below).
+            visible: !root.center-play;
+            min-width: root.center-play ? 0px : self.preferred-width;
+            max-width: root.center-play ? 0px : self.preferred-width;
             button-height: root.plate-height;
             skips: root.skips;
             has-prev: root.has-prev;
@@ -476,6 +485,29 @@ export component ControlBar inherits Rectangle {
                     }
                 }
             }
+        }
+    }
+
+    // Play and pause in the middle of the bar while editing (see `center-play`).
+    if root.center-play: TransportPill {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - root.plate-height - root.plate-bottom;
+        width: self.preferred-width;
+        height: root.plate-height;
+        button-height: root.plate-height;
+        skips: false;
+        has-prev: false;
+        has-next: false;
+        center-icon: root.paused ? Icons.play : Icons.pause;
+        prev-label: "";
+        center-label: root.paused ? @tr("Play") : @tr("Pause");
+        next-label: "";
+        prev-key: "";
+        center-key: KeyHints.play-pause;
+        next-key: "";
+        center => {
+            root.toggle-pause();
+            root.focus-keys();
         }
     }
 }
