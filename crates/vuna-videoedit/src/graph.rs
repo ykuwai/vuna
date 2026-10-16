@@ -20,7 +20,12 @@ pub(crate) fn num(v: f64) -> String {
 }
 
 /// A value that moves along keyframes, as an expression of the media time held in `ld(0)`:
-/// `(t, value)` pairs sorted by time, a straight line between two.
+/// `(t, value)` pairs sorted by time, a straight line between two (before the first the first,
+/// after the last the last).
+///
+/// The stretches are picked by a balanced tree of `if(lte(ld(0),t),..,..)`, so the nesting grows
+/// with the logarithm of the keyframes: ffmpeg's expression parser gives up at about a hundred
+/// levels, which a chain of one `if` per keyframe reached.
 pub(crate) fn piecewise(points: &[(f64, f64)]) -> String {
     let Some(&(_, first)) = points.first() else {
         return "0".into();
@@ -29,21 +34,30 @@ pub(crate) fn piecewise(points: &[(f64, f64)]) -> String {
         return num(first);
     }
     let mut out = String::new();
-    for w in points.windows(2) {
-        let ((t0, v0), (t1, v1)) = (w[0], w[1]);
+    stretches(&mut out, points, 0, points.len() - 1);
+    out
+}
+
+/// The stretches `lo..hi` (stretch `i` from point `i` to point `i + 1`) into `out`.
+fn stretches(out: &mut String, points: &[(f64, f64)], lo: usize, hi: usize) {
+    if hi - lo == 1 {
+        let ((t0, v0), (t1, v1)) = (points[lo], points[hi]);
         let _ = write!(
             out,
-            "if(lte(ld(0),{}),{}+({})*clip((ld(0)-{})/{},0,1),",
-            num(t1),
+            "{}+({})*clip((ld(0)-{})/{},0,1)",
             num(v0),
             num(v1 - v0),
             num(t0),
             num((t1 - t0).max(1e-6))
         );
+        return;
     }
-    out.push_str(&num(points[points.len() - 1].1));
-    out.push_str(&")".repeat(points.len() - 1));
-    out
+    let mid = lo + (hi - lo) / 2;
+    let _ = write!(out, "if(lte(ld(0),{}),", num(points[mid].0));
+    stretches(out, points, lo, mid);
+    out.push(',');
+    stretches(out, points, mid, hi);
+    out.push(')');
 }
 
 /// The `enable` expression for the frames shown in `[start, end)` media seconds, the filter's
@@ -113,7 +127,7 @@ mod tests {
         assert_eq!(piecewise(&[(0.0, 3.0), (5.0, 3.0)]), "3");
         assert_eq!(
             piecewise(&[(1.0, 0.0), (3.0, 10.0)]),
-            "if(lte(ld(0),3),0+(10)*clip((ld(0)-1)/2,0,1),10)"
+            "0+(10)*clip((ld(0)-1)/2,0,1)"
         );
         assert_eq!(enable(1.0, 2.0, 0.5), "gte(t,0.4995)*lt(t,1.4995)");
     }
