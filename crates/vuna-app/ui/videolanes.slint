@@ -306,26 +306,44 @@ export component PictureBoxes inherits Rectangle {
             }
         }
 
-        // The whole box (handle -1), then the eight handles of the chosen one: the corners, then
-        // the middles of the edges.
-        for h in (b.selected && root.enabled ? 9 : 1): Rectangle {
-            property <int> handle: h - 1;
-            property <length> cx: self.handle < 4 ? (self.handle == 0 || self.handle == 2 ? 0px : box.width) : self.handle < 6 ? box.width / 2 : (self.handle == 6 ? 0px : box.width);
-            property <length> cy: self.handle < 4 ? (self.handle < 2 ? 0px : box.height) : self.handle < 6 ? (self.handle == 4 ? 0px : box.height) : box.height / 2;
-            x: self.handle < 0 ? 0px : self.cx - 6px;
-            y: self.handle < 0 ? 0px : self.cy - 6px;
-            width: self.handle < 0 ? box.width : 12px;
-            height: self.handle < 0 ? box.height : 12px;
-            border-radius: self.handle < 4 ? 3px : 6px;
-            background: self.handle < 0 ? transparent : root.edge;
-            border-width: self.handle < 0 ? 0px : 1px;
+        TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: MouseCursor.move;
+            pointer-event(ev) => {
+                if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                    box.start(1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+                }
+                if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
+                    box.finish(false);
+                }
+                if ev.kind == PointerEventKind.cancel {
+                    box.finish(true);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    box.follow(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+
+        // The chosen one's eight handles: the corners, then the middles of the edges.
+        for h in (b.selected && root.enabled ? 8 : 0): Rectangle {
+            property <length> cx: h < 4 ? (h == 0 || h == 2 ? 0px : box.width) : h < 6 ? box.width / 2 : (h == 6 ? 0px : box.width);
+            property <length> cy: h < 4 ? (h < 2 ? 0px : box.height) : h < 6 ? (h == 4 ? 0px : box.height) : box.height / 2;
+            x: self.cx - 6px;
+            y: self.cy - 6px;
+            width: 12px;
+            height: 12px;
+            border-radius: h < 4 ? 3px : 6px;
+            background: root.edge;
+            border-width: 1px;
             border-color: Theme.over-fg;
             TouchArea {
-                enabled: root.enabled;
-                mouse-cursor: parent.handle < 0 ? MouseCursor.move : parent.handle == 0 || parent.handle == 3 ? MouseCursor.nwse-resize : parent.handle < 4 ? MouseCursor.nesw-resize : parent.handle < 6 ? MouseCursor.ns-resize : MouseCursor.ew-resize;
+                mouse-cursor: h == 0 || h == 3 ? MouseCursor.nwse-resize : h < 4 ? MouseCursor.nesw-resize : h < 6 ? MouseCursor.ns-resize : MouseCursor.ew-resize;
                 pointer-event(ev) => {
                     if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
-                        box.start(parent.handle + 2, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, ev.modifiers.shift);
+                        box.start(h + 2, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, ev.modifiers.shift);
                     }
                     if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
                         box.finish(false);
