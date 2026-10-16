@@ -114,7 +114,7 @@ component EditActions inherits HorizontalLayout {
         if !root.over: VerticalLayout {
             alignment: center;
             Text {
-                text: @tr("Discard the edit?");
+                text: @tr("Delete the edit and its recordings?");
                 color: Theme.danger-text;
                 font-size: Theme.font-label;
                 horizontal-alignment: right;
@@ -453,7 +453,7 @@ component EditCard inherits Rectangle {
                     width: parent.width - 100px;
                     height: 40px;
                     y: 4px;
-                    text: @tr("Discard the edit?");
+                    text: @tr("Delete the edit and its recordings?");
                     color: Theme.over-text;
                     font-size: Theme.font-label;
                     font-weight: 600;

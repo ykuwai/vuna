@@ -256,6 +256,14 @@ export global Strings {
         return @tr("Added {} items to favorites", count);
     }
     // The note after "Remove from history" (see HistoryUndo), and after its undo.
+    // The video editor did not open: the saved edit cannot be read now, or is from a newer vuna.
+    public pure function edit-unreadable(why: string) -> string {
+        return @tr("The saved edit of this video cannot be opened ({0}). It was left as it is", why);
+    }
+    // The saved edit could not be used and was set aside under another name.
+    public pure function edit-set-aside(name: string) -> string {
+        return @tr("The saved edit could not be used. It was kept as {0}", name);
+    }
     public pure function history-removed(count: int) -> string {
         return @tr("Removed {} from the history", count);
     }

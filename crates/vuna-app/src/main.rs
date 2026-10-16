@@ -313,6 +313,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Until the last window closes (see `windows::close`), or on macOS until Quit.
     slint::run_event_loop_until_quit()?;
+    edit_host::clean_at_quit();
     dupes::get().shutdown();
     watch::shutdown();
     windows::shutdown();

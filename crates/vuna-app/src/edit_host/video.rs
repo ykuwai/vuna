@@ -123,6 +123,9 @@ enum Job {
     Failed(ExportError),
     /// Not started: a sound clip's file (this name) is not there.
     MissingClip(String),
+    /// Not started: this many masks of the edit (from a newer vuna) cannot be drawn by this
+    /// build; exporting would leave what they cover as it is.
+    UndrawableMasks(usize),
     Cancelled,
 }
 
@@ -170,6 +173,8 @@ struct Editor {
     /// How the export is made is chosen by itself (see [`Editor::effective`]). Only the
     /// advanced choice to make the whole video again is the user's.
     reencode_all: bool,
+    /// The advanced choice to leave the location tags (GPS) out of the result.
+    strip_location: bool,
     smart_ok: bool,
     exact_ok: bool,
     /// Plans for the estimates, made when the edit list or the index changes.
@@ -363,6 +368,12 @@ pub(super) fn sweep_preview_mixes() {
     preview_files::sweep_at_start(sound::preview_dir());
 }
 
+/// The app is quitting: the preview mixes of processes that are gone (and nothing of a running
+/// one) go now.
+pub(super) fn sweep_preview_mixes_now() {
+    preview_files::sweep(&sound::preview_dir());
+}
+
 /// Removes, on a worker thread, the leftovers on the ledger that `allowed` lets it look at.
 pub(super) fn clean_leftovers(allowed: impl Fn(&Path) -> bool + Send + 'static) {
     let Some(file) = ledger_file().filter(|f| f.exists()) else {
@@ -443,6 +454,8 @@ impl Editor {
         );
         e.loaded = loaded;
         e.store = edit_store();
+        // Takes a crash or a kill left half written are mended and offered.
+        e.offer_recovered();
         e
     }
 
@@ -466,6 +479,7 @@ impl Editor {
             keyframes: Vec::new(),
             frame: 1.0 / 30.0,
             reencode_all: false,
+            strip_location: false,
             smart_ok: false,
             exact_ok: false,
             plans: [None, None, None],
@@ -572,7 +586,7 @@ impl Editor {
             .iter()
             .any(|s| s.kind == Some(StreamKind::Audio));
         if has_audio && let Some(wake) = self.wake.clone() {
-            self.wave.start(&self.path, index.duration_secs, wake);
+            self.wave.start(&self.path, index.clone(), wake);
         }
         self.index = Some(index);
         self.version += 1;
@@ -586,18 +600,35 @@ impl Editor {
         self.edits += 1;
         let Some(store) = self.store else { return };
         self.state = EditState::Editing;
-        if self.edl.has_work() || !self.masks.is_empty() {
-            let mut sc = match &self.loaded {
-                Some(old) => old.updated(&self.edl, EditState::Editing),
-                None => Sidecar::new(&self.edl, EditState::Editing),
-            };
-            vuna_videoedit::mask::write(&mut sc, self.masks.list());
-            self.loaded = Some(sc.clone());
-            store.schedule(&self.path, sc);
-        } else {
+        let sc = self.sidecar_now(EditState::Editing);
+        // Back to nothing: the file goes, unless it holds something this build does not know
+        // (fields of a newer vuna, an export noted), which is kept with the edit as it is.
+        if !self.edl.has_work() && self.masks.is_empty() && sc.is_empty_edit() {
             self.loaded = None;
             store.schedule_remove(&self.path);
+        } else {
+            self.loaded = Some(sc.clone());
+            store.schedule(&self.path, sc);
         }
+    }
+
+    /// The sidecar of the edit as it is now, in `state`: the one read or written last, brought
+    /// up to date (what this build does not know is kept), or a new one. A sidecar whose cuts
+    /// cannot be taken over is set aside first, never written over.
+    fn sidecar_now(&mut self, state: EditState) -> Sidecar {
+        let mut sc = match self.loaded.as_ref().map(|old| old.try_updated(&self.edl, state)) {
+            Some(Ok(sc)) => sc,
+            Some(Err(e)) => {
+                tracing::warn!("edit of {} set aside: {e}", self.path.display());
+                if let Err(e) = sidecar::quarantine(&self.path) {
+                    tracing::warn!("edit of {} not set aside: {e}", self.path.display());
+                }
+                Sidecar::new(&self.edl, state)
+            }
+            None => Sidecar::new(&self.edl, state),
+        };
+        vuna_videoedit::mask::write(&mut sc, self.masks.list());
+        sc
     }
 
     /// The export made `made`: the work is marked finished (at once, it is a rare event).
@@ -606,11 +637,7 @@ impl Editor {
         if !self.edl.has_work() && self.masks.is_empty() {
             return;
         }
-        let mut sc = match &self.loaded {
-            Some(old) => old.updated(&self.edl, EditState::Exported),
-            None => Sidecar::new(&self.edl, EditState::Exported),
-        };
-        vuna_videoedit::mask::write(&mut sc, self.masks.list());
+        let mut sc = self.sidecar_now(EditState::Exported);
         sc.exported = Some(made.to_string_lossy().into_owned());
         self.state = EditState::Exported;
         self.loaded = Some(sc.clone());
@@ -872,13 +899,15 @@ struct Wave {
 }
 
 impl Wave {
-    fn start(&mut self, path: &Path, duration: f64, wake: slint::Weak<AppWindow>) {
+    /// Reads the waveform of the video's own sound on its timeline (the stream the mix uses,
+    /// placed where it starts: a sound that starts late is drawn late too).
+    fn start(&mut self, path: &Path, index: Arc<MediaIndex>, wake: slint::Weak<AppWindow>) {
         let (out, cancel, path) = (self.ready.clone(), self.cancel.clone(), path.to_path_buf());
         crate::spawn::named("vuna-edit-wave", move || {
             let Ok(tools) = find_tools() else { return };
             // An eject waits for this read (see `volumes::pending_work`).
             let _reading = crate::volumes::read_guard(&path);
-            if let Ok(Some(peaks)) = tools.waveform(&path, duration, &cancel) {
+            if let Ok(Some(peaks)) = tools.waveform_of_video(&path, &index, &cancel) {
                 *out.locked() = Some(Arc::new(peaks));
                 crate::app::notify::tick(&wake);
             }
@@ -911,6 +940,39 @@ impl Drop for Editor {
         // A take still running becomes a clip, and what waits for its moment is written now:
         // the editor is going away.
         let _ = self.settle();
+    }
+}
+
+/// What to do with the sidecar found when the editor opens.
+#[derive(Debug)]
+enum Adopt {
+    /// Its cuts (none when there is no sidecar).
+    Use(Option<Box<Sidecar>>),
+    /// It holds what this build cannot use (damaged, cuts that are no edit list, a video of
+    /// another length): set aside under another name before anything is written, then a new
+    /// edit starts.
+    SetAside(String),
+    /// It cannot be read now (permissions, a disk error) or was written by a newer vuna: the
+    /// editor does not open, so nothing writes over it.
+    Refuse(String),
+}
+
+/// [`Adopt`] for what `sidecar::read` gave, on a video `duration` seconds long.
+fn adopt_sidecar(read: Result<Option<Sidecar>, sidecar::ReadError>, duration: f64) -> Adopt {
+    match read {
+        Ok(None) => Adopt::Use(None),
+        Ok(Some(sc)) if sc.edit_list().is_none() => {
+            Adopt::SetAside(sidecar::ReadError::Unadoptable.to_string())
+        }
+        Ok(Some(sc)) if (sc.duration - duration).abs() > 1.0 => Adopt::SetAside(format!(
+            "the edit is of a video {:.1} s long, this one is {duration:.1} s",
+            sc.duration
+        )),
+        Ok(Some(sc)) => Adopt::Use(Some(Box::new(sc))),
+        Err(e @ (sidecar::ReadError::TooNew { .. } | sidecar::ReadError::Unreadable(_))) => {
+            Adopt::Refuse(e.to_string())
+        }
+        Err(e) => Adopt::SetAside(e.to_string()),
     }
 }
 
@@ -1053,11 +1115,35 @@ impl App {
             store.flush_one(&path);
         }
         crate::windows::each_other_app(|a| a.drop_kept(&path));
-        // The cuts remembered next to the video, unless the file is a different one now.
-        let loaded = match sidecar::read(&path) {
-            Ok(sc) => sc.filter(|sc| (sc.duration - duration).abs() <= 1.0),
-            Err(e) => {
-                tracing::warn!("edit of {} not read: {e}", path.display());
+        // The cuts remembered next to the video. A file that cannot be used is never written
+        // over: it is set aside first (or, when it may be read later, the editor does not open).
+        let loaded = match adopt_sidecar(sidecar::read(&path), duration) {
+            Adopt::Use(sc) => sc.map(|sc| *sc),
+            Adopt::Refuse(why) => {
+                tracing::warn!("edit of {} not opened: {why}", path.display());
+                let ui = self.ui();
+                self.note_error(ui.global::<crate::Strings>().invoke_edit_unreadable(why.into()));
+                return;
+            }
+            Adopt::SetAside(why) => {
+                tracing::warn!("edit of {} set aside: {why}", path.display());
+                let ui = self.ui();
+                let strings = ui.global::<crate::Strings>();
+                match sidecar::quarantine(&path) {
+                    Ok(kept) => {
+                        let name = kept
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        self.note_error(strings.invoke_edit_set_aside(name.into()));
+                    }
+                    Err(e) => {
+                        // Not set aside: not opened either, so nothing writes over it.
+                        tracing::warn!("edit of {} not set aside: {e}", path.display());
+                        self.note_error(strings.invoke_edit_unreadable(why.into()));
+                        return;
+                    }
+                }
                 None
             }
         };
@@ -1784,6 +1870,17 @@ impl App {
         self.video_edit_sync();
     }
 
+    /// The advanced choice of the export sheet: leave the location tags out of the result.
+    fn video_edit_strip_location(&mut self, on: bool) {
+        if let Some(e) = self.front_editor_mut()
+            && !e.exporting()
+        {
+            e.strip_location = on;
+            e.pushed = None;
+        }
+        self.video_edit_sync();
+    }
+
     /// The advanced choice of the export sheet: make the whole video again.
     fn video_edit_reencode_all(&mut self, on: bool) {
         let Some(e) = self.front_editor_mut() else {
@@ -1813,6 +1910,15 @@ impl App {
                 return;
             }
         };
+        // Masks this build cannot draw (made by a newer vuna) would leave what they hide as it
+        // is: no export.
+        let undrawable = e.loaded.as_ref().map_or(0, vuna_videoedit::mask::undrawable);
+        if undrawable > 0 {
+            e.job = Job::UndrawableMasks(undrawable);
+            e.sheet_open = true;
+            self.video_edit_sync();
+            return;
+        }
         // A sound file that is gone would stop ffmpeg with its own words: said plainly first.
         if sound::plan_audio(e).is_some()
             && let Some(name) = e.first_missing_clip()
@@ -1847,7 +1953,10 @@ impl App {
             let _ = &reading;
             crate::app::notify::tick(&weak);
         };
-        match ExportJob::start(tools, request, wake) {
+        let options = vuna_videoedit::ExportOptions {
+            strip_location: e.strip_location,
+        };
+        match ExportJob::start_with(tools, request, options, wake) {
             Ok(job) => {
                 e.job = Job::Running(job);
                 e.export_for = e.edits;
@@ -2045,6 +2154,14 @@ fn targets_kept(edl: &EditList, selected: &[usize], position: f64) -> bool {
 fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     let st = ui.global::<VideoEditState>();
     st.set_position(position as f32);
+    // A write that failed (a read-only folder, a name too long) is said while it lasts.
+    let save_error = e
+        .store
+        .and_then(|s| s.last_error(&e.path))
+        .unwrap_or_default();
+    if st.get_save_error() != save_error.as_str() {
+        st.set_save_error(save_error.into());
+    }
     st.set_previewing(e.previewing);
     if let Job::Running(job) = &e.job {
         st.set_progress(job.fraction() as f32);
@@ -2065,7 +2182,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
             Job::Idle => 0,
             Job::Running(_) => 1,
             Job::Done(_) => 2,
-            Job::Failed(_) | Job::MissingClip(_) => 3,
+            Job::Failed(_) | Job::MissingClip(_) | Job::UndrawableMasks(_) => 3,
             Job::Cancelled => 4,
         },
         sound: sound::generation(e),
@@ -2192,6 +2309,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_smart_ok(e.smart_ok && matches!(e.plans[1], Some(Ok(_))));
     st.set_exact_ok(e.exact_ok);
     st.set_reencode_all(e.reencode_all && e.exact_ok);
+    st.set_strip_location(e.strip_location);
     let mut mb = [0f32; 3];
     let mut secs = [0f32; 3];
     if let Some(index) = &e.index {
@@ -2232,6 +2350,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
             (4, code, error_detail(err))
         }
         Job::MissingClip(name) => (4, 7, name.clone()),
+        Job::UndrawableMasks(n) => (4, 8, n.to_string()),
         Job::Cancelled => (5, 0, String::new()),
     };
     let problems = match &e.job {
@@ -2552,6 +2671,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     let a = app.clone();
     st.on_set_reencode_all(move |on| a.borrow_mut().video_edit_reencode_all(on));
+    let a = app.clone();
+    st.on_set_strip_location(move |on| a.borrow_mut().video_edit_strip_location(on));
     let a = app.clone();
     st.on_set_ffmpeg_path(move |text: SharedString| {
         a.borrow_mut().video_edit_set_tool_path(text.as_str())
@@ -3273,6 +3394,61 @@ mod tests {
         e.store.unwrap().discard(&video).unwrap();
         drop(e);
         assert!(sidecar::read(&video).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_sidecar_that_cannot_be_used_is_set_aside_or_left_alone_never_written_over() {
+        let mut edl = EditList::new(60.0);
+        edl.split(20.0);
+        let good = Sidecar::new(&edl, EditState::Editing);
+        assert!(matches!(adopt_sidecar(Ok(None), 60.0), Adopt::Use(None)));
+        assert!(matches!(
+            adopt_sidecar(Ok(Some(good.clone())), 60.4),
+            Adopt::Use(Some(_))
+        ));
+        // Of a video of another length: set aside, not silently ignored (and overwritten).
+        assert!(matches!(
+            adopt_sidecar(Ok(Some(good.clone())), 90.0),
+            Adopt::SetAside(_)
+        ));
+        // Cuts that are no edit list.
+        let mut broken = good;
+        broken.segments.clear();
+        assert!(matches!(adopt_sidecar(Ok(Some(broken)), 60.0), Adopt::SetAside(_)));
+        // Damaged: set aside. From a newer vuna, or unreadable now: the editor does not open.
+        let invalid = serde_json::from_str::<Sidecar>("{").unwrap_err();
+        assert!(matches!(
+            adopt_sidecar(Err(sidecar::ReadError::Invalid(invalid)), 60.0),
+            Adopt::SetAside(_)
+        ));
+        assert!(matches!(
+            adopt_sidecar(Err(sidecar::ReadError::TooNew { version: 99 }), 60.0),
+            Adopt::Refuse(_)
+        ));
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(matches!(
+            adopt_sidecar(Err(sidecar::ReadError::Unreadable(denied)), 60.0),
+            Adopt::Refuse(_)
+        ));
+    }
+
+    #[test]
+    fn an_edit_back_to_nothing_keeps_what_a_newer_vuna_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        let mut sc = Sidecar::new(&e.edl, EditState::Editing);
+        sc.extra
+            .insert("chapters".into(), serde_json::json!([{"at": 3.0}]));
+        sidecar::write(&video, &sc).unwrap();
+        e.loaded = Some(sc);
+        e.edl.split(20.0);
+        e.changed();
+        assert!(e.edl.undo());
+        e.changed();
+        drop(e);
+        let kept = sidecar::read(&video).unwrap().expect("not deleted");
+        assert!(kept.extra.contains_key("chapters"));
+        assert_eq!(kept.edit_list().unwrap().segments().len(), 1);
     }
 
     #[test]

@@ -105,6 +105,8 @@ export global VideoEditState {
     in property <int> precision;
     // The advanced option to make the whole video again is on.
     in property <bool> reencode-all;
+    // Leave the location tags (GPS) out of the result.
+    in property <bool> strip-location;
     in property <bool> smart-ok;
     in property <bool> exact-ok;
     // Estimates per precision, MB and seconds.
@@ -118,6 +120,8 @@ export global VideoEditState {
     // Why it failed: 0 ffmpeg said so (see detail), 1 no space, 2 the folder is read only,
     // 3 too many parts, 4 nothing kept, 5 no ffmpeg.
     in property <int> job-error;
+    // Why the edit could not be written next to the video (empty while it is saved).
+    in property <string> save-error;
     in property <int> max-parts: 40;
     in property <float> progress;
     // What the check after exporting found (job 3).
@@ -186,6 +190,7 @@ export global VideoEditState {
     callback open-sheet();
     callback close-sheet();
     callback set-reencode-all(bool);
+    callback set-strip-location(bool);
     callback export();
     callback cancel();
     callback reveal();
@@ -490,7 +495,7 @@ component ExportSheet inherits PopupSurface {
             wrap: word-wrap;
         }
         // The one real tradeoff, kept out of the way.
-        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.exact-ok && !root.more-open && !VideoEditState.reencode-all: Rectangle {
+        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && !root.more-open && !VideoEditState.reencode-all && !VideoEditState.strip-location: Rectangle {
             height: 20px;
             Text {
                 x: 0;
@@ -514,6 +519,14 @@ component ExportSheet inherits PopupSurface {
                 VideoEditState.set-reencode-all(!VideoEditState.reencode-all);
             }
         }
+        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && (root.more-open || VideoEditState.strip-location): AdvancedRow {
+            title: @tr("Remove location info (GPS) from the result");
+            explain: @tr("Where the video was recorded is not written into the new file. The original keeps it.");
+            checked: VideoEditState.strip-location;
+            toggled => {
+                VideoEditState.set-strip-location(!VideoEditState.strip-location);
+            }
+        }
         // ---- what went wrong last time ----
         if VideoEditState.job == 4: VerticalLayout {
             spacing: 2px;
@@ -525,6 +538,7 @@ component ExportSheet inherits PopupSurface {
                     : VideoEditState.job-error == 5 ? @tr("ffmpeg was not found.")
                     : VideoEditState.job-error == 6 ? @tr("A video placed over the picture is missing: {0}", VideoEditState.detail)
                     : VideoEditState.job-error == 7 ? @tr("A sound file of the edit is missing: {0}. Put it back or delete its clip.", VideoEditState.detail)
+                    : VideoEditState.job-error == 8 ? @tr("{0} masks were made by a newer vuna and cannot be drawn here. Export with that version.", VideoEditState.detail)
                     : @tr("The export failed. No file was made, and the original is unchanged.");
                 color: Theme.danger-text;
                 font-size: Theme.font-small;
@@ -1854,7 +1868,20 @@ export component EditPanel inherits Rectangle {
         }
     }
 
-    if VideoEditState.state == 1 && (VideoSoundState.message != 0 || VideoSoundState.preparing): SoundMessage {
+    // An edit that cannot be written says so for as long as that lasts.
+    if VideoEditState.state == 1 && VideoEditState.save-error != "": Text {
+        x: strip.x;
+        y: strip.y + strip.height + 15px;
+        width: strip.width;
+        height: 16px;
+        text: @tr("This edit cannot be saved here ({0}). It is kept while vuna runs.", VideoEditState.save-error);
+        color: Theme.danger-text;
+        font-size: Theme.font-small;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+
+    if VideoEditState.state == 1 && VideoEditState.save-error == "" && (VideoSoundState.message != 0 || VideoSoundState.preparing): SoundMessage {
         x: strip.x;
         y: strip.y + strip.height + 15px;
         width: strip.width;

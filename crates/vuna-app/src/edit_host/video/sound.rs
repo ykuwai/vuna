@@ -54,10 +54,24 @@ pub(super) enum Message {
     MixFailed = 11,
     /// A clip's file is not where the edit says (the detail is its name).
     ClipMissing = 12,
+    /// The take was kept, but writing stopped early (the detail is why).
+    TakeShort = 13,
+    /// The take was kept, with silence where the microphone delivered nothing (the detail is
+    /// how many seconds).
+    TakeGaps = 14,
+    /// The take could not be saved under its name: it is kept under another (the detail).
+    TakeKept = 15,
+    /// Takes a vuna that stopped while recording left were mended (the detail: their lengths);
+    /// the line offers to add them.
+    Recovered = 16,
 }
 
 fn message_for(e: &RecordError) -> Message {
     match e {
+        // The file could not be published: the error names where it is kept.
+        RecordError::Io { context, .. } if context.starts_with("the recording is kept as") => {
+            Message::TakeKept
+        }
         RecordError::NoInputDevice => Message::NoMicrophone,
         RecordError::PermissionDenied => Message::PermissionDenied,
         RecordError::DeviceBusy => Message::Busy,
@@ -77,6 +91,8 @@ pub(super) struct SoundSettings {
     pub take_replace: bool,
     /// The user's "Audio delay for recording", milliseconds added to the player's delay.
     pub delay_ms: f64,
+    /// The take is the loudest input channel (else the mean of all of them).
+    pub loudest: bool,
 }
 
 impl Default for SoundSettings {
@@ -87,6 +103,7 @@ impl Default for SoundSettings {
             hear_video: true,
             take_replace: true,
             delay_ms: 0.0,
+            loudest: false,
         }
     }
 }
@@ -138,6 +155,7 @@ pub(super) fn settings_from(all: &serde_json::Map<String, serde_json::Value>) ->
     if let Some(r) = all.get("take_replace").and_then(|v| v.as_bool()) {
         s.take_replace = r;
     }
+    s.loudest = all.get("input_channel").and_then(|v| v.as_str()) == Some("loudest");
     if let Some(d) = all.get("audio_delay_ms").and_then(|v| v.as_f64())
         && d.is_finite()
     {
@@ -265,6 +283,9 @@ pub(super) struct Sound {
     /// The clip files that are not there, and the edit version they were looked for at.
     missing: Vec<PathBuf>,
     missing_for: Option<u64>,
+    /// Takes a vuna that stopped while recording left, mended when the editor opened, waiting
+    /// for "Add" (as clips at the playhead).
+    pub recovered: Vec<vuna_videoedit::sidecar::RecoveredTake>,
 }
 
 impl Drop for Sound {
@@ -743,6 +764,57 @@ impl Editor {
                 PreviewSound::Idle
             }
         }
+    }
+
+    /// Takes a vuna that stopped while recording left: mended now, offered under the strip.
+    pub(super) fn offer_recovered(&mut self) {
+        let found = match vuna_videoedit::sidecar::recover_takes(&self.path) {
+            Ok(found) => found,
+            Err(e) => {
+                tracing::warn!("takes of {} not recovered: {e}", self.path.display());
+                return;
+            }
+        };
+        if found.is_empty() {
+            return;
+        }
+        let lengths: Vec<String> = found
+            .iter()
+            .map(|t| vuna_core::Clock(t.secs).to_string())
+            .collect();
+        tracing::info!("recovered {} take(s) of {}", found.len(), self.path.display());
+        self.sound.recovered = found;
+        self.sound.say(Message::Recovered, lengths.join(", "));
+    }
+
+    /// "Add" on the line about recovered takes: each becomes a clip at `at` (one undo step),
+    /// on a track of its own where it overlaps.
+    pub(super) fn add_recovered(&mut self, at: f64) {
+        let takes = std::mem::take(&mut self.sound.recovered);
+        if takes.is_empty() {
+            return;
+        }
+        let dir = video_dir(self);
+        let at = if at.is_finite() {
+            at.clamp(0.0, self.edl.duration())
+        } else {
+            0.0
+        };
+        let mut last = None;
+        self.edl.edit_audio(|a| {
+            for t in &takes {
+                let file = t
+                    .path
+                    .strip_prefix(&dir)
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|_| t.path.clone());
+                last = Some(a.place(AudioClip::new(file, t.secs, at, ClipKind::Recording), None));
+            }
+            true
+        });
+        self.changed();
+        self.sound.selected = last;
+        self.sound.say(Message::None, String::new());
     }
 
     /// Delete with a clip chosen: the clip goes (one undo step). `false` when none is chosen.
@@ -1232,6 +1304,12 @@ impl App {
         }
     }
 
+    /// "Add" on the line about recovered takes: at the playhead.
+    fn video_edit_add_recovered(&mut self) {
+        let position = self.state().position;
+        self.with_sound(|e| e.add_recovered(position));
+    }
+
     /// The microphone button: records the dragged range.
     pub(super) fn video_edit_record(&mut self) {
         let position = self.state().position;
@@ -1287,6 +1365,12 @@ impl App {
                 // HOOK (measured latency): pass the player's measured output latency here
                 // once it is exposed; the system's estimate stands in until then.
                 r.player_delay = record::player_delay(None, settings.delay_ms);
+                r.delay_offset_ms = settings.delay_ms;
+                r.downmix = if settings.loudest {
+                    vuna_record::Downmix::Loudest
+                } else {
+                    vuna_record::Downmix::Average
+                };
                 if let Some(answer) = r.answer() {
                     let wake = wake.clone();
                     vuna_record::request_microphone_access(move |granted| {
@@ -1556,6 +1640,19 @@ impl App {
         self.video_edit_sync();
     }
 
+    /// "Input channel": the mean of the microphone's channels, or the loudest one.
+    fn set_loudest(&mut self, on: bool) {
+        write_setting(
+            "input_channel",
+            if on {
+                serde_json::json!("loudest")
+            } else {
+                serde_json::Value::Null
+            },
+        );
+        push_settings(&self.ui());
+    }
+
     fn set_pre_roll(&mut self, secs: f64) {
         write_setting("pre_roll", serde_json::json!(secs.clamp(0.0, 10.0)));
         push_settings(&self.ui());
@@ -1690,7 +1787,11 @@ pub(super) fn finish_take(e: &mut Editor, ended: Ended) {
     e.sound.record = None;
     e.sound.ticker = None;
     match ended {
-        Ended::Clip { clip, warning } => {
+        Ended::Clip {
+            clip,
+            warning,
+            gaps,
+        } => {
             // On the armed track, else the first track free over it, else a new one.
             let (mut id, armed) = (0, e.sound.armed);
             e.edl.edit_audio(|a| {
@@ -1700,13 +1801,26 @@ pub(super) fn finish_take(e: &mut Editor, ended: Ended) {
             e.changed();
             e.sound.selected = Some(id);
             match warning {
-                Some(w) => e.sound.say(message_for(&w), w.to_string()),
+                Some(record::TakeWarning::Device(w)) => e.sound.say(message_for(&w), w.to_string()),
+                Some(record::TakeWarning::Short(w)) => e.sound.say(Message::TakeShort, w.to_string()),
+                None if gaps >= 0.05 => e.sound.say(Message::TakeGaps, format!("{gaps:.1}")),
                 None => e.sound.say(Message::None, String::new()),
             }
         }
         Ended::Nothing => e.sound.say(Message::None, String::new()),
         Ended::Silent => e.sound.say(Message::Silent, String::new()),
-        Ended::Failed(err) => e.sound.say(message_for(&err), err.to_string()),
+        Ended::Failed(err) => {
+            let detail = match &err {
+                // Where the take is kept, not the whole sentence.
+                RecordError::Io { context, .. } if message_for(&err) == Message::TakeKept => context
+                    .strip_prefix("the recording is kept as")
+                    .unwrap_or(context)
+                    .trim()
+                    .to_string(),
+                _ => err.to_string(),
+            };
+            e.sound.say(message_for(&err), detail)
+        }
     }
     e.pushed = None;
 }
@@ -1717,6 +1831,7 @@ fn push_settings(ui: &AppWindow) {
     let st = ui.global::<VideoSoundState>();
     st.set_pre_roll(s.pre_roll as f32);
     st.set_delay_ms(s.delay_ms as i32);
+    st.set_loudest(s.loudest);
     st.set_hear_video(s.hear_video);
     // The strip's divider between the picture and the sound.
     let split = read_settings()
@@ -1805,6 +1920,10 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_set_pre_roll(move |secs| a.borrow_mut().set_pre_roll(f64::from(secs)));
     let a = app.clone();
     st.on_set_delay_ms(move |ms| a.borrow_mut().set_delay_ms(ms));
+    let a = app.clone();
+    st.on_set_loudest(move |on| a.borrow_mut().set_loudest(on));
+    let a = app.clone();
+    st.on_add_recovered(move || a.borrow_mut().video_edit_add_recovered());
     let a = app.clone();
     st.on_open_settings(move || {
         let mut app = a.borrow_mut();
@@ -2019,6 +2138,83 @@ mod tests {
         e.rendered(timeline, Ok(c.clone()));
         assert!(b.exists(), "the one playing stays until it is taken out");
         assert!(c.exists());
+    }
+
+    #[test]
+    fn recovered_takes_are_added_as_clips_at_the_playhead() {
+        let dir = tempfile::tempdir().unwrap();
+        let load = (
+            Arc::new(Mutex::new(super::super::Load::Reading)),
+            CancelFlag::new(),
+        );
+        let video = dir.path().join("clip.mp4");
+        let mut e = Editor::with_load(1, video.clone(), 60.0, None, load);
+        let take = vuna_videoedit::sidecar::takes_dir(&video).join("take-1.wav");
+        e.sound.recovered = vec![vuna_videoedit::sidecar::RecoveredTake {
+            path: take,
+            secs: 4.0,
+        }];
+        e.add_recovered(12.0);
+        let clips = &e.edl.audio().clips;
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0].at, 12.0);
+        assert_eq!(
+            clips[0].file,
+            PathBuf::from(".clip.mp4.vuna-edit/takes/take-1.wav"),
+            "kept relative to the video"
+        );
+        assert!(e.sound.recovered.is_empty());
+        assert!(e.edl.can_undo());
+        // Nothing left to add: nothing happens.
+        e.add_recovered(0.0);
+        assert_eq!(e.edl.audio().clips.len(), 1);
+    }
+
+    #[test]
+    fn a_take_that_was_kept_short_or_with_gaps_says_so() {
+        let mut e = editor_with_a_take();
+        let clip = || AudioClip::new("t2.wav", 2.0, 30.0, ClipKind::Recording);
+        finish_take(
+            &mut e,
+            Ended::Clip {
+                clip: clip(),
+                warning: Some(record::TakeWarning::Short(RecordError::Backend("disk full".into()))),
+                gaps: 0.0,
+            },
+        );
+        assert_eq!(e.sound.message.as_ref().map(|m| m.0), Some(Message::TakeShort));
+        finish_take(
+            &mut e,
+            Ended::Clip {
+                clip: clip(),
+                warning: None,
+                gaps: 0.25,
+            },
+        );
+        assert_eq!(
+            e.sound.message.clone(),
+            Some((Message::TakeGaps, "0.2".to_string()))
+        );
+        finish_take(
+            &mut e,
+            Ended::Clip {
+                clip: clip(),
+                warning: Some(record::TakeWarning::Device(RecordError::DeviceUnavailable)),
+                gaps: 0.0,
+            },
+        );
+        assert_eq!(e.sound.message.as_ref().map(|m| m.0), Some(Message::Disconnected));
+        // Not published: where it is kept is said.
+        let kept = RecordError::Io {
+            context: "the recording is kept as /v/.take-1.wav.vuna-tmp-9-1".into(),
+            source: Arc::new(std::io::Error::other("exists")),
+        };
+        finish_take(&mut e, Ended::Failed(kept));
+        assert_eq!(
+            e.sound.message.clone(),
+            Some((Message::TakeKept, "/v/.take-1.wav.vuna-tmp-9-1".to_string()))
+        );
+        assert_eq!(e.edl.audio().clips.len(), 4);
     }
 
     #[test]

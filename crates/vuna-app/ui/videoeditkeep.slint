@@ -16,6 +16,10 @@ export global EditKeepState {
     in property <int> focus;
     // The video the edit is of.
     in property <string> name;
+    // Why the edit could not be written next to the video (empty when it was).
+    in property <string> save-error;
+    // The recordings made for it, which discarding deletes with it.
+    in property <int> takes;
     callback keep();
     callback discard();
     callback cancel();
@@ -61,7 +65,9 @@ export component EditKeepConfirm inherits ModalSheet {
             overflow: elide;
         }
         Text {
-            text: @tr("The cuts are saved next to the video and listed in Video editing, so you can carry on later. The video itself is never changed.");
+            text: EditKeepState.save-error != ""
+                ? @tr("The edit could not be saved next to the video ({0}). Keeping it keeps it only while vuna runs. The video itself is never changed.", EditKeepState.save-error)
+                : @tr("The cuts are saved next to the video and listed in Video editing, so you can carry on later. The video itself is never changed.");
             color: Theme.text-muted;
             font-size: Theme.font-label;
             wrap: word-wrap;
@@ -81,7 +87,7 @@ export component EditKeepConfirm inherits ModalSheet {
             PillButton {
                 font-weight: 500;
                 dim-disabled: true;
-                text: @tr("Discard the edit");
+                text: EditKeepState.takes > 0 ? @tr("Delete the edit and its recordings ({0})", EditKeepState.takes) : @tr("Discard the edit");
                 focused: EditKeepState.focus == 1;
                 enabled: root.armed;
                 clicked => {
@@ -91,7 +97,7 @@ export component EditKeepConfirm inherits ModalSheet {
             PillButton {
                 kind: PillKind.filled;
                 font-weight: 500;
-                text: @tr("Keep the edit");
+                text: EditKeepState.save-error != "" ? @tr("Keep anyway") : @tr("Keep the edit");
                 clicked => {
                     EditKeepState.keep();
                 }
