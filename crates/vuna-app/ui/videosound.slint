@@ -1123,18 +1123,60 @@ export component SoundSettings inherits PopupSurface {
                 VideoSoundState.set-hear-video(!VideoSoundState.hear-video);
             }
         }
-        CheckRow {
-            text: @tr("Record the loudest input channel");
-            selected: VideoSoundState.loudest;
-            clicked => {
-                VideoSoundState.set-loudest(!VideoSoundState.loudest);
-            }
-        }
+        // Which signal of a device with several inputs (an audio interface) is recorded.
         Text {
-            text: @tr("Played before the part");
+            text: @tr("Input channels");
             color: Theme.text;
             font-size: Theme.font-label;
             font-weight: 600;
+        }
+        Text {
+            text: @tr("If your audio interface has several inputs, choose which signal is recorded.");
+            color: Theme.text-muted;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            for loud[i] in [false, true]: Rectangle {
+                property <bool> on: VideoSoundState.loudest == loud;
+                width: ch-text.preferred-width + 24px;
+                height: 28px;
+                border-radius: self.height / 2;
+                border-width: 1px;
+                border-color: self.on ? Theme.accent-fill : Theme.outline;
+                background: self.on ? Theme.accent-fill : ch-ta.has-hover ? Theme.hover-strong : transparent;
+                ch-text := Text {
+                    text: loud ? @tr("Loudest one") : @tr("Mix all");
+                    color: parent.on ? Theme.on-accent : Theme.text;
+                    font-size: Theme.font-small;
+                }
+                ch-ta := ClickArea {
+                    accessible-role: button;
+                    accessible-label: ch-text.text;
+                    clicked => {
+                        VideoSoundState.set-loudest(loud);
+                    }
+                }
+                Tip {
+                    hover: ch-ta.has-hover;
+                    pressed: ch-ta.pressed;
+                    text: loud ? @tr("Only the input that is loudest at each moment, for one microphone on one of several inputs") : @tr("All inputs together, at their average level");
+                }
+            }
+        }
+        Text {
+            text: @tr("Lead-in");
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: 600;
+        }
+        Text {
+            text: @tr("The video starts this long before the part, so you can come in on time.");
+            color: Theme.text-muted;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
         }
         HorizontalLayout {
             spacing: 4px;
@@ -1160,7 +1202,7 @@ export component SoundSettings inherits PopupSurface {
             }
         }
         Text {
-            text: @tr("Audio delay for recording");
+            text: @tr("Timing correction");
             color: Theme.text;
             font-size: Theme.font-label;
             font-weight: 600;
@@ -1189,7 +1231,7 @@ export component SoundSettings inherits PopupSurface {
                 }
             }
             Text {
-                text: @tr("Raise it when takes land late, lower it when they land early.");
+                text: @tr("If your voice comes later than the picture, raise it; if earlier, lower it.");
                 color: Theme.text-muted;
                 font-size: Theme.font-caption;
                 vertical-alignment: center;

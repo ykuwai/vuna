@@ -5603,24 +5603,8 @@ msgid "The system's default"
 msgstr "システムの標準"
 
 msgctxt "SoundSettings"
-msgid "Record the loudest input channel"
-msgstr "いちばん大きい入力チャンネルを録音する"
-
-msgctxt "SoundSettings"
-msgid "Audio delay for recording"
-msgstr "録音の音声の遅れ"
-
-msgctxt "SoundSettings"
 msgid "{0} ms"
 msgstr "{0} ミリ秒"
-
-msgctxt "SoundSettings"
-msgid "Raise it when takes land late, lower it when they land early."
-msgstr "録音が後ろにずれるときは上げ、前にずれるときは下げます。"
-
-msgctxt "SoundSettings"
-msgid "Played before the part"
-msgstr "録音前に再生する長さ"
 
 msgctxt "SoundSettings"
 msgid "{0} s"
@@ -6072,7 +6056,7 @@ msgstr "黒い画面"
 
 msgctxt "TailChoice"
 msgid "Hold the last picture"
-msgstr "最後の画像を表示"
+msgstr "最後の画面で止める"
 
 msgctxt "TailChoice"
 msgid "When recording runs past the end"
@@ -6321,3 +6305,43 @@ msgstr "録音中も動画の音を鳴らす"
 msgctxt "RecordChip"
 msgid "Mute the video while recording"
 msgstr "録音中は動画の音を消す"
+
+msgctxt "SoundSettings"
+msgid "All inputs together, at their average level"
+msgstr "すべての入力を平均した音量で録音します"
+
+msgctxt "SoundSettings"
+msgid "If your audio interface has several inputs, choose which signal is recorded."
+msgstr "オーディオインターフェースに入力が複数あるとき、どの音を録音するかを選びます。"
+
+msgctxt "SoundSettings"
+msgid "If your voice comes later than the picture, raise it; if earlier, lower it."
+msgstr "声が映像より遅れて聞こえるなら上げ、早いなら下げます。"
+
+msgctxt "SoundSettings"
+msgid "Input channels"
+msgstr "入力チャンネル"
+
+msgctxt "SoundSettings"
+msgid "Lead-in"
+msgstr "助走"
+
+msgctxt "SoundSettings"
+msgid "Loudest one"
+msgstr "いちばん大きい入力"
+
+msgctxt "SoundSettings"
+msgid "Mix all"
+msgstr "すべてを混ぜる"
+
+msgctxt "SoundSettings"
+msgid "Only the input that is loudest at each moment, for one microphone on one of several inputs"
+msgstr "その時々でいちばん大きい入力だけを録音します。複数の入力のうち一つだけにマイクをつないでいるとき向けです。"
+
+msgctxt "SoundSettings"
+msgid "The video starts this long before the part, so you can come in on time."
+msgstr "録音する部分の少し前から動画を流し、タイミングを合わせやすくします。"
+
+msgctxt "SoundSettings"
+msgid "Timing correction"
+msgstr "タイミングの補正"
