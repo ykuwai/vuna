@@ -212,8 +212,15 @@ impl App {
         // the setting alike; so does any start the caller gave.
         let start = self.start_override_for(&path).or(start);
         let mode = self.resume_mode();
-        // The cue of the video that was open here is over.
-        self.dismiss_resume_offer();
+        // The cue of the video that was open here is over. A video opened behind the one in
+        // front leaves that one's cue alone.
+        let into = match slot {
+            Slot::Tab(i) => self.tabs.get(i).map(|t| t.id),
+            Slot::Overlay => None,
+        };
+        if !background || (into.is_some() && into == self.resume_offer_tab()) {
+            self.dismiss_resume_offer();
+        }
         let ui = self.ui.clone();
         let library = self.library.clone();
         let pending = self.pending_opens.clone();
