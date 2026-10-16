@@ -105,6 +105,13 @@ impl Overlays {
     }
 }
 
+impl Editor {
+    /// Whether the overlays' composite is on the player of the editor's tab.
+    pub(super) fn overlays_applied(&self) -> bool {
+        self.overlays.applied.is_some()
+    }
+}
+
 /// The folder the video is in (relative overlay paths are taken against it).
 fn video_dir(e: &Editor) -> PathBuf {
     e.path.parent().map(Path::to_path_buf).unwrap_or_default()

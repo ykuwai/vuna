@@ -97,6 +97,26 @@ msgid "A tab cannot be moved while its video is exported"
 msgstr "書き出し中のタブは移動できません"
 
 msgctxt "Strings"
+msgid "This edit cannot be changed while its video is exported"
+msgstr "書き出し中の動画の編集は変更できません"
+
+msgctxt "Strings"
+msgid "Another video is being exported. Edit this one when that export is over"
+msgstr "別の動画を書き出し中です。書き出しが終わってから編集してください"
+
+msgctxt "Strings"
+msgid "This video is being edited in another window"
+msgstr "この動画は別のウィンドウで編集中です"
+
+msgctxt "Strings"
+msgid "The video took too long to open. Press E to edit it"
+msgstr "動画を開くのに時間がかかりました。E キーで編集を始められます"
+
+msgctxt "Strings"
+msgid "The preview cannot show the masks on this video. The export still draws them"
+msgstr "この動画ではプレビューにマスクを表示できません。書き出しではマスクがかかります"
+
+msgctxt "Strings"
 msgid "Audio"
 msgstr "音声トラック"
 
@@ -4831,14 +4851,6 @@ msgctxt "EditStrip"
 msgid "Do not use"
 msgstr "使わない"
 
-msgctxt "PartToggle"
-msgid "Use"
-msgstr "使う"
-
-msgctxt "PartToggle"
-msgid "Do not use"
-msgstr "使わない"
-
 msgctxt "Strings"
 msgid "Favorite scene"
 msgstr "お気に入りシーン"
@@ -5582,6 +5594,14 @@ msgctxt "SoundMessage"
 msgid "The recording failed."
 msgstr "録音できませんでした。"
 
+msgctxt "SoundMessage"
+msgid "The edited sound could not be made. The result plays with the video's own sound."
+msgstr "編集した音声を作れませんでした。結果は動画の元の音声で再生されます。"
+
+msgctxt "SoundMessage"
+msgid "{0} is missing. Put it back or delete its clip."
+msgstr "{0} が見つかりません。元の場所に戻すか、そのクリップを削除してください。"
+
 msgctxt "SoundSettings"
 msgid "Microphone"
 msgstr "マイク"
@@ -5589,6 +5609,18 @@ msgstr "マイク"
 msgctxt "SoundSettings"
 msgid "The system's default"
 msgstr "システムの標準"
+
+msgctxt "SoundSettings"
+msgid "Audio delay for recording"
+msgstr "録音の音声の遅れ"
+
+msgctxt "SoundSettings"
+msgid "{0} ms"
+msgstr "{0} ミリ秒"
+
+msgctxt "SoundSettings"
+msgid "Raise it when takes land late, lower it when they land early."
+msgstr "録音が後ろにずれるときは上げ、前にずれるときは下げます。"
 
 msgctxt "SoundSettings"
 msgid "Played before the part"
@@ -5950,8 +5982,12 @@ msgid "Solo off"
 msgstr "ソロを解除"
 
 msgctxt "TrackHead"
-msgid "Solo: hear only the soloed tracks (Alt-click: only this one)"
-msgstr "ソロ（ソロにしたトラックだけを聞く。Alt クリックでこのトラックだけ）"
+msgid "Solo: hear only the soloed tracks (Option-click: only this one)"
+msgstr "ソロ（ソロにしたトラックだけを聞く。Option クリックでこのトラックだけ）"
+
+msgctxt "TrackHead"
+msgid "Solo: hear only the soloed tracks (Ctrl-click: only this one)"
+msgstr "ソロ（ソロにしたトラックだけを聞く。Ctrl クリックでこのトラックだけ）"
 
 msgctxt "TrackHead"
 msgid "Track menu"
@@ -6105,6 +6141,10 @@ msgstr "動画を重ねた場面も作り直します。"
 msgctxt "ExportSheet"
 msgid "A video placed over the picture is missing: {0}"
 msgstr "重ねる動画 {0} が見つかりません。"
+
+msgctxt "ExportSheet"
+msgid "A sound file of the edit is missing: {0}. Put it back or delete its clip."
+msgstr "編集で使う音声ファイル {0} が見つかりません。元の場所に戻すか、そのクリップを削除してください。"
 
 msgctxt "ExportSheet"
 msgid "Exporting"

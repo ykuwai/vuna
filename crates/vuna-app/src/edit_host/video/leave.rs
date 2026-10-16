@@ -34,6 +34,12 @@ impl Editor {
             steps = more;
             finish_take(self, ended);
         }
+        // A clip or a volume dragged when the editor was left (its release never comes): the
+        // drag ends where it is, as one undo step.
+        self.end_drags();
+        // The preview and the range playing are over: nothing skips parts behind the user's back.
+        self.previewing = false;
+        self.range_play = None;
         // A microphone test is not left running where nothing shows or stops it.
         self.sound.leave();
         if let Some(store) = self.store {
@@ -50,6 +56,18 @@ impl App {
         holds_end(self.slot().editor.as_ref().map(|e| e.tab), tab)
     }
 
+    /// Whether a take is being recorded in the editor in front (Space and K do nothing then).
+    pub fn video_edit_recording(&self) -> bool {
+        self.front_editor().is_some_and(|e| e.sound.recording())
+    }
+
+    /// The mute the player of tab `tab` really has when a take muted it for itself (the player
+    /// says muted, but that is the take's): what a tab moved to another window keeps.
+    pub fn video_edit_true_mute(&self, tab: TabId) -> Option<bool> {
+        let e = self.slot().editor.as_ref().filter(|e| e.tab == tab)?;
+        e.sound.record.as_ref()?.muted_for_take()
+    }
+
     /// Settles the editor before it is dropped, and gives the player of its tab back what a
     /// take changed (its mute).
     pub(super) fn settle_editor(&mut self) {
@@ -58,18 +76,47 @@ impl App {
         };
         let tab = e.tab;
         let steps = e.settle();
+        self.release_editor_player();
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else {
             return;
         };
+        // The take's pause (the tab may be behind another now) and its mute put back: the
+        // player is the tab's, whatever file it shows now.
         for step in steps {
-            if let PlayerStep::Mute(m) = step {
-                t.apply(PlayerCommand::SetMute(m));
+            match step {
+                PlayerStep::Mute(m) => t.apply(PlayerCommand::SetMute(m)),
+                PlayerStep::Pause => t.apply(PlayerCommand::Pause),
+                PlayerStep::Seek(_) | PlayerStep::Play => {}
             }
         }
     }
 
-    /// Every sync: an editor that is not in front (another tab, Home, a photo) ends its take and
-    /// writes its edit at once.
+    /// The player of the editor's tab gets back what the editor put on it: its own sound (the
+    /// preview's mix out; its audio track chosen again only while it still shows the edited
+    /// file, a track id of another file would be wrong), no mask filter, no overlay composite.
+    /// Cheap and safe to call again: only what is on is taken off.
+    pub(super) fn release_editor_player(&mut self) {
+        let Some(e) = self.slot_mut().editor.as_mut() else {
+            return;
+        };
+        let (tab, path) = (e.tab, e.path.clone());
+        let restore = e.take_preview_track();
+        let (masks_on, overlays_on) = (e.masks_applied(), e.overlays_applied());
+        let t = self.tabs.iter().find(|t| t.id == tab);
+        let same_file = t.is_some_and(|t| t.path.as_deref() == Some(path.as_path()));
+        if let (Some(restore), Some(t)) = (restore, t) {
+            t.play_external_audio(None, if same_file { restore } else { None });
+        }
+        if masks_on {
+            self.masks_release();
+        }
+        if overlays_on {
+            self.overlays_release();
+        }
+    }
+
+    /// Every sync: an editor that is not in front (another tab, Home, a photo, another file in
+    /// its tab while it exports) ends its take, lets its player go and writes its edit at once.
     pub(super) fn settle_hidden_editor(&mut self) {
         let hidden = self.slot().editor.is_some() && self.front_editor().is_none();
         if hidden {

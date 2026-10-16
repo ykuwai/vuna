@@ -14,6 +14,14 @@ use std::collections::{HashMap, HashSet};
 
 /// How long a row that was just archived or brought back stays lit.
 const FLASH_FOR: Duration = Duration::from_millis(2200);
+/// A picture that could not be made is asked for again after this long (the video may be back,
+/// its volume mounted again).
+const COVER_RETRY: Duration = Duration::from_secs(120);
+
+thread_local! {
+    /// The number of the last row lit (see `archive_edit_of`).
+    static FLASHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
 /// What the page keeps between syncs.
 #[derive(Default)]
@@ -25,6 +33,26 @@ pub(super) struct PageState {
     asked: Cell<HashSet<PathBuf>>,
     /// The pictures as images, loaded once.
     images: Cell<HashMap<PathBuf, slint::Image>>,
+    /// When a picture could not be made, by video (asked again after [`COVER_RETRY`]).
+    failed: Arc<Mutex<HashMap<PathBuf, Instant>>>,
+    /// Bumped by the picture worker as each is done; what the page showed last.
+    covers_stamp: Arc<std::sync::atomic::AtomicU64>,
+    covers_seen: std::cell::Cell<u64>,
+    /// The listed videos, read on a worker (writing the waiting saves and looking at every
+    /// file is disk work the window must not wait for), and that worker's state.
+    listing: Arc<Mutex<Listing>>,
+    listed_stamp: std::cell::Cell<u64>,
+}
+
+/// The edit store's list as the worker last read it.
+#[derive(Default)]
+struct Listing {
+    list: Option<Vec<vuna_videoedit::Listed>>,
+    /// Bumped with every new list.
+    stamp: u64,
+    busy: bool,
+    /// Asked again while it read: it reads once more.
+    again: bool,
 }
 
 impl PageState {
@@ -98,11 +126,14 @@ pub(super) fn push_edit_flags(ui: &AppWindow) {
 /// moment is the one the user picked for the video, else a bit into it. The window is woken as
 /// each is done.
 fn make_covers(
-    covers: Arc<Mutex<HashMap<PathBuf, Option<PathBuf>>>>,
+    page: &PageState,
     videos: Vec<(PathBuf, f64)>,
     lib: Option<Arc<vuna_library::Library>>,
     ui: slint::Weak<AppWindow>,
 ) {
+    let covers = page.covers.clone();
+    let failed = page.failed.clone();
+    let stamp = page.covers_stamp.clone();
     crate::spawn::named("vuna-edit-covers", move || {
         for (path, duration) in videos {
             let made = (!crate::volumes::is_released(&path))
@@ -118,7 +149,12 @@ fn make_covers(
                         .or_else(|| crate::thumbs::ensure(&media, &path, time))
                 })
                 .flatten();
+            if made.is_none() {
+                failed.locked().insert(path.clone(), Instant::now());
+            }
             covers.locked().insert(path, made);
+            // The page takes the picture in on the sync this wakes (`covers_arrived`).
+            stamp.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             crate::app::notify::tick(&ui);
         }
     });
@@ -143,23 +179,91 @@ fn put_rows(state: &VideoEditsState<'_>, rows: Vec<VideoEditRow>, same_videos: b
     }
 }
 
+/// Reads the store's list on a worker (waiting saves written first, so it is up to date), and
+/// wakes the window when it has it.
+fn request_list(app: &App) {
+    let Some(store) = edit_store() else { return };
+    let page = &app.slot().page;
+    {
+        let mut l = page.listing.locked();
+        if l.busy {
+            l.again = true;
+            return;
+        }
+        l.busy = true;
+    }
+    let (slot, ui) = (page.listing.clone(), app.ui.clone());
+    crate::spawn::named("vuna-edit-list", move || {
+        loop {
+            store.flush();
+            let list = store.list();
+            let mut l = slot.locked();
+            l.list = Some(list);
+            l.stamp += 1;
+            if !std::mem::take(&mut l.again) {
+                l.busy = false;
+                break;
+            }
+        }
+        crate::app::notify::tick(&ui);
+    });
+}
+
 /// Fills the "Video editing" page with the videos that have an edit (the store, not a search of
-/// any folder). Waiting saves are written first so the page is up to date.
+/// any folder). The list is read again on a worker; the rows shown meanwhile are the last read,
+/// and the page is filled again when the new list is in (`page_news`).
 pub(in crate::edit_host) fn sync_page(app: &App) {
     // A page under a playing video is not looked at: nothing is written or rebuilt for it, and
     // the rows are made when the page is shown again.
     if !app.showing_home {
         return;
     }
+    request_list(app);
+    show_page(app);
+}
+
+/// On every sync of the window: a new list from the worker, or pictures that came in, are shown
+/// (the Home page's own rebuild does not know about them).
+pub(super) fn page_news(app: &App) {
+    if !app.showing_home || !matches!(app.page, crate::home::Page::VideoEdits) {
+        return;
+    }
+    let page = &app.slot().page;
+    let listed = page.listing.locked().stamp;
+    let covers = page.covers_stamp.load(std::sync::atomic::Ordering::Acquire);
+    if listed != page.listed_stamp.get() || covers != page.covers_seen.get() {
+        show_page(app);
+    }
+}
+
+/// Reads the list now, on this thread (after the user changed a row: what follows looks at
+/// the new rows at once).
+fn list_now(app: &App) {
+    let Some(store) = edit_store() else { return };
+    store.flush();
+    let list = store.list();
+    let mut l = app.slot().page.listing.locked();
+    l.list = Some(list);
+    l.stamp += 1;
+}
+
+/// Fills the page from the list read last.
+fn show_page(app: &App) {
     let ui = app.ui();
     let state = ui.global::<VideoEditsState>();
-    let listed = match edit_store() {
-        Some(store) => {
-            store.flush();
-            store.list()
-        }
-        None => Vec::new(),
+    let page = &app.slot().page;
+    page.covers_seen
+        .set(page.covers_stamp.load(std::sync::atomic::Ordering::Acquire));
+    let (listed, stamp) = {
+        let l = page.listing.locked();
+        (l.list.clone(), l.stamp)
     };
+    page.listed_stamp.set(stamp);
+    // Not read yet: the rows stay as they are until the worker has the list.
+    let Some(listed) = listed else { return };
+    if edit_store().is_none() {
+        return;
+    }
     let sort = EditSort::from_code(app.prefs.borrow().video_edits_sort);
     let arranged = arrange(listed, sort);
     let paths: Vec<PathBuf> = arranged.all().map(|l| l.entry.path.clone()).collect();
@@ -171,9 +275,21 @@ pub(in crate::edit_host) fn sync_page(app: &App) {
     *app.slot().listed.locked() = paths;
     push_edit_flags(&ui);
 
-    // The pictures: those already made become images (once), the others are asked for.
-    let page = &app.slot().page;
+    // The pictures: those already made become images (once), the others are asked for; one
+    // that could not be made is asked for again after a while.
     let mut want: Vec<(PathBuf, f64)> = Vec::new();
+    let retry: Vec<PathBuf> = page
+        .failed
+        .locked()
+        .iter()
+        .filter(|(_, at)| at.elapsed() > COVER_RETRY)
+        .map(|(p, _)| p.clone())
+        .collect();
+    for p in retry {
+        page.failed.locked().remove(&p);
+        page.covers.locked().remove(&p);
+        page.asked.borrow_mut().remove(&p);
+    }
     let rows: Vec<VideoEditRow> = arranged
         .all()
         .map(|l| {
@@ -190,12 +306,7 @@ pub(in crate::edit_host) fn sync_page(app: &App) {
         })
         .collect();
     if !want.is_empty() {
-        make_covers(
-            page.covers.clone(),
-            want,
-            app.library.clone(),
-            app.ui.clone(),
-        );
+        make_covers(page, want, app.library.clone(), app.ui.clone());
     }
 
     state.set_active_count(arranged.active.len() as i32);
@@ -214,13 +325,17 @@ impl App {
         self.listed_edit(row)
     }
 
-    /// Whether the edit of `path` is archived.
+    /// Whether the edit of `path` is archived (from the list the page shows; the store is read
+    /// only when the page has none yet).
     pub(crate) fn video_edit_archived(&self, path: &Path) -> bool {
-        edit_store().is_some_and(|s| {
-            s.list()
-                .iter()
+        let archived = |list: &[vuna_videoedit::Listed]| {
+            list.iter()
                 .any(|l| l.entry.path == path && l.entry.state == EditState::Archived)
-        })
+        };
+        if let Some(list) = &self.slot().page.listing.locked().list {
+            return archived(list);
+        }
+        edit_store().is_some_and(|s| archived(&s.list()))
     }
 
     /// What a row's icon or menu item does, for the video `path`.
@@ -240,7 +355,64 @@ impl App {
         }
     }
 
+    /// Whether this window's editor exports `path`.
+    pub(super) fn exporting_here(&self, path: &Path) -> bool {
+        self.slot()
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.exporting() && e.path == path)
+    }
+
+    /// An export reads the edit's takes and writes its state when it ends: its edit is not
+    /// archived, forgotten or discarded until then. `true` (and a note) when it is busy.
+    fn refuse_while_exporting(&mut self, path: &Path) -> bool {
+        if !self.exporting_anywhere(path) {
+            return false;
+        }
+        let ui = self.ui();
+        self.note(ui.global::<crate::Strings>().get_export_busy_edit());
+        true
+    }
+
+    /// Whether an editor of any window exports `path`.
+    fn exporting_anywhere(&self, path: &Path) -> bool {
+        if self.exporting_here(path) {
+            return true;
+        }
+        let busy = std::cell::Cell::new(false);
+        crate::windows::each_other_app(|a| {
+            if a.exporting_here(path) {
+                busy.set(true);
+            }
+        });
+        busy.get()
+    }
+
+    /// Whether another window has an editor open on `path` (one editor per video: two would
+    /// write over each other's edit).
+    pub(super) fn edited_elsewhere(&self, path: &Path) -> bool {
+        let found = std::cell::Cell::new(false);
+        let me = self.window;
+        crate::windows::each_other_app(|a| {
+            if a.window != me && a.slot().editor.as_ref().is_some_and(|e| e.path == path) {
+                found.set(true);
+            }
+        });
+        found.get()
+    }
+
+    /// Forgets the edit list this window keeps in memory for `path` (the edit was thrown away
+    /// somewhere: it must not come back from here).
+    pub(super) fn drop_kept(&mut self, path: &Path) {
+        self.slot_mut().kept.retain(|(p, _)| p != path);
+    }
+
     fn open_edit_of(&mut self, path: &Path) {
+        if self.edited_elsewhere(&crate::folder::canonical(path)) || self.edited_elsewhere(path) {
+            let ui = self.ui();
+            self.note(ui.global::<crate::Strings>().get_edit_open_elsewhere());
+            return;
+        }
         self.slot_mut().want_edit = Some((crate::folder::canonical(path), Instant::now()));
         self.open_in_new_tab(path);
         self.video_edit_sync();
@@ -255,8 +427,13 @@ impl App {
             && !self.photo_mode()
             && !self.showing_home
             && is_wanted(&want, self.tab().path.as_deref());
-        if since.elapsed() > EDIT_WAIT || self.front_editor().is_some() {
+        if self.front_editor().is_some() {
             self.slot_mut().want_edit = None;
+        } else if since.elapsed() > EDIT_WAIT {
+            // Not silently: the row was clicked to edit.
+            self.slot_mut().want_edit = None;
+            let ui = self.ui();
+            self.note(ui.global::<crate::Strings>().get_edit_wait_gave_up());
         } else if in_front && self.duration() > 0.0 {
             self.slot_mut().want_edit = None;
             self.video_edit_open();
@@ -272,6 +449,9 @@ impl App {
 
     fn archive_edit_of(&mut self, path: &Path) {
         let Some(store) = edit_store() else { return };
+        if self.refuse_while_exporting(path) {
+            return;
+        }
         let to = if !self.video_edit_archived(path) {
             EditState::Archived
         } else if sidecar::read(path)
@@ -306,9 +486,17 @@ impl App {
         }
         if let Some(i) = landed {
             state.set_flash(i);
+            // A second archive within the time lights its own row: the first one's timer must
+            // not put that out early.
+            let seq = FLASHES.with(|f| {
+                f.set(f.get().wrapping_add(1));
+                f.get()
+            });
             let weak = self.ui.clone();
             slint::Timer::single_shot(FLASH_FOR, move || {
-                if let Some(ui) = weak.upgrade() {
+                if FLASHES.with(|f| f.get()) == seq
+                    && let Some(ui) = weak.upgrade()
+                {
                     ui.global::<VideoEditsState>().set_flash(-1);
                 }
             });
@@ -329,6 +517,9 @@ impl App {
     }
 
     fn forget_edit_of(&mut self, path: &Path) {
+        if self.refuse_while_exporting(path) {
+            return;
+        }
         if let Some(store) = edit_store() {
             store.forget(path);
         }
@@ -345,6 +536,9 @@ impl App {
 
     pub(super) fn discard_edit_of(&mut self, path: &Path) {
         let Some(store) = edit_store() else { return };
+        if self.refuse_while_exporting(path) {
+            return;
+        }
         self.discard_edit_in(store, path);
         self.video_edits_refresh();
         self.video_edit_sync();
@@ -353,21 +547,55 @@ impl App {
     /// The part of discarding that does not depend on the page: the sidecar and the entry go,
     /// the edit list kept in memory goes, and an editor open on the video is emptied.
     pub(super) fn discard_edit_in(&mut self, store: &EditStore, path: &Path) {
-        if let Err(e) = store.discard(path) {
-            tracing::warn!("edit of {} not discarded: {e}", path.display());
+        // A take being recorded for it is thrown away first: finished, it would become a clip
+        // and write the edit again.
+        self.cancel_take_of(path);
+        let discarded = store.discard(path);
+        match &discarded {
+            // The takes recorded for it go too (only the files vuna wrote), once the edit that
+            // names them is gone.
+            Ok(()) => {
+                if let Err(e) = vuna_videoedit::sidecar::remove_takes(path) {
+                    tracing::warn!("takes of {} not removed: {e}", path.display());
+                }
+            }
+            Err(e) => tracing::warn!("edit of {} not discarded: {e}", path.display()),
         }
-        // The takes recorded for it go too (only the files vuna wrote).
-        if let Err(e) = vuna_videoedit::sidecar::remove_takes(path) {
-            tracing::warn!("takes of {} not removed: {e}", path.display());
-        }
-        let slot = self.slot_mut();
-        slot.kept.retain(|(p, _)| p != path);
-        if let Some(e) = slot
+        // No window keeps the edit list in memory to bring it back.
+        self.drop_kept(path);
+        crate::windows::each_other_app(|a| a.drop_kept(path));
+        if let Some(e) = self
+            .slot_mut()
             .editor
             .as_mut()
             .filter(|e| e.path == path && !e.exporting())
         {
             e.start_over();
+        }
+    }
+
+    /// Cancels the take this window's editor records for `path` (nothing of it is kept), and
+    /// gives its player back what the take changed.
+    fn cancel_take_of(&mut self, path: &Path) {
+        let Some(e) = self.slot_mut().editor.as_mut().filter(|e| e.path == path) else {
+            return;
+        };
+        let Some(mut r) = e.sound.record.take() else {
+            return;
+        };
+        let steps = r.cancel();
+        let tab = e.tab;
+        super::sound::finish_take(e, super::record::Ended::Nothing);
+        if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+            for step in steps {
+                match step {
+                    super::record::PlayerStep::Mute(m) => {
+                        t.apply(vuna_core::PlayerCommand::SetMute(m))
+                    }
+                    super::record::PlayerStep::Pause => t.apply(vuna_core::PlayerCommand::Pause),
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -378,7 +606,7 @@ impl App {
         let current = EditSort::from_code(self.prefs.borrow().video_edits_sort);
         let next = current.after_pick(picked);
         crate::prefs::update(&self.prefs, |p| p.video_edits_sort = next.code());
-        sync_page(self);
+        show_page(self);
     }
 
     fn video_edits_archive_toggled(&mut self, open: bool) {
@@ -387,7 +615,12 @@ impl App {
 
     pub(super) fn video_edits_refresh(&self) {
         self.ui().global::<VideoEditsState>().set_confirm(-1);
-        sync_page(self);
+        // A row was changed by the user: the list is read now, so the rows (and where the row
+        // landed) are the new ones at once.
+        list_now(self);
+        if self.showing_home {
+            show_page(self);
+        }
     }
 }
 
@@ -396,13 +629,26 @@ impl Editor {
     /// has none.
     pub(super) fn start_over(&mut self) {
         self.edl = EditList::new(self.edl.duration());
+        tail::adopt_setting(&mut self.edl, None, tail::setting());
         self.view = (0.0, self.edl.duration());
         self.loaded = None;
         self.state = EditState::Editing;
+        self.touched = false;
         self.selected.clear();
         self.anchor = None;
         self.range = None;
+        self.range_play = None;
         self.mark_in = None;
+        self.previewing = false;
+        // The masks go with their undo steps. The filter on the player is taken off by the
+        // next sync, which sees no masks where the old filter is still applied.
+        self.masks.reset();
+        // The overlays went with the list; nothing of them stays chosen.
+        self.overlays.deselect();
+        self.overlays.touch();
+        // The sound's choices and drags of the old edit.
+        self.sound.forget_edit();
+        self.tail = tail::Tail::default();
         self.version += 1;
         self.pushed = None;
     }

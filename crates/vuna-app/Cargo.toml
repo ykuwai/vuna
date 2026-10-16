@@ -86,7 +86,7 @@ x11-dl = "2.21"
 [target.'cfg(windows)'.dependencies]
 # Ole and Shell: dragging files out of the window (dragout/windows.rs). Power: the screen stays on
 # during a slideshow (awake.rs). SystemInformation: the machine's memory (budget.rs).
-windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 
 # macOS: dragging files out of the window (dragout/macos.rs), and the menu bar and the Dock's
 # requests (menubar/macos.rs), the screen kept on during a slideshow (awake.rs). The same versions
@@ -97,6 +97,10 @@ muda = { version = "0.19", default-features = false }
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", features = ["NSAppleEventManager", "NSArray", "NSData", "NSEnumerator", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "NSURL"] }
 objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSImage", "NSPasteboard", "NSResponder", "NSScreen", "NSView", "NSWorkspace"] }
+
+# Whether the process that left a video editor preview file still runs (edit_host/video/preview_files.rs).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [build-dependencies]
 slint-build = "1.18"

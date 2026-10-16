@@ -55,6 +55,10 @@ use vuna_videoedit::{
 mod masks;
 /// Videos placed over the picture.
 mod overlays;
+/// Removing the preview's mix files, also those the player still holds or a crash left.
+mod preview_files;
+/// A renamed video takes its edit along.
+mod renamed;
 
 /// How many earlier edit lists a window keeps, so closing and reopening the editor (or coming
 /// back to a video) finds the cuts again.
@@ -117,6 +121,8 @@ enum Job {
     Running(ExportJob),
     Done(ExportResult),
     Failed(ExportError),
+    /// Not started: a sound clip's file (this name) is not there.
+    MissingClip(String),
     Cancelled,
 }
 
@@ -216,8 +222,16 @@ struct Editor {
     /// The edit was changed in this editor (what is only opened and looked at is not asked
     /// about when it closes).
     touched: bool,
+    /// Bumped on every change that is remembered, and its value when the running export
+    /// started: an export is marked as the edit's only when nothing changed while it ran (the
+    /// file it made does not have those changes).
+    edits: u64,
+    export_for: u64,
     /// What the window last got, so an unchanged state is not pushed again.
     pushed: Option<Pushed>,
+    /// The name the export will get, looked for once (it asks the folder about each name it
+    /// tries) until an export starts or ends.
+    out_name: Option<String>,
     /// The clips, the take being recorded, the rendered mix (see `sound`).
     sound: sound::Sound,
     /// Mosaic, blur or colour over parts of the picture (`masks.rs`).
@@ -341,6 +355,12 @@ fn ledger_file() -> Option<PathBuf> {
 /// A new ledger for one export (in memory only when there is no data folder).
 fn new_ledger() -> TempLedger {
     ledger_file().map(TempLedger::new).unwrap_or_default()
+}
+
+/// Removes, on a worker thread, the preview mix files that earlier runs left in the cache (a
+/// crash, a kill). Run once at start.
+pub(super) fn sweep_preview_mixes() {
+    preview_files::sweep_at_start(sound::preview_dir());
 }
 
 /// Removes, on a worker thread, the leftovers on the ledger that `allowed` lets it look at.
@@ -475,7 +495,10 @@ impl Editor {
             loaded: None,
             state: EditState::Editing,
             touched: false,
+            edits: 0,
+            export_for: 0,
             pushed: None,
+            out_name: None,
             sound: sound::Sound::new(),
             masks: masks::Masks::default(),
             overlays: overlays::Overlays::default(),
@@ -534,6 +557,7 @@ impl Editor {
         // mpv's duration and the container's can differ a little; the index decides.
         if (index.duration_secs - self.edl.duration()).abs() > 0.05
             && !self.edl.has_work()
+            && index.duration_secs.is_finite()
             && index.duration_secs > 0.0
         {
             self.edl = EditList::new(index.duration_secs);
@@ -559,6 +583,7 @@ impl Editor {
     /// again, also after an export.
     fn remember(&mut self) {
         self.touched = true;
+        self.edits += 1;
         let Some(store) = self.store else { return };
         self.state = EditState::Editing;
         if self.edl.has_work() || !self.masks.is_empty() {
@@ -599,6 +624,9 @@ impl Editor {
         self.previewing = true;
         self.preview_seek = None;
         self.preview_since = Some((Instant::now(), false));
+        // Asked again: a sound that could not be made, or a clip file that was missing, is
+        // tried once more (the file may be back).
+        self.sound_retry();
         // The playhead may be in the tail, where the player cannot be.
         let position = self.tail.at.unwrap_or(position);
         let ranges = self.edl.kept_ranges_with_tail();
@@ -708,6 +736,13 @@ impl Editor {
             self.anchor = None;
             self.previewing = false;
             self.pushed = None;
+        }
+        // One thing is chosen at a time: Delete removes the range now, not a mask, an overlay
+        // or a clip chosen before.
+        if self.range.is_some() {
+            self.masks.deselect();
+            self.overlays.deselect();
+            self.select_clip(None);
         }
     }
 
@@ -937,22 +972,28 @@ impl App {
         &mut self.video_edit.inner
     }
 
-    /// The editor, when it belongs to the video tab in front.
+    /// The editor, when it belongs to the video tab in front and that tab still shows the
+    /// editor's video (an editor that exports keeps its tab while another video plays there: it
+    /// is not that video's editor).
     fn front_editor(&self) -> Option<&Editor> {
         let e = self.slot().editor.as_ref()?;
-        (self.has_media() && !self.photo_mode() && !self.showing_home && e.tab == self.tab().id)
-            .then_some(e)
+        self.editor_in_front(e).then_some(e)
+    }
+
+    fn editor_in_front(&self, e: &Editor) -> bool {
+        self.has_media()
+            && !self.photo_mode()
+            && !self.showing_home
+            && e.tab == self.tab().id
+            && self.tab().path.as_deref() == Some(e.path.as_path())
     }
 
     fn front_editor_mut(&mut self) -> Option<&mut Editor> {
-        let front = self.has_media()
-            && !self.photo_mode()
-            && !self.showing_home
-            && self
-                .slot()
-                .editor
-                .as_ref()
-                .is_some_and(|e| e.tab == self.tab().id);
+        let front = self
+            .slot()
+            .editor
+            .as_ref()
+            .is_some_and(|e| self.editor_in_front(e));
         if front {
             self.slot_mut().editor.as_mut()
         } else {
@@ -987,15 +1028,31 @@ impl App {
             return;
         };
         let duration = self.duration();
-        if duration <= 0.0 {
+        // A live stream or a file mpv cannot tell the length of has no timeline to edit.
+        if !(duration.is_finite() && duration > 0.0) {
             return;
         }
         // An editor still exporting for another video keeps running and is not replaced.
         if self.slot().editor.as_ref().is_some_and(Editor::exporting) {
+            let ui = self.ui();
+            self.note(ui.global::<crate::Strings>().get_export_busy_open());
+            return;
+        }
+        // One editor per video: two windows would write over each other's edit.
+        if self.edited_elsewhere(&path) {
+            let ui = self.ui();
+            self.note(ui.global::<crate::Strings>().get_edit_open_elsewhere());
             return;
         }
         self.stash_editor();
         let tab = self.tab().id;
+        // What another editor of this video still waits to write is written first, so the
+        // sidecar read is the newest, and no other window keeps an older list of it to bring
+        // back later.
+        if let Some(store) = edit_store() {
+            store.flush_one(&path);
+        }
+        crate::windows::each_other_app(|a| a.drop_kept(&path));
         // The cuts remembered next to the video, unless the file is a different one now.
         let loaded = match sidecar::read(&path) {
             Ok(sc) => sc.filter(|sc| (sc.duration - duration).abs() <= 1.0),
@@ -1023,17 +1080,10 @@ impl App {
     /// Puts the open editor's edit list aside and drops the editor (stopping its export and a
     /// take; the player gets its own sound back).
     fn stash_editor(&mut self) {
-        if let Some(e) = self.slot_mut().editor.as_mut()
-            && let Some(restore) = e.take_preview_track()
-        {
-            let tab = e.tab;
-            if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
-                t.play_external_audio(None, restore);
-            }
-        }
+        // The take ends, the drags end, the player gets its sound, filter and picture back.
+        self.settle_editor();
         self.masks_release();
         self.overlays_release();
-        self.settle_editor();
         tracks::reset_ui(&self.ui());
         let slot = self.slot_mut();
         if let Some(e) = slot.editor.take()
@@ -1076,8 +1126,9 @@ impl App {
             let sound = ui.global::<crate::VideoSoundState>();
             if sound.get_volume_target() != -2 {
                 if let Some(e) = self.front_editor_mut() {
+                    // A drag under way ends where it is (one undo step), as letting go would.
+                    e.end_drags();
                     e.sound.volume = None;
-                    e.sound.volume_drag = None;
                     e.pushed = None;
                 }
                 self.video_edit_sync();
@@ -1140,8 +1191,14 @@ impl App {
             }
             return;
         }
-        // A take is running: the timeline stays as it is.
+        // A take is running: the timeline stays as it is, and the player is the take's. Space
+        // and K do nothing then either (Esc or the stop button end the take); the control bar's
+        // pause sign is not flashed for a key that did nothing (see `keys.rs`).
         if e.sound.recording() {
+            return;
+        }
+        // Undo and Redo wait for a drag to end: its one step is taken when it is let go.
+        if matches!(key, EditKey::Undo | EditKey::Redo) && e.dragging() {
             return;
         }
         let mut seek: Option<f64> = None;
@@ -1289,6 +1346,8 @@ impl App {
         self.settle_hidden_editor();
         self.pick_up_browsed();
         self.open_wanted_editor();
+        // The Video editing page: a list read on its worker, pictures made.
+        page::page_news(self);
         let ui = self.ui();
         push_edit_flags(&ui);
         let state = ui.global::<VideoEditState>();
@@ -1486,6 +1545,8 @@ impl App {
         if let Some(e) = self.front_editor_mut()
             && e.index.is_none()
         {
+            // The read with the old tools stops: its answer would be about them.
+            e.load_cancel.cancel();
             let (load, cancel) = start_load(&e.path, &weak);
             e.load = load;
             e.load_cancel = cancel;
@@ -1526,6 +1587,7 @@ impl App {
         };
         let t = t.clamp(0.0, e.edl.duration());
         e.masks.deselect();
+        e.overlays.deselect();
         let i = e.edl.segment_at(t);
         if mode != 3 || !e.range.is_some_and(|(a, b)| t >= a && t <= b) {
             e.range = None;
@@ -1714,6 +1776,9 @@ impl App {
         e.sheet_open = open;
         if !open {
             e.job = Job::Idle;
+        } else {
+            // A file may have come or gone since: the name is looked for again.
+            e.out_name = None;
         }
         e.pushed = None;
         self.video_edit_sync();
@@ -1748,6 +1813,15 @@ impl App {
                 return;
             }
         };
+        // A sound file that is gone would stop ffmpeg with its own words: said plainly first.
+        if sound::plan_audio(e).is_some()
+            && let Some(name) = e.first_missing_clip()
+        {
+            e.job = Job::MissingClip(name);
+            e.sheet_open = true;
+            self.video_edit_sync();
+            return;
+        }
         e.previewing = false;
         let keep = e.edl.kept_ranges();
         let options = e.options(e.effective());
@@ -1776,6 +1850,7 @@ impl App {
         match ExportJob::start(tools, request, wake) {
             Ok(job) => {
                 e.job = Job::Running(job);
+                e.export_for = e.edits;
                 e.sheet_open = true;
             }
             Err(err) => tracing::warn!("thread vuna-edit-export not started: {err}"),
@@ -1850,9 +1925,10 @@ impl App {
             // Only a tab, a window or the app can wait for an export to stop.
             Closing::Editor => self.video_edit_close_now(),
             Closing::Window => crate::windows::request_close(self.window),
-            // Not from inside this window's callback (see `windows::quit_now`).
+            // Not from inside this window's callback (see `windows::quit`). The other windows
+            // still ask about their own exports and edits: this answer was about this one's.
             Closing::Quit => {
-                let _ = slint::invoke_from_event_loop(crate::windows::quit_now);
+                let _ = slint::invoke_from_event_loop(crate::windows::quit);
             }
         }
     }
@@ -1935,9 +2011,15 @@ fn poll_job(e: &mut Editor) -> bool {
     let Some(result) = job.take_result() else {
         return false;
     };
+    // The next export looks for a free name again (this one took one).
+    e.out_name = None;
     e.job = match result {
         Ok(r) => {
-            e.remember_export(&r.path);
+            // Changed while it ran: the file is of the edit as it was, and the edit stays one
+            // being worked on.
+            if e.edits == e.export_for {
+                e.remember_export(&r.path);
+            }
             Job::Done(r)
         }
         Err(ExportError::Cancelled) => Job::Cancelled,
@@ -1983,7 +2065,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
             Job::Idle => 0,
             Job::Running(_) => 1,
             Job::Done(_) => 2,
-            Job::Failed(_) => 3,
+            Job::Failed(_) | Job::MissingClip(_) => 3,
             Job::Cancelled => 4,
         },
         sound: sound::generation(e),
@@ -2122,7 +2204,15 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     }
     st.set_est_mb(ModelRc::new(VecModel::from(mb.to_vec())));
     st.set_est_secs(ModelRc::new(VecModel::from(secs.to_vec())));
-    st.set_out_name(output_name(e).into());
+    let out_name = match &e.out_name {
+        Some(name) => name.clone(),
+        None => {
+            let name = output_name(e);
+            e.out_name = Some(name.clone());
+            name
+        }
+    };
+    st.set_out_name(out_name.into());
     st.set_max_parts(PlanOptions::default().max_ranges as i32);
     let (job, job_error, job_detail) = match &e.job {
         Job::Idle => (0, 0, String::new()),
@@ -2141,6 +2231,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
             };
             (4, code, error_detail(err))
         }
+        Job::MissingClip(name) => (4, 7, name.clone()),
         Job::Cancelled => (5, 0, String::new()),
     };
     let problems = match &e.job {
@@ -2555,6 +2646,13 @@ mod tests {
 
     /// An editor on tab `tab` with an export running on a fake backend.
     fn exporting(tab: TabId) -> (Editor, Finish, Arc<AtomicBool>) {
+        let mut e = editor(tab);
+        let (finish, saw_cancel) = start_fake_export(&mut e);
+        (e, finish, saw_cancel)
+    }
+
+    /// Starts an export of `e` on a fake backend, as `video_edit_export` would.
+    fn start_fake_export(e: &mut Editor) -> (Finish, Arc<AtomicBool>) {
         let finish: Finish = Arc::default();
         let saw_cancel = Arc::new(AtomicBool::new(false));
         let backend = Arc::new(Fake {
@@ -2584,9 +2682,9 @@ mod tests {
             dest_dir: None,
             temps: TempLedger::default(),
         };
-        let mut e = editor(tab);
         e.job = Job::Running(ExportJob::start(backend, request, || {}).unwrap());
-        (e, finish, saw_cancel)
+        e.export_for = e.edits;
+        (finish, saw_cancel)
     }
 
     fn result() -> ExportResult {
@@ -3073,6 +3171,106 @@ mod tests {
         assert!(sidecar::read(&video).unwrap().is_some());
         assert!(e.edl.undo());
         e.changed();
+        drop(e);
+        assert!(sidecar::read(&video).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_edit_changed_while_it_exports_stays_one_being_worked_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        e.edl.split(20.0);
+        e.edl.set_kept(1, false);
+        e.changed();
+        // Left alone while it runs: the export is the edit's.
+        let (finish, _) = start_fake_export(&mut e);
+        *finish.locked() = Some(Ok(result()));
+        poll_until_over(&mut e);
+        assert_eq!(e.state, EditState::Exported);
+
+        // Changed while it runs: the file made does not have the change, so the edit is not
+        // marked exported (and closing it still asks).
+        let (finish, _) = start_fake_export(&mut e);
+        e.edl.split(40.0);
+        e.changed();
+        *finish.locked() = Some(Ok(result()));
+        poll_until_over(&mut e);
+        assert!(matches!(e.job, Job::Done(_)));
+        assert_eq!(e.state, EditState::Editing);
+        assert!(e.unsettled());
+        drop(e);
+        assert_eq!(
+            sidecar::read(&video).unwrap().unwrap().state,
+            EditState::Editing
+        );
+    }
+
+    #[test]
+    fn one_thing_is_chosen_at_a_time_so_delete_removes_what_was_chosen_last() {
+        use vuna_videoedit::{AudioClip, ClipKind};
+        let mut e = editor(1);
+        let mut clip = 0;
+        e.edl.edit_audio(|a| {
+            clip = a.add(AudioClip::new("t.wav", 4.0, 10.0, ClipKind::Recording));
+            true
+        });
+        // A mask is chosen, then a clip is clicked: the clip is what Delete removes.
+        e.masks.add(2.0, 60.0, 1080.0);
+        assert!(e.masks.selected().is_some());
+        e.select_clip(Some(clip));
+        assert_eq!(e.masks.selected(), None, "the mask is no longer chosen");
+        assert_eq!(e.sound.selected, Some(clip));
+        // Then a range is dragged: the range is what Delete removes.
+        e.masks.add(30.0, 60.0, 1080.0);
+        e.set_range(10.0, 20.0);
+        assert_eq!(e.sound.selected, None);
+        assert_eq!(e.masks.selected(), None);
+        assert!(e.range.is_some());
+        // A clip clicked takes the range away again.
+        e.select_clip(Some(clip));
+        assert_eq!(e.range, None);
+    }
+
+    #[test]
+    fn starting_over_leaves_nothing_of_the_old_edit() {
+        use vuna_videoedit::{AudioClip, ClipKind};
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        e.masks.add(2.0, 60.0, 1080.0);
+        e.masks_changed();
+        e.masks.applied = Some("@vunamasks:lavfi=graph=%1%x".into());
+        let mut clip = 0;
+        e.edl.edit_audio(|a| {
+            clip = a.add(AudioClip::new("t.wav", 4.0, 10.0, ClipKind::Recording));
+            true
+        });
+        e.changed();
+        e.select_clip(Some(clip));
+        e.sound.armed = Some(1);
+        e.sound.volume = Some(sound::VolumeOf::Clip(clip));
+        e.previewing = true;
+        e.range = Some((1.0, 2.0));
+        e.range_play = Some(RangePlay {
+            range: (1.0, 2.0),
+            since: Instant::now(),
+            seen_playing: false,
+            arrived: false,
+        });
+        e.tail.at = Some(61.0);
+
+        e.start_over();
+        assert!(e.masks.is_empty() && !e.masks.can_undo(), "no masks, no undo of them");
+        assert!(!e.edl.can_undo() && e.edl.audio().clips.is_empty());
+        assert_eq!(e.sound.selected, None);
+        assert_eq!(e.sound.armed, None);
+        assert_eq!(e.sound.volume, None);
+        assert!(!e.previewing && e.range.is_none() && e.range_play.is_none());
+        assert_eq!(e.tail.at, None);
+        assert!(!e.touched && !e.unsettled());
+        // The filter still on the player is known, so the next sync takes it off.
+        assert!(e.masks.applied.is_some());
+        // Nothing waits to write the old edit back.
+        e.store.unwrap().discard(&video).unwrap();
         drop(e);
         assert!(sidecar::read(&video).unwrap().is_none());
     }

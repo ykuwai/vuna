@@ -390,6 +390,15 @@ impl Tab {
         }
     }
 
+    /// Why the player refused `filters` (the last ones asked for), once it has tried them;
+    /// `None` while they are on, still waiting, or another filter was asked for since.
+    pub fn video_filter_refused(&self, filters: &str) -> Option<String> {
+        let st = self.player.as_ref()?.video_filter_status();
+        (!st.pending && st.wanted == filters)
+            .then_some(st.error)
+            .flatten()
+    }
+
     /// See `Player::set_composite`.
     pub fn set_composite(&self, composite: Option<vuna_player::Composite>) {
         if let Some(p) = &self.player {

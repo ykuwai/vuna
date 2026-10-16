@@ -106,7 +106,8 @@ impl App {
             },
             paused: !known || st.paused || st.eof || tab.waiting_at.is_some() || tab.asleep(),
             volume: st.volume,
-            muted: st.muted,
+            // Muted only for a take of the editor: the tab goes with its own mute.
+            muted: self.video_edit_true_mute(id).unwrap_or(st.muted),
             context: tab.context.clone(),
             detour: tab.detour.clone(),
             photos: tab.photo.as_ref().map(|s| s.list.clone()),
