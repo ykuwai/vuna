@@ -796,8 +796,8 @@ component EditStrip inherits Rectangle {
     property <float> span: max(0.001, VideoEditState.view-end - VideoEditState.view-start);
     // The sound has a track of its own under the picture's, and the clips (takes, dropped
     // files) one under that.
-    property <length> lane: VideoEditState.wave-buckets > 0 ? min(44px, max(24px, root.height * 0.32)) : 0px;
-    property <length> clip-lane: VideoEditState.ready ? min(40px, max(22px, root.height * 0.24)) : 0px;
+    property <length> lane: VideoEditState.wave-buckets > 0 ? min(96px, max(28px, root.height * 0.26)) : 0px;
+    property <length> clip-lane: VideoEditState.ready ? min(64px, max(24px, root.height * 0.2)) : 0px;
     property <length> picture-h: root.height - root.lane - root.clip-lane;
     function x-of(t: float) -> length {
         return (t - VideoEditState.view-start) / root.span * root.width;
@@ -809,14 +809,18 @@ component EditStrip inherits Rectangle {
     background: Theme.video;
     clip: true;
     changed width => {
-        VideoEditState.strip-resized(self.width, self.height);
+        VideoEditState.strip-resized(self.width, root.picture-h);
         VideoSoundState.strip-left = self.absolute-position.x;
     }
     changed height => {
-        VideoEditState.strip-resized(self.width, self.height);
+        VideoEditState.strip-resized(self.width, root.picture-h);
+    }
+    // The frames are made for the picture's own height, not the whole strip's.
+    changed picture-h => {
+        VideoEditState.strip-resized(self.width, root.picture-h);
     }
     init => {
-        VideoEditState.strip-resized(self.width, self.height);
+        VideoEditState.strip-resized(self.width, root.picture-h);
         VideoSoundState.strip-left = self.absolute-position.x;
     }
 
@@ -1147,6 +1151,35 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 MaskState.add();
+                root.focus-keys();
+            }
+        }
+        Rectangle {
+            width: 10px;
+            ToolDivider { }
+        }
+        // Sound: record from the microphone (over the dragged range, else from the playhead
+        // until Stop), and add a sound file at the playhead.
+        Tool {
+            icon: Icons.mic;
+            tint: VideoSoundState.rec-stage > 0 ? #e5484d : #e5484d.transparentize(25%);
+            tip: VideoSoundState.rec-stage > 0 ? @tr("Stop recording") : VideoEditState.range-start >= 0 ? @tr("Record your voice over the chosen range") : @tr("Record your voice from the playhead");
+            enabled: VideoEditState.ready;
+            clicked => {
+                if VideoSoundState.rec-stage > 0 {
+                    VideoSoundState.stop-recording();
+                } else {
+                    VideoSoundState.record();
+                }
+                root.focus-keys();
+            }
+        }
+        Tool {
+            icon: Icons.sound-add;
+            tip: @tr("Add a sound file at the playhead");
+            enabled: VideoEditState.ready;
+            clicked => {
+                VideoSoundState.add-sound();
                 root.focus-keys();
             }
         }

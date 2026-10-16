@@ -645,6 +645,7 @@ impl App {
 
     /// The microphone button: records the dragged range.
     pub(super) fn video_edit_record(&mut self) {
+        let position = self.state().position;
         let paused = self.state().paused;
         let muted = self.state().muted;
         let weak = self.ui.clone();
@@ -654,7 +655,11 @@ impl App {
         if e.sound.record.is_some() || e.exporting() || e.index.is_none() {
             return;
         }
-        let Some(range) = e.range else { return };
+        // No range dragged: from the playhead until Stop (or the end of the video).
+        let range = e.range.unwrap_or((position, e.edl.duration()));
+        if range.1 - range.0 < 0.2 {
+            return;
+        }
         let settings = settings();
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
         let mode = if e.sound.take_replace {
@@ -772,6 +777,29 @@ impl App {
             crate::app::notify::tick(&weak);
         });
         true
+    }
+
+    /// The "add a sound file" button: a file dialog, then the file goes in like a dropped one,
+    /// at the playhead.
+    pub(super) fn video_edit_add_sound(&mut self) {
+        let position = self.state().position;
+        let (dialog, parent) = crate::dialog::parented(&self.ui(), rfd::AsyncFileDialog::new());
+        let future = dialog.set_title("Sound").pick_file();
+        crate::dialog::raise_when_shown(parent);
+        let weak = self.ui.clone();
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        let at = position.clamp(0.0, e.edl.duration());
+        let (slot, cancel) = (e.sound.imports.clone(), e.sound.cancel.clone());
+        crate::spawn::named("vuna-edit-add-sound", move || {
+            if let Some(file) = pollster::block_on(future) {
+                let file = file.path().to_path_buf();
+                let secs = find_tools().ok().and_then(|t| t.audio_secs(&file, &cancel));
+                slot.locked().push((file, at, secs));
+                crate::app::notify::tick(&weak);
+            }
+        });
     }
 
     fn with_sound(&mut self, f: impl FnOnce(&mut Editor)) {
@@ -1037,6 +1065,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_original_mute(move || a.borrow_mut().original_mute());
     let a = app.clone();
     st.on_record(move || a.borrow_mut().video_edit_record());
+    let a = app.clone();
+    st.on_add_sound(move || a.borrow_mut().video_edit_add_sound());
     let a = app.clone();
     st.on_stop_recording(move || {
         a.borrow_mut().video_edit_stop_recording();
