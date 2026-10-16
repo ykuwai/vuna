@@ -1063,6 +1063,70 @@ mod tests {
         );
     }
 
+    /// A file with every kind of block, and things only a newer vuna knows in each, read and
+    /// saved again as the editor does: the result is pinned byte for byte (but `modified`).
+    #[test]
+    fn a_full_edit_file_survives_a_save_exactly() {
+        let input = r#"{
+          "version": 9, "state": "exported", "modified": 5, "duration": 20.0,
+          "segments": [{"start": 0.0, "end": 8.0, "kept": true, "label": "intro"},
+                       {"start": 8.0, "end": 20.0, "kept": false}],
+          "exported": "clip cut.mp4",
+          "audio": {"original": {"gain_db": -3.0, "muted": false, "eq": "warm"},
+                    "tracks": [{"id": 1, "kind": "voice", "number": 1, "muted": false,
+                                "solo": false, "gain_db": 0.0, "colour": "red"}],
+                    "clips": [{"id": 1, "file": ".clip.mp4.vuna-edit/takes/take-1.wav",
+                               "source_in": 0.0, "source_out": 2.0, "at": 3.0, "gain_db": 0.0,
+                               "muted": false, "fade_in": 0.0, "fade_out": 0.0,
+                               "kind": "recording", "mode": "replace", "file_secs": 2.0,
+                               "track": 1, "pan": -0.5},
+                              {"id": 2, "file": "/m/a.mp3", "source_in": 0.0,
+                               "source_out": 4.0, "at": 1.0, "gain_db": 0.0, "muted": false,
+                               "fade_in": 0.0, "fade_out": 0.0, "kind": "imported",
+                               "mode": "mix", "file_secs": 4.0, "track": 1}],
+                    "bus": 2},
+          "tail": "hold",
+          "masks": {"version": 3, "note": "x", "items": [
+            {"id": 1, "kind": {"type": "mosaic", "block": 20.0}, "shape": "ellipse",
+             "start": 1.0, "end": 3.0, "feather": 2.0, "glow": true,
+             "keyframes": [{"t": 1.0, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2},
+                           {"t": 2.0, "x": 0.3, "y": 0.1, "w": 0.2, "h": 0.2}]},
+            {"id": 2, "kind": {"type": "pixelsort"}, "start": 4.0, "end": 5.0,
+             "keyframes": [{"t": 4.0, "x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1}]},
+            {"id": 3, "kind": {"type": "sticker"}, "start": 6.0, "end": 7.0}]},
+          "overlays": {"version": 1, "items": [
+            {"id": 1, "file": "/rec/screen.mov", "source_in": 1.0, "source_out": 5.0,
+             "at": 5.0, "lane": 0, "motion": false, "fit": "contain", "opacity": 1.0,
+             "radius": 0.0, "audio": 2,
+             "keyframes": [{"t": 5.0, "x": 0.6, "y": 0.5, "w": 0.3, "h": 0.4}],
+             "media": {"width": 886, "height": 1920, "rotation": 0.0, "duration": 30.0,
+                       "start": 0.0, "has_audio": true, "audio_offset": 0.0},
+             "shadow": 3},
+            {"id": 9, "kind": "hologram"}]},
+          "stickers": [1, 2]
+        }"#;
+        let sc: Sidecar = serde_json::from_str(input).unwrap();
+        let edl = sc.edit_list().unwrap();
+        let masks = crate::mask::read(&sc);
+        assert_eq!(masks.len(), 2, "the readable one and a stand-in");
+        assert_eq!(crate::mask::undrawable(&sc), 1);
+        assert_eq!(edl.overlays().len(), 1);
+        let mut saved = sc.updated(&edl, sc.state);
+        crate::mask::write(&mut saved, &masks);
+        saved.modified = 5;
+        let got: Value = serde_json::to_value(&saved).unwrap();
+        let want: Value = serde_json::from_str(input).unwrap();
+        assert_eq!(got, want);
+        // A value under a block's key that is no block is left alone.
+        let mut odd = sc.clone();
+        odd.extra
+            .insert(crate::overlay::KEY.into(), Value::String("?".into()));
+        let edl = odd.edit_list().unwrap();
+        assert!(edl.overlays().is_empty());
+        let v = serde_json::to_value(odd.updated(&edl, odd.state)).unwrap();
+        assert_eq!(v["overlays"], "?");
+    }
+
     #[test]
     fn a_file_that_is_not_a_sidecar_is_an_error_not_a_panic() {
         let dir = tempfile::tempdir().unwrap();
