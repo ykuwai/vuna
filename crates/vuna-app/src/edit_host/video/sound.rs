@@ -1381,6 +1381,8 @@ impl App {
         }
         // The microphone test lets the microphone go before the take opens it.
         e.sound.mic.stop();
+        // A range that was playing is over: the take has the player (and its own sound).
+        e.range_play = None;
         // No range dragged: from the playhead until Stop, also past the end of the video (the
         // editor's tail, `tail.rs`).
         let range = e

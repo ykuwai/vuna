@@ -594,6 +594,7 @@ impl Editor {
         self.masks.is_empty()
             && self.edl.overlays().is_empty()
             && self.edl.tail() <= 0.0
+            && self.plans_for == self.version
             && self.fast_plan().is_some_and(|p| {
                 p.warnings.is_empty()
                     && p.kept.iter().all(|k| {
@@ -2139,6 +2140,9 @@ impl App {
         }
         e.previewing = false;
         let keep = e.edl.kept_ranges();
+        // The plans of this very version decide how it is made (a stale one could copy with a
+        // cut moved, or make the whole video again for nothing).
+        e.refresh_plans();
         let options = e.options(e.effective());
         let planned = match plan_with_masks(&index, &keep, &options, e.masks.list()) {
             Ok(p) => p,
@@ -2361,6 +2365,10 @@ fn targets_kept(edl: &EditList, selected: &[usize], position: f64) -> bool {
 /// Hands the window the editor's state. The models are rebuilt only when something they show
 /// changed; the playhead and the progress are cheap and always set.
 fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
+    // What the sheet says comes from the plans of the edit as it is now.
+    if e.index.is_some() {
+        e.refresh_plans();
+    }
     let st = ui.global::<VideoEditState>();
     st.set_position(position as f32);
     // A write that failed (a read-only folder, a name too long) is said while it lasts.
@@ -3426,6 +3434,7 @@ mod tests {
         assert_eq!(e.effective(), Precision::Fast);
         // A copy that lands where the cuts are (on keyframes, or only the sound changed): copy.
         e.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 20.0))])));
+        e.plans_for = e.version;
         e.exact_ok = true;
         e.smart_ok = true;
         e.plans[1] = Some(Ok(plan_of(Precision::Smart, &[((0.0, 20.0), (0.0, 20.0))])));
@@ -3433,6 +3442,7 @@ mod tests {
         assert_eq!(e.effective(), Precision::Fast);
         // A cut a copy would move: only the moments around it are made again.
         e.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 21.5))])));
+        e.plans_for = e.version;
         assert!(!e.copy_is_exact());
         assert_eq!(e.effective(), Precision::Smart);
         // A video that cannot be made again in pieces: made again whole, never moved cuts.
@@ -3445,6 +3455,7 @@ mod tests {
         e.exact_ok = true;
         e.smart_ok = true;
         e.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 20.0))])));
+        e.plans_for = e.version;
         e.masks.add(2.0, 60.0, 720.0);
         assert!(!e.copy_is_exact());
         assert_eq!(e.effective(), Precision::Smart);

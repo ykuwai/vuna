@@ -114,6 +114,9 @@ impl App {
             return;
         };
         let closed = e.settle_popovers(mic, menu);
+        // A volume button opens its slider on hover only while no other panel is open (a click
+        // opens it all the same, and closes the others).
+        let others = e.popovers_seen.iter().any(|p| *p != Popover::Volume);
         if closed.contains(&Popover::MicSettings) {
             sound.set_settings_open(false);
             self.mic_test(false);
@@ -123,6 +126,9 @@ impl App {
         }
         if closed.contains(&Popover::OverlayInspector) {
             overlays.set_menu_open(false);
+        }
+        if sound.get_panel_open() != others {
+            sound.set_panel_open(others);
         }
     }
 }
