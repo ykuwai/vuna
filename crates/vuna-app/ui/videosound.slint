@@ -223,7 +223,9 @@ export global VideoSoundState {
     // A row of `mics`, or -1 for the system's default microphone.
     callback choose-mic(int);
     callback dismiss-message();
-    // The takes a stopped vuna left (message 16) are added as clips at the playhead.
+    // Takes a stopped vuna left, mended (their lengths), offered until they are added as clips
+    // at the playhead; the line stays whatever else is said.
+    in property <string> recovered;
     callback add-recovered();
     callback set-loudest(bool);
     // The microphone test on or off (only the settings sheet has it).
@@ -968,11 +970,11 @@ export component SoundMessage inherits Rectangle {
             return @tr("The take could not be saved under its name. It is kept as {0}", VideoSoundState.message-detail);
         }
         if m == 16 {
-            return @tr("Recordings cut short when vuna stopped were recovered ({0}).", VideoSoundState.message-detail);
+            return @tr("Recordings cut short when vuna stopped were recovered ({0}).", VideoSoundState.recovered);
         }
         return @tr("The recording failed.");
     }
-    property <int> shown: VideoSoundState.preparing ? 9 : VideoSoundState.message;
+    property <int> shown: VideoSoundState.preparing ? 9 : VideoSoundState.message != 0 ? VideoSoundState.message : VideoSoundState.recovered != "" ? 16 : 0;
     visible: self.shown != 0;
     HorizontalLayout {
         spacing: 6px;
@@ -993,7 +995,7 @@ export component SoundMessage inherits Rectangle {
                 VideoSoundState.add-recovered();
             }
         }
-        if root.shown != 9: Rectangle {
+        if root.shown != 9 && root.shown != 16: Rectangle {
             width: 16px;
             Icon {
                 source: Icons.close;

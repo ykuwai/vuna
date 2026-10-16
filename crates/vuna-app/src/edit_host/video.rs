@@ -234,6 +234,8 @@ struct Editor {
     export_for: u64,
     /// What the window last got, so an unchanged state is not pushed again.
     pushed: Option<Pushed>,
+    /// The name a saved edit that did not fit the video was set aside as, for the window to say.
+    set_aside: Option<String>,
     /// The name the export will get, looked for once (it asks the folder about each name it
     /// tries) until an export starts or ends.
     out_name: Option<String>,
@@ -512,6 +514,7 @@ impl Editor {
             edits: 0,
             export_for: 0,
             pushed: None,
+            set_aside: None,
             out_name: None,
             sound: sound::Sound::new(),
             masks: masks::Masks::default(),
@@ -566,6 +569,31 @@ impl Editor {
             _ => None,
         };
         let Some(index) = ready else { return };
+        // The saved edit is of a video of another length (the file was replaced): it is set
+        // aside, never written over, and the edit starts from the whole video. Compared with
+        // the index's length, which the sidecar's came from (mpv's can differ).
+        if !self.touched
+            && let Some(sc) = &self.loaded
+            && index.duration_secs.is_finite()
+            && (sc.duration - index.duration_secs).abs() > 1.0
+        {
+            tracing::warn!(
+                "edit of {} is of a video {:.1} s long, this one is {:.1} s: set aside",
+                self.path.display(),
+                sc.duration,
+                index.duration_secs
+            );
+            match sidecar::quarantine(&self.path) {
+                Ok(kept) => {
+                    self.set_aside = kept.file_name().map(|n| n.to_string_lossy().into_owned());
+                    if let Some(store) = self.store {
+                        store.forget(&self.path);
+                    }
+                }
+                Err(e) => tracing::warn!("edit of {} not set aside: {e}", self.path.display()),
+            }
+            self.start_over();
+        }
         self.keyframes = index.keyframes();
         self.frame = index.frame_duration().unwrap_or(1.0 / 30.0);
         // mpv's duration and the container's can differ a little; the index decides.
@@ -948,26 +976,22 @@ impl Drop for Editor {
 enum Adopt {
     /// Its cuts (none when there is no sidecar).
     Use(Option<Box<Sidecar>>),
-    /// It holds what this build cannot use (damaged, cuts that are no edit list, a video of
-    /// another length): set aside under another name before anything is written, then a new
-    /// edit starts.
+    /// It holds what this build cannot use (damaged, cuts that are no edit list): set aside under
+    /// another name before anything is written, then a new edit starts. (An edit of a video of
+    /// another length is found out once the index is read, see `Editor::pick_up_index`.)
     SetAside(String),
     /// It cannot be read now (permissions, a disk error) or was written by a newer vuna: the
     /// editor does not open, so nothing writes over it.
     Refuse(String),
 }
 
-/// [`Adopt`] for what `sidecar::read` gave, on a video `duration` seconds long.
-fn adopt_sidecar(read: Result<Option<Sidecar>, sidecar::ReadError>, duration: f64) -> Adopt {
+/// [`Adopt`] for what `sidecar::read` gave.
+fn adopt_sidecar(read: Result<Option<Sidecar>, sidecar::ReadError>) -> Adopt {
     match read {
         Ok(None) => Adopt::Use(None),
         Ok(Some(sc)) if sc.edit_list().is_none() => {
             Adopt::SetAside(sidecar::ReadError::Unadoptable.to_string())
         }
-        Ok(Some(sc)) if (sc.duration - duration).abs() > 1.0 => Adopt::SetAside(format!(
-            "the edit is of a video {:.1} s long, this one is {duration:.1} s",
-            sc.duration
-        )),
         Ok(Some(sc)) => Adopt::Use(Some(Box::new(sc))),
         Err(e @ (sidecar::ReadError::TooNew { .. } | sidecar::ReadError::Unreadable(_))) => {
             Adopt::Refuse(e.to_string())
@@ -1117,7 +1141,7 @@ impl App {
         crate::windows::each_other_app(|a| a.drop_kept(&path));
         // The cuts remembered next to the video. A file that cannot be used is never written
         // over: it is set aside first (or, when it may be read later, the editor does not open).
-        let loaded = match adopt_sidecar(sidecar::read(&path), duration) {
+        let loaded = match adopt_sidecar(sidecar::read(&path)) {
             Adopt::Use(sc) => sc.map(|sc| *sc),
             Adopt::Refuse(why) => {
                 tracing::warn!("edit of {} not opened: {why}", path.display());
@@ -1474,6 +1498,13 @@ impl App {
             return;
         };
         e.pick_up_index();
+        if let Some(name) = e.set_aside.take() {
+            let text = ui.global::<crate::Strings>().invoke_edit_set_aside(name.into());
+            self.note_error(text);
+        }
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
         let job_changed = finished;
         if e.index.is_some() {
             e.refresh_plans();
@@ -3401,35 +3432,67 @@ mod tests {
         let mut edl = EditList::new(60.0);
         edl.split(20.0);
         let good = Sidecar::new(&edl, EditState::Editing);
-        assert!(matches!(adopt_sidecar(Ok(None), 60.0), Adopt::Use(None)));
+        assert!(matches!(adopt_sidecar(Ok(None)), Adopt::Use(None)));
         assert!(matches!(
-            adopt_sidecar(Ok(Some(good.clone())), 60.4),
+            adopt_sidecar(Ok(Some(good.clone()))),
             Adopt::Use(Some(_))
-        ));
-        // Of a video of another length: set aside, not silently ignored (and overwritten).
-        assert!(matches!(
-            adopt_sidecar(Ok(Some(good.clone())), 90.0),
-            Adopt::SetAside(_)
         ));
         // Cuts that are no edit list.
         let mut broken = good;
         broken.segments.clear();
-        assert!(matches!(adopt_sidecar(Ok(Some(broken)), 60.0), Adopt::SetAside(_)));
+        assert!(matches!(adopt_sidecar(Ok(Some(broken))), Adopt::SetAside(_)));
         // Damaged: set aside. From a newer vuna, or unreadable now: the editor does not open.
         let invalid = serde_json::from_str::<Sidecar>("{").unwrap_err();
         assert!(matches!(
-            adopt_sidecar(Err(sidecar::ReadError::Invalid(invalid)), 60.0),
+            adopt_sidecar(Err(sidecar::ReadError::Invalid(invalid))),
             Adopt::SetAside(_)
         ));
         assert!(matches!(
-            adopt_sidecar(Err(sidecar::ReadError::TooNew { version: 99 }), 60.0),
+            adopt_sidecar(Err(sidecar::ReadError::TooNew { version: 99 })),
             Adopt::Refuse(_)
         ));
         let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
         assert!(matches!(
-            adopt_sidecar(Err(sidecar::ReadError::Unreadable(denied)), 60.0),
+            adopt_sidecar(Err(sidecar::ReadError::Unreadable(denied))),
             Adopt::Refuse(_)
         ));
+    }
+
+    #[test]
+    fn an_edit_of_a_video_of_another_length_is_set_aside_once_the_index_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        let mut edl = EditList::new(90.0);
+        edl.split(20.0);
+        let sc = Sidecar::new(&edl, EditState::Editing);
+        sidecar::write(&video, &sc).unwrap();
+        e.edl = sc.edit_list().unwrap();
+        e.loaded = Some(sc);
+        *e.load.locked() = Load::Ready(Arc::new(MediaIndex {
+            duration_secs: 60.0,
+            ..MediaIndex::default()
+        }));
+        e.pick_up_index();
+        assert!(e.set_aside.is_some(), "said");
+        assert!(sidecar::read(&video).unwrap().is_none(), "not under its name");
+        let kept = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .any(|f| f.file_name().to_string_lossy().contains(".bad-"));
+        assert!(kept, "kept aside");
+        assert_eq!(e.edl.duration(), 60.0);
+        assert!(!e.edl.has_work());
+        // Within a second: the same video.
+        std::fs::create_dir_all(dir.path().join("b")).unwrap();
+        let (mut f, _) = remembering(&dir.path().join("b"));
+        let sc = Sidecar::new(&EditList::new(60.4), EditState::Editing);
+        f.loaded = Some(sc);
+        *f.load.locked() = Load::Ready(Arc::new(MediaIndex {
+            duration_secs: 60.0,
+            ..MediaIndex::default()
+        }));
+        f.pick_up_index();
+        assert!(f.set_aside.is_none() && f.loaded.is_some());
     }
 
     #[test]

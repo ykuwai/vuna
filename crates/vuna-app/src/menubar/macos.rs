@@ -366,7 +366,9 @@ fn mods_match(chord: crate::keymap::Mods, held: Held) -> bool {
 }
 
 /// Whether the window with the keyboard is one of vuna's own (winit's), or there is none. A
-/// file sheet (`rfd`), a panel of the system or another app's window is not.
+/// file sheet (`rfd`), a panel of the system or another app's window is not. winit 0.30 makes
+/// every window of the app as its class `WinitWindow` (`platform_impl/macos/window.rs`), and
+/// Slint's backend (`third_party/i-slint-backend-winit`) subclasses no window of its own.
 fn key_window_is_ours() -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return true;

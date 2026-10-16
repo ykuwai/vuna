@@ -125,7 +125,7 @@ pub(super) struct Masks {
     /// The filter last handed to the player of the editor's tab. It stays noted when the
     /// player refuses it (it is not handed again at every sync); `refused` then says so.
     pub(super) applied: Option<String>,
-    /// The filter the player refused, once the user was told.
+    /// The filter the player refused, once the user was told (not told again).
     refused: Option<String>,
     /// Bumped on every change, and what the window got last.
     version: u64,
@@ -700,7 +700,9 @@ impl App {
         // its ffmpeg lacks): the user is told once that the preview shows no masks.
         let refused = self.front_editor().and_then(|e| {
             let applied = e.masks.applied.as_ref()?;
-            if e.masks.refused.as_ref() == Some(applied) {
+            // Said once per editor: a player that refuses one filter refuses the next ones
+            // too, and a drag makes one at every step.
+            if e.masks.refused.is_some() {
                 return None;
             }
             let t = self.tabs.iter().find(|t| t.id == tab)?;
