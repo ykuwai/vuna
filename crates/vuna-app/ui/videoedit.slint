@@ -10,6 +10,7 @@ import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
 import { BlockArea } from "blocker.slint";
+import { SoundLanes, RecordTools, RecordBar, SoundMessage, SoundSettings, VideoSoundState } from "videosound.slint";
 
 // A part of the timeline, in seconds of the source.
 export struct EditSegment {
@@ -82,6 +83,8 @@ export global VideoEditState {
     in property <bool> can-redo;
     // Something is removed: there is a cut to export.
     in property <bool> modified;
+    // Something to export: a cut, or a sound that differs from the original.
+    in property <bool> changed;
     in property <bool> previewing;
     in property <string> kept-length;
     // The length the export will really have (cuts at keyframes move it a little).
@@ -421,9 +424,17 @@ component ExportSheet inherits PopupSurface {
         if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
             spacing: 2px;
             Text {
-                text: VideoEditState.precision == 1 ? @tr("The picture is copied as it is. Only the moments around cuts that miss a keyframe are made again.")
+                text: VideoEditState.precision == 0 && !VideoEditState.modified ? @tr("The picture is copied as it is. Only the sound is made again.")
+                    : VideoEditState.precision == 1 ? @tr("The picture is copied as it is. Only the moments around cuts that miss a keyframe are made again.")
                     : VideoEditState.precision == 2 ? @tr("The whole video is made again. It takes longer, and the picture changes slightly.")
                     : @tr("The picture is copied as it is. The cuts move a little, to the nearest keyframes.");
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                width: root.width - 32px;
+                wrap: word-wrap;
+            }
+            if VideoSoundState.sound-changed && VideoEditState.modified: Text {
+                text: @tr("The sound is made again from the original and the sounds under the picture.");
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
                 width: root.width - 32px;
@@ -607,7 +618,7 @@ component ExportSheet inherits PopupSurface {
                 text: @tr("Write the copy");
                 pill-height: 32px;
                 pad: 32px;
-                enabled: VideoEditState.modified && VideoEditState.ready;
+                enabled: VideoEditState.changed && VideoEditState.ready;
                 dim-disabled: true;
                 clicked => {
                     VideoEditState.export();
@@ -775,9 +786,11 @@ component EditStrip inherits Rectangle {
     // The right-click menu, at these window coordinates.
     callback menu-request(length, length);
     property <float> span: max(0.001, VideoEditState.view-end - VideoEditState.view-start);
-    // The sound has a track of its own under the picture's.
+    // The sound has a track of its own under the picture's, and the clips (takes, dropped
+    // files) one under that.
     property <length> lane: VideoEditState.wave-buckets > 0 ? min(44px, max(24px, root.height * 0.32)) : 0px;
-    property <length> picture-h: root.height - root.lane;
+    property <length> clip-lane: VideoEditState.ready ? min(40px, max(22px, root.height * 0.24)) : 0px;
+    property <length> picture-h: root.height - root.lane - root.clip-lane;
     function x-of(t: float) -> length {
         return (t - VideoEditState.view-start) / root.span * root.width;
     }
@@ -789,12 +802,14 @@ component EditStrip inherits Rectangle {
     clip: true;
     changed width => {
         VideoEditState.strip-resized(self.width, self.height);
+        VideoSoundState.strip-left = self.absolute-position.x;
     }
     changed height => {
         VideoEditState.strip-resized(self.width, self.height);
     }
     init => {
         VideoEditState.strip-resized(self.width, self.height);
+        VideoSoundState.strip-left = self.absolute-position.x;
     }
 
     for th in VideoEditState.thumbs: Image {
@@ -993,11 +1008,23 @@ component EditStrip inherits Rectangle {
         }
     }
 
-    // What can be done with the dragged range: remove it, or keep only it. Above the range,
+    SoundLanes {
+        view-start: VideoEditState.view-start;
+        span: root.span;
+        original-y: root.picture-h;
+        original-h: root.lane;
+        clips-y: root.picture-h + root.lane;
+        clips-h: root.clip-lane;
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+
+    // What can be done with the dragged range: remove it, or record it again. Above the range,
     // inside the strip, and kept clear of the strip's ends.
     if VideoEditState.range-start >= 0: Rectangle {
         property <length> mid: (root.x-of(VideoEditState.range-start) + root.x-of(VideoEditState.range-end)) / 2;
-        width: 40px;
+        width: range-row.preferred-width + 8px;
         height: 36px;
         x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
         y: 18px;
@@ -1005,16 +1032,26 @@ component EditStrip inherits Rectangle {
         background: Theme.surface;
         border-width: 1px;
         border-color: Theme.outline;
-        HorizontalLayout {
+        range-row := HorizontalLayout {
             alignment: center;
             spacing: 2px;
             padding: 1px;
+            padding-left: 3px;
+            padding-right: 3px;
             Tool {
                 icon: Icons.delete;
                 tip: @tr("Remove this part");
                 key: KeyHints.edit-remove;
                 clicked => {
                     VideoEditState.toggle-selected();
+                    root.focus-keys();
+                }
+            }
+            ToolDivider {
+                y: (parent.height - self.height) / 2;
+            }
+            RecordTools {
+                focus-keys => {
                     root.focus-keys();
                 }
             }
@@ -1127,7 +1164,7 @@ export component EditPanel inherits Rectangle {
             icon: VideoEditState.previewing ? Icons.pause : Icons.play;
             tip: VideoEditState.previewing ? @tr("Stop playing the result") : @tr("Play the result, skipping the unused parts");
             key: KeyHints.edit-preview;
-            enabled: VideoEditState.ready && VideoEditState.modified;
+            enabled: VideoEditState.ready && VideoEditState.changed;
             clicked => {
                 VideoEditState.preview();
                 root.focus-keys();
@@ -1169,7 +1206,7 @@ export component EditPanel inherits Rectangle {
             tip: @tr("Opens the details first. A new file is written next to the original, which is never overwritten.");
             pill-height: 34px;
             pad: 28px;
-            enabled: VideoEditState.ready && (VideoEditState.modified || VideoEditState.job != 0);
+            enabled: VideoEditState.ready && (VideoEditState.changed || VideoEditState.job != 0);
             dim-disabled: true;
             clicked => {
                 VideoEditState.open-sheet();
@@ -1250,8 +1287,33 @@ export component EditPanel inherits Rectangle {
         background: Theme.scroll-thumb;
     }
 
+    if VideoSoundState.rec-stage != 0: RecordBar {
+        x: tools.x;
+        y: tools.y;
+        width: tools.width;
+        height: tools.height;
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+
+    if VideoEditState.state == 1 && (VideoSoundState.message != 0 || VideoSoundState.preparing): SoundMessage {
+        x: strip.x;
+        y: strip.y + strip.height + 7px;
+        width: strip.width;
+        height: 18px;
+    }
+
+    if VideoSoundState.settings-open: SoundSettings {
+        x: parent.width - self.width - 12px;
+        y: -self.height - 8px;
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+
     // What I and O do, and what is pending.
-    if VideoEditState.state == 1: Text {
+    if VideoEditState.state == 1 && VideoSoundState.message == 0 && !VideoSoundState.preparing: Text {
         x: strip.x;
         y: strip.y + strip.height + 10px;
         width: strip.width;

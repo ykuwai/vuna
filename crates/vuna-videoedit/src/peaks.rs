@@ -107,6 +107,18 @@ impl Peaks {
         self.bucket_secs * self.levels.len() as f64
     }
 
+    /// The peaks of `[from, to)` seconds only (a trimmed clip shows the part it uses).
+    pub fn slice(&self, from: f64, to: f64) -> Peaks {
+        let b = self.bucket_secs.max(1e-9);
+        let n = self.levels.len();
+        let i0 = ((from / b).floor().max(0.0) as usize).min(n);
+        let i1 = ((to / b).ceil().max(0.0) as usize).clamp(i0, n);
+        Peaks {
+            bucket_secs: self.bucket_secs,
+            levels: self.levels[i0..i1].to_vec(),
+        }
+    }
+
     /// A closed outline, mirrored around the middle, for a Slint `Path` with a view box
     /// `levels.len()` wide and 1000 high. A thin line stays where it is quiet.
     pub fn outline(&self) -> String {
@@ -184,6 +196,18 @@ mod tests {
             cut.push_bytes(piece);
         }
         assert_eq!(whole.finish(), cut.finish());
+    }
+
+    #[test]
+    fn a_slice_keeps_the_buckets_of_its_seconds() {
+        let p = Peaks {
+            bucket_secs: 0.5,
+            levels: (0..10).collect(),
+        };
+        assert_eq!(p.slice(1.0, 2.0).levels, vec![2, 3]);
+        assert_eq!(p.slice(1.2, 2.1).levels, vec![2, 3, 4]);
+        assert_eq!(p.slice(-1.0, 99.0).levels.len(), 10);
+        assert!(p.slice(9.0, 3.0).levels.is_empty());
     }
 
     #[test]

@@ -174,6 +174,15 @@ impl App {
     fn drop_path(&mut self, path: &Path) {
         let is_dir = path.is_dir();
         let subtitle = has_extension(path, SUBTITLE_EXTENSIONS);
+        // With the video editor in front, a file that is neither a video, a picture nor a
+        // subtitle may be a sound for its lane (it says so when the file has no sound).
+        if !is_dir
+            && !subtitle
+            && crate::folder::MediaKind::of(path).is_none()
+            && self.video_edit_drop_sound(path)
+        {
+            return;
+        }
         let action = drop_action(
             is_dir,
             subtitle,

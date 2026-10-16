@@ -31,3 +31,5 @@ The photo editor's icons are drawn by hand in the same style and licence: `crop.
 `bookmark.svg` and `bookmark-fill.svg` are Material Symbols Rounded 400 (`bookmark`, filled and outlined) from the same package. They are the favorite scene's icon everywhere (`Icons.scene`, `Icons.scene-outline`), while a favorite video keeps the star (`Icons.video-favorite`). Chapters use `view-list-fill.svg` (`Icons.chapter`).
 
 `grid-view-fill.svg` and `refresh.svg` (the folder page's grid and list switch, which uses `view-list-fill.svg` for the list, and reload) are Material Symbols Rounded 400 (`grid_view`, `refresh`) from the same package.
+
+`mic-fill.svg` (the video editor's "record this part" button) is the Material Symbols `mic` glyph, filled, under the same licence.

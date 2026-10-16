@@ -11,6 +11,11 @@
 //! is picked up on every sync of the window, whichever tab is in front.
 
 use super::{Closing, EditKey, video_edit_available};
+
+/// Recording a take over the dragged range (`vuna-record`).
+mod record;
+/// The clips under the picture, the take's controls, hearing the edited sound.
+mod sound;
 use crate::app::App;
 use crate::chapter_thumbs::ChapterThumbs;
 use crate::sync::MutexExt;
@@ -147,6 +152,8 @@ struct Editor {
     state: EditState,
     /// What the window last got, so an unchanged state is not pushed again.
     pushed: Option<Pushed>,
+    /// The clips, the take being recorded, the rendered mix (see `sound`).
+    sound: sound::Sound,
 }
 
 #[derive(Clone, PartialEq)]
@@ -163,6 +170,7 @@ struct Pushed {
     plans_for: u64,
     sheet_open: bool,
     job: u8,
+    sound: u64,
 }
 
 /// Packet indexes read lately, oldest first.
@@ -232,21 +240,14 @@ fn settings_file() -> Option<PathBuf> {
 }
 
 fn settings_path() -> Option<PathBuf> {
-    let text = std::fs::read_to_string(settings_file()?).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let path = value.get("ffmpeg")?.as_str()?.trim();
+    let all = sound::read_settings();
+    let path = all.get("ffmpeg")?.as_str()?.trim();
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
+/// Saves the ffmpeg path, keeping the editor's other settings (the microphone, the pre-roll).
 fn save_settings_path(path: &str) {
-    let Some(file) = settings_file() else { return };
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let value = serde_json::json!({ "ffmpeg": path.trim() });
-    if let Err(e) = std::fs::write(&file, value.to_string()) {
-        tracing::warn!("video editor settings not saved: {e}");
-    }
+    sound::write_setting("ffmpeg", serde_json::json!(path.trim()));
     *tools().locked() = None;
 }
 
@@ -390,6 +391,7 @@ impl Editor {
             loaded: None,
             state: EditState::Editing,
             pushed: None,
+            sound: sound::Sound::new(),
         }
     }
 
@@ -435,7 +437,7 @@ impl Editor {
         self.frame = index.frame_duration().unwrap_or(1.0 / 30.0);
         // mpv's duration and the container's can differ a little; the index decides.
         if (index.duration_secs - self.edl.duration()).abs() > 0.05
-            && !self.edl.is_modified()
+            && !self.edl.has_work()
             && index.duration_secs > 0.0
         {
             self.edl = EditList::new(index.duration_secs);
@@ -445,7 +447,10 @@ impl Editor {
             self.smart_ok = tools.supports(Precision::Smart, &index).is_ok();
             self.exact_ok = tools.supports(Precision::Exact, &index).is_ok();
         }
-        let has_audio = index.streams.iter().any(|s| s.kind == Some(StreamKind::Audio));
+        let has_audio = index
+            .streams
+            .iter()
+            .any(|s| s.kind == Some(StreamKind::Audio));
         if has_audio && let Some(wake) = self.wake.clone() {
             self.wave.start(&self.path, index.duration_secs, wake);
         }
@@ -504,9 +509,11 @@ impl Editor {
         self.selected = indices;
     }
 
-    fn options(precision: Precision) -> PlanOptions {
+    /// The plan options of `precision` for this edit (its sound included).
+    fn options(&self, precision: Precision) -> PlanOptions {
         PlanOptions {
             precision,
+            audio: sound::plan_audio(self),
             ..PlanOptions::default()
         }
     }
@@ -520,13 +527,13 @@ impl Editor {
             return;
         }
         let keep = self.edl.kept_ranges();
-        self.plans[0] = Some(plan(&index, &keep, &Self::options(Precision::Fast)));
+        self.plans[0] = Some(plan(&index, &keep, &self.options(Precision::Fast)));
         self.plans[1] = self
             .smart_ok
-            .then(|| plan(&index, &keep, &Self::options(Precision::Smart)));
+            .then(|| plan(&index, &keep, &self.options(Precision::Smart)));
         self.plans[2] = self
             .exact_ok
-            .then(|| plan(&index, &keep, &Self::options(Precision::Exact)));
+            .then(|| plan(&index, &keep, &self.options(Precision::Exact)));
         self.plans_for = self.version;
     }
 
@@ -814,11 +821,20 @@ impl App {
         self.video_edit_sync();
     }
 
-    /// Puts the open editor's edit list aside and drops the editor (stopping its export).
+    /// Puts the open editor's edit list aside and drops the editor (stopping its export and a
+    /// take; the player gets its own sound back).
     fn stash_editor(&mut self) {
+        if let Some(e) = self.slot_mut().editor.as_mut()
+            && let Some(restore) = e.take_preview_track()
+        {
+            let tab = e.tab;
+            if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+                t.play_external_audio(None, restore);
+            }
+        }
         let slot = self.slot_mut();
         if let Some(e) = slot.editor.take()
-            && e.edl.is_modified()
+            && e.edl.has_work()
         {
             slot.kept.retain(|(p, _)| *p != e.path);
             slot.kept.push((e.path.clone(), e.edl.clone()));
@@ -840,6 +856,9 @@ impl App {
 
     /// Esc: the export sheet first, then the editor. `false` when neither is open.
     pub fn video_edit_escape(&mut self) -> bool {
+        if self.video_edit_stop_recording() {
+            return true;
+        }
         let Some(e) = self.front_editor_mut() else {
             return false;
         };
@@ -871,6 +890,10 @@ impl App {
         if e.index.is_none() && !matches!(key, EditKey::Undo | EditKey::Redo) {
             return;
         }
+        // A take is running: the timeline stays as it is.
+        if e.sound.recording() {
+            return;
+        }
         let mut seek: Option<f64> = None;
         let mut play: Option<bool> = None;
         match key {
@@ -885,6 +908,9 @@ impl App {
                     }]);
                     e.changed();
                 }
+            }
+            EditKey::Remove if e.sound.selected.is_some() => {
+                e.delete_selected_clip();
             }
             EditKey::Remove if e.range.is_some() => {
                 e.remove_dragged_range();
@@ -936,12 +962,14 @@ impl App {
             EditKey::Undo => {
                 if e.edl.undo() {
                     e.select(Vec::new());
+                    e.select_clip(None);
                     e.changed();
                 }
             }
             EditKey::Redo => {
                 if e.edl.redo() {
                     e.select(Vec::new());
+                    e.select_clip(None);
                     e.changed();
                 }
             }
@@ -949,7 +977,7 @@ impl App {
                 if e.previewing {
                     e.previewing = false;
                     play = Some(false);
-                } else if e.edl.is_modified() {
+                } else if e.edl.has_changes() {
                     e.previewing = true;
                     e.preview_seek = None;
                     e.preview_since = Some((Instant::now(), false));
@@ -962,7 +990,8 @@ impl App {
                     } else if let Some(t) = e.edl.skip_target(position) {
                         seek = Some(t);
                     }
-                    play = Some(true);
+                    // With an edited sound it plays once the sound is made (see `sound`).
+                    play = (!e.preview_hold()).then_some(true);
                 }
             }
         }
@@ -1021,6 +1050,10 @@ impl App {
         if e.index.is_some() {
             e.refresh_plans();
         }
+        self.video_sound_sync();
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
 
         // Previewing the result: removed parts are skipped, the end stops.
         let mut seek: Option<f64> = None;
@@ -1032,7 +1065,10 @@ impl App {
             }
             if paused {
                 // Paused by the user once playing (or never started): the preview is over.
-                if seen_playing || since.elapsed() > Duration::from_secs(2) {
+                // Waiting for its sound to be made is not a pause.
+                if !e.preview_waiting()
+                    && (seen_playing || since.elapsed() > Duration::from_secs(2))
+                {
                     e.previewing = false;
                 }
             } else if let Some(target) = e.edl.skip_target(position) {
@@ -1153,11 +1189,15 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
+        if e.sound.recording() {
+            return;
+        }
         let t = t.clamp(0.0, e.edl.duration());
         let i = e.edl.segment_at(t);
         if mode != 3 || !e.range.is_some_and(|(a, b)| t >= a && t <= b) {
             e.range = None;
         }
+        e.select_clip(None);
         match mode {
             1 => {
                 match e.selected.binary_search(&i) {
@@ -1194,6 +1234,10 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
+        if e.sound.recording() {
+            return;
+        }
+        e.select_clip(None);
         e.set_range(a, b);
         self.video_edit_sync();
     }
@@ -1272,7 +1316,7 @@ impl App {
             return;
         };
         let Some(index) = e.index.clone() else { return };
-        if e.exporting() || !e.edl.is_modified() {
+        if e.exporting() || !e.edl.has_changes() || e.sound.recording() {
             return;
         }
         let tools = match find_tools() {
@@ -1285,7 +1329,7 @@ impl App {
         };
         e.previewing = false;
         let keep = e.edl.kept_ranges();
-        let planned = match plan(&index, &keep, &Editor::options(e.effective())) {
+        let planned = match plan(&index, &keep, &e.options(e.effective())) {
             Ok(p) => p,
             Err(err) => {
                 e.job = Job::Failed(ExportError::Plan(err));
@@ -1554,6 +1598,10 @@ impl App {
         if let Err(e) = store.discard(&path) {
             tracing::warn!("edit of {} not discarded: {e}", path.display());
         }
+        // The takes recorded for it go too (only the files vuna wrote).
+        if let Err(e) = sidecar::remove_takes(&path) {
+            tracing::warn!("takes of {} not removed: {e}", path.display());
+        }
         let slot = self.slot_mut();
         slot.kept.retain(|(p, _)| *p != path);
         if let Some(e) = slot
@@ -1682,6 +1730,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
             Job::Failed(_) => 3,
             Job::Cancelled => 4,
         },
+        sound: sound::generation(e),
     };
     // The toggle's side follows the playhead while no part is chosen, so it is set on every sync.
     st.set_selected_kept(targets_kept(&e.edl, &e.selected, position));
@@ -1690,6 +1739,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     // shows (cheap, `ChapterThumbs` keeps the images it made).
     push_frames(e, ui);
     push_wave(e, ui);
+    sound::push(e, ui, !same);
     if same {
         return;
     }
@@ -1742,6 +1792,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_can_undo(e.edl.can_undo());
     st.set_can_redo(e.edl.can_redo());
     st.set_modified(e.edl.is_modified());
+    st.set_changed(e.edl.has_changes());
     st.set_kept_length(Clock(e.edl.kept_duration()).to_string().into());
     // What the sheet says is what the plan of the chosen precision will really give.
     let precision = e.effective();
@@ -2067,6 +2118,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             a.open_in_new_tab(&p);
         }
     }));
+    sound::wire(ui, app);
     let pages = ui.global::<VideoEditsState>();
     push_edit_flags(ui);
     let a = app.clone();
@@ -2186,6 +2238,7 @@ mod tests {
                 seek_to: None,
                 warnings: Vec::new(),
                 identity: false,
+                audio_mix: None,
             },
             dest_dir: None,
             temps: TempLedger::default(),

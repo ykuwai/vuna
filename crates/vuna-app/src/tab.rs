@@ -376,6 +376,13 @@ impl Tab {
         }
     }
 
+    /// See `Player::play_external_audio` (the video editor's preview of the edited sound).
+    pub fn play_external_audio(&self, path: Option<&std::path::Path>, restore: Option<i64>) {
+        if let (Some(p), None) = (&self.player, &self.waking) {
+            p.play_external_audio(path, restore);
+        }
+    }
+
     /// See `Player::set_bottom_inset`.
     pub fn set_bottom_inset(&self, fraction: f64) {
         if let Some(p) = &self.player {

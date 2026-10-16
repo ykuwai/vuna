@@ -16,7 +16,7 @@ path = "src/main.rs"
 default = ["edit"]
 # Photo editing (D-110). Without it the editing code is not built at all. Every `cfg` on it lives
 # in `edit_host.rs` and `edit_entry.rs`.
-edit = ["dep:vuna-edit", "dep:vuna-videoedit"]
+edit = ["dep:vuna-edit", "dep:vuna-videoedit", "dep:vuna-record"]
 # The official download build: editing starts locked and opens with a signed licence key.
 official-build = ["vuna-core/official-build"]
 # Development and tests only: with `VUNA_CAST_FAKE` set, the device list shows one pretend Cast
@@ -37,6 +37,8 @@ vuna-image.workspace = true
 vuna-edit = { workspace = true, optional = true }
 # Video cutting and lossless export (phase E4), reached only through `edit_host.rs`.
 vuna-videoedit = { workspace = true, optional = true }
+# Re-recording a part of a video from the microphone (the video editor's takes).
+vuna-record = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 directories.workspace = true
