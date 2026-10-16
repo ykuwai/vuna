@@ -961,7 +961,7 @@ fn m2ts_keeps_its_packet_size_and_extension() {
         &[(0.0, 4.0), (8.0, 12.0)],
         Precision::Fast,
     );
-    assert_eq!(case.result.path.file_name().unwrap(), "CLIP cut.MTS");
+    assert_eq!(case.result.path.file_name().unwrap(), "CLIP edit.MTS");
     assert_eq!(case.result.bytes % 192, 0, "not 192 byte packets");
     assert_clean_output(&ff, &case);
     source_unchanged(&src, &before);
@@ -1009,7 +1009,7 @@ fn program_streams_are_written_as_mkv() {
         &[(0.0, 4.0), (8.0, 12.0)],
         Precision::Fast,
     );
-    assert_eq!(case.result.path.file_name().unwrap(), "clip cut.mkv");
+    assert_eq!(case.result.path.file_name().unwrap(), "clip edit.mkv");
     assert_clean_output(&ff, &case);
     source_unchanged(&src, &before);
 }
