@@ -3,10 +3,8 @@
 //! made here with the ffmpeg on `PATH`; the test skips itself without one.
 
 use super::*;
-use crate::test_support::{ffmpeg, grab, headless, open_paused};
+use crate::test_support::{ffmpeg, grab_until, headless, open_paused, wait_until};
 use std::path::Path;
-
-use std::time::{Duration, Instant};
 
 /// The colour around `(x, y)` (fractions of the picture).
 fn colour(f: &crate::Frame, x: f64, y: f64) -> [u8; 3] {
@@ -18,20 +16,6 @@ fn colour(f: &crate::Frame, x: f64, y: f64) -> [u8; 3] {
 
 fn near(a: [u8; 3], b: [u8; 3]) -> bool {
     a.iter().zip(b).all(|(x, y)| x.abs_diff(y) < 40)
-}
-
-/// Waits until the frame on screen satisfies `ok`.
-fn until(player: &Player, what: &str, ok: impl Fn(&crate::Frame) -> bool) -> crate::Frame {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Some(f) = grab(player, true)
-            && ok(&f)
-        {
-            return f;
-        }
-        assert!(Instant::now() < deadline, "never: {what}");
-        std::thread::sleep(Duration::from_millis(100));
-    }
 }
 
 fn edl(path: &Path, start: f64, length: f64) -> String {
@@ -70,7 +54,9 @@ fn an_extra_track_is_drawn_over_the_main_video_and_taken_off_again() {
     open_paused(&player, &main, Some(4.0));
     let red = [255, 0, 0];
     let blue_rgb = [0, 0, 255];
-    until(&player, "the red video", |f| near(colour(f, 0.5, 0.5), red));
+    grab_until(&player, true, "the red video", |f| {
+        near(colour(f, 0.5, 0.5), red)
+    });
     // The blue clip from 2 s on, over the right half: at 4 s it shows.
     let graph =
         "[ext0]scale=160:180[o];[main][o]overlay=x=160:y=0:eof_action=pass:enable='gte(t,2)'[vo]";
@@ -78,7 +64,7 @@ fn an_extra_track_is_drawn_over_the_main_video_and_taken_off_again() {
         tracks: vec![edl(&blue, -2.0, 12.0)],
         graph: graph.into(),
     }));
-    let f = until(&player, "blue over the right half", |f| {
+    let f = grab_until(&player, true, "blue over the right half", |f| {
         near(colour(f, 0.75, 0.5), blue_rgb)
     });
     assert!(
@@ -91,7 +77,7 @@ fn an_extra_track_is_drawn_over_the_main_video_and_taken_off_again() {
         tracks: vec![edl(&blue, -2.0, 12.0)],
         graph: graph.replace("x=160", "x=0"),
     }));
-    let f = until(&player, "blue over the left half", |f| {
+    let f = grab_until(&player, true, "blue over the left half", |f| {
         near(colour(f, 0.25, 0.5), blue_rgb)
     });
     assert!(near(colour(&f, 0.75, 0.5), red));
@@ -102,22 +88,19 @@ fn an_extra_track_is_drawn_over_the_main_video_and_taken_off_again() {
     );
     // Taken off: the video alone, selected again, the extra track gone.
     player.set_composite(None);
-    until(&player, "the red video again", |f| {
+    grab_until(&player, true, "the red video again", |f| {
         near(colour(f, 0.25, 0.5), red) && near(colour(f, 0.75, 0.5), red)
     });
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while mpv
-        .get_property::<String>("lavfi-complex")
-        .unwrap_or_default()
-        != ""
-        || mpv.get_property::<String>("vid").unwrap_or_default() != "1"
-        || mpv
-            .get_property::<String>("track-list")
+    let cleared = || {
+        mpv.get_property::<String>("lavfi-complex")
             .unwrap_or_default()
-            .contains("\"external\":true")
-    {
-        assert!(Instant::now() < deadline, "not cleared");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+            .is_empty()
+            && mpv.get_property::<String>("vid").unwrap_or_default() == "1"
+            && !mpv
+                .get_property::<String>("track-list")
+                .unwrap_or_default()
+                .contains("\"external\":true")
+    };
+    assert!(wait_until(cleared), "not cleared");
     assert_eq!(mpv.get_property::<String>("hwdec").unwrap(), "no");
 }
