@@ -930,6 +930,7 @@ impl App {
         }
         self.masks_release();
         self.settle_editor();
+        tracks::reset_ui(&self.ui());
         let slot = self.slot_mut();
         if let Some(e) = slot.editor.take()
             && e.edl.has_work()
@@ -1255,6 +1256,9 @@ impl App {
             e.follow(position);
         }
         let window_open = !state.get_open();
+        if window_open {
+            tracks::reset_ui(&ui);
+        }
         push_state(e, &ui, position, window_open || job_changed);
         if window_open {
             state.set_open(true);

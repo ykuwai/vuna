@@ -485,6 +485,11 @@ impl EditList {
         }
     }
 
+    /// How many steps Undo can take back.
+    pub fn undo_steps(&self) -> usize {
+        self.undo.len()
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
