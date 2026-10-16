@@ -48,6 +48,8 @@ pub(super) enum Message {
     Silent = 6,
     Failed = 7,
     NoSound = 8,
+    /// A file meant to go over the picture has none.
+    NoPicture = 10,
 }
 
 fn message_for(e: &RecordError) -> Message {
@@ -278,7 +280,7 @@ impl Sound {
         self.record.is_some()
     }
 
-    fn say(&mut self, m: Message, detail: String) {
+    pub(super) fn say(&mut self, m: Message, detail: String) {
         self.message = (m != Message::None).then_some((m, detail));
         self.stamp += 1;
     }
@@ -482,6 +484,7 @@ impl Editor {
             self.sound.stamp += 1;
         }
         if id.is_some() {
+            self.overlays.deselect();
             self.selected.clear();
             self.anchor = None;
             self.range = None;

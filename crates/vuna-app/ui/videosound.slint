@@ -936,6 +936,9 @@ export component SoundMessage inherits Rectangle {
         if m == 9 {
             return @tr("Preparing the sound…");
         }
+        if m == 10 {
+            return @tr("{0} has no picture that can be placed over the video.", VideoSoundState.message-detail);
+        }
         return @tr("The recording failed.");
     }
     property <int> shown: VideoSoundState.preparing ? 9 : VideoSoundState.message;

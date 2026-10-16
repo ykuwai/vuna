@@ -331,6 +331,7 @@ impl App {
             .and_then(|i| picture_of(i))
             .map_or(720.0, |(p, _)| f64::from(p.display_size().1));
         e.masks.add(position, e.edl.duration(), height);
+        e.overlays.deselect();
         e.selected.clear();
         e.range = None;
         e.masks_changed();
@@ -348,6 +349,7 @@ impl App {
         e.masks.selected = Some(id);
         e.masks.picking = false;
         e.masks.version += 1;
+        e.overlays.deselect();
         e.selected.clear();
         e.range = None;
         e.pushed = None;
@@ -523,11 +525,16 @@ impl App {
             return;
         };
         let tab = e.tab;
-        let wanted = e
-            .index
-            .as_ref()
-            .map(|i| player_filter(&e.masks.list, i))
-            .unwrap_or_default();
+        // With videos over the picture the masks are drawn in the player's composite, before
+        // them (`overlays.rs`), not in its `vf`.
+        let wanted = if super::overlays::composite_on(e) {
+            String::new()
+        } else {
+            e.index
+                .as_ref()
+                .map(|i| player_filter(&e.masks.list, i))
+                .unwrap_or_default()
+        };
         let applied = e.masks.applied.clone().unwrap_or_default();
         if wanted != applied {
             if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {

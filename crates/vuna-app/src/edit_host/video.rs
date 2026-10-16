@@ -53,6 +53,8 @@ use vuna_videoedit::{
 };
 
 mod masks;
+/// Videos placed over the picture.
+mod overlays;
 
 /// How many earlier edit lists a window keeps, so closing and reopening the editor (or coming
 /// back to a video) finds the cuts again.
@@ -220,6 +222,8 @@ struct Editor {
     sound: sound::Sound,
     /// Mosaic, blur or colour over parts of the picture (`masks.rs`).
     masks: masks::Masks,
+    /// Videos placed over the picture: what is chosen, what is being read (`overlays.rs`).
+    overlays: overlays::Overlays,
     /// The playhead after the end of the video (`tail.rs`).
     tail: tail::Tail,
 }
@@ -472,6 +476,7 @@ impl Editor {
             pushed: None,
             sound: sound::Sound::new(),
             masks: masks::Masks::default(),
+            overlays: overlays::Overlays::default(),
             tail: tail::Tail::default(),
         }
     }
@@ -489,9 +494,13 @@ impl Editor {
             Precision::Exact
         } else if self.smart_ok && matches!(self.plans[1], Some(Ok(_))) {
             Precision::Smart
-        } else if (!self.masks.is_empty() || self.edl.tail() > 0.0) && self.exact_ok {
-            // Masks (and a picture after the end) are made by re-encoding: without smart
-            // pieces, everything is made again.
+        } else if (!self.masks.is_empty()
+            || !self.edl.overlays().is_empty()
+            || self.edl.tail() > 0.0)
+            && self.exact_ok
+        {
+            // Masks, videos over the picture (and a picture after the end) are made by
+            // re-encoding: without smart pieces, everything is made again.
             Precision::Exact
         } else {
             Precision::Fast
@@ -610,6 +619,7 @@ impl Editor {
     fn refreshed(&mut self) {
         self.remember();
         self.version += 1;
+        self.overlays.touch();
         self.range = None;
         let n = self.edl.segments().len();
         self.selected.retain(|&i| i < n);
@@ -629,6 +639,7 @@ impl Editor {
             precision,
             audio: sound::plan_audio(self),
             tail_mode: self.edl.tail_mode(),
+            overlays: overlays::plan_overlays(self),
             ..PlanOptions::default()
         }
     }
@@ -979,6 +990,7 @@ impl App {
             }
         }
         self.masks_release();
+        self.overlays_release();
         self.settle_editor();
         tracks::reset_ui(&self.ui());
         let slot = self.slot_mut();
@@ -1068,7 +1080,7 @@ impl App {
     pub fn video_edit_key(&mut self, key: EditKey) {
         let position = self.state().position;
         let paused = self.state().paused;
-        if key == EditKey::Remove && self.mask_delete_key() {
+        if key == EditKey::Remove && (self.mask_delete_key() || self.overlay_delete_key()) {
             return;
         }
         let Some(e) = self.front_editor_mut() else {
@@ -1257,6 +1269,7 @@ impl App {
                 tracks::reset_ui(&ui);
             }
             self.masks_sync();
+            self.overlays_sync();
             return;
         };
         e.pick_up_index();
@@ -1350,6 +1363,7 @@ impl App {
         }
         self.tail_sync(position);
         self.masks_sync();
+        self.overlays_sync();
         self.want_strip_frames();
     }
 
@@ -2050,6 +2064,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
                 ExportError::Plan(PlanError::TooManySegments { .. }) => 3,
                 ExportError::Plan(PlanError::NothingKept) => 4,
                 ExportError::ToolMissing => 5,
+                ExportError::OverlayMissing(_) => 6,
                 _ => 0,
             };
             (4, code, error_detail(err))
@@ -2257,6 +2272,10 @@ fn unreadable_detail(r: &ExportResult) -> String {
 /// The technical end of an error for the small print (ffmpeg's last line).
 fn error_detail(err: &ExportError) -> String {
     match err {
+        ExportError::OverlayMissing(path) => path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        ),
         ExportError::Ffmpeg { log, .. } => log
             .lines()
             .rev()
@@ -2312,6 +2331,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     sound::wire(ui, app);
     tracks::wire(ui, app);
     masks::wire(ui, app);
+    overlays::wire(ui, app);
     tail::wire(ui, app);
     page::wire(ui, app);
     close_ask::wire(ui, app);
@@ -2456,6 +2476,7 @@ mod tests {
                 identity: false,
                 audio_mix: None,
                 masks: Vec::new(),
+                overlays: Vec::new(),
             },
             dest_dir: None,
             temps: TempLedger::default(),

@@ -293,7 +293,7 @@ export component MaskOverlay inherits Rectangle {
 }
 
 // A choice among a few, as an icon: the chosen one is ringed in the accent.
-component Choice inherits RoundIconButton {
+export component Choice inherits RoundIconButton {
     in property <bool> on;
     size: 30px;
     icon-size: 18px;
@@ -301,7 +301,7 @@ component Choice inherits RoundIconButton {
     tint: root.on ? Theme.accent-ink : Theme.text-muted;
 }
 
-component Divider inherits Rectangle {
+export component Divider inherits Rectangle {
     width: 9px;
     Rectangle {
         width: 1px;
@@ -311,7 +311,7 @@ component Divider inherits Rectangle {
 }
 
 // A value from 0 to 1, set when the drag ends: an icon says what it is, the tip says it in words.
-component MaskSlider inherits Rectangle {
+export component MaskSlider inherits Rectangle {
     in property <float> value;
     in property <image> icon;
     in property <string> tip;

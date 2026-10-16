@@ -45,6 +45,7 @@ import { PhotoExportSheet, PhotoExportState } from "photoexport.slint";
 import { ScrollKeys } from "scrollkeys.slint";
 import { EditPanel, ExportStopConfirm, VideoEditState, EditSegment, EditThumb, EditMark } from "videoedit.slint";
 import { MaskOverlay, MaskState } from "masks.slint";
+import { OverlayFrames, OverlayState } from "overlays.slint";
 import { VideoTailState } from "videotail.slint";
 import { EditKeepConfirm, EditKeepState } from "videoeditkeep.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
@@ -74,6 +75,7 @@ export { VideoEditState, EditSegment, EditThumb, EditMark, ExportProblem } from 
 export { VideoSoundState, EditClip, MicDevice } from "videosound.slint";
 export { VideoTailState } from "videotail.slint";
 export { MaskState, MaskBar, MaskBox } from "masks.slint";
+export { OverlayState, OverlayBar, OverlayBox } from "overlays.slint";
 export { VideoEditsState, VideoEditRow } from "videoeditsstate.slint";
 export { EditKeepState } from "videoeditkeep.slint";
 export { PhotoEditState } from "photoedit.slint";
@@ -148,6 +150,7 @@ export component AppWindow inherits Window {
     property <string> last-key-text;
     in property <bool> drop-hover;          // files are being dragged over the window
     in property <int> drop-mode;            // 0 play, 1 add folders to the sidebar, 2 open a saved folder, 3 add to the playlist on screen
+    in property <bool> drop-over-band;      // a video dropped on the editor's band is placed over the picture
     in property <string> drop-playlist;     // its name, for mode 3
     out property <int> playlist-count: root.sidebar-playlists.length;
     // A drop from another app over the sidebar: its rows have had a moment to see where.
@@ -1055,6 +1058,17 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---- the video editor's videos over the picture (overlays.slint), over the masks ----
+    if root.edit-inset > 0 && OverlayState.boxes.length > 0: OverlayFrames {
+        x: root.left-shown;
+        y: root.top-inset;
+        width: root.video-shown-width;
+        height: root.height - root.top-inset - root.edit-inset;
+        focus-keys => {
+            keys.focus();
+        }
+    }
+
     // ---- the video editor's band (phase E4) ----
     if root.edit-inset > 0: EditPanel {
         x: root.left-shown;
@@ -1821,6 +1835,7 @@ export component AppWindow inherits Window {
         playlist: root.drop-playlist;
         folders: root.drop-folders;
         over-video: root.has-media;
+        band: root.drop-over-band && !root.drop-folder-mode ? root.edit-inset : 0px;
     }
 
     // ---- the recent searches, under the empty box ----
