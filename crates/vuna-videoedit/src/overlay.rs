@@ -43,8 +43,10 @@ pub use filter::{
 };
 
 use crate::audio::{AudioClip, AudioTimeline, ClipKind, ClipMode};
+use crate::edl::Layers;
 use crate::keyframe::{self, MaskKey, Rect};
-use crate::sidecar::{self, Sidecar};
+use crate::lane::{self, get, get_mut};
+use crate::sidecar;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -404,59 +406,35 @@ pub fn preset_rect(preset: Preset, main_aspect: f64, overlay_aspect: f64) -> Rec
 
 // ---- the list and its links to the sound ----
 
-/// A new overlay id.
-pub fn next_id(list: &[OverlayClip]) -> u64 {
-    list.iter().map(|o| o.id).max().map_or(1, |m| m + 1)
-}
-
-/// The lowest lane with nothing over `[at, end)` (but `except`).
-pub fn free_lane(list: &[OverlayClip], at: f64, end: f64, except: Option<u64>) -> u32 {
-    let mut lane = 0;
-    loop {
-        let busy = list.iter().any(|o| {
-            o.lane == lane
-                && Some(o.id) != except
-                && crate::span::overlaps((o.at, o.end()), (at, end))
-        });
-        if !busy {
-            return lane;
-        }
-        lane += 1;
+impl crate::lane::OnLane for OverlayClip {
+    fn id(&self) -> u64 {
+        self.id
     }
-}
-
-/// How many lanes the overlays use (the highest lane plus one; 0 with none).
-pub fn lane_count(list: &[OverlayClip]) -> u32 {
-    list.iter().map(|o| o.lane + 1).max().unwrap_or(0)
+    fn lane(&self) -> u32 {
+        self.lane
+    }
+    fn set_lane(&mut self, lane: u32) {
+        self.lane = lane;
+    }
+    fn span(&self) -> (f64, f64) {
+        (self.at, self.end())
+    }
 }
 
 /// Adds `clip` with a fresh id on the lowest free lane, and its sound (a clip that is mixed in,
 /// on the first sound track free over its span) when `with_sound` and the file has any. Returns
 /// its id.
-pub fn add(
-    list: &mut Vec<OverlayClip>,
-    audio: &mut AudioTimeline,
-    mut clip: OverlayClip,
-    with_sound: bool,
-) -> u64 {
-    clip.id = next_id(list);
-    clip.lane = free_lane(list, clip.at, clip.end(), None);
+pub fn add(l: &mut Layers, mut clip: OverlayClip, with_sound: bool) -> u64 {
+    clip.id = lane::next_id(&l.overlays);
+    clip.lane = lane::free_lane(&l.overlays, (clip.at, clip.end()), 0, None);
     clip.normalise();
     clip.audio = None;
     let id = clip.id;
-    list.push(clip);
+    l.overlays.push(clip);
     if with_sound {
-        set_sound(list, audio, id, true);
+        set_sound(l, id, true);
     }
     id
-}
-
-pub fn get(list: &[OverlayClip], id: u64) -> Option<&OverlayClip> {
-    list.iter().find(|o| o.id == id)
-}
-
-pub fn get_mut(list: &mut [OverlayClip], id: u64) -> Option<&mut OverlayClip> {
-    list.iter_mut().find(|o| o.id == id)
 }
 
 /// Whether the overlay's sound is heard through a clip that still exists.
@@ -465,115 +443,87 @@ pub fn has_sound(o: &OverlayClip, audio: &AudioTimeline) -> bool {
 }
 
 /// Lines the linked sound clip of overlay `id` up with it again (after a move or a trim).
-pub fn sync_audio(list: &[OverlayClip], audio: &mut AudioTimeline, id: u64) -> bool {
-    let Some(o) = get(list, id) else {
-        return false;
+fn sync_audio(l: &mut Layers, id: u64) {
+    let Some(o) = get(&l.overlays, id) else {
+        return;
     };
-    let Some(cid) = o.audio else {
-        return false;
-    };
-    let span = o.audio_span();
-    let Some(c) = audio.clip_mut(cid) else {
-        return false;
-    };
-    let Some((at, a, b)) = span else {
-        return false;
-    };
-    let changed = (c.at - at).abs() > 1e-9
-        || (c.source_in - a).abs() > 1e-9
-        || (c.source_out - b).abs() > 1e-9;
-    c.at = at;
-    c.source_in = a;
-    c.source_out = b;
-    changed
+    if let (Some(cid), Some((at, a, b))) = (o.audio, o.audio_span())
+        && let Some(c) = l.audio.clip_mut(cid)
+    {
+        (c.at, c.source_in, c.source_out) = (at, a, b);
+    }
 }
 
 /// Its sound on (a linked clip, made when missing) or off (the clip removed). `false` when
 /// nothing changed or the file has no sound.
-pub fn set_sound(list: &mut [OverlayClip], audio: &mut AudioTimeline, id: u64, on: bool) -> bool {
-    let Some(o) = get(list, id) else {
+pub fn set_sound(l: &mut Layers, id: u64, on: bool) -> bool {
+    let Some(o) = get(&l.overlays, id) else {
         return false;
     };
-    let linked = has_sound(o, audio);
-    if on == linked {
+    if on == has_sound(o, &l.audio) {
         return false;
     }
-    if !on {
-        let cid = o.audio;
-        if let Some(o) = get_mut(list, id) {
-            o.audio = None;
-        }
-        return cid.is_some_and(|c| audio.remove(c));
-    }
-    let Some((at, a, b)) = o.audio_span() else {
-        return false;
+    let cid = if on {
+        let Some((at, a, b)) = o.audio_span() else {
+            return false;
+        };
+        let mut clip = AudioClip::new(
+            o.file.clone(),
+            (o.media.duration - o.media.audio_offset).max(0.0),
+            at,
+            ClipKind::Imported,
+        );
+        clip.mode = ClipMode::Mix;
+        (clip.source_in, clip.source_out) = (a, b);
+        Some(l.audio.place(clip, None))
+    } else {
+        o.audio.map(|c| l.audio.remove(c));
+        None
     };
-    let mut clip = AudioClip::new(
-        o.file.clone(),
-        o.media.duration.max(b),
-        at,
-        ClipKind::Imported,
-    );
-    clip.mode = ClipMode::Mix;
-    clip.source_in = a;
-    clip.source_out = b;
-    clip.file_secs = (o.media.duration - o.media.audio_offset).max(0.0);
-    let cid = audio.place(clip, None);
-    if let Some(o) = get_mut(list, id) {
-        o.audio = Some(cid);
+    if let Some(o) = get_mut(&mut l.overlays, id) {
+        o.audio = cid;
     }
     true
 }
 
 /// Removes overlay `id` and its sound clip.
-pub fn remove(list: &mut Vec<OverlayClip>, audio: &mut AudioTimeline, id: u64) -> bool {
-    let Some(i) = list.iter().position(|o| o.id == id) else {
+pub fn remove(l: &mut Layers, id: u64) -> bool {
+    let Some(i) = l.overlays.iter().position(|o| o.id == id) else {
         return false;
     };
-    let o = list.remove(i);
-    if let Some(cid) = o.audio {
-        audio.remove(cid);
+    if let Some(cid) = l.overlays.remove(i).audio {
+        l.audio.remove(cid);
     }
     true
 }
 
 /// Moves overlay `id` (keyframes, sound and all) so it starts at `at` (not before 0).
-pub fn move_to(list: &mut [OverlayClip], audio: &mut AudioTimeline, id: u64, at: f64) -> bool {
-    let Some(o) = get_mut(list, id) else {
+pub fn move_to(l: &mut Layers, id: u64, at: f64) -> bool {
+    let Some(o) = get_mut(&mut l.overlays, id) else {
         return false;
     };
-    let at = at.max(0.0);
-    let dt = at - o.at;
+    let dt = at.max(0.0) - o.at;
     if !dt.is_finite() || dt.abs() < 1e-9 {
         return false;
     }
-    o.at = at;
+    o.at += dt;
     keyframe::shift(&mut o.keyframes, dt);
-    sync_audio(list, audio, id);
+    sync_audio(l, id);
     true
 }
 
-/// Moves overlay `id`'s start edge to `t` on the timeline, its end staying where it is: the used
-/// part of the file starts later or earlier, within the file.
-pub fn trim_start(list: &mut [OverlayClip], audio: &mut AudioTimeline, id: u64, t: f64) -> bool {
-    get_mut(list, id).is_some_and(|o| o.placed().trim_start(t)) && {
-        sync_audio(list, audio, id);
-        true
+/// Moves overlay `id`'s edges to `start` and `end` on the timeline: the used part of the file
+/// starts or ends later or earlier, within the file (when its length is known).
+pub fn trim(l: &mut Layers, id: u64, start: f64, end: f64) -> bool {
+    let Some(o) = get_mut(&mut l.overlays, id) else {
+        return false;
+    };
+    let a = o.placed().trim_start(start);
+    let b = o.placed().trim_end(end);
+    if a || b {
+        sync_audio(l, id);
     }
-}
-
-/// Moves overlay `id`'s end edge to `t` on the timeline (within the file when its length is
-/// known).
-pub fn trim_end(list: &mut [OverlayClip], audio: &mut AudioTimeline, id: u64, t: f64) -> bool {
-    get_mut(list, id).is_some_and(|o| o.placed().trim_end(t)) && {
-        sync_audio(list, audio, id);
-        true
-    }
-}
-
-/// Puts overlay `id` on `lane` (a higher lane is drawn over a lower one).
-pub fn set_lane(list: &mut [OverlayClip], id: u64, lane: u32) -> bool {
-    get_mut(list, id).is_some_and(|o| crate::change(&mut o.lane, lane))
+    a || b
 }
 
 /// Forgets links to sound clips that were deleted. `true` when one was.
@@ -616,11 +566,6 @@ pub fn resolved(list: &[OverlayClip], video_dir: &Path) -> Vec<OverlayClip> {
 
 // ---- the edit file ----
 
-/// The overlays remembered in `sc`, those this build can read.
-pub fn read(sc: &Sidecar) -> Vec<OverlayClip> {
-    read_extra(&sc.extra)
-}
-
 /// The overlay as this build reads `item`, when it can show it.
 fn parse(item: &Value) -> Option<OverlayClip> {
     serde_json::from_value::<OverlayClip>(item.clone())
@@ -628,8 +573,8 @@ fn parse(item: &Value) -> Option<OverlayClip> {
         .filter(OverlayClip::is_valid)
 }
 
-/// [`read`] from a sidecar's fields.
-pub fn read_extra(extra: &Map<String, Value>) -> Vec<OverlayClip> {
+/// The overlays remembered in a sidecar's fields, those this build can read.
+pub fn read(extra: &Map<String, Value>) -> Vec<OverlayClip> {
     sidecar::block_items(extra, KEY)
         .iter()
         .filter_map(parse)
@@ -642,7 +587,7 @@ pub fn read_extra(extra: &Map<String, Value>) -> Vec<OverlayClip> {
 
 /// Writes `list` into the sidecar's fields, keeping the items this build cannot read and the
 /// block's other fields.
-pub fn write_extra(extra: &mut Map<String, Value>, list: &[OverlayClip]) {
+pub fn write(extra: &mut Map<String, Value>, list: &[OverlayClip]) {
     let items = list
         .iter()
         .filter_map(|o| serde_json::to_value(o).ok())

@@ -12,9 +12,10 @@ use common::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 use vuna_videoedit::mask::{MaskKey, Rect};
+use vuna_videoedit::lane;
 use vuna_videoedit::overlay::{self, OverlayClip, preview_graph, preview_tracks};
 use vuna_videoedit::{
-    AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, ExportError, ExportPlan, Ffmpeg, Fit,
+    AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, ExportError, ExportPlan, Ffmpeg, Fit, Layers,
     Mask, MaskKind, MaskShape, OverlayMedia, Picture, PlanOptions, Precision, VideoPiece,
 };
 
@@ -424,21 +425,10 @@ fn two_overlays_stack_by_lane() {
     );
     let full = Rect::new(0.0, 0.0, 1.0, 1.0);
     let small = Rect::new(0.4, 0.3, 0.2, 0.2);
-    let mut list = Vec::new();
-    let mut audio = AudioTimeline::default();
-    let a = overlay::add(
-        &mut list,
-        &mut audio,
-        placed(&ff, &marked, 5.0, (0.0, 5.0), full),
-        false,
-    );
-    let b = overlay::add(
-        &mut list,
-        &mut audio,
-        placed(&ff, &flat, 5.0, (0.0, 5.0), small),
-        false,
-    );
-    assert_eq!(overlay::get(&list, b).unwrap().lane, 1);
+    let mut l = Layers::default();
+    let a = overlay::add(&mut l, placed(&ff, &marked, 5.0, (0.0, 5.0), full), false);
+    let b = overlay::add(&mut l, placed(&ff, &flat, 5.0, (0.0, 5.0), small), false);
+    assert_eq!(lane::get(&l.overlays, b).unwrap().lane, 1);
     let inside_small = Rect::new(0.42, 0.33, 0.16, 0.14);
     let read = |list: &[OverlayClip]| {
         let out = tempfile::tempdir().unwrap();
@@ -455,12 +445,12 @@ fn two_overlays_stack_by_lane() {
         let (w, h, f) = gray_frames(&ff, &case.result.path, &[210]);
         mean(w, h, &f[0], inside_small)
     };
-    let top = read(&list);
+    let top = read(&l.overlays);
     assert!((top - 200.0).abs() < 4.0, "the small one on top: {top}");
     assert!((top - marker(2.0)).abs() > 20.0);
     // Swapped: the marked one covers it.
-    overlay::set_lane(&mut list, a, 2);
-    let top = read(&list);
+    lane::get_mut(&mut l.overlays, a).unwrap().lane = 2;
+    let top = read(&l.overlays);
     assert!((top - marker(2.0)).abs() < 3.5, "the big one on top: {top}");
 }
 
@@ -641,15 +631,10 @@ fn the_overlays_sound_is_heard_with_its_picture() {
         ],
     );
     let rect = Rect::new(0.6, 0.6, 0.3, 0.3);
-    let mut list = Vec::new();
-    let mut audio = AudioTimeline::default();
-    let id = overlay::add(
-        &mut list,
-        &mut audio,
-        placed(&ff, &flash, 5.0, (1.0, 5.0), rect),
-        true,
-    );
-    assert!(overlay::has_sound(overlay::get(&list, id).unwrap(), &audio));
+    let mut l = Layers::default();
+    let id = overlay::add(&mut l, placed(&ff, &flash, 5.0, (1.0, 5.0), rect), true);
+    let (list, audio) = (l.overlays, l.audio);
+    assert!(overlay::has_sound(lane::get(&list, id).unwrap(), &audio));
     for precision in [Precision::Fast, Precision::Exact] {
         let out = tempfile::tempdir().unwrap();
         let case = export(

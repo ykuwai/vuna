@@ -348,7 +348,7 @@ impl Editor {
     pub(super) fn copy_is_exact(&self) -> bool {
         let half = self.frame * 0.5;
         let total = self.edl.duration();
-        self.masks.is_empty()
+        self.edl.masks().is_empty()
             && self.edl.overlays().is_empty()
             && self.edl.tail() <= 0.0
             && self.plans_for == self.version
@@ -381,10 +381,9 @@ impl Editor {
             return;
         }
         let keep = self.edl.kept_ranges();
-        let masks = self.masks.list().to_vec();
-        let options =
+                let options =
             [Precision::Fast, Precision::Smart, Precision::Exact].map(|p| self.options(p));
-        let planned = |i: usize| plan_with_masks(&index, &keep, &options[i], &masks);
+        let planned = |i: usize| plan_with_masks(&index, &keep, &options[i], self.edl.masks());
         self.plans[0] = Some(planned(0));
         self.plans[1] = self.smart_ok.then(|| planned(1));
         self.plans[2] = self.exact_ok.then(|| planned(2));
@@ -445,7 +444,7 @@ impl App {
             return;
         };
         let Some(index) = e.index.clone() else { return };
-        if e.exporting() || (!e.edl.has_changes() && e.masks.is_empty()) || e.sound.recording() {
+        if e.exporting() || !e.edl.has_changes() || e.sound.recording() {
             return;
         }
         let tools = match find_tools() {
@@ -461,7 +460,7 @@ impl App {
         let undrawable = e
             .loaded
             .as_ref()
-            .map_or(0, vuna_videoedit::mask::undrawable);
+            .map_or(0, |sc| vuna_videoedit::mask::undrawable(&sc.extra));
         if undrawable > 0 {
             e.job = Job::UndrawableMasks(undrawable);
             e.sheet_open = true;
@@ -483,7 +482,7 @@ impl App {
         // cut moved, or make the whole video again for nothing).
         e.refresh_plans();
         let options = e.options(e.effective());
-        let planned = match plan_with_masks(&index, &keep, &options, e.masks.list()) {
+        let planned = match plan_with_masks(&index, &keep, &options, e.edl.masks()) {
             Ok(p) => p,
             Err(err) => {
                 e.job = Job::Failed(ExportError::Plan(err));
@@ -986,7 +985,7 @@ mod tests {
         e.smart_ok = true;
         e.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 20.0))])));
         e.plans_for = e.version;
-        e.masks.add(2.0, 60.0, 720.0);
+        e.add_mask(2.0);
         assert!(!e.copy_is_exact());
         assert_eq!(e.effective(), Precision::Smart);
         // The advanced option: everything made again.

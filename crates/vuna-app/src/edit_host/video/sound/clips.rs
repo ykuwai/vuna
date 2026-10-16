@@ -57,6 +57,7 @@ impl Editor {
     /// Ends a clip drag or a volume drag where it is (its release did not come: the editor was
     /// left, the pointer was taken away), as the release would.
     pub(in crate::edit_host::video) fn end_drags(&mut self) {
+        self.end_mask_drag();
         if self.sound.drag.is_some() {
             self.release_clip();
             self.sound.stamp += 1;
@@ -138,10 +139,10 @@ impl Editor {
                 if by.abs() < 1e-6 && to_track.is_none() {
                     return;
                 }
-                e.edl.checkpoint_audio();
+                e.edl.checkpoint();
                 d.moved = true;
             }
-            let a = e.edl.audio_mut_untracked();
+            let a = &mut e.edl.untracked().audio;
             let mut changed = match d.edge {
                 1 => a.trim_start(d.id, d.start + by),
                 2 => a.trim_end(d.id, d.end + by),
@@ -184,7 +185,7 @@ impl Editor {
                 && d.moved
             {
                 // Tracks this drag made and left empty go again.
-                let a = e.edl.audio_mut_untracked();
+                let a = &mut e.edl.untracked().audio;
                 for id in &d.made {
                     if !a.clips.iter().any(|c| c.track == *id) {
                         a.remove_track(*id);
@@ -197,7 +198,7 @@ impl Editor {
                 } else {
                     // The clip moved is the one heard where it now overlaps another of its
                     // track.
-                    e.edl.audio_mut_untracked().raise_clip(d.id);
+                    e.edl.untracked().audio.raise_clip(d.id);
                     e.changed();
                 }
             }

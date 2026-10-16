@@ -197,9 +197,6 @@ struct Editor {
     /// The edit was changed in this editor (what is only opened and looked at is not asked
     /// about when it closes).
     touched: bool,
-    /// The edit list's undo steps already noted in the editor's order of steps (the masks keep
-    /// their own list): see [`Editor::note_edl_steps`].
-    seen_pushes: u64,
     /// The floating panels open at the last sync (`popovers::settle`).
     popovers_seen: Vec<popovers::Popover>,
     /// Bumped on every change that is remembered, and its value when the running export
@@ -322,12 +319,6 @@ impl Editor {
         e.sound.take_replace = settings::Settings::load().take_replace();
         e.wake = Some(ui.clone());
         e.state = loaded.as_ref().map_or(EditState::Editing, |sc| sc.state);
-        e.masks = masks::Masks::from_list(
-            loaded
-                .as_ref()
-                .map(vuna_videoedit::mask::read)
-                .unwrap_or_default(),
-        );
         e.loaded = loaded;
         e.store = edit_store();
         // Takes a crash or a kill left half written are mended and offered.
@@ -387,7 +378,6 @@ impl Editor {
             loaded: None,
             state: EditState::Editing,
             touched: false,
-            seen_pushes: 0,
             popovers_seen: Vec::new(),
             edits: 0,
             export_for: 0,
@@ -412,7 +402,7 @@ impl Editor {
         let sc = self.sidecar_now(EditState::Editing);
         // Back to nothing: the file goes, unless it holds something this build does not know
         // (fields of a newer vuna, an export noted), which is kept with the edit as it is.
-        if !self.edl.has_work() && self.masks.is_empty() && sc.is_empty_edit() {
+        if !self.edl.has_work() && sc.is_empty_edit() {
             self.loaded = None;
             store.schedule_remove(&self.path);
         } else {
@@ -425,7 +415,7 @@ impl Editor {
     /// up to date (what this build does not know is kept), or a new one. A sidecar whose cuts
     /// cannot be taken over is set aside first, never written over.
     fn sidecar_now(&mut self, state: EditState) -> Sidecar {
-        let mut sc = match self
+        match self
             .loaded
             .as_ref()
             .map(|old| old.try_updated(&self.edl, state))
@@ -439,15 +429,13 @@ impl Editor {
                 Sidecar::new(&self.edl, state)
             }
             None => Sidecar::new(&self.edl, state),
-        };
-        vuna_videoedit::mask::write(&mut sc, self.masks.list());
-        sc
+        }
     }
 
     /// The export made `made`: the work is marked finished (at once, it is a rare event).
     fn remember_export(&mut self, made: &Path) {
         let Some(store) = self.store else { return };
-        if !self.edl.has_work() && self.masks.is_empty() {
+        if !self.edl.has_work() {
             return;
         }
         let mut sc = self.sidecar_now(EditState::Exported);
@@ -518,74 +506,41 @@ impl Editor {
         (None, false)
     }
 
-    /// Every undo step the edit list took since the last look (cuts, sound, tracks, overlays)
-    /// goes into the editor's order of steps beside the masks', so Undo takes back whichever
-    /// change came last. Counted from the list itself, so a change that took no step adds none
-    /// and one made without telling the editor is still counted.
-    fn note_edl_steps(&mut self) {
-        let pushes = self.edl.undo_pushes();
-        let new = pushes.saturating_sub(self.seen_pushes);
-        for _ in 0..new.min(vuna_videoedit::edl::UNDO_DEPTH as u64) {
-            self.masks.note_cuts();
-        }
-        // A drag's step that was dropped again (it changed nothing) leaves no step either.
-        for _ in 0..self.seen_pushes.saturating_sub(pushes).min(16) {
-            self.masks.unnote_cuts();
-        }
-        self.seen_pushes = pushes;
-    }
-
-    /// Undo: the last change of the cuts, the sound, the tracks, the overlays or the masks,
-    /// whichever came last. A drag still held ends first (as one step, which this takes back).
+    /// Undo: the last change of the cuts, the sound, the tracks, the overlays or the masks (one
+    /// history). A drag still held ends first (as one step, which this takes back).
     fn undo_step(&mut self) -> bool {
         self.end_drags();
-        self.note_edl_steps();
-        match self.masks.take_undo() {
-            masks::Step::Masks => {
-                self.masks_changed();
-                true
-            }
-            masks::Step::Cuts => {
-                let done = self.edl.undo();
-                if done {
-                    self.select(Vec::new());
-                    self.select_clip(None);
-                    self.changed();
-                }
-                done
-            }
+        let done = self.edl.undo();
+        if done {
+            self.undone();
         }
+        done
     }
 
-    /// Redo: the step Undo took back last, of whichever list.
+    /// Redo: the step Undo took back last.
     fn redo_step(&mut self) -> bool {
         self.end_drags();
-        self.note_edl_steps();
-        match self.masks.take_redo() {
-            None => false,
-            Some(masks::Step::Masks) => {
-                self.masks_changed();
-                true
-            }
-            Some(masks::Step::Cuts) => {
-                let done = self.edl.redo();
-                if done {
-                    self.select(Vec::new());
-                    self.select_clip(None);
-                    self.changed();
-                }
-                done
-            }
+        let done = self.edl.redo();
+        if done {
+            self.undone();
         }
+        done
+    }
+
+    /// After Undo or Redo: nothing chosen of the parts and the clips, the rest remembered.
+    fn undone(&mut self) {
+        self.select(Vec::new());
+        self.select_clip(None);
+        self.changed();
     }
 
     /// After the edit list changed (also by Undo and Redo): remembered, the plans and the window
     /// made again, a choice that is gone let go.
     fn changed(&mut self) {
-        self.note_edl_steps();
         self.remember();
         self.version += 1;
-        self.overlays.touch();
+        self.masks.ui.touch();
+        self.overlays.ui.touch();
         self.range = None;
         let n = self.edl.segments().len();
         self.selected.retain(|&i| i < n);
@@ -903,8 +858,6 @@ impl App {
             return;
         };
         e.pick_up_index();
-        // A change made without telling the editor still gets its place in the order of steps.
-        e.note_edl_steps();
         if let Some(name) = e.set_aside.take() {
             self.say(Note::SetAside(name));
         }
@@ -1036,8 +989,8 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_range_start(e.range.map_or(-1.0, |r| r.0 as f32));
     st.set_range_end(e.range.map_or(-1.0, |r| r.1 as f32));
     st.set_mark_in_text(e.mark_in.map(fine_clock).unwrap_or_default().into());
-    st.set_can_undo(e.edl.can_undo() || e.masks.can_undo());
-    st.set_can_redo(e.masks.can_redo_any());
+    st.set_can_undo(e.edl.can_undo());
+    st.set_can_redo(e.edl.can_redo());
     st.set_modified(e.edl.is_modified());
     st.set_changed(e.edl.has_changes());
     st.set_kept_length(Clock(e.edl.output_duration()).to_string().into());
@@ -1135,16 +1088,11 @@ mod tests {
     use super::testing::{editor, remembering};
     use super::*;
 
-    /// What the Undo key does (without the window).
-    fn undo_once(e: &mut Editor) {
-        e.undo_step();
-    }
-
     #[test]
     fn undo_takes_back_masks_sound_and_cuts_in_the_order_they_came() {
         use vuna_videoedit::{AudioClip, ClipKind};
         let mut e = editor();
-        e.masks.add(2.0, 60.0, 1080.0);
+        e.add_mask(2.0);
         assert!(e.edl.edit_audio(|a| {
             a.add(AudioClip::new("t.wav", 1.0, 5.0, ClipKind::Recording));
             true
@@ -1152,14 +1100,23 @@ mod tests {
         e.changed();
         assert!(e.edl.split(10.0).is_some());
         e.changed();
-        undo_once(&mut e);
-        assert_eq!(e.edl.segments().len(), 1, "the cut first");
+        e.add_mask(30.0);
+        assert!(e.undo_step());
+        assert_eq!(e.edl.masks().len(), 1, "the second mask first");
+        assert!(e.undo_step());
+        assert_eq!(e.edl.segments().len(), 1, "then the cut");
         assert_eq!(e.edl.audio().clips.len(), 1);
-        undo_once(&mut e);
+        assert!(e.undo_step());
         assert!(e.edl.audio().clips.is_empty(), "then the take");
-        assert_eq!(e.masks.list().len(), 1);
-        undo_once(&mut e);
-        assert!(e.masks.is_empty(), "then the mask");
+        assert_eq!(e.edl.masks().len(), 1);
+        assert!(e.undo_step());
+        assert!(e.edl.masks().is_empty(), "then the mask");
+        assert!(!e.undo_step());
+        // Redo brings them back in order; a new change ends the redo.
+        assert!(e.redo_step() && e.redo_step());
+        assert_eq!((e.edl.masks().len(), e.edl.audio().clips.len()), (1, 1));
+        e.add_mask(40.0);
+        assert!(!e.redo_step());
     }
 
     #[test]
@@ -1217,8 +1174,7 @@ mod tests {
         use vuna_videoedit::{AudioClip, ClipKind};
         let dir = tempfile::tempdir().unwrap();
         let (mut e, video) = remembering(dir.path());
-        e.masks.add(2.0, 60.0, 1080.0);
-        e.masks_changed();
+        e.add_mask(2.0);
         e.masks.applied = Some("@vunamasks:lavfi=graph=%1%x".into());
         let mut clip = 0;
         e.edl.edit_audio(|a| {
@@ -1236,10 +1192,7 @@ mod tests {
         e.tail.at = Some(61.0);
 
         e.start_over();
-        assert!(
-            e.masks.is_empty() && !e.masks.can_undo(),
-            "no masks, no undo of them"
-        );
+        assert!(e.edl.masks().is_empty() && e.chosen(lanes::Kind::Mask).is_none());
         assert!(!e.edl.can_undo() && e.edl.audio().clips.is_empty());
         assert_eq!(e.sound.selected, None);
         assert_eq!(e.sound.armed, None);

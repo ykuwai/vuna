@@ -36,11 +36,11 @@ impl Editor {
         if keep != Chosen::Clip {
             self.select_clip(None);
         }
-        if keep != Chosen::Mask {
-            self.masks.deselect();
+        if keep != Chosen::Mask && self.masks.ui.select(None) {
+            self.masks.picking = false;
         }
         if keep != Chosen::Overlay {
-            self.overlays.deselect();
+            self.overlays.ui.select(None);
         }
         self.pushed.forget();
     }
@@ -108,7 +108,7 @@ impl App {
     pub fn video_edit_key(&mut self, key: EditKey) {
         let position = self.state().position;
         let paused = self.state().paused;
-        if key == EditKey::Remove && (self.mask_delete_key() || self.overlay_delete_key()) {
+        if key == EditKey::Remove && (self.lane_delete(lanes::Kind::Mask) || self.lane_delete(lanes::Kind::Overlay)) {
             return;
         }
         let Some(e) = self.front_editor_mut() else {
@@ -398,16 +398,16 @@ mod tests {
             true
         });
         // A mask is chosen, then a clip is clicked: the clip is what Delete removes.
-        e.masks.add(2.0, 60.0, 1080.0);
-        assert!(e.masks.selected().is_some());
+        e.add_mask(2.0);
+        assert!(e.chosen(super::super::lanes::Kind::Mask).is_some());
         e.select_clip(Some(clip));
-        assert_eq!(e.masks.selected(), None, "the mask is no longer chosen");
+        assert_eq!(e.chosen(super::super::lanes::Kind::Mask), None, "the mask is no longer chosen");
         assert_eq!(e.sound.selected, Some(clip));
         // Then a range is dragged: the range is what Delete removes.
-        e.masks.add(30.0, 60.0, 1080.0);
+        e.add_mask(30.0);
         e.set_range(10.0, 20.0);
         assert_eq!(e.sound.selected, None);
-        assert_eq!(e.masks.selected(), None);
+        assert_eq!(e.chosen(super::super::lanes::Kind::Mask), None);
         assert!(e.range.is_some());
         // A clip clicked takes the range away again.
         e.select_clip(Some(clip));

@@ -973,8 +973,8 @@ mod tests {
         // A volume drag the same way.
         e.sound.volume = Some(VolumeOf::Original);
         e.sound.volume_drag = Some(VolumeDrag { moved: true });
-        e.edl.checkpoint_audio();
-        e.edl.audio_mut_untracked().set_original_gain(-3.0);
+        e.edl.checkpoint();
+        e.edl.untracked().audio.set_original_gain(-3.0);
         e.end_drags();
         assert!(e.sound.volume_drag.is_none());
         assert_eq!(e.edl.undo_steps(), steps + 2);
@@ -1062,12 +1062,11 @@ mod tests {
         let (mut e, ids, tracks) = editor_with_tracks();
         let start = e.edl.audio().clone();
         // 1. a cut, 2. a mask, 3. a clip dragged onto the other track, 4. a track added,
-        // 5. a track's volume, 6. a mask again, 7. a track renamed by a path that does not tell
-        // the editor (only the sync notes it), 8. a drag that changed nothing (no step).
+        // 5. a track's volume, 6. a mask again, 7. a track renamed, 8. a drag that changed
+        // nothing (no step).
         assert!(e.edl.remove_range(30.0, 40.0).is_some());
         e.changed();
-        e.masks.add(2.0, 60.0, 1080.0);
-        e.masks_changed();
+        e.add_mask(2.0);
         e.press_clip(ids[1], 0, 0.0);
         e.drag_clip(0.0, 1);
         e.release_clip();
@@ -1079,16 +1078,13 @@ mod tests {
         e.changed();
         assert!(e.edl.edit_audio(|a| a.set_track_gain(tracks[0], -6.0)));
         e.changed();
-        e.masks.add(5.0, 60.0, 1080.0);
-        e.masks_changed();
+        e.add_mask(5.0);
         assert!(e.edl.edit_audio(|a| a.rename_track(tracks[1], "Music")));
-        e.note_edl_steps();
         let row = e.edl.audio().track_index(track_of(&e, ids[0])).unwrap() as i32;
         e.press_clip(ids[0], 0, 0.0);
         e.drag_clip(0.0, row);
         e.release_clip();
-        e.note_edl_steps();
-        let end = (e.edl.audio().clone(), e.masks.list().to_vec());
+        let end = (e.edl.audio().clone(), e.edl.masks().to_vec());
 
         let gain = |e: &Editor| e.edl.audio().track(tracks[0]).unwrap().gain_db;
         // Undo, newest first.
@@ -1099,7 +1095,7 @@ mod tests {
             "the rename"
         );
         assert!(e.undo_step());
-        assert_eq!(e.masks.list().len(), 1, "the second mask");
+        assert_eq!(e.edl.masks().len(), 1, "the second mask");
         assert!(e.undo_step());
         assert_eq!(gain(&e), 0.0, "the volume");
         assert!(e.undo_step());
@@ -1107,7 +1103,7 @@ mod tests {
         assert!(e.undo_step());
         assert_eq!(track_of(&e, ids[1]), tracks[0], "the drag to another track");
         assert!(e.undo_step());
-        assert!(e.masks.is_empty(), "the first mask");
+        assert!(e.edl.masks().is_empty(), "the first mask");
         assert!(e.edl.is_modified(), "the cut is still there");
         assert!(e.undo_step());
         assert!(!e.edl.is_modified(), "the cut");
@@ -1117,12 +1113,12 @@ mod tests {
             assert!(e.redo_step());
         }
         assert!(!e.redo_step(), "nothing more to redo");
-        assert_eq!((e.edl.audio().clone(), e.masks.list().to_vec()), end);
-        // A new change after an undo ends the redo of both lists.
+        assert_eq!((e.edl.audio().clone(), e.edl.masks().to_vec()), end);
+        // A new change after an undo ends the redo.
         assert!(e.undo_step());
         assert!(e.edl.edit_audio(|a| a.set_track_gain(tracks[0], 3.0)));
         e.changed();
-        assert!(!e.masks.can_redo_any() && !e.redo_step());
+        assert!(!e.redo_step());
     }
 
     #[test]

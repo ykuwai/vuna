@@ -13,6 +13,7 @@
 //! | Audio peaks for the strip's waveform | [`PeakBuilder`], [`Ffmpeg::waveform`] |
 //! | An edit remembered next to its video, and the list of edited videos | [`sidecar`], [`EditStore`] |
 //! | Mosaic, blur or colour over moving parts of the picture, and their filters | [`mask`], [`plan_with_masks`] |
+//! | Lanes of masks and videos over the picture | [`lane`] |
 //! | A sound that runs on after the end of the video, the picture meanwhile | [`tail`], [`TailMode`] |
 //! | Videos placed over the picture, their filters and the player's tracks | [`overlay`], [`OverlayClip`] |
 //!
@@ -38,6 +39,7 @@ mod graph;
 pub mod index;
 pub mod job;
 pub mod keyframe;
+pub mod lane;
 pub mod leftovers;
 pub mod mask;
 pub mod naming;
@@ -69,7 +71,7 @@ pub use backend::{
     Backend, CancelFlag, ExportError, ExportOptions, ExportRequest, ExportResult, Progress, Stage,
     VerifyProblem, VerifyReport,
 };
-pub use edl::{EditList, Segment};
+pub use edl::{EditList, Layers, Segment};
 pub use ffmpeg::{Ffmpeg, RgbFrame};
 pub use index::{Chapter, IndexError, MediaIndex, NO_TS, Packet, StreamInfo, StreamKind};
 pub use job::ExportJob;
