@@ -21,14 +21,42 @@ fn tolerant_sorts<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Sorts, D::Er
         .collect())
 }
 
+/// A width that is not a number reads as NaN, which [`ListColumns::sane`] replaces with the
+/// usual width: one odd column costs none of the others.
+fn width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(raw.as_f64().map_or(f32::NAN, |w| w as f32))
+}
+
+/// A list of words: what is not a string (written by another version) drops out, the rest stays.
+fn strings<'de, D: serde::Deserializer<'de>, C: FromIterator<String>>(d: D) -> Result<C, D::Error> {
+    let raw = serde_json::Value::deserialize(d)?;
+    let items = match raw {
+        serde_json::Value::Array(items) => items,
+        _ => Vec::new(),
+    };
+    Ok(items
+        .into_iter()
+        .filter_map(|v| match v {
+            serde_json::Value::String(s) => Some(s),
+            _ => None,
+        })
+        .collect())
+}
+
 /// The widths of the folder list's columns, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ListColumns {
+    #[serde(deserialize_with = "width")]
     pub name: f32,
+    #[serde(deserialize_with = "width")]
     pub date: f32,
+    #[serde(deserialize_with = "width")]
     pub size: f32,
+    #[serde(deserialize_with = "width")]
     pub length: f32,
+    #[serde(deserialize_with = "width")]
     pub kind: f32,
 }
 
@@ -149,6 +177,7 @@ pub struct Prefs {
     pub key_feedback: crate::feedback::KeyFeedback,
     /// The folder pages that list everything below them too ("include subfolders", D-132), by
     /// folder path. A folder is in it only while the choice is on: off is the default.
+    #[serde(deserialize_with = "strings")]
     pub flat_folders: std::collections::BTreeSet<String>,
     /// The category Settings was on last (the id the sheet uses: "appearance", "playback", ...).
     /// Empty or an id this build does not know: the first one.
@@ -172,8 +201,10 @@ pub struct Prefs {
     pub resume_mode: vuna_core::ResumeMode,
     /// Words of Home's mix list suggestions the user chose not to see again, in lower case.
     /// Settings brings them back.
+    #[serde(deserialize_with = "strings")]
     pub mix_dismissed: std::collections::BTreeSet<String>,
     /// The last searches, newest first (see `search_history`), offered while the box is empty.
+    #[serde(deserialize_with = "strings")]
     pub search_history: Vec<String>,
     /// The volume (percent) the last video was left at, and whether it was muted: new videos
     /// start there (see `audio_memory`). Missing: full volume, not muted.
@@ -198,6 +229,141 @@ pub struct Prefs {
     pub cast_off: bool,
     /// The question before the first send to a device was answered with yes (D-205). Asked once.
     pub cast_consented: bool,
+    /// What the file held when it was read (see `Origin`).
+    #[serde(skip)]
+    pub(crate) origin: Origin,
+}
+
+type Map = serde_json::Map<String, serde_json::Value>;
+
+/// The settings file as it was read, so a save writes back unchanged whatever this build could
+/// not read or does not know: a key of a newer (or older) build, a theme name from the future, a
+/// number out of range. Only a setting the user changed here replaces what the file had.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Origin {
+    /// Every key of the file, as written there.
+    raw: Map,
+    /// The settings as this build read them, written out (to tell a change from no change).
+    read: Map,
+}
+
+impl Prefs {
+    /// Reads the text of a settings file. Each key is read on its own terms: one this build
+    /// cannot read (a wrong type, a name it does not know, a number out of range) is the
+    /// default and costs nothing else. `Err` only when the text is not a JSON object at all.
+    pub(crate) fn from_json(text: &str) -> Result<Prefs, serde_json::Error> {
+        let raw: Map = serde_json::from_str(text)?;
+        let mut usable = raw.clone();
+        let mut prefs = loop {
+            match serde_json::from_value::<Prefs>(serde_json::Value::Object(usable.clone())) {
+                Ok(p) => break p,
+                Err(_) => {
+                    let bad: Vec<String> = usable
+                        .iter()
+                        .filter(|(k, v)| {
+                            let mut one = Map::new();
+                            one.insert((*k).clone(), (*v).clone());
+                            serde_json::from_value::<Prefs>(serde_json::Value::Object(one)).is_err()
+                        })
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    if bad.is_empty() {
+                        tracing::warn!("settings: not readable as a whole; the defaults are used");
+                        break Prefs::default();
+                    }
+                    for k in bad {
+                        tracing::warn!("settings: \"{k}\" could not be read; it is kept as it is");
+                        usable.remove(&k);
+                    }
+                }
+            }
+        };
+        prefs.origin = Origin {
+            read: prefs.as_map(),
+            raw,
+        };
+        Ok(prefs)
+    }
+
+    /// The settings written out, without what the file had.
+    fn as_map(&self) -> Map {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::Object(m)) => m,
+            _ => Map::new(),
+        }
+    }
+
+    /// The text a save writes: these settings, with every key the user did not change here
+    /// exactly as the file had it.
+    pub(crate) fn to_json(&self) -> serde_json::Result<String> {
+        let mut out = self.as_map();
+        for (k, v) in &self.origin.raw {
+            if out.get(k) == self.origin.read.get(k) {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+        serde_json::to_string_pretty(&serde_json::Value::Object(out))
+    }
+
+    /// Reads the settings file at `p`. A missing file is the defaults; one that is not a
+    /// settings file at all is copied aside (`settings.json.bad-<seconds>`) before anything can
+    /// write over it, and the defaults are used.
+    fn load_from(p: &Path) -> Prefs {
+        let text = match std::fs::read_to_string(p) {
+            Ok(t) => t,
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!("settings: {} not read: {e}", p.display());
+                }
+                return Prefs::default();
+            }
+        };
+        match Prefs::from_json(&text) {
+            Ok(prefs) => prefs,
+            Err(e) => {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let mut name = p.as_os_str().to_owned();
+                name.push(format!(".bad-{secs}"));
+                let aside = PathBuf::from(name);
+                match std::fs::copy(p, &aside) {
+                    Ok(_) => tracing::warn!(
+                        "settings: {} is not readable ({e}); kept as {}, the defaults are used",
+                        p.display(),
+                        aside.display()
+                    ),
+                    Err(c) => tracing::warn!(
+                        "settings: {} is not readable ({e}) and could not be copied aside: {c}",
+                        p.display()
+                    ),
+                }
+                Prefs::default()
+            }
+        }
+    }
+
+    /// Writes the settings to `p` in one step: a temporary file next to it, flushed to disk,
+    /// renamed over it. A crash or a full disk leaves the old file whole.
+    fn save_to(&self, p: &Path) -> std::io::Result<()> {
+        use std::io::Write;
+        let json = self.to_json().map_err(std::io::Error::other)?;
+        let dir = p.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let mut name = p.file_name().unwrap_or_default().to_owned();
+        name.push(format!(".tmp-{}", std::process::id()));
+        let tmp = dir.join(name);
+        let written = (|| {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(json.as_bytes())?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, p)
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        written
+    }
 }
 
 /// A value that does not read (written by another version) as none, not as a broken file.
@@ -342,28 +508,17 @@ impl Prefs {
         MediaKinds::from_bits(self.media_filter).unwrap_or(MediaKinds::ALL_VISUAL)
     }
 
-    /// Missing or unreadable settings fall back to the defaults.
+    /// Missing or unreadable settings fall back to the defaults (see `load_from`).
     pub fn load() -> Self {
-        let mut prefs: Prefs = path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let mut prefs = path().map(|p| Prefs::load_from(&p)).unwrap_or_default();
         crate::search_history::tidy(&mut prefs.search_history);
         prefs
     }
 
     pub fn save(&self) {
         let Some(p) = path() else { return };
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        match serde_json::to_string_pretty(self) {
-            Ok(json) => {
-                if let Err(e) = std::fs::write(&p, json) {
-                    tracing::warn!("could not save settings: {e}");
-                }
-            }
-            Err(e) => tracing::warn!("settings: {e}"),
+        if let Err(e) = self.save_to(&p) {
+            tracing::warn!("could not save settings: {e}");
         }
     }
 }
@@ -374,7 +529,80 @@ mod tests {
     use crate::folder::MediaKinds;
 
     fn parse(json: &str) -> Prefs {
-        serde_json::from_str(json).unwrap()
+        Prefs::from_json(json).unwrap()
+    }
+
+    /// The text a save writes, read back as plain JSON.
+    fn saved(prefs: &Prefs) -> serde_json::Value {
+        serde_json::from_str(&prefs.to_json().unwrap()).unwrap()
+    }
+
+    /// One value of a wrong type, a name this build does not know or a number out of range
+    /// costs that setting only, and the file keeps it as it was until it is changed here.
+    #[test]
+    fn one_odd_value_costs_only_its_own_setting_and_is_written_back_as_it_was() {
+        let text = r#"{"theme":"sepia","accent":42,"key_feedback":"loud","zoom":"120",
+            "media_filter":300,"thumb_step":2.5,"autoplay_off":true,"tabs_left":true,
+            "list_columns":{"name":"wide","date":200},
+            "search_history":["cats",7,"dogs"],"flat_folders":[1,"/a"],
+            "resume_mode":"tomorrow","from_the_future":{"x":1}}"#;
+        let prefs = parse(text);
+        assert!(prefs.autoplay_off && prefs.tabs_left, "the readable settings are kept");
+        assert_eq!(prefs.theme, vuna_core::Theme::default());
+        assert_eq!((prefs.zoom, prefs.media_filter, prefs.thumb_step), (0, 0, 0));
+        let cols = prefs.list_columns.sane();
+        assert_eq!(cols.name, ListColumns::default().name);
+        assert_eq!(cols.date, 200.0);
+        assert_eq!(prefs.search_history, vec!["cats".to_owned(), "dogs".to_owned()]);
+        assert!(prefs.include_subfolders(Path::new("/a")));
+        // Saved without a change: every odd value and the unknown key are as the file had them.
+        let back = saved(&prefs);
+        for key in [
+            "theme", "accent", "key_feedback", "zoom", "media_filter", "thumb_step",
+            "list_columns", "search_history", "flat_folders", "resume_mode", "from_the_future",
+        ] {
+            let was: serde_json::Value = serde_json::from_str::<serde_json::Value>(text).unwrap()[key].clone();
+            assert_eq!(back[key], was, "{key} written back as it was");
+        }
+        // A setting changed here replaces what the file had.
+        let mut changed = prefs.clone();
+        changed.theme = vuna_core::Theme::Dark;
+        changed.resume_mode = vuna_core::ResumeMode::Ask;
+        let back = saved(&changed);
+        assert_eq!(back["theme"], "dark");
+        assert_eq!(back["resume_mode"], "ask");
+        assert_eq!(back["accent"], 42, "the others still as they were");
+    }
+
+    /// A file that is not settings at all is copied aside before anything writes over it, and a
+    /// save replaces the file in one step.
+    #[test]
+    fn an_unreadable_file_is_kept_aside_and_a_save_replaces_the_file_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("settings.json");
+        assert!(!Prefs::load_from(&p).autoplay_off, "no file: the defaults");
+        std::fs::write(&p, "{ not json").unwrap();
+        let prefs = Prefs::load_from(&p);
+        assert!(!prefs.tabs_left);
+        let aside: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("settings.json.bad-"))
+            .collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(std::fs::read_to_string(aside[0].path()).unwrap(), "{ not json");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "{ not json", "not written over");
+
+        let mut prefs = Prefs::load_from(&p);
+        prefs.tabs_left = true;
+        prefs.save_to(&p).unwrap();
+        assert!(Prefs::load_from(&p).tabs_left);
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(left.is_empty(), "no temporary file is left");
     }
 
     #[test]
@@ -557,7 +785,7 @@ mod tests {
     }
 
     #[test]
-    fn keys_of_older_builds_are_ignored_and_cost_nothing() {
+    fn keys_of_other_builds_cost_nothing_and_stay_in_the_file() {
         // The switch "Handle photos" and the per-folder choices are gone; a file that has them
         // still loads, with everything else intact.
         let prefs = parse(
@@ -567,8 +795,10 @@ mod tests {
         assert_eq!(prefs.theme, vuna_core::Theme::Light);
         assert_eq!(prefs.media_filter(), MediaKinds::ALL_VISUAL);
         assert_eq!(prefs.folder_sort(Path::new("/c")), FolderSort::Size);
-        let json = serde_json::to_string(&prefs).unwrap();
-        assert!(!json.contains("photos_enabled") && !json.contains("folder_kinds"));
+        // Kept in the file as they were (another build may still read them).
+        let back = saved(&prefs);
+        assert_eq!(back["photos_enabled"], false);
+        assert_eq!(back["folder_kinds"]["/b"], 2);
     }
 
     #[test]
