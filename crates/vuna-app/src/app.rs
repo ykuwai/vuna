@@ -42,6 +42,7 @@ mod playlists;
 mod queue;
 mod rename;
 mod rename_edit;
+mod resume;
 mod saveframe;
 pub(crate) mod scroll;
 mod search;
@@ -199,6 +200,8 @@ pub struct App {
     pending_autoplay: Arc<Mutex<Vec<autoplay::Next>>>,
     /// Start position to force for a tab's pending open (Ctrl+Shift+T).
     pub(crate) pending_start: Option<(TabId, f64)>,
+    /// A menu row's "Continue from" / "Play from the beginning" while its open is being made.
+    resume_override: Option<(PathBuf, f64)>,
     /// A video that moved from the viewer over a page to a tab of its own to be edited: the
     /// editor opens once the tab has the video, or the wish is dropped after a while.
     edit_after_open: Option<(TabId, Instant)>,
@@ -426,6 +429,7 @@ impl App {
             library: shared.library.clone(),
             pending_opens: Arc::default(),
             pending_start: None,
+            resume_override: None,
             edit_after_open: None,
             home: Arc::default(),
             page: crate::home::Page::Home,

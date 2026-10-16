@@ -155,6 +155,7 @@ export component ContextMenu inherits Rectangle {
 
     pure function label(action: string) -> string {
         if action == "play" { return @tr("Play"); }
+        if action == "play-from-start" { return @tr("Play from the beginning"); }
         if action == "play-new-tab" { return @tr("Open in a new tab"); }
         if action == "copy-image" { return @tr("Copy the photo as an image"); }
         if action == "copy-name" { return @tr("Copy the file name"); }
@@ -264,7 +265,7 @@ export component ContextMenu inherits Rectangle {
     }
 
     pure function icon(action: string) -> image {
-        if action == "play" || action == "jump" { return Icons.play; }
+        if action == "play" || action == "jump" || action == "continue-from" || action == "play-from-start" { return Icons.play; }
         if action == "open-folder" { return Icons.open-folder; }
         if action == "play-new-tab" || action == "new-tab" || action == "open-folder-new-tab" || action == "open-playlist-new-tab" { return Icons.add; }
         if action == "play-next" { return Icons.queue; }
@@ -381,8 +382,8 @@ export component ContextMenu inherits Rectangle {
             if item.kind == 0: MenuRow {
                 colors: root.colors;
                 icon: root.icon(item.action);
-                label: item.text != "" ? item.text : root.label(item.action);
-                hint: item.hint;
+                label: item.text != "" ? item.text : item.action == "continue-from" ? @tr("Continue from {}", item.hint) : root.label(item.action);
+                hint: item.action == "continue-from" ? "" : item.hint;
                 checked: item.checked;
                 changed hovered => {
                     root.part(self.hovered);

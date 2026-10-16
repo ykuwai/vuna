@@ -570,6 +570,8 @@ export component Preferences inherits ModalSheet {
     callback set-key-feedback(int);
     in property <int> end-stop;               // 0 Off, 1 Short, 2 Standard, 3 Slow, by how long it holds (D-131)
     callback set-end-stop(int);
+    in property <int> resume-mode;            // 0 Continue, 1 Ask, 2 Beginning
+    callback set-resume-mode(int);
     in property <int> zoom-percent: 100;
     callback zoom-step(int);
     callback zoom-reset;
@@ -1010,6 +1012,41 @@ export component Preferences inherits ModalSheet {
                                 Note {
                                     text: @tr("A click on a video opens it as the next page of the tab, and Back returns to the page as you left it. A middle click or Ctrl and click always opens a new tab.");
                                 }
+                            }
+
+                            Divider { }
+
+                            Heading {
+                                text: @tr("When a video has a saved position");
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: Theme.gap-m;
+                                alignment: start;
+                                ChipChoice {
+                                    label: @tr("Continue where I left off");
+                                    selected: root.resume-mode == 0;
+                                    picked => {
+                                        root.set-resume-mode(0);
+                                    }
+                                }
+                                ChipChoice {
+                                    label: @tr("Continue and let me start over");
+                                    selected: root.resume-mode == 1;
+                                    picked => {
+                                        root.set-resume-mode(1);
+                                    }
+                                }
+                                ChipChoice {
+                                    label: @tr("Always start from the beginning");
+                                    selected: root.resume-mode == 2;
+                                    picked => {
+                                        root.set-resume-mode(2);
+                                    }
+                                }
+                            }
+                            Note {
+                                text: @tr("What opening a video you have watched part of does, from a folder, a playlist, Recent or the command line. The right-click menu of such a video offers both ways whatever you choose here. Videos in the editor are not affected.");
                             }
 
                             Divider { }

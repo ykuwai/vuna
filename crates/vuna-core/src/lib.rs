@@ -20,7 +20,7 @@ pub use appearance::{Accent, Theme};
 pub use command::{PlayerCommand, TrackSelection};
 pub use media::MediaId;
 pub use previous::{PREVIOUS_AGAIN_WINDOW, PREVIOUS_RESTART_AFTER, PreviousMemo, PreviousPress};
-pub use records::{Bookmark, BookmarkKind, FavoriteScene, PlaybackRecord, resume_position};
+pub use records::{Bookmark, BookmarkKind, FavoriteScene, PlaybackRecord, ResumeMode, ResumePlan, resume_position};
 pub use seek::{Clock, SeekTarget};
 pub use state::{
     AppStatus, BrowseKind, BrowseTabStatus, Chapter, ListKind, ListStatus, MediaInfo, PhotoStatus,

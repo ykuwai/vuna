@@ -1,0 +1,114 @@
+// The cue of Settings, Playback, "Continue and let me start over": a video with a saved position
+// has started there, and for a few seconds the window says so and offers "Start over". Playback
+// is never held up. Like the note after a saved frame it takes input, so it sits low over the
+// video, above the control bar.
+
+import { Theme, Ease } from "theme.slint";
+
+export global ResumeNote {
+    // The tab whose video was resumed; -1 when there is nothing to offer.
+    in-out property <int> tab: -1;
+    // The saved position, as a clock ("12:34").
+    in-out property <string> time;
+    // Goes up for each resumed video, which brings the note up.
+    in-out property <int> seq;
+    // Goes up when the offer is over (another video opens): the note goes down at once.
+    in-out property <int> dismiss-seq;
+    callback start-over(int);
+}
+
+export component ResumeNoteView inherits Rectangle {
+    // Where the video sits, so the note stays centered on it.
+    in property <length> left-shown;
+    in property <length> panel-shown;
+    in property <length> bottom-inset: 132px;
+    // The window's size.
+    in property <length> area-width;
+    in property <length> area-height;
+
+    property <bool> on: false;
+    property <int> shown-seq: ResumeNote.seq;
+    property <int> shown-dismiss: ResumeNote.dismiss-seq;
+    property <length> max-text: max(120px, min(560px, root.area-width - root.left-shown - root.panel-shown - 230px));
+
+    visible: self.opacity > 0;
+    opacity: self.on ? 1 : 0;
+    animate opacity { duration: self.on ? 80ms : 400ms; easing: Ease.decelerate; }
+    x: root.left-shown + (root.area-width - root.left-shown - root.panel-shown - self.width) / 2;
+    y: root.area-height - root.bottom-inset - self.height;
+    width: row.preferred-width;
+    height: 44px;
+    border-radius: self.height / 2;
+    background: Theme.over-scrim;
+
+    changed shown-seq => {
+        root.on = true;
+        timer.running = false;
+        timer.running = true;
+    }
+    changed shown-dismiss => {
+        root.on = false;
+        timer.running = false;
+    }
+
+    // A press on the note must not fall through to the video (it would pause it).
+    note-ta := TouchArea {
+        enabled: root.on;
+    }
+
+    row := HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 6px;
+        spacing: 12px;
+        alignment: center;
+        Text {
+            text: @tr("Continued from {}", ResumeNote.time);
+            color: Theme.over-fg;
+            font-size: Theme.font-body;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: root.max-text;
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: label.preferred-width + 28px;
+                height: 32px;
+                border-radius: self.height / 2;
+                background: over-ta.has-hover ? Theme.over-hover : transparent;
+                border-width: 1px;
+                border-color: Theme.over-hover;
+                label := Text {
+                    text: @tr("Start over");
+                    color: Theme.over-fg;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                over-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.on = false;
+                        timer.running = false;
+                        ResumeNote.start-over(ResumeNote.tab);
+                    }
+                }
+            }
+        }
+    }
+
+    timer := Timer {
+        interval: 8s;
+        running: false;
+        triggered => {
+            if note-ta.has-hover {
+                // The pointer is on it: it stays, and is looked at again later.
+                return;
+            }
+            root.on = false;
+            self.running = false;
+        }
+    }
+}

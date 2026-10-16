@@ -398,7 +398,7 @@ impl App {
     }
 
     /// The fingerprint if a tab, Home or the side panel already computed it.
-    fn known_media(&self, path: &std::path::Path) -> Option<MediaId> {
+    pub(in crate::app) fn known_media(&self, path: &std::path::Path) -> Option<MediaId> {
         if let Some(t) = self
             .tabs
             .iter()
@@ -474,7 +474,7 @@ impl App {
 
     /// Actions for a video file: play, queue, favorite, then path actions.
     fn video_items(&self, path: &std::path::Path, play: &[MenuAction]) -> Vec<ContextItem> {
-        let mut items: Vec<ContextItem> = play.iter().map(|&a| item(a)).collect();
+        let mut items = super::resume::play_items(self.resume_point(path), play);
         if (self.has_player() || self.overlay_video_live())
             && self.current_path().as_deref() != Some(path)
         {
@@ -551,8 +551,11 @@ impl App {
             }
             Target::Queued(_) => {
                 let Some(path) = path else { return Vec::new() };
-                vec![
-                    item(MenuAction::Play),
+                let mut items = super::resume::play_items(
+                    self.resume_point(&path),
+                    &[MenuAction::Play],
+                );
+                items.extend([
                     item(MenuAction::Unqueue),
                     item(MenuAction::ClearQueue),
                     after_line(self.favorite_action(&path)),
@@ -561,7 +564,8 @@ impl App {
                     item(MenuAction::CopyPath),
                     item(MenuAction::Reveal),
                     self.not_interested_item(&path),
-                ]
+                ]);
+                items
             }
             Target::DupeCopy(_) => {
                 let Some(path) = path else {

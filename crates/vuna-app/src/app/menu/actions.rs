@@ -109,6 +109,24 @@ impl App {
             return;
         }
         let path = self.target_path(&target);
+        // The two rows of a video with a saved position are "Play" with the start forced.
+        if matches!(action, MenuAction::ContinueFrom | MenuAction::PlayFromStart) {
+            if let Some(p) = path {
+                let at = match action {
+                    MenuAction::ContinueFrom => self.resume_point(&p),
+                    _ => Some(0.0),
+                };
+                match at {
+                    Some(at) => self.play_with_start(&p, at, target, arg),
+                    // The position went away since the menu opened: a plain play.
+                    None => {
+                        self.menu_target = Some(target);
+                        self.menu_action(MenuAction::Play.as_str(), arg);
+                    }
+                }
+            }
+            return;
+        }
         let ui = self.ui();
         let strings = ui.global::<Strings>();
         match (action, &target) {

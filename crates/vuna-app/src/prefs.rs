@@ -167,6 +167,9 @@ pub struct Prefs {
     /// Settings, "Stop at the end of a video" (D-131): how long a video held at its end waits
     /// before a forward key goes on, or off. A name this build does not know is the default.
     pub end_stop: vuna_core::seek_end::EndStop,
+    /// Settings, Playback, "When a video has a saved position": continue (the default), continue
+    /// with a way back, or start over. A name this build does not know is the default.
+    pub resume_mode: vuna_core::ResumeMode,
     /// Words of Home's mix list suggestions the user chose not to see again, in lower case.
     /// Settings brings them back.
     pub mix_dismissed: std::collections::BTreeSet<String>,
@@ -405,6 +408,27 @@ mod tests {
         let odd = parse(r#"{"pip":7,"theme":"dark"}"#);
         assert_eq!(odd.pip, None);
         assert_eq!(odd.theme, vuna_core::Theme::Dark);
+    }
+
+    #[test]
+    fn the_resume_choice_is_kept_and_an_unknown_one_is_the_default() {
+        use vuna_core::ResumeMode;
+        assert_eq!(
+            Prefs::default().resume_mode.resolved(),
+            ResumeMode::Continue
+        );
+        assert_eq!(
+            parse(r#"{"resume_mode":"ask"}"#).resume_mode,
+            ResumeMode::Ask
+        );
+        let odd = parse(r#"{"resume_mode":"tomorrow","theme":"dark"}"#);
+        assert_eq!(odd.resume_mode.resolved(), ResumeMode::Continue);
+        let json = serde_json::to_string(&Prefs {
+            resume_mode: ResumeMode::Beginning,
+            ..Prefs::default()
+        })
+        .unwrap();
+        assert!(json.contains(r#""resume_mode":"beginning""#));
     }
 
     #[test]

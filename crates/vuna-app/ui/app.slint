@@ -60,6 +60,8 @@ export { VideoView, VideoActions } from "videoview.slint";
 import { SavedFrame, SavedFrameNote } from "framesaved.slint";
 import { BlockArea } from "blocker.slint";
 export { SavedFrame, FrameOptions } from "framesaved.slint";
+import { ResumeNoteView } from "resumenote.slint";
+export { ResumeNote } from "resumenote.slint";
 export { EditButton } from "videopill.slint";
 export { FileManager } from "filemanager.slint";
 export { HistoryUndo, Selection, TileFocus } from "selection.slint";
@@ -160,6 +162,8 @@ export component AppWindow inherits Window {
     in property <int> end-ring-seq;         // goes up for each new hold
     in-out property <int> end-stop;         // 0 Off, 1 Short, 2 Standard, 3 Slow (D-131)
     callback set-end-stop(int);
+    in-out property <int> resume-mode;      // 0 Continue, 1 Ask, 2 Beginning (Settings, Playback)
+    callback set-resume-mode(int);
     // The skip cue (J / L, arrows) on each side; an empty label means it is off (see skipcue.slint)
     in property <string> skip-left-label;
     in property <int> skip-left-seq;
@@ -1682,6 +1686,10 @@ export component AppWindow inherits Window {
         set-end-stop(choice) => {
             root.set-end-stop(choice);
         }
+        resume-mode: root.resume-mode;
+        set-resume-mode(choice) => {
+            root.set-resume-mode(choice);
+        }
         tabs-left: root.tabs-left;
         set-tabs-left(left) => {
             root.set-tabs-left(left);
@@ -1761,6 +1769,14 @@ export component AppWindow inherits Window {
 
     // ---- the note after a frame was saved: it takes the click on its button ----
     SavedFrameNote {
+        left-shown: root.left-shown;
+        panel-shown: root.panel-shown;
+        area-width: root.width;
+        area-height: root.height;
+    }
+
+    // ---- "Continued from 12:34 - Start over" (Settings, Playback, "Ask me") ----
+    ResumeNoteView {
         left-shown: root.left-shown;
         panel-shown: root.panel-shown;
         area-width: root.width;
