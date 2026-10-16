@@ -151,9 +151,7 @@ impl EditList {
 
     /// Sets [`EditList::tail_mode`] (no undo step). `false` when it was that already.
     pub fn set_tail_mode(&mut self, mode: TailMode) -> bool {
-        let changed = self.tail_mode != mode;
-        self.tail_mode = mode;
-        changed
+        crate::change(&mut self.tail_mode, mode)
     }
 
     /// How long a clip that is heard, or an overlay, runs on past the end of the video, seconds

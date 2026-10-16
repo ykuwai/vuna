@@ -37,30 +37,26 @@ pub enum EditState {
     Editing,
 }
 
-/// The file's content.
+/// The file's content (written and read as `RawSidecar`: a reader ignores fields it does not
+/// know and a writer keeps them, a missing `version` is 1, `audio`, `tail` and `exported` are
+/// left out when they are not there).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "RawSidecar", into = "RawSidecar")]
 pub struct Sidecar {
-    #[serde(default = "first_version")]
     pub version: u32,
-    #[serde(default)]
     pub state: EditState,
     /// Unix seconds of the last change.
-    #[serde(default)]
     pub modified: u64,
     /// The length of the video the segments cover, seconds.
     pub duration: f64,
     pub segments: Vec<Segment>,
     /// The file the last export made, when there was one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exported: Option<String>,
     /// The sound: the original's mute and gain and the clips on the timeline. Absent when the
     /// sound is untouched.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<AudioTimeline>,
     /// What the picture shows after the end of the video while a clip runs on (`"hold"`, the
     /// default, or `"black"`). Absent in files from before it existed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<TailMode>,
     /// Fields written by a newer vuna, kept as they are.
     pub extra: Map<String, Value>,

@@ -52,6 +52,15 @@ pub mod tail;
 pub mod time;
 pub mod wav;
 
+/// Sets `slot` to `value`; `false` when it was that already (no change, no undo step).
+pub(crate) fn change<T: PartialEq>(slot: &mut T, value: T) -> bool {
+    if *slot == value {
+        return false;
+    }
+    *slot = value;
+    true
+}
+
 pub use audio::{
     AudioClip, AudioTimeline, ClipKind, ClipMode, Layer, MAX_PERCENT, OriginalAudio, Piece, Track,
     TrackKind, db_to_percent, percent_to_db,

@@ -2,7 +2,8 @@
 //! mute, solo and volume, and where a new clip goes. The rules of what is heard are in the
 //! parent module.
 
-use super::{AudioClip, AudioTimeline, ClipKind, clamp_gain};
+use super::{AudioClip, AudioTimeline, ClipKind, change_gain};
+use crate::change;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -167,68 +168,37 @@ impl AudioTimeline {
 
     /// Names a track (surrounding spaces dropped; empty puts back the default name).
     pub fn rename_track(&mut self, id: u64, name: &str) -> bool {
-        let name = name.trim();
-        match self.track_mut(id) {
-            Some(t) if t.name != name => {
-                t.name = name.to_string();
-                true
-            }
-            _ => false,
-        }
+        let name = name.trim().to_string();
+        self.track_mut(id)
+            .is_some_and(|t| change(&mut t.name, name))
     }
 
     pub fn set_track_muted(&mut self, id: u64, muted: bool) -> bool {
-        match self.track_mut(id) {
-            Some(t) if t.muted != muted => {
-                t.muted = muted;
-                true
-            }
-            _ => false,
-        }
+        self.track_mut(id)
+            .is_some_and(|t| change(&mut t.muted, muted))
     }
 
     pub fn set_track_solo(&mut self, id: u64, solo: bool) -> bool {
-        match self.track_mut(id) {
-            Some(t) if t.solo != solo => {
-                t.solo = solo;
-                true
-            }
-            _ => false,
-        }
+        self.track_mut(id)
+            .is_some_and(|t| change(&mut t.solo, solo))
     }
 
     /// A track's volume, dB (kept within [`super::GAIN_RANGE`]).
     pub fn set_track_gain(&mut self, id: u64, db: f64) -> bool {
-        let db = clamp_gain(db);
-        match self.track_mut(id) {
-            Some(t) if (t.gain_db - db).abs() > 1e-9 => {
-                t.gain_db = db;
-                true
-            }
-            _ => false,
-        }
+        self.track_mut(id)
+            .is_some_and(|t| change_gain(&mut t.gain_db, db))
     }
 
     pub fn set_original_solo(&mut self, solo: bool) -> bool {
-        if self.original.solo == solo {
-            return false;
-        }
-        self.original.solo = solo;
-        true
+        change(&mut self.original.solo, solo)
     }
 
     /// Moves a clip to another track (same place in time).
     pub fn set_clip_track(&mut self, clip: u64, track: u64) -> bool {
-        if self.track(track).is_none() {
-            return false;
-        }
-        match self.clip_mut(clip) {
-            Some(c) if c.track != track => {
-                c.track = track;
-                true
-            }
-            _ => false,
-        }
+        self.track(track).is_some()
+            && self
+                .clip_mut(clip)
+                .is_some_and(|c| change(&mut c.track, track))
     }
 
     /// Makes a clip the latest, so it is the one heard where it overlaps another clip of its

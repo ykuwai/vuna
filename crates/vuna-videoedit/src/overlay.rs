@@ -573,13 +573,7 @@ pub fn trim_end(list: &mut [OverlayClip], audio: &mut AudioTimeline, id: u64, t:
 
 /// Puts overlay `id` on `lane` (a higher lane is drawn over a lower one).
 pub fn set_lane(list: &mut [OverlayClip], id: u64, lane: u32) -> bool {
-    match get_mut(list, id) {
-        Some(o) if o.lane != lane => {
-            o.lane = lane;
-            true
-        }
-        _ => false,
-    }
+    get_mut(list, id).is_some_and(|o| crate::change(&mut o.lane, lane))
 }
 
 /// Forgets links to sound clips that were deleted. `true` when one was.
