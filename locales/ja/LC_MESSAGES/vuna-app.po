@@ -4276,32 +4276,12 @@ msgid "A track of the original is missing."
 msgstr "元の動画にあったトラックの一部が入っていません。"
 
 msgctxt "ExportSheet"
-msgid "The picture is copied as it is. Only the moments around cuts that miss a keyframe are made again."
-msgstr "映像はそのまま使い、キーフレームからずれたカット位置の前後だけを作り直します。"
-
-msgctxt "ExportSheet"
-msgid "The picture is copied as it is. The cuts move a little, to the nearest keyframes."
-msgstr "映像はそのまま使います。カット位置は近くのキーフレームまで少しずれます。"
-
-msgctxt "ExportSheet"
-msgid "{0} of the unused parts are shorter than the distance between keyframes and stay in."
-msgstr "使わない区間のうち {0} か所は、キーフレームの間隔より短いため残ります。"
-
-msgctxt "ExportSheet"
 msgid "A copy is written as {0} next to the original. The original is never changed or overwritten."
 msgstr "元の動画と同じフォルダに「{0}」として保存します。元の動画は変更されません。"
 
 msgctxt "ExportSheet"
 msgid "More options"
 msgstr "詳細設定"
-
-msgctxt "ExportSheet"
-msgid "Make the whole video again"
-msgstr "動画全体を作り直す"
-
-msgctxt "ExportSheet"
-msgid "Cuts land exactly where you put them, even in a video that cannot be copied. It takes longer, and the picture changes slightly."
-msgstr "コピーできない動画でも、指定した位置で正確にカットできます。時間がかかり、画質がわずかに変わります。"
 
 msgctxt "ExportStopConfirm"
 msgid "An export is running"
@@ -5873,14 +5853,6 @@ msgctxt "ShortcutState"
 msgid "Play the original, as it was recorded"
 msgstr "元のまま再生"
 
-msgctxt "ShortcutState"
-msgid "Go to the previous cut point (keyframe)"
-msgstr "前の区切り位置（キーフレーム）へ"
-
-msgctxt "ShortcutState"
-msgid "Go to the next cut point (keyframe)"
-msgstr "次の区切り位置（キーフレーム）へ"
-
 msgctxt "Preferences"
 msgid "When a video has a saved position"
 msgstr "再生位置が保存されている動画を開いたとき"
@@ -6103,14 +6075,6 @@ msgid "Open the export settings"
 msgstr "書き出しの設定を開く"
 
 msgctxt "EditPanel"
-msgid "Previous cut point (keyframe): a fast export cuts exactly here"
-msgstr "前の区切り位置（キーフレーム）へ。高速な書き出しで正確に切れる位置です"
-
-msgctxt "EditPanel"
-msgid "Next cut point (keyframe): a fast export cuts exactly here"
-msgstr "次の区切り位置（キーフレーム）へ。高速な書き出しで正確に切れる位置です"
-
-msgctxt "EditPanel"
 msgid "Previous frame"
 msgstr "前のフレームへ"
 
@@ -6227,14 +6191,6 @@ msgid "Its sound is left out. Click to play it."
 msgstr "この動画の音声は外しています。クリックすると再生します。"
 
 msgctxt "OverlayInspector"
-msgid "Moves with keyframes: moving it at another moment adds one. Click to keep it still."
-msgstr "キーフレームで動きます。別の時点で動かすとキーフレームが増えます。クリックすると固定します。"
-
-msgctxt "OverlayInspector"
-msgid "Keep it still. Click to make it move: moving it at another moment then adds a keyframe."
-msgstr "固定しています。クリックすると動かせるようになり、別の時点で動かすとキーフレームが増えます。"
-
-msgctxt "OverlayInspector"
 msgid "Bring forward"
 msgstr "前面へ"
 
@@ -6349,3 +6305,55 @@ msgstr "マスク {0}"
 msgctxt "TrackHeads"
 msgid "Overlay {0}"
 msgstr "重ねる動画 {0}"
+
+msgctxt "ExportSheet"
+msgid "Every frame is made again, not only the parts around the cuts. It takes longer, and the picture changes slightly."
+msgstr "切れ目の前後だけでなく、すべてのコマを作り直します。時間がかかり、画質がわずかに変わります。"
+
+msgctxt "ExportSheet"
+msgid "Only the parts around the cuts are made again, the rest is copied."
+msgstr "切れ目の前後だけを作り直し、残りはそのまま使います。"
+
+msgctxt "ExportSheet"
+msgid "Re-encode the whole video"
+msgstr "動画全体を作り直す"
+
+msgctxt "ExportSheet"
+msgid "The picture is copied as it is."
+msgstr "映像はそのまま使います。"
+
+msgctxt "ExportSheet"
+msgid "The picture is copied as it is. This ffmpeg cannot make parts of it again, so the cuts may move a little."
+msgstr "映像はそのまま使います。この ffmpeg では映像を作り直せないため、切れ目が少しずれることがあります。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again because it has Dolby Vision. It takes longer."
+msgstr "Dolby Vision の動画なので、動画全体を作り直します。時間がかかります。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again because it is interlaced. It takes longer."
+msgstr "インターレースの動画なので、動画全体を作り直します。時間がかかります。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again because it is shown mirrored. It takes longer."
+msgstr "左右反転して表示される動画なので、動画全体を作り直します。時間がかかります。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again because its picture is {0}, not H.264. It takes longer."
+msgstr "映像が H.264 ではなく {0} なので、動画全体を作り直します。時間がかかります。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again because of how its picture is stored. It takes longer."
+msgstr "映像の記録形式の都合で、動画全体を作り直します。時間がかかります。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again because this ffmpeg cannot make parts of it. It takes longer."
+msgstr "この ffmpeg では一部だけを作り直せないため、動画全体を作り直します。時間がかかります。"
+
+msgctxt "OverlayInspector"
+msgid "Keep it still. Click to make it move: moving it at another moment then adds a motion point."
+msgstr "固定しています。クリックすると動かせるようになり、別の時点で動かすと動きの点が増えます。"
+
+msgctxt "OverlayInspector"
+msgid "Moves along its motion points: moving it at another moment adds one. Click to keep it still."
+msgstr "動きの点に沿って動きます。別の時点で動かすと動きの点が増えます。クリックすると固定します。"

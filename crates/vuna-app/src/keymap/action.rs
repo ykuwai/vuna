@@ -141,8 +141,6 @@ named_enum! {
         EditInvert = "edit-invert",
         EditStartHere = "edit-start-here",
         EditEndHere = "edit-end-here",
-        EditKeyframePrev = "edit-keyframe-prev",
-        EditKeyframeNext = "edit-keyframe-next",
         EditUndo = "edit-undo",
         EditRedo = "edit-redo",
         EditPreview = "edit-preview",
@@ -349,8 +347,6 @@ impl Action {
             | A::EditInvert
             | A::EditStartHere
             | A::EditEndHere
-            | A::EditKeyframePrev
-            | A::EditKeyframeNext
             | A::EditUndo
             | A::EditRedo
             | A::EditPreview
@@ -499,8 +495,6 @@ impl Action {
             | A::EditInvert
             | A::EditStartHere
             | A::EditEndHere
-            | A::EditKeyframePrev
-            | A::EditKeyframeNext
             | A::EditUndo
             | A::EditRedo
             | A::EditPreview
@@ -710,8 +704,6 @@ impl Action {
             A::EditSplit => &["X"],
             A::EditStartHere => &["I"],
             A::EditEndHere => &["O"],
-            A::EditKeyframePrev => &["Shift+Left"],
-            A::EditKeyframeNext => &["Shift+Right"],
             A::EditUndo => &["Mod+Z"],
             A::EditRedo if mac => &["Mod+Shift+Z"],
             A::EditRedo => &["Mod+Shift+Z", "Mod+Y"],

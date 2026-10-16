@@ -649,42 +649,6 @@ impl EditList {
     }
 }
 
-/// `t` moved to the nearest of `candidates` (sorted) when one lies within `tolerance`,
-/// otherwise `t` itself. The UI snaps splits to keyframes this way in fast mode.
-pub fn snap(t: f64, candidates: &[f64], tolerance: f64) -> f64 {
-    let i = candidates.partition_point(|c| *c < t);
-    let after = candidates.get(i).copied();
-    let before = i.checked_sub(1).map(|j| candidates[j]);
-    let best = match (before, after) {
-        (Some(b), Some(a)) => {
-            if t - b <= a - t {
-                b
-            } else {
-                a
-            }
-        }
-        (Some(b), None) => b,
-        (None, Some(a)) => a,
-        (None, None) => return t,
-    };
-    if (best - t).abs() <= tolerance {
-        best
-    } else {
-        t
-    }
-}
-
-/// The keyframe before (strictly earlier than `t - 1 ms`) and after (strictly later than
-/// `t + 1 ms`) `t` in sorted `keyframes`, for "previous/next keyframe".
-pub fn neighbour_keyframes(t: f64, keyframes: &[f64]) -> (Option<f64>, Option<f64>) {
-    let lo = keyframes.partition_point(|k| *k < t - 0.001);
-    let hi = keyframes.partition_point(|k| *k <= t + 0.001);
-    (
-        lo.checked_sub(1).map(|i| keyframes[i]),
-        keyframes.get(hi).copied(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1009,23 +973,5 @@ mod tests {
         e.edit_audio(|a| a.set_muted(id, true));
         assert_eq!(e.tail(), 0.0);
         assert_eq!(e.output_time(500.0), 100.0);
-    }
-
-    #[test]
-    fn snap_and_neighbours() {
-        let k = [1.0, 2.0, 4.0, 8.0];
-        assert_eq!(snap(2.2, &k, 0.5), 2.0);
-        assert_eq!(snap(3.1, &k, 1.0), 4.0);
-        assert_eq!(snap(3.1, &k, 0.5), 3.1);
-        assert_eq!(snap(0.2, &k, 1.0), 1.0);
-        assert_eq!(snap(9.0, &k, 1.0), 8.0);
-        assert_eq!(snap(3.0, &k, 1.0), 2.0);
-        assert_eq!(snap(5.0, &[], 1.0), 5.0);
-        assert_eq!(neighbour_keyframes(3.0, &k), (Some(2.0), Some(4.0)));
-        assert_eq!(neighbour_keyframes(4.0, &k), (Some(2.0), Some(8.0)));
-        assert_eq!(neighbour_keyframes(4.0005, &k), (Some(2.0), Some(8.0)));
-        assert_eq!(neighbour_keyframes(0.5, &k), (None, Some(1.0)));
-        assert_eq!(neighbour_keyframes(9.0, &k), (Some(8.0), None));
-        assert_eq!(neighbour_keyframes(1.0, &[]), (None, None));
     }
 }

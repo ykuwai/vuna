@@ -1449,7 +1449,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut e, _) = remembering(dir.path());
         e.exact_ok = true;
-        assert_eq!(e.effective(), vuna_videoedit::Precision::Fast);
+        // No plan yet: a copy is not known to be exact, so the whole video is made again.
+        assert_eq!(e.effective(), vuna_videoedit::Precision::Exact);
         e.masks.add(3.0, 60.0, 720.0);
         assert_eq!(e.effective(), vuna_videoedit::Precision::Exact);
         e.exact_ok = false;

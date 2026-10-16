@@ -35,7 +35,7 @@ use crate::app::App;
 use crate::chapter_thumbs::ChapterThumbs;
 use crate::sync::MutexExt;
 use crate::{
-    AppWindow, EditMark, EditSegment, EditThumb, ExportProblem, VideoEditRow, VideoEditState,
+    AppWindow, EditSegment, EditThumb, ExportProblem, VideoEditRow, VideoEditState,
     VideoEditsState,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -45,10 +45,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use vuna_core::{Clock, MediaId, PlayerCommand, SeekTarget, TabId};
-use vuna_videoedit::edl::{neighbour_keyframes, snap};
 use vuna_videoedit::{
     Backend, CancelFlag, EditList, EditState, EditStore, ExportError, ExportJob, ExportPlan,
-    ExportRequest, ExportResult, Ffmpeg, MediaIndex, Peaks, PlanError, PlanOptions, PlanWarning,
+    ExportRequest, ExportResult, Ffmpeg, MediaIndex, Peaks, PlanError, PlanOptions,
     Precision, Sidecar, StreamKind, TempLedger, VerifyProblem, naming, plan_with_masks, sidecar,
 };
 
@@ -71,10 +70,6 @@ const MIN_SPAN: f64 = 2.0;
 const CACHED_INDEXES: usize = 3;
 /// How long a preview's skip waits for its seek before trying again.
 const SKIP_RETRY: Duration = Duration::from_millis(400);
-/// Keyframe ticks are drawn only when they are at least this far apart on average (px).
-const TICK_ROOM: f64 = 8.0;
-/// Snapping a split to a keyframe in fast mode, within this many pixels of the strip.
-const SNAP_PX: f64 = 6.0;
 /// The shortest range the edge handles leave, seconds.
 const MIN_RANGE: f64 = 0.2;
 /// The question before closing stops an export ignores its stopping button this long after it
@@ -149,6 +144,27 @@ struct RangePlay {
     arrived: bool,
 }
 
+/// Why a video cannot be made again in pieces, as the export sheet says it
+/// (`VideoEditState.reencode-why`): 1 its picture is not H.264, 2 interlaced, 3 Dolby Vision,
+/// 4 mirrored, 5 how its picture is stored, 6 this ffmpeg cannot; 0 when it can (`smart` is the
+/// tools' answer).
+fn reencode_reason(info: &vuna_videoedit::StreamInfo, smart: Option<&str>) -> i32 {
+    let Some(why) = smart else { return 0 };
+    if info.codec != "h264" {
+        1
+    } else if matches!(info.field_order.as_deref(), Some("tt" | "bb" | "tb" | "bt")) {
+        2
+    } else if info.dolby_vision {
+        3
+    } else if info.mirrored {
+        4
+    } else if why.contains("ffmpeg") {
+        6
+    } else {
+        5
+    }
+}
+
 /// A range dragged from `a` to `b` in either direction: ordered, within the timeline `[0, total]`.
 fn ordered_range(a: f64, b: f64, total: f64) -> (f64, f64) {
     let (a, b) = (a.clamp(0.0, total), b.clamp(0.0, total));
@@ -174,7 +190,6 @@ struct Editor {
     load: Arc<Mutex<Load>>,
     load_cancel: CancelFlag,
     index: Option<Arc<MediaIndex>>,
-    keyframes: Vec<f64>,
     frame: f64,
     /// How the export is made is chosen by itself (see [`Editor::effective`]). Only the
     /// advanced choice to make the whole video again is the user's.
@@ -183,6 +198,10 @@ struct Editor {
     strip_location: bool,
     smart_ok: bool,
     exact_ok: bool,
+    /// Why the video cannot be made again in pieces (`VideoEditState.reencode-why`, 0 when it
+    /// can), and its picture's codec, for the sheet's plain words.
+    smart_why: i32,
+    codec: String,
     /// Plans for the estimates, made when the edit list or the index changes.
     plans: [Option<Result<ExportPlan, PlanError>>; 3],
     plans_for: u64,
@@ -492,12 +511,13 @@ impl Editor {
             load,
             load_cancel,
             index: None,
-            keyframes: Vec::new(),
             frame: 1.0 / 30.0,
             reencode_all: false,
             strip_location: false,
             smart_ok: false,
             exact_ok: false,
+            smart_why: 0,
+            codec: String::new(),
             plans: [None, None, None],
             plans_for: u64::MAX,
             selected: Vec::new(),
@@ -544,26 +564,43 @@ impl Editor {
         matches!(self.job, Job::Running(_))
     }
 
-    /// How the export is made, without asking anyone. Cuts that land on keyframes are copied as
-    /// they are and only the moments around the other cuts are made again (smart). When that is
-    /// not possible for this video or this ffmpeg the copy is cut at keyframes (fast). Making
-    /// the whole video again is only used when it was asked for in the advanced options.
+    /// How the export is made, without asking anyone. The cuts are always where the user put
+    /// them: the picture is copied as it is when nothing needs making again (only the sound
+    /// changed, or every cut falls where a copy can start); else only the moments around the
+    /// cuts (and masks, videos over the picture) are made again and the rest copied (smart); a
+    /// video that cannot be made again in pieces is made again whole (exact). A copy whose cuts
+    /// move is only the last resort, for an ffmpeg that cannot make the picture at all. Making the
+    /// whole video again is also the advanced option.
     fn effective(&self) -> Precision {
         if self.reencode_all && self.exact_ok {
             Precision::Exact
+        } else if self.copy_is_exact() {
+            Precision::Fast
         } else if self.smart_ok && matches!(self.plans[1], Some(Ok(_))) {
             Precision::Smart
-        } else if (!self.masks.is_empty()
-            || !self.edl.overlays().is_empty()
-            || self.edl.tail() > 0.0)
-            && self.exact_ok
-        {
-            // Masks, videos over the picture (and a picture after the end) are made by
-            // re-encoding: without smart pieces, everything is made again.
+        } else if self.exact_ok {
             Precision::Exact
         } else {
             Precision::Fast
         }
+    }
+
+    /// The plain copy gives exactly the edit: every kept part starts and ends where it was put
+    /// (within half a frame; the end of the video counts as put), nothing is merged, and there
+    /// is nothing to draw on the picture.
+    fn copy_is_exact(&self) -> bool {
+        let half = self.frame * 0.5;
+        let total = self.edl.duration();
+        self.masks.is_empty()
+            && self.edl.overlays().is_empty()
+            && self.edl.tail() <= 0.0
+            && self.fast_plan().is_some_and(|p| {
+                p.warnings.is_empty()
+                    && p.kept.iter().all(|k| {
+                        let ((ra, rb), (ea, eb)) = (k.requested, k.effective);
+                        (ea - ra).abs() <= half && ((eb - rb).abs() <= half || rb >= total - half)
+                    })
+            })
     }
 
     fn load_state(&self) -> i32 {
@@ -611,7 +648,6 @@ impl Editor {
             }
             self.start_over();
         }
-        self.keyframes = index.keyframes();
         self.frame = index.frame_duration().unwrap_or(1.0 / 30.0);
         // mpv's duration and the container's can differ a little; the index decides.
         if (index.duration_secs - self.edl.duration()).abs() > 0.05
@@ -623,8 +659,14 @@ impl Editor {
             self.view = (0.0, index.duration_secs);
         }
         if let Ok(tools) = find_tools() {
-            self.smart_ok = tools.supports(Precision::Smart, &index).is_ok();
+            let smart = tools.supports(Precision::Smart, &index);
+            self.smart_ok = smart.is_ok();
             self.exact_ok = tools.supports(Precision::Exact, &index).is_ok();
+            if let Some(v) = index.main_video() {
+                let info = &index.streams[v];
+                self.codec = info.codec.to_uppercase();
+                self.smart_why = reencode_reason(info, smart.err().as_deref());
+            }
         }
         let has_audio = index
             .streams
@@ -832,7 +874,7 @@ impl Editor {
 
     /// I: the range to keep starts here (it is only remembered until O).
     fn mark_range_start(&mut self, position: f64) {
-        let at = self.snapped(position);
+        let at = position;
         if self.mark_in != Some(at) {
             self.mark_in = Some(at);
             self.version += 1;
@@ -843,7 +885,7 @@ impl Editor {
     /// no in-point is set; the ends are swapped when O comes first). The first range keeps only
     /// itself, every later one joins what is kept already. One undo step.
     fn keep_range_to(&mut self, position: f64) {
-        let end = self.snapped(position);
+        let end = position;
         let start = self.mark_in.take().unwrap_or(0.0);
         let (from, to) = if start <= end {
             (start, end)
@@ -857,11 +899,10 @@ impl Editor {
         self.changed();
     }
 
-    /// The range dragged on the strip, ends swapped when needed and put onto close keyframes.
+    /// The range dragged on the strip, ends swapped when needed, exactly where it was dragged.
     /// A range too short to see is no range.
     fn set_range(&mut self, a: f64, b: f64) {
         let (a, b) = ordered_range(a, b, self.edl.duration());
-        let (a, b) = (self.snapped(a), self.snapped(b));
         let range = (b - a > self.frame * 0.5).then_some((a, b));
         self.range_edge = None;
         if self.range != range {
@@ -880,12 +921,12 @@ impl Editor {
         }
     }
 
-    /// An edge of the dragged range (1 the start, 2 the end) taken to `t`: put onto a close
-    /// keyframe in fast mode, and never closer to the other edge than [`MIN_RANGE`].
+    /// An edge of the dragged range (1 the start, 2 the end) taken to `t`, never closer to the
+    /// other edge than [`MIN_RANGE`].
     fn set_range_edge(&mut self, edge: i32, t: f64) {
         let Some(range) = self.range else { return };
         let total = self.edl.duration();
-        let t = self.snapped(t.clamp(0.0, total));
+        let t = t.clamp(0.0, total);
         let moved = moved_edge(range, edge, t, total, MIN_RANGE);
         self.range_edge = Some(edge);
         if moved != range {
@@ -987,16 +1028,6 @@ impl Editor {
         } else {
             self.selected.clone()
         }
-    }
-
-    /// A time put on the strip: when cuts can only land on keyframes it goes onto a close one,
-    /// since that cut is exact.
-    fn snapped(&self, t: f64) -> f64 {
-        if self.effective() != Precision::Fast {
-            return t;
-        }
-        let tolerance = SNAP_PX * (self.view.1 - self.view.0) / self.strip_px.max(1.0);
-        snap(t, &self.keyframes, tolerance.min(self.frame * 3.0))
     }
 
     fn set_view(&mut self, start: f64, span: f64) {
@@ -1476,7 +1507,7 @@ impl App {
         let mut step: Option<bool> = None;
         match key {
             EditKey::Split => {
-                let at = e.snapped(position);
+                let at = position;
                 if let Some(i) = e.edl.split(at) {
                     // The part after the playhead is chosen, ready to be removed.
                     e.select(vec![if position >= at {
@@ -1533,14 +1564,6 @@ impl App {
             EditKey::FramePrev | EditKey::FrameNext => {
                 e.previewing = false;
                 step = Some(key == EditKey::FrameNext);
-            }
-            EditKey::KeyframePrev | EditKey::KeyframeNext => {
-                let (before, after) = neighbour_keyframes(position, &e.keyframes);
-                seek = if key == EditKey::KeyframePrev {
-                    before
-                } else {
-                    after
-                };
             }
             // The last change of the cuts or of the masks, whichever came last.
             EditKey::Undo => {
@@ -2415,17 +2438,6 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         })
         .collect();
     st.set_segments(ModelRc::new(VecModel::from(segments)));
-    let visible: Vec<f32> = {
-        let lo = e.keyframes.partition_point(|k| *k < a);
-        let hi = e.keyframes.partition_point(|k| *k <= b);
-        let n = hi.saturating_sub(lo);
-        if n > 0 && e.strip_px / (n as f64) >= TICK_ROOM {
-            e.keyframes[lo..hi].iter().map(|k| *k as f32).collect()
-        } else {
-            Vec::new()
-        }
-    };
-    st.set_keyframes(ModelRc::new(VecModel::from(visible)));
     st.set_has_selection(!e.selected.is_empty());
     st.set_selected_count(e.selected.len() as i32);
     st.set_mark_in(e.mark_in.map_or(-1.0, |t| t as f32));
@@ -2451,39 +2463,6 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_cut_points(cut_points_text(&e.edl.cut_points()).into());
     st.set_full_length(Clock(total).to_string().into());
 
-    // The marks of fast mode: where the cuts really land.
-    let mut marks = Vec::new();
-    let mut merged = 0;
-    if let Some(p) = e.fast_plan() {
-        let half = e.frame * 0.5;
-        for k in &p.kept {
-            let ((ra, rb), (ea, eb)) = (k.requested, k.effective);
-            if (ea - ra).abs() > half {
-                marks.push(EditMark {
-                    from: ra as f32,
-                    at: ea as f32,
-                    extra: ea < ra,
-                });
-            }
-            if (eb - rb).abs() > half && rb < total - half {
-                marks.push(EditMark {
-                    from: rb as f32,
-                    at: eb as f32,
-                    extra: eb > rb,
-                });
-            }
-        }
-        merged = p
-            .warnings
-            .iter()
-            .filter(|w| matches!(w, PlanWarning::MergedCut { .. }))
-            .count();
-    }
-    if precision != Precision::Fast {
-        marks.clear();
-    }
-    st.set_marks(ModelRc::new(VecModel::from(marks)));
-    st.set_merged(merged as i32);
 
     // The sheet.
     st.set_sheet_open(e.sheet_open);
@@ -2493,6 +2472,15 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         Precision::Exact => 2,
     });
     st.set_smart_ok(e.smart_ok && matches!(e.plans[1], Some(Ok(_))));
+    // Copied although a cut needs making again: this ffmpeg cannot (the cuts move a little).
+    st.set_cuts_move(precision == Precision::Fast && e.edl.is_modified() && !e.copy_is_exact());
+    // Made again whole without being asked: why, in plain words.
+    st.set_reencode_why(if precision == Precision::Exact && !e.reencode_all {
+        if e.smart_why == 0 { 5 } else { e.smart_why }
+    } else {
+        0
+    });
+    st.set_codec(e.codec.clone().into());
     st.set_exact_ok(e.exact_ok);
     st.set_reencode_all(e.reencode_all && e.exact_ok);
     st.set_strip_location(e.strip_location);
@@ -2773,8 +2761,6 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_invert(handle(app, |a| a.video_edit_key(EditKey::Invert)));
     st.on_start_here(handle(app, |a| a.video_edit_key(EditKey::StartHere)));
     st.on_end_here(handle(app, |a| a.video_edit_key(EditKey::EndHere)));
-    st.on_prev_keyframe(handle(app, |a| a.video_edit_key(EditKey::KeyframePrev)));
-    st.on_next_keyframe(handle(app, |a| a.video_edit_key(EditKey::KeyframeNext)));
     st.on_prev_frame(handle(app, |a| a.video_edit_key(EditKey::FramePrev)));
     st.on_next_frame(handle(app, |a| a.video_edit_key(EditKey::FrameNext)));
     st.on_undo(handle(app, |a| a.video_edit_key(EditKey::Undo)));
@@ -3281,19 +3267,6 @@ mod tests {
     }
 
     #[test]
-    fn a_time_snaps_to_a_keyframe_only_in_fast_mode() {
-        let mut e = editor(1);
-        e.keyframes = vec![10.0, 20.0];
-        e.strip_px = 600.0;
-        e.view = (0.0, 60.0);
-        assert_eq!(e.snapped(10.05), 10.0);
-        assert_eq!(e.snapped(14.0), 14.0);
-        e.exact_ok = true;
-        e.reencode_all = true;
-        assert_eq!(e.snapped(10.05), 10.05);
-    }
-
-    #[test]
     fn a_range_dragged_either_way_is_the_same_range() {
         // Right to left gives the smaller time first: Play starts at the start.
         assert_eq!(ordered_range(30.0, 12.0, 60.0), (12.0, 30.0));
@@ -3407,30 +3380,95 @@ mod tests {
         let mut none = editor(1);
         none.set_range_edge(1, 3.0);
         assert_eq!(none.range, None);
-        // In fast mode an edge lands on a keyframe close to it, still apart from the other.
+        // An edge is exactly where it was dragged (no keyframe pulls it).
         let mut k = editor(1);
-        k.keyframes = vec![10.0, 20.0];
-        k.strip_px = 600.0;
-        k.view = (0.0, 60.0);
         k.set_range(10.0, 20.0);
-        k.set_range_edge(2, 10.05);
-        assert_eq!(k.range, Some((10.0, 10.2)));
         k.set_range_edge(2, 19.95);
-        assert_eq!(k.range, Some((10.0, 20.0)));
+        assert_eq!(k.range, Some((10.0, 19.95)));
+        k.set_range_edge(1, 10.05);
+        assert_eq!(k.range, Some((10.05, 19.95)));
+    }
+
+    /// A plan of `precision` keeping `kept`: (asked for, where it lands).
+    fn plan_of(precision: Precision, kept: &[((f64, f64), (f64, f64))]) -> ExportPlan {
+        ExportPlan {
+            precision,
+            kept: kept
+                .iter()
+                .map(|&(requested, effective)| vuna_videoedit::plan::KeptPlan {
+                    requested,
+                    effective,
+                    out_start: 0.0,
+                })
+                .collect(),
+            streams: Vec::new(),
+            video_pieces: Vec::new(),
+            audio_streams: Vec::new(),
+            chapters: Vec::new(),
+            duration: 1.0,
+            estimated_bytes: 1,
+            seek_to: None,
+            warnings: Vec::new(),
+            identity: false,
+            audio_mix: None,
+            masks: Vec::new(),
+            overlays: Vec::new(),
+        }
     }
 
     #[test]
-    fn the_export_is_made_the_best_way_without_asking() {
+    fn the_export_is_made_the_best_way_without_asking_and_cuts_stay_where_they_are() {
         let mut e = editor(1);
-        // Nothing is known yet, or smart cutting is not possible: cuts go to keyframes.
+        // Nothing is known yet and nothing can be made again: a copy is all there is.
         assert_eq!(e.effective(), Precision::Fast);
+        // A copy that lands where the cuts are (on keyframes, or only the sound changed): copy.
+        e.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 20.0))])));
         e.exact_ok = true;
+        e.smart_ok = true;
+        e.plans[1] = Some(Ok(plan_of(Precision::Smart, &[((0.0, 20.0), (0.0, 20.0))])));
+        assert!(e.copy_is_exact());
         assert_eq!(e.effective(), Precision::Fast);
-        // Making the whole video again is only used when asked for, and only if it can be done.
-        e.reencode_all = true;
+        // A cut a copy would move: only the moments around it are made again.
+        e.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 21.5))])));
+        assert!(!e.copy_is_exact());
+        assert_eq!(e.effective(), Precision::Smart);
+        // A video that cannot be made again in pieces: made again whole, never moved cuts.
+        e.smart_ok = false;
         assert_eq!(e.effective(), Precision::Exact);
+        // Only an ffmpeg that cannot make the picture at all copies with the cuts moved.
         e.exact_ok = false;
         assert_eq!(e.effective(), Precision::Fast);
+        // A mask needs making again even where the copy would be exact.
+        e.exact_ok = true;
+        e.smart_ok = true;
+        e.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 20.0))])));
+        e.masks.add(2.0, 60.0, 720.0);
+        assert!(!e.copy_is_exact());
+        assert_eq!(e.effective(), Precision::Smart);
+        // The advanced option: everything made again.
+        e.reencode_all = true;
+        assert_eq!(e.effective(), Precision::Exact);
+    }
+
+    #[test]
+    fn the_sheet_says_in_plain_words_why_a_video_is_made_again_whole() {
+        let info = |codec: &str| vuna_videoedit::StreamInfo {
+            codec: codec.into(),
+            ..Default::default()
+        };
+        assert_eq!(reencode_reason(&info("h264"), None), 0);
+        assert_eq!(reencode_reason(&info("hevc"), Some("the video is hevc")), 1);
+        let mut i = info("h264");
+        i.field_order = Some("tt".into());
+        assert_eq!(reencode_reason(&i, Some("interlaced")), 2);
+        let mut i = info("h264");
+        i.mirrored = true;
+        assert_eq!(reencode_reason(&i, Some("mirrored")), 4);
+        assert_eq!(
+            reencode_reason(&info("h264"), Some("this ffmpeg has no libx264 encoder")),
+            6
+        );
+        assert_eq!(reencode_reason(&info("h264"), Some("needs 8 bit 4:2:0")), 5);
     }
 
     #[test]

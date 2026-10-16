@@ -178,8 +178,6 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         hints.set_edit_invert(label(Action::EditInvert).into());
         hints.set_edit_start(label(Action::EditStartHere).into());
         hints.set_edit_end(label(Action::EditEndHere).into());
-        hints.set_edit_key_prev(label(Action::EditKeyframePrev).into());
-        hints.set_edit_key_next(label(Action::EditKeyframeNext).into());
         // The frame steps (`,` and `.`) are the editor's own while editing (keys.rs).
         hints.set_edit_frame_prev(label(Action::FrameBack).into());
         hints.set_edit_frame_next(label(Action::FrameForward).into());

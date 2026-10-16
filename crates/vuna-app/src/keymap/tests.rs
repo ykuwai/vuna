@@ -225,18 +225,6 @@ fn documented(mac: bool) -> Vec<Case> {
         case("x", NONE, EDITING, Action::EditSplit),
         case("i", NONE, EDITING, Action::EditStartHere),
         case("o", NONE, EDITING, Action::EditEndHere),
-        case(
-            &key(SlintKey::LeftArrow),
-            SHIFT,
-            EDITING,
-            Action::EditKeyframePrev,
-        ),
-        case(
-            &key(SlintKey::RightArrow),
-            SHIFT,
-            EDITING,
-            Action::EditKeyframeNext,
-        ),
         case("z", CMD, EDITING, Action::EditUndo),
         case("Z", CMD_SHIFT, EDITING, Action::EditRedo),
         case("p", NONE, EDITING, Action::EditPreview),
