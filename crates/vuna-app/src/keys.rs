@@ -336,6 +336,9 @@ fn perform(app: &mut App, action: Action) {
         A::SeekForward10 => app.skip(10.0),
         A::SeekBack60 => app.skip(-60.0),
         A::SeekForward60 => app.skip(60.0),
+        // In the video editor the arrows step one frame: cuts are placed frame by frame there.
+        A::SeekBack5 if app.video_editing() => app.video_edit_key(EditKey::FramePrev),
+        A::SeekForward5 if app.video_editing() => app.video_edit_key(EditKey::FrameNext),
         A::SeekBack5 => app.skip(-5.0),
         A::SeekForward5 => app.skip(5.0),
         A::ChapterPrev => app.jump_marker(-1),
@@ -359,6 +362,8 @@ fn perform(app: &mut App, action: Action) {
         A::SubtitlesToggle => app.toggle_subtitles_with_bezel(),
         A::BookmarkAdd => app.favorite_scene_with_bezel(),
         A::FavoriteToggle => app.toggle_favorite_current(),
+        // The video editor stays on its video: the next and previous videos wait until it closes.
+        A::NextVideo | A::PrevVideo if app.video_editing() => {}
         A::NextVideo => next_video(app),
         A::PrevVideo => previous_video(app),
         A::ChapterAdd => app.add_chapter_here(),

@@ -4036,14 +4036,6 @@ msgid "Keep the range up to here"
 msgstr "ここまでの範囲を残す"
 
 msgctxt "ShortcutState"
-msgid "Go to the previous keyframe"
-msgstr "前のキーフレームへ"
-
-msgctxt "ShortcutState"
-msgid "Go to the next keyframe"
-msgstr "次のキーフレームへ"
-
-msgctxt "ShortcutState"
 msgid "Undo an edit"
 msgstr "編集を元に戻す"
 
@@ -4054,14 +4046,6 @@ msgstr "編集をやり直す"
 msgctxt "ShortcutState"
 msgid "Preview the edit: removed parts skipped, the edited sound"
 msgstr "編集後をプレビュー(削除部分を飛ばし、編集した音で再生)"
-
-msgctxt "EditPanel"
-msgid "Previous keyframe"
-msgstr "前のキーフレームへ"
-
-msgctxt "EditPanel"
-msgid "Next keyframe"
-msgstr "次のキーフレームへ"
 
 msgctxt "EditPanel"
 msgid "Undo"
@@ -4086,19 +4070,6 @@ msgstr "拡大"
 msgctxt "EditPanel"
 msgid "Close the editor"
 msgstr "編集を閉じる"
-
-msgctxt "EditPanel"
-msgid "Using {0} part, {1} in all (the original is {2})"
-msgid_plural "Using {0} parts, {1} in all (the original is {2})"
-msgstr[0] "{0} 区間を使って合計 {1}（元は {2}）"
-
-msgctxt "EditPanel"
-msgid "Write a copy…"
-msgstr "コピーを書き出す…"
-
-msgctxt "EditPanel"
-msgid "Opens the details first. A new file is written next to the original, which is never overwritten."
-msgstr "まず内容を確かめます。元の動画と同じフォルダに新しいファイルを書き出し、元の動画は上書きしません。"
 
 msgctxt "EditPanel"
 msgid "The part to use starts at {0}. Go to where it ends and press {1}."
@@ -4142,7 +4113,7 @@ msgstr "もう一度探す"
 
 msgctxt "ExportSheet"
 msgid "Cut at {0}"
-msgstr "切る位置 {0}"
+msgstr "カット位置 {0}"
 
 msgctxt "ExportSheet"
 msgid "under 1 MB"
@@ -4158,7 +4129,7 @@ msgstr "約 {0} MB"
 
 msgctxt "ExportSheet"
 msgid "a moment"
-msgstr "すぐ"
+msgstr "数秒"
 
 msgctxt "ExportSheet"
 msgid "about {0} s"
@@ -4186,11 +4157,11 @@ msgstr "このフォルダには書き込めません。"
 
 msgctxt "ExportSheet"
 msgid "There are too many parts. Up to {0} kept parts can be exported."
-msgstr "分けた部分が多すぎます。残す部分は {0} か所までです。"
+msgstr "区間が多すぎます。使う区間は {0} か所までです。"
 
 msgctxt "ExportSheet"
 msgid "Nothing is kept."
-msgstr "残す部分がありません。"
+msgstr "使う区間がありません。"
 
 msgctxt "ExportSheet"
 msgid "ffmpeg was not found."
@@ -4198,7 +4169,7 @@ msgstr "ffmpeg が見つかりません。"
 
 msgctxt "ExportSheet"
 msgid "The export failed. No file was made, and the original is unchanged."
-msgstr "書き出しに失敗しました。ファイルは作られず、元の動画もそのままです。"
+msgstr "書き出しに失敗しました。ファイルは作られず、元の動画も変わっていません。"
 
 msgctxt "ExportSheet"
 msgid "The export was stopped. No file was made."
@@ -4210,7 +4181,7 @@ msgstr "{0}%"
 
 msgctxt "ExportSheet"
 msgid "The check after exporting found something unusual. Play it once to make sure."
-msgstr "書き出し後の確認で気になる点がありました。一度再生して確かめてください。"
+msgstr "書き出し後の確認で気になる点が見つかりました。一度再生して確かめてください。"
 
 msgctxt "ExportSheet"
 msgid "Show in folder"
@@ -4273,41 +4244,24 @@ msgid "A track of the original is missing."
 msgstr "元の動画にあったトラックの一部が入っていません。"
 
 msgctxt "ExportSheet"
-msgid "Writing the copy"
-msgstr "コピーを書き出しています"
-
-msgctxt "ExportSheet"
-msgid "Copy written"
-msgstr "コピーを書き出しました"
-
-msgctxt "ExportSheet"
-msgid "Write a copy"
-msgstr "コピーを書き出す"
-
-msgctxt "ExportSheet"
-msgid "Using {0} part, {1} in all"
-msgid_plural "Using {0} parts, {1} in all"
-msgstr[0] "{0} 区間を使って、合計 {1}"
-
-msgctxt "ExportSheet"
 msgid "The picture is copied as it is. Only the moments around cuts that miss a keyframe are made again."
-msgstr "映像と音声はそのまま写し、キーフレームに合わない切れ目のまわりだけを作り直します。"
+msgstr "映像はそのまま使い、キーフレームからずれたカット位置の前後だけを作り直します。"
 
 msgctxt "ExportSheet"
 msgid "The picture is copied as it is. The cuts move a little, to the nearest keyframes."
-msgstr "映像と音声をそのまま写します。切れ目は近くのキーフレームへ少しずれます。"
+msgstr "映像はそのまま使います。カット位置は近くのキーフレームまで少しずれます。"
 
 msgctxt "ExportSheet"
 msgid "{0} of the unused parts are shorter than the distance between keyframes and stay in."
-msgstr "使わない区間のうち {0} か所は、キーフレームの間隔より短いため、残ります。"
+msgstr "使わない区間のうち {0} か所は、キーフレームの間隔より短いため残ります。"
 
 msgctxt "ExportSheet"
 msgid "A copy is written as {0} next to the original. The original is never changed or overwritten."
-msgstr "元の動画と同じフォルダに {0} として書き出します。元の動画は変更も上書きもしません。"
+msgstr "元の動画と同じフォルダに「{0}」として保存します。元の動画は変更されません。"
 
 msgctxt "ExportSheet"
 msgid "More options"
-msgstr "詳細な設定"
+msgstr "詳細設定"
 
 msgctxt "ExportSheet"
 msgid "Make the whole video again"
@@ -4315,11 +4269,7 @@ msgstr "動画全体を作り直す"
 
 msgctxt "ExportSheet"
 msgid "Cuts land exactly where you put them, even in a video that cannot be copied. It takes longer, and the picture changes slightly."
-msgstr "コピーできない動画でも、指定した位置ぴったりで切れます。時間がかかり、画質がわずかに変わります。"
-
-msgctxt "ExportSheet"
-msgid "Write the copy"
-msgstr "書き出す"
+msgstr "コピーできない動画でも、指定した位置で正確にカットできます。時間がかかり、画質がわずかに変わります。"
 
 msgctxt "ExportStopConfirm"
 msgid "An export is running"
@@ -5654,11 +5604,11 @@ msgstr "閉じる"
 
 msgctxt "ExportSheet"
 msgid "The picture is copied as it is. Only the sound is made again."
-msgstr "映像はそのままコピーし、音だけを作り直します。"
+msgstr "映像はそのまま使い、音声だけを作り直します。"
 
 msgctxt "ExportSheet"
 msgid "The sound is made again from the original and the sounds under the picture."
-msgstr "音は元の音と、映像の下に置いた音から作り直します。"
+msgstr "音声は、元の音声と追加した音声を合わせて作り直します。"
 
 msgctxt "EditPanel"
 msgid "Split at the playhead"
@@ -5891,6 +5841,14 @@ msgctxt "ShortcutState"
 msgid "Play the original, as it was recorded"
 msgstr "元のまま再生"
 
+msgctxt "ShortcutState"
+msgid "Go to the previous cut point (keyframe)"
+msgstr "前の区切り位置（キーフレーム）へ"
+
+msgctxt "ShortcutState"
+msgid "Go to the next cut point (keyframe)"
+msgstr "次の区切り位置（キーフレーム）へ"
+
 msgctxt "Preferences"
 msgid "When a video has a saved position"
 msgstr "再生位置が保存されている動画を開いたとき"
@@ -6104,13 +6062,61 @@ msgctxt "EditPanel"
 msgid "Add a video over the picture at the playhead"
 msgstr "再生位置に動画を重ねる"
 
+msgctxt "EditPanel"
+msgid "Result: {0} (original {1})"
+msgstr "全体 {0}（元は {1}）"
+
+msgctxt "EditPanel"
+msgid "Export…"
+msgstr "書き出し…"
+
+msgctxt "EditPanel"
+msgid "Open the export settings"
+msgstr "書き出しの設定を開く"
+
+msgctxt "EditPanel"
+msgid "Previous cut point (keyframe): a fast export cuts exactly here"
+msgstr "前の区切り位置（キーフレーム）へ。高速な書き出しで正確に切れる位置です"
+
+msgctxt "EditPanel"
+msgid "Next cut point (keyframe): a fast export cuts exactly here"
+msgstr "次の区切り位置（キーフレーム）へ。高速な書き出しで正確に切れる位置です"
+
+msgctxt "EditPanel"
+msgid "Previous frame"
+msgstr "前のフレームへ"
+
+msgctxt "EditPanel"
+msgid "Next frame"
+msgstr "次のフレームへ"
+
 msgctxt "ExportSheet"
 msgid "The moments with a video over the picture are made again too."
-msgstr "動画を重ねた部分も作り直します。"
+msgstr "動画を重ねた場面も作り直します。"
 
 msgctxt "ExportSheet"
 msgid "A video placed over the picture is missing: {0}"
 msgstr "重ねる動画 {0} が見つかりません。"
+
+msgctxt "ExportSheet"
+msgid "Exporting"
+msgstr "書き出しています"
+
+msgctxt "ExportSheet"
+msgid "Exported"
+msgstr "書き出しました"
+
+msgctxt "ExportSheet"
+msgid "Export"
+msgstr "書き出す"
+
+msgctxt "ExportSheet"
+msgid "Result: {0} (original {1})"
+msgstr "全体 {0}（元は {1}）"
+
+msgctxt "ExportSheet"
+msgid "Length: {0}"
+msgstr "長さ {0}"
 
 msgctxt "SoundMessage"
 msgid "{0} has no picture that can be placed over the video."

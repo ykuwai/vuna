@@ -180,6 +180,9 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         hints.set_edit_end(label(Action::EditEndHere).into());
         hints.set_edit_key_prev(label(Action::EditKeyframePrev).into());
         hints.set_edit_key_next(label(Action::EditKeyframeNext).into());
+        // While editing, the 5 s seeks step one frame (keys.rs).
+        hints.set_edit_frame_prev(label(Action::SeekBack5).into());
+        hints.set_edit_frame_next(label(Action::SeekForward5).into());
         hints.set_edit_undo(label(Action::EditUndo).into());
         hints.set_edit_redo(label(Action::EditRedo).into());
         hints.set_edit_preview(label(Action::EditPreview).into());
