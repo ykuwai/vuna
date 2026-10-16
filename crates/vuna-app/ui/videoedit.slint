@@ -331,6 +331,13 @@ component PartLabel inherits Rectangle {
     }
 }
 
+// Small print of a panel, wrapped.
+component Note inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-small;
+    wrap: word-wrap;
+}
+
 // The sheet over the band's right end: how the export is made and why, then its progress and result.
 component ExportSheet inherits Inspector {
     callback focus-keys;
@@ -361,6 +368,10 @@ component ExportSheet inherits Inspector {
     }
     // The advanced option, folded away until asked for (or while it is on).
     property <bool> more-open;
+    // The settings are shown (nothing exported yet, or it failed or was stopped); the file is
+    // made.
+    property <bool> asking: VideoEditState.job == 0 || VideoEditState.job >= 4;
+    property <bool> done: VideoEditState.job == 2 || VideoEditState.job == 3;
     function problem-text(p: ExportProblem) -> string {
         if p.kind == 0 {
             return @tr("It is {0} long instead of the planned {1}.", p.a, p.b);
@@ -392,35 +403,31 @@ component ExportSheet inherits Inspector {
         return @tr("A track of the original is missing.");
     }
 
-
     Text {
-        text: VideoEditState.job == 1 ? @tr("Exporting") : VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Exported") : @tr("Export settings");
+        text: VideoEditState.job == 1 ? @tr("Exporting") : root.done ? @tr("Exported") : @tr("Export settings");
         color: Theme.text;
         font-size: Theme.font-lead;
         font-weight: 600;
     }
 
     // ---- what is kept ----
-    if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
+    if root.asking: VerticalLayout {
         spacing: 2px;
         Text {
             text: VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.result-length, VideoEditState.full-length) : @tr("Length: {0}", VideoEditState.result-length);
             color: Theme.text;
             font-size: Theme.font-body;
         }
-        if VideoEditState.cut-points != "": Text {
+        if VideoEditState.cut-points != "": Note {
             text: @tr("Cut at {0}", VideoEditState.cut-points);
-            color: Theme.text-muted;
-            font-size: Theme.font-small;
             width: root.width - 32px;
-            wrap: word-wrap;
         }
     }
 
     // ---- how it is made: decided by itself, said in one line ----
-    if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
+    if root.asking: VerticalLayout {
         spacing: 2px;
-        Text {
+        Note {
             text: VideoEditState.precision == 0 && VideoEditState.cuts-move ? @tr("The picture is copied as it is. This ffmpeg cannot make parts of it again, so the cuts may move a little.")
                 : VideoEditState.precision == 0 && !VideoEditState.modified ? @tr("The picture is copied as it is. Only the sound is made again.")
                 : VideoEditState.precision == 0 ? @tr("The picture is copied as it is.")
@@ -432,17 +439,11 @@ component ExportSheet inherits Inspector {
                 : VideoEditState.reencode-why == 5 ? @tr("The whole video is made again because of how its picture is stored. It takes longer.")
                 : VideoEditState.reencode-why == 6 ? @tr("The whole video is made again because this ffmpeg cannot make parts of it. It takes longer.")
                 : @tr("The whole video is made again. It takes longer, and the picture changes slightly.");
-            color: Theme.text-muted;
-            font-size: Theme.font-small;
             width: root.width - 32px;
-            wrap: word-wrap;
         }
-        if VideoSoundState.sound-changed && VideoEditState.modified: Text {
+        if VideoSoundState.sound-changed && VideoEditState.modified: Note {
             text: @tr("The sound is made again from the original and the sounds under the picture.");
-            color: Theme.text-muted;
-            font-size: Theme.font-small;
             width: root.width - 32px;
-            wrap: word-wrap;
         }
         Text {
             text: root.estimate(VideoEditState.precision);
@@ -450,21 +451,15 @@ component ExportSheet inherits Inspector {
             font-size: Theme.font-small;
         }
     }
-    if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision != 2 && MaskState.count > 0: Text {
+    if root.asking && VideoEditState.precision != 2 && MaskState.count > 0: Note {
         text: @tr("The moments with a hidden part of the picture are made again too.");
-        color: Theme.text-muted;
-        font-size: Theme.font-small;
         width: root.width - 32px;
-        wrap: word-wrap;
     }
-    if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision != 2 && OverlayState.count > 0: Text {
+    if root.asking && VideoEditState.precision != 2 && OverlayState.count > 0: Note {
         text: @tr("The moments with a video over the picture are made again too.");
-        color: Theme.text-muted;
-        font-size: Theme.font-small;
         width: root.width - 32px;
-        wrap: word-wrap;
     }
-    if VideoEditState.job == 0 || VideoEditState.job >= 4: Text {
+    if root.asking: Text {
         text: @tr("A copy is written as {0} next to the original. The original is never changed or overwritten.", VideoEditState.out-name);
         color: Theme.text;
         font-size: Theme.font-small;
@@ -472,7 +467,7 @@ component ExportSheet inherits Inspector {
         wrap: word-wrap;
     }
     // The one real tradeoff, kept out of the way.
-    if (VideoEditState.job == 0 || VideoEditState.job >= 4) && !root.more-open && !VideoEditState.reencode-all && !VideoEditState.strip-location: Rectangle {
+    if root.asking && !root.more-open && !VideoEditState.reencode-all && !VideoEditState.strip-location: Rectangle {
         height: 20px;
         Text {
             x: 0;
@@ -488,7 +483,7 @@ component ExportSheet inherits Inspector {
             }
         }
     }
-    if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.exact-ok && (root.more-open || VideoEditState.reencode-all): AdvancedRow {
+    if root.asking && VideoEditState.exact-ok && (root.more-open || VideoEditState.reencode-all): AdvancedRow {
         title: @tr("Re-encode the whole video");
         explain: @tr("Every frame is made again, not only the parts around the cuts. It takes longer, and the picture changes slightly.");
         checked: VideoEditState.reencode-all;
@@ -496,7 +491,7 @@ component ExportSheet inherits Inspector {
             VideoEditState.set-reencode-all(!VideoEditState.reencode-all);
         }
     }
-    if (VideoEditState.job == 0 || VideoEditState.job >= 4) && (root.more-open || VideoEditState.strip-location): AdvancedRow {
+    if root.asking && (root.more-open || VideoEditState.strip-location): AdvancedRow {
         title: @tr("Remove location info (GPS) from the result");
         explain: @tr("Where the video was recorded is not written into the new file. The original keeps it.");
         checked: VideoEditState.strip-location;
@@ -562,7 +557,7 @@ component ExportSheet inherits Inspector {
     }
 
     // ---- done ----
-    if VideoEditState.job == 2 || VideoEditState.job == 3: VerticalLayout {
+    if root.done: VerticalLayout {
         spacing: 2px;
         Text {
             text: VideoEditState.out-name;
@@ -578,12 +573,9 @@ component ExportSheet inherits Inspector {
             wrap: word-wrap;
         }
         // Empty unless the check found something (job 3).
-        for p in VideoEditState.problems: Text {
+        for p in VideoEditState.problems: Note {
             text: root.problem-text(p);
-            color: Theme.text-muted;
-            font-size: Theme.font-small;
             width: root.width - 32px;
-            wrap: word-wrap;
         }
         if VideoEditState.job == 3 && VideoEditState.detail != "": Text {
             text: VideoEditState.detail;
@@ -598,7 +590,7 @@ component ExportSheet inherits Inspector {
         padding-top: Theme.gap-s;
         spacing: Theme.gap-m;
         alignment: end;
-        if VideoEditState.job == 2 || VideoEditState.job == 3: PillButton {
+        if root.done: PillButton {
             text: @tr("Show in folder");
             pill-height: 32px;
             pad: 28px;
@@ -607,7 +599,7 @@ component ExportSheet inherits Inspector {
                 root.focus-keys();
             }
         }
-        if VideoEditState.job == 2 || VideoEditState.job == 3: PillButton {
+        if root.done: PillButton {
             text: @tr("Open");
             pill-height: 32px;
             pad: 28px;
@@ -618,7 +610,7 @@ component ExportSheet inherits Inspector {
         }
         if VideoEditState.job != 1: PillButton {
             kind: PillKind.ghost;
-            text: VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Close") : @tr("Cancel");
+            text: root.done ? @tr("Close") : @tr("Cancel");
             pill-height: 32px;
             pad: 28px;
             clicked => {
@@ -635,7 +627,7 @@ component ExportSheet inherits Inspector {
                 root.focus-keys();
             }
         }
-        if VideoEditState.job == 0 || VideoEditState.job >= 4: PillButton {
+        if root.asking: PillButton {
             kind: PillKind.filled;
             text: @tr("Export");
             pill-height: 32px;
@@ -648,7 +640,6 @@ component ExportSheet inherits Inspector {
             }
         }
     }
-    
 }
 
 // Closing the tab or the window of a running export, or quitting, asks first. The focus starts
