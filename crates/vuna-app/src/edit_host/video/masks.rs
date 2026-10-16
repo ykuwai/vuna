@@ -789,8 +789,7 @@ impl App {
             if let Some(e) = self.front_editor_mut() {
                 e.masks.refused = Some(filter);
             }
-            let text = ui.global::<crate::Strings>().get_masks_not_shown();
-            self.note_error(text);
+            self.say(super::Note::MasksNotShown);
         }
         if let Some(e) = self.front_editor_mut() {
             push_window(e, &ui, position);

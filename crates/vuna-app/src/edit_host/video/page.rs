@@ -369,8 +369,7 @@ impl App {
         if !self.exporting_anywhere(path) {
             return false;
         }
-        let ui = self.ui();
-        self.note(ui.global::<crate::Strings>().get_export_busy_edit());
+        self.say(Note::ExportBusyEdit);
         true
     }
 
@@ -409,8 +408,7 @@ impl App {
 
     fn open_edit_of(&mut self, path: &Path) {
         if self.edited_elsewhere(&crate::folder::canonical(path)) || self.edited_elsewhere(path) {
-            let ui = self.ui();
-            self.note(ui.global::<crate::Strings>().get_edit_open_elsewhere());
+            self.say(Note::OpenElsewhere);
             return;
         }
         self.slot_mut().want_edit = Some((crate::folder::canonical(path), Instant::now()));
@@ -432,8 +430,7 @@ impl App {
         } else if since.elapsed() > EDIT_WAIT {
             // Not silently: the row was clicked to edit.
             self.slot_mut().want_edit = None;
-            let ui = self.ui();
-            self.note(ui.global::<crate::Strings>().get_edit_wait_gave_up());
+            self.say(Note::WaitGaveUp);
         } else if in_front && self.duration() > 0.0 {
             self.slot_mut().want_edit = None;
             self.video_edit_open();
@@ -501,11 +498,10 @@ impl App {
                 }
             });
         }
-        let strings = ui.global::<crate::Strings>();
-        self.note(if to == EditState::Archived {
-            strings.get_edit_archived()
+        self.say(if to == EditState::Archived {
+            Note::Archived
         } else {
-            strings.get_edit_unarchived()
+            Note::Unarchived
         });
     }
 
