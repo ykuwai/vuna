@@ -317,3 +317,47 @@ Measured with FFmpeg 9.0.2 and mpv 0.41 on macOS (Apple Silicon), synthetic clip
   set.
 - **Not here.** HDR overlays are converted to 8 bit without tone mapping. After the end of the
   video the player has no picture to draw over: the editor shows a still of the overlay there.
+
+## 11. Review fixes in the backend (2026-10-16)
+
+Measured with FFmpeg 9.0.2 and mpv 0.41 on macOS (Apple Silicon), synthetic clips only.
+
+- **Smart pieces in MPEG-TS.** ffmpeg's input seek in a transport stream lands on the first
+  keyframe *after* the asked time [V]: a piece seeked to just before its first frame decoded the
+  wrong frames (masked moments came out unmasked, a held tail held a frame from the removed
+  part). A re-encoded piece now reads with `-copyts` from a GOP and a second before the keyframe
+  it needs (`-noaccurate_seek`), keeps its frames with `trim` on their own source times, and is
+  counted after writing (`ffprobe -count_packets`): a piece without exactly its frames fails the
+  export [V, `tests/masks.rs`, `tests/tail.rs`].
+- **Mirrored display matrices** (negative determinant, front cameras): ffprobe reports a plain
+  left-right mirror as rotation -180. `StreamInfo::mirrored` is read from the matrix; smart (and
+  fast with masks) is refused (`SmartUnavailable`), exact draws the masks right [V]. mpv shows
+  such a video mirrored, but turned half a turn instead as soon as any `vf` is set (`--vo=image`)
+  [V]: the masks' preview of a mirrored video cannot match its picture.
+- **Many masks.** Masks that each split the previous one's output and overlay onto it made
+  libavfilter's frame requests double with every mask: 14 masks took 68 s before the first
+  frame, 30 never finished [V]. Every mask now takes its copy from one `split` of the input.
+- **The preview's time.** mpv's `t` in a `vf` is the file's own timestamps: a TS starting at
+  1.4 s showed masks 1.4 s early [V]. `mask::player_filter` builds the `vf` with that offset.
+- **The preview with hardware decoding.** Frames on the GPU are refused by `crop`, `geq`,
+  `overlay`: the masks did not show (and a refused `set vf` kept the previous filter). The player
+  now sets the `vf` on a thread of its own, with `hwdec` of the copy-back kind while a filter is
+  set (shared with the composite), clears a refused filter and keeps its error
+  (`Player::video_filter_status`). Not checked with the app's own GPU output here (no window).
+- **Long graphs** go to ffmpeg in files: `-/filter_complex <file>` (FFmpeg 7 and later; 9 has
+  no `-filter_complex_script` any more [V]), `-filter_complex_script` before 7 (not run here).
+- **Location tags.** `ExportOptions::strip_location` (off by default) leaves out `location`,
+  `location-eng` and `com.apple.quicktime.location.*`; other tags stay [V]. Pass it with
+  `Backend::export_with` / `ExportJob::start_with`.
+- **Sound.** 0 percent is silence (it was -60 dB, audible); a mono take into a stereo mix goes to
+  both sides at its own level (ffmpeg's upmix put it 3 dB down) [V]; `alimiter` at -1 dBFS (level
+  off, delay compensated, sample exact [V]) only where layers can sum over full scale.
+
+New things for the editor to use: `mask::{player_filter, try_labelled_chain, undrawable,
+is_stand_in, strength_floor, MaskKind::is_weak, MASK_SLACK}`, `ExportOptions`,
+`Ffmpeg::waveform_of_video`, `sidecar::{ReadError, quarantine, recover_takes, hide_dir,
+Sidecar::try_updated, Sidecar::is_empty_edit}`, `EditStore::{try_save_now, try_flush_one,
+last_error, saved_ok}`, `cleanup::{sweep_preview_dir, DeferredDeletes}`,
+`Player::{video_filter_status, try_set_video_filter}`, and in vuna-record
+`TakeSummary::{warning, gap_frames, clock_drift}`, `Timeline::output_latency`,
+`Downmix::Loudest`, `recover`.
