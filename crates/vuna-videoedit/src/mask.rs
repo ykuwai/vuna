@@ -387,6 +387,17 @@ pub(crate) fn turned_size(w: u32, h: u32, quarter_turns: u8) -> (u32, u32) {
 }
 
 impl Picture {
+    /// Upright 8 bit frames of `width` x `height`.
+    pub fn new(width: u32, height: u32) -> Picture {
+        Picture {
+            width,
+            height,
+            quarter_turns: 0,
+            ten_bit: false,
+            mirrored: false,
+        }
+    }
+
     /// Frames as decoded, the rotation left to the player or the display matrix (smart pieces
     /// with `-noautorotate`, mpv's filters).
     pub fn coded(info: &StreamInfo) -> Picture {

@@ -454,13 +454,7 @@ mod tests {
     }
 
     fn pic() -> Picture {
-        Picture {
-            width: 640,
-            height: 360,
-            quarter_turns: 0,
-            ten_bit: false,
-            mirrored: false,
-        }
+        Picture::new(640, 360)
     }
 
     #[test]

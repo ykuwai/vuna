@@ -625,13 +625,7 @@ mod tests {
     /// values only grow, and the preview's filter of each is different from the one before.
     #[test]
     fn every_step_of_the_strength_slider_changes_the_picture() {
-        let pic = Picture {
-            width: 1920,
-            height: 1080,
-            quarter_turns: 0,
-            ten_bit: false,
-            mirrored: false,
-        };
+        let pic = Picture::new(1920, 1080);
         for kind in [
             MaskKind::Mosaic { block: 0.0 },
             MaskKind::Blur { sigma: 0.0 },
