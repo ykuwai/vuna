@@ -12,6 +12,7 @@ mod cast;
 mod chapter_thumbs;
 mod clipboard;
 mod codes;
+mod crashlog;
 mod dialog;
 mod dragout;
 mod dupes;
@@ -46,6 +47,7 @@ mod search;
 mod search_history;
 mod selection;
 mod shuffle;
+mod sidebar_layout;
 mod sidebar_width;
 mod spawn;
 mod surface;
@@ -177,6 +179,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if std::env::args_os().nth(1).is_some_and(|a| a == "mcp") {
         return run_mcp_bridge();
     }
+    crashlog::install();
     app::limit_malloc_arenas();
 
     init_logging(false);

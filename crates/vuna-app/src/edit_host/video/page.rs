@@ -27,6 +27,26 @@ pub(super) struct PageState {
     images: Cell<HashMap<PathBuf, slint::Image>>,
 }
 
+impl PageState {
+    /// The picture of `path` as an image: the one loaded before, else the one the worker has
+    /// made (loaded now, once). None while there is none.
+    fn image_of(&self, path: &Path) -> Option<slint::Image> {
+        // The first lookup must end before the map is written: a borrow held across the
+        // insert is a `RefCell` panic ("already borrowed"), which is how the page once
+        // crashed the moment its first picture was ready.
+        let known = self.images.borrow().get(path).cloned();
+        if known.is_some() {
+            return known;
+        }
+        let file = self.covers.locked().get(path).cloned().flatten()?;
+        let image = slint::Image::load_from_path(&file).ok()?;
+        self.images
+            .borrow_mut()
+            .insert(path.to_path_buf(), image.clone());
+        Some(image)
+    }
+}
+
 /// A row of the "Video editing" page.
 fn edit_row(l: &vuna_videoedit::Listed, cover: Option<slint::Image>) -> VideoEditRow {
     let e = &l.entry;
@@ -158,12 +178,7 @@ pub(in crate::edit_host) fn sync_page(app: &App) {
         .all()
         .map(|l| {
             let path = &l.entry.path;
-            let image = page.images.borrow().get(path).cloned().or_else(|| {
-                let file = page.covers.locked().get(path).cloned().flatten()?;
-                let image = slint::Image::load_from_path(&file).ok()?;
-                page.images.borrow_mut().insert(path.clone(), image.clone());
-                Some(image)
-            });
+            let image = page.image_of(path);
             if image.is_none()
                 && l.exists
                 && !page.covers.locked().contains_key(path)
@@ -465,6 +480,40 @@ mod tests {
             }
         }
         assert!(seen > 20, "only {seen} texts found");
+    }
+
+    /// Regression: the page panicked ("already borrowed") when a picture made by the worker was
+    /// first turned into an image, because the image map was still borrowed for reading.
+    #[test]
+    fn a_picture_the_worker_made_becomes_an_image_without_a_borrow_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("cover.png");
+        let mut bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut bytes, 2, 2);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&[255u8; 16])
+                .unwrap();
+        }
+        std::fs::write(&png, bytes).unwrap();
+        let page = PageState::default();
+        let video = PathBuf::from("/nonexistent/環境02_1-Xcodeをインストールする.mp4");
+        assert!(page.image_of(&video).is_none());
+        page.covers.locked().insert(video.clone(), Some(png));
+        assert!(page.image_of(&video).is_some());
+        assert!(page.image_of(&video).is_some(), "second time from the map");
+        // A cover that could not be made, or whose file is gone, is no picture, not a panic.
+        let other = PathBuf::from("/nonexistent/b.mp4");
+        page.covers.locked().insert(other.clone(), None);
+        assert!(page.image_of(&other).is_none());
+        let gone = PathBuf::from("/nonexistent/c.mp4");
+        page.covers
+            .locked()
+            .insert(gone.clone(), Some(dir.path().join("gone.png")));
+        assert!(page.image_of(&gone).is_none());
     }
 
     #[test]
