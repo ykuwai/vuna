@@ -153,6 +153,8 @@ export global VideoEditState {
     // The zoom slider: where it is (0 the whole video, 1 the narrowest view, a log scale), and
     // a new place for it (the playhead keeps its place in the view).
     in property <float> zoom-level;
+    // How far the minus and plus buttons move it: a 1.5 times wider or narrower view.
+    in property <float> zoom-step: 0.1;
     callback zoom-to(float);
     // Move the view by this fraction of its width.
     callback scroll(float);
@@ -488,7 +490,7 @@ component ExportSheet inherits PopupSurface {
         spacing: Theme.gap-m;
 
         Text {
-            text: VideoEditState.job == 1 ? @tr("Exporting") : VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Exported") : @tr("Export");
+            text: VideoEditState.job == 1 ? @tr("Exporting") : VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Exported") : @tr("Export settings");
             color: Theme.text;
             font-size: Theme.font-lead;
             font-weight: 600;
@@ -923,7 +925,10 @@ component EditStrip inherits Rectangle {
     property <length> clip-min: VideoEditState.ready ? 32px : 0px;
     property <length> sound-min: root.lane-min + root.clip-min;
     property <length> picture-max: max(48px, root.height - root.sound-min);
-    out property <length> picture-h: root.sound-min == 0px ? root.height : clamp(VideoEditState.picture-pref > 0px ? VideoEditState.picture-pref : min(140px, root.height - 76px), 48px, root.picture-max);
+    // The height the lanes of masks and videos over the picture want under the ruler: the picture
+    // is at least that tall when the band has the room.
+    in property <length> lanes-need;
+    out property <length> picture-h: root.sound-min == 0px ? root.height : clamp(max(root.lanes-need, VideoEditState.picture-pref > 0px ? VideoEditState.picture-pref : min(140px, root.height - 76px)), 48px, root.picture-max);
     property <length> sound-h: root.height - root.picture-h;
     property <int> rows: VideoSoundState.tracks.length;
     out property <length> lane: root.lane-min == 0px ? 0px : (root.clip-min == 0px ? root.sound-h : clamp(root.sound-h / (max(1, root.rows) + 1), root.lane-min, min(48px, root.sound-h - root.clip-min)));
@@ -1566,7 +1571,7 @@ export component EditPanel inherits Rectangle {
                 root.focus-keys();
             }
         }
-        if root.width >= 700px: Tool {
+        if root.width >= 760px: Tool {
             icon: Icons.chevron-left;
             tip: @tr("Previous frame");
             key: KeyHints.edit-frame-prev;
@@ -1576,7 +1581,7 @@ export component EditPanel inherits Rectangle {
                 root.focus-keys();
             }
         }
-        if root.width >= 700px: Tool {
+        if root.width >= 760px: Tool {
             icon: Icons.chevron-right;
             tip: @tr("Next frame");
             key: KeyHints.edit-frame-next;
@@ -1619,16 +1624,16 @@ export component EditPanel inherits Rectangle {
             overflow: elide;
             horizontal-alignment: center;
         }
-        if root.width >= 780px: Tool {
+        if root.width >= 920px: Tool {
             icon: Icons.zoom-out;
             tip: @tr("Zoom out");
             enabled: VideoEditState.zoom-level > 0.001;
             clicked => {
-                VideoEditState.zoom-to(VideoEditState.zoom-level - 0.125);
+                VideoEditState.zoom-to(VideoEditState.zoom-level - VideoEditState.zoom-step);
                 root.focus-keys();
             }
         }
-        if root.width >= 780px: ZoomSlider {
+        if root.width >= 920px: ZoomSlider {
             value: VideoEditState.zoom-level;
             label: @tr("Zoom");
             picked(v) => {
@@ -1638,12 +1643,12 @@ export component EditPanel inherits Rectangle {
                 root.focus-keys();
             }
         }
-        if root.width >= 780px: Tool {
+        if root.width >= 920px: Tool {
             icon: Icons.zoom-in;
             tip: @tr("Zoom in");
             enabled: VideoEditState.zoom-level < 0.999;
             clicked => {
-                VideoEditState.zoom-to(VideoEditState.zoom-level + 0.125);
+                VideoEditState.zoom-to(VideoEditState.zoom-level + VideoEditState.zoom-step);
                 root.focus-keys();
             }
         }
@@ -1737,6 +1742,7 @@ export component EditPanel inherits Rectangle {
         width: parent.width - 24px - root.head-w;
         height: parent.height - self.y - 12px - 20px;
         visible: VideoEditState.state == 1;
+        lanes-need: root.lane-rows > 0 ? 22px + root.lane-rows * 14px : 0px;
         focus-keys => {
             root.focus-keys();
         }
@@ -1749,7 +1755,11 @@ export component EditPanel inherits Rectangle {
     // share the picture's height, a lane 10 to 18 px high (masks) or 12 to 22 px (videos).
     property <int> mask-lanes: VideoEditState.state == 1 && MaskState.count > 0 ? max(1, MaskState.lanes) : 0;
     property <int> overlay-lanes: VideoEditState.state == 1 && OverlayState.count > 0 ? max(1, OverlayState.lanes) : 0;
-    property <length> mask-lane-h: clamp((strip.picture-h - 22px) / max(1, root.mask-lanes + root.overlay-lanes), 10px, 18px);
+    property <int> lane-rows: root.mask-lanes + root.overlay-lanes;
+    // The room under the ruler, one height for every lane (8 to 18 px), and what does not fit
+    // is cut off at the picture's bottom (a taller band or picture shows it), never over the sound.
+    property <length> lane-room: max(0px, strip.picture-h - 22px);
+    property <length> mask-lane-h: clamp(root.lane-room / max(1, root.lane-rows), 8px, 18px);
     property <length> mask-block: root.mask-lanes * root.mask-lane-h + (root.mask-lanes > 0 ? 2px : 0px);
     // The masks' lanes, and the chosen mask's panel.
     if root.mask-lanes > 0: MaskLane {
@@ -1757,7 +1767,7 @@ export component EditPanel inherits Rectangle {
         y: strip.y + 18px;
         width: strip.width;
         lane-h: root.mask-lane-h;
-        height: root.mask-lanes * root.mask-lane-h;
+        height: min(root.mask-lanes * root.mask-lane-h, root.lane-room);
         view-start: VideoEditState.view-start;
         view-end: VideoEditState.view-end;
         focus-keys => {
@@ -1779,8 +1789,8 @@ export component EditPanel inherits Rectangle {
         x: strip.x;
         y: strip.y + self.top;
         width: strip.width;
-        lane-h: clamp((strip.picture-h - self.top - 4px) / max(1, OverlayState.lanes), 12px, 22px);
-        height: self.lane-h * max(1, OverlayState.lanes);
+        lane-h: root.mask-lane-h;
+        height: max(0px, min(self.lane-h * max(1, OverlayState.lanes), strip.picture-h - self.top - 2px));
         view-start: VideoEditState.view-start;
         view-end: VideoEditState.view-end;
         focus-keys => {

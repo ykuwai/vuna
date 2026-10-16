@@ -6126,6 +6126,10 @@ msgctxt "ExportSheet"
 msgid "Length: {0}"
 msgstr "長さ {0}"
 
+msgctxt "ExportSheet"
+msgid "Export settings"
+msgstr "書き出しの設定"
+
 msgctxt "SoundMessage"
 msgid "{0} has no picture that can be placed over the video."
 msgstr "{0} には動画に重ねられる映像がありません。"

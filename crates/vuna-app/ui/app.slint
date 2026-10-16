@@ -1041,7 +1041,8 @@ export component AppWindow inherits Window {
     }
 
     // ---- the video editor's black picture after the end of the video (videotail.slint) ----
-    if root.edit-inset > 0 && VideoTailState.black-now: Rectangle {
+    // (In full screen too, where the band is away: the preview stays the result.)
+    if VideoEditState.open && root.has-media && !root.photo-mode && !root.pip && VideoTailState.black-now: Rectangle {
         x: root.left-shown;
         y: root.top-inset;
         width: root.video-shown-width;
