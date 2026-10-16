@@ -730,7 +730,10 @@ impl Editor {
     /// swapped when the sound changed and a newer mix came in, waited for while it is made.
     /// Starts the render when none runs.
     pub(super) fn preview_sound(&mut self) -> PreviewSound {
-        if !(self.previewing && plan_audio(self).is_some()) {
+        // The result plays, or only the dragged range (to hear a take over it): the edited
+        // sound. Shift+Space alone plays the video's own.
+        let wanted = self.previewing || self.range_play.is_some();
+        if !(wanted && plan_audio(self).is_some()) {
             return match self.sound.preview.attached.take() {
                 Some((aid, file)) => {
                     self.sound.preview.waiting = false;
@@ -757,8 +760,9 @@ impl Editor {
             (None, None) => {
                 self.want_preview_mix();
                 // A render that cannot start yet (a clip is being dragged) is waited for too;
-                // only a sound that cannot be made at all plays the original.
-                let wait = self.render_coming();
+                // only a sound that cannot be made at all plays the original. A range that
+                // plays does not wait: the sound comes in once it is made.
+                let wait = self.previewing && self.render_coming();
                 if self.sound.preview.waiting != wait {
                     self.sound.preview.waiting = wait;
                     self.sound.stamp += 1;
@@ -1228,8 +1232,9 @@ impl App {
             steps = s;
             ended = end;
         }
+        let mut rewind = None;
         if let Some(end) = ended {
-            finish_take(e, end);
+            rewind = finish_take(e, end);
         }
         // The edited sound while the result plays.
         let mut attach: Option<Option<PathBuf>> = None;
@@ -1293,12 +1298,22 @@ impl App {
                 self.apply(cmd);
             }
         }
+        if let Some(t) = rewind {
+            self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
+        }
         if let Some(file) = attach {
             if stale.is_some() {
                 // A mix is playing already: out first, so the new one is the only extra track.
                 self.tab().play_external_audio(None, restore);
             }
-            self.tab().play_external_audio(file.as_deref(), restore);
+            let sent = self.tab().play_external_audio(file.as_deref(), restore);
+            if !sent
+                && file.is_some()
+                && let Some(e) = self.front_editor_mut()
+            {
+                // The player could not take it now (waking up): attached on a later sync.
+                e.sound.preview.attached = None;
+            }
         }
         if let Some(old) = stale {
             // Removed once the player has let it go (at once where that is allowed).
@@ -1404,11 +1419,14 @@ impl App {
             return false;
         };
         let (steps, ended) = r.stop();
-        finish_take(e, ended);
+        let rewind = finish_take(e, ended);
         for step in &steps {
             if let Some(cmd) = command_of(step) {
                 self.apply(cmd);
             }
+        }
+        if let Some(t) = rewind {
+            self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
         }
         self.video_edit_sync();
         true
@@ -1788,7 +1806,11 @@ fn ensure_ticker(s: &mut Sound, weak: &slint::Weak<AppWindow>) {
 }
 
 /// What a finished take leaves: a clip, or a word under the strip.
-pub(super) fn finish_take(e: &mut Editor, ended: Ended) {
+///
+/// Returns where the player goes back to once a take became a clip: its start, so the next
+/// Space plays the take (the take stops after its range, where the original plays on).
+pub(super) fn finish_take(e: &mut Editor, ended: Ended) -> Option<f64> {
+    let mut rewind = None;
     e.sound.record = None;
     e.sound.ticker = None;
     match ended {
@@ -1805,6 +1827,11 @@ pub(super) fn finish_take(e: &mut Editor, ended: Ended) {
             });
             e.changed();
             e.sound.selected = Some(id);
+            rewind = e
+                .edl
+                .audio()
+                .clip(id)
+                .map(|c| c.at.clamp(0.0, e.edl.duration()));
             match warning {
                 Some(record::TakeWarning::Device(w)) => e.sound.say(message_for(&w), w.to_string()),
                 Some(record::TakeWarning::Short(w)) => e.sound.say(Message::TakeShort, w.to_string()),
@@ -1828,6 +1855,7 @@ pub(super) fn finish_take(e: &mut Editor, ended: Ended) {
         }
     }
     e.pushed = None;
+    rewind
 }
 
 /// The settings the window shows: the pre-roll, the microphone's name, the video's sound.
@@ -1951,6 +1979,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             .with_sound(|e| e.sound.say(Message::None, String::new()));
     });
 }
+
+#[cfg(test)]
+mod preview_tests;
 
 #[cfg(test)]
 mod tests {

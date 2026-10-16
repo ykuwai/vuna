@@ -18,8 +18,11 @@ fn page(a: &App) -> bool {
 
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let v = ui.global::<VideoActions>();
-    on_ref!(app, v.on_toggle_pause, |a| if page(a) {
+    on!(app, v.on_toggle_pause, |a| if page(a) {
         a.overlay_video_toggle()
+    } else if a.video_editing() {
+        // The editor's play button is Space's: the result, with the edited sound.
+        a.video_edit_play_result()
     } else {
         a.apply(PlayerCommand::TogglePause)
     });
