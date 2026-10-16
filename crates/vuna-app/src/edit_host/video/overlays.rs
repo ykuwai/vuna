@@ -47,6 +47,15 @@ const STILL_WIDTH: u32 = 640;
 
 /// Files being read before they are placed: the file, where it goes, what was read.
 type Adding = Arc<Mutex<Vec<(PathBuf, f64, Result<OverlayMedia, String>)>>>;
+/// The composite wanted, and what it was made from: the overlays, the masks, whether the video
+/// was read, when.
+type Wanted = (
+    Vec<OverlayClip>,
+    Vec<Mask>,
+    bool,
+    Instant,
+    Option<Composite>,
+);
 /// A picture being read: none yet, or the frame (none when it could not be read).
 type Reading = Arc<Mutex<Option<Option<RgbFrame>>>>;
 
@@ -69,13 +78,7 @@ pub(super) struct Overlays {
     /// The composite wanted, and what it was made from (the overlays, the masks, whether the
     /// video is read) and when: made again when that changes, or a moment later (a file may
     /// have come or gone).
-    wanted: Option<(
-        Vec<OverlayClip>,
-        Vec<Mask>,
-        bool,
-        Instant,
-        Option<Composite>,
-    )>,
+    wanted: Option<Wanted>,
     /// Stops the readers when the editor goes.
     cancel: CancelFlag,
 }
