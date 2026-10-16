@@ -4075,25 +4075,10 @@ msgctxt "EditPanel"
 msgid "Close the editor"
 msgstr "編集を閉じる"
 
-msgctxt "EditPanel"
-msgid "Split at the playhead, so each side can be used or not on its own"
-msgstr "再生位置で分割します。分けた区間ごとに使う、使わないを選べます"
 
-msgctxt "EditPanel"
-msgid "Use only this part and skip all the others"
-msgstr "この区間だけを使い、ほかは使わない"
 
-msgctxt "EditPanel"
-msgid "Swap the used and the unused parts"
-msgstr "使う区間と使わない区間を入れ替える"
 
-msgctxt "EditPanel"
-msgid "The part to use starts at the playhead"
-msgstr "再生位置から使う区間を始める"
 
-msgctxt "EditPanel"
-msgid "The part to use ends at the playhead"
-msgstr "再生位置までを使う区間にする"
 
 msgctxt "EditPanel"
 msgid "Play the result, skipping the unused parts"
@@ -4889,9 +4874,6 @@ msgctxt "PhotoView"
 msgid "Remove from favorites"
 msgstr "お気に入りから外す"
 
-msgctxt "EditStrip"
-msgid "Use"
-msgstr "使う"
 
 msgctxt "EditStrip"
 msgid "Do not use"
@@ -5489,9 +5471,6 @@ msgctxt "EditStrip"
 msgid "Remove this part"
 msgstr "この部分を削除"
 
-msgctxt "EditStrip"
-msgid "Keep only this part"
-msgstr "この部分だけ残す"
 
 msgctxt "AppSidebar"
 msgid "Video editing"
@@ -5544,3 +5523,163 @@ msgstr "破棄"
 msgctxt "EditRow"
 msgid "Keep"
 msgstr "残す"
+
+msgctxt "ModeSwitch"
+msgid "Replace"
+msgstr "置き換え"
+
+msgctxt "ModeSwitch"
+msgid "Layer"
+msgstr "重ねる"
+
+msgctxt "ModeSwitch"
+msgid "The new sound replaces the original here"
+msgstr "この部分の元の音を新しい音に置き換えます"
+
+msgctxt "ModeSwitch"
+msgid "The new sound plays on top of the original"
+msgstr "新しい音を元の音に重ねて鳴らします"
+
+msgctxt "RecordTools"
+msgid "Record this part again"
+msgstr "この部分を録音し直す"
+
+msgctxt "RecordTools"
+msgid "Microphone and lead-in"
+msgstr "マイクと録音前の再生"
+
+msgctxt "ClipBox"
+msgid "Turn this sound on"
+msgstr "この音を鳴らす"
+
+msgctxt "ClipBox"
+msgid "Mute this sound"
+msgstr "この音を消す"
+
+msgctxt "ClipTools"
+msgid "Turn this sound on"
+msgstr "この音を鳴らす"
+
+msgctxt "ClipTools"
+msgid "Mute this sound"
+msgstr "この音を消す"
+
+msgctxt "ClipTools"
+msgid "Remove this sound"
+msgstr "この音を削除"
+
+msgctxt "SoundLanes"
+msgid "Turn the original sound on"
+msgstr "元の音を鳴らす"
+
+msgctxt "SoundLanes"
+msgid "Mute the original sound"
+msgstr "元の音を消す"
+
+msgctxt "RecordBar"
+msgid "Recording"
+msgstr "録音中"
+
+msgctxt "RecordBar"
+msgid "Get ready… {0}"
+msgstr "準備… {0}"
+
+msgctxt "RecordBar"
+msgid "Opening the microphone…"
+msgstr "マイクを準備中…"
+
+msgctxt "RecordBar"
+msgid "Mute the video while recording"
+msgstr "録音中は動画の音を消す"
+
+msgctxt "RecordBar"
+msgid "Hear the video while recording"
+msgstr "録音中も動画の音を鳴らす"
+
+msgctxt "RecordBar"
+msgid "Stop recording"
+msgstr "録音を止める"
+
+msgctxt "SoundMessage"
+msgid "No microphone was found."
+msgstr "マイクが見つかりません。"
+
+msgctxt "SoundMessage"
+msgid "vuna may not use the microphone. Allow it in System Settings > Privacy & Security > Microphone."
+msgstr "vuna はマイクを使えません。システム設定 > プライバシーとセキュリティ > マイク で許可してください。"
+
+msgctxt "SoundMessage"
+msgid "vuna may not use the microphone. Turn on microphone access for desktop apps in Settings > Privacy & security > Microphone."
+msgstr "vuna はマイクを使えません。設定 > プライバシーとセキュリティ > マイク で、デスクトップ アプリのマイクへのアクセスをオンにしてください。"
+
+msgctxt "SoundMessage"
+msgid "vuna may not use the microphone. Check that the sound server allows recording."
+msgstr "vuna はマイクを使えません。サウンドサーバーで録音が許可されているか確認してください。"
+
+msgctxt "SoundMessage"
+msgid "The microphone is in use by another app."
+msgstr "マイクは別のアプリが使っています。"
+
+msgctxt "SoundMessage"
+msgid "The microphone was disconnected."
+msgstr "マイクが外されました。"
+
+msgctxt "SoundMessage"
+msgid "The chosen microphone is not connected."
+msgstr "選んだマイクがつながっていません。"
+
+msgctxt "SoundMessage"
+msgid "Only silence was recorded. Check that the microphone is on."
+msgstr "無音しか録音されませんでした。マイクがオンになっているか確認してください。"
+
+msgctxt "SoundMessage"
+msgid "{0} has no sound that can be used."
+msgstr "{0} には使える音がありません。"
+
+msgctxt "SoundMessage"
+msgid "Preparing the sound…"
+msgstr "音を準備中…"
+
+msgctxt "SoundMessage"
+msgid "The recording failed."
+msgstr "録音できませんでした。"
+
+msgctxt "SoundSettings"
+msgid "Microphone"
+msgstr "マイク"
+
+msgctxt "SoundSettings"
+msgid "The system's default"
+msgstr "システムの標準"
+
+msgctxt "SoundSettings"
+msgid "Played before the part"
+msgstr "録音前に再生する長さ"
+
+msgctxt "SoundSettings"
+msgid "{0} s"
+msgstr "{0} 秒"
+
+msgctxt "SoundSettings"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "ExportSheet"
+msgid "The picture is copied as it is. Only the sound is made again."
+msgstr "映像はそのままコピーし、音だけを作り直します。"
+
+msgctxt "ExportSheet"
+msgid "The sound is made again from the original and the sounds under the picture."
+msgstr "音は元の音と、映像の下に置いた音から作り直します。"
+
+msgctxt "EditPanel"
+msgid "Split at the playhead"
+msgstr "再生位置で分割"
+
+msgctxt "EditPanel"
+msgid "Remove this part"
+msgstr "この部分を削除"
+
+msgctxt "EditPanel"
+msgid "Bring this part back"
+msgstr "この部分を戻す"

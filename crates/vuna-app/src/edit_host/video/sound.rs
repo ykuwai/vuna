@@ -1,0 +1,1114 @@
+//! The editor's sound: the clips under the picture (recorded takes and dropped files), the
+//! original sound's mute, recording a take over the dragged range, and hearing the edited sound
+//! when the result plays.
+//!
+//! The clips live in the edit list's [`vuna_videoedit::AudioTimeline`], so they share its undo
+//! history and are remembered in the sidecar with the cuts. A drag on a clip takes one undo step
+//! when it starts and changes the timeline without steps while it moves.
+//!
+//! Playing the result with the edited sound: mpv cannot mix files live in a way that follows the
+//! editor's seeks, so the uncut mix is rendered to a WAV file by ffmpeg on a worker (in the
+//! app's cache folder, again whenever the sound changes), and mpv plays it as an external audio
+//! track (`audio-add ... select`) for as long as the preview runs; the video's own track comes
+//! back after.
+
+use super::record::{self, Ended, PlayerStep, Recording};
+use super::{Editor, find_tools, settings_file};
+use crate::app::App;
+use crate::sync::MutexExt;
+use crate::{AppWindow, EditClip, MicDevice, VideoSoundState};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use vuna_core::{PlayerCommand, SeekTarget, TrackKind};
+use vuna_record::{DeviceChoice, InputDevice, RecordError};
+use vuna_videoedit::{AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, Peaks};
+
+/// The pre-roll when none is set, seconds.
+const DEFAULT_PRE_ROLL: f64 = 2.0;
+/// How often the window looks at a running take (the meter, the cue, the end).
+const RECORD_TICK: Duration = Duration::from_millis(30);
+
+/// What the line under the strip says (`VideoSoundState.message`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Message {
+    None = 0,
+    NoMicrophone = 1,
+    PermissionDenied = 2,
+    Busy = 3,
+    Disconnected = 4,
+    SavedMicMissing = 5,
+    Silent = 6,
+    Failed = 7,
+    NoSound = 8,
+}
+
+fn message_for(e: &RecordError) -> Message {
+    match e {
+        RecordError::NoInputDevice => Message::NoMicrophone,
+        RecordError::PermissionDenied => Message::PermissionDenied,
+        RecordError::DeviceBusy => Message::Busy,
+        RecordError::DeviceUnavailable => Message::Disconnected,
+        RecordError::DeviceNotFound(_) => Message::SavedMicMissing,
+        _ => Message::Failed,
+    }
+}
+
+/// The editor's settings beyond the ffmpeg path, in the same file.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SoundSettings {
+    pub mic: DeviceChoice,
+    pub pre_roll: f64,
+    pub hear_video: bool,
+}
+
+impl Default for SoundSettings {
+    fn default() -> SoundSettings {
+        SoundSettings {
+            mic: DeviceChoice::Default,
+            pre_roll: DEFAULT_PRE_ROLL,
+            hear_video: true,
+        }
+    }
+}
+
+/// The settings file as JSON (an empty object when there is none).
+pub(super) fn read_settings() -> serde_json::Map<String, serde_json::Value> {
+    settings_file()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// Changes one key of the settings file, keeping the others.
+pub(super) fn write_setting(key: &str, value: serde_json::Value) {
+    let Some(file) = settings_file() else { return };
+    let mut all = read_settings();
+    if value.is_null() {
+        all.remove(key);
+    } else {
+        all.insert(key.to_string(), value);
+    }
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let text = serde_json::Value::Object(all).to_string();
+    if let Err(e) = vuna_edit::replace_file_atomic(&file, text.as_bytes()) {
+        tracing::warn!("video editor settings not saved: {e}");
+    }
+}
+
+pub(super) fn settings_from(all: &serde_json::Map<String, serde_json::Value>) -> SoundSettings {
+    let mut s = SoundSettings::default();
+    if let Some(m) = all.get("mic").and_then(|m| m.as_object()) {
+        let text = |k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let (id, name) = (text("id"), text("name"));
+        if !id.is_empty() || !name.is_empty() {
+            s.mic = DeviceChoice::Saved { id, name };
+        }
+    }
+    if let Some(p) = all.get("pre_roll").and_then(|v| v.as_f64())
+        && p.is_finite()
+    {
+        s.pre_roll = p.clamp(0.0, 10.0);
+    }
+    if let Some(h) = all.get("hear_video").and_then(|v| v.as_bool()) {
+        s.hear_video = h;
+    }
+    s
+}
+
+fn settings() -> SoundSettings {
+    settings_from(&read_settings())
+}
+
+/// A clip file's peaks, read once per file.
+enum PeakLoad {
+    Loading,
+    Ready(Arc<Peaks>),
+    None,
+}
+
+/// A render in progress: its timeline, its stop flag, and where its file lands.
+type Rendering = (
+    AudioTimeline,
+    CancelFlag,
+    Arc<Mutex<Option<Option<PathBuf>>>>,
+);
+/// Dropped files whose length is being read: (file, where, its length or none).
+type Imports = Arc<Mutex<Vec<(PathBuf, f64, Option<f64>)>>>;
+
+/// The rendered mix for hearing the result.
+#[derive(Default)]
+struct Preview {
+    /// The newest file and the timeline it was made from.
+    ready: Option<(AudioTimeline, PathBuf)>,
+    /// A render in progress: its timeline, its stop flag, and where its file lands.
+    rendering: Option<Rendering>,
+    /// The mix plays in the player now: the video's own track to select again after.
+    attached: Option<Option<i64>>,
+    /// The preview waits for its sound before it plays.
+    waiting: bool,
+}
+
+/// A press on a clip, while its drag lasts.
+#[derive(Clone, Copy)]
+struct Drag {
+    id: u64,
+    /// 0 the whole clip, 1 its start edge, 2 its end edge.
+    edge: i32,
+    /// Where the pointer was pressed, timeline seconds.
+    from: f64,
+    /// The clip then: `at`, the start edge, the end edge.
+    at: f64,
+    start: f64,
+    end: f64,
+    /// An undo step was taken (on the first move).
+    moved: bool,
+}
+
+/// The sound of one editor.
+#[derive(Default)]
+pub(super) struct Sound {
+    pub selected: Option<u64>,
+    drag: Option<Drag>,
+    peaks: HashMap<PathBuf, Arc<Mutex<PeakLoad>>>,
+    /// Dropped files whose length is being read: (file, where, its length or none).
+    imports: Imports,
+    importing: usize,
+    preview: Preview,
+    pub record: Option<Recording>,
+    /// The next take replaces the original (the switch beside the microphone), else it is
+    /// layered on top.
+    pub take_replace: bool,
+    pub message: Option<(Message, String)>,
+    /// Bumped whenever something this shows changes.
+    pub stamp: u64,
+    /// Stops the readers of this editor when it goes.
+    cancel: CancelFlag,
+    /// Wakes the window while a take runs (UI thread only; none in tests).
+    ticker: Option<slint::Timer>,
+    /// Outlines of the clips' waveforms: (file, in, out) to (path commands, buckets).
+    outlines: HashMap<(PathBuf, u64, u64), (SharedString, f32)>,
+    /// Microphones listed for the settings, filled by a worker.
+    mics: Arc<Mutex<Option<Vec<InputDevice>>>>,
+}
+
+impl Drop for Sound {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        if let Some((_, c, _)) = &self.preview.rendering {
+            c.cancel();
+        }
+        if let Some((_, p)) = self.preview.ready.take() {
+            let _ = std::fs::remove_file(p);
+        }
+        // A take still running is cancelled with its file.
+        if let Some(mut r) = self.record.take() {
+            let _ = r.stop();
+        }
+    }
+}
+
+impl Sound {
+    pub fn new() -> Sound {
+        let mut s = Sound::default();
+        s.take_replace = true;
+        s
+    }
+
+    pub fn recording(&self) -> bool {
+        self.record.is_some()
+    }
+
+    fn say(&mut self, m: Message, detail: String) {
+        self.message = (m != Message::None).then_some((m, detail));
+        self.stamp += 1;
+    }
+}
+
+/// The folder the video is in (relative take paths are taken against it).
+fn video_dir(e: &Editor) -> PathBuf {
+    e.path.parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
+/// The edit's sound with absolute file paths, for the planner, when it changes anything.
+pub(super) fn plan_audio(e: &Editor) -> Option<AudioTimeline> {
+    let a = e.edl.audio();
+    a.changes_sound().then(|| a.resolved(&video_dir(e)))
+}
+
+/// Where the preview's mix files go: the app's cache, never next to the video.
+fn preview_dir() -> PathBuf {
+    vuna_library::profile::profile()
+        .map(|p| p.cache.join("video-edit-preview"))
+        .unwrap_or_else(|| std::env::temp_dir().join("vuna-video-edit-preview"))
+}
+
+impl Editor {
+    /// Starts reading the peaks of every clip file not read yet.
+    fn want_peaks(&mut self) {
+        let dir = video_dir(self);
+        let wake = self.wake.clone();
+        for c in &self.edl.audio().clips {
+            let file = c.resolved(&dir);
+            if self.sound.peaks.contains_key(&file) {
+                continue;
+            }
+            let slot = Arc::new(Mutex::new(PeakLoad::Loading));
+            self.sound.peaks.insert(file.clone(), slot.clone());
+            let Some(wake) = wake.clone() else {
+                continue;
+            };
+            let (cancel, secs) = (self.sound.cancel.clone(), c.file_secs.max(c.source_out));
+            crate::spawn::named("vuna-edit-clip-wave", move || {
+                let peaks = find_tools()
+                    .ok()
+                    .and_then(|t| t.waveform(&file, secs, &cancel).ok().flatten());
+                *slot.locked() = match peaks {
+                    Some(p) => PeakLoad::Ready(Arc::new(p)),
+                    None => PeakLoad::None,
+                };
+                crate::app::notify::tick(&wake);
+            });
+        }
+    }
+
+    /// Takes in what the workers made: dropped files, peaks, rendered mixes.
+    pub(super) fn pick_up_sound(&mut self) {
+        let arrived: Vec<(PathBuf, f64, Option<f64>)> =
+            std::mem::take(&mut *self.sound.imports.locked());
+        for (file, at, secs) in arrived {
+            self.sound.importing = self.sound.importing.saturating_sub(1);
+            match secs {
+                Some(secs) => {
+                    let mut clip = AudioClip::new(file, secs, at, ClipKind::Imported);
+                    // A dropped file (music, a sound) goes on top; the switch of the selected
+                    // clip makes it replace.
+                    clip.mode = ClipMode::Mix;
+                    let mut id = 0;
+                    self.edl.edit_audio(|a| {
+                        id = a.add(clip);
+                        true
+                    });
+                    self.sound.selected = Some(id);
+                    self.sound.say(Message::None, String::new());
+                    self.changed();
+                }
+                None => self.sound.say(
+                    Message::NoSound,
+                    file.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                ),
+            }
+        }
+        // A render that finished.
+        let finished = self
+            .sound
+            .preview
+            .rendering
+            .as_ref()
+            .and_then(|(_, _, slot)| slot.locked().take());
+        if let Some(result) = finished {
+            let (timeline, _, _) = self.sound.preview.rendering.take().expect("rendering");
+            if let Some(path) = result {
+                if let Some((_, old)) = self.sound.preview.ready.replace((timeline, path))
+                    && self.sound.preview.attached.is_none()
+                {
+                    let _ = std::fs::remove_file(old);
+                }
+            }
+            self.sound.stamp += 1;
+        }
+        self.want_peaks();
+    }
+
+    /// Starts rendering the mix of the current sound when it changes the sound and no file of
+    /// it exists or is being made. Not while a clip is dragged or a take runs.
+    pub(super) fn want_preview_mix(&mut self) {
+        if self.sound.drag.is_some() || self.sound.record.is_some() {
+            return;
+        }
+        let Some(index) = self.index.clone() else {
+            return;
+        };
+        let Some(timeline) = plan_audio(self) else {
+            return;
+        };
+        if self
+            .sound
+            .preview
+            .ready
+            .as_ref()
+            .is_some_and(|(t, _)| *t == timeline)
+            || self
+                .sound
+                .preview
+                .rendering
+                .as_ref()
+                .is_some_and(|(t, _, _)| *t == timeline)
+        {
+            return;
+        }
+        if let Some((_, c, _)) = self.sound.preview.rendering.take() {
+            c.cancel();
+        }
+        let Ok(tools) = find_tools() else { return };
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let out = preview_dir().join(format!("mix-{}-{n}.wav", std::process::id()));
+        let slot: Arc<Mutex<Option<Option<PathBuf>>>> = Arc::default();
+        let cancel = CancelFlag::new();
+        self.sound.preview.rendering = Some((timeline.clone(), cancel.clone(), slot.clone()));
+        let (source, wake) = (self.path.clone(), self.wake.clone());
+        crate::spawn::named("vuna-edit-mix", move || {
+            let _ = std::fs::create_dir_all(out.parent().unwrap_or(Path::new(".")));
+            let mix = vuna_videoedit::plan::preview_mix(&index, &timeline);
+            let made = match tools.render_mix(&source, &mix, &out, &cancel, &mut |_| {}) {
+                Ok(()) => Some(out),
+                Err(e) => {
+                    if !cancel.is_cancelled() {
+                        tracing::warn!("the edited sound was not rendered: {e}");
+                    }
+                    let _ = std::fs::remove_file(&out);
+                    None
+                }
+            };
+            *slot.locked() = Some(made);
+            if let Some(w) = wake {
+                crate::app::notify::tick(&w);
+            }
+        });
+    }
+
+    /// The rendered mix of the current sound, when it is ready.
+    fn mix_file(&self) -> Option<PathBuf> {
+        let timeline = plan_audio(self)?;
+        self.sound
+            .preview
+            .ready
+            .as_ref()
+            .filter(|(t, _)| *t == timeline)
+            .map(|(_, p)| p.clone())
+    }
+
+    /// When the result is about to play: whether it must wait for its sound (which then starts
+    /// being made). The preview plays once the sound is there.
+    pub(super) fn preview_hold(&mut self) -> bool {
+        if plan_audio(self).is_none() || self.mix_file().is_some() {
+            return false;
+        }
+        self.want_preview_mix();
+        let wait = self.sound.preview.rendering.is_some();
+        if wait {
+            self.sound.preview.waiting = true;
+            self.sound.stamp += 1;
+        }
+        wait
+    }
+
+    /// The preview waits for its sound.
+    pub(super) fn preview_waiting(&self) -> bool {
+        self.sound.preview.waiting
+    }
+
+    pub(super) fn select_clip(&mut self, id: Option<u64>) {
+        if self.sound.selected != id {
+            self.sound.selected = id;
+            self.sound.stamp += 1;
+        }
+        if id.is_some() {
+            self.selected.clear();
+            self.anchor = None;
+            self.range = None;
+            self.pushed = None;
+        }
+    }
+
+    /// The editor is going or its preview stops: the player gets its own sound back. Returns
+    /// the track to select again when the mix was playing.
+    pub(super) fn take_preview_track(&mut self) -> Option<Option<i64>> {
+        self.sound.preview.waiting = false;
+        self.sound.preview.attached.take()
+    }
+
+    /// Delete with a clip chosen: the clip goes (one undo step). `false` when none is chosen.
+    pub(super) fn delete_selected_clip(&mut self) -> bool {
+        let Some(id) = self.sound.selected.take() else {
+            return false;
+        };
+        if self.edl.edit_audio(|a| a.remove(id)) {
+            self.changed();
+        }
+        self.sound.stamp += 1;
+        true
+    }
+}
+
+/// The clips for the strip.
+fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
+    let dir = video_dir(e);
+    let clips = e.edl.audio().clips.clone();
+    clips
+        .iter()
+        .map(|c| {
+            let file = c.resolved(&dir);
+            let key = (file.clone(), c.source_in.to_bits(), c.source_out.to_bits());
+            let outline = match e.sound.outlines.get(&key) {
+                Some(o) => Some(o.clone()),
+                None => {
+                    let made = e.sound.peaks.get(&file).and_then(|p| match &*p.locked() {
+                        PeakLoad::Ready(peaks) => {
+                            let slice = peaks.slice(c.source_in, c.source_out);
+                            Some((
+                                SharedString::from(slice.outline()),
+                                slice.levels.len() as f32,
+                            ))
+                        }
+                        _ => None,
+                    });
+                    if let Some(o) = &made {
+                        e.sound.outlines.insert(key, o.clone());
+                    }
+                    made
+                }
+            };
+            let (wave, buckets) = outline.unwrap_or_default();
+            EditClip {
+                id: c.id as i32,
+                start: c.at as f32,
+                end: c.end() as f32,
+                muted: c.muted,
+                replace: c.mode == ClipMode::Replace,
+                selected: e.sound.selected == Some(c.id),
+                recording: c.kind == ClipKind::Recording,
+                wave,
+                wave_buckets: buckets,
+            }
+        })
+        .collect()
+}
+
+/// A number the window can say: what changed in the sound since the last push.
+pub(super) fn generation(e: &Editor) -> u64 {
+    let ready = e
+        .sound
+        .peaks
+        .values()
+        .filter(|p| matches!(*p.locked(), PeakLoad::Ready(_)))
+        .count() as u64;
+    e.sound.stamp.wrapping_mul(31).wrapping_add(ready)
+}
+
+/// Hands the window the sound's state. The meter and the count are set on every sync while a
+/// take runs; the models only when `models` (something changed).
+pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
+    let st = ui.global::<VideoSoundState>();
+    let now = Instant::now();
+    match &e.sound.record {
+        Some(r) => {
+            st.set_rec_stage(match r.stage(now) {
+                0 => 1,
+                1 => 2,
+                _ => 3,
+            });
+            st.set_rec_count(r.beats_left(now) as i32);
+            st.set_rec_level(r.level());
+            st.set_rec_hear(r.hear_video);
+        }
+        None => {
+            if st.get_rec_stage() != 0 {
+                st.set_rec_stage(0);
+                st.set_rec_level(0.0);
+            }
+        }
+    }
+    st.set_preparing(e.sound.preview.waiting);
+    if !models {
+        return;
+    }
+    let rows = clip_rows(e);
+    st.set_clips(ModelRc::new(VecModel::from(rows)));
+    let a = e.edl.audio();
+    st.set_original_muted(a.original.muted);
+    st.set_sound_changed(a.changes_sound());
+    st.set_has_original(e.index.as_ref().is_none_or(|i| {
+        i.streams
+            .iter()
+            .any(|s| s.kind == Some(vuna_videoedit::StreamKind::Audio))
+    }));
+    let chosen = e.sound.selected.and_then(|id| a.clip(id));
+    st.set_selected_clip(chosen.map_or(-1, |c| c.id as i32));
+    st.set_clip_replace(chosen.is_some_and(|c| c.mode == ClipMode::Replace));
+    st.set_clip_muted(chosen.is_some_and(|c| c.muted));
+    st.set_take_replace(e.sound.take_replace);
+    let (m, detail) = e
+        .sound
+        .message
+        .clone()
+        .unwrap_or((Message::None, String::new()));
+    st.set_message(m as i32);
+    st.set_message_detail(detail.into());
+}
+
+/// `PlayerStep`s as player commands (`Mute` needs the state, so it is applied by the caller).
+fn command_of(step: &PlayerStep) -> Option<PlayerCommand> {
+    match step {
+        PlayerStep::Pause => Some(PlayerCommand::Pause),
+        PlayerStep::Play => Some(PlayerCommand::Play),
+        PlayerStep::Seek(t) => Some(PlayerCommand::Seek(SeekTarget::Absolute(*t))),
+        PlayerStep::Mute(m) => Some(PlayerCommand::SetMute(*m)),
+    }
+}
+
+impl App {
+    /// The sound's part of every sync: the workers' news, the take, the preview's own track.
+    pub(super) fn video_sound_sync(&mut self) {
+        let previewing_paused = self.state().paused;
+        let restore_aid = self
+            .state()
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio && t.selected && !t.external)
+            .map(|t| t.id);
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        e.pick_up_sound();
+        // The take.
+        let mut steps = Vec::new();
+        let mut ended = None;
+        if let Some(r) = e.sound.record.as_mut() {
+            let (s, end) = r.pump(Instant::now());
+            steps = s;
+            ended = end;
+        }
+        if let Some(end) = ended {
+            finish_take(e, end);
+        }
+        // The edited sound while the result plays.
+        let mut attach: Option<Option<PathBuf>> = None;
+        let mut restore = restore_aid;
+        let mut play = false;
+        if e.previewing && plan_audio(e).is_some() {
+            if e.sound.preview.attached.is_none() {
+                match e.mix_file() {
+                    Some(file) => {
+                        e.sound.preview.attached = Some(restore_aid);
+                        attach = Some(Some(file));
+                        if e.sound.preview.waiting {
+                            e.sound.preview.waiting = false;
+                            e.preview_since = Some((Instant::now(), false));
+                            play = previewing_paused;
+                            e.sound.stamp += 1;
+                        }
+                    }
+                    None => {
+                        e.want_preview_mix();
+                        if e.sound.preview.rendering.is_none() {
+                            // It cannot be made (no ffmpeg): the preview plays the original.
+                            e.sound.preview.waiting = false;
+                        }
+                    }
+                }
+            }
+        } else if let Some(original) = e.sound.preview.attached.take() {
+            attach = Some(None);
+            restore = original;
+            e.sound.preview.waiting = false;
+            e.sound.stamp += 1;
+        } else {
+            e.sound.preview.waiting = false;
+            e.want_preview_mix();
+        }
+        let recording = e.sound.recording();
+        if !recording {
+            e.sound.ticker = None;
+        }
+        for step in &steps {
+            if let Some(cmd) = command_of(step) {
+                self.apply(cmd);
+            }
+        }
+        if let Some(file) = attach {
+            self.tab().play_external_audio(file.as_deref(), restore);
+        }
+        if play {
+            self.apply(PlayerCommand::Play);
+        }
+    }
+
+    /// The microphone button: records the dragged range.
+    pub(super) fn video_edit_record(&mut self) {
+        let paused = self.state().paused;
+        let muted = self.state().muted;
+        let weak = self.ui.clone();
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        if e.sound.record.is_some() || e.exporting() || e.index.is_none() {
+            return;
+        }
+        let Some(range) = e.range else { return };
+        let settings = settings();
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let mode = if e.sound.take_replace {
+            ClipMode::Replace
+        } else {
+            ClipMode::Mix
+        };
+        let wake: Arc<dyn Fn() + Send + Sync> = {
+            let w = weak.clone();
+            Arc::new(move || crate::app::notify::tick(&w))
+        };
+        let permission = vuna_record::microphone_permission();
+        let begun = Recording::begin(
+            range,
+            mode,
+            record::take_path(&e.path, &stamp),
+            settings.pre_roll,
+            settings.mic.clone(),
+            permission,
+            record::system_starter(),
+            wake.clone(),
+        );
+        e.previewing = false;
+        match begun {
+            Err(err) => {
+                e.sound.say(message_for(&err), err.to_string());
+            }
+            Ok(mut r) => {
+                r.hear_video = settings.hear_video;
+                r.was_muted = muted;
+                if let Some(answer) = r.answer() {
+                    let wake = wake.clone();
+                    vuna_record::request_microphone_access(move |granted| {
+                        *answer.locked() = Some(granted);
+                        wake();
+                    });
+                }
+                e.sound.record = Some(r);
+                e.sound.say(Message::None, String::new());
+                // The window looks at the take often while it runs.
+                let timer = slint::Timer::default();
+                let w = weak.clone();
+                timer.start(slint::TimerMode::Repeated, RECORD_TICK, move || {
+                    if let Some(ui) = w.upgrade() {
+                        ui.invoke_sync_tick();
+                    }
+                });
+                e.sound.ticker = Some(timer);
+            }
+        }
+        if !paused {
+            self.apply(PlayerCommand::Pause);
+        }
+        self.video_edit_sync();
+    }
+
+    /// Esc or the stop button during a take. `false` when no take runs.
+    pub(super) fn video_edit_stop_recording(&mut self) -> bool {
+        let Some(e) = self.front_editor_mut() else {
+            return false;
+        };
+        let Some(r) = e.sound.record.as_mut() else {
+            return false;
+        };
+        let (steps, ended) = r.stop();
+        finish_take(e, ended);
+        for step in &steps {
+            if let Some(cmd) = command_of(step) {
+                self.apply(cmd);
+            }
+        }
+        self.video_edit_sync();
+        true
+    }
+
+    /// A file dropped while the editor shows: a sound file becomes a clip where it was dropped
+    /// on the strip (or at the playhead). `false` when the editor is not in front, so the drop
+    /// goes its usual way.
+    pub fn video_edit_drop_sound(&mut self, path: &Path) -> bool {
+        if self.front_editor().is_none() {
+            return false;
+        }
+        let ui = self.ui();
+        let st = ui.global::<VideoSoundState>();
+        let scale = f64::from(ui.window().scale_factor());
+        use slint::winit_030::WinitWindowAccessor;
+        let pointer_x = ui
+            .window()
+            .with_winit_window(|w: &slint::winit_030::winit::window::Window| {
+                crate::pointer::in_window(w)
+            })
+            .flatten()
+            .map(|(x, _)| x / scale);
+        let left = f64::from(st.get_strip_left());
+        let position = self.state().position;
+        let weak = self.ui.clone();
+        let Some(e) = self.front_editor_mut() else {
+            return false;
+        };
+        let (a, b) = e.view;
+        let at = match pointer_x {
+            Some(x) if x >= left && x <= left + e.strip_px => a + (x - left) / e.strip_px * (b - a),
+            _ => position,
+        }
+        .clamp(0.0, e.edl.duration());
+        let (slot, cancel, file) = (
+            e.sound.imports.clone(),
+            e.sound.cancel.clone(),
+            path.to_path_buf(),
+        );
+        e.sound.importing += 1;
+        crate::spawn::named("vuna-edit-import", move || {
+            let secs = find_tools().ok().and_then(|t| t.audio_secs(&file, &cancel));
+            slot.locked().push((file, at, secs));
+            crate::app::notify::tick(&weak);
+        });
+        true
+    }
+
+    fn with_sound(&mut self, f: impl FnOnce(&mut Editor)) {
+        if let Some(e) = self.front_editor_mut() {
+            f(e);
+            e.pushed = None;
+        }
+        self.video_edit_sync();
+    }
+
+    fn clip_press(&mut self, id: i32, edge: i32, t: f64) {
+        self.with_sound(|e| {
+            let Some(c) = e.edl.audio().clip(id as u64) else {
+                return;
+            };
+            e.sound.drag = Some(Drag {
+                id: c.id,
+                edge,
+                from: t,
+                at: c.at,
+                start: c.at,
+                end: c.end(),
+                moved: false,
+            });
+            e.select_clip(Some(c.id));
+        });
+    }
+
+    fn clip_drag(&mut self, t: f64) {
+        self.with_sound(|e| {
+            let Some(mut d) = e.sound.drag else { return };
+            let by = t - d.from;
+            if !d.moved {
+                if by.abs() < 1e-6 {
+                    return;
+                }
+                e.edl.checkpoint_audio();
+                d.moved = true;
+                e.sound.drag = Some(d);
+            }
+            let a = e.edl.audio_mut_untracked();
+            let changed = match d.edge {
+                1 => a.trim_start(d.id, d.start + by),
+                2 => a.trim_end(d.id, d.end + by),
+                _ => a.move_clip(d.id, d.at + by),
+            };
+            if changed {
+                e.version += 1;
+                e.sound.stamp += 1;
+            }
+        });
+    }
+
+    fn clip_release(&mut self) {
+        self.with_sound(|e| {
+            if let Some(d) = e.sound.drag.take()
+                && d.moved
+            {
+                e.edl.drop_checkpoint_if_unchanged();
+                e.changed();
+            }
+        });
+    }
+
+    fn clip_mute(&mut self, id: i32) {
+        self.with_sound(|e| {
+            let id = id as u64;
+            let muted = e.edl.audio().clip(id).is_some_and(|c| c.muted);
+            if e.edl.edit_audio(|a| a.set_muted(id, !muted)) {
+                e.changed();
+            }
+            e.sound.stamp += 1;
+        });
+    }
+
+    fn clip_set_replace(&mut self, replace: bool) {
+        self.with_sound(|e| {
+            let Some(id) = e.sound.selected else { return };
+            let mode = if replace {
+                ClipMode::Replace
+            } else {
+                ClipMode::Mix
+            };
+            if e.edl.edit_audio(|a| a.set_mode(id, mode)) {
+                e.changed();
+            }
+            e.sound.stamp += 1;
+        });
+    }
+
+    fn original_mute(&mut self) {
+        self.with_sound(|e| {
+            let muted = e.edl.audio().original.muted;
+            if e.edl.edit_audio(|a| a.set_original_muted(!muted)) {
+                e.changed();
+            }
+            e.sound.stamp += 1;
+        });
+    }
+
+    fn set_take_replace(&mut self, on: bool) {
+        self.with_sound(|e| {
+            e.sound.take_replace = on;
+            e.sound.stamp += 1;
+        });
+    }
+
+    fn set_hear_video(&mut self, on: bool) {
+        write_setting("hear_video", serde_json::Value::Bool(on));
+        let muted_before = self.state().muted;
+        let mut mute: Option<bool> = None;
+        if let Some(e) = self.front_editor_mut()
+            && let Some(r) = e.sound.record.as_mut()
+        {
+            if r.hear_video != on {
+                r.hear_video = on;
+                // While the take runs the video's sound follows at once.
+                mute = Some(if on { r.was_muted } else { true });
+                if !on {
+                    r.was_muted = muted_before;
+                }
+            }
+        }
+        if let Some(m) = mute {
+            self.apply(PlayerCommand::SetMute(m));
+        }
+        push_settings(&self.ui());
+        self.video_edit_sync();
+    }
+
+    fn set_pre_roll(&mut self, secs: f64) {
+        write_setting("pre_roll", serde_json::json!(secs.clamp(0.0, 10.0)));
+        push_settings(&self.ui());
+    }
+
+    /// The settings popup opened: the microphones are listed on a worker.
+    fn list_mics(&mut self) {
+        let weak = self.ui.clone();
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        let slot = e.sound.mics.clone();
+        crate::spawn::named("vuna-record-devices", move || {
+            let devices = vuna_record::Recorder::system()
+                .input_devices()
+                .unwrap_or_default();
+            *slot.locked() = Some(devices);
+            let w = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = w.upgrade() {
+                    ui.global::<VideoSoundState>().invoke_mics_ready();
+                }
+            });
+        });
+    }
+
+    fn show_mics(&mut self) {
+        let ui = self.ui();
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        let devices = e.sound.mics.locked().clone().unwrap_or_default();
+        let chosen = settings().mic;
+        let rows: Vec<MicDevice> = devices
+            .iter()
+            .map(|d| MicDevice {
+                name: d.name.clone().into(),
+                chosen: match &chosen {
+                    DeviceChoice::Default => false,
+                    DeviceChoice::Saved { id, name } => d.id == *id || d.name == *name,
+                },
+            })
+            .collect();
+        ui.global::<VideoSoundState>()
+            .set_mics(ModelRc::new(VecModel::from(rows)));
+    }
+
+    fn choose_mic(&mut self, row: i32) {
+        let device = self.front_editor().and_then(|e| {
+            let list = e.sound.mics.locked().clone()?;
+            usize::try_from(row).ok().and_then(|i| list.get(i).cloned())
+        });
+        match device {
+            Some(d) => write_setting("mic", serde_json::json!({ "id": d.id, "name": d.name })),
+            None => write_setting("mic", serde_json::Value::Null),
+        }
+        push_settings(&self.ui());
+        self.show_mics();
+    }
+}
+
+/// What a finished take leaves: a clip, or a word under the strip.
+fn finish_take(e: &mut Editor, ended: Ended) {
+    e.sound.record = None;
+    e.sound.ticker = None;
+    match ended {
+        Ended::Clip { clip, warning } => {
+            let mut id = 0;
+            e.edl.edit_audio(|a| {
+                id = a.add(clip);
+                true
+            });
+            e.changed();
+            e.sound.selected = Some(id);
+            match warning {
+                Some(w) => e.sound.say(message_for(&w), w.to_string()),
+                None => e.sound.say(Message::None, String::new()),
+            }
+        }
+        Ended::Nothing => e.sound.say(Message::None, String::new()),
+        Ended::Silent => e.sound.say(Message::Silent, String::new()),
+        Ended::Failed(err) => e.sound.say(message_for(&err), err.to_string()),
+    }
+    e.pushed = None;
+}
+
+/// The settings the window shows: the pre-roll, the microphone's name, the video's sound.
+fn push_settings(ui: &AppWindow) {
+    let s = settings();
+    let st = ui.global::<VideoSoundState>();
+    st.set_pre_roll(s.pre_roll as f32);
+    st.set_hear_video(s.hear_video);
+    st.set_mic_name(match &s.mic {
+        DeviceChoice::Default => SharedString::default(),
+        DeviceChoice::Saved { name, .. } => name.clone().into(),
+    });
+    st.set_platform(if cfg!(target_os = "macos") {
+        0
+    } else if cfg!(windows) {
+        1
+    } else {
+        2
+    });
+}
+
+/// Connects the sound's callbacks of a window.
+pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    let st = ui.global::<VideoSoundState>();
+    push_settings(ui);
+    let a = app.clone();
+    st.on_clip_press(move |id, edge, t| a.borrow_mut().clip_press(id, edge, f64::from(t)));
+    let a = app.clone();
+    st.on_clip_drag(move |t| a.borrow_mut().clip_drag(f64::from(t)));
+    let a = app.clone();
+    st.on_clip_release(move || a.borrow_mut().clip_release());
+    let a = app.clone();
+    st.on_clip_mute(move |id| a.borrow_mut().clip_mute(id));
+    let a = app.clone();
+    st.on_clip_set_replace(move |on| a.borrow_mut().clip_set_replace(on));
+    let a = app.clone();
+    st.on_clip_delete(move || {
+        let mut app = a.borrow_mut();
+        if let Some(e) = app.front_editor_mut() {
+            e.delete_selected_clip();
+        }
+        app.video_edit_sync();
+    });
+    let a = app.clone();
+    st.on_original_mute(move || a.borrow_mut().original_mute());
+    let a = app.clone();
+    st.on_record(move || a.borrow_mut().video_edit_record());
+    let a = app.clone();
+    st.on_stop_recording(move || {
+        a.borrow_mut().video_edit_stop_recording();
+    });
+    let a = app.clone();
+    st.on_set_take_replace(move |on| a.borrow_mut().set_take_replace(on));
+    let a = app.clone();
+    st.on_set_hear_video(move |on| a.borrow_mut().set_hear_video(on));
+    let a = app.clone();
+    st.on_set_pre_roll(move |secs| a.borrow_mut().set_pre_roll(f64::from(secs)));
+    let a = app.clone();
+    st.on_open_settings(move || {
+        let mut app = a.borrow_mut();
+        app.show_mics();
+        app.list_mics();
+    });
+    let a = app.clone();
+    st.on_mics_ready(move || a.borrow_mut().show_mics());
+    let a = app.clone();
+    st.on_choose_mic(move |row| a.borrow_mut().choose_mic(row));
+    let a = app.clone();
+    st.on_dismiss_message(move || {
+        a.borrow_mut()
+            .with_sound(|e| e.sound.say(Message::None, String::new()));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_keep_what_they_do_not_know_and_read_back() {
+        let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
+            r#"{"ffmpeg": "/opt/ffmpeg", "mic": {"id": "coreaudio:7", "name": "USB Mic"},
+                "pre_roll": 3.5, "hear_video": false}"#,
+        )
+        .unwrap();
+        let s = settings_from(&all);
+        assert_eq!(
+            s.mic,
+            DeviceChoice::Saved {
+                id: "coreaudio:7".into(),
+                name: "USB Mic".into()
+            }
+        );
+        assert_eq!(s.pre_roll, 3.5);
+        assert!(!s.hear_video);
+        // Nothing set: the default microphone, two seconds, the video's sound on.
+        assert_eq!(settings_from(&Default::default()), SoundSettings::default());
+        let odd: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(r#"{"pre_roll": 99, "mic": {"id": ""}}"#).unwrap();
+        let s = settings_from(&odd);
+        assert_eq!(s.pre_roll, 10.0);
+        assert_eq!(s.mic, DeviceChoice::Default);
+    }
+
+    #[test]
+    fn errors_have_their_own_words() {
+        assert_eq!(
+            message_for(&RecordError::NoInputDevice),
+            Message::NoMicrophone
+        );
+        assert_eq!(
+            message_for(&RecordError::PermissionDenied),
+            Message::PermissionDenied
+        );
+        assert_eq!(message_for(&RecordError::DeviceBusy), Message::Busy);
+        assert_eq!(
+            message_for(&RecordError::DeviceNotFound("x".into())),
+            Message::SavedMicMissing
+        );
+        assert_eq!(
+            message_for(&RecordError::Backend("?".into())),
+            Message::Failed
+        );
+    }
+}

@@ -171,6 +171,9 @@ impl crate::app::App {
     pub fn video_edit_confirm_key(&mut self, _text: &str) -> bool {
         false
     }
+    pub fn video_edit_drop_sound(&mut self, _path: &std::path::Path) -> bool {
+        false
+    }
 }
 
 fn state() -> &'static RwLock<Entitlements> {

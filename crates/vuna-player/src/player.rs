@@ -615,6 +615,28 @@ impl Player {
         let _ = self.set_flag_async("sub-visibility", true);
     }
 
+    /// Plays the sound of `path` instead of the video's own (`audio-add ... select`): the file
+    /// is lined up with the video's timeline from 0, as an external track. `None` takes the
+    /// external track that plays away again (`audio-remove`) and selects `restore` (or lets mpv
+    /// choose). For the video editor, which renders its edited sound to a file.
+    pub fn play_external_audio(&self, path: Option<&Path>, restore: Option<i64>) {
+        match path {
+            Some(path) => {
+                let path = path.to_string_lossy();
+                if let Err(e) = self.command_async(&["audio-add", &path, "select"]) {
+                    tracing::warn!("audio-add failed: {e}");
+                }
+            }
+            None => {
+                if let Err(e) = self.command_async(&["audio-remove"]) {
+                    tracing::warn!("audio-remove failed: {e}");
+                }
+                let aid = restore.map_or_else(|| "auto".to_string(), |id| id.to_string());
+                let _ = self.set_async("aid", aid);
+            }
+        }
+    }
+
     /// Loads an external subtitle file into the current video again (selected or not), leaving
     /// subtitle visibility as it is.
     pub fn restore_subtitle(&self, path: &Path, select: bool) {

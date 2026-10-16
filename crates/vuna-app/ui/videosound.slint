@@ -1,0 +1,596 @@
+// The video editor's sound (edit_host/video/sound.rs fills `VideoSoundState`): the lanes under
+// the picture (the original sound with its mute, the clips of recorded takes and dropped files),
+// the microphone beside a dragged range with its replace / layer switch, the red bar while a take
+// runs, and the small settings sheet (microphone, pre-roll).
+
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
+import { PopupSurface, CheckRow } from "menuparts.slint";
+import { BlockArea } from "blocker.slint";
+
+// A clip on the sound lane, in seconds of the source.
+export struct EditClip {
+    id: int,
+    start: float,
+    end: float,
+    muted: bool,
+    // It silences what is under it (else it is layered on top).
+    replace: bool,
+    selected: bool,
+    // Recorded in vuna (else a dropped file).
+    recording: bool,
+    // Its waveform: a closed outline over `wave-buckets` x 1000 units; empty until read.
+    wave: string,
+    wave-buckets: float,
+}
+
+export struct MicDevice {
+    name: string,
+    chosen: bool,
+}
+
+export global VideoSoundState {
+    in property <[EditClip]> clips;
+    // The video has a sound of its own, and it is muted.
+    in property <bool> has-original: true;
+    in property <bool> original-muted;
+    // The sound differs from the original (the export makes it again).
+    in property <bool> sound-changed;
+    // The chosen clip (-1: none), and its switch and mute.
+    in property <int> selected-clip: -1;
+    in property <bool> clip-replace: true;
+    in property <bool> clip-muted;
+    // The switch for the next take: replace (else layer on top).
+    in property <bool> take-replace: true;
+    // A take: 0 none, 1 getting the microphone ready, 2 counting in, 3 recording.
+    in property <int> rec-stage;
+    // Beeps still to come during the count-in.
+    in property <int> rec-count;
+    // The microphone's level, 0 to 1.
+    in property <float> rec-level;
+    // The video's own sound plays during the take (this take; `hear-video` is the setting).
+    in property <bool> rec-hear: true;
+    in property <bool> hear-video: true;
+    // Seconds of video played before the part, as context.
+    in property <float> pre-roll: 2;
+    // The chosen microphone's name; empty for the system's default one.
+    in property <string> mic-name;
+    in property <[MicDevice]> mics;
+    // The line under the strip: 0 nothing, 1 no microphone, 2 not allowed, 3 in use elsewhere,
+    // 4 disconnected, 5 the chosen microphone is not connected, 6 only silence, 7 failed (see
+    // the detail), 8 a dropped file without usable sound (its name), 9 the sound being made.
+    in property <int> message;
+    in property <string> message-detail;
+    // 0 macOS, 1 Windows, 2 Linux: where the microphone is allowed.
+    in property <int> platform;
+    // The result waits for its sound to be made before it plays.
+    in property <bool> preparing;
+    // The strip's left edge in the window, for a file dropped on it.
+    in-out property <length> strip-left;
+    in-out property <bool> settings-open;
+
+    // A press on a clip: its id, the part pressed (0 the clip, 1 its start edge, 2 its end
+    // edge). Then the pointer moved by this many seconds from the press, and it was let go.
+    callback clip-press(int, int, float);
+    callback clip-drag(float);
+    callback clip-release();
+    callback clip-mute(int);
+    callback clip-set-replace(bool);
+    callback clip-delete();
+    callback original-mute();
+    callback record();
+    callback stop-recording();
+    callback set-take-replace(bool);
+    callback set-hear-video(bool);
+    callback set-pre-roll(float);
+    callback open-settings();
+    callback mics-ready();
+    // A row of `mics`, or -1 for the system's default microphone.
+    callback choose-mic(int);
+    callback dismiss-message();
+}
+
+// A small round speaker: on or off.
+component Speaker inherits Rectangle {
+    in property <bool> muted;
+    in property <string> tip;
+    in property <length> size: 20px;
+    callback clicked <=> ta.clicked;
+    width: root.size;
+    height: root.size;
+    border-radius: self.height / 2;
+    background: ta.has-hover ? #000000c0 : #00000080;
+    Icon {
+        source: root.muted ? Icons.volume-off : Icons.volume-up;
+        size: root.size * 0.7;
+        colorize: root.muted ? Theme.over-danger : Theme.over-fg;
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.tip;
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.tip;
+    }
+}
+
+// Replace / layer on top: two small sides, the chosen one filled.
+export component ModeSwitch inherits Rectangle {
+    in property <bool> replace: true;
+    callback changed-to(bool);
+    height: 26px;
+    width: row.preferred-width + 4px;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: Theme.outline;
+    row := HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        for side[i] in [true, false]: Rectangle {
+            property <bool> on: side == root.replace;
+            width: label.preferred-width + 18px;
+            border-radius: self.height / 2;
+            background: self.on ? Theme.accent-fill : ta.has-hover ? Theme.hover-strong : transparent;
+            label := Text {
+                text: side ? @tr("Replace") : @tr("Layer");
+                color: parent.on ? Theme.on-accent : Theme.text-muted;
+                font-size: Theme.font-caption;
+                font-weight: parent.on ? 600 : 400;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+            ta := ClickArea {
+                accessible-role: button;
+                accessible-label: label.text;
+                clicked => {
+                    root.changed-to(side);
+                }
+            }
+            Tip {
+                hover: ta.has-hover;
+                pressed: ta.pressed;
+                text: side ? @tr("The new sound replaces the original here") : @tr("The new sound plays on top of the original");
+            }
+        }
+    }
+}
+
+// What goes beside the dragged range's tools: record this part, how the take goes in, and the
+// settings.
+export component RecordTools inherits HorizontalLayout {
+    callback focus-keys;
+    spacing: 2px;
+    alignment: center;
+    RoundIconButton {
+        size: 34px;
+        icon-size: 20px;
+        icon: Icons.mic;
+        tint: Theme.danger-text;
+        tip: @tr("Record this part again");
+        enabled: VideoSoundState.rec-stage == 0;
+        clicked => {
+            VideoSoundState.settings-open = false;
+            VideoSoundState.record();
+            root.focus-keys();
+        }
+    }
+    ModeSwitch {
+        y: (parent.height - self.height) / 2;
+        replace: VideoSoundState.take-replace;
+        changed-to(on) => {
+            VideoSoundState.set-take-replace(on);
+            root.focus-keys();
+        }
+    }
+    RoundIconButton {
+        size: 30px;
+        icon-size: 18px;
+        icon: Icons.tune;
+        tint: Theme.text-soft;
+        tip: @tr("Microphone and lead-in");
+        clicked => {
+            VideoSoundState.settings-open = !VideoSoundState.settings-open;
+            if VideoSoundState.settings-open {
+                VideoSoundState.open-settings();
+            }
+            root.focus-keys();
+        }
+    }
+}
+
+// A clip: its waveform, a speaker, dragged to move and by its edges to trim.
+component ClipBox inherits Rectangle {
+    in property <EditClip> item;
+    // Seconds per pixel of the strip.
+    in property <float> secs-per-px;
+    callback focus-keys;
+    property <length> grab: min(8px, self.width / 4);
+    property <length> press-x;
+    property <bool> wide: self.width >= 30px;
+    border-radius: 4px;
+    clip: true;
+    background: (root.item.recording ? Theme.accent : #3f9a78).transparentize(root.item.muted ? 82% : 45%);
+    border-width: root.item.selected ? 2px : 1px;
+    border-color: root.item.selected ? Theme.over-fg : (root.item.recording ? Theme.accent : #3f9a78);
+    if root.item.wave-buckets > 0: Path {
+        x: 0;
+        y: 2px;
+        width: root.width;
+        height: root.height - 4px;
+        viewbox-width: root.item.wave-buckets;
+        viewbox-height: 1000;
+        commands: root.item.wave;
+        fill: Theme.over-fg.transparentize(root.item.muted ? 75% : 35%);
+    }
+    ta := TouchArea {
+        mouse-cursor: self.mouse-x < root.grab || self.mouse-x > root.width - root.grab ? MouseCursor.ew-resize : MouseCursor.move;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.press-x = self.absolute-position.x + self.mouse-x;
+                VideoSoundState.clip-press(root.item.id, self.mouse-x < root.grab ? 1 : self.mouse-x > root.width - root.grab ? 2 : 0, 0);
+                root.focus-keys();
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                VideoSoundState.clip-release();
+            }
+        }
+        moved => {
+            if self.pressed {
+                VideoSoundState.clip-drag((self.absolute-position.x + self.mouse-x - root.press-x) / 1px * root.secs-per-px);
+            }
+        }
+    }
+    if root.wide: Speaker {
+        x: 3px;
+        y: (parent.height - self.height) / 2;
+        size: min(18px, parent.height - 4px);
+        muted: root.item.muted;
+        tip: root.item.muted ? @tr("Turn this sound on") : @tr("Mute this sound");
+        clicked => {
+            VideoSoundState.clip-mute(root.item.id);
+            root.focus-keys();
+        }
+    }
+}
+
+// The chosen clip's tools, over it: mute, replace or layer, remove.
+component ClipTools inherits Rectangle {
+    callback focus-keys;
+    height: 36px;
+    width: row.preferred-width + 8px;
+    border-radius: self.height / 2;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.outline;
+    BlockArea { }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 4px;
+        padding-left: 4px;
+        padding-right: 4px;
+        RoundIconButton {
+            y: (parent.height - self.height) / 2;
+            size: 30px;
+            icon-size: 18px;
+            icon: VideoSoundState.clip-muted ? Icons.volume-off : Icons.volume-up;
+            tint: Theme.text-soft;
+            tip: VideoSoundState.clip-muted ? @tr("Turn this sound on") : @tr("Mute this sound");
+            clicked => {
+                VideoSoundState.clip-mute(VideoSoundState.selected-clip);
+                root.focus-keys();
+            }
+        }
+        ModeSwitch {
+            y: (parent.height - self.height) / 2;
+            replace: VideoSoundState.clip-replace;
+            changed-to(on) => {
+                VideoSoundState.clip-set-replace(on);
+                root.focus-keys();
+            }
+        }
+        RoundIconButton {
+            y: (parent.height - self.height) / 2;
+            size: 30px;
+            icon-size: 18px;
+            icon: Icons.delete;
+            tint: Theme.text-soft;
+            tip: @tr("Remove this sound");
+            clicked => {
+                VideoSoundState.clip-delete();
+                root.focus-keys();
+            }
+        }
+    }
+}
+
+// The lanes under the picture: the original sound (what replacing clips silence is darkened,
+// a speaker mutes it all) and the clips. Placed over the strip, which draws the original's
+// waveform itself.
+export component SoundLanes inherits Rectangle {
+    in property <float> view-start;
+    in property <float> span: 1;
+    // The original's lane and the clips' lane, from the strip's top.
+    in property <length> original-y;
+    in property <length> original-h;
+    in property <length> clips-y;
+    in property <length> clips-h;
+    callback focus-keys;
+    function x-of(t: float) -> length {
+        return (t - root.view-start) / max(0.001, root.span) * root.width;
+    }
+
+    // The clips' lane.
+    Rectangle {
+        y: root.clips-y;
+        height: root.clips-h;
+        background: Theme.video.darker(45%);
+        Rectangle {
+            height: 1px;
+            background: Theme.over-fg;
+            opacity: 0.2;
+        }
+    }
+    // Under a replacing clip the original is silent.
+    for c in VideoSoundState.clips: Rectangle {
+        visible: c.replace && !c.muted && root.original-h > 0;
+        x: root.x-of(c.start);
+        width: max(1px, root.x-of(c.end) - root.x-of(c.start));
+        y: root.original-y;
+        height: root.original-h;
+        background: #000000b0;
+    }
+    if VideoSoundState.original-muted && root.original-h > 0: Rectangle {
+        y: root.original-y;
+        height: root.original-h;
+        background: #000000a8;
+    }
+    for c in VideoSoundState.clips: ClipBox {
+        item: c;
+        x: root.x-of(c.start);
+        width: max(4px, root.x-of(c.end) - root.x-of(c.start));
+        y: root.clips-y + 2px;
+        height: root.clips-h - 4px;
+        secs-per-px: root.span / max(1, root.width / 1px);
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+    if root.original-h > 0 && VideoSoundState.has-original: Speaker {
+        x: 4px;
+        y: root.original-y + (root.original-h - self.height) / 2;
+        size: min(20px, root.original-h - 4px);
+        muted: VideoSoundState.original-muted;
+        tip: VideoSoundState.original-muted ? @tr("Turn the original sound on") : @tr("Mute the original sound");
+        clicked => {
+            VideoSoundState.original-mute();
+            root.focus-keys();
+        }
+    }
+    // Over the chosen clip, inside the strip.
+    for c in VideoSoundState.clips: ClipTools {
+        property <length> mid: (root.x-of(c.start) + root.x-of(c.end)) / 2;
+        visible: c.selected && VideoSoundState.rec-stage == 0;
+        x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
+        y: max(2px, root.clips-y - self.height - 6px);
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+}
+
+// The bar over the band's tools while a take runs: red, with the count-in or the level, the
+// video's sound on or off, and stop.
+export component RecordBar inherits Rectangle {
+    callback focus-keys;
+    border-radius: self.height / 2;
+    background: VideoSoundState.rec-stage == 3 ? #c5221f : #8a1c19;
+    BlockArea { }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 4px;
+        spacing: 10px;
+        Rectangle {
+            width: 12px;
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: #ffffff;
+                opacity: VideoSoundState.rec-stage == 3 ? 1 : 0.5;
+            }
+        }
+        Text {
+            vertical-alignment: center;
+            color: #ffffff;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            text: VideoSoundState.rec-stage == 3 ? @tr("Recording")
+                : VideoSoundState.rec-stage == 2 ? @tr("Get ready… {0}", VideoSoundState.rec-count)
+                : @tr("Opening the microphone…");
+        }
+        // The level.
+        Rectangle {
+            horizontal-stretch: 1;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 6px;
+                border-radius: 3px;
+                background: #ffffff40;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(VideoSoundState.rec-level, 0, 1);
+                    border-radius: 3px;
+                    background: VideoSoundState.rec-level > 0.9 ? #ffd54f : #ffffff;
+                    animate width { duration: 60ms; }
+                }
+            }
+        }
+        RoundIconButton {
+            y: (parent.height - self.height) / 2;
+            size: 30px;
+            icon-size: 18px;
+            over: true;
+            icon: VideoSoundState.rec-hear ? Icons.volume-up : Icons.volume-off;
+            tip: VideoSoundState.rec-hear ? @tr("Mute the video while recording") : @tr("Hear the video while recording");
+            clicked => {
+                VideoSoundState.set-hear-video(!VideoSoundState.rec-hear);
+                root.focus-keys();
+            }
+        }
+        RoundIconButton {
+            y: (parent.height - self.height) / 2;
+            size: 30px;
+            icon-size: 18px;
+            over: true;
+            icon: Icons.stop;
+            tip: @tr("Stop recording");
+            clicked => {
+                VideoSoundState.stop-recording();
+                root.focus-keys();
+            }
+        }
+    }
+}
+
+// The line under the strip when something about the sound needs saying.
+export component SoundMessage inherits Rectangle {
+    function text-of(m: int) -> string {
+        if m == 1 {
+            return @tr("No microphone was found.");
+        }
+        if m == 2 {
+            if VideoSoundState.platform == 0 {
+                return @tr("vuna may not use the microphone. Allow it in System Settings > Privacy & Security > Microphone.");
+            }
+            if VideoSoundState.platform == 1 {
+                return @tr("vuna may not use the microphone. Turn on microphone access for desktop apps in Settings > Privacy & security > Microphone.");
+            }
+            return @tr("vuna may not use the microphone. Check that the sound server allows recording.");
+        }
+        if m == 3 {
+            return @tr("The microphone is in use by another app.");
+        }
+        if m == 4 {
+            return @tr("The microphone was disconnected.");
+        }
+        if m == 5 {
+            return @tr("The chosen microphone is not connected.");
+        }
+        if m == 6 {
+            return @tr("Only silence was recorded. Check that the microphone is on.");
+        }
+        if m == 8 {
+            return @tr("{0} has no sound that can be used.", VideoSoundState.message-detail);
+        }
+        if m == 9 {
+            return @tr("Preparing the sound…");
+        }
+        return @tr("The recording failed.");
+    }
+    property <int> shown: VideoSoundState.preparing ? 9 : VideoSoundState.message;
+    visible: self.shown != 0;
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.text-of(root.shown);
+            color: root.shown == 9 ? Theme.text-muted : Theme.danger-text;
+            font-size: Theme.font-small;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if root.shown != 9: Rectangle {
+            width: 16px;
+            Icon {
+                source: Icons.close;
+                size: 12px;
+                colorize: close-ta.has-hover ? Theme.text : Theme.text-muted;
+            }
+            close-ta := ClickArea {
+                clicked => {
+                    VideoSoundState.dismiss-message();
+                }
+            }
+        }
+    }
+}
+
+// The microphone to record from and the seconds played before the part.
+export component SoundSettings inherits PopupSurface {
+    callback focus-keys;
+    width: 300px;
+    height: col.preferred-height;
+    BlockArea { }
+    col := VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        Text {
+            text: @tr("Microphone");
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: 600;
+        }
+        CheckRow {
+            text: @tr("The system's default");
+            selected: VideoSoundState.mic-name == "";
+            clicked => {
+                VideoSoundState.choose-mic(-1);
+            }
+        }
+        for m[i] in VideoSoundState.mics: CheckRow {
+            text: m.name;
+            selected: m.chosen;
+            clicked => {
+                VideoSoundState.choose-mic(i);
+            }
+        }
+        Text {
+            text: @tr("Played before the part");
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            for secs in [0, 1, 2, 3, 5]: Rectangle {
+                property <bool> on: abs(VideoSoundState.pre-roll - secs) < 0.01;
+                width: 44px;
+                height: 28px;
+                border-radius: self.height / 2;
+                border-width: 1px;
+                border-color: self.on ? Theme.accent-fill : Theme.outline;
+                background: self.on ? Theme.accent-fill : pre-ta.has-hover ? Theme.hover-strong : transparent;
+                Text {
+                    text: @tr("{0} s", secs);
+                    color: parent.on ? Theme.on-accent : Theme.text;
+                    font-size: Theme.font-small;
+                }
+                pre-ta := ClickArea {
+                    clicked => {
+                        VideoSoundState.set-pre-roll(secs);
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            padding-top: 4px;
+            PillButton {
+                kind: PillKind.ghost;
+                text: @tr("Close");
+                pill-height: 28px;
+                pad: 24px;
+                clicked => {
+                    VideoSoundState.settings-open = false;
+                    root.focus-keys();
+                }
+            }
+        }
+    }
+}

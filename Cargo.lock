@@ -6760,6 +6760,7 @@ dependencies = [
  "vuna-library",
  "vuna-mcp",
  "vuna-player",
+ "vuna-record",
  "vuna-videoedit",
  "vuna-volumes",
  "windows-sys 0.60.2",
