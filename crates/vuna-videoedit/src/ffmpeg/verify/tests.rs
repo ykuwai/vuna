@@ -52,18 +52,9 @@ fn plan(precision: Precision, duration: f64, audio: usize) -> ExportPlan {
             effective: (0.0, duration),
             out_start: 0.0,
         }],
-        streams: vec![],
-        video_pieces: vec![],
         audio_streams: (1..=audio).collect(),
-        chapters: vec![],
         duration,
-        estimated_bytes: 0,
-        seek_to: None,
-        warnings: vec![],
-        identity: false,
-        audio_mix: None,
-        masks: Vec::new(),
-        overlays: Vec::new(),
+        ..ExportPlan::default()
     }
 }
 

@@ -348,7 +348,7 @@ pub enum PlanError {
     SmartUnavailable(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ExportPlan {
     pub precision: Precision,
     pub kept: Vec<KeptPlan>,
@@ -1197,13 +1197,10 @@ fn plan_impl(
         audio_streams: audio_pos.iter().map(|&p| index.streams[p].index).collect(),
         chapters,
         duration,
-        estimated_bytes: 0,
-        seek_to: None,
         warnings: side.warnings,
         identity,
         audio_mix,
-        masks: Vec::new(),
-        overlays: Vec::new(),
+        ..ExportPlan::default()
     };
     plan.estimated_bytes = estimate_bytes(index, v, &plan);
     plan.seek_to = seek_to(index, v, &plan);
@@ -1333,5 +1330,7 @@ mod masks;
 pub use masks::plan_with_masks;
 mod tail;
 
+#[cfg(test)]
+mod fixtures;
 #[cfg(test)]
 mod tests;

@@ -56,17 +56,8 @@ fn plan_of(streams: Vec<StreamPlan>) -> ExportPlan {
             out_start: 0.0,
         }],
         streams,
-        video_pieces: vec![],
-        audio_streams: vec![],
-        chapters: vec![],
         duration: 1.0,
-        estimated_bytes: 0,
-        seek_to: None,
-        warnings: vec![],
-        identity: false,
-        audio_mix: None,
-        masks: Vec::new(),
-        overlays: Vec::new(),
+        ..ExportPlan::default()
     }
 }
 
