@@ -104,3 +104,54 @@ fn an_extra_track_is_drawn_over_the_main_video_and_taken_off_again() {
     assert!(wait_until(cleared), "not cleared");
     assert_eq!(mpv.get_property::<String>("hwdec").unwrap(), "no");
 }
+
+/// A composite set right after another file is opened takes the forget's place in the
+/// latest-wins slot: the forget is still done first, so the new file's track is added (not the
+/// old file's track id used) and drawn.
+#[test]
+fn a_composite_set_right_after_a_load_is_drawn_on_the_new_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let red = dir.path().join("red.mp4");
+    let green = dir.path().join("green.mp4");
+    let blue = dir.path().join("blue.mp4");
+    let made = [("red", &red, "320x180"), ("green", &green, "320x180"), ("blue", &blue, "160x90")]
+        .iter()
+        .all(|(c, p, s)| {
+            ffmpeg(&[
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color=c={c}:s={s}:r=30:d=10"),
+                "-pix_fmt",
+                "yuv420p",
+                p.to_str().unwrap(),
+            ])
+        });
+    if !made {
+        eprintln!("skipped: no ffmpeg to make the clips");
+        return;
+    }
+    let player = headless(true);
+    open_paused(&player, &red, Some(4.0));
+    let composite = Composite {
+        tracks: vec![edl(&blue, 0.0, 10.0)],
+        graph: "[ext0]scale=160:180[o];[main][o]overlay=x=160:y=0:eof_action=pass[vo]".into(),
+    };
+    player.set_composite(Some(composite.clone()));
+    grab_until(&player, true, "blue over red", |f| {
+        near(colour(f, 0.75, 0.5), [0, 0, 255]) && near(colour(f, 0.25, 0.5), [255, 0, 0])
+    });
+    // Another file, and its composite handed over at once.
+    player.open_with(
+        &green,
+        OpenOptions {
+            start: Some(4.0),
+            paused: true,
+            ..OpenOptions::default()
+        },
+    );
+    player.set_composite(Some(composite));
+    grab_until(&player, true, "blue over green", |f| {
+        near(colour(f, 0.75, 0.5), [0, 0, 255]) && near(colour(f, 0.25, 0.5), [0, 128, 0])
+    });
+}

@@ -128,6 +128,12 @@ struct LoadState {
     /// Between `start-file` and `file-loaded` (or the failure).
     loading: bool,
     failure: Option<LoadFailure>,
+    /// Counts the loads asked for; `started` is the count when the last `start-file` came, and
+    /// `settled` when the last file loaded or failed. The composite waits for `settled` to
+    /// reach `asked` before it looks at the tracks (those of the old file are gone then).
+    asked: u64,
+    started: u64,
+    settled: u64,
 }
 
 /// A video stopped just before its end by a seek.
@@ -532,8 +538,12 @@ impl Player {
     /// of its own (the latest call wins), with hardware decoding switched to its copy-back kind
     /// while a filter is set (frames on the GPU are refused by the filters, see
     /// `player/hwhold.rs`). A filter mpv refuses is not left half applied: no filter is set and
-    /// [`Player::video_filter_status`] says why.
+    /// [`Player::video_filter_status`] says why. Clearing lets go of the copy-back decoding of a
+    /// filter set by [`Player::try_set_video_filter`] too.
     pub fn set_video_filter(&self, filters: &str) {
+        if filters.is_empty() {
+            lock(&self.vf_sync_hold).set(false);
+        }
         let mut slot = lock(&self.vf);
         if slot.is_none() {
             if filters.is_empty() && !self.has_video_filter() {
@@ -563,8 +573,16 @@ impl Player {
     /// [`Player::set_video_filter`] on the caller's thread, waiting for mpv: `Err` with mpv's
     /// reason when it refuses the filters (none are set then).
     pub fn try_set_video_filter(&self, filters: &str) -> Result<(), Error> {
-        // A filter set this way holds copy-back decoding until it is cleared the same way.
-        vf::apply(&mut lock(&self.vf_sync_hold), filters).map_err(Error::Other)
+        // A filter set this way holds copy-back decoding until it is cleared either way.
+        let result = vf::apply(&mut lock(&self.vf_sync_hold), filters).map_err(Error::Other);
+        // Cleared: the worker's filter (and its hold) goes too, and nothing it still has to
+        // apply comes back after this.
+        if filters.is_empty()
+            && let Some(w) = lock(&self.vf).as_ref()
+        {
+            w.set("");
+        }
+        result
     }
 
     /// A new part of the hold of copy-back decoding.
@@ -588,7 +606,14 @@ impl Player {
             if composite.is_none() {
                 return;
             }
-            *slot = composite::Compositor::start(self.holder());
+            let shared = Arc::downgrade(&self.shared);
+            let settled = move || {
+                shared.upgrade().is_none_or(|s| {
+                    let l = s.load();
+                    l.settled >= l.asked
+                })
+            };
+            *slot = composite::Compositor::start(self.holder(), Box::new(settled));
         }
         if let Some(c) = slot.as_ref() {
             c.set(composite);
@@ -743,6 +768,7 @@ impl Player {
 
     fn load(&self, path: &str, how: &OpenOptions) {
         lock(&self.shared.end_hold).take();
+        self.shared.load().asked += 1;
         // A composite belongs to the file it was made for (`lavfi-complex` would outlive it).
         if let Some(c) = lock(&self.compositor).as_ref() {
             let _ = self.command_async(&["set", "lavfi-complex", ""]);
@@ -1002,7 +1028,11 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 true
             }
             Ok(Event::StartFile) => {
-                shared.load().loading = true;
+                {
+                    let mut load = shared.load();
+                    load.loading = true;
+                    load.started = load.asked;
+                }
                 lock(&shared.steps).reset();
                 deinterlace.file_started(client);
                 false
@@ -1017,7 +1047,11 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 false
             }
             Ok(Event::FileLoaded) => {
-                shared.load().loading = false;
+                {
+                    let mut load = shared.load();
+                    load.loading = false;
+                    load.settled = load.started;
+                }
                 lock(&shared.end_hold).take();
                 shared.state().eof = false;
                 true
@@ -1031,6 +1065,7 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 match (e, load.loading) {
                     (libmpv2::Error::Raw(code), true) => {
                         load.loading = false;
+                        load.settled = load.started;
                         let path = load.requested.clone().unwrap_or_default();
                         tracing::debug!("load failed ({code}): {path}");
                         load.failure = Some(LoadFailure { path, code });
