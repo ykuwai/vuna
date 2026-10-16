@@ -10,12 +10,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use vuna_videoedit::mask::Rect;
+use vuna_videoedit::mask::{MaskKey, Rect};
 use vuna_videoedit::overlay::{self, OverlayClip, preview_graph, preview_tracks};
 use vuna_videoedit::{
     AudioClip, AudioTimeline, Backend, CancelFlag, ClipKind, ClipMode, ExportError, ExportPlan,
-    ExportRequest, ExportResult, Ffmpeg, Fit, Mask, MaskKind, MediaIndex, Picture, PlanOptions,
-    Precision, StreamKind, VideoPiece, plan_with_masks,
+    ExportRequest, ExportResult, Ffmpeg, Fit, Mask, MaskKind, MaskShape, MediaIndex, OverlayMedia,
+    Picture, PlanOptions, Precision, StreamKind, VideoPiece, plan_with_masks,
 };
 
 const FPS: f64 = 30.0;
@@ -885,19 +885,25 @@ fn the_overlays_sound_is_heard_with_its_picture() {
         true,
     );
     assert!(overlay::has_sound(overlay::get(&list, id).unwrap(), &audio));
-    let out = tempfile::tempdir().unwrap();
-    let case = try_export(
-        &ff,
-        &src,
-        out.path(),
-        &[(0.0, 100.0)],
-        Precision::Fast,
-        &[],
-        &list,
-        Some(audio),
-    )
-    .unwrap();
-    assert_in_step(&case);
+    for precision in [Precision::Fast, Precision::Exact] {
+        let out = tempfile::tempdir().unwrap();
+        let case = try_export(
+            &ff,
+            &src,
+            out.path(),
+            &[(0.0, 100.0)],
+            precision,
+            &[],
+            &list,
+            Some(audio.clone()),
+        )
+        .unwrap();
+        assert_flash_and_beep(&ff, &case, precision);
+    }
+}
+
+fn assert_flash_and_beep(ff: &Ffmpeg, case: &Case, precision: Precision) {
+    assert_in_step(case);
     // The flash: the first frame whose rectangle is bright.
     let frames: Vec<usize> = (170..190).collect();
     let (w, h, b) = gray_frames(&ff, &case.result.path, &frames);
@@ -934,10 +940,13 @@ fn the_overlays_sound_is_heard_with_its_picture() {
         .collect();
     let first = x.iter().position(|v| v.abs() > 0.1).expect("a beep");
     let heard = first as f64 / f64::from(RATE);
-    assert!((seen - 6.0).abs() < 0.5 / FPS, "seen at {seen}");
+    assert!(
+        (seen - 6.0).abs() < 0.5 / FPS,
+        "{precision:?}: seen at {seen}"
+    );
     assert!(
         (heard - seen).abs() < 1.0 / FPS,
-        "heard at {heard}, seen at {seen}"
+        "{precision:?}: heard at {heard}, seen at {seen}"
     );
 }
 
@@ -1074,4 +1083,199 @@ fn the_players_graph_draws_what_the_export_draws() {
     let shown = mpv_frame(&ff, &src, &extra, 3.0, dir.path());
     let exported = mpv_frame(&ff, &case.result.path, &[], 3.0, dir.path());
     assert!(diff(w, h, &shown, &exported, rect) < SAME);
+}
+
+/// Moving and growing with two keyframes, in a re-encoded piece and in an exact export: where
+/// the rectangle is at 5 s, halfway at 6 s, and at 7 s.
+#[test]
+fn a_moving_overlay_follows_its_keyframes() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = main_clip(&ff, dir.path(), 0, false);
+    let ov = overlay_clip(&ff, dir.path(), "screen.mp4", None, false);
+    let small = Rect::new(0.05, 0.05, 0.25, 0.8);
+    let big = Rect::new(0.55, 0.05, 0.4, 0.9);
+    let mut o = placed(&ff, &ov, 5.0, (1.0, 5.0), small);
+    o.motion = true;
+    o.keyframes = vec![MaskKey::at(5.0, small), MaskKey::at(7.0, big)];
+    let middle = o.rect_at(6.0);
+    for precision in [Precision::Fast, Precision::Exact] {
+        let out = tempfile::tempdir().unwrap();
+        let case = export(
+            &ff,
+            &src,
+            out.path(),
+            &[(0.0, 100.0)],
+            precision,
+            &[],
+            std::slice::from_ref(&o),
+        );
+        assert_in_step(&case);
+        assert_eq!(decode_errors(&ff, &case.result.path), "");
+        let (w, h, b) = gray_frames(&ff, &case.result.path, &[150, 180, 210]);
+        let at = |r: Rect| parts(r, w as f64, h as f64, 360.0 / 640.0);
+        assert_overlay(w, h, &b[0], &at(small), 1.0, &format!("{precision:?} 5 s"));
+        assert_overlay(w, h, &b[1], &at(middle), 2.0, &format!("{precision:?} 6 s"));
+        assert_overlay(w, h, &b[2], &at(big), 3.0, &format!("{precision:?} 7 s"));
+    }
+}
+
+/// A file shorter than the time it was given: it goes when it runs out, the video shows again.
+#[test]
+fn an_overlay_shorter_than_its_slot_goes_when_it_ends() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = main_clip(&ff, dir.path(), 0, false);
+    // 12 s long, given 18 s from 1 s: it runs out at 13 s.
+    let ov = overlay_clip(&ff, dir.path(), "screen.mp4", None, false);
+    let rect = Rect::new(0.55, 0.05, 0.4, 0.9);
+    let o = placed(&ff, &ov, 1.0, (0.0, 18.0), rect);
+    for precision in [Precision::Fast, Precision::Exact] {
+        let out = tempfile::tempdir().unwrap();
+        let case = export(
+            &ff,
+            &src,
+            out.path(),
+            &[(0.0, 100.0)],
+            precision,
+            &[],
+            std::slice::from_ref(&o),
+        );
+        assert_in_step(&case);
+        let (w, h, b) = gray_frames(&ff, &case.result.path, &[360, 420, 480]);
+        let (_, _, a) = gray_frames(&ff, &src, &[360, 420, 480]);
+        let p = parts(rect, w as f64, h as f64, 360.0 / 640.0);
+        assert_overlay(w, h, &b[0], &p, 11.0, &format!("{precision:?} 12 s"));
+        for i in 1..3 {
+            let d = diff(w, h, &a[i], &b[i], rect);
+            assert!(
+                d < SAME,
+                "{precision:?}: after its file ended the video shows: {d}"
+            );
+        }
+    }
+}
+
+/// A moving rounded mosaic under an overlay, in a re-encoded piece: the mask's chain of several
+/// parts goes in the piece's graph before the overlay.
+#[test]
+fn a_moving_rounded_mask_under_an_overlay() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = main_clip(&ff, dir.path(), 0, false);
+    let ov = overlay_clip(&ff, dir.path(), "screen.mp4", None, false);
+    let rect = Rect::new(0.55, 0.05, 0.4, 0.9);
+    let o = placed(&ff, &ov, 5.0, (1.0, 5.0), rect);
+    let (a0, a1) = (
+        Rect::new(0.02, 0.3, 0.3, 0.4),
+        Rect::new(0.6, 0.3, 0.35, 0.4),
+    );
+    let mut m = Mask::new(1, MaskKind::Mosaic { block: 20.0 }, 4.5, 8.5, a0);
+    m.shape = MaskShape::Rounded;
+    m.insert_key(5.0, a0);
+    m.insert_key(8.0, a1);
+    let out = tempfile::tempdir().unwrap();
+    let case = export(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 100.0)],
+        Precision::Fast,
+        std::slice::from_ref(&m),
+        std::slice::from_ref(&o),
+    );
+    assert_in_step(&case);
+    assert_eq!(decode_errors(&ff, &case.result.path), "");
+    let (w, h, b) = gray_frames(&ff, &case.result.path, &[150, 240]);
+    let (_, _, a) = gray_frames(&ff, &src, &[150, 240]);
+    let p = parts(rect, w as f64, h as f64, 360.0 / 640.0);
+    // At 5 s the mask is on the left, the overlay on the right; at 8 s the mask is under it.
+    let core = Rect::new(0.07, 0.4, 0.2, 0.2);
+    assert!(diff(w, h, &a[0], &b[0], core) > 12.0, "the mask is drawn");
+    assert_overlay(w, h, &b[0], &p, 1.0, "5 s");
+    assert_overlay(w, h, &b[1], &p, 4.0, "8 s, over the mask");
+}
+
+/// Every kind of chain is a graph ffmpeg accepts: odd sizes, 10 bit frames, turned pictures on
+/// both sides, each fit, a border, corners, opacity and motion.
+#[test]
+fn every_overlay_chain_runs_in_ffmpeg() {
+    let Some(ff) = tools() else { return };
+    let media = |rotation: f64| OverlayMedia {
+        width: 359,
+        height: 641,
+        rotation,
+        duration: 1.0,
+        ..OverlayMedia::default()
+    };
+    let mut boxed = OverlayClip::new(
+        "ov",
+        media(0.0),
+        0.1,
+        1.0,
+        Rect::new(0.31, 0.12, 0.33, 0.51),
+    );
+    boxed.fit = Fit::Cover;
+    boxed.radius = 0.2;
+    boxed.opacity = 0.7;
+    boxed.border = Some(vuna_videoedit::overlay::Border {
+        width: 3.0,
+        rgba: [255, 255, 255, 255],
+    });
+    let mut moving = OverlayClip::new("ov", media(-90.0), 0.0, 1.0, Rect::new(0.0, 0.0, 0.3, 0.3));
+    moving.motion = true;
+    moving.radius = 0.1;
+    moving
+        .keyframes
+        .push(MaskKey::at(0.8, Rect::new(0.5, 0.41, 0.49, 0.57)));
+    let mut stretched = OverlayClip::new(
+        "ov",
+        media(180.0),
+        0.2,
+        1.0,
+        Rect::new(0.6, 0.6, 0.39, 0.39),
+    );
+    stretched.fit = Fit::Stretch;
+    for (size, fmt, ten, turns) in [
+        ("641x361", "yuv420p", false, 1u8),
+        ("320x240", "yuv420p10le", true, 0),
+        ("361x641", "yuv420p", false, 3),
+    ] {
+        let (w, hgt) = size.split_once('x').unwrap();
+        let pic = Picture {
+            width: w.parse().unwrap(),
+            height: hgt.parse().unwrap(),
+            quarter_turns: turns,
+            ten_bit: ten,
+        };
+        for clip in [&boxed, &moving, &stretched] {
+            let s = overlay::Source {
+                clip,
+                input: "[1:v]".into(),
+                shift: 0.0,
+            };
+            let chain =
+                overlay::labelled_chain(&[s], &pic, 0.0, None, "[0:v]", "[out]", "t").unwrap();
+            ffmpeg(
+                &ff,
+                &[
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("testsrc2=s={size}:r=10:d=1,format={fmt}"),
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=s=359x641:r=7:d=1",
+                    "-filter_complex",
+                    &chain,
+                    "-map",
+                    "[out]",
+                    "-f",
+                    "null",
+                    "-",
+                ],
+            );
+        }
+    }
 }

@@ -252,7 +252,8 @@ fn apply(mpv: &Mpv, applied: &mut Applied, c: &Composite, newer: &dyn Fn() -> bo
             if let Some(id) = found {
                 break id;
             }
-            if newer() || Instant::now() > deadline {
+            // Not given up for a newer request: an added track must be known to be removed.
+            if Instant::now() > deadline {
                 tracing::warn!("the track {url} did not appear");
                 return;
             }
