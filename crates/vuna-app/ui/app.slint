@@ -11,7 +11,7 @@ import { PanelItem } from "panelrow.slint";
 import { MarkEdit, CommitRules } from "markedit.slint";
 import { MenuItem } from "settings.slint";
 import { StartScreen } from "start.slint";
-import { RecentItem, FolderSection, SidebarDevice, SidebarFolder, FolderTile, Crumb, PhotoSlot } from "types.slint";
+import { RecentItem, FolderSection, SidebarDevice, SidebarFolder, SidebarSlot, FolderTile, Crumb, PhotoSlot } from "types.slint";
 import { TitleBar } from "titlebar.slint";
 import { PipState, PipLayer } from "pip.slint";
 import { CastState, CastConsent, CastBadge } from "cast.slint";
@@ -53,7 +53,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFocus, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, MarkEdit, CommitRules, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState }
+export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFocus, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarSlot, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, MarkEdit, CommitRules, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState }
 import { Features } from "features.slint";
 export { Features } from "features.slint";
 export { VideoView, VideoActions } from "videoview.slint";
@@ -232,6 +232,10 @@ export component AppWindow inherits Window {
     callback open-device(int);
     callback eject-device(int);
     // Library page
+    // The pages under Home in the sidebar, as the user arranged them (sidebar_layout.rs).
+    in property <[SidebarSlot]> sidebar-slots;
+    in property <[bool]> sidebar-in-more;
+    callback sidebar-move(int, bool, int);
     in property <[PlaylistTile]> library-playlists;
     in property <[RecentItem]> library-queue;
     in property <int> favorites-total;
@@ -1225,6 +1229,14 @@ export component AppWindow inherits Window {
         incoming: root.drop-hover ? root.drop-folders : [];
         open-device(i) => {
             root.open-device(i);
+        nav-slots: root.sidebar-slots;
+        nav-in-more: root.sidebar-in-more;
+        nav-move(id, more, at) => {
+            root.sidebar-move(id, more, at);
+        }
+        nav-menu(id, x, y) => {
+            root.menu-request("sidebar-nav", id, 0, x, y);
+        }
             keys.focus();
         }
         eject-device(i) => {

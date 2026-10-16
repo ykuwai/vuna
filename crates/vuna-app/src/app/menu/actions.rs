@@ -532,6 +532,10 @@ impl App {
                     self.reopen_menu(target, items);
                 }
             }
+            (
+                MenuAction::SidebarToMore | MenuAction::SidebarToBar | MenuAction::SidebarReset,
+                Target::SidebarNav(id),
+            ) => self.sidebar_nav_action(action, *id),
             (MenuAction::MoveToWindowPick, Target::Tab(id) | Target::BrowseTab(id)) => {
                 if let Ok(window) = u32::try_from(arg) {
                     self.move_tab_to_window(*id, window, None);

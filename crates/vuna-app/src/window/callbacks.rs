@@ -430,6 +430,8 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     on!(app, ui.on_set_thumb_level, |a, l| a.set_thumb_level(l));
     on!(app, ui.on_home_nav, |a, p| a.show_nav(p));
+    on!(app, ui.on_sidebar_move, |a, id, more, at| a
+        .sidebar_move(id, more, at));
     // The duplicates page (D-069).
     {
         let state = ui.global::<crate::DupeState>();
