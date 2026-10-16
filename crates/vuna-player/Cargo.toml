@@ -20,6 +20,7 @@ tracing.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
+tempfile.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [lints]

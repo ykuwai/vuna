@@ -6875,6 +6875,7 @@ dependencies = [
  "libmpv2-sys",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
