@@ -53,6 +53,21 @@ struct Listing {
     busy: bool,
     /// Asked again while it read: it reads once more.
     again: bool,
+    /// Bumped by every read on the window's thread (`list_now`): a worker that began reading
+    /// before one does not put its older list over the newer one.
+    generation: u64,
+}
+
+impl Listing {
+    /// A list read when `generation` was current: it goes in unless a newer one came since.
+    fn deliver(&mut self, generation: u64, list: Vec<vuna_videoedit::Listed>) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        self.list = Some(list);
+        self.stamp += 1;
+        true
+    }
 }
 
 impl PageState {
@@ -196,10 +211,10 @@ fn request_list(app: &App) {
     crate::spawn::named("vuna-edit-list", move || {
         loop {
             store.flush();
+            let generation = slot.locked().generation;
             let list = store.list();
             let mut l = slot.locked();
-            l.list = Some(list);
-            l.stamp += 1;
+            l.deliver(generation, list);
             if !std::mem::take(&mut l.again) {
                 l.busy = false;
                 break;
@@ -243,8 +258,9 @@ fn list_now(app: &App) {
     store.flush();
     let list = store.list();
     let mut l = app.slot().page.listing.locked();
-    l.list = Some(list);
-    l.stamp += 1;
+    l.generation += 1;
+    let generation = l.generation;
+    l.deliver(generation, list);
 }
 
 /// Fills the page from the list read last.
@@ -702,6 +718,22 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker that read the list before an archive (read at once on the window's thread)
+    /// must not put its older list over the new one.
+    #[test]
+    fn a_list_read_before_a_change_does_not_replace_the_newer_one() {
+        let mut l = Listing::default();
+        let worker_began = l.generation;
+        // The user archives a row: the list is read now.
+        l.generation += 1;
+        let now = l.generation;
+        assert!(l.deliver(now, Vec::new()));
+        let stamp = l.stamp;
+        // The worker's older list comes in afterwards.
+        assert!(!l.deliver(worker_began, Vec::new()));
+        assert_eq!(l.stamp, stamp, "nothing new for the page to show");
+    }
 
     /// Regression: the page panicked ("already borrowed") when a picture made by the worker was
     /// first turned into an image, because the image map was still borrowed for reading.
