@@ -290,7 +290,7 @@ fn the_preview_of_the_sound_runs_through_the_tail() {
     let src = source(&ff, dir.path(), 4, "mp4");
     let wav = take_wav(&ff, dir.path(), 2.0);
     let index = index_of(&ff, &src);
-    let mix = vuna_videoedit::plan::preview_mix(&index, &take(&wav, 2.0, 3.0));
+    let mix = vuna_videoedit::plan::preview_mix_to(&index, &take(&wav, 2.0, 3.0), 0.0);
     assert!((mix.duration - 5.0).abs() < 1e-9);
     let out = dir.path().join("preview.wav");
     ff.render_mix(&src, &mix, &out, &CancelFlag::new(), &mut |_| {})

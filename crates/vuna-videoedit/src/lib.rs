@@ -70,7 +70,7 @@ pub use overlay::{Fit, OverlayClip, OverlayMedia};
 pub use peaks::{PeakBuilder, Peaks};
 pub use plan::{
     AudioMix, ExportPlan, KeptPlan, PacketRange, PlanError, PlanOptions, PlanWarning, Precision,
-    Selector, StartSnap, StreamPlan, VideoPiece, encoded_seconds, plan, plan_with_masks,
+    Selector, StreamPlan, VideoPiece, encoded_seconds, plan, plan_with_masks,
 };
 pub use sidecar::{EditState, Sidecar};
 pub use store::{EditStore, IndexEntry, Listed};

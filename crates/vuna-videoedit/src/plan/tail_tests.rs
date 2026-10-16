@@ -1,6 +1,6 @@
 use super::*;
 use crate::audio::{AudioClip, AudioTimeline, ClipKind};
-use crate::index::{Packet, StreamInfo};
+use crate::index::{Packet, StreamInfo, StreamKind};
 use crate::mask::{Mask, MaskKind, Rect};
 use crate::plan::{encoded_seconds, plan, plan_with_masks};
 use crate::time::TimeBase;

@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use vuna_videoedit::audio::EDGE_FADE;
 use vuna_videoedit::mask::Rect;
-use vuna_videoedit::plan::preview_mix;
+use vuna_videoedit::plan::preview_mix_to;
 use vuna_videoedit::{
     AudioClip, AudioTimeline, Backend, CancelFlag, ClipKind, ClipMode, ExportPlan, Ffmpeg, Mask,
     MaskKind, MaskShape, PlanOptions, Precision, StreamKind, TrackKind,
@@ -301,7 +301,7 @@ fn the_preview_renders_the_uncut_mix() {
     let index = index_of(&ff, &src);
     let t = timeline(vec![take(&wav, 2.0, 3.0, ClipMode::Replace)]);
     let out = dir.path().join("preview.wav");
-    let mix = preview_mix(&index, &t);
+    let mix = preview_mix_to(&index, &t, 0.0);
     ff.render_mix(&src, &mix, &out, &CancelFlag::new(), &mut |_| {})
         .unwrap();
     let x = samples(&ff, &out);
@@ -463,7 +463,7 @@ fn two_takes_over_the_same_moment_on_two_tracks_are_both_heard() {
     let wav = dir.path().join("preview.wav");
     ff.render_mix(
         &src,
-        &preview_mix(&index, &t),
+        &preview_mix_to(&index, &t, 0.0),
         &wav,
         &CancelFlag::new(),
         &mut |_| {},
@@ -586,7 +586,7 @@ fn render(ff: &Ffmpeg, src: &Path, t: &AudioTimeline, out: &Path) -> Vec<f32> {
     let index = index_of(ff, src);
     ff.render_mix(
         src,
-        &preview_mix(&index, t),
+        &preview_mix_to(&index, t, 0.0),
         out,
         &CancelFlag::new(),
         &mut |_| {},
@@ -646,7 +646,7 @@ fn a_mono_take_is_at_its_own_level_on_both_sides() {
     let index = index_of(&ff, &src);
     ff.render_mix(
         &src,
-        &preview_mix(&index, &t),
+        &preview_mix_to(&index, &t, 0.0),
         &out,
         &CancelFlag::new(),
         &mut |_| {},
@@ -745,7 +745,7 @@ fn a_missing_clip_file_is_named() {
     let err = ff
         .render_mix(
             &src,
-            &preview_mix(&index, &t),
+            &preview_mix_to(&index, &t, 0.0),
             &dir.path().join("p.wav"),
             &CancelFlag::new(),
             &mut |_| {},

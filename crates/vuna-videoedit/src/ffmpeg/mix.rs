@@ -11,7 +11,8 @@
 //! decoded sample (`asetpts=PTS-STARTPTS`).
 
 use super::Ffmpeg;
-use super::run::{command, run_capture, run_ffmpeg};
+use super::probe_args;
+use super::run::run_capture;
 use crate::audio::{Layer, Piece};
 use crate::backend::{CancelFlag, ExportError};
 use crate::graph::fan_out;
@@ -303,11 +304,7 @@ impl Ffmpeg {
             args.push(a.into());
         }
         args.push(out.into());
-        let (args, _graphs) = super::script::with_graph_files(args, &self.caps)
-            .map_err(|e| super::io_error("write a filter graph in", &std::env::temp_dir(), e))?;
-        let mut cmd = command(&self.ffmpeg);
-        cmd.args(super::command::base_args()).args(args);
-        run_ffmpeg(&mut cmd, cancel, on_time)
+        self.run(args, cancel, on_time)
     }
 
     /// Whether `mix` can be made by this ffmpeg from files that are there.
@@ -337,20 +334,19 @@ impl Ffmpeg {
             if out.contains(&c.file) || !c.file.is_file() {
                 continue;
             }
-            let args: Vec<OsString> = [
-                "-v",
-                "error",
-                "-select_streams",
-                "a:0",
-                "-show_entries",
-                "stream=channels",
-                "-of",
-                "csv=p=0",
-            ]
-            .iter()
-            .map(OsString::from)
-            .chain([c.file.as_os_str().to_os_string()])
-            .collect();
+            let args = probe_args(
+                &[
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "a:0",
+                    "-show_entries",
+                    "stream=channels",
+                    "-of",
+                    "csv=p=0",
+                ],
+                &c.file,
+            );
             let mono = run_capture(&self.ffprobe, &args, cancel)
                 .ok()
                 .is_some_and(|t| t.trim().trim_end_matches(',') == "1");
@@ -364,20 +360,19 @@ impl Ffmpeg {
     /// The length of the first audio stream of `path` (or of the file), seconds, `None` when it
     /// has no sound ffprobe can read.
     pub fn audio_secs(&self, path: &Path, cancel: &CancelFlag) -> Option<f64> {
-        let args: Vec<OsString> = [
-            "-v",
-            "error",
-            "-select_streams",
-            "a:0",
-            "-show_entries",
-            "stream=codec_type,duration:format=duration",
-            "-of",
-            "default=noprint_wrappers=1",
-        ]
-        .iter()
-        .map(OsString::from)
-        .chain(std::iter::once(path.as_os_str().to_os_string()))
-        .collect();
+        let args = probe_args(
+            &[
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=codec_type,duration:format=duration",
+                "-of",
+                "default=noprint_wrappers=1",
+            ],
+            path,
+        );
         let text = run_capture(&self.ffprobe, &args, cancel).ok()?;
         parse_audio_secs(&text)
     }

@@ -8,7 +8,6 @@ use super::run::{command, run_capture, run_stream};
 use crate::backend::{CancelFlag, ExportError};
 use crate::index::{MediaIndex, StreamKind};
 use crate::overlay::OverlayMedia;
-use std::ffi::OsString;
 use std::path::Path;
 
 /// A frame as packed 8 bit RGB.
@@ -137,23 +136,18 @@ impl Ffmpeg {
         path: &Path,
         cancel: &CancelFlag,
     ) -> Result<OverlayMedia, ExportError> {
-        let args: Vec<OsString> = [
-            "-v",
-            "error",
-            "-show_format",
-            "-show_streams",
-            "-of",
-            "json",
-        ]
-        .iter()
-        .map(OsString::from)
-        .chain([path.into()])
-        .collect();
-        let json = run_capture(&self.ffprobe, &args, cancel).map_err(|e| match e {
-            ExportError::Cancelled => e,
-            ExportError::Ffmpeg { log, .. } => ExportError::Probe(log),
-            other => ExportError::Probe(other.to_string()),
-        })?;
+        let args = super::probe_args(
+            &[
+                "-v",
+                "error",
+                "-show_format",
+                "-show_streams",
+                "-of",
+                "json",
+            ],
+            path,
+        );
+        let json = run_capture(&self.ffprobe, &args, cancel).map_err(super::run::probe_error)?;
         let index =
             MediaIndex::from_ffprobe(&json, "").map_err(|e| ExportError::Probe(e.to_string()))?;
         media_of(&index).ok_or_else(|| ExportError::Probe("the file has no picture".into()))
