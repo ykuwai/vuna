@@ -59,6 +59,8 @@ mod popovers;
 mod preview_files;
 /// A renamed video takes its edit along.
 mod renamed;
+/// `video-edit.json`.
+mod settings;
 #[cfg(test)]
 mod testing;
 
@@ -380,14 +382,12 @@ fn settings_file() -> Option<PathBuf> {
 }
 
 fn settings_path() -> Option<PathBuf> {
-    let all = sound::read_settings();
-    let path = all.get("ffmpeg")?.as_str()?.trim();
-    (!path.is_empty()).then(|| PathBuf::from(path))
+    settings::Settings::load().ffmpeg()
 }
 
 /// Saves the ffmpeg path, keeping the editor's other settings (the microphone, the pre-roll).
 fn save_settings_path(path: &str) {
-    sound::write_setting("ffmpeg", serde_json::json!(path.trim()));
+    settings::Settings::change(|s| s.set_ffmpeg(path));
     *tools().locked() = None;
 }
 
@@ -492,7 +492,7 @@ impl Editor {
         let mut e = Editor::with_load(tab, path, duration, edl, load);
         tail::adopt_setting(&mut e.edl, loaded.as_ref(), tail::setting());
         // Replace or layer, as the last take was made (in any video).
-        e.sound.take_replace = sound::settings().take_replace;
+        e.sound.take_replace = settings::Settings::load().take_replace();
         e.wake = Some(ui.clone());
         e.state = loaded.as_ref().map_or(EditState::Editing, |sc| sc.state);
         e.masks = masks::Masks::from_list(
@@ -2852,28 +2852,9 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_scrub(move |t| a.borrow_mut().video_edit_scrub(f64::from(t)));
     let a = app.clone();
     st.on_strip_resized(move |w, h| a.borrow_mut().video_edit_strip(f64::from(w), f64::from(h)));
-    st.on_split_saved(|px| {
-        // The divider between the picture and the sound, remembered (0: the default again).
-        sound::write_setting(
-            "strip_split",
-            if px > 0.0 {
-                serde_json::json!(f64::from(px).round())
-            } else {
-                serde_json::Value::Null
-            },
-        );
-    });
-    st.on_head_saved(|px| {
-        // The track headers' column, remembered (0: the default again).
-        sound::write_setting(
-            "head_w",
-            if px > 0.0 {
-                serde_json::json!(f64::from(px).round())
-            } else {
-                serde_json::Value::Null
-            },
-        );
-    });
+    // The band's layout, remembered (0: the default again).
+    st.on_split_saved(|px| settings::Settings::change(|s| s.set_strip_split(f64::from(px))));
+    st.on_head_saved(|px| settings::Settings::change(|s| s.set_head_w(f64::from(px))));
     let a = app.clone();
     st.on_set_reencode_all(move |on| a.borrow_mut().video_edit_reencode_all(on));
     let a = app.clone();

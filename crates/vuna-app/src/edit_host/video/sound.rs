@@ -14,7 +14,8 @@
 
 use super::mictest::{self, MicTest};
 use super::record::{self, Ended, PlayerStep, Recording};
-use super::{Editor, find_tools, settings_file};
+use super::settings::Settings;
+use super::{Editor, find_tools};
 use crate::app::App;
 use crate::sync::MutexExt;
 use crate::{AppWindow, ClipSpan, EditClip, MicDevice, VideoSoundState};
@@ -31,8 +32,6 @@ use vuna_videoedit::{
     AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, MAX_PERCENT, Peaks, percent_to_db,
 };
 
-/// The pre-roll when none is set, seconds.
-const DEFAULT_PRE_ROLL: f64 = 2.0;
 /// How often the window looks at a running take (the meter, the cue, the end).
 const RECORD_TICK: Duration = Duration::from_millis(30);
 
@@ -76,95 +75,6 @@ fn message_for(e: &RecordError) -> Message {
         RecordError::DeviceNotFound(_) => Message::SavedMicMissing,
         _ => Message::Failed,
     }
-}
-
-/// The editor's settings beyond the ffmpeg path, in the same file.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct SoundSettings {
-    pub mic: DeviceChoice,
-    pub pre_roll: f64,
-    pub hear_video: bool,
-    /// A take replaces the original sound where it is (else it is layered on top).
-    pub take_replace: bool,
-    /// The user's "Audio delay for recording", milliseconds added to the player's delay.
-    pub delay_ms: f64,
-    /// The take is the loudest input channel (else the mean of all of them).
-    pub loudest: bool,
-}
-
-impl Default for SoundSettings {
-    fn default() -> SoundSettings {
-        SoundSettings {
-            mic: DeviceChoice::Default,
-            pre_roll: DEFAULT_PRE_ROLL,
-            hear_video: true,
-            take_replace: true,
-            delay_ms: 0.0,
-            loudest: false,
-        }
-    }
-}
-
-/// The settings file as JSON (an empty object when there is none).
-pub(super) fn read_settings() -> serde_json::Map<String, serde_json::Value> {
-    settings_file()
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
-}
-
-/// Changes one key of the settings file, keeping the others.
-pub(super) fn write_setting(key: &str, value: serde_json::Value) {
-    let Some(file) = settings_file() else { return };
-    let mut all = read_settings();
-    if value.is_null() {
-        all.remove(key);
-    } else {
-        all.insert(key.to_string(), value);
-    }
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let text = serde_json::Value::Object(all).to_string();
-    if let Err(e) = vuna_edit::replace_file_atomic(&file, text.as_bytes()) {
-        tracing::warn!("video editor settings not saved: {e}");
-    }
-}
-
-pub(super) fn settings_from(all: &serde_json::Map<String, serde_json::Value>) -> SoundSettings {
-    let mut s = SoundSettings::default();
-    if let Some(m) = all.get("mic").and_then(|m| m.as_object()) {
-        let text = |k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let (id, name) = (text("id"), text("name"));
-        if !id.is_empty() || !name.is_empty() {
-            s.mic = DeviceChoice::Saved { id, name };
-        }
-    }
-    if let Some(p) = all.get("pre_roll").and_then(|v| v.as_f64())
-        && p.is_finite()
-    {
-        s.pre_roll = p.clamp(0.0, 10.0);
-    }
-    if let Some(h) = all.get("hear_video").and_then(|v| v.as_bool()) {
-        s.hear_video = h;
-    }
-    if let Some(r) = all.get("take_replace").and_then(|v| v.as_bool()) {
-        s.take_replace = r;
-    }
-    s.loudest = all.get("input_channel").and_then(|v| v.as_str()) == Some("loudest");
-    if let Some(d) = all.get("audio_delay_ms").and_then(|v| v.as_f64())
-        && d.is_finite()
-    {
-        s.delay_ms = d
-            .round()
-            .clamp(record::DELAY_OFFSET_RANGE.0, record::DELAY_OFFSET_RANGE.1);
-    }
-    s
-}
-
-pub(super) fn settings() -> SoundSettings {
-    settings_from(&read_settings())
 }
 
 /// A clip file's peaks, read once per file.
@@ -1393,7 +1303,7 @@ impl App {
         if range.1 - range.0 < 0.2 {
             return;
         }
-        let settings = settings();
+        let settings = Settings::load();
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
         let mode = if e.sound.take_replace {
             ClipMode::Replace
@@ -1409,8 +1319,8 @@ impl App {
             range,
             mode,
             record::take_path(&e.path, &stamp),
-            settings.pre_roll,
-            settings.mic.clone(),
+            settings.pre_roll(),
+            settings.mic(),
             permission,
             record::system_starter(),
             wake.clone(),
@@ -1421,15 +1331,15 @@ impl App {
                 e.sound.say(message_for(&err), err.to_string());
             }
             Ok(mut r) => {
-                r.hear_video = settings.hear_video;
+                r.hear_video = settings.hear_video();
                 // Pressed again during the count-in: the player goes back to this.
                 r.restore = Some((position, !paused));
                 r.was_muted = muted;
                 // HOOK (measured latency): pass the player's measured output latency here
                 // once it is exposed; the system's estimate stands in until then.
-                r.player_delay = record::player_delay(None, settings.delay_ms);
-                r.delay_offset_ms = settings.delay_ms;
-                r.downmix = if settings.loudest {
+                r.player_delay = record::player_delay(None, settings.delay_ms());
+                r.delay_offset_ms = settings.delay_ms();
+                r.downmix = if settings.loudest() {
                     vuna_record::Downmix::Loudest
                 } else {
                     vuna_record::Downmix::Average
@@ -1700,7 +1610,7 @@ impl App {
 
     fn set_take_replace(&mut self, on: bool) {
         // Kept for the next takes, of this video and of the others.
-        write_setting("take_replace", serde_json::Value::Bool(on));
+        Settings::change(|s| s.set_take_replace(on));
         self.with_sound(|e| {
             e.sound.take_replace = on;
             e.sound.stamp += 1;
@@ -1708,7 +1618,7 @@ impl App {
     }
 
     fn set_hear_video(&mut self, on: bool) {
-        write_setting("hear_video", serde_json::Value::Bool(on));
+        Settings::change(|s| s.set_hear_video(on));
         let muted_before = self.state().muted;
         let mut mute: Option<bool> = None;
         if let Some(e) = self.front_editor_mut()
@@ -1727,33 +1637,18 @@ impl App {
 
     /// "Input channel": the mean of the microphone's channels, or the loudest one.
     fn set_loudest(&mut self, on: bool) {
-        write_setting(
-            "input_channel",
-            if on {
-                serde_json::json!("loudest")
-            } else {
-                serde_json::Value::Null
-            },
-        );
+        Settings::change(|s| s.set_loudest(on));
         push_settings(&self.ui());
     }
 
     fn set_pre_roll(&mut self, secs: f64) {
-        write_setting("pre_roll", serde_json::json!(secs.clamp(0.0, 10.0)));
+        Settings::change(|s| s.set_pre_roll(secs));
         push_settings(&self.ui());
     }
 
     /// "Audio delay for recording": kept for every video, used by the next takes.
     fn set_delay_ms(&mut self, ms: i32) {
-        let ms = f64::from(ms).clamp(record::DELAY_OFFSET_RANGE.0, record::DELAY_OFFSET_RANGE.1);
-        write_setting(
-            "audio_delay_ms",
-            if ms == 0.0 {
-                serde_json::Value::Null
-            } else {
-                serde_json::json!(ms)
-            },
-        );
+        Settings::change(|s| s.set_delay_ms(f64::from(ms)));
         push_settings(&self.ui());
     }
 
@@ -1784,7 +1679,7 @@ impl App {
             return;
         };
         let devices = e.sound.mics.locked().clone().unwrap_or_default();
-        let chosen = settings().mic;
+        let chosen = Settings::load().mic();
         let rows: Vec<MicDevice> = devices
             .iter()
             .map(|d| MicDevice {
@@ -1811,7 +1706,7 @@ impl App {
         } else if !e.sound.recording() {
             let wake = waker(&weak);
             e.sound.mic.start(
-                settings().mic,
+                Settings::load().mic(),
                 vuna_record::microphone_permission(),
                 mictest::system_opener(),
                 wake.clone(),
@@ -1833,10 +1728,7 @@ impl App {
             let list = e.sound.mics.locked().clone()?;
             usize::try_from(row).ok().and_then(|i| list.get(i).cloned())
         });
-        match device {
-            Some(d) => write_setting("mic", serde_json::json!({ "id": d.id, "name": d.name })),
-            None => write_setting("mic", serde_json::Value::Null),
-        }
+        Settings::change(|s| s.set_mic(device.map(|d| (d.id, d.name))));
         push_settings(&self.ui());
         self.show_mics();
         // The test follows the microphone chosen.
@@ -1926,29 +1818,17 @@ pub(super) fn finish_take(e: &mut Editor, ended: Ended) -> Option<f64> {
 
 /// The settings the window shows: the pre-roll, the microphone's name, the video's sound.
 fn push_settings(ui: &AppWindow) {
-    let s = settings();
+    let s = Settings::load();
     let st = ui.global::<VideoSoundState>();
-    st.set_pre_roll(s.pre_roll as f32);
-    st.set_delay_ms(s.delay_ms as i32);
-    st.set_loudest(s.loudest);
-    st.set_hear_video(s.hear_video);
-    // The strip's divider between the picture and the sound.
-    let split = read_settings()
-        .get("strip_split")
-        .and_then(|v| v.as_f64())
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(0.0);
-    ui.global::<crate::VideoEditState>()
-        .set_picture_pref(split as f32);
-    // The track headers' column.
-    let head = read_settings()
-        .get("head_w")
-        .and_then(|v| v.as_f64())
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(0.0);
-    ui.global::<crate::VideoEditState>()
-        .set_head_pref(head as f32);
-    st.set_mic_name(match &s.mic {
+    st.set_pre_roll(s.pre_roll() as f32);
+    st.set_delay_ms(s.delay_ms() as i32);
+    st.set_loudest(s.loudest());
+    st.set_hear_video(s.hear_video());
+    // The band's layout: the divider between the picture and the sound, the headers' column.
+    let edit = ui.global::<crate::VideoEditState>();
+    edit.set_picture_pref(s.strip_split() as f32);
+    edit.set_head_pref(s.head_w() as f32);
+    st.set_mic_name(match &s.mic() {
         DeviceChoice::Default => SharedString::default(),
         DeviceChoice::Saved { name, .. } => name.clone().into(),
     });
@@ -2058,57 +1938,6 @@ mod preview_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn settings_keep_what_they_do_not_know_and_read_back() {
-        let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
-            r#"{"ffmpeg": "/opt/ffmpeg", "mic": {"id": "coreaudio:7", "name": "USB Mic"},
-                "pre_roll": 3.5, "hear_video": false}"#,
-        )
-        .unwrap();
-        let s = settings_from(&all);
-        assert_eq!(
-            s.mic,
-            DeviceChoice::Saved {
-                id: "coreaudio:7".into(),
-                name: "USB Mic".into()
-            }
-        );
-        assert_eq!(s.pre_roll, 3.5);
-        assert!(!s.hear_video);
-        // Nothing set: the default microphone, two seconds, the video's sound on.
-        assert_eq!(settings_from(&Default::default()), SoundSettings::default());
-        let odd: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"pre_roll": 99, "mic": {"id": ""}}"#).unwrap();
-        let s = settings_from(&odd);
-        assert_eq!(s.pre_roll, 10.0);
-        assert_eq!(s.mic, DeviceChoice::Default);
-        // The delay for recording: whole milliseconds within its range, none when unset.
-        assert_eq!(s.delay_ms, 0.0);
-        let delay: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"audio_delay_ms": 120.4}"#).unwrap();
-        assert_eq!(settings_from(&delay).delay_ms, 120.0);
-        let far: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"audio_delay_ms": -9000}"#).unwrap();
-        assert_eq!(settings_from(&far).delay_ms, record::DELAY_OFFSET_RANGE.0);
-    }
-
-    #[test]
-    fn replace_or_layer_is_a_setting_like_the_others() {
-        // Unset: a take replaces the original, as before the setting existed.
-        assert!(settings_from(&Default::default()).take_replace);
-        let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
-            r#"{"take_replace": false, "hear_video": false, "pre_roll": 0, "tail": "black"}"#,
-        )
-        .unwrap();
-        let s = settings_from(&all);
-        assert!(!s.take_replace && !s.hear_video);
-        assert_eq!(s.pre_roll, 0.0);
-        // Not a yes or no: the default.
-        let odd: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(r#"{"take_replace": "no"}"#).unwrap();
-        assert!(settings_from(&odd).take_replace);
-    }
 
     fn editor_with_a_take() -> Editor {
         let mut e = super::super::testing::editor();
