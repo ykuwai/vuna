@@ -894,8 +894,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testing::remembering;
     use super::*;
-    use std::time::Duration;
     use vuna_videoedit::overlay::OverlayMedia;
 
     fn media() -> OverlayMedia {
@@ -906,22 +906,6 @@ mod tests {
             has_audio: true,
             ..OverlayMedia::default()
         }
-    }
-
-    /// An editor on a real (temporary) video whose edit is remembered in `dir`.
-    fn remembering(dir: &Path) -> (Editor, PathBuf) {
-        use super::super::{EDITS_FILE, Load};
-        let video = dir.join("clip.mp4");
-        std::fs::write(&video, b"video").unwrap();
-        let store: &'static vuna_videoedit::EditStore =
-            Box::leak(Box::new(vuna_videoedit::EditStore::with_debounce(
-                dir.join("data").join(EDITS_FILE),
-                Duration::from_secs(3600),
-            )));
-        let load = (Arc::new(Mutex::new(Load::Reading)), CancelFlag::new());
-        let mut e = Editor::with_load(1, video.clone(), 60.0, None, load);
-        e.store = Some(store);
-        (e, video)
     }
 
     fn arrive(e: &mut Editor, file: &Path, at: f64) {

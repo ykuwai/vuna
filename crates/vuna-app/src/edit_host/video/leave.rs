@@ -128,14 +128,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::super::record::{Recording, take_path};
-    use super::super::{EDITS_FILE, Load};
     use super::*;
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
     use vuna_record::fake::FakeBackend;
     use vuna_record::{CountIn, DeviceChoice, MicPermission, Recorder};
-    use vuna_videoedit::{CancelFlag, ClipKind, ClipMode, EditStore, sidecar};
+    use vuna_videoedit::{ClipKind, ClipMode, sidecar};
 
     #[test]
     fn the_end_of_the_edited_video_stays() {
@@ -152,16 +151,7 @@ mod tests {
     }
 
     fn editor(dir: &Path) -> (Editor, PathBuf) {
-        let video = dir.join("clip.mp4");
-        std::fs::write(&video, b"video").unwrap();
-        let store: &'static EditStore = Box::leak(Box::new(EditStore::with_debounce(
-            dir.join("data").join(EDITS_FILE),
-            Duration::from_secs(3600),
-        )));
-        let load = (Arc::new(Mutex::new(Load::Reading)), CancelFlag::new());
-        let mut e = Editor::with_load(1, video.clone(), 10.0, None, load);
-        e.store = Some(store);
-        (e, video)
+        super::super::testing::remembering_for(dir, 10.0)
     }
 
     /// A take on the fake microphone over `range`, pumped until it records.

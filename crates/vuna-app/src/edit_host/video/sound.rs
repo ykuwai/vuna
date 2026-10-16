@@ -388,7 +388,7 @@ pub(super) fn plan_audio(e: &Editor) -> Option<AudioTimeline> {
 
 /// Where the preview's mix files go: the app's cache, never next to the video.
 pub(super) fn preview_dir() -> PathBuf {
-    vuna_library::profile::profile()
+    super::profile()
         .map(|p| p.cache.join("video-edit-preview"))
         .unwrap_or_else(|| std::env::temp_dir().join("vuna-video-edit-preview"))
 }
@@ -788,7 +788,11 @@ impl Editor {
             .iter()
             .map(|t| vuna_core::Clock(t.secs).to_string())
             .collect();
-        tracing::info!("recovered {} take(s) of {}", found.len(), self.path.display());
+        tracing::info!(
+            "recovered {} take(s) of {}",
+            found.len(),
+            self.path.display()
+        );
         self.sound.recovered = found;
         self.sound.recovered_text = lengths.join(", ");
         self.sound.stamp += 1;
@@ -1128,9 +1132,7 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
             });
             st.set_rec_count(r.beats_left(now) as i32);
             // How long the take runs, from the start of its range.
-            let elapsed = r
-                .timeline_at(now)
-                .map_or(0.0, |t| (t - r.range.0).max(0.0));
+            let elapsed = r.timeline_at(now).map_or(0.0, |t| (t - r.range.0).max(0.0));
             let text = vuna_core::Clock(elapsed).to_string();
             if st.get_rec_elapsed() != text.as_str() {
                 st.set_rec_elapsed(text.into());
@@ -1497,7 +1499,14 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return false;
         };
-        let at = drop_time(pointer_x, left, e.strip_px, e.view, position, e.edl.duration());
+        let at = drop_time(
+            pointer_x,
+            left,
+            e.strip_px,
+            e.view,
+            position,
+            e.edl.duration(),
+        );
         let (slot, cancel, file) = (
             e.sound.imports.clone(),
             e.sound.cancel.clone(),
@@ -1887,7 +1896,9 @@ pub(super) fn finish_take(e: &mut Editor, ended: Ended) -> Option<f64> {
                 .map(|c| c.at.clamp(0.0, e.edl.duration()));
             match warning {
                 Some(record::TakeWarning::Device(w)) => e.sound.say(message_for(&w), w.to_string()),
-                Some(record::TakeWarning::Short(w)) => e.sound.say(Message::TakeShort, w.to_string()),
+                Some(record::TakeWarning::Short(w)) => {
+                    e.sound.say(Message::TakeShort, w.to_string())
+                }
                 None if gaps >= 0.05 => e.sound.say(Message::TakeGaps, format!("{gaps:.1}")),
                 None => e.sound.say(Message::None, String::new()),
             }
@@ -1897,11 +1908,13 @@ pub(super) fn finish_take(e: &mut Editor, ended: Ended) -> Option<f64> {
         Ended::Failed(err) => {
             let detail = match &err {
                 // Where the take is kept, not the whole sentence.
-                RecordError::Io { context, .. } if message_for(&err) == Message::TakeKept => context
-                    .strip_prefix("the recording is kept as")
-                    .unwrap_or(context)
-                    .trim()
-                    .to_string(),
+                RecordError::Io { context, .. } if message_for(&err) == Message::TakeKept => {
+                    context
+                        .strip_prefix("the recording is kept as")
+                        .unwrap_or(context)
+                        .trim()
+                        .to_string()
+                }
                 _ => err.to_string(),
             };
             e.sound.say(message_for(&err), detail)
@@ -2098,11 +2111,7 @@ mod tests {
     }
 
     fn editor_with_a_take() -> Editor {
-        let load = (
-            Arc::new(Mutex::new(super::super::Load::Reading)),
-            CancelFlag::new(),
-        );
-        let mut e = Editor::with_load(1, PathBuf::from("/nowhere/clip.mp4"), 60.0, None, load);
+        let mut e = super::super::testing::editor();
         e.edl.edit_audio(|a| {
             a.add(AudioClip::new("take.wav", 5.0, 10.0, ClipKind::Recording));
             true
@@ -2168,7 +2177,10 @@ mod tests {
         *slot.locked() = Some(Err("amix: option not found".into()));
         e.pick_up_sound();
         assert!(e.sound.preview.rendering.is_none());
-        assert!(!e.preview_waiting(), "the preview plays the video's own sound");
+        assert!(
+            !e.preview_waiting(),
+            "the preview plays the video's own sound"
+        );
         assert_eq!(
             e.sound.message.as_ref().map(|m| m.0),
             Some(Message::MixFailed)
@@ -2179,7 +2191,10 @@ mod tests {
             assert!(e.sound.preview.rendering.is_none());
             assert!(!e.preview_waiting());
         }
-        assert!(!e.preview_hold(), "a new preview does not wait for it either");
+        assert!(
+            !e.preview_hold(),
+            "a new preview does not wait for it either"
+        );
         // Asked again (the result played again): tried once more.
         e.sound_retry();
         assert!(e.sound.preview.failed.is_none());
@@ -2202,11 +2217,7 @@ mod tests {
         // A file that is there is not missing.
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("here.wav"), b"RIFF").unwrap();
-        let load = (
-            Arc::new(Mutex::new(super::super::Load::Reading)),
-            CancelFlag::new(),
-        );
-        let mut f = Editor::with_load(1, dir.path().join("v.mp4"), 60.0, None, load);
+        let mut f = super::super::testing::editor_on(dir.path().join("v.mp4"), 60.0);
         f.edl.edit_audio(|a| {
             a.add(AudioClip::new("here.wav", 5.0, 10.0, ClipKind::Imported));
             true
@@ -2225,7 +2236,11 @@ mod tests {
             std::fs::write(&p, b"RIFF").unwrap();
             p
         };
-        let (a, b, c) = (file("mix-1-1.wav"), file("mix-1-2.wav"), file("mix-1-3.wav"));
+        let (a, b, c) = (
+            file("mix-1-1.wav"),
+            file("mix-1-2.wav"),
+            file("mix-1-3.wav"),
+        );
         e.rendered(timeline.clone(), Ok(a.clone()));
         e.rendered(timeline.clone(), Ok(b.clone()));
         assert!(!a.exists(), "replaced and not playing: removed");
@@ -2238,12 +2253,8 @@ mod tests {
     #[test]
     fn recovered_takes_are_added_as_clips_at_the_playhead() {
         let dir = tempfile::tempdir().unwrap();
-        let load = (
-            Arc::new(Mutex::new(super::super::Load::Reading)),
-            CancelFlag::new(),
-        );
         let video = dir.path().join("clip.mp4");
-        let mut e = Editor::with_load(1, video.clone(), 60.0, None, load);
+        let mut e = super::super::testing::editor_on(video.clone(), 60.0);
         let take = vuna_videoedit::sidecar::takes_dir(&video).join("take-1.wav");
         e.sound.recovered = vec![vuna_videoedit::sidecar::RecoveredTake {
             path: take,
@@ -2279,11 +2290,16 @@ mod tests {
             &mut e,
             Ended::Clip {
                 clip: clip(),
-                warning: Some(record::TakeWarning::Short(RecordError::Backend("disk full".into()))),
+                warning: Some(record::TakeWarning::Short(RecordError::Backend(
+                    "disk full".into(),
+                ))),
                 gaps: 0.0,
             },
         );
-        assert_eq!(e.sound.message.as_ref().map(|m| m.0), Some(Message::TakeShort));
+        assert_eq!(
+            e.sound.message.as_ref().map(|m| m.0),
+            Some(Message::TakeShort)
+        );
         finish_take(
             &mut e,
             Ended::Clip {
@@ -2304,7 +2320,10 @@ mod tests {
                 gaps: 0.0,
             },
         );
-        assert_eq!(e.sound.message.as_ref().map(|m| m.0), Some(Message::Disconnected));
+        assert_eq!(
+            e.sound.message.as_ref().map(|m| m.0),
+            Some(Message::Disconnected)
+        );
         // Not published: where it is kept is said.
         let kept = RecordError::Io {
             context: "the recording is kept as /v/.take-1.wav.vuna-tmp-9-1".into(),
@@ -2320,10 +2339,22 @@ mod tests {
 
     #[test]
     fn a_file_dropped_on_a_strip_with_no_width_goes_to_the_playhead() {
-        assert_eq!(drop_time(Some(10.0), 10.0, 0.0, (0.0, 60.0), 7.0, 60.0), 7.0);
-        assert_eq!(drop_time(Some(110.0), 10.0, 200.0, (0.0, 60.0), 7.0, 60.0), 30.0);
-        assert_eq!(drop_time(None, 10.0, 200.0, (0.0, 60.0), f64::NAN, 60.0), 0.0);
-        assert_eq!(drop_time(Some(500.0), 10.0, 200.0, (0.0, 60.0), 99.0, 60.0), 60.0);
+        assert_eq!(
+            drop_time(Some(10.0), 10.0, 0.0, (0.0, 60.0), 7.0, 60.0),
+            7.0
+        );
+        assert_eq!(
+            drop_time(Some(110.0), 10.0, 200.0, (0.0, 60.0), 7.0, 60.0),
+            30.0
+        );
+        assert_eq!(
+            drop_time(None, 10.0, 200.0, (0.0, 60.0), f64::NAN, 60.0),
+            0.0
+        );
+        assert_eq!(
+            drop_time(Some(500.0), 10.0, 200.0, (0.0, 60.0), 99.0, 60.0),
+            60.0
+        );
     }
 
     #[test]
@@ -2333,7 +2364,8 @@ mod tests {
             let c = &e.edl.audio().clips[0];
             (c.id, c.track)
         };
-        e.edl.edit_audio(|a| a.set_gain(clip, -6.0) | a.set_track_gain(track, 6.0));
+        e.edl
+            .edit_audio(|a| a.set_gain(clip, -6.0) | a.set_track_gain(track, 6.0));
         let rows = clip_rows(&mut e);
         assert!((rows[0].gain - 1.0).abs() < 1e-3, "{}", rows[0].gain);
         // An outline of a trim no clip has any more goes.
@@ -2479,7 +2511,11 @@ mod tests {
         let gain = |e: &Editor| e.edl.audio().track(tracks[0]).unwrap().gain_db;
         // Undo, newest first.
         assert!(e.undo_step());
-        assert_eq!(e.edl.audio().track(tracks[1]).unwrap().name, "", "the rename");
+        assert_eq!(
+            e.edl.audio().track(tracks[1]).unwrap().name,
+            "",
+            "the rename"
+        );
         assert!(e.undo_step());
         assert_eq!(e.masks.list().len(), 1, "the second mask");
         assert!(e.undo_step());
@@ -2521,10 +2557,14 @@ mod tests {
             assert!(muted_of(&e, target), "{target:?}");
             assert_eq!(e.edl.undo_steps(), steps + 1);
             // Only that one: the others stay as they were.
-            let others = [VolumeOf::Original, VolumeOf::Clip(ids[0]), VolumeOf::Track(tracks[1])]
-                .into_iter()
-                .filter(|t| *t != target && !muted_of(&e, *t))
-                .count();
+            let others = [
+                VolumeOf::Original,
+                VolumeOf::Clip(ids[0]),
+                VolumeOf::Track(tracks[1]),
+            ]
+            .into_iter()
+            .filter(|t| *t != target && !muted_of(&e, *t))
+            .count();
             assert_eq!(others, 2);
             assert!(e.edl.undo());
             assert!(!muted_of(&e, target));

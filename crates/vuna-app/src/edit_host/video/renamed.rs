@@ -91,9 +91,18 @@ impl App {
     /// after it); an editor open on it settles and closes (its edit is written under the old
     /// name and moved with the video). `Err` with the words to show when the rename must wait.
     /// `Ok(true)` when the editor was open in front (it opens again after).
-    pub fn video_edit_before_rename(&mut self, old: &Path, old_real: &Path) -> Result<bool, String> {
+    pub fn video_edit_before_rename(
+        &mut self,
+        old: &Path,
+        old_real: &Path,
+    ) -> Result<bool, String> {
         let on = |e: &Editor| e.path == old || e.path == old_real;
-        if self.slot().editor.as_ref().is_some_and(|e| on(e) && e.exporting()) {
+        if self
+            .slot()
+            .editor
+            .as_ref()
+            .is_some_and(|e| on(e) && e.exporting())
+        {
             let ui = self.ui();
             return Err(ui.global::<crate::Strings>().get_export_busy_edit().into());
         }
@@ -111,7 +120,13 @@ impl App {
     /// After `old` was renamed to `new`: its edit moves along, the lists kept in memory under
     /// the old name are dropped (the sidecar has the edit), and an editor that was open in
     /// front opens again on the new name.
-    pub fn video_edit_after_rename(&mut self, old: &Path, old_real: &Path, new: &Path, reopen: bool) {
+    pub fn video_edit_after_rename(
+        &mut self,
+        old: &Path,
+        old_real: &Path,
+        new: &Path,
+        reopen: bool,
+    ) {
         let new_real = crate::folder::canonical(new);
         let store = edit_store();
         for (from, to) in [(old, new), (old_real, new_real.as_path())] {
@@ -174,7 +189,10 @@ mod tests {
         std::fs::rename(&old, &new).unwrap();
         assert!(move_edit(Some(store), &old, &new).unwrap());
 
-        assert!(sidecar::read(&old).unwrap().is_none(), "nothing left under the old name");
+        assert!(
+            sidecar::read(&old).unwrap().is_none(),
+            "nothing left under the old name"
+        );
         assert!(!sidecar::files_dir(&old).exists());
         let moved = sidecar::read(&new).unwrap().expect("the edit moved");
         assert_eq!(moved.exported.as_deref(), Some("x"));
@@ -182,12 +200,18 @@ mod tests {
         assert_eq!(list.kept_ranges(), vec![(0.0, 60.0)]);
         assert_eq!(list.segments().len(), 2);
         let clips = &list.audio().clips;
-        let take_clip = clips.iter().find(|c| c.kind == ClipKind::Recording).unwrap();
+        let take_clip = clips
+            .iter()
+            .find(|c| c.kind == ClipKind::Recording)
+            .unwrap();
         assert_eq!(
             take_clip.file,
             PathBuf::from(".holiday.mp4.vuna-edit/takes/take-20261016-120000.wav")
         );
-        assert!(dir.path().join(&take_clip.file).is_file(), "the take is there");
+        assert!(
+            dir.path().join(&take_clip.file).is_file(),
+            "the take is there"
+        );
         let music = clips.iter().find(|c| c.kind == ClipKind::Imported).unwrap();
         assert_eq!(music.file, PathBuf::from("music.wav"), "other files stay");
         // The row moved too.
@@ -207,7 +231,10 @@ mod tests {
         let theirs = Sidecar::new(&EditList::new(20.0), EditState::Archived);
         sidecar::write(&new, &theirs).unwrap();
         assert!(!move_edit(None, &old, &new).unwrap());
-        assert_eq!(sidecar::read(&new).unwrap().unwrap().state, EditState::Archived);
+        assert_eq!(
+            sidecar::read(&new).unwrap().unwrap().state,
+            EditState::Archived
+        );
         assert!(sidecar::read(&old).unwrap().is_some(), "kept where it was");
     }
 
@@ -215,14 +242,39 @@ mod tests {
     fn only_clips_in_the_videos_own_folder_are_pointed_elsewhere() {
         let mut edl = EditList::new(10.0);
         edl.edit_audio(|a| {
-            a.add(AudioClip::new(".a.mp4.vuna-edit/takes/t.wav", 1.0, 0.0, ClipKind::Recording));
-            a.add(AudioClip::new(".a.mp4.vuna-edit2/x.wav", 1.0, 2.0, ClipKind::Imported));
-            a.add(AudioClip::new("/abs/.a.mp4.vuna-edit/y.wav", 1.0, 4.0, ClipKind::Imported));
+            a.add(AudioClip::new(
+                ".a.mp4.vuna-edit/takes/t.wav",
+                1.0,
+                0.0,
+                ClipKind::Recording,
+            ));
+            a.add(AudioClip::new(
+                ".a.mp4.vuna-edit2/x.wav",
+                1.0,
+                2.0,
+                ClipKind::Imported,
+            ));
+            a.add(AudioClip::new(
+                "/abs/.a.mp4.vuna-edit/y.wav",
+                1.0,
+                4.0,
+                ClipKind::Imported,
+            ));
             true
         });
         let mut sc = Sidecar::new(&edl, EditState::Editing);
-        assert!(rewrite_clips(&mut sc, Path::new("/v/a.mp4"), Path::new("/v/b.mp4")));
-        let files: Vec<PathBuf> = sc.audio.unwrap().clips.into_iter().map(|c| c.file).collect();
+        assert!(rewrite_clips(
+            &mut sc,
+            Path::new("/v/a.mp4"),
+            Path::new("/v/b.mp4")
+        ));
+        let files: Vec<PathBuf> = sc
+            .audio
+            .unwrap()
+            .clips
+            .into_iter()
+            .map(|c| c.file)
+            .collect();
         assert_eq!(
             files,
             vec![

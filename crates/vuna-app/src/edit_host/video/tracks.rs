@@ -225,18 +225,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 #[cfg(test)]
 mod tests {
     use super::super::sound;
-    use super::*;
-    use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
-    use vuna_videoedit::{AudioClip, CancelFlag, ClipKind};
-
-    fn editor() -> Editor {
-        let load = (
-            Arc::new(Mutex::new(super::super::Load::Reading)),
-            CancelFlag::new(),
-        );
-        Editor::with_load(1, PathBuf::from("/nowhere/clip.mp4"), 60.0, None, load)
-    }
+    use super::super::testing::editor;
+    use vuna_videoedit::{AudioClip, ClipKind};
 
     #[test]
     fn track_changes_are_undone_one_by_one_and_a_rename_keeps_the_preview_mix() {

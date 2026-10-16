@@ -1023,7 +1023,11 @@ mod tests {
             panic!("{ended:?}");
         };
         assert!(clip.at >= 9.4 && clip.at < 9.7, "{}", clip.at);
-        assert!(clip.end() > 10.5, "the clip runs past the end: {}", clip.end());
+        assert!(
+            clip.end() > 10.5,
+            "the clip runs past the end: {}",
+            clip.end()
+        );
         assert!(r.timeline_at(Instant::now()).is_none());
     }
 
