@@ -2,12 +2,14 @@
 //! than the clip): the edit gets a *tail*, extra time after the last frame.
 //!
 //! The tail is derived, never stored as a segment: it is as long as the latest end of a clip that
-//! is heard ([`sound_end`]) runs past the end of the video. What the picture shows meanwhile is
+//! is heard ([`sound_end`]), or of a video placed over the picture
+//! ([`crate::overlay::picture_end`]), runs past the end of the video. What the picture shows meanwhile is
 //! the edit's [`TailMode`] (kept in the sidecar): the last frame held, or black. The export makes
 //! the tail's picture again (a few frames re-encoded and joined to the copied video, see
 //! `plan/tail.rs`); its sound is the mix, which simply runs on.
 
 use crate::audio::AudioTimeline;
+use crate::overlay::OverlayClip;
 use serde::{Deserialize, Serialize};
 
 /// What the picture shows after the end of the video while the sound runs on.
@@ -54,6 +56,16 @@ pub fn sound_end(audio: &AudioTimeline) -> f64 {
 /// How long the sound runs on past `video_end` (0 when it does not).
 pub fn tail_secs(audio: &AudioTimeline, video_end: f64) -> f64 {
     (sound_end(audio) - video_end).max(0.0)
+}
+
+/// Where the last thing on the timeline ends: a clip that is heard or an overlay.
+pub fn timeline_end(audio: &AudioTimeline, overlays: &[OverlayClip]) -> f64 {
+    sound_end(audio).max(crate::overlay::picture_end(overlays))
+}
+
+/// How long the sound or an overlay runs on past `video_end` (0 when nothing does).
+pub fn tail_secs_with(audio: &AudioTimeline, overlays: &[OverlayClip], video_end: f64) -> f64 {
+    (timeline_end(audio, overlays) - video_end).max(0.0)
 }
 
 #[cfg(test)]

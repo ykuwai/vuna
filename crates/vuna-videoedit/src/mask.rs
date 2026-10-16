@@ -106,7 +106,7 @@ impl Rect {
         }
     }
 
-    fn lerp(a: Rect, b: Rect, f: f64) -> Rect {
+    pub(crate) fn lerp(a: Rect, b: Rect, f: f64) -> Rect {
         let l = |p: f64, q: f64| p + (q - p) * f;
         Rect {
             x: l(a.x, b.x),
@@ -208,83 +208,35 @@ impl Mask {
 
     /// Whether the mask moves or changes size at all.
     pub fn moves(&self) -> bool {
-        self.keyframes
-            .windows(2)
-            .any(|w| w[0].rect().clamped() != w[1].rect().clamped())
+        keys_move(&self.keyframes)
     }
 
     /// The rectangle at `t`: the first keyframe's before it, the last one's after it, a straight
     /// line between two.
     pub fn rect_at(&self, t: f64) -> Rect {
-        let k = &self.keyframes;
-        let Some(first) = k.first() else {
-            return Rect::new(0.0, 0.0, 1.0, 1.0);
-        };
-        if t <= first.t || k.len() == 1 {
-            return first.rect().clamped();
-        }
-        let i = k.partition_point(|key| key.t <= t);
-        if i >= k.len() {
-            return k[k.len() - 1].rect().clamped();
-        }
-        let (a, b) = (&k[i - 1], &k[i]);
-        let span = b.t - a.t;
-        let f = if span > 0.0 { (t - a.t) / span } else { 1.0 };
-        Rect::lerp(a.rect(), b.rect(), f.clamp(0.0, 1.0)).clamped()
+        keyed_rect(&self.keyframes, t)
     }
 
     /// The box every keyframe's rectangle fits in (a moving mask never leaves it).
     pub fn bounds(&self) -> Rect {
-        self.keyframes
-            .iter()
-            .map(|k| k.rect().clamped())
-            .reduce(Rect::union)
-            .unwrap_or(Rect::new(0.0, 0.0, 1.0, 1.0))
+        keys_bounds(&self.keyframes)
     }
 
     /// Puts the mask at `rect` at time `t`: the keyframe within `tolerance` seconds of `t` is
     /// changed, otherwise one is added there (a still mask dragged at another moment starts to
     /// move). Returns the keyframe's index.
     pub fn set_key(&mut self, t: f64, rect: Rect, tolerance: f64) -> usize {
-        let rect = rect.clamped();
-        if self.keyframes.is_empty() {
-            self.keyframes = vec![MaskKey::at(t, rect)];
-            return 0;
-        }
-        if let Some(i) = self
-            .keyframes
-            .iter()
-            .position(|k| (k.t - t).abs() <= tolerance)
-        {
-            let kt = self.keyframes[i].t;
-            self.keyframes[i] = MaskKey::at(kt, rect);
-            return i;
-        }
-        self.insert_key(t, rect)
+        set_key(&mut self.keyframes, t, rect, tolerance)
     }
 
     /// Adds a keyframe at `t` (also to a still mask, which then starts to move).
     pub fn insert_key(&mut self, t: f64, rect: Rect) -> usize {
-        let i = self.keyframes.partition_point(|k| k.t < t);
-        if self
-            .keyframes
-            .get(i)
-            .is_some_and(|k| (k.t - t).abs() < 1e-6)
-        {
-            self.keyframes[i] = MaskKey::at(t, rect.clamped());
-        } else {
-            self.keyframes.insert(i, MaskKey::at(t, rect.clamped()));
-        }
-        i
+        insert_key(&mut self.keyframes, t, rect)
     }
 
     /// Removes keyframe `i`, never the last one left.
     pub fn remove_key(&mut self, i: usize) -> bool {
-        if self.keyframes.len() <= 1 || i >= self.keyframes.len() {
-            return false;
-        }
-        self.keyframes.remove(i);
-        true
+        remove_key(&mut self.keyframes, i)
     }
 
     /// Moves the mask in time by `dt`, keyframes and all, kept inside `0..duration`.
@@ -311,10 +263,86 @@ impl Mask {
 
     /// Keyframes sorted, rectangles inside the picture.
     pub fn normalise(&mut self) {
-        self.keyframes.sort_by(|a, b| a.t.total_cmp(&b.t));
-        for k in &mut self.keyframes {
-            *k = MaskKey::at(k.t, k.rect().clamped());
-        }
+        normalise_keys(&mut self.keyframes);
+    }
+}
+
+// ---- keyframes, shared with the videos placed over the picture (`overlay.rs`) ----
+
+/// The rectangle at `t` along `keys` (sorted by time): the first keyframe's before it, the last
+/// one's after it, a straight line between two. The whole picture when there is none.
+pub fn keyed_rect(keys: &[MaskKey], t: f64) -> Rect {
+    let Some(first) = keys.first() else {
+        return Rect::new(0.0, 0.0, 1.0, 1.0);
+    };
+    if t <= first.t || keys.len() == 1 {
+        return first.rect().clamped();
+    }
+    let i = keys.partition_point(|key| key.t <= t);
+    if i >= keys.len() {
+        return keys[keys.len() - 1].rect().clamped();
+    }
+    let (a, b) = (&keys[i - 1], &keys[i]);
+    let span = b.t - a.t;
+    let f = if span > 0.0 { (t - a.t) / span } else { 1.0 };
+    Rect::lerp(a.rect(), b.rect(), f.clamp(0.0, 1.0)).clamped()
+}
+
+/// Whether the rectangle changes along `keys`.
+pub fn keys_move(keys: &[MaskKey]) -> bool {
+    keys.windows(2)
+        .any(|w| w[0].rect().clamped() != w[1].rect().clamped())
+}
+
+/// The box every keyframe's rectangle fits in.
+pub fn keys_bounds(keys: &[MaskKey]) -> Rect {
+    keys.iter()
+        .map(|k| k.rect().clamped())
+        .reduce(Rect::union)
+        .unwrap_or(Rect::new(0.0, 0.0, 1.0, 1.0))
+}
+
+/// Puts `rect` at time `t`: the keyframe within `tolerance` seconds of `t` is changed, otherwise
+/// one is added there. Returns the keyframe's index.
+pub fn set_key(keys: &mut Vec<MaskKey>, t: f64, rect: Rect, tolerance: f64) -> usize {
+    let rect = rect.clamped();
+    if keys.is_empty() {
+        *keys = vec![MaskKey::at(t, rect)];
+        return 0;
+    }
+    if let Some(i) = keys.iter().position(|k| (k.t - t).abs() <= tolerance) {
+        let kt = keys[i].t;
+        keys[i] = MaskKey::at(kt, rect);
+        return i;
+    }
+    insert_key(keys, t, rect)
+}
+
+/// Adds a keyframe at `t` (one at the same moment is replaced).
+pub fn insert_key(keys: &mut Vec<MaskKey>, t: f64, rect: Rect) -> usize {
+    let i = keys.partition_point(|k| k.t < t);
+    if keys.get(i).is_some_and(|k| (k.t - t).abs() < 1e-6) {
+        keys[i] = MaskKey::at(t, rect.clamped());
+    } else {
+        keys.insert(i, MaskKey::at(t, rect.clamped()));
+    }
+    i
+}
+
+/// Removes keyframe `i`, never the last one left.
+pub fn remove_key(keys: &mut Vec<MaskKey>, i: usize) -> bool {
+    if keys.len() <= 1 || i >= keys.len() {
+        return false;
+    }
+    keys.remove(i);
+    true
+}
+
+/// Keyframes sorted by time, rectangles inside the picture.
+pub fn normalise_keys(keys: &mut [MaskKey]) {
+    keys.sort_by(|a, b| a.t.total_cmp(&b.t));
+    for k in keys.iter_mut() {
+        *k = MaskKey::at(k.t, k.rect().clamped());
     }
 }
 
@@ -462,7 +490,7 @@ impl Picture {
     }
 }
 
-fn is_ten_bit(info: &StreamInfo) -> bool {
+pub(crate) fn is_ten_bit(info: &StreamInfo) -> bool {
     info.pix_fmt
         .as_deref()
         .is_some_and(|p| p.contains("10le") || p.contains("10be"))
@@ -472,14 +500,14 @@ fn is_ten_bit(info: &StreamInfo) -> bool {
 
 /// A box in whole pixels of the filter's frames: even corners (4:2:0 chroma), inside the frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PixelBox {
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
+pub(crate) struct PixelBox {
+    pub(crate) x: u32,
+    pub(crate) y: u32,
+    pub(crate) w: u32,
+    pub(crate) h: u32,
 }
 
-fn pixel_box(r: Rect, fw: u32, fh: u32) -> Option<PixelBox> {
+pub(crate) fn pixel_box(r: Rect, fw: u32, fh: u32) -> Option<PixelBox> {
     // Even sizes too: `crop` rounds an odd size of a 4:2:0 frame down, and the alpha must match.
     let (fw, fh) = (fw & !1, fh & !1);
     let even_down = |v: f64| ((v / 2.0).floor() * 2.0).max(0.0) as u32;
@@ -497,7 +525,7 @@ fn pixel_box(r: Rect, fw: u32, fh: u32) -> Option<PixelBox> {
 }
 
 /// A number for a filter argument: no exponent, a few decimals.
-fn num(v: f64) -> String {
+pub(crate) fn num(v: f64) -> String {
     let s = format!("{v:.6}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" || s.is_empty() {
@@ -509,7 +537,7 @@ fn num(v: f64) -> String {
 
 /// A value that moves along the keyframes, as an expression of the media time held in
 /// `ld(0)`: `(t, value)` pairs sorted by time.
-fn piecewise(points: &[(f64, f64)]) -> String {
+pub(crate) fn piecewise(points: &[(f64, f64)]) -> String {
     let Some(&(_, first)) = points.first() else {
         return "0".into();
     };
