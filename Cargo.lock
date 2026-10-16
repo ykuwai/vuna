@@ -6880,6 +6880,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vuna-core",
+ "vuna-videoedit",
 ]
 
 [[package]]

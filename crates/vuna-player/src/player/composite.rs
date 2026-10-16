@@ -10,13 +10,15 @@
 //!
 //! mpv's sound is untouched: the graph has no `[ao]`, so the audio track (or the editor's
 //! external sound) plays as before. While a graph is set, hardware decoding is the copy-back
-//! kind (`auto-copy`), whose frames every filter takes; it is put back when the graph goes.
+//! kind (`auto-copy`), whose frames every filter takes; it is put back when the graph goes (and
+//! no video filter needs it either, `hwhold.rs`).
 //! Clearing removes the tracks and selects the main video again (mpv leaves no video selected
 //! when the graph goes).
 //!
 //! `lavfi-complex` is a global option that outlives the file: loading another file clears it
 //! (see `Player::load`).
 
+use super::hwhold::{self, SharedHold};
 use libmpv2::Mpv;
 use serde::Deserialize;
 use std::sync::{Arc, Condvar, Mutex};
@@ -59,12 +61,12 @@ pub(super) struct Compositor {
 }
 
 impl Compositor {
-    pub(super) fn start(mpv: Arc<Mpv>) -> Option<Compositor> {
+    pub(super) fn start(mpv: Arc<Mpv>, hold: SharedHold) -> Option<Compositor> {
         let queue: Shared = Arc::default();
         let q = queue.clone();
         let worker = std::thread::Builder::new()
             .name("mpv-composite".into())
-            .spawn(move || run(&mpv, &q))
+            .spawn(move || run(&mpv, &q, &hold))
             .map_err(|e| tracing::warn!("composite thread not started: {e}"))
             .ok()?;
         Some(Compositor {
@@ -116,8 +118,8 @@ struct Applied {
     /// The main video track (selected before the first graph).
     main: Option<i64>,
     graph: String,
-    /// Hardware decoding as it was before the first graph.
-    hwdec: Option<String>,
+    /// Copy-back hardware decoding is held for the graph.
+    holding: bool,
 }
 
 #[derive(Deserialize)]
@@ -162,7 +164,7 @@ pub(super) fn labelled(graph: &str, main: i64, ids: &[i64]) -> String {
     g
 }
 
-fn run(mpv: &Mpv, queue: &Shared) {
+fn run(mpv: &Mpv, queue: &Shared, hold: &SharedHold) {
     let mut applied = Applied::default();
     loop {
         let (want, generation) = {
@@ -188,13 +190,13 @@ fn run(mpv: &Mpv, queue: &Shared) {
             q.stop || q.generation != generation
         };
         match want {
-            Some(Want::Set(Some(c))) => apply(mpv, &mut applied, &c, &newer),
-            Some(Want::Set(None)) => clear(mpv, &mut applied),
+            Some(Want::Set(Some(c))) => apply(mpv, &mut applied, &c, &newer, hold),
+            Some(Want::Set(None)) => clear(mpv, &mut applied, hold),
             Some(Want::Forget) => {
                 // The tracks went with the old file; only the global settings come back.
                 let _ = mpv.set_property("lavfi-complex", "");
-                if let Some(h) = applied.hwdec.take() {
-                    let _ = mpv.set_property("hwdec", h.as_str());
+                if applied.holding {
+                    hwhold::release(mpv, hold);
                 }
                 applied = Applied::default();
             }
@@ -203,7 +205,13 @@ fn run(mpv: &Mpv, queue: &Shared) {
     }
 }
 
-fn apply(mpv: &Mpv, applied: &mut Applied, c: &Composite, newer: &dyn Fn() -> bool) {
+fn apply(
+    mpv: &Mpv,
+    applied: &mut Applied,
+    c: &Composite,
+    newer: &dyn Fn() -> bool,
+    hold: &SharedHold,
+) {
     // The main video: known once the file is loaded.
     let deadline = Instant::now() + TRACK_WAIT;
     let main = loop {
@@ -216,14 +224,9 @@ fn apply(mpv: &Mpv, applied: &mut Applied, c: &Composite, newer: &dyn Fn() -> bo
         std::thread::sleep(Duration::from_millis(30));
     };
     applied.main = Some(main);
-    if applied.hwdec.is_none() {
-        let now = mpv
-            .get_property::<String>("hwdec")
-            .unwrap_or_else(|_| "no".into());
-        if now != "no" {
-            let _ = mpv.set_property("hwdec", "auto-copy");
-        }
-        applied.hwdec = Some(now);
+    if !applied.holding {
+        hwhold::hold(mpv, hold);
+        applied.holding = true;
     }
     // The tracks the graph needs: those added already, and new ones.
     let mut ids: Vec<i64> = Vec::with_capacity(c.tracks.len());
@@ -286,8 +289,8 @@ fn apply(mpv: &Mpv, applied: &mut Applied, c: &Composite, newer: &dyn Fn() -> bo
     applied.tracks.retain(|(u, _)| c.tracks.contains(u));
 }
 
-fn clear(mpv: &Mpv, applied: &mut Applied) {
-    if applied.graph.is_empty() && applied.tracks.is_empty() && applied.hwdec.is_none() {
+fn clear(mpv: &Mpv, applied: &mut Applied, hold: &SharedHold) {
+    if applied.graph.is_empty() && applied.tracks.is_empty() && !applied.holding {
         return;
     }
     let _ = mpv.set_property("lavfi-complex", "");
@@ -299,8 +302,9 @@ fn clear(mpv: &Mpv, applied: &mut Applied) {
         .take()
         .map_or_else(|| "auto".to_string(), |m| m.to_string());
     let _ = mpv.set_property("vid", vid.as_str());
-    if let Some(h) = applied.hwdec.take() {
-        let _ = mpv.set_property("hwdec", h.as_str());
+    if applied.holding {
+        hwhold::release(mpv, hold);
+        applied.holding = false;
     }
     applied.graph.clear();
 }

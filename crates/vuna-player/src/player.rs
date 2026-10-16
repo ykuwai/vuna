@@ -1,10 +1,13 @@
 //! One playback session: an mpv instance driven by [`PlayerCommand`]s, publishing [`PlayerState`].
 
 mod composite;
+mod hwhold;
 mod props;
 mod steps;
+mod vf;
 
 pub use composite::Composite;
+pub use vf::VideoFilterStatus;
 
 use crate::Error;
 use libmpv2::events::{Event, PropertyData};
@@ -73,6 +76,12 @@ pub struct Player {
     events: Option<JoinHandle<()>>,
     /// Applies the video editor's composites (`composite.rs`), started with the first one.
     compositor: Mutex<Option<composite::Compositor>>,
+    /// Applies the video editor's video filters (`vf.rs`), started with the first one.
+    vf: Mutex<Option<vf::VfWorker>>,
+    /// Copy-back hardware decoding while a composite or a video filter is set (`hwhold.rs`).
+    hwdec_hold: hwhold::SharedHold,
+    /// [`Player::try_set_video_filter`] holds copy-back decoding.
+    vf_sync_holding: Mutex<bool>,
 }
 
 struct Shared {
@@ -218,6 +227,9 @@ impl Player {
             shared,
             events: Some(events),
             compositor: Mutex::new(None),
+            vf: Mutex::new(None),
+            hwdec_hold: hwhold::SharedHold::default(),
+            vf_sync_holding: Mutex::new(false),
         })
     }
 
@@ -519,9 +531,58 @@ impl Player {
     }
 
     /// The video filters (mpv's `vf`, in mpv's option syntax), as the video editor's masks use
-    /// them to show what the export will draw. An empty string removes them.
+    /// them to show what the export will draw. An empty string removes them. Applied on a thread
+    /// of its own (the latest call wins), with hardware decoding switched to its copy-back kind
+    /// while a filter is set (frames on the GPU are refused by the filters, see
+    /// `player/hwhold.rs`). A filter mpv refuses is not left half applied: no filter is set and
+    /// [`Player::video_filter_status`] says why.
     pub fn set_video_filter(&self, filters: &str) {
-        let _ = self.command_async(&["set", "vf", filters]);
+        let mut slot = self
+            .vf
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.is_none() {
+            if filters.is_empty() && !self.has_video_filter() {
+                return;
+            }
+            *slot = vf::VfWorker::start(self.mpv.clone(), self.hwdec_hold.clone());
+        }
+        match slot.as_ref() {
+            Some(w) => w.set(filters),
+            None => {
+                if let Err(e) = self.try_set_video_filter(filters) {
+                    tracing::warn!("video filter not set: {e}");
+                }
+            }
+        }
+    }
+
+    /// How the last [`Player::set_video_filter`] went: whether mpv draws what was asked, or why
+    /// not. The editor polls it to tell the user that the preview shows no masks.
+    pub fn video_filter_status(&self) -> VideoFilterStatus {
+        self.vf
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(vf::VfWorker::status)
+            .unwrap_or_default()
+    }
+
+    /// [`Player::set_video_filter`] on the caller's thread, waiting for mpv: `Err` with mpv's
+    /// reason when it refuses the filters (none are set then).
+    pub fn try_set_video_filter(&self, filters: &str) -> Result<(), Error> {
+        // A filter set this way holds copy-back decoding until it is cleared the same way.
+        let mut holding = self
+            .vf_sync_holding
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        vf::apply(&self.mpv, &self.hwdec_hold, &mut holding, filters).map_err(Error::Other)
+    }
+
+    fn has_video_filter(&self) -> bool {
+        self.mpv
+            .get_property::<String>("vf")
+            .is_ok_and(|v| !v.is_empty())
     }
 
     /// Draws the picture from the main video and extra video tracks through a graph (mpv's
@@ -537,7 +598,7 @@ impl Player {
             if composite.is_none() {
                 return;
             }
-            *slot = composite::Compositor::start(self.mpv.clone());
+            *slot = composite::Compositor::start(self.mpv.clone(), self.hwdec_hold.clone());
         }
         if let Some(c) = slot.as_ref() {
             c.set(composite);
@@ -814,9 +875,16 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        // The composite thread stops first (it waits for mpv, which is about to quit).
+        // The composite and filter threads stop first (they wait for mpv, which is about to
+        // quit).
         drop(
             self.compositor
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
+        drop(
+            self.vf
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take(),
@@ -1036,6 +1104,8 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
 mod camcorder_tests;
 #[cfg(test)]
 mod composite_tests;
+#[cfg(test)]
+mod vf_tests;
 
 #[cfg(test)]
 mod rotation_tests;
