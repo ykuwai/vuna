@@ -171,13 +171,19 @@ impl Sidecar {
         })
     }
 
-    /// The length of the kept parts, seconds.
+    /// The length of the result, seconds: the kept parts and the tail after the end of the
+    /// video, when a clip runs on past it.
     pub fn kept_secs(&self) -> f64 {
+        let tail = self
+            .audio
+            .as_ref()
+            .map_or(0.0, |a| crate::tail::tail_secs(a, self.duration));
         self.segments
             .iter()
             .filter(|s| s.kept)
             .map(|s| s.end - s.start)
-            .sum()
+            .sum::<f64>()
+            + tail
     }
 }
 
@@ -395,6 +401,17 @@ mod tests {
         write(&video, &Sidecar::new(&e, EditState::Editing)).unwrap();
         let back = read(&video).unwrap().unwrap();
         assert_eq!(back.tail, Some(TailMode::Black));
+        let mut long = cut();
+        long.edit_audio(|a| {
+            a.add(crate::audio::AudioClip::new(
+                "t.wav",
+                5.0,
+                98.0,
+                crate::audio::ClipKind::Recording,
+            ));
+            true
+        });
+        assert!((Sidecar::new(&long, EditState::Editing).kept_secs() - 83.0).abs() < 1e-9);
         assert_eq!(back.edit_list().unwrap().tail_mode(), TailMode::Black);
         // A file from before has none, and reads as the default.
         let text = r#"{"duration": 5.0, "segments": [{"start": 0.0, "end": 5.0, "kept": true}]}"#;
