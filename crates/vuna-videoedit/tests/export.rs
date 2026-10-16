@@ -308,8 +308,8 @@ fn fast_cut_of_the_middle() {
         &[(0.0, 7.0), (13.0, 20.0)],
         Precision::Fast,
     );
-    assert_eq!(case.result.path, out.path().join("clip cut.mp4"));
-    assert_eq!(names(out.path()), ["clip cut.mp4"]);
+    assert_eq!(case.result.path, out.path().join("clip edit.mp4"));
+    assert_eq!(names(out.path()), ["clip edit.mp4"]);
     let v = video_of(&case.index);
     let got = span(&case.index, v);
     assert!((got - 14.0).abs() <= 2.0, "duration {got}");
@@ -362,7 +362,7 @@ fn two_separate_parts(precision: Precision, tolerance: f64) {
         &[(3.0, 8.0), (13.0, 18.0)],
         precision,
     );
-    assert_eq!(names(out.path()), ["clip cut.mp4"]);
+    assert_eq!(names(out.path()), ["clip edit.mp4"]);
     let v = video_of(&case.index);
     let got = span(&case.index, v);
     assert!(
@@ -1188,15 +1188,15 @@ fn an_existing_name_is_never_replaced() {
     let made = long_gop(&ff, dir.path(), 10);
     let src = dir.path().join("trip.mp4");
     fs::rename(&made, &src).unwrap();
-    let existing = dir.path().join("trip cut.mp4");
+    let existing = dir.path().join("trip edit.mp4");
     fs::write(&existing, b"precious bytes").unwrap();
     let before = fs::read(&src).unwrap();
     let case = export_with(&ff, &src, None, &[(0.0, 4.0)], Precision::Fast, |_| {}).unwrap();
-    assert_eq!(case.result.path, dir.path().join("trip cut (2).mp4"));
+    assert_eq!(case.result.path, dir.path().join("trip edit (2).mp4"));
     assert_eq!(fs::read(&existing).unwrap(), b"precious bytes");
     // And again: the next free name.
     let case = export_with(&ff, &src, None, &[(0.0, 4.0)], Precision::Fast, |_| {}).unwrap();
-    assert_eq!(case.result.path, dir.path().join("trip cut (3).mp4"));
+    assert_eq!(case.result.path, dir.path().join("trip edit (3).mp4"));
     source_unchanged(&src, &before);
     // No temporary file is left.
     assert!(
@@ -1353,7 +1353,7 @@ fn a_finished_export_leaves_only_the_new_file() {
     let before = fs::read(&src).unwrap();
     let mut files = names(dir.path());
     let case = export_with(&ff, &src, None, &[(0.0, 4.0)], Precision::Fast, |_| {}).unwrap();
-    files.push("clip cut.mp4".into());
+    files.push("clip edit.mp4".into());
     files.sort();
     assert_eq!(names(dir.path()), files);
     source_unchanged(&src, &before);

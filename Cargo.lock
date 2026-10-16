@@ -6734,7 +6734,6 @@ dependencies = [
  "i-slint-backend-winit",
  "icu_normalizer",
  "image",
- "libc",
  "muda",
  "notify",
  "objc2 0.5.2",

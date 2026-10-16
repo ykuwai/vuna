@@ -1,8 +1,9 @@
 //! Names and containers of the new file.
 //!
-//! The new file sits next to the source as `name cut.ext`, then `name cut (2).ext`,
-//! `name cut (3).ext`. A source that is itself a cut (`name cut.ext`, `name cut (4).ext`) is not
-//! extended again. An existing file is never replaced: the name is only proposed here, and the
+//! The new file sits next to the source as `name edit.ext`, then `name edit (2).ext`,
+//! `name edit (3).ext`. A source that is itself an export (`name edit.ext`, `name edit (4).ext`,
+//! or `name cut.ext` / `name cut (4).ext` from before the suffix was ` edit`) is not extended
+//! again. An existing file is never replaced: the name is only proposed here, and the
 //! publishing step ([`vuna_edit::publish_new_file`]) refuses a name that exists and moves on.
 
 use std::path::{Path, PathBuf};
@@ -72,28 +73,38 @@ pub fn container_for(source: &Path, format_name: &str) -> Container {
     }
 }
 
-/// The `n`th candidate file name (1 based) for a cut of a source whose file stem is `stem`:
-/// `stem cut.ext`, then `stem cut (2).ext`. A stem that already ends in ` cut` or ` cut (k)` is
-/// not extended again.
+/// The word after the name of an export: `name edit.ext`.
+pub const SUFFIX: &str = "edit";
+/// The word exports had before (`name cut.ext`): such a name is recognised as an export too.
+const OLD_SUFFIX: &str = "cut";
+
+/// The `n`th candidate file name (1 based) for an export of a source whose file stem is `stem`:
+/// `stem edit.ext`, then `stem edit (2).ext`. A stem that already ends in ` edit` or
+/// ` edit (k)` (or the older ` cut`, ` cut (k)`) is not extended again.
 pub fn cut_file_name(stem: &str, extension: &str, n: u32) -> String {
     let base = strip_cut_suffix(stem);
     if n <= 1 {
-        format!("{base} cut.{extension}")
+        format!("{base} {SUFFIX}.{extension}")
     } else {
-        format!("{base} cut ({n}).{extension}")
+        format!("{base} {SUFFIX} ({n}).{extension}")
     }
 }
 
 fn strip_cut_suffix(stem: &str) -> &str {
-    if let Some(s) = stem.strip_suffix(" cut") {
-        return s;
-    }
-    if let Some(rest) = stem.strip_suffix(')')
-        && let Some((s, n)) = rest.rsplit_once(" cut (")
-        && !n.is_empty()
-        && n.bytes().all(|c| c.is_ascii_digit())
-    {
-        return s;
+    for word in [SUFFIX, OLD_SUFFIX] {
+        if let Some(s) = stem
+            .strip_suffix(word)
+            .and_then(|s| s.strip_suffix(' '))
+        {
+            return s;
+        }
+        if let Some(rest) = stem.strip_suffix(')')
+            && let Some((s, n)) = rest.rsplit_once(&format!(" {word} ("))
+            && !n.is_empty()
+            && n.bytes().all(|c| c.is_ascii_digit())
+        {
+            return s;
+        }
     }
     stem
 }
@@ -148,17 +159,22 @@ mod tests {
 
     #[test]
     fn cut_names() {
-        assert_eq!(cut_file_name("trip", "mp4", 1), "trip cut.mp4");
-        assert_eq!(cut_file_name("trip", "mp4", 2), "trip cut (2).mp4");
-        assert_eq!(cut_file_name("trip cut", "mp4", 1), "trip cut.mp4");
-        assert_eq!(cut_file_name("trip cut (4)", "MP4", 1), "trip cut.MP4");
-        assert_eq!(cut_file_name("trip cut (4)", "mp4", 3), "trip cut (3).mp4");
+        assert_eq!(cut_file_name("trip", "mp4", 1), "trip edit.mp4");
+        assert_eq!(cut_file_name("trip", "mp4", 2), "trip edit (2).mp4");
+        assert_eq!(cut_file_name("trip edit", "mp4", 1), "trip edit.mp4");
+        assert_eq!(cut_file_name("trip edit (4)", "MP4", 1), "trip edit.MP4");
+        assert_eq!(cut_file_name("trip edit (4)", "mp4", 3), "trip edit (3).mp4");
         assert_eq!(
-            cut_file_name("trip cut ()", "mp4", 1),
-            "trip cut () cut.mp4"
+            cut_file_name("trip edit ()", "mp4", 1),
+            "trip edit () edit.mp4"
         );
-        assert_eq!(cut_file_name("trip cuts", "mp4", 1), "trip cuts cut.mp4");
-        assert_eq!(cut_file_name("旅 cut", "mkv", 2), "旅 cut (2).mkv");
+        assert_eq!(cut_file_name("trip edits", "mp4", 1), "trip edits edit.mp4");
+        assert_eq!(cut_file_name("旅 edit", "mkv", 2), "旅 edit (2).mkv");
+        // Exports named before the suffix was " edit" are recognised too.
+        assert_eq!(cut_file_name("trip cut", "mp4", 1), "trip edit.mp4");
+        assert_eq!(cut_file_name("trip cut (4)", "mp4", 2), "trip edit (2).mp4");
+        assert_eq!(cut_file_name("trip cuts", "mp4", 1), "trip cuts edit.mp4");
+        assert_eq!(cut_file_name("haircut", "mp4", 1), "haircut edit.mp4");
     }
 
     #[test]

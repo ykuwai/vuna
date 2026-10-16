@@ -90,7 +90,7 @@ fn leftovers_in(dir: &Path) -> Vec<String> {
         .unwrap()
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.contains(".vuna-tmp-") || n.contains(" cut"))
+        .filter(|n| n.contains(".vuna-tmp-") || n.contains(" edit"))
         .collect()
 }
 
@@ -211,7 +211,7 @@ fn a_finished_export_leaves_only_the_new_file() {
     assert!(result.path.exists());
     assert_eq!(
         result.path.file_name().unwrap().to_str().unwrap(),
-        "clip cut.mp4"
+        "clip edit.mp4"
     );
     let names: Vec<String> = fs::read_dir(dir.path())
         .unwrap()
