@@ -6094,6 +6094,10 @@ msgctxt "EditPanel"
 msgid "Next frame"
 msgstr "次のフレームへ"
 
+msgctxt "EditPanel"
+msgid "Zoom"
+msgstr "表示の拡大・縮小"
+
 msgctxt "ExportSheet"
 msgid "The moments with a video over the picture are made again too."
 msgstr "動画を重ねた場面も作り直します。"
