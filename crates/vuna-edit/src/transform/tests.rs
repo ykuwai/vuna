@@ -1,19 +1,8 @@
 use super::*;
 
-/// A picture whose pixel (x, y) is [x, y, 7, 255], so every position is identifiable.
-fn coords(w: u32, h: u32) -> RgbaImage {
-    let mut rgba = Vec::new();
-    for y in 0..h {
-        for x in 0..w {
-            rgba.extend_from_slice(&[x as u8, y as u8, 7, 255]);
-        }
-    }
-    RgbaImage::new(w, h, rgba).unwrap()
-}
-
 #[test]
 fn rotations_move_pixels_clockwise() {
-    let img = coords(3, 2);
+    let img = RgbaImage::coords(3, 2);
     let r = rotate_quarter_turns(img.clone(), 1);
     assert_eq!(r.size(), (2, 3));
     // The top left pixel goes to the top right, the top right to the bottom right.
@@ -37,7 +26,7 @@ fn rotations_move_pixels_clockwise() {
 
 #[test]
 fn flips() {
-    let img = coords(3, 2);
+    let img = RgbaImage::coords(3, 2);
     let h = flip(img.clone(), true, false);
     assert_eq!(h.pixel(0, 0), [2, 0, 7, 255]);
     let v = flip(img.clone(), false, true);
@@ -50,7 +39,7 @@ fn flips() {
 
 #[test]
 fn crop_with_clamping() {
-    let img = coords(10, 8);
+    let img = RgbaImage::coords(10, 8);
     let c = crop(&img, Rect::new(2, 3, 4, 2));
     assert_eq!(c.size(), (4, 2));
     assert_eq!(c.pixel(0, 0), [2, 3, 7, 255]);
@@ -115,7 +104,7 @@ fn inner_rect_corners_stay_inside_the_picture() {
 
 #[test]
 fn straighten_identity_and_size() {
-    let img = coords(50, 40);
+    let img = RgbaImage::coords(50, 40);
     assert_eq!(straighten(&img, 0.0), img);
     assert_eq!(straighten(&img, f32::NAN), img);
     let s = straighten(&img, 5.0);
@@ -141,7 +130,7 @@ fn straighten_keeps_the_centre_and_has_no_empty_corners() {
         );
     }
     // The centre pixel comes from the centre of the source.
-    let img = coords(101, 101);
+    let img = RgbaImage::coords(101, 101);
     let s = straighten(&img, 17.0);
     let p = s.pixel(s.width / 2, s.height / 2);
     assert!((i32::from(p[0]) - 50).abs() <= 1 && (i32::from(p[1]) - 50).abs() <= 1);
@@ -206,7 +195,7 @@ fn straighten_does_not_bleed_transparent_colour() {
 
 #[test]
 fn downscale_averages_and_never_enlarges() {
-    let img = coords(8, 8);
+    let img = RgbaImage::coords(8, 8);
     let same = downscale_to_fit(img.clone(), 100, 100);
     assert_eq!(same, img);
     let half = downscale_to_fit(img.clone(), 4, 4);
@@ -240,7 +229,7 @@ fn downscale_averages_and_never_enlarges() {
 #[test]
 fn ops_compose_in_order() {
     use crate::ops::AspectLock;
-    let img = coords(10, 6);
+    let img = RgbaImage::coords(10, 6);
     let ops = [
         EditOp::Crop {
             rect: Rect::new(2, 0, 4, 6),
