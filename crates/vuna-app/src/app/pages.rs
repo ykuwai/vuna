@@ -154,7 +154,8 @@ impl App {
                 if !latest() {
                     return;
                 }
-                let totals_todo = carry_and_order(&mut data, &home, sort);
+                // The order as the page reads it for what it shows (no Length without videos).
+                let totals_todo = carry_and_order(&mut data, &home, sort.within(kinds));
                 let keeps_list = flat && keep_flat_list(&mut data, &mut home);
                 data.version = home.version + 1;
                 *home = data;
@@ -183,7 +184,7 @@ impl App {
                             todo,
                             &latest,
                             &|| notify::tick(&ui),
-                            sort,
+                            sort.within(kinds),
                         );
                     });
                 }
