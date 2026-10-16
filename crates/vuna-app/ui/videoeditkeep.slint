@@ -14,6 +14,8 @@ export global EditKeepState {
     in property <bool> open;
     // 0 keep (the default), 1 discard, 2 cancel.
     in property <int> focus;
+    // The video the edit is of.
+    in property <string> name;
     callback keep();
     callback discard();
     callback cancel();
@@ -50,6 +52,13 @@ export component EditKeepConfirm inherits ModalSheet {
             font-size: Theme.font-title;
             font-weight: 700;
             wrap: word-wrap;
+        }
+        if EditKeepState.name != "": Text {
+            text: EditKeepState.name;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            overflow: elide;
         }
         Text {
             text: @tr("The cuts are saved next to the video and listed in Video editing, so you can carry on later. The video itself is never changed.");

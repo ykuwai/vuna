@@ -18,7 +18,6 @@ import { FilterState } from "filterstate.slint";
 import { VideoThumb } from "thumb.slint";
 import { FolderTools, ViewSwitch } from "detaillist.slint";
 import { SizeSlider } from "listtoolbar.slint";
-import { KeyHints } from "tip.slint";
 import { SortNames } from "sorts.slint";
 import { VideoEditRow, VideoEditsState } from "videoeditsstate.slint";
 
@@ -597,7 +596,6 @@ component EditToolbar inherits Rectangle {
         if root.width > 520px: RoundIconButton {
             icon: Icons.zoom-out;
             tip: @tr("Smaller thumbnails");
-            key: KeyHints.zoom-out;
             enabled: root.thumb-level > 0;
             clicked => {
                 root.set-thumb-level(root.thumb-level - 1);
@@ -614,7 +612,6 @@ component EditToolbar inherits Rectangle {
         if root.width > 520px: RoundIconButton {
             icon: Icons.zoom-in;
             tip: @tr("Larger thumbnails");
-            key: KeyHints.zoom-in;
             enabled: root.thumb-level < 8;
             clicked => {
                 root.set-thumb-level(root.thumb-level + 1);
