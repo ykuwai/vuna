@@ -15,7 +15,8 @@ pub(crate) fn test_profile() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         if std::env::var_os("VUNA_PROFILE_DIR").is_none() {
-            let dir = std::env::temp_dir().join(format!("vuna-test-profile-{}", std::process::id()));
+            // One folder for every run (the mixes a run makes are removed by its test).
+            let dir = std::env::temp_dir().join("vuna-test-profile");
             let _ = std::fs::create_dir_all(&dir);
             // SAFETY: set once, before any thread of these tests reads it.
             unsafe { std::env::set_var("VUNA_PROFILE_DIR", &dir) };
