@@ -70,9 +70,19 @@ pub fn tools_with(needs: &[&str]) -> Option<Ffmpeg> {
     Some(ff)
 }
 
+/// mpv with a config folder of its own in the temporary folder: it makes `~/.config/mpv` even
+/// with `--no-config`, and tests never touch the user's folders.
+fn mpv() -> Command {
+    let home = std::env::temp_dir().join("vuna-test-mpv-home");
+    let _ = std::fs::create_dir_all(&home);
+    let mut c = Command::new("mpv");
+    c.env("MPV_HOME", home);
+    c
+}
+
 /// Whether mpv runs here (the player tests skip themselves without it).
 pub fn has_mpv() -> bool {
-    let ok = Command::new("mpv").arg("--version").output().is_ok();
+    let ok = mpv().arg("--version").output().is_ok();
     if !ok {
         eprintln!("skipped: no mpv");
     }
@@ -375,7 +385,7 @@ pub fn mean(w: usize, h: usize, a: &[u8], r: Rect) -> f64 {
 /// filters and tracks).
 pub fn mpv_frame(ff: &Ffmpeg, src: &Path, extra: &[String], start: f64, dir: &Path) -> Vec<u8> {
     let out = tempfile::tempdir_in(dir).unwrap();
-    let run = Command::new("mpv")
+    let run = mpv()
         .args([
             "--no-config",
             "--really-quiet",
