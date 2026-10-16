@@ -1151,6 +1151,40 @@ mod tests {
         assert_eq!(v["overlays"], "?");
     }
 
+    /// A file as the build before one undo history wrote it (masks on lanes kept in their own
+    /// fields, a stand-in, overlays on lanes, two tracks, a tail): read and saved again it is the
+    /// same file, and the lanes are where they were.
+    #[test]
+    fn a_file_of_the_previous_build_reads_and_saves_unchanged() {
+        let input = include_str!("testdata/sidecar-v3.json");
+        let sc: Sidecar = serde_json::from_str(input).unwrap();
+        let edl = sc.edit_list().unwrap();
+        let masks = crate::mask::read(&sc);
+        assert_eq!(masks.len(), 4);
+        assert_eq!(edl.overlays().len(), 2);
+        assert_eq!(edl.audio().tracks.len(), 2);
+        assert_eq!(edl.tail_mode(), TailMode::Black);
+        let lane = |id: u64| {
+            masks
+                .iter()
+                .find(|m| m.id == id)
+                .map(|m| m.extra.get("lane").and_then(Value::as_u64).unwrap_or(0))
+        };
+        assert_eq!([1, 2, 4].map(lane), [Some(0), Some(2), Some(0)]);
+        // In drawing order, as the editor keeps them: lane by lane, by start within a lane.
+        let mut masks = masks;
+        masks.sort_by(|a, b| {
+            let l = |m: &crate::mask::Mask| m.extra.get("lane").and_then(Value::as_u64);
+            l(a).cmp(&l(b)).then(a.start.total_cmp(&b.start))
+        });
+        let mut saved = sc.updated(&edl, sc.state);
+        crate::mask::write(&mut saved, &masks);
+        let got: Value = serde_json::to_value(&saved).unwrap();
+        let mut want: Value = serde_json::from_str(input).unwrap();
+        want["modified"] = got["modified"].clone();
+        assert_eq!(got, want);
+    }
+
     #[test]
     fn a_file_that_is_not_a_sidecar_is_an_error_not_a_panic() {
         let dir = tempfile::tempdir().unwrap();
