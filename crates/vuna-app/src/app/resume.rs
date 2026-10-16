@@ -67,7 +67,7 @@ impl App {
     }
 
     /// The cue is over: another video is opening, or the answer was given.
-    pub(super) fn dismiss_resume_offer(&self) {
+    pub(crate) fn dismiss_resume_offer(&self) {
         let ui = self.ui();
         let note = ui.global::<crate::ResumeNote>();
         if note.get_tab() >= 0 {
@@ -89,17 +89,28 @@ impl App {
         self.poke();
     }
 
+    /// The user moved the playback in front (a seek, play or pause, a frame step, a chapter):
+    /// that answers the cue, so "Start over" no longer jumps back to 0 a few seconds later.
+    pub(crate) fn playback_moved(&self, cmd: &PlayerCommand) {
+        if moves_playback(cmd) {
+            self.dismiss_resume_offer();
+        }
+    }
+
     /// The tab of the cue, while it shows.
     pub(super) fn resume_offer_tab(&self) -> Option<TabId> {
         let tab = self.ui().global::<crate::ResumeNote>().get_tab();
         TabId::try_from(tab).ok()
     }
 
-    /// The video tab in front, when a video tab is (not Home, not another page).
+    /// The player in front, when a video is: the photo overlay's while it plays one (it shows
+    /// over Home), else the active tab's when Home and the other pages are not in front.
     fn front_tab_id(&self) -> Option<TabId> {
-        (!self.showing_home)
-            .then(|| self.tabs.get(self.active).map(|t| t.id))
-            .flatten()
+        let overlay = self
+            .overlay_video_live()
+            .then(|| self.overlay_video.as_ref().map(|ov| ov.tab.id))
+            .flatten();
+        cue_front(overlay, self.showing_home, self.tabs.get(self.active).map(|t| t.id))
     }
 
     /// On every sync: the cue is about the video in front; when another tab or Home comes in
@@ -110,6 +121,24 @@ impl App {
             self.dismiss_resume_offer();
         }
     }
+}
+
+/// The player whose cue may show: the overlay's (`overlay`, while it plays a video), else the
+/// active tab's (`active`) unless Home is in front.
+fn cue_front(overlay: Option<TabId>, showing_home: bool, active: Option<TabId>) -> Option<TabId> {
+    overlay.or(if showing_home { None } else { active })
+}
+
+/// Whether a command of the user's moves the playback (and so answers the cue).
+fn moves_playback(cmd: &PlayerCommand) -> bool {
+    matches!(
+        cmd,
+        PlayerCommand::Seek(_)
+            | PlayerCommand::TogglePause
+            | PlayerCommand::Play
+            | PlayerCommand::Pause
+            | PlayerCommand::FrameStep { .. }
+    )
 }
 
 /// Whether the cue of tab `cue` still belongs on screen, with `front` the video tab in front.
@@ -127,5 +156,26 @@ mod tests {
         assert!(!resume_cue_shows(Some(3), Some(4)), "another tab in front");
         assert!(!resume_cue_shows(Some(3), None), "Home in front");
         assert!(!resume_cue_shows(None, Some(3)));
+    }
+
+    #[test]
+    fn seeking_playing_pausing_or_stepping_answers_the_cue() {
+        assert!(moves_playback(&PlayerCommand::Seek(SeekTarget::Absolute(3.0))));
+        assert!(moves_playback(&PlayerCommand::TogglePause));
+        assert!(moves_playback(&PlayerCommand::Play));
+        assert!(moves_playback(&PlayerCommand::Pause));
+        assert!(moves_playback(&PlayerCommand::FrameStep { forward: true }));
+        assert!(!moves_playback(&PlayerCommand::ToggleMute), "the sound is not the position");
+        assert!(!moves_playback(&PlayerCommand::ToggleSubtitle));
+    }
+
+    /// A video opened in the photo overlay (over Home, the default click) keeps its cue: the
+    /// overlay's player is the one in front although Home is showing.
+    #[test]
+    fn the_overlays_video_is_in_front_over_home() {
+        assert_eq!(cue_front(Some(9), true, Some(2)), Some(9));
+        assert!(resume_cue_shows(Some(9), cue_front(Some(9), true, Some(2))));
+        assert_eq!(cue_front(None, true, Some(2)), None, "Home alone");
+        assert_eq!(cue_front(None, false, Some(2)), Some(2));
     }
 }

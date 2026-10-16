@@ -246,6 +246,7 @@ impl App {
     /// The pointer went down on the seek bar: the video is held paused there until it is let
     /// go (D-165).
     pub fn scrub_press(&mut self, fraction: f32) {
+        self.dismiss_resume_offer();
         self.seek_hover(fraction);
         self.scrub.press();
         let t = f64::from(fraction) * self.video().duration();

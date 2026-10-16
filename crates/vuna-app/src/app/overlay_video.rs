@@ -565,8 +565,19 @@ impl App {
         view::publish_scenes(&st, &ov.tab, &strings.get_scanning());
     }
 
+    /// The video `path` of the photo overlay starts at `at` when the overlay plays it next.
+    pub(super) fn carry_overlay_start(&mut self, path: &Path, at: f64) {
+        if let Some(o) = self.photo_overlay.as_mut() {
+            o.start = Some((path.to_path_buf(), at));
+        }
+        if let Some(ov) = self.overlay_video.as_mut() {
+            ov.next_start = Some((path.to_path_buf(), at));
+        }
+    }
+
     fn overlay_video_apply(&self, cmd: PlayerCommand) {
         if self.overlay_video_live() {
+            self.playback_moved(&cmd);
             self.apply_to(Slot::Overlay, cmd);
             super::notify::tick(&self.ui);
         }

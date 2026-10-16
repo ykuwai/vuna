@@ -656,6 +656,8 @@ impl App {
             return;
         }
         self.stash_editor();
+        // Editing answers the "Continued from" cue: "Start over" would seek under the editor.
+        self.dismiss_resume_offer();
         let tab = self.tab().id;
         // What another editor of this video still waits to write is written first, so the
         // sidecar read is the newest, and no other window keeps an older list of it to bring

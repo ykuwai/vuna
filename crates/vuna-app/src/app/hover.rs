@@ -303,12 +303,16 @@ impl App {
         let key = CardKey { section, index };
         // A next episode plays from its start (D-044), whatever the preview reached.
         let from_start = section == Section::NextUp;
-        let at = self
-            .preview
-            .as_ref()
-            .filter(|p| p.key == Some(key) && p.shown && !p.is_highlights())
-            .and_then(|p| p.position())
-            .filter(|_| !from_start);
+        // A menu's "Continue from" / "Play from the beginning" first: the overlay opens the file
+        // after the menu call has returned, so the start goes with it.
+        let forced = self.start_override_for(&crate::folder::canonical(&path));
+        let at = forced.or_else(|| {
+            self.preview
+                .as_ref()
+                .filter(|p| p.key == Some(key) && p.shown && !p.is_highlights())
+                .and_then(|p| p.position())
+                .filter(|_| !from_start)
+        });
         if self.video_click_place() == crate::viewer::opening::Place::Overlay {
             // A plain click: the video is the next page of this tab (D-193). The preview's spot
             // carries over as where it starts.

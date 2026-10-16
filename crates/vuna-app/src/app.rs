@@ -634,11 +634,13 @@ impl App {
     }
 
     pub fn apply(&self, cmd: PlayerCommand) {
+        self.playback_moved(&cmd);
         self.apply_to(Slot::Tab(self.active), cmd)
     }
 
     /// As `apply`, for the player in front (the overlay's while it plays a video).
     pub fn video_apply(&self, cmd: PlayerCommand) {
+        self.playback_moved(&cmd);
         if let Some(slot) = self.front_slot() {
             self.apply_to(slot, cmd)
         }
