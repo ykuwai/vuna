@@ -13,6 +13,7 @@ import { BlockArea } from "blocker.slint";
 import { SoundLanes, RecordTools, RecordBar, SoundMessage, SoundSettings, VolumePopover, VideoSoundState } from "videosound.slint";
 import { TrackHeads, TrackMenu } from "videotracks.slint";
 import { MaskState, MaskLane, MaskInspector } from "masks.slint";
+import { OverlayState, OverlayLanes, OverlayInspector } from "overlays.slint";
 import { TailRegion, VideoTailState } from "videotail.slint";
 
 // A part of the timeline, in seconds of the source.
@@ -470,6 +471,13 @@ component ExportSheet inherits PopupSurface {
             width: root.width - 32px;
             wrap: word-wrap;
         }
+        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision != 2 && OverlayState.count > 0: Text {
+            text: @tr("The moments with a video over the picture are made again too.");
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            width: root.width - 32px;
+            wrap: word-wrap;
+        }
         if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision == 0 && VideoEditState.merged > 0: Text {
             text: @tr("{0} of the unused parts are shorter than the distance between keyframes and stay in.", VideoEditState.merged);
             color: Theme.star-ink;
@@ -518,6 +526,7 @@ component ExportSheet inherits PopupSurface {
                     : VideoEditState.job-error == 3 ? @tr("There are too many parts. Up to {0} kept parts can be exported.", VideoEditState.max-parts)
                     : VideoEditState.job-error == 4 ? @tr("Nothing is kept.")
                     : VideoEditState.job-error == 5 ? @tr("ffmpeg was not found.")
+                    : VideoEditState.job-error == 6 ? @tr("A video placed over the picture is missing: {0}", VideoEditState.detail)
                     : @tr("The export failed. No file was made, and the original is unchanged.");
                 color: Theme.danger-text;
                 font-size: Theme.font-small;
@@ -1460,6 +1469,16 @@ export component EditPanel inherits Rectangle {
                 root.focus-keys();
             }
         }
+        // A video over the picture from the playhead (overlays.slint).
+        Tool {
+            icon: Icons.video-add;
+            tip: @tr("Add a video over the picture at the playhead");
+            enabled: VideoEditState.ready;
+            clicked => {
+                OverlayState.add();
+                root.focus-keys();
+            }
+        }
         Rectangle {
             width: 10px;
             ToolDivider { }
@@ -1637,6 +1656,46 @@ export component EditPanel inherits Rectangle {
     if MaskState.has-selected && !VideoEditState.sheet-open: MaskInspector {
         x: 12px;
         y: -self.height - 8px;
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+
+    // The videos over the picture: their lanes under the masks', and the chosen one's panel
+    // (above the band, or at the pointer after a right click on its bar).
+    if VideoEditState.state == 1 && OverlayState.count > 0: OverlayLanes {
+        property <length> top: 18px + (MaskState.count > 0 ? 18px : 0px);
+        x: strip.x;
+        y: strip.y + self.top;
+        width: strip.width;
+        lane-h: clamp((strip.picture-h - self.top - 4px) / max(1, OverlayState.lanes), 12px, 22px);
+        height: self.lane-h * max(1, OverlayState.lanes);
+        view-start: VideoEditState.view-start;
+        view-end: VideoEditState.view-end;
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+    if OverlayState.has-selected && !VideoEditState.sheet-open && !OverlayState.menu-open: OverlayInspector {
+        x: 12px;
+        y: -self.height - 8px;
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+    if OverlayState.has-selected && OverlayState.menu-open: TouchArea {
+        // A click outside the panel closes it.
+        x: -root.absolute-position.x;
+        y: -root.absolute-position.y - 2000px;
+        width: 10000px;
+        height: 10000px;
+        clicked => {
+            OverlayState.menu-open = false;
+        }
+    }
+    if OverlayState.has-selected && OverlayState.menu-open: OverlayInspector {
+        x: clamp(OverlayState.menu-x - root.absolute-position.x - 16px, 4px, root.width - self.width - 4px);
+        y: max(4px - root.absolute-position.y, OverlayState.menu-y - root.absolute-position.y - self.height - 6px);
         focus-keys => {
             root.focus-keys();
         }

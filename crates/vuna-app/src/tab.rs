@@ -390,6 +390,13 @@ impl Tab {
         }
     }
 
+    /// See `Player::set_composite`.
+    pub fn set_composite(&self, composite: Option<vuna_player::Composite>) {
+        if let Some(p) = &self.player {
+            p.set_composite(composite);
+        }
+    }
+
     /// See `Player::set_bottom_inset`.
     pub fn set_bottom_inset(&self, fraction: f64) {
         if let Some(p) = &self.player {

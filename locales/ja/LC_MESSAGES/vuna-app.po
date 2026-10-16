@@ -6099,3 +6099,99 @@ msgstr "100%に戻す"
 msgctxt "VolumePopover"
 msgid "{0}%"
 msgstr "{0}%"
+
+msgctxt "EditPanel"
+msgid "Add a video over the picture at the playhead"
+msgstr "再生位置に動画を重ねる"
+
+msgctxt "ExportSheet"
+msgid "The moments with a video over the picture are made again too."
+msgstr "動画を重ねた部分も作り直します。"
+
+msgctxt "ExportSheet"
+msgid "A video placed over the picture is missing: {0}"
+msgstr "重ねる動画 {0} が見つかりません。"
+
+msgctxt "SoundMessage"
+msgid "{0} has no picture that can be placed over the video."
+msgstr "{0} には動画に重ねられる映像がありません。"
+
+msgctxt "DropOverlay"
+msgid "Drop here to place it over the video"
+msgstr "ここにドロップすると動画の上に重ねます"
+
+msgctxt "OverlayInspector"
+msgid "The whole picture"
+msgstr "画面全体"
+
+msgctxt "OverlayInspector"
+msgid "The left half"
+msgstr "左半分"
+
+msgctxt "OverlayInspector"
+msgid "The right half"
+msgstr "右半分"
+
+msgctxt "OverlayInspector"
+msgid "Bottom right"
+msgstr "右下"
+
+msgctxt "OverlayInspector"
+msgid "Bottom left"
+msgstr "左下"
+
+msgctxt "OverlayInspector"
+msgid "Top right"
+msgstr "右上"
+
+msgctxt "OverlayInspector"
+msgid "Top left"
+msgstr "左上"
+
+msgctxt "OverlayInspector"
+msgid "Show all of it"
+msgstr "全体を表示"
+
+msgctxt "OverlayInspector"
+msgid "Fill the rectangle (its edges are cut off)"
+msgstr "枠いっぱいに表示（端は切れます）"
+
+msgctxt "OverlayInspector"
+msgid "Stretch to the rectangle"
+msgstr "枠に合わせて引き伸ばす"
+
+msgctxt "OverlayInspector"
+msgid "Its sound plays (on a sound track). Click to leave it out."
+msgstr "この動画の音声を再生します（音声トラック上）。クリックすると音声を外します。"
+
+msgctxt "OverlayInspector"
+msgid "Its sound is left out. Click to play it."
+msgstr "この動画の音声は外しています。クリックすると再生します。"
+
+msgctxt "OverlayInspector"
+msgid "Moves with keyframes: moving it at another moment adds one. Click to keep it still."
+msgstr "キーフレームで動きます。別の時点で動かすとキーフレームが増えます。クリックすると固定します。"
+
+msgctxt "OverlayInspector"
+msgid "Keep it still. Click to make it move: moving it at another moment then adds a keyframe."
+msgstr "固定しています。クリックすると動かせるようになり、別の時点で動かすとキーフレームが増えます。"
+
+msgctxt "OverlayInspector"
+msgid "Bring forward"
+msgstr "前面へ"
+
+msgctxt "OverlayInspector"
+msgid "Send backward"
+msgstr "背面へ"
+
+msgctxt "OverlayInspector"
+msgid "Remove this video"
+msgstr "この動画を削除"
+
+msgctxt "OverlayInspector"
+msgid "Opacity"
+msgstr "不透明度"
+
+msgctxt "OverlayInspector"
+msgid "Rounded corners"
+msgstr "角の丸み"

@@ -38,4 +38,6 @@ The video editor's masks are drawn by hand in the same style and licence: `mask-
 
 `sound-add.svg` (drawn here from the Material Symbols note glyph and a plus, same licence) is the video editor's "add a sound file" button.
 
+The video editor's videos placed over the picture are drawn by hand in the same style and licence: `video-add.svg` (a frame with a small filled picture in its corner and a plus, the "add a video over the picture" button), `place-full.svg`, `place-left.svg`, `place-right.svg`, `place-bottom-right.svg`, `place-bottom-left.svg`, `place-top-right.svg` and `place-top-left.svg` (a frame with the place filled), `fit-contain.svg` (a narrow block inside a frame), `fit-cover.svg` (a block running past the frame), `fit-stretch.svg` (a two-headed arrow across a frame) and `motion.svg` (two diamonds joined by dots, moving with keyframes).
+
 `settings-voice.svg` (the microphone settings button of the video editor) is the Material Symbols `mic_gear` glyph (filled), same licence.

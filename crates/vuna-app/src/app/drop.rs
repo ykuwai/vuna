@@ -1,6 +1,7 @@
 //! Files and folders dragged onto the window. Videos play (the first in a new tab, the rest of
 //! the same drop join the queue) or, on a playlist's page, join that playlist; subtitles join
-//! the visible video, folders join the sidebar.
+//! the visible video, folders join the sidebar. With the video editor in front, videos dropped
+//! on its band are placed over the picture (each of a drop on a lane of its own).
 //!
 //! winit tells us what is being dragged (`HoveredFile`, one event per path) but not where the
 //! pointer is, so the whole window is one drop target; the feedback says what will happen.
@@ -183,6 +184,10 @@ impl App {
         {
             return;
         }
+        // With the video editor in front, a video dropped on its band goes over the picture.
+        if !is_dir && is_video_file(path) && self.video_edit_drop_overlay(path) {
+            return;
+        }
         let action = drop_action(
             is_dir,
             subtitle,
@@ -264,6 +269,8 @@ impl App {
         } else {
             DropMode::Play
         };
+        let videos = self.drop.hovering.iter().any(|p| is_video_file(p));
+        ui.set_drop_over_band(videos && self.video_edit_takes_videos());
         ui.set_drop_playlist(playlist.map(|(_, n)| n).unwrap_or_default().into());
         ui.set_drop_mode(mode.to_i32());
         ui.set_drop_folders(slint::ModelRc::new(slint::VecModel::from(incoming)));
