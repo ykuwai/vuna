@@ -134,6 +134,15 @@ pub enum ExportError {
 }
 
 /// An export engine.
+/// Choices for one export beyond its plan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExportOptions {
+    /// Leave out the container's location tags (the place a phone recorded the video, GPS
+    /// coordinates: `location`, `com.apple.quicktime.location.*`), for a video masked for privacy
+    /// or shared. Off by default: the export keeps the source's tags.
+    pub strip_location: bool,
+}
+
 pub trait Backend: Send + Sync {
     /// A short name for logs.
     fn name(&self) -> &str;
@@ -154,4 +163,17 @@ pub trait Backend: Send + Sync {
         progress: &mut dyn FnMut(Progress),
         cancel: &CancelFlag,
     ) -> Result<ExportResult, ExportError>;
+
+    /// [`Backend::export`] with `options`. A backend that has no use for them exports as
+    /// [`Backend::export`] does.
+    fn export_with(
+        &self,
+        request: &ExportRequest,
+        options: &ExportOptions,
+        progress: &mut dyn FnMut(Progress),
+        cancel: &CancelFlag,
+    ) -> Result<ExportResult, ExportError> {
+        let _ = options;
+        self.export(request, progress, cancel)
+    }
 }

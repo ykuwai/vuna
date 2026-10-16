@@ -25,7 +25,7 @@ use super::{
     check_smart, plan_impl, range_bytes,
 };
 use crate::index::MediaIndex;
-use crate::mask::{Mask, covered};
+use crate::mask::{MASK_SLACK, Mask, covered};
 use crate::overlay::OverlayClip;
 
 /// [`super::plan`] with masks drawn on the picture (and the tail after the end of the video
@@ -144,20 +144,37 @@ fn split_copy(
             continue;
         }
         let tms = ticks(ms);
-        // Where the re-encoded stretch starts: the keyframe at or before the mask's start.
+        // Where the re-encoded stretch starts: the keyframe at or before the mask's start, or
+        // an earlier one when a frame the copy before it would hold is one the mask covers (a
+        // frame closer than half a frame after the keyframe, variable frame rates): masked
+        // frames are never copied, there is no slack for them.
         let mut enc_from = cur_src;
         if tms > cur_src + vid.hf {
             let p = vid.keys.partition_point(|k| k.0 <= tms + vid.ms);
-            let ka = p
-                .checked_sub(1)
-                .map(|i| vid.keys[i])
-                .filter(|&(pts, idx)| pts > cur_src && idx > cur_first && pts < r.src_end);
-            if let Some((kpts, _)) = ka
-                && let Some(e) = vid.end_packet_within(cur_first, kpts)
-                && e > cur_first
-                && e <= r.end
-                && vid.pend(e) > cur_src
-            {
+            for i in (0..p).rev().take(4) {
+                let (kpts, idx) = vid.keys[i];
+                if !(kpts > cur_src && idx > cur_first && kpts < r.src_end) {
+                    break;
+                }
+                // The clean end at the keyframe (it may hold a frame up to half a frame after
+                // it), else right before the keyframe's own packet when that is clean.
+                let fits = |e: usize| {
+                    e > cur_first
+                        && e <= r.end
+                        && vid.pend(e) > cur_src
+                        && vid.pts[cur_first..e]
+                            .iter()
+                            .all(|&t| media(t) < ms - MASK_SLACK)
+                };
+                let Some(e) = vid
+                    .end_packet_within(cur_first, kpts)
+                    .filter(|&e| fits(e))
+                    .or_else(|| {
+                        (vid.clean.binary_search(&idx).is_ok() && fits(idx)).then_some(idx)
+                    })
+                else {
+                    continue;
+                };
                 let ce = vid.pend(e);
                 out.push(VideoPiece::Copy(PacketRange {
                     first: cur_first,
@@ -169,11 +186,13 @@ fn split_copy(
                 }));
                 out_pos += ce - cur_src;
                 enc_from = ce;
+                break;
             }
         }
         // Where it ends: the first keyframe at or after the mask's end, inside this piece.
-        let tme = ticks(me);
-        let q = vid.keys.partition_point(|k| k.0 < tme - vid.ms);
+        // A keyframe the mask still covers (before `me - MASK_SLACK`) is not where copying may
+        // start again.
+        let q = vid.keys.partition_point(|k| media(k.0) < me - MASK_SLACK);
         let kb = vid.keys[q..]
             .iter()
             .copied()

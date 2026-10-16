@@ -43,6 +43,12 @@ pub const MIN_SIDE: f64 = 0.01;
 const ALPHA_SIZE: f64 = 192.0;
 /// The corner radius of a rounded rectangle, as a fraction of its shorter side.
 const ROUNDING: f64 = 0.25;
+/// A frame's time comes rounded from its ticks: a mask covers the frames whose time is at or
+/// after `start - MASK_SLACK` and before `end - MASK_SLACK`. The filters ([`filter_chain`]) and
+/// the planner (which frames it may copy untouched, `plan/masks.rs`) use this one value.
+pub const MASK_SLACK: f64 = 0.0005;
+/// The key under which a stand-in for an item this build cannot read keeps that item.
+const STAND_IN_KEY: &str = "vuna_unreadable_item";
 
 /// What covers the region.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -348,20 +354,24 @@ pub fn normalise_keys(keys: &mut [MaskKey]) {
 
 // ---- the edit file ----
 
-/// The masks remembered in `sc`, those this build can read, sorted by start.
+/// The masks remembered in `sc`, sorted by start.
+///
+/// An item this build cannot read (a kind of mask from a newer vuna) but whose time range and
+/// keyframes it can is given as a **stand-in**: an opaque black rectangle over the same place
+/// and time, so that a privacy mask is never left out of an export by an older build. The
+/// stand-in carries the item itself; [`write`] puts the item back as it was unless the stand-in
+/// was changed (then the changed mask is written). Items that cannot be placed at all are kept by
+/// [`write`] and counted by [`undrawable`].
 pub fn read(sc: &Sidecar) -> Vec<Mask> {
-    let Some(items) = sc
-        .extra
-        .get(KEY)
-        .and_then(|b| b.get("items"))
-        .and_then(Value::as_array)
-    else {
+    let Some(items) = items(sc) else {
         return Vec::new();
     };
     let mut out: Vec<Mask> = items
         .iter()
-        .filter_map(|v| serde_json::from_value::<Mask>(v.clone()).ok())
-        .filter(Mask::is_valid)
+        .filter_map(|v| match serde_json::from_value::<Mask>(v.clone()) {
+            Ok(m) if m.is_valid() => Some(m),
+            _ => stand_in(v),
+        })
         .map(|mut m| {
             m.normalise();
             m
@@ -371,13 +381,81 @@ pub fn read(sc: &Sidecar) -> Vec<Mask> {
     out
 }
 
-/// Writes `masks` into `sc`, keeping the items it holds that this build cannot read and the
-/// block's other fields. No masks and nothing kept removes the key.
+fn items(sc: &Sidecar) -> Option<&Vec<Value>> {
+    sc.extra
+        .get(KEY)
+        .and_then(|b| b.get("items"))
+        .and_then(Value::as_array)
+}
+
+/// The place and time of an item, whatever its kind.
+#[derive(Deserialize)]
+struct Placement {
+    #[serde(default)]
+    id: u64,
+    start: f64,
+    end: f64,
+    keyframes: Vec<MaskKey>,
+}
+
+/// An opaque black rectangle over the place and time of `item`, an item this build cannot
+/// read as a mask, carrying the item. `None` when its place and time cannot be read either.
+fn stand_in(item: &Value) -> Option<Mask> {
+    let p: Placement = serde_json::from_value(item.clone()).ok()?;
+    let mut m = Mask::new(
+        p.id,
+        MaskKind::Solid {
+            rgba: [0, 0, 0, 255],
+        },
+        p.start,
+        p.end,
+        Rect::new(0.0, 0.0, 1.0, 1.0),
+    );
+    m.keyframes = p.keyframes;
+    m.extra.insert(STAND_IN_KEY.into(), item.clone());
+    if !m.is_valid() {
+        return None;
+    }
+    m.normalise();
+    Some(m)
+}
+
+/// Whether `m` is a stand-in made by [`read`] for an item this build cannot read.
+pub fn is_stand_in(m: &Mask) -> bool {
+    m.extra.contains_key(STAND_IN_KEY)
+}
+
+/// How many items of the masks block in `sc` cannot be drawn by this build at all (neither
+/// read nor placed for a stand-in, see [`read`]) although they may cover something. An export
+/// with such items would leave their regions as they are: the editor should refuse it or say so.
+pub fn undrawable(sc: &Sidecar) -> usize {
+    let Some(items) = items(sc) else { return 0 };
+    items
+        .iter()
+        .filter(|v| {
+            let readable = serde_json::from_value::<Mask>((*v).clone())
+                .ok()
+                .is_some_and(|m| m.is_valid());
+            if readable || stand_in(v).is_some() {
+                return false;
+            }
+            // An item whose time range is empty covers nothing.
+            let span = |k: &str| v.get(k).and_then(Value::as_f64);
+            !matches!((span("start"), span("end")), (Some(a), Some(b)) if a.is_finite() && b.is_finite() && b <= a)
+        })
+        .count()
+}
+
+/// Writes `masks` into `sc`, keeping the items it holds that this build cannot place and the
+/// block's other fields. A stand-in ([`read`]) that was not changed is written as the item it
+/// stands for. No masks and nothing kept removes the key.
 pub fn write(sc: &mut Sidecar, masks: &[Mask]) {
     let mut block = match sc.extra.get(KEY) {
         Some(Value::Object(m)) => m.clone(),
         _ => Map::new(),
     };
+    // Items neither readable nor placeable (those that are placeable come back through their
+    // stand-ins, or are gone because the stand-in was deleted).
     let unknown: Vec<Value> = block
         .get("items")
         .and_then(Value::as_array)
@@ -388,6 +466,7 @@ pub fn write(sc: &mut Sidecar, masks: &[Mask]) {
                     serde_json::from_value::<Mask>((*v).clone())
                         .ok()
                         .is_none_or(|m| !m.is_valid())
+                        && stand_in(v).is_none()
                 })
                 .cloned()
                 .collect()
@@ -399,7 +478,15 @@ pub fn write(sc: &mut Sidecar, masks: &[Mask]) {
     }
     let mut items: Vec<Value> = masks
         .iter()
-        .filter_map(|m| serde_json::to_value(m).ok())
+        .filter_map(|m| match m.extra.get(STAND_IN_KEY) {
+            Some(original) if stand_in(original).as_ref() == Some(m) => Some(original.clone()),
+            Some(_) => {
+                let mut changed = m.clone();
+                changed.extra.remove(STAND_IN_KEY);
+                serde_json::to_value(&changed).ok()
+            }
+            None => serde_json::to_value(m).ok(),
+        })
         .collect();
     items.extend(unknown);
     let version = block
@@ -419,10 +506,14 @@ pub struct Picture {
     /// Size of the frames the filter gets, pixels.
     pub width: u32,
     pub height: u32,
-    /// The displayed picture is these frames turned clockwise by this many quarter turns.
+    /// The displayed picture is these frames (mirrored first when `mirrored`) turned clockwise
+    /// by this many quarter turns.
     pub quarter_turns: u8,
     /// 10 bit frames: the alpha path keeps 10 bits.
     pub ten_bit: bool,
+    /// The display matrix mirrors the frames (a negative determinant, front cameras): left and
+    /// right are swapped before the turn.
+    pub mirrored: bool,
 }
 
 /// Quarter turns clockwise from the coded frames to the display, from ffprobe's rotation
@@ -439,11 +530,15 @@ impl Picture {
     /// Frames as decoded, the rotation left to the player or the display matrix (smart pieces
     /// with `-noautorotate`, mpv's filters).
     pub fn coded(info: &StreamInfo) -> Picture {
+        // ffprobe's rotation of a mirroring matrix is the turn of the matrix read as if it did
+        // not mirror: half a turn away from the turn after the mirror.
+        let q = quarter_turns(info.rotation);
         Picture {
             width: info.width.unwrap_or(0),
             height: info.height.unwrap_or(0),
-            quarter_turns: quarter_turns(info.rotation),
+            quarter_turns: if info.mirrored { (q + 2) % 4 } else { q },
             ten_bit: is_ten_bit(info),
+            mirrored: info.mirrored,
         }
     }
 
@@ -457,6 +552,7 @@ impl Picture {
             height,
             quarter_turns: 0,
             ten_bit: is_ten_bit(info),
+            mirrored: false,
         }
     }
 
@@ -471,16 +567,22 @@ impl Picture {
 
     /// A rectangle in display coordinates, in the coordinates of these frames.
     pub fn to_frame(&self, r: Rect) -> Rect {
-        match self.quarter_turns % 4 {
+        let t = match self.quarter_turns % 4 {
             1 => Rect::new(r.y, 1.0 - (r.x + r.w), r.h, r.w),
             2 => Rect::new(1.0 - (r.x + r.w), 1.0 - (r.y + r.h), r.w, r.h),
             3 => Rect::new(1.0 - (r.y + r.h), r.x, r.h, r.w),
             _ => r,
+        };
+        if self.mirrored {
+            Rect::new(1.0 - (t.x + t.w), t.y, t.w, t.h)
+        } else {
+            t
         }
     }
 
     /// A point of these frames (normalised), in display coordinates.
     pub fn frame_to_display(&self, x: f64, y: f64) -> (f64, f64) {
+        let x = if self.mirrored { 1.0 - x } else { x };
         match self.quarter_turns % 4 {
             1 => (1.0 - y, x),
             2 => (1.0 - x, 1.0 - y),
@@ -508,14 +610,21 @@ pub(crate) struct PixelBox {
 }
 
 pub(crate) fn pixel_box(r: Rect, fw: u32, fh: u32) -> Option<PixelBox> {
-    // Even sizes too: `crop` rounds an odd size of a 4:2:0 frame down, and the alpha must match.
-    let (fw, fh) = (fw & !1, fh & !1);
+    // Even corners and sizes (4:2:0 chroma), except that a box reaching the last column or row
+    // of an odd sized frame takes it in (an odd size: `crop` is told to keep it exactly).
+    let (ew, eh) = (fw & !1, fh & !1);
     let even_down = |v: f64| ((v / 2.0).floor() * 2.0).max(0.0) as u32;
     let even_up = |v: f64, limit: u32| (((v / 2.0).ceil() * 2.0) as u32).min(limit);
-    let x = even_down(r.x * f64::from(fw)).min(fw.saturating_sub(2));
-    let y = even_down(r.y * f64::from(fh)).min(fh.saturating_sub(2));
-    let x2 = even_up((r.x + r.w) * f64::from(fw), fw).max(x + 2).min(fw);
-    let y2 = even_up((r.y + r.h) * f64::from(fh), fh).max(y + 2).min(fh);
+    let x = even_down(r.x * f64::from(fw)).min(ew.saturating_sub(2));
+    let y = even_down(r.y * f64::from(fh)).min(eh.saturating_sub(2));
+    let mut x2 = even_up((r.x + r.w) * f64::from(fw), ew).max(x + 2).min(ew);
+    let mut y2 = even_up((r.y + r.h) * f64::from(fh), eh).max(y + 2).min(eh);
+    if fw > ew && x2 == ew && (r.x + r.w) * f64::from(fw) > f64::from(ew) + 1e-9 {
+        x2 = fw;
+    }
+    if fh > eh && y2 == eh && (r.y + r.h) * f64::from(fh) > f64::from(eh) + 1e-9 {
+        y2 = fh;
+    }
     (x2 > x && y2 > y).then(|| PixelBox {
         x,
         y,
@@ -567,18 +676,47 @@ pub(crate) fn piecewise(points: &[(f64, f64)]) -> String {
 /// The `enable` expression for frames shown in `[start, end)` media seconds, with the filter's
 /// `t` being media seconds minus `offset`.
 fn enable(start: f64, end: f64, offset: f64) -> String {
-    // A frame's time comes rounded from its ticks: a hair of slack at the start.
     format!(
         "gte(t,{})*lt(t,{})",
-        num(start - offset - 0.0005),
-        num(end - offset - 0.0005)
+        num(start - offset - MASK_SLACK),
+        num(end - offset - MASK_SLACK)
     )
 }
 
+/// The weakest a mosaic block or a blur is drawn on a box of `w` x `h` pixels: a block of at
+/// least a sixteenth of the box's shorter side (8 pixels or more), a blur of at least a
+/// twentyfourth of it (4 pixels or more). Weaker settings can leave text readable; they are
+/// drawn at this strength (in the export and the preview alike). 0 for a solid colour, whose
+/// opacity is the user's: see [`MaskKind::is_weak`].
+pub fn strength_floor(kind: &MaskKind, w: u32, h: u32) -> f64 {
+    let side = f64::from(w.min(h));
+    match kind {
+        MaskKind::Mosaic { .. } => (side / 16.0).max(8.0),
+        MaskKind::Blur { .. } => (side / 24.0).max(4.0),
+        MaskKind::Solid { .. } => 0.0,
+    }
+}
+
+/// Below this opacity a solid colour is see-through enough to read through.
+pub const WEAK_OPACITY: u8 = 200;
+
+impl MaskKind {
+    /// Whether this style, on a box of `w` x `h` pixels, may leave what it covers readable: a
+    /// mosaic or blur below [`strength_floor`] (drawn at the floor anyway), a colour less opaque
+    /// than [`WEAK_OPACITY`]. For a hint in the editor.
+    pub fn is_weak(&self, w: u32, h: u32) -> bool {
+        match *self {
+            MaskKind::Solid { rgba } => rgba[3] < WEAK_OPACITY,
+            _ => self.strength() < strength_floor(self, w, h),
+        }
+    }
+}
+
 fn effect(kind: &MaskKind, b: PixelBox) -> String {
+    let floor = strength_floor(kind, b.w, b.h);
     match *kind {
         MaskKind::Mosaic { block } => {
-            let block = block.max(2.0);
+            let block = block.max(floor);
             let nw = ((f64::from(b.w) / block).round() as u32).max(1);
             let nh = ((f64::from(b.h) / block).round() as u32).max(1);
             format!(
@@ -586,7 +724,10 @@ fn effect(kind: &MaskKind, b: PixelBox) -> String {
                 b.w, b.h
             )
         }
-        MaskKind::Blur { sigma } => format!("gblur=sigma={}:steps=3", num(sigma.clamp(0.5, 200.0))),
+        MaskKind::Blur { sigma } => format!(
+            "gblur=sigma={}:steps=3",
+            num(sigma.max(floor).clamp(0.5, 200.0))
+        ),
         MaskKind::Solid { rgba } => format!(
             "drawbox=x=0:y=0:w=iw:h=ih:color=0x{:02X}{:02X}{:02X}:t=fill",
             rgba[0], rgba[1], rgba[2]
@@ -639,7 +780,19 @@ fn mask_filters(
         ));
     }
     let (a, c, f) = (format!("[m{i}a]"), format!("[m{i}c]"), format!("[m{i}f]"));
-    let crop = format!("crop={}:{}:{}:{}", b.w, b.h, b.x, b.y);
+    // ffmpeg's `crop` takes an odd size (`exact`) except one as long as an odd frame: such a
+    // frame is padded to even sizes first (the padding is cropped away again).
+    let crop = if b.w % 2 == 1 || b.h % 2 == 1 {
+        // The numbers themselves: `pad` sees an odd 4:2:0 frame's `iw` rounded down already.
+        let pad = if (b.w == fw && fw % 2 == 1) || (b.h == fh && fh % 2 == 1) {
+            format!("pad={}:{},", fw + fw % 2, fh + fh % 2)
+        } else {
+            String::new()
+        };
+        format!("{pad}crop={}:{}:{}:{}:exact=1", b.w, b.h, b.x, b.y)
+    } else {
+        format!("crop={}:{}:{}:{}", b.w, b.h, b.x, b.y)
+    };
     let fx = effect(&m.kind, b);
     let overlay_format = if pic.ten_bit { "yuv420p10" } else { "yuv420" };
     if still {
@@ -730,6 +883,8 @@ pub fn filter_chain(
 }
 
 /// [`filter_chain`] from the label `input` to the label `output` (each like `[v]`, or empty).
+/// A mask that cannot be drawn (no frame size known) is left out; exports use
+/// [`try_labelled_chain`], which refuses instead.
 pub fn labelled_chain(
     masks: &[Mask],
     pic: &Picture,
@@ -738,11 +893,72 @@ pub fn labelled_chain(
     input: &str,
     output: &str,
 ) -> Option<String> {
-    let chosen: Vec<&Mask> = masks
+    chain(masks, pic, offset, within, input, output, false)
+        .ok()
+        .flatten()
+}
+
+/// Why masks cannot be drawn.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum MaskError {
+    #[error("the size of the picture is not known, the masks cannot be placed")]
+    UnknownSize,
+    #[error("mask {id} cannot be drawn on this picture")]
+    Undrawable { id: u64 },
+}
+
+/// [`labelled_chain`] for an export: every mask overlapping `within` is drawn or the whole is
+/// an error (a privacy mask is never left out silently). `Ok(None)` when no mask is in it.
+pub fn try_labelled_chain(
+    masks: &[Mask],
+    pic: &Picture,
+    offset: f64,
+    within: Option<(f64, f64)>,
+    input: &str,
+    output: &str,
+) -> Result<Option<String>, MaskError> {
+    chain(masks, pic, offset, within, input, output, true)
+}
+
+/// The keyframes that matter inside `[a, b)`: from the last one at or before `a` to the first
+/// one at or after `b` (a mask's place there depends on no other).
+fn keys_within(keys: &[MaskKey], a: f64, b: f64) -> Vec<MaskKey> {
+    if keys.len() <= 2 {
+        return keys.to_vec();
+    }
+    let first = keys.partition_point(|k| k.t <= a).saturating_sub(1);
+    let last = keys.partition_point(|k| k.t < b).min(keys.len() - 1);
+    keys[first..=last.max(first)].to_vec()
+}
+
+fn chain(
+    masks: &[Mask],
+    pic: &Picture,
+    offset: f64,
+    within: Option<(f64, f64)>,
+    input: &str,
+    output: &str,
+    strict: bool,
+) -> Result<Option<String>, MaskError> {
+    let chosen: Vec<Mask> = masks
         .iter()
         .filter(|m| m.is_valid())
         .filter(|m| within.is_none_or(|(a, b)| m.start < b && m.end > a))
+        .map(|m| match within {
+            // Only the keyframes around the window: shorter expressions, a smaller box.
+            Some((a, b)) => Mask {
+                keyframes: keys_within(&m.keyframes, a.max(m.start), b.min(m.end)),
+                ..m.clone()
+            },
+            None => m.clone(),
+        })
         .collect();
+    if chosen.is_empty() {
+        return Ok(None);
+    }
+    if strict && (pic.width < 2 || pic.height < 2) {
+        return Err(MaskError::UnknownSize);
+    }
     let mut parts: Vec<String> = Vec::new();
     let mut drawn = false;
     let n = chosen.len();
@@ -762,11 +978,29 @@ pub fn labelled_chain(
                 drawn = true;
                 parts.push(f);
             }
+            None if strict => return Err(MaskError::Undrawable { id: m.id }),
             // Keeps the chain connected: a mask that draws nothing passes its frames on.
             None => parts.push(format!("{from}null{to}")),
         }
     }
-    drawn.then(|| parts.join(";"))
+    Ok(drawn.then(|| parts.join(";")))
+}
+
+/// What a player's video filter (mpv's `vf`) is set to for `masks` on the video `index`
+/// describes, under the filter label `label` (like `@vunamasks`): the chain on the frames as mpv
+/// decodes them (the coded orientation, a mirror included), timed in mpv's filter time, which is
+/// the file's own timestamps (media seconds plus the start: MPEG-TS starts at a second or more),
+/// in mpv's quoting. Empty when no mask is drawn or the video's size is not known.
+pub fn player_filter(masks: &[Mask], index: &crate::index::MediaIndex, label: &str) -> String {
+    let Some(v) = index.main_video() else {
+        return String::new();
+    };
+    let pic = Picture::coded(&index.streams[v]);
+    match filter_chain(masks, &pic, -index.start_secs, None) {
+        // mpv's own quoting: the length in bytes between percent signs, then the text as it is.
+        Some(chain) => format!("{label}:lavfi=graph=%{}%{chain}", chain.len()),
+        None => String::new(),
+    }
 }
 
 /// The media time ranges the masks cover, sorted and merged.

@@ -5,7 +5,9 @@
 //! little ([`STOP_WAIT`]); a worker that is still busy after that leaves its temporary files on
 //! the ledger, and the next start removes them (see [`crate::leftovers`]).
 
-use crate::backend::{Backend, CancelFlag, ExportError, ExportRequest, ExportResult};
+use crate::backend::{
+    Backend, CancelFlag, ExportError, ExportOptions, ExportRequest, ExportResult,
+};
 use crate::leftovers::{TempLedger, lock};
 use std::io;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -44,6 +46,16 @@ impl ExportJob {
         request: ExportRequest,
         wake: impl Fn() + Send + 'static,
     ) -> io::Result<ExportJob> {
+        ExportJob::start_with(backend, request, ExportOptions::default(), wake)
+    }
+
+    /// [`ExportJob::start`] with export options (leaving the location tags out, ...).
+    pub fn start_with(
+        backend: Arc<dyn Backend>,
+        request: ExportRequest,
+        options: ExportOptions,
+        wake: impl Fn() + Send + 'static,
+    ) -> io::Result<ExportJob> {
         let cancel = CancelFlag::new();
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (tx, exited) = mpsc::channel::<()>();
@@ -53,8 +65,9 @@ impl ExportJob {
             .name("vuna-edit-export".into())
             .spawn(move || {
                 let mut last = Instant::now() - WAKE_EVERY;
-                let result = backend.export(
+                let result = backend.export_with(
                     &request,
+                    &options,
                     &mut |p| {
                         lock(&out).fraction = p.fraction;
                         if last.elapsed() >= WAKE_EVERY {

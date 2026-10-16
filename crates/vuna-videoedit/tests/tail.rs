@@ -569,3 +569,45 @@ fn samples_of_wav(ff: &Ffmpeg, path: &Path) -> Vec<f32> {
         .map(|b| f32::from_le_bytes(*b))
         .collect()
 }
+
+/// A transport stream cut before its end, its last kept frame held: the tail holds that frame,
+/// not one from the part cut away (ffmpeg's seek there lands after the asked time).
+#[test]
+fn the_held_frame_of_a_transport_stream_is_the_last_kept_one() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 12, "ts");
+    let wav = tone_wav(&ff, dir.path(), 3.0);
+    let out = tempfile::tempdir().unwrap();
+    // Kept to 9.5 s; the take from 10.5 s runs 1.5 s past the end of the video (12 s).
+    let case = export(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 9.5)],
+        Precision::Smart,
+        &take(&wav, 3.0, 10.5),
+        TailMode::Hold,
+        &[],
+    );
+    assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
+    let n = tail_frames(&case.plan);
+    assert!(n >= 40, "{n} tail frames");
+    let (a, b) = (gray_frames(&ff, &src), gray_frames(&ff, &case.result.path));
+    let kept = b.len() - n;
+    // The last kept frame of the output is a source frame shortly before 9.5 s.
+    let last = &b[kept - 1];
+    let k = (0..a.len())
+        .min_by(|&i, &j| mean_abs_diff(&a[i], last).total_cmp(&mean_abs_diff(&a[j], last)))
+        .unwrap();
+    assert!(
+        (k as f64 / FPS - 9.45).abs() < 0.1,
+        "the last kept frame is source frame {k}"
+    );
+    for (i, f) in b[kept..].iter().enumerate() {
+        let d = mean_abs_diff(last, f);
+        assert!(d < 1.5, "tail frame {i} is {d} off the last kept frame");
+    }
+    // Not a frame of the part cut away.
+    assert!(mean_abs_diff(&a[300], &b[kept]) > 2.0);
+}
