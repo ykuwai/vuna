@@ -41,13 +41,12 @@ impl TailMode {
 }
 
 /// Where the last clip that is heard ends on the timeline (media seconds), 0 with none. Muted
-/// and empty clips do not count: they make no sound to run on.
+/// and empty clips, and clips on a track that is not heard (muted, or another one soloed) do
+/// not count: they make no sound to run on.
 pub fn sound_end(audio: &AudioTimeline) -> f64 {
-    audio
-        .clips
-        .iter()
-        .filter(|c| !c.muted && !c.is_empty())
-        .map(|c| c.end())
+    (0..audio.clips.len())
+        .filter(|&i| audio.clip_heard(i))
+        .map(|i| audio.clips[i].end())
         .filter(|e| e.is_finite())
         .fold(0.0, f64::max)
 }
@@ -71,8 +70,15 @@ mod tests {
         let id = a.add(AudioClip::new("b.wav", 4.0, 8.5, ClipKind::Recording));
         assert!((tail_secs(&a, 10.0) - 2.5).abs() < 1e-9);
         assert!((sound_end(&a) - 12.5).abs() < 1e-9);
-        // A muted clip makes no tail.
+        // A muted clip makes no tail, nor a clip on a muted track or under another's solo.
         a.set_muted(id, true);
+        assert_eq!(tail_secs(&a, 10.0), 0.0);
+        a.set_muted(id, false);
+        let track = a.clip(id).unwrap().track;
+        a.set_track_muted(track, true);
+        assert_eq!(tail_secs(&a, 10.0), 0.0);
+        a.set_track_muted(track, false);
+        a.set_original_solo(true);
         assert_eq!(tail_secs(&a, 10.0), 0.0);
     }
 
