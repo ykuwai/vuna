@@ -137,6 +137,11 @@ pub struct Timeline {
     /// The beeps are actually played. False when no output device could be opened; the
     /// timeline still holds, silently.
     pub audible: bool,
+    /// The output's latency as the device reported it for the count-in (callback to heard),
+    /// when the beeps play. The video's sound leaves through the same default output: the app
+    /// can start the video this much earlier instead of guessing (a Bluetooth headset adds
+    /// 150 ms and more).
+    pub output_latency: Option<Duration>,
 }
 
 impl Timeline {
@@ -150,6 +155,7 @@ impl Timeline {
                 .collect(),
             record_start: origin + count_in.record_offset(),
             audible,
+            output_latency: None,
         }
     }
 

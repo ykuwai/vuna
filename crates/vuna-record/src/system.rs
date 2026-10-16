@@ -7,7 +7,7 @@
 //! `Instant::now()` first, and the capture time is that minus `callback - capture`. Both
 //! streams are thus placed on `std::time::Instant`, the clock the app shares.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -48,6 +48,9 @@ impl SystemAudio {
         for d in self.host.input_devices().map_err(map_error)? {
             let Ok(id) = d.id() else { continue };
             let id = id.to_string();
+            if !listed(&id) {
+                continue;
+            }
             let name = d
                 .description()
                 .map(|desc| desc.name().to_owned())
@@ -63,6 +66,33 @@ impl SystemAudio {
         }
         Ok(out)
     }
+}
+
+/// Whether an input is worth offering. On Linux ALSA lists every hint and raw device:
+/// `hw:`/`plughw:` (they take the hardware from the sound server, then fail as busy),
+/// `front:`, `surround*`, `hdmi`, `iec958`, `dmix`, `null` ... Only the sound server's own
+/// (`default`, `pipewire`, `pulse`) and `sysdefault:*` are kept. Everything is kept elsewhere.
+fn listed(id: &str) -> bool {
+    if !cfg!(target_os = "linux") {
+        return true;
+    }
+    keep_linux_input(id)
+}
+
+/// The Linux rule of [`listed`], for any id (cpal's ids carry the host: `alsa:hw:CARD=...`).
+fn keep_linux_input(id: &str) -> bool {
+    let name = id.split_once(':').map_or(id, |(host, rest)| {
+        if host.eq_ignore_ascii_case("alsa") {
+            rest
+        } else {
+            id
+        }
+    });
+    let base = name.split(':').next().unwrap_or(name).to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "default" | "pipewire" | "pulse" | "sysdefault"
+    )
 }
 
 /// cpal's error as ours.
@@ -85,14 +115,24 @@ struct CpalStream {
 
 #[derive(Default)]
 struct ErrorSlot {
+    /// The first fatal error's kind, never lost: [`FATAL_NONE`] or one of the `FATAL_*`.
+    kind: AtomicU8,
+    /// Its message, best effort (the lock may be busy when the error arrives).
     fatal: Mutex<Option<RecordError>>,
     xruns: AtomicU64,
 }
 
+const FATAL_NONE: u8 = 0;
+const FATAL_UNAVAILABLE: u8 = 1;
+const FATAL_PERMISSION: u8 = 2;
+const FATAL_BUSY: u8 = 3;
+const FATAL_OTHER: u8 = 4;
+
 impl ErrorSlot {
     /// The error callback. Over- and underruns are counted (the writer already sees the lost
-    /// frames through the markers); anything else is kept. `try_lock`: never wait here, the
-    /// callback may run on the audio thread.
+    /// frames through the markers); anything else is kept: its kind always (an atomic), its
+    /// message when the lock is free. `try_lock`: never wait here, the callback may run on the
+    /// audio thread.
     fn report(&self, e: cpal::Error) {
         match e.kind() {
             cpal::ErrorKind::Xrun
@@ -101,17 +141,47 @@ impl ErrorSlot {
                 self.xruns.fetch_add(1, Ordering::Relaxed);
             }
             _ => {
+                let mapped = map_error(e);
+                let kind = match mapped {
+                    RecordError::DeviceUnavailable => FATAL_UNAVAILABLE,
+                    RecordError::PermissionDenied => FATAL_PERMISSION,
+                    RecordError::DeviceBusy => FATAL_BUSY,
+                    _ => FATAL_OTHER,
+                };
+                let _ = self.kind.compare_exchange(
+                    FATAL_NONE,
+                    kind,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
                 if let Ok(mut slot) = self.fatal.try_lock() {
-                    slot.get_or_insert_with(|| map_error(e));
+                    slot.get_or_insert(mapped);
                 }
             }
         }
+    }
+
+    /// The first fatal error, if any: its message when it was kept, else one for its kind.
+    fn error(&self) -> Option<RecordError> {
+        let kind = self.kind.load(Ordering::Acquire);
+        if kind == FATAL_NONE {
+            return None;
+        }
+        if let Some(e) = self.fatal.lock().ok().and_then(|g| g.clone()) {
+            return Some(e);
+        }
+        Some(match kind {
+            FATAL_UNAVAILABLE => RecordError::DeviceUnavailable,
+            FATAL_PERMISSION => RecordError::PermissionDenied,
+            FATAL_BUSY => RecordError::DeviceBusy,
+            _ => RecordError::Backend("the audio device reported an error".into()),
+        })
     }
 }
 
 impl RunningStream for CpalStream {
     fn error(&self) -> Option<RecordError> {
-        self.errors.fatal.lock().ok().and_then(|g| g.clone())
+        self.errors.error()
     }
 }
 
@@ -127,7 +197,9 @@ fn usable(f: SampleFormat) -> bool {
             | SampleFormat::F64
             | SampleFormat::I8
             | SampleFormat::I16
+            | SampleFormat::I24
             | SampleFormat::I32
+            | SampleFormat::U24
             | SampleFormat::U8
             | SampleFormat::U16
             | SampleFormat::U32
@@ -239,6 +311,8 @@ impl AudioBackend for SystemAudio {
             SampleFormat::F64 => build_input::<f64>(device, config, sink, e),
             SampleFormat::I8 => build_input::<i8>(device, config, sink, e),
             SampleFormat::I16 => build_input::<i16>(device, config, sink, e),
+            SampleFormat::I24 => build_input::<cpal::I24>(device, config, sink, e),
+            SampleFormat::U24 => build_input::<cpal::U24>(device, config, sink, e),
             SampleFormat::I32 => build_input::<i32>(device, config, sink, e),
             SampleFormat::U8 => build_input::<u8>(device, config, sink, e),
             SampleFormat::U16 => build_input::<u16>(device, config, sink, e),
@@ -308,6 +382,45 @@ mod tests {
         for d in &devices {
             println!("{d:?}");
         }
+    }
+
+    #[test]
+    fn linux_lists_only_the_sound_servers_inputs() {
+        for keep in [
+            "alsa:default",
+            "alsa:pipewire",
+            "alsa:pulse",
+            "alsa:sysdefault:CARD=PCH",
+            "default",
+        ] {
+            assert!(keep_linux_input(keep), "{keep}");
+        }
+        for drop in [
+            "alsa:hw:CARD=PCH,DEV=0",
+            "alsa:plughw:CARD=PCH,DEV=0",
+            "alsa:front:CARD=PCH,DEV=0",
+            "alsa:surround51:CARD=PCH,DEV=0",
+            "alsa:hdmi:CARD=HDMI,DEV=0",
+            "alsa:iec958:CARD=PCH,DEV=0",
+            "alsa:dmix:CARD=PCH,DEV=0",
+            "alsa:null",
+        ] {
+            assert!(!keep_linux_input(drop), "{drop}");
+        }
+    }
+
+    #[test]
+    fn a_fatal_error_is_never_lost_while_its_message_is_being_read() {
+        let slot = ErrorSlot::default();
+        // The UI holds the lock right then: the kind still gets through.
+        let guard = slot.fatal.lock().unwrap();
+        slot.report(cpal::Error::new(cpal::ErrorKind::DeviceNotAvailable));
+        drop(guard);
+        assert!(matches!(slot.error(), Some(RecordError::DeviceUnavailable)));
+        let slot = ErrorSlot::default();
+        assert!(slot.error().is_none());
+        slot.report(cpal::Error::new(cpal::ErrorKind::Xrun));
+        assert!(slot.error().is_none(), "an xrun is not fatal");
     }
 
     #[test]

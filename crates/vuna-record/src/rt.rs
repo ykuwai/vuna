@@ -22,6 +22,9 @@ pub enum Downmix {
     /// One channel, counted from 0 (an interface with the microphone on input 1 and nothing on
     /// input 2 would otherwise lose 6 dB). Out of range means channel 0.
     Channel(u16),
+    /// The loudest channel of each block (by its peak): an interface with the microphone on
+    /// one input and nothing on the others records it at its own level, whichever input it is.
+    Loudest,
 }
 
 /// Nanoseconds from `epoch` to `t`, negative when `t` is earlier.
@@ -103,7 +106,33 @@ impl InputSink {
         let capture_ns = nanos_since(self.epoch, now) - latency_ns;
 
         let data = &data[..frames * ch];
-        let (peak, clipped, nonzero) = block_stats(data.iter().map(|s| to_f32(*s)));
+        // The channel a `Loudest` block takes.
+        let loudest = match self.downmix {
+            Downmix::Loudest if ch > 1 => {
+                let mut best = (0usize, -1f32);
+                for c in 0..ch {
+                    let peak = (0..frames)
+                        .map(|i| to_f32(data[i * ch + c]).abs())
+                        .fold(0f32, f32::max);
+                    if peak > best.1 {
+                        best = (c, peak);
+                    }
+                }
+                best.0
+            }
+            _ => 0,
+        };
+        let downmix = self.downmix;
+        let mono = |f: &[S]| -> f32 {
+            match downmix {
+                Downmix::Channel(c) => to_f32(*f.get(usize::from(c)).unwrap_or(&f[0])),
+                Downmix::Loudest => to_f32(f[loudest.min(f.len() - 1)]),
+                Downmix::Average => f.iter().map(|s| to_f32(*s)).sum::<f32>() / ch as f32,
+            }
+        };
+        // The meter measures what goes into the file.
+        let (peak, clipped, nonzero) =
+            block_stats((0..frames).map(|i| mono(&data[i * ch..(i + 1) * ch])));
         self.level.record(peak, clipped, frames as u64, nonzero);
 
         let first = self.frame;
@@ -112,14 +141,9 @@ impl InputSink {
             self.lost += frames as u64;
             return;
         }
-        let downmix = self.downmix;
-        let pushed = self.samples.push_with(frames, |i| {
-            let f = &data[i * ch..(i + 1) * ch];
-            match downmix {
-                Downmix::Channel(c) => to_f32(*f.get(usize::from(c)).unwrap_or(&f[0])),
-                Downmix::Average => f.iter().map(|s| to_f32(*s)).sum::<f32>() / ch as f32,
-            }
-        });
+        let pushed = self
+            .samples
+            .push_with(frames, |i| mono(&data[i * ch..(i + 1) * ch]));
         if pushed == 0 {
             self.lost += frames as u64;
             return;
@@ -144,6 +168,10 @@ pub struct OutputClock {
     origin_ns: AtomicI64,
     rate: AtomicU32,
     ready: AtomicBool,
+    /// The output latency of the first block: from the callback to its first frame being heard.
+    latency_ns: AtomicI64,
+    /// Every beep has been played (as of the last block begun).
+    finished: AtomicBool,
 }
 
 impl OutputClock {
@@ -159,6 +187,20 @@ impl OutputClock {
             epoch - Duration::from_nanos(ns.unsigned_abs())
         };
         Some((t, self.rate.load(Ordering::Relaxed)))
+    }
+
+    /// Every beep has been played: the output can be closed.
+    pub fn beeps_done(&self) -> bool {
+        self.finished.load(Ordering::Relaxed)
+    }
+
+    /// The output's latency as the device reported it for the first block (callback to heard),
+    /// once known. The video's sound goes out through the same device: the app can place
+    /// takes with it instead of a fixed guess of the player's output delay.
+    pub fn output_latency(&self) -> Option<Duration> {
+        self.ready
+            .load(Ordering::Acquire)
+            .then(|| Duration::from_nanos(self.latency_ns.load(Ordering::Relaxed).max(0) as u64))
     }
 }
 
@@ -206,8 +248,17 @@ impl BeepRenderer {
                 nanos_since(self.epoch, first_frame_heard),
                 Ordering::Relaxed,
             );
+            let latency = first_frame_heard
+                .checked_duration_since(Instant::now())
+                .unwrap_or_default();
+            self.clock
+                .latency_ns
+                .store(latency.as_nanos() as i64, Ordering::Relaxed);
             self.clock.ready.store(true, Ordering::Release);
         }
+        self.clock
+            .finished
+            .store(self.finished(), Ordering::Relaxed);
     }
 
     /// The next mono sample. A beep still sounding when the next one starts is cut there.
@@ -279,7 +330,8 @@ mod tests {
         let mut out = Vec::new();
         sc.pop_into(10, &mut out);
         assert_eq!(out, [0.3, -0.3, 0.0]);
-        assert_eq!(level.take_peak(), 0.5);
+        // The meter reads the downmixed samples, as the file has them.
+        assert!((level.take_peak() - 0.3).abs() < 1e-6);
         // No latency from the device: one block (3 frames at 48 kHz = 62.5 us) is assumed.
         s.push(&data, now, None, |x| x);
         let m = mc.pop().unwrap();

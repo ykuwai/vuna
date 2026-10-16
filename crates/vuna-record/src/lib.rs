@@ -63,8 +63,10 @@ pub use monitor::{
     MeterDisplay, PEAK_HOLD, meter_position, meter_position_of_db,
 };
 pub use permission::{MicPermission, microphone_permission, request_microphone_access};
-pub use recorder::{Recorder, Take, TakeRequest, TakeState, TakeSummary};
-pub use rt::Downmix;
+pub use recorder::{
+    FIRST_FRAMES, Recorder, STALL, Take, TakeRequest, TakeState, TakeSummary, recover,
+};
+pub use rt::{Downmix, OutputClock};
 pub use system::SystemAudio;
 pub use writer::FILE_RATE;
 
