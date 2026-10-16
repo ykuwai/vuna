@@ -44,7 +44,9 @@ pub mod store;
 pub mod tail;
 pub mod time;
 
-pub use audio::{AudioClip, AudioTimeline, ClipKind, ClipMode, Layer, OriginalAudio, Piece};
+pub use audio::{
+    AudioClip, AudioTimeline, ClipKind, ClipMode, Layer, OriginalAudio, Piece, Track, TrackKind,
+};
 pub use backend::{
     Backend, CancelFlag, ExportError, ExportRequest, ExportResult, Progress, Stage, VerifyProblem,
     VerifyReport,

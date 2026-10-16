@@ -3,13 +3,36 @@
 //! clips alike. Cuts of the [`crate::EditList`] apply on top: the export mixes this timeline and
 //! then cuts and joins it exactly like the picture.
 //!
-//! Layers, bottom to top: the original audio, then the clips in their order (a newer clip is on
-//! top). A clip in [`ClipMode::Replace`] silences every layer under it for its span; a clip in
-//! [`ClipMode::Mix`] is added to them. A muted layer is off: it neither sounds nor silences, so
-//! muting a take brings the original back where the take was.
+//! Tracks, as in any editor: the *Original* track (the video's own sound, [`OriginalAudio`],
+//! always there and never deleted) and any number of clip tracks ([`Track`]) under it, each
+//! with its own name, mute, solo and volume. Every clip sits on one track ([`AudioClip::track`]).
+//! The rules, the same for the export, the preview and the strip's drawing:
 //!
-//! [`AudioTimeline::pieces`] resolves the layers into the stretches that are heard, which both the
+//! - **Tracks add.** What is heard is the sum of every track that is heard.
+//! - **Solo.** When any track (the Original included) is soloed, only the soloed tracks are
+//!   heard; otherwise every track that is not muted is. A track that is not heard is off: its
+//!   clips neither sound nor silence anything.
+//! - **One track, one sound at a time.** Where two clips of one track overlap, the later one in
+//!   [`AudioTimeline::clips`] (the newer, or the one dragged last) is heard and the earlier one
+//!   is cut under it, whatever their modes ([`AudioTimeline::covered`]).
+//! - **Replace.** A clip in [`ClipMode::Replace`] silences the *Original* track where it is heard
+//!   (a re-recorded sentence); a clip in [`ClipMode::Mix`] leaves it (music, a remark). Clips on
+//!   other tracks are never silenced by it.
+//! - **Volume.** A clip's volume and its track's add up (in dB).
+//! - A muted clip is off too, so muting a take brings back what it cut.
+//!
+//! [`AudioTimeline::pieces`] resolves this into the stretches that are heard, which both the
 //! export and the preview render from ([`crate::ffmpeg`]); it is pure and unit tested.
+//!
+//! Files from before tracks existed have clips without one: [`AudioTimeline::normalize`] puts
+//! them on a first track (as [`EditList::with_audio`](crate::EditList::with_audio) reads them).
+//! A dropped file or a new take goes to the first track free over its span, or a new one
+//! ([`AudioTimeline::place`]).
+
+mod track;
+
+use track::kind_of;
+pub use track::{Track, TrackKind};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -78,6 +101,10 @@ pub struct AudioClip {
     /// The whole file's length, seconds, when known (0: unknown). Trimming never goes past it.
     #[serde(default)]
     pub file_secs: f64,
+    /// The id of the [`Track`] it is on (0 in files from before tracks: see
+    /// [`AudioTimeline::normalize`]).
+    #[serde(default)]
+    pub track: u64,
     /// Fields written by a newer vuna, kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -99,8 +126,15 @@ impl AudioClip {
             kind,
             mode: ClipMode::Replace,
             file_secs: file_secs.max(0.0),
+            track: 0,
             extra: Map::new(),
         }
+    }
+
+    /// The same clip on track `track`.
+    pub fn on(mut self, track: u64) -> AudioClip {
+        self.track = track;
+        self
     }
 
     /// The length of the used part.
@@ -141,13 +175,15 @@ impl AudioClip {
     }
 }
 
-/// The video's own sound.
+/// The video's own sound: the *Original* track.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OriginalAudio {
     #[serde(default)]
     pub gain_db: f64,
     #[serde(default)]
     pub muted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solo: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -157,6 +193,10 @@ pub struct OriginalAudio {
 pub struct AudioTimeline {
     #[serde(default)]
     pub original: OriginalAudio,
+    /// The clip tracks, top to bottom as the strip shows them (the Original is above them).
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+    /// Older first: where clips of one track overlap, the later one is heard.
     #[serde(default)]
     pub clips: Vec<AudioClip>,
     #[serde(flatten)]
@@ -233,17 +273,112 @@ fn clamp_gain(db: f64) -> f64 {
 }
 
 impl AudioTimeline {
-    /// Whether exporting this sounds any different from the original: the original is muted or
-    /// louder or softer, or a clip that is not muted is on the timeline.
+    /// Whether exporting this sounds any different from the original: the original is not heard
+    /// (muted, or another track soloed) or louder or softer, or a clip is heard.
     pub fn changes_sound(&self) -> bool {
-        self.original.muted
+        !self.original_heard()
             || self.original.gain_db.abs() > 1e-9
-            || self.clips.iter().any(|c| !c.muted && !c.is_empty())
+            || (0..self.clips.len()).any(|i| self.clip_heard(i))
     }
 
-    /// Whether there is anything to remember (a muted clip counts).
+    /// Whether there is anything to remember (a muted clip counts, an empty track that was
+    /// never changed does not).
     pub fn has_content(&self) -> bool {
-        !self.clips.is_empty() || self.original.muted || self.original.gain_db.abs() > 1e-9
+        !self.clips.is_empty()
+            || self.original.muted
+            || self.original.solo
+            || self.original.gain_db.abs() > 1e-9
+            || self.tracks.iter().any(|t| !t.is_plain())
+    }
+
+    /// Whether any track, the Original included, is soloed.
+    pub fn any_solo(&self) -> bool {
+        self.original.solo || self.tracks.iter().any(|t| t.solo)
+    }
+
+    /// Whether the Original track is heard (see the module's rules).
+    pub fn original_heard(&self) -> bool {
+        if self.any_solo() {
+            self.original.solo
+        } else {
+            !self.original.muted
+        }
+    }
+
+    /// Whether the clip track `id` is heard. A track the list does not have (a clip not placed
+    /// yet) is heard unless something is soloed.
+    pub fn track_heard(&self, id: u64) -> bool {
+        let solo = self.any_solo();
+        match self.track(id) {
+            Some(t) if solo => t.solo,
+            Some(t) => !t.muted,
+            None => !solo,
+        }
+    }
+
+    /// A clip that takes part at all: not muted, not empty, sane numbers.
+    fn clip_live(&self, i: usize) -> bool {
+        let c = &self.clips[i];
+        !c.muted && !c.is_empty() && c.sane()
+    }
+
+    /// Whether the clip at `i` is heard somewhere: it is live and its track is heard.
+    pub fn clip_heard(&self, i: usize) -> bool {
+        self.clip_live(i) && self.track_heard(self.clips[i].track)
+    }
+
+    /// The parts of the clip at `i` (timeline spans) cut by later clips of its track: the
+    /// stretches where another clip of the same track is heard instead.
+    pub fn covered(&self, i: usize) -> Vec<(f64, f64)> {
+        let c = &self.clips[i];
+        let holes: Vec<(f64, f64)> = (i + 1..self.clips.len())
+            .filter(|&j| self.clips[j].track == c.track && self.clip_live(j))
+            .map(|j| (self.clips[j].at, self.clips[j].end()))
+            .collect();
+        let spans = [(c.at, c.end())];
+        let free = subtract(&spans, &holes);
+        subtract(&spans, &free)
+    }
+
+    /// The parts of the clip at `i` that are its own (not cut by a later clip of its track),
+    /// within `[0, duration)`. Empty when it is not heard.
+    fn heard_spans(&self, i: usize, duration: f64) -> Vec<(f64, f64)> {
+        if !self.clip_heard(i) {
+            return Vec::new();
+        }
+        let c = &self.clips[i];
+        let (a, b) = (c.at.max(0.0), c.end().min(duration));
+        if b - a < MIN_PIECE {
+            return Vec::new();
+        }
+        let holes: Vec<(f64, f64)> = (i + 1..self.clips.len())
+            .filter(|&j| self.clips[j].track == c.track && self.clip_live(j))
+            .map(|j| (self.clips[j].at, self.clips[j].end()))
+            .collect();
+        subtract(&[(a, b)], &holes)
+    }
+
+    /// Where the Original is silenced by replacing clips that are heard (timeline spans within
+    /// `[0, duration)`, unsorted, possibly overlapping).
+    pub fn silenced_original(&self, duration: f64) -> Vec<(f64, f64)> {
+        (0..self.clips.len())
+            .filter(|&i| self.clips[i].mode == ClipMode::Replace)
+            .flat_map(|i| self.heard_spans(i, duration))
+            .collect()
+    }
+
+    /// This timeline as far as the sound goes: names and other looks of the tracks blanked, so
+    /// two timelines that sound the same compare equal (the preview's rendered mix is kept
+    /// across a rename).
+    pub fn sound_only(&self) -> AudioTimeline {
+        let mut t = self.clone();
+        for tr in &mut t.tracks {
+            tr.name.clear();
+            tr.number = 0;
+            tr.kind = TrackKind::default();
+            tr.extra.clear();
+        }
+        t
     }
 
     /// This timeline with every clip's file as an absolute path (relative ones taken against
@@ -261,9 +396,14 @@ impl AudioTimeline {
         self.clips.iter().map(|c| c.id).max().map_or(1, |m| m + 1)
     }
 
-    /// Adds `clip` on top of the others with a fresh id, which is returned.
+    /// Adds `clip` on top of the others with a fresh id, which is returned. A clip whose track
+    /// the timeline does not have goes on the first track (made when there is none); see
+    /// [`AudioTimeline::place`] for choosing a free one.
     pub fn add(&mut self, mut clip: AudioClip) -> u64 {
         clip.id = self.next_id();
+        if self.track(clip.track).is_none() {
+            clip.track = self.first_track(kind_of(&clip));
+        }
         let id = clip.id;
         self.clips.push(clip);
         id
@@ -392,25 +532,10 @@ impl AudioTimeline {
         true
     }
 
-    /// The spans (on the timeline) where the layers under `layer` are silenced by it.
-    fn covers(&self, i: usize, duration: f64) -> Option<(f64, f64)> {
-        let c = &self.clips[i];
-        if c.muted || c.mode != ClipMode::Replace || c.is_empty() || !c.sane() {
-            return None;
-        }
-        let (a, b) = (c.at.max(0.0), c.end().min(duration));
-        (b - a >= MIN_PIECE).then_some((a, b))
-    }
-
-    /// The stretches that are heard, layer by layer from the bottom, over `[0, duration)`.
+    /// The stretches that are heard, the Original first, then clip by clip, over
+    /// `[0, duration)` (see the module's rules).
     pub fn pieces(&self, duration: f64) -> Vec<Piece> {
         let mut out = Vec::new();
-        let n = self.clips.len();
-        let holes_above = |first: usize| -> Vec<(f64, f64)> {
-            (first..n)
-                .filter_map(|j| self.covers(j, duration))
-                .collect()
-        };
         let fade_for = |edge_is_own: bool, own_fade: f64| {
             if edge_is_own {
                 own_fade.max(EDGE_FADE)
@@ -419,9 +544,9 @@ impl AudioTimeline {
             }
         };
         // The original.
-        if !self.original.muted && duration > 0.0 {
+        if self.original_heard() && duration > 0.0 {
             let gain = clamp_gain(self.original.gain_db);
-            for (a, b) in subtract(&[(0.0, duration)], &holes_above(0)) {
+            for (a, b) in subtract(&[(0.0, duration)], &self.silenced_original(duration)) {
                 // The ends of the video need no fade; an edge made by a clip on top does.
                 let fi = if a > MIN_PIECE { EDGE_FADE } else { 0.0 };
                 let fo = if b < duration - MIN_PIECE {
@@ -442,14 +567,8 @@ impl AudioTimeline {
         }
         // The clips.
         for (i, c) in self.clips.iter().enumerate() {
-            if c.muted || c.is_empty() || !c.sane() {
-                continue;
-            }
-            let (a, b) = (c.at.max(0.0), c.end().min(duration));
-            if b - a < MIN_PIECE {
-                continue;
-            }
-            for (pa, pb) in subtract(&[(a, b)], &holes_above(i + 1)) {
+            let gain = clamp_gain(c.gain_db + self.track(c.track).map_or(0.0, |t| t.gain_db));
+            for (pa, pb) in self.heard_spans(i, duration) {
                 let own_start = (pa - c.at).abs() < 1e-9;
                 let own_end = (pb - c.end()).abs() < 1e-9;
                 out.push(Piece {
@@ -457,7 +576,7 @@ impl AudioTimeline {
                     from: pa,
                     to: pb,
                     source_from: c.source_in + (pa - c.at),
-                    gain_db: clamp_gain(c.gain_db),
+                    gain_db: gain,
                     fade_in: fade_for(own_start, c.fade_in),
                     fade_out: fade_for(own_end, c.fade_out),
                 });
@@ -575,23 +694,28 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_replace_silences_older_clips_too_and_a_mix_on_top_does_not() {
+    fn on_one_track_a_newer_clip_cuts_older_ones_and_on_another_it_adds() {
         let mut t = AudioTimeline::default();
-        t.add(clip(2.0, 6.0, ClipMode::Mix)); // music 2..8
-        t.add(clip(4.0, 2.0, ClipMode::Replace)); // a take 4..6
-        t.add(clip(5.0, 4.0, ClipMode::Mix)); // a remark 5..9 over everything
+        t.add(clip(2.0, 6.0, ClipMode::Mix)); // music 2..8, on the first track
+        t.add(clip(4.0, 1.0, ClipMode::Replace)); // a take 4..5 on the same track
         let p = t.pieces(20.0);
-        assert_eq!(spans(&p, Layer::Original), vec![(0.0, 4.0), (6.0, 20.0)]);
-        assert_eq!(spans(&p, Layer::Clip(0)), vec![(2.0, 4.0), (6.0, 8.0)]);
-        assert_eq!(spans(&p, Layer::Clip(1)), vec![(4.0, 6.0)]);
-        assert_eq!(spans(&p, Layer::Clip(2)), vec![(5.0, 9.0)]);
-        // The music's second piece starts 4 s into its file.
+        assert_eq!(spans(&p, Layer::Original), vec![(0.0, 4.0), (5.0, 20.0)]);
+        assert_eq!(spans(&p, Layer::Clip(0)), vec![(2.0, 4.0), (5.0, 8.0)]);
+        assert_eq!(spans(&p, Layer::Clip(1)), vec![(4.0, 5.0)]);
+        // The music's second piece starts 3 s into its file.
         let second = p
             .iter()
             .filter(|p| p.layer == Layer::Clip(0))
             .nth(1)
             .unwrap();
-        assert!((second.source_from - 4.0).abs() < 1e-9);
+        assert!((second.source_from - 3.0).abs() < 1e-9);
+        // A remark 5..9 on a track of its own is added to everything.
+        let other = t.add_track(TrackKind::Voice, 1);
+        t.add(clip(5.0, 4.0, ClipMode::Mix).on(other));
+        let p = t.pieces(20.0);
+        assert_eq!(spans(&p, Layer::Clip(0)), vec![(2.0, 4.0), (5.0, 8.0)]);
+        assert_eq!(spans(&p, Layer::Clip(2)), vec![(5.0, 9.0)]);
+        assert_eq!(spans(&p, Layer::Original), vec![(0.0, 4.0), (5.0, 20.0)]);
     }
 
     #[test]

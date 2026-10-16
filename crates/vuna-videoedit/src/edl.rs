@@ -88,7 +88,9 @@ impl EditList {
     }
 
     /// This list with `audio` as its sound (no undo step; for lists read back from a file).
-    pub fn with_audio(mut self, audio: AudioTimeline) -> EditList {
+    /// Clips from before tracks are put on a first track ([`AudioTimeline::normalize`]).
+    pub fn with_audio(mut self, mut audio: AudioTimeline) -> EditList {
+        audio.normalize();
         self.audio = audio;
         self
     }

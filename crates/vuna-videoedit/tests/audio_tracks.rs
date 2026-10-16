@@ -10,7 +10,7 @@ use vuna_videoedit::audio::EDGE_FADE;
 use vuna_videoedit::plan::preview_mix;
 use vuna_videoedit::{
     AudioClip, AudioTimeline, Backend, CancelFlag, ClipKind, ClipMode, ExportPlan, ExportRequest,
-    ExportResult, Ffmpeg, MediaIndex, PlanOptions, Precision, StreamKind, plan,
+    ExportResult, Ffmpeg, MediaIndex, PlanOptions, Precision, StreamKind, TrackKind, plan,
 };
 
 const RATE: u32 = 48_000;
@@ -87,8 +87,13 @@ fn source(ff: &Ffmpeg, dir: &Path, secs: u32, container: &str, audio: bool) -> P
 
 /// A 1000 Hz tone, `secs` long, mono 16-bit WAV.
 fn tone_wav(ff: &Ffmpeg, dir: &Path, name: &str, secs: f64) -> PathBuf {
+    tone_wav_hz(ff, dir, name, secs, 1000)
+}
+
+/// A `hz` tone, `secs` long, mono 16-bit WAV.
+fn tone_wav_hz(ff: &Ffmpeg, dir: &Path, name: &str, secs: f64, hz: u32) -> PathBuf {
     let out = dir.join(name);
-    let tone = format!("sine=f=1000:r={RATE}:d={secs}");
+    let tone = format!("sine=f={hz}:r={RATE}:d={secs}");
     ffmpeg(
         ff,
         &["-f", "lavfi", "-i", &tone, "-c:a", "pcm_s16le", s(&out)],
@@ -625,4 +630,188 @@ fn masks_a_take_and_a_cut_in_one_export() {
     );
     assert!((a - v).abs() < 0.04, "audio {a} video {v}");
     assert!((v - plan.duration).abs() < 0.05);
+}
+
+/// The second take's tone: clear of 440 Hz's harmonics and of 1000 Hz.
+const SECOND_HZ: f64 = 1500.0;
+
+/// (440 Hz, 1000 Hz, 1500 Hz) amplitudes at output time `t`, over 40 ms.
+fn heard3(x: &[f32], t: f64) -> (f64, f64, f64) {
+    (
+        amplitude(x, 440.0, t, 0.04),
+        amplitude(x, 1000.0, t, 0.04),
+        amplitude(x, SECOND_HZ, t, 0.04),
+    )
+}
+
+/// Which of the three tones are heard at `t` (at about full level), and that the others are
+/// not; `level` scales what "full" is for the ones heard.
+fn assert_tones(x: &[f32], t: f64, want: (bool, bool, bool), level: (f64, f64, f64)) {
+    let got = heard3(x, t);
+    let check = |name: &str, on: bool, a: f64, l: f64| {
+        if on {
+            assert!(
+                (a - TONE * l).abs() < TONE * l * 0.15,
+                "at {t:.3}: {name} {a:.4}, wanted {:.4} ({got:?})",
+                TONE * l
+            );
+        } else {
+            assert!(
+                a < TONE * 0.05,
+                "at {t:.3}: {name} {a:.4} should be silent ({got:?})"
+            );
+        }
+    };
+    check("440 Hz", want.0, got.0, level.0);
+    check("1000 Hz", want.1, got.1, level.1);
+    check("1500 Hz", want.2, got.2, level.2);
+}
+
+fn assert_in_sync(case: &Case) {
+    assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
+    let (a, v) = (
+        span(&case.index, StreamKind::Audio),
+        span(&case.index, StreamKind::Video),
+    );
+    assert!((a - v).abs() < 0.03, "audio {a} video {v}");
+    assert!(
+        (v - case.plan.duration).abs() < 0.05,
+        "video {v} plan {}",
+        case.plan.duration
+    );
+}
+
+/// Two takes recorded over the same moment, placed as the editor places them: one track each.
+fn two_takes(ff: &Ffmpeg, dir: &Path) -> (AudioTimeline, u64, u64) {
+    let first = tone_wav(ff, dir, "take-1.wav", 3.0);
+    let second = tone_wav_hz(ff, dir, "take-2.wav", 3.0, SECOND_HZ as u32);
+    let mut t = AudioTimeline::default();
+    let a = t.place(take(&first, 3.0, 3.0, ClipMode::Replace), None);
+    let b = t.place(take(&second, 3.0, 4.0, ClipMode::Replace), None);
+    let (ta, tb) = (t.clip(a).unwrap().track, t.clip(b).unwrap().track);
+    assert_ne!(ta, tb, "the second take goes on a track of its own");
+    (t, ta, tb)
+}
+
+const ALL: (f64, f64, f64) = (1.0, 1.0, 1.0);
+
+#[test]
+fn two_takes_over_the_same_moment_on_two_tracks_are_both_heard() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 10, "mp4", true);
+    let (t, _, _) = two_takes(&ff, dir.path());
+    let out = tempfile::tempdir().unwrap();
+    let case = export(&ff, &src, out.path(), &[(0.0, 10.0)], Precision::Fast, &t);
+    assert_in_sync(&case);
+    let x = samples(&ff, &case.result.path);
+    assert_tones(&x, 2.0, (true, false, false), ALL);
+    assert_tones(&x, 3.5, (false, true, false), ALL);
+    // Both takes together, the original silenced by both.
+    assert_tones(&x, 5.0, (false, true, true), ALL);
+    assert_tones(&x, 6.5, (false, false, true), ALL);
+    assert_tones(&x, 8.0, (true, false, false), ALL);
+    // The second take starts where it was put.
+    let w = 0.004;
+    let mut at = 3.97;
+    while amplitude(&x, SECOND_HZ, at, w) < TONE * 0.5 {
+        at += 0.0005;
+        assert!(at < 4.03, "no onset of the second take");
+    }
+    assert!((at - (4.0 + EDGE_FADE / 2.0)).abs() < 0.003, "onset {at}");
+    // The preview renders the same.
+    let index = index_of(&ff, &src);
+    let wav = dir.path().join("preview.wav");
+    ff.render_mix(
+        &src,
+        &preview_mix(&index, &t),
+        &wav,
+        &CancelFlag::new(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let p = samples(&ff, &wav);
+    assert_tones(&p, 5.0, (false, true, true), ALL);
+    assert_tones(&p, 6.5, (false, false, true), ALL);
+}
+
+#[test]
+fn track_mute_solo_and_volume_are_honoured_in_the_export() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 10, "mp4", true);
+    let (base, ta, tb) = two_takes(&ff, dir.path());
+    let out = tempfile::tempdir().unwrap();
+    let run = |t: &AudioTimeline| {
+        let case = export(&ff, &src, out.path(), &[(0.0, 10.0)], Precision::Fast, t);
+        assert_in_sync(&case);
+        samples(&ff, &case.result.path)
+    };
+
+    // The second track muted: it neither sounds nor silences.
+    let mut t = base.clone();
+    t.set_track_muted(tb, true);
+    let x = run(&t);
+    assert_tones(&x, 5.0, (false, true, false), ALL);
+    assert_tones(&x, 6.5, (true, false, false), ALL);
+
+    // The second track soloed: it alone, over silence.
+    let mut t = base.clone();
+    t.set_track_solo(tb, true);
+    let x = run(&t);
+    assert_tones(&x, 2.0, (false, false, false), ALL);
+    assert_tones(&x, 5.0, (false, false, true), ALL);
+
+    // The Original soloed: the video's own sound, whole.
+    let mut t = base.clone();
+    t.set_original_solo(true);
+    assert!(!t.changes_sound());
+    let x = run(&t);
+    for at in [2.0, 3.5, 5.0, 6.5] {
+        assert_tones(&x, at, (true, false, false), ALL);
+    }
+
+    // The first track 6 dB down: its tone at half the level, the other's as it was.
+    let mut t = base.clone();
+    t.set_track_gain(ta, -6.0206);
+    let x = run(&t);
+    assert_tones(&x, 3.5, (false, true, false), (1.0, 0.5, 1.0));
+    assert_tones(&x, 5.0, (false, true, true), (1.0, 0.5, 1.0));
+}
+
+#[test]
+fn a_take_past_the_end_makes_a_tail_only_while_its_track_is_heard() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 6, "mp4", true);
+    let wav = tone_wav_hz(&ff, dir.path(), "late.wav", 2.5, SECOND_HZ as u32);
+    let first = tone_wav(&ff, dir.path(), "early.wav", 2.0);
+    let mut t = AudioTimeline::default();
+    t.place(take(&first, 2.0, 1.0, ClipMode::Replace), None);
+    let voice = t.add_track(TrackKind::Voice, 9);
+    // 4.5 s to 7 s: 1 s past the end, on a track of its own.
+    t.add(take(&wav, 2.5, 4.5, ClipMode::Replace).on(voice));
+    let out = tempfile::tempdir().unwrap();
+    let case = export(&ff, &src, out.path(), &[(0.0, 6.0)], Precision::Fast, &t);
+    assert!(
+        (case.plan.duration - 7.0).abs() < 1e-6,
+        "{}",
+        case.plan.duration
+    );
+    assert_in_sync(&case);
+    let x = samples(&ff, &case.result.path);
+    assert_tones(&x, 2.0, (false, true, false), ALL);
+    assert_tones(&x, 5.0, (false, false, true), ALL);
+    assert_tones(&x, 6.5, (false, false, true), ALL);
+    // Its track muted: no tail, and the original is back under it.
+    t.set_track_muted(voice, true);
+    let case = export(&ff, &src, out.path(), &[(0.0, 6.0)], Precision::Fast, &t);
+    assert!(
+        (case.plan.duration - 6.0).abs() < 0.05,
+        "{}",
+        case.plan.duration
+    );
+    assert_in_sync(&case);
+    let x = samples(&ff, &case.result.path);
+    assert_tones(&x, 5.0, (true, false, false), ALL);
 }

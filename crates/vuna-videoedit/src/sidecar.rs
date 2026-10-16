@@ -19,8 +19,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const SUFFIX: &str = ".vuna-edit.json";
 
 /// The format this build writes. A file with a larger number is still read, field by field.
-/// 2 added `audio` (an older build keeps it as an unknown field).
-pub const VERSION: u32 = 2;
+/// 2 added `audio` (an older build keeps it as an unknown field); 3 added its `tracks` (a
+/// clip's `track`, the original's `solo`). A version 2 file's clips are read onto a first track.
+pub const VERSION: u32 = 3;
 
 /// Where the work on a video stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -381,7 +382,7 @@ mod tests {
             true
         });
         let sc = Sidecar::new(&e, EditState::Editing);
-        assert_eq!(sc.version, 2);
+        assert_eq!(sc.version, VERSION);
         write(&video, &sc).unwrap();
         let back = read(&video).unwrap().unwrap();
         let list = back.edit_list().unwrap();
@@ -391,6 +392,35 @@ mod tests {
         let plain = Sidecar::new(&cut(), EditState::Editing);
         let text = serde_json::to_string(&plain).unwrap();
         assert!(!text.contains("audio"), "{text}");
+    }
+
+    #[test]
+    fn a_version_2_file_reads_its_clips_onto_a_first_track_and_tracks_are_kept() {
+        let text = r#"{"version": 2, "duration": 10.0,
+            "segments": [{"start": 0.0, "end": 10.0, "kept": true}],
+            "audio": {"original": {"muted": false, "gain_db": 0.0},
+                      "clips": [{"id": 1, "file": "t1.wav", "source_in": 0.0, "source_out": 2.0,
+                                 "at": 3.0, "kind": "recording", "mode": "replace"},
+                                {"id": 2, "file": "t2.wav", "source_in": 0.0, "source_out": 2.0,
+                                 "at": 3.5, "kind": "recording", "mode": "replace"}]}}"#;
+        let sc: Sidecar = serde_json::from_str(text).unwrap();
+        let mut e = sc.edit_list().unwrap();
+        let a = e.audio();
+        assert_eq!(a.tracks.len(), 1);
+        assert!(a.clips.iter().all(|c| c.track == a.tracks[0].id));
+        // Saved again: version 3 with the track; a second track and a solo survive the trip.
+        e.edit_audio(|a| {
+            let t = a.add_track(crate::audio::TrackKind::Audio, 1);
+            a.set_clip_track(2, t) && a.set_track_solo(t, true)
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        write(&video, &sc.updated(&e, EditState::Editing)).unwrap();
+        let back = read(&video).unwrap().unwrap();
+        assert_eq!(back.version, VERSION);
+        let list = back.edit_list().unwrap();
+        assert_eq!(list.audio(), e.audio());
+        assert!(list.audio().tracks[1].solo);
     }
 
     #[test]
