@@ -245,6 +245,8 @@ export global VideoSoundState {
     callback track-add(int);
     callback track-move(int, int);
     callback track-arm(int);
+    // A panel the window opened by itself (a track's menu): the editor closes the others.
+    callback panel-opened();
 }
 
 // The volume of a track, a clip or the original sound: a speaker and the percent (100% is the

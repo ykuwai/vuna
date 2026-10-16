@@ -2019,7 +2019,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         if vuna_record::microphone_permission() != vuna_record::MicPermission::NotDetermined {
             app.mic_test(true);
         }
+        // The other panels close.
+        app.video_edit_sync();
     });
+    let a = app.clone();
+    st.on_panel_opened(move || a.borrow_mut().video_edit_sync());
     let a = app.clone();
     st.on_mics_ready(move || a.borrow_mut().show_mics());
     let a = app.clone();

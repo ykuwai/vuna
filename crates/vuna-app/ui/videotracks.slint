@@ -79,6 +79,7 @@ component TrackHead inherits Rectangle {
                 VideoSoundState.track-menu-y = self.absolute-position.y + self.mouse-y;
                 VideoSoundState.track-menu-row = root.row-index;
                 VideoSoundState.track-menu = root.track.id;
+                VideoSoundState.panel-opened();
                 root.focus-keys();
             }
         }
@@ -148,6 +149,7 @@ component TrackHead inherits Rectangle {
                         VideoSoundState.track-menu-y = self.absolute-position.y + self.mouse-y;
                         VideoSoundState.track-menu-row = root.row-index;
                         VideoSoundState.track-menu = root.track.id;
+                        VideoSoundState.panel-opened();
                         root.focus-keys();
                     }
                 }
@@ -216,6 +218,7 @@ component TrackHead inherits Rectangle {
                     VideoSoundState.track-menu-y = self.absolute-position.y + self.height;
                     VideoSoundState.track-menu-row = root.row-index;
                     VideoSoundState.track-menu = VideoSoundState.track-menu == root.track.id ? -2 : root.track.id;
+                    VideoSoundState.panel-opened();
                     root.focus-keys();
                 }
             }

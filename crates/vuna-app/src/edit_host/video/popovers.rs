@@ -1,0 +1,203 @@
+//! The editor's floating panels, one at a time: the export sheet, the microphone settings, a
+//! volume slider, a track's menu, the chosen mask's and the chosen overlay's inspectors. Each
+//! is opened its own way (a button, a hover, a right click, a key, choosing a mask), so the rule
+//! is kept in one place: on every sync the panels open now are compared with those open at the
+//! last one, and a panel that has just opened closes all the others ([`settle`]).
+
+use super::Editor;
+use crate::app::App;
+use crate::{OverlayState, VideoSoundState};
+use slint::ComponentHandle;
+
+/// A floating panel of the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Popover {
+    Export,
+    MicSettings,
+    Volume,
+    TrackMenu,
+    MaskInspector,
+    /// Under the band, or as a menu at the pointer (a right click on its bar): one panel.
+    OverlayInspector,
+}
+
+impl Popover {
+    pub(super) const ALL: [Popover; 6] = [
+        Popover::Export,
+        Popover::MicSettings,
+        Popover::Volume,
+        Popover::TrackMenu,
+        Popover::MaskInspector,
+        Popover::OverlayInspector,
+    ];
+}
+
+/// The panels open at the last look (`seen`) and now (`open`): the one to keep, and those to
+/// close. A panel that opened since the last look is kept and every other one closes; of two that
+/// opened together the later in [`Popover::ALL`] (the one the click was for, a menu over an
+/// inspector) is kept. Nothing new: nothing closes, also when several are open (the rule holds
+/// from the next opening on).
+pub(super) fn settle(seen: &[Popover], open: &[Popover]) -> (Option<Popover>, Vec<Popover>) {
+    let keep = Popover::ALL
+        .into_iter()
+        .rev()
+        .find(|p| open.contains(p) && !seen.contains(p));
+    let close = match keep {
+        Some(k) => open.iter().copied().filter(|p| *p != k).collect(),
+        None => Vec::new(),
+    };
+    (keep, close)
+}
+
+impl Editor {
+    /// The panels of this editor that are open now; the window's own state is passed in.
+    fn open_popovers(&self, mic_settings: bool, track_menu: bool) -> Vec<Popover> {
+        let mut open = Vec::new();
+        if self.sheet_open {
+            open.push(Popover::Export);
+        }
+        if mic_settings {
+            open.push(Popover::MicSettings);
+        }
+        if self.sound.volume.is_some() {
+            open.push(Popover::Volume);
+        }
+        if track_menu {
+            open.push(Popover::TrackMenu);
+        }
+        if self.masks.selected().is_some() {
+            open.push(Popover::MaskInspector);
+        }
+        if self.overlays.selected().is_some() {
+            open.push(Popover::OverlayInspector);
+        }
+        open
+    }
+
+    /// Closes what the editor holds of panel `p` (the window's own parts are the caller's).
+    fn close_popover(&mut self, p: Popover) {
+        match p {
+            Popover::Export => self.sheet_open = false,
+            Popover::Volume => {
+                self.end_drags();
+                self.sound.volume = None;
+                self.sound.stamp += 1;
+            }
+            Popover::MaskInspector => self.masks.deselect(),
+            Popover::OverlayInspector => self.select_overlay(None),
+            Popover::MicSettings | Popover::TrackMenu => {}
+        }
+        self.pushed = None;
+    }
+
+    /// One look at the panels: the one just opened stays, the others close. The window's own
+    /// switches to turn off are returned (the microphone settings, the track menu).
+    fn settle_popovers(&mut self, mic_settings: bool, track_menu: bool) -> Vec<Popover> {
+        let open = self.open_popovers(mic_settings, track_menu);
+        let (_, close) = settle(&self.popovers_seen, &open);
+        for p in &close {
+            self.close_popover(*p);
+        }
+        self.popovers_seen = open.into_iter().filter(|p| !close.contains(p)).collect();
+        close
+    }
+}
+
+impl App {
+    /// On every sync of the editor in front: a panel that has just opened closes the others.
+    pub(super) fn popovers_sync(&mut self) {
+        let ui = self.ui();
+        let sound = ui.global::<VideoSoundState>();
+        let overlays = ui.global::<OverlayState>();
+        let (mic, menu) = (sound.get_settings_open(), sound.get_track_menu() != -2);
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        let closed = e.settle_popovers(mic, menu);
+        if closed.contains(&Popover::MicSettings) {
+            sound.set_settings_open(false);
+            self.mic_test(false);
+        }
+        if closed.contains(&Popover::TrackMenu) {
+            sound.set_track_menu(-2);
+        }
+        if closed.contains(&Popover::OverlayInspector) {
+            overlays.set_menu_open(false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Popover as P;
+    use super::*;
+
+    #[test]
+    fn a_panel_that_opens_closes_every_other() {
+        // Nothing open: the export sheet opens alone.
+        assert_eq!(settle(&[], &[P::Export]), (Some(P::Export), vec![]));
+        // The microphone settings open over it: the sheet closes.
+        assert_eq!(
+            settle(&[P::Export], &[P::Export, P::MicSettings]),
+            (Some(P::MicSettings), vec![P::Export])
+        );
+        // A volume slider (by hover) over the settings and a chosen mask's inspector.
+        assert_eq!(
+            settle(
+                &[P::MicSettings, P::MaskInspector],
+                &[P::MicSettings, P::Volume, P::MaskInspector]
+            ),
+            (Some(P::Volume), vec![P::MicSettings, P::MaskInspector])
+        );
+        // Choosing a mask closes the volume slider and the track menu.
+        assert_eq!(
+            settle(
+                &[P::Volume, P::TrackMenu],
+                &[P::Volume, P::TrackMenu, P::MaskInspector]
+            ),
+            (Some(P::MaskInspector), vec![P::Volume, P::TrackMenu])
+        );
+        // The export sheet by its key over an overlay's inspector.
+        assert_eq!(
+            settle(&[P::OverlayInspector], &[P::Export, P::OverlayInspector]),
+            (Some(P::Export), vec![P::OverlayInspector])
+        );
+        // Nothing new: nothing closes; one closed by itself is simply gone.
+        assert_eq!(settle(&[P::Volume], &[P::Volume]), (None, vec![]));
+        assert_eq!(settle(&[P::Volume, P::Export], &[P::Export]), (None, vec![]));
+        // Two at once (a right click selects a mask and opens nothing else): the later kept.
+        assert_eq!(
+            settle(&[], &[P::Volume, P::TrackMenu]),
+            (Some(P::TrackMenu), vec![P::Volume])
+        );
+    }
+
+    #[test]
+    fn the_editor_closes_its_own_panels_and_keeps_the_new_one() {
+        let load = (
+            std::sync::Arc::new(std::sync::Mutex::new(super::super::Load::Reading)),
+            vuna_videoedit::CancelFlag::new(),
+        );
+        let mut e = Editor::with_load(1, "/nowhere/clip.mp4".into(), 60.0, None, load);
+        e.sheet_open = true;
+        assert!(e.settle_popovers(false, false).is_empty());
+        // The volume slider opens: the sheet goes.
+        e.sound.volume = Some(super::super::sound::VolumeOf::Original);
+        assert_eq!(e.settle_popovers(false, false), vec![P::Export]);
+        assert!(!e.sheet_open);
+        // A mask is chosen: the slider goes.
+        e.masks.add(2.0, 60.0, 720.0);
+        assert_eq!(e.settle_popovers(false, false), vec![P::Volume]);
+        assert!(e.sound.volume.is_none() && e.masks.selected().is_some());
+        // The microphone settings open (the window's switch): the mask is let go.
+        assert_eq!(e.settle_popovers(true, false), vec![P::MaskInspector]);
+        assert!(e.masks.selected().is_none());
+        // The export sheet by its key: the window is told to close the settings.
+        e.sheet_open = true;
+        assert_eq!(e.settle_popovers(true, false), vec![P::MicSettings]);
+        assert!(e.sheet_open);
+        // Still open at the next look, nothing else: nothing changes.
+        assert!(e.settle_popovers(false, false).is_empty());
+        assert!(e.sheet_open);
+    }
+}
