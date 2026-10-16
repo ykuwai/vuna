@@ -21,6 +21,8 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile.workspace = true
+# The masks' filter chains, drawn by this player in `player/vf_tests.rs`.
+vuna-videoedit.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [lints]

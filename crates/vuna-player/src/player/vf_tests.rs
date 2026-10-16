@@ -1,0 +1,258 @@
+//! The video editor's masks drawn by this player (`vf`), as the editor sets them: every style on
+//! every shape, one mask switched from a colour to a mosaic to a blur and back, on a real mpv
+//! (no window). The pictures are checked pixel by pixel: a mosaic is flat blocks, a blur is
+//! smooth but keeps the large shapes, a colour is that colour, and the corners a rounded
+//! rectangle or an ellipse leaves out are the picture. The clip is made with the ffmpeg on
+//! `PATH`; the test skips itself without one.
+
+use super::*;
+use std::process::Command;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use vuna_videoedit::mask::{Rect, filter_chain};
+use vuna_videoedit::{Mask, MaskKind, MaskShape, Picture};
+
+const W: usize = 640;
+const H: usize = 360;
+
+fn make_clip(path: &std::path::Path) -> bool {
+    // Fine checks (2 px) on a slow wave (64 px): a mosaic or a blur removes the checks, only a
+    // blur keeps the wave smooth, a mosaic makes it steps.
+    Command::new("ffmpeg")
+        .args(["-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!(
+            "nullsrc=s={W}x{H}:r=30:d=6,geq=lum='128+60*sin(2*PI*X/64)+45*(2*mod(floor(X/2)+floor(Y/2),2)-1)':cb=128:cr=128"
+        ))
+        .args(["-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p"])
+        .arg(path)
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn grab(player: &Player) -> Option<crate::Frame> {
+    let (tx, rx) = mpsc::channel();
+    player.grab_frame_with(false, move |f| {
+        let _ = tx.send(f);
+    });
+    rx.recv_timeout(Duration::from_secs(10)).ok()?.ok()
+}
+
+/// Gray levels of a frame.
+fn gray(f: &crate::Frame) -> Vec<f64> {
+    f.rgba
+        .chunks(4)
+        .map(|p| (f64::from(p[0]) + f64::from(p[1]) + f64::from(p[2])) / 3.0)
+        .collect()
+}
+
+/// Over a region (fractions of the picture): the mean difference of horizontal neighbours, the
+/// share of neighbours that are equal, the standard deviation.
+fn texture(g: &[f64], r: Rect) -> (f64, f64, f64) {
+    let (x0, x1) = ((r.x * W as f64) as usize, ((r.x + r.w) * W as f64) as usize);
+    let (y0, y1) = ((r.y * H as f64) as usize, ((r.y + r.h) * H as f64) as usize);
+    let (mut d, mut eq, mut n) = (0.0, 0usize, 0usize);
+    let mut vals = Vec::new();
+    for y in y0..y1 {
+        for x in x0..x1 - 1 {
+            let (a, b) = (g[y * W + x], g[y * W + x + 1]);
+            d += (a - b).abs();
+            eq += usize::from((a - b).abs() < 0.5);
+            n += 1;
+            vals.push(a);
+        }
+    }
+    let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+    let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / vals.len() as f64;
+    (d / n as f64, eq as f64 / n as f64, var.sqrt())
+}
+
+fn mean_rgb(f: &crate::Frame, r: Rect) -> [f64; 3] {
+    let (x0, x1) = ((r.x * W as f64) as usize, ((r.x + r.w) * W as f64) as usize);
+    let (y0, y1) = ((r.y * H as f64) as usize, ((r.y + r.h) * H as f64) as usize);
+    let mut s = [0.0; 3];
+    let mut n = 0.0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            for (c, v) in s.iter_mut().enumerate() {
+                *v += f64::from(f.rgba[(y * W + x) * 4 + c]);
+            }
+            n += 1.0;
+        }
+    }
+    s.map(|v| v / n)
+}
+
+fn vf_of(m: &Mask) -> String {
+    let pic = Picture {
+        width: W as u32,
+        height: H as u32,
+        quarter_turns: 0,
+        ten_bit: false,
+    };
+    let chain = filter_chain(std::slice::from_ref(m), &pic, 0.0, None).expect("a chain");
+    format!("@vunamasks:lavfi=graph=%{}%{chain}", chain.len())
+}
+
+/// Sets the filter as the editor does and waits until mpv draws a frame that `ok` accepts.
+fn shown(
+    player: &Player,
+    vf: &str,
+    what: &str,
+    ok: impl Fn(&crate::Frame) -> bool,
+) -> crate::Frame {
+    player.set_video_filter(vf);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let status = player.video_filter_status();
+        assert!(status.error.is_none(), "{what}: {:?}", status.error);
+        if status.ok()
+            && let Some(f) = grab(player)
+            && ok(&f)
+        {
+            return f;
+        }
+        assert!(Instant::now() < deadline, "never: {what} ({status:?})");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+const BOX: Rect = Rect {
+    x: 0.25,
+    y: 0.25,
+    w: 0.5,
+    h: 0.5,
+};
+/// Well inside the box, for every shape.
+const CORE: Rect = Rect {
+    x: 0.4,
+    y: 0.4,
+    w: 0.2,
+    h: 0.2,
+};
+/// The box's top left corner, which a rounded rectangle and an ellipse leave out.
+const CORNER: Rect = Rect {
+    x: 160.0 / W as f64,
+    y: 90.0 / H as f64,
+    w: 4.0 / W as f64,
+    h: 4.0 / H as f64,
+};
+
+#[test]
+fn every_style_on_every_shape_is_drawn_and_switching_styles_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip = dir.path().join("checks.mp4");
+    if !make_clip(&clip) {
+        eprintln!("skipped: no ffmpeg to make the clip");
+        return;
+    }
+    let player = Player::new(|| {}).expect("create player");
+    let mpv = player.mpv();
+    mpv.set_property("vo", "null").expect("vo=null");
+    mpv.set_property("ao", "null").expect("ao=null");
+    // As the app has it before a filter: hardware decoding of the kind whose frames stay on the
+    // GPU. While a filter is set it is the copy-back kind, and back afterwards.
+    mpv.set_property("hwdec", "videotoolbox").expect("hwdec");
+    player.renderer_attached();
+    player.open_with(
+        &clip,
+        OpenOptions {
+            start: Some(2.0),
+            paused: true,
+            ..OpenOptions::default()
+        },
+    );
+    let plain = {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(f) = grab(&player)
+                && f.width as usize == W
+            {
+                break f;
+            }
+            assert!(Instant::now() < deadline, "the clip never showed");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let g0 = gray(&plain);
+    let (src_d, _, _) = texture(&g0, CORE);
+    assert!(src_d > 40.0, "the clip has fine checks: {src_d}");
+
+    let colour = [40u8, 200, 90, 255];
+    for shape in [MaskShape::Rect, MaskShape::Rounded, MaskShape::Ellipse] {
+        let mut m = Mask::new(1, MaskKind::Solid { rgba: colour }, 0.0, 100.0, BOX);
+        m.shape = shape;
+        // The editor's order: a colour chosen first, then the style switched.
+        for kind in [
+            MaskKind::Solid { rgba: colour },
+            MaskKind::Mosaic { block: 16.0 },
+            MaskKind::Blur { sigma: 12.0 },
+            MaskKind::Solid { rgba: colour },
+            MaskKind::Blur { sigma: 12.0 },
+            MaskKind::Mosaic { block: 16.0 },
+        ] {
+            m.kind = kind;
+            let what = format!("{kind:?} {shape:?}");
+            let f = shown(&player, &vf_of(&m), &what, |f| {
+                let g = gray(f);
+                let (d, eq, sd) = texture(&g, CORE);
+                match kind {
+                    MaskKind::Solid { rgba } => {
+                        let c = mean_rgb(f, CORE);
+                        c.iter()
+                            .zip(rgba)
+                            .all(|(got, want)| (got - f64::from(want)).abs() < 12.0)
+                    }
+                    MaskKind::Mosaic { .. } => d < 6.0 && eq > 0.8 && sd > 8.0,
+                    MaskKind::Blur { .. } => d < 6.0 && eq < 0.8 && sd > 8.0,
+                }
+            });
+            let g = gray(&f);
+            // Outside the box: the picture as it is.
+            let outside = Rect::new(0.02, 0.02, 0.2, 0.2);
+            let (od, _, _) = texture(&g, outside);
+            let (pd, _, _) = texture(&g0, outside);
+            assert!((od - pd).abs() < 3.0, "{what}: outside changed");
+            // The corner: drawn over for a rectangle only.
+            let (cd, _, _) = texture(&g, CORNER);
+            match (shape, kind) {
+                (MaskShape::Rect, MaskKind::Solid { .. }) => {
+                    let c = mean_rgb(&f, CORNER);
+                    assert!((c[1] - 200.0).abs() < 15.0, "{what}: corner {c:?}");
+                }
+                (MaskShape::Rect, _) => assert!(cd < 15.0, "{what}: corner {cd}"),
+                _ => assert!(cd > 30.0, "{what}: the corner is the picture: {cd}"),
+            }
+        }
+    }
+    assert_eq!(
+        mpv.get_property::<String>("hwdec").unwrap(),
+        "auto-copy",
+        "copy-back decoding while a filter is set"
+    );
+
+    // A filter mpv refuses: no stale filter stays, the status says why.
+    player.set_video_filter("@vunamasks:lavfi=graph=%11%nosuchfilter");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        let s = player.video_filter_status();
+        if !s.pending {
+            break s;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        status.error.is_some() && status.applied.is_empty(),
+        "{status:?}"
+    );
+    assert_eq!(mpv.get_property::<String>("vf").unwrap_or_default(), "");
+
+    // Cleared: the picture as it is, hardware decoding back as it was.
+    player.set_video_filter("");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !player.video_filter_status().ok() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(mpv.get_property::<String>("hwdec").unwrap(), "videotoolbox");
+}
