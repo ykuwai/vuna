@@ -104,13 +104,14 @@ impl Frames {
     }
 }
 
-/// What a re-encoded piece draws: a simple chain (`-vf`), or a graph over more inputs (the
-/// overlays, given with their options) whose output is `[vout]`.
-#[derive(Default)]
-struct Filters {
-    vf: Option<String>,
-    graph: Option<String>,
-    inputs: Vec<OsString>,
+/// What a re-encoded piece draws: a chain on the source's frames (`-vf`), or a graph over more
+/// inputs (the overlays, given with their options) whose output is `[vout]`.
+enum Filters {
+    Chain(String),
+    Graph {
+        graph: String,
+        inputs: Vec<OsString>,
+    },
 }
 
 /// Where a re-encoded piece's run reads the source: the input seek (media seconds, `None`:
@@ -196,8 +197,12 @@ fn window_of(
     }
 }
 
-fn mask_error(e: crate::mask::MaskError) -> ExportError {
-    ExportError::Unsupported(e.to_string())
+/// `chain` followed by the masks' chain, when there is one.
+fn masked(chain: String, masks: Option<String>) -> String {
+    match masks {
+        Some(m) => format!("{chain},{m}"),
+        None => chain,
+    }
 }
 
 fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Result<Vec<Piece>, ExportError> {
@@ -208,7 +213,13 @@ fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Result<Vec<Piec
     let tb = index.streams[v]
         .time_base
         .unwrap_or(crate::time::TimeBase::MILLIS);
+    // The masks over `within` on frames whose time starts at 0 at media time `first` (`setpts`
+    // after `trim`), in the coded orientation (`-noautorotate`).
     let pic = crate::mask::Picture::coded(&index.streams[v]);
+    let masks = |within: (f64, f64), first: f64| {
+        crate::mask::try_labelled_chain(&plan.masks, &pic, first, Some(within), "", "")
+            .map_err(|e| ExportError::Unsupported(e.to_string()))
+    };
     let mut out = Vec::new();
     for piece in &plan.video_pieces {
         match piece {
@@ -220,30 +231,17 @@ fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Result<Vec<Piec
                 }
                 let first = frames.times[i0];
                 let duration = frames.time_or_end(i1) - first;
-                // The piece's frames start at 0 (`setpts` after `trim`), so a mask's media time
-                // is `t + first`. These frames keep the coded orientation (`-noautorotate`).
-                let masks = crate::mask::try_labelled_chain(
-                    &plan.masks,
-                    &pic,
-                    first,
-                    Some((first - EPS, first + duration)),
-                    "",
-                    "",
-                )
-                .map_err(mask_error)?;
                 let window = window_of(index, &frames, &keys, gop, i0, i1);
-                let cut = crate::graph::trim(false, window.from, window.to);
-                let base = match &masks {
-                    Some(chain) => format!("{cut},{chain}"),
-                    None => cut,
-                };
-                let filters = with_overlays(plan, index, v, base, true, first, duration);
+                let base = masked(
+                    crate::graph::trim(false, window.from, window.to),
+                    masks((first - EPS, first + duration), first)?,
+                );
                 out.push(Piece::Encode {
                     first,
                     frames: i1 - i0,
                     duration,
                     window,
-                    filters,
+                    filters: with_overlays(plan, index, v, base, first, duration),
                 });
             }
             VideoPiece::Copy(range) => {
@@ -277,27 +275,18 @@ fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Result<Vec<Piec
                     continue;
                 };
                 let first = frames.times[k];
-                // Exactly the masks the filters would draw on that frame in the body (a mask
-                // starting up to `MASK_SLACK` after it included).
-                let masks = crate::mask::try_labelled_chain(
-                    &plan.masks,
-                    &pic,
-                    first,
-                    Some(crate::mask::frame_window(first)),
-                    "",
-                    "",
-                )
-                .map_err(mask_error)?;
                 let window = window_of(index, &frames, &keys, gop, k, k + 1);
                 let frames = (*n).max(1);
-                let base = tail_filters(frames, *black, masks.as_deref(), &window);
-                let filters = with_overlays(plan, index, v, base, true, *start, *secs);
+                // Exactly the masks the filters would draw on that frame in the body (a mask
+                // starting up to `MASK_SLACK` after it included).
+                let held = masks(crate::mask::frame_window(first), first)?;
+                let base = tail_filters(frames, *black, held.as_deref(), &window);
                 out.push(Piece::Encode {
                     first,
                     frames,
                     duration: *secs,
                     window,
-                    filters,
+                    filters: with_overlays(plan, index, v, base, *start, *secs),
                 });
             }
         }
@@ -313,7 +302,6 @@ fn with_overlays(
     index: &MediaIndex,
     v: usize,
     base: String,
-    needed: bool,
     from: f64,
     duration: f64,
 ) -> Filters {
@@ -323,10 +311,7 @@ fn with_overlays(
         .filter(|o| o.at < to - EPS && o.end() > from + EPS)
         .collect();
     if shown.is_empty() {
-        return Filters {
-            vf: needed.then_some(base),
-            ..Filters::default()
-        };
+        return Filters::Chain(base);
     }
     let mut inputs: Vec<OsString> = Vec::new();
     let sources: Vec<_> = shown
@@ -348,11 +333,7 @@ fn with_overlays(
         Some(chain) => format!("[0:{v}]{base}[base];{chain}"),
         None => format!("[0:{v}]{base}[vout]"),
     };
-    Filters {
-        vf: None,
-        graph: Some(graph),
-        inputs,
-    }
+    Filters::Graph { graph, inputs }
 }
 
 /// The filters of a tail piece: its first frame alone (by its source time), from time 0, masked,
@@ -398,16 +379,15 @@ fn encode_args(
     }
     a.push("-i".into());
     a.push(source.into());
-    a.extend(filters.inputs.iter().cloned());
-    match &filters.graph {
-        Some(g) => push(&mut a, &["-filter_complex", g, "-map", "[vout]"]),
-        None => push(&mut a, &["-map", &format!("0:{v}")]),
+    match filters {
+        Filters::Graph { graph, inputs } => {
+            a.extend(inputs.iter().cloned());
+            push(&mut a, &["-filter_complex", graph, "-map", "[vout]"]);
+        }
+        Filters::Chain(vf) => push(&mut a, &["-map", &format!("0:{v}"), "-vf", vf]),
     }
     push(&mut a, &["-an", "-sn", "-dn"]);
     push(&mut a, &["-frames:v", &frames.to_string()]);
-    if let Some(f) = &filters.vf {
-        push(&mut a, &["-vf", f]);
-    }
     push(
         &mut a,
         &["-c:v", "libx264", "-preset", "medium", "-crf", "16"],
