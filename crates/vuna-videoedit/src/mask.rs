@@ -1,0 +1,763 @@
+//! Masks over parts of the picture: a mosaic, a blur or a solid colour over a rectangle, a
+//! rounded rectangle or an ellipse, for a time range, moving with keyframes.
+//!
+//! **Coordinates.** A mask's keyframes are in *display* coordinates normalised to 0..1: the
+//! picture as the viewer shows it (a phone video turned by its display matrix is upright). The
+//! filters run on frames that may still be in the coded orientation (smart pieces and the
+//! player decode with the rotation left to the renderer), so [`Picture`] says how the frames a
+//! filter sees relate to the display, and every rectangle is turned by [`Picture::to_frame`].
+//!
+//! **Time.** Keyframe times, `start` and `end` are media seconds of the source (as the edit list).
+//! Between two keyframes the rectangle moves linearly; before the first it is the first, after the
+//! last it is the last ([`Mask::rect_at`]). A mask covers the frames shown in `[start, end)`.
+//!
+//! **Filters.** [`filter_chain`] turns masks into one ffmpeg filter chain (one input, one output)
+//! used three ways: on the re-encoded pieces of an export, on the whole video of an exact export,
+//! and on mpv's `lavfi` video filter for the live preview, whose `t` is the player's position, the
+//! same media seconds. Per mask: the box that holds every keyframe's rectangle is cropped, the
+//! effect is made on it (mosaic: scaled down with area averaging and up again with nearest
+//! neighbour, so the blocks line up with the box's corner; blur: `gblur`; solid: `drawbox`), and
+//! put back with `overlay` enabled only inside the time range. A mask that never moves and is a
+//! plain rectangle is just that; any other gets an alpha made by `geq` on a small copy of the box
+//! (a few hundred pixels across), grown by one of its pixels so the edge never leaves the asked
+//! rectangle uncovered, scaled up smoothly (a soft edge of a few pixels) and merged before the
+//! overlay. A still solid rectangle is a single `drawbox`.
+//!
+//! **In the edit file.** Masks live in the sidecar under their own key, [`KEY`]:
+//! `{"version": 1, "items": [...]}`. Items this build cannot read (a newer kind of mask) and
+//! fields it does not know are kept when the list is written again.
+
+use crate::index::StreamInfo;
+use crate::sidecar::Sidecar;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::fmt::Write as _;
+
+/// The sidecar's key for the masks.
+pub const KEY: &str = "masks";
+/// The version of the masks block this build writes.
+pub const VERSION: u32 = 1;
+/// The smallest side of a mask, as a fraction of the picture.
+pub const MIN_SIDE: f64 = 0.01;
+/// The mask's alpha is drawn on a copy of its box at most this many pixels across.
+const ALPHA_SIZE: f64 = 192.0;
+/// The corner radius of a rounded rectangle, as a fraction of its shorter side.
+const ROUNDING: f64 = 0.25;
+
+/// What covers the region.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum MaskKind {
+    /// Blocks of about `block` pixels of the source picture.
+    Mosaic { block: f64 },
+    /// A Gaussian blur of `sigma` pixels.
+    Blur { sigma: f64 },
+    /// A colour; its alpha is the opacity.
+    Solid { rgba: [u8; 4] },
+}
+
+impl MaskKind {
+    /// The kind's strength, 0 for a solid colour.
+    pub fn strength(&self) -> f64 {
+        match *self {
+            MaskKind::Mosaic { block } => block,
+            MaskKind::Blur { sigma } => sigma,
+            MaskKind::Solid { .. } => 0.0,
+        }
+    }
+}
+
+/// The outline of the region.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MaskShape {
+    Rounded,
+    Ellipse,
+    /// Also what a shape this build does not know reads as.
+    #[default]
+    #[serde(other)]
+    Rect,
+}
+
+/// A rectangle normalised to the picture: `x`, `y` the top left corner, 0..1.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Rect {
+    pub fn new(x: f64, y: f64, w: f64, h: f64) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    /// Inside the picture, no side under [`MIN_SIDE`].
+    pub fn clamped(self) -> Rect {
+        let fix = |v: f64, d: f64| if v.is_finite() { v } else { d };
+        let w = fix(self.w, 0.2).clamp(MIN_SIDE, 1.0);
+        let h = fix(self.h, 0.2).clamp(MIN_SIDE, 1.0);
+        Rect {
+            x: fix(self.x, 0.0).clamp(0.0, 1.0 - w),
+            y: fix(self.y, 0.0).clamp(0.0, 1.0 - h),
+            w,
+            h,
+        }
+    }
+
+    fn lerp(a: Rect, b: Rect, f: f64) -> Rect {
+        let l = |p: f64, q: f64| p + (q - p) * f;
+        Rect {
+            x: l(a.x, b.x),
+            y: l(a.y, b.y),
+            w: l(a.w, b.w),
+            h: l(a.h, b.h),
+        }
+    }
+
+    /// The smallest rectangle holding both.
+    fn union(self, o: Rect) -> Rect {
+        let x = self.x.min(o.x);
+        let y = self.y.min(o.y);
+        Rect {
+            x,
+            y,
+            w: (self.x + self.w).max(o.x + o.w) - x,
+            h: (self.y + self.h).max(o.y + o.h) - y,
+        }
+    }
+}
+
+/// Where the mask is at time `t` (media seconds).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaskKey {
+    pub t: f64,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl MaskKey {
+    pub fn rect(&self) -> Rect {
+        Rect::new(self.x, self.y, self.w, self.h)
+    }
+
+    pub fn at(t: f64, r: Rect) -> MaskKey {
+        MaskKey {
+            t,
+            x: r.x,
+            y: r.y,
+            w: r.w,
+            h: r.h,
+        }
+    }
+}
+
+/// One mask.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mask {
+    pub id: u64,
+    pub kind: MaskKind,
+    #[serde(default)]
+    pub shape: MaskShape,
+    /// Media seconds, `start < end`.
+    pub start: f64,
+    pub end: f64,
+    /// Sorted by time, at least one.
+    pub keyframes: Vec<MaskKey>,
+    /// A soft edge of this many source pixels (0: as sharp as the alpha allows).
+    #[serde(default)]
+    pub feather: f64,
+    /// Fields written by a newer vuna, kept as they are.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Mask {
+    /// A still mask over `rect` from `start` to `end`.
+    pub fn new(id: u64, kind: MaskKind, start: f64, end: f64, rect: Rect) -> Mask {
+        Mask {
+            id,
+            kind,
+            shape: MaskShape::Rect,
+            start,
+            end,
+            keyframes: vec![MaskKey::at(start, rect.clamped())],
+            feather: 0.0,
+            extra: Map::new(),
+        }
+    }
+
+    /// Usable: a time range and at least one keyframe, all numbers finite.
+    pub fn is_valid(&self) -> bool {
+        self.start.is_finite()
+            && self.end.is_finite()
+            && self.end > self.start
+            && !self.keyframes.is_empty()
+            && self.keyframes.iter().all(|k| {
+                [k.t, k.x, k.y, k.w, k.h].iter().all(|v| v.is_finite()) && k.w > 0.0 && k.h > 0.0
+            })
+    }
+
+    /// Shown at `t`: `start <= t < end`.
+    pub fn active_at(&self, t: f64) -> bool {
+        t >= self.start && t < self.end
+    }
+
+    /// Whether the mask moves or changes size at all.
+    pub fn moves(&self) -> bool {
+        self.keyframes
+            .windows(2)
+            .any(|w| w[0].rect().clamped() != w[1].rect().clamped())
+    }
+
+    /// The rectangle at `t`: the first keyframe's before it, the last one's after it, a straight
+    /// line between two.
+    pub fn rect_at(&self, t: f64) -> Rect {
+        let k = &self.keyframes;
+        let Some(first) = k.first() else {
+            return Rect::new(0.0, 0.0, 1.0, 1.0);
+        };
+        if t <= first.t || k.len() == 1 {
+            return first.rect().clamped();
+        }
+        let i = k.partition_point(|key| key.t <= t);
+        if i >= k.len() {
+            return k[k.len() - 1].rect().clamped();
+        }
+        let (a, b) = (&k[i - 1], &k[i]);
+        let span = b.t - a.t;
+        let f = if span > 0.0 { (t - a.t) / span } else { 1.0 };
+        Rect::lerp(a.rect(), b.rect(), f.clamp(0.0, 1.0)).clamped()
+    }
+
+    /// The box every keyframe's rectangle fits in (a moving mask never leaves it).
+    pub fn bounds(&self) -> Rect {
+        self.keyframes
+            .iter()
+            .map(|k| k.rect().clamped())
+            .reduce(Rect::union)
+            .unwrap_or(Rect::new(0.0, 0.0, 1.0, 1.0))
+    }
+
+    /// Puts the mask at `rect` at time `t`: the keyframe within `tolerance` seconds of `t` is
+    /// changed, otherwise one is added there (a still mask dragged at another moment starts to
+    /// move). Returns the keyframe's index.
+    pub fn set_key(&mut self, t: f64, rect: Rect, tolerance: f64) -> usize {
+        let rect = rect.clamped();
+        if self.keyframes.is_empty() {
+            self.keyframes = vec![MaskKey::at(t, rect)];
+            return 0;
+        }
+        if let Some(i) = self
+            .keyframes
+            .iter()
+            .position(|k| (k.t - t).abs() <= tolerance)
+        {
+            let kt = self.keyframes[i].t;
+            self.keyframes[i] = MaskKey::at(kt, rect);
+            return i;
+        }
+        self.insert_key(t, rect)
+    }
+
+    /// Adds a keyframe at `t` (also to a still mask, which then starts to move).
+    pub fn insert_key(&mut self, t: f64, rect: Rect) -> usize {
+        let i = self.keyframes.partition_point(|k| k.t < t);
+        if self
+            .keyframes
+            .get(i)
+            .is_some_and(|k| (k.t - t).abs() < 1e-6)
+        {
+            self.keyframes[i] = MaskKey::at(t, rect.clamped());
+        } else {
+            self.keyframes.insert(i, MaskKey::at(t, rect.clamped()));
+        }
+        i
+    }
+
+    /// Removes keyframe `i`, never the last one left.
+    pub fn remove_key(&mut self, i: usize) -> bool {
+        if self.keyframes.len() <= 1 || i >= self.keyframes.len() {
+            return false;
+        }
+        self.keyframes.remove(i);
+        true
+    }
+
+    /// Moves the mask in time by `dt`, keyframes and all, kept inside `0..duration`.
+    pub fn shift(&mut self, dt: f64, duration: f64) {
+        let len = self.end - self.start;
+        let start = (self.start + dt).clamp(0.0, (duration - len).max(0.0));
+        let dt = start - self.start;
+        self.start = start;
+        self.end = start + len;
+        for k in &mut self.keyframes {
+            k.t += dt;
+        }
+    }
+
+    /// Sets the time range (ends swapped when needed, at least `min_len` long, inside
+    /// `0..duration`). Keyframes stay where they are.
+    pub fn set_span(&mut self, start: f64, end: f64, min_len: f64, duration: f64) {
+        let (a, b) = (start.min(end).max(0.0), start.max(end).min(duration));
+        let b = b.max((a + min_len).min(duration));
+        let a = a.min((b - min_len).max(0.0));
+        self.start = a;
+        self.end = b;
+    }
+
+    /// Keyframes sorted, rectangles inside the picture.
+    pub fn normalise(&mut self) {
+        self.keyframes.sort_by(|a, b| a.t.total_cmp(&b.t));
+        for k in &mut self.keyframes {
+            *k = MaskKey::at(k.t, k.rect().clamped());
+        }
+    }
+}
+
+// ---- the edit file ----
+
+/// The masks remembered in `sc`, those this build can read, sorted by start.
+pub fn read(sc: &Sidecar) -> Vec<Mask> {
+    let Some(items) = sc
+        .extra
+        .get(KEY)
+        .and_then(|b| b.get("items"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut out: Vec<Mask> = items
+        .iter()
+        .filter_map(|v| serde_json::from_value::<Mask>(v.clone()).ok())
+        .filter(Mask::is_valid)
+        .map(|mut m| {
+            m.normalise();
+            m
+        })
+        .collect();
+    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    out
+}
+
+/// Writes `masks` into `sc`, keeping the items it holds that this build cannot read and the
+/// block's other fields. No masks and nothing kept removes the key.
+pub fn write(sc: &mut Sidecar, masks: &[Mask]) {
+    let mut block = match sc.extra.get(KEY) {
+        Some(Value::Object(m)) => m.clone(),
+        _ => Map::new(),
+    };
+    let unknown: Vec<Value> = block
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter(|v| {
+                    serde_json::from_value::<Mask>((*v).clone())
+                        .ok()
+                        .is_none_or(|m| !m.is_valid())
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    if masks.is_empty() && unknown.is_empty() {
+        sc.extra.remove(KEY);
+        return;
+    }
+    let mut items: Vec<Value> = masks
+        .iter()
+        .filter_map(|m| serde_json::to_value(m).ok())
+        .collect();
+    items.extend(unknown);
+    let version = block
+        .get("version")
+        .and_then(Value::as_u64)
+        .map_or(VERSION, |v| (v as u32).max(VERSION));
+    block.insert("version".into(), Value::from(version));
+    block.insert("items".into(), Value::Array(items));
+    sc.extra.insert(KEY.into(), Value::Object(block));
+}
+
+// ---- the picture the filters see ----
+
+/// The frames a filter chain gets, and how they relate to the displayed picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Picture {
+    /// Size of the frames the filter gets, pixels.
+    pub width: u32,
+    pub height: u32,
+    /// The displayed picture is these frames turned clockwise by this many quarter turns.
+    pub quarter_turns: u8,
+    /// 10 bit frames: the alpha path keeps 10 bits.
+    pub ten_bit: bool,
+}
+
+/// Quarter turns clockwise from the coded frames to the display, from ffprobe's rotation
+/// (counter clockwise degrees of the display matrix).
+pub fn quarter_turns(rotation: Option<f64>) -> u8 {
+    let r = rotation.unwrap_or(0.0);
+    if !r.is_finite() {
+        return 0;
+    }
+    ((-r / 90.0).round() as i64).rem_euclid(4) as u8
+}
+
+impl Picture {
+    /// Frames as decoded, the rotation left to the player or the display matrix (smart pieces
+    /// with `-noautorotate`, mpv's filters).
+    pub fn coded(info: &StreamInfo) -> Picture {
+        Picture {
+            width: info.width.unwrap_or(0),
+            height: info.height.unwrap_or(0),
+            quarter_turns: quarter_turns(info.rotation),
+            ten_bit: is_ten_bit(info),
+        }
+    }
+
+    /// Frames already turned upright (ffmpeg's automatic rotation, as in an exact export).
+    pub fn displayed(info: &StreamInfo) -> Picture {
+        let q = quarter_turns(info.rotation);
+        let (w, h) = (info.width.unwrap_or(0), info.height.unwrap_or(0));
+        let (width, height) = if q % 2 == 1 { (h, w) } else { (w, h) };
+        Picture {
+            width,
+            height,
+            quarter_turns: 0,
+            ten_bit: is_ten_bit(info),
+        }
+    }
+
+    /// The display size: the frames turned.
+    pub fn display_size(&self) -> (u32, u32) {
+        if self.quarter_turns % 2 == 1 {
+            (self.height, self.width)
+        } else {
+            (self.width, self.height)
+        }
+    }
+
+    /// A rectangle in display coordinates, in the coordinates of these frames.
+    pub fn to_frame(&self, r: Rect) -> Rect {
+        match self.quarter_turns % 4 {
+            1 => Rect::new(r.y, 1.0 - (r.x + r.w), r.h, r.w),
+            2 => Rect::new(1.0 - (r.x + r.w), 1.0 - (r.y + r.h), r.w, r.h),
+            3 => Rect::new(1.0 - (r.y + r.h), r.x, r.h, r.w),
+            _ => r,
+        }
+    }
+
+    /// A point of these frames (normalised), in display coordinates.
+    pub fn frame_to_display(&self, x: f64, y: f64) -> (f64, f64) {
+        match self.quarter_turns % 4 {
+            1 => (1.0 - y, x),
+            2 => (1.0 - x, 1.0 - y),
+            3 => (y, 1.0 - x),
+            _ => (x, y),
+        }
+    }
+}
+
+fn is_ten_bit(info: &StreamInfo) -> bool {
+    info.pix_fmt
+        .as_deref()
+        .is_some_and(|p| p.contains("10le") || p.contains("10be"))
+}
+
+// ---- filters ----
+
+/// A box in whole pixels of the filter's frames: even corners (4:2:0 chroma), inside the frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PixelBox {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+fn pixel_box(r: Rect, fw: u32, fh: u32) -> Option<PixelBox> {
+    // Even sizes too: `crop` rounds an odd size of a 4:2:0 frame down, and the alpha must match.
+    let (fw, fh) = (fw & !1, fh & !1);
+    let even_down = |v: f64| ((v / 2.0).floor() * 2.0).max(0.0) as u32;
+    let even_up = |v: f64, limit: u32| (((v / 2.0).ceil() * 2.0) as u32).min(limit);
+    let x = even_down(r.x * f64::from(fw)).min(fw.saturating_sub(2));
+    let y = even_down(r.y * f64::from(fh)).min(fh.saturating_sub(2));
+    let x2 = even_up((r.x + r.w) * f64::from(fw), fw).max(x + 2).min(fw);
+    let y2 = even_up((r.y + r.h) * f64::from(fh), fh).max(y + 2).min(fh);
+    (x2 > x && y2 > y).then(|| PixelBox {
+        x,
+        y,
+        w: x2 - x,
+        h: y2 - y,
+    })
+}
+
+/// A number for a filter argument: no exponent, a few decimals.
+fn num(v: f64) -> String {
+    let s = format!("{v:.6}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" || s.is_empty() {
+        "0".into()
+    } else {
+        s.into()
+    }
+}
+
+/// A value that moves along the keyframes, as an expression of the media time held in
+/// `ld(0)`: `(t, value)` pairs sorted by time.
+fn piecewise(points: &[(f64, f64)]) -> String {
+    let Some(&(_, first)) = points.first() else {
+        return "0".into();
+    };
+    if points.iter().all(|p| (p.1 - first).abs() < 1e-6) {
+        return num(first);
+    }
+    let mut out = String::new();
+    let mut closing = 0;
+    for w in points.windows(2) {
+        let ((t0, v0), (t1, v1)) = (w[0], w[1]);
+        let span = (t1 - t0).max(1e-6);
+        let seg = format!(
+            "{}+({})*clip((ld(0)-{})/{},0,1)",
+            num(v0),
+            num(v1 - v0),
+            num(t0),
+            num(span)
+        );
+        let _ = write!(out, "if(lte(ld(0),{}),{seg},", num(t1));
+        closing += 1;
+    }
+    out.push_str(&num(points[points.len() - 1].1));
+    out.push_str(&")".repeat(closing));
+    out
+}
+
+/// The `enable` expression for frames shown in `[start, end)` media seconds, with the filter's
+/// `t` being media seconds minus `offset`.
+fn enable(start: f64, end: f64, offset: f64) -> String {
+    // A frame's time comes rounded from its ticks: a hair of slack at the start.
+    format!(
+        "gte(t,{})*lt(t,{})",
+        num(start - offset - 0.0005),
+        num(end - offset - 0.0005)
+    )
+}
+
+fn effect(kind: &MaskKind, b: PixelBox) -> String {
+    match *kind {
+        MaskKind::Mosaic { block } => {
+            let block = block.max(2.0);
+            let nw = ((f64::from(b.w) / block).round() as u32).max(1);
+            let nh = ((f64::from(b.h) / block).round() as u32).max(1);
+            format!(
+                "scale={nw}:{nh}:flags=area,scale={}:{}:flags=neighbor",
+                b.w, b.h
+            )
+        }
+        MaskKind::Blur { sigma } => format!("gblur=sigma={}:steps=3", num(sigma.clamp(0.5, 200.0))),
+        MaskKind::Solid { rgba } => format!(
+            "drawbox=x=0:y=0:w=iw:h=ih:color=0x{:02X}{:02X}{:02X}:t=fill",
+            rgba[0], rgba[1], rgba[2]
+        ),
+    }
+}
+
+/// The filters of one mask: from `input` (a label like `[x]`, or empty for the chain's own
+/// input) to `output` (a label, or empty).
+fn mask_filters(
+    m: &Mask,
+    i: usize,
+    pic: &Picture,
+    offset: f64,
+    input: &str,
+    output: &str,
+) -> Option<String> {
+    let (fw, fh) = (pic.width, pic.height);
+    if fw < 2 || fh < 2 || !m.is_valid() {
+        return None;
+    }
+    let bounds = pic.to_frame(m.bounds());
+    // A soft edge reaches out beyond the rectangle.
+    let pad_x = m.feather.max(0.0) * 2.0 / f64::from(fw);
+    let pad_y = m.feather.max(0.0) * 2.0 / f64::from(fh);
+    let padded = Rect::new(
+        (bounds.x - pad_x).max(0.0),
+        (bounds.y - pad_y).max(0.0),
+        (bounds.w + 2.0 * pad_x).min(1.0),
+        (bounds.h + 2.0 * pad_y).min(1.0),
+    );
+    let b = pixel_box(padded, fw, fh)?;
+    let en = enable(m.start, m.end, offset);
+    let still = !m.moves() && m.shape == MaskShape::Rect && m.feather <= 0.0;
+    let alpha = match m.kind {
+        MaskKind::Solid { rgba } => f64::from(rgba[3]) / 255.0,
+        _ => 1.0,
+    };
+    if still && let MaskKind::Solid { rgba } = m.kind {
+        return Some(format!(
+            "{input}drawbox=x={}:y={}:w={}:h={}:color=0x{:02X}{:02X}{:02X}@{}:t=fill:enable='{en}'{output}",
+            b.x,
+            b.y,
+            b.w,
+            b.h,
+            rgba[0],
+            rgba[1],
+            rgba[2],
+            num(alpha)
+        ));
+    }
+    let (a, c, f) = (format!("[m{i}a]"), format!("[m{i}c]"), format!("[m{i}f]"));
+    let crop = format!("crop={}:{}:{}:{}", b.w, b.h, b.x, b.y);
+    let fx = effect(&m.kind, b);
+    let overlay_format = if pic.ten_bit { "yuv420p10" } else { "yuv420" };
+    if still {
+        return Some(format!(
+            "{input}split{a}{c};{c}{crop},{fx}{f};{a}{f}overlay=x={}:y={}:format={overlay_format}:enable='{en}'{output}",
+            b.x, b.y
+        ));
+    }
+    // The alpha, drawn on a small copy of the box: `k` frame pixels to one of its pixels.
+    let k = (f64::from(b.w.max(b.h)) / ALPHA_SIZE).ceil().max(1.0);
+    let mw = ((f64::from(b.w) / k).ceil() as u32).max(1);
+    let mh = ((f64::from(b.h) / k).ceil() as u32).max(1);
+    let (sx, sy) = (
+        f64::from(b.w) / f64::from(mw),
+        f64::from(b.h) / f64::from(mh),
+    );
+    let grow_x = sx + 2.0 * m.feather.max(0.0);
+    let grow_y = sy + 2.0 * m.feather.max(0.0);
+    let key_px = |key: &MaskKey| {
+        let r = pic.to_frame(key.rect().clamped());
+        let (x, y) = (
+            r.x * f64::from(fw) - f64::from(b.x),
+            r.y * f64::from(fh) - f64::from(b.y),
+        );
+        let (w, h) = (r.w * f64::from(fw), r.h * f64::from(fh));
+        (x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0)
+    };
+    let px: Vec<(f64, (f64, f64, f64, f64))> =
+        m.keyframes.iter().map(|k| (k.t, key_px(k))).collect();
+    let series = |pick: fn(&(f64, f64, f64, f64)) -> f64| -> String {
+        piecewise(&px.iter().map(|(t, v)| (*t, pick(v))).collect::<Vec<_>>())
+    };
+    let (cx, cy, hw, hh) = (
+        series(|v| v.0),
+        series(|v| v.1),
+        series(|v| v.2),
+        series(|v| v.3),
+    );
+    let shape = match m.shape {
+        MaskShape::Rect => "lte(ld(5),ld(3))*lte(ld(6),ld(4))".to_string(),
+        MaskShape::Ellipse => {
+            "lte(pow(ld(5)/max(ld(3),0.001),2)+pow(ld(6)/max(ld(4),0.001),2),1)".to_string()
+        }
+        MaskShape::Rounded => format!(
+            "st(7,{}*min(ld(3),ld(4)));lte(ld(5),ld(3))*lte(ld(6),ld(4))*lte(pow(max(ld(5)-ld(3)+ld(7),0),2)+pow(max(ld(6)-ld(4)+ld(7),0),2),pow(ld(7),2))",
+            num(ROUNDING)
+        ),
+    };
+    let value = num((255.0 * alpha).round());
+    let expr = format!(
+        "st(0,T+{off});st(1,{cx});st(2,{cy});st(3,{hw}+{gx});st(4,{hh}+{gy});st(5,abs((X+0.5)*{sx}-ld(1)));st(6,abs((Y+0.5)*{sy}-ld(2)));{shape}*{value}",
+        off = num(offset),
+        gx = num(grow_x),
+        gy = num(grow_y),
+        sx = num(sx),
+        sy = num(sy),
+    );
+    let soften = if m.feather > 0.0 {
+        format!(",gblur=sigma={}", num((m.feather / k).max(0.3)))
+    } else {
+        String::new()
+    };
+    let (d, al, x) = (format!("[m{i}d]"), format!("[m{i}m]"), format!("[m{i}x]"));
+    let alpha_format = if pic.ten_bit {
+        "yuva420p10le"
+    } else {
+        "yuva420p"
+    };
+    Some(format!(
+        "{input}split{a}{c};{c}{crop},split{f}{d};{f}{fx},format={alpha_format}[m{i}e];\
+         {d}scale={mw}:{mh},format=gray,geq=lum='{expr}':enable='{en}'{soften},scale={}:{}:flags=bilinear{al};\
+         [m{i}e]{al}alphamerge{x};{a}{x}overlay=x={}:y={}:format={overlay_format}:enable='{en}'{output}",
+        b.w, b.h, b.x, b.y
+    ))
+}
+
+/// The filter chain that draws `masks` (those overlapping `within`, media seconds, when given)
+/// on frames described by `pic`, whose filter time `t` is media seconds minus `offset`. One
+/// input and one output, unlabelled, as `-vf` and mpv's `lavfi` take it; [`labelled_chain`]
+/// gives it labels for a `-filter_complex`. `None` when no mask is drawn.
+pub fn filter_chain(
+    masks: &[Mask],
+    pic: &Picture,
+    offset: f64,
+    within: Option<(f64, f64)>,
+) -> Option<String> {
+    labelled_chain(masks, pic, offset, within, "", "")
+}
+
+/// [`filter_chain`] from the label `input` to the label `output` (each like `[v]`, or empty).
+pub fn labelled_chain(
+    masks: &[Mask],
+    pic: &Picture,
+    offset: f64,
+    within: Option<(f64, f64)>,
+    input: &str,
+    output: &str,
+) -> Option<String> {
+    let chosen: Vec<&Mask> = masks
+        .iter()
+        .filter(|m| m.is_valid())
+        .filter(|m| within.is_none_or(|(a, b)| m.start < b && m.end > a))
+        .collect();
+    let mut parts: Vec<String> = Vec::new();
+    let mut drawn = false;
+    let n = chosen.len();
+    for (i, m) in chosen.iter().enumerate() {
+        let from = if i == 0 {
+            input.to_string()
+        } else {
+            format!("[m{}o]", i - 1)
+        };
+        let to = if i + 1 == n {
+            output.to_string()
+        } else {
+            format!("[m{i}o]")
+        };
+        match mask_filters(m, i, pic, offset, &from, &to) {
+            Some(f) => {
+                drawn = true;
+                parts.push(f);
+            }
+            // Keeps the chain connected: a mask that draws nothing passes its frames on.
+            None => parts.push(format!("{from}null{to}")),
+        }
+    }
+    drawn.then(|| parts.join(";"))
+}
+
+/// The media time ranges the masks cover, sorted and merged.
+pub fn covered(masks: &[Mask]) -> Vec<(f64, f64)> {
+    let mut v: Vec<(f64, f64)> = masks
+        .iter()
+        .filter(|m| m.is_valid())
+        .map(|m| (m.start, m.end))
+        .collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for (a, b) in v {
+        match out.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

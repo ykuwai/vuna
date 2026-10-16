@@ -316,6 +316,8 @@ pub(super) enum VideoEncoder {
     X264,
     X265,
     Vp9,
+    /// Apple's encoder, when libx264 is missing (at a bit rate above the source's).
+    VideoToolbox,
 }
 
 fn is_10bit(info: &StreamInfo) -> bool {
@@ -354,9 +356,19 @@ pub(super) fn exact_video_encoder(
     }
     if caps.libx264 {
         Ok(VideoEncoder::X264)
+    } else if caps.h264_videotoolbox && !is_10bit(info) {
+        Ok(VideoEncoder::VideoToolbox)
     } else {
-        Err("this ffmpeg has no libx264 encoder".into())
+        Err("this ffmpeg has no libx264 or h264_videotoolbox encoder".into())
     }
+}
+
+/// The bit rate for an encoder that cannot aim at a quality: half again the source's video
+/// rate, at least 2 Mbit/s.
+fn target_bit_rate(index: &MediaIndex, video: usize) -> u64 {
+    let bytes: u64 = index.packets[video].iter().map(|p| u64::from(p.size)).sum();
+    let rate = bytes as f64 * 8.0 / index.duration_secs.max(0.1);
+    (rate * 1.5).max(2e6) as u64
 }
 
 fn known(tag: &Option<String>) -> Option<&str> {
@@ -407,25 +419,38 @@ fn exact_graph(plan: &ExportPlan, index: &MediaIndex, video: usize, first_clip: 
         let (cut, _) = mix::cut_graph(m, "mix", &format!("a{k}t"));
         g.push_str(&cut);
     }
-    let sources: Vec<(String, &str, &str, &str, String)> = std::iter::once((
-        format!("0:{video}"),
-        "split",
-        "trim",
-        "setpts",
-        "v".to_string(),
-    ))
-    .chain(audio.iter().enumerate().filter_map(|(k, s)| {
-        s.map(|s| {
-            (
-                format!("0:{s}"),
-                "asplit",
-                "atrim",
-                "asetpts",
-                format!("a{k}"),
-            )
-        })
-    }))
-    .collect();
+    // Masks are drawn on the whole video first. ffmpeg has turned the frames upright, and with
+    // `-copyts` their time is the source's own: media seconds plus the start.
+    let masked = crate::mask::labelled_chain(
+        &plan.masks,
+        &crate::mask::Picture::displayed(&index.streams[video]),
+        -offset,
+        None,
+        &format!("[0:{video}]"),
+        "[vmask]",
+    );
+    let video_input = match masked {
+        Some(chain) => {
+            g.push_str(&chain);
+            g.push(';');
+            "vmask".to_string()
+        }
+        None => format!("0:{video}"),
+    };
+    let sources: Vec<(String, &str, &str, &str, String)> =
+        std::iter::once((video_input, "split", "trim", "setpts", "v".to_string()))
+            .chain(audio.iter().enumerate().filter_map(|(k, s)| {
+                s.map(|s| {
+                    (
+                        format!("0:{s}"),
+                        "asplit",
+                        "atrim",
+                        "asetpts",
+                        format!("a{k}"),
+                    )
+                })
+            }))
+            .collect();
     for (input, split, trim, setpts, name) in &sources {
         let src = if n > 1 {
             g.push_str(&format!("[{input}]{split}={n}"));
@@ -541,6 +566,17 @@ pub(super) fn exact_args(
         VideoEncoder::Vp9 => push(
             &mut args,
             &["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0"],
+        ),
+        VideoEncoder::VideoToolbox => push(
+            &mut args,
+            &[
+                "-c:v",
+                "h264_videotoolbox",
+                "-b:v",
+                &target_bit_rate(index, video).to_string(),
+                "-profile:v",
+                "high",
+            ],
         ),
     }
     push(&mut args, &["-pix_fmt", pix_fmt(info)]);

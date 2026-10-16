@@ -12,6 +12,7 @@
 //! | The name of the new file | [`naming`] |
 //! | Audio peaks for the strip's waveform | [`PeakBuilder`], [`Ffmpeg::waveform`] |
 //! | An edit remembered next to its video, and the list of edited videos | [`sidecar`], [`EditStore`] |
+//! | Mosaic, blur or colour over moving parts of the picture, and their filters | [`mask`], [`plan_with_masks`] |
 //!
 //! Times. The UI and the edit list speak *media seconds*: 0 is the start of the file as mpv's
 //! `time-pos` shows it, which is the container's `start_time` (an MPEG-TS file often starts at
@@ -33,6 +34,7 @@ pub mod ffmpeg;
 pub mod index;
 pub mod job;
 pub mod leftovers;
+pub mod mask;
 pub mod naming;
 pub mod peaks;
 pub mod plan;
@@ -46,14 +48,15 @@ pub use backend::{
     VerifyReport,
 };
 pub use edl::{EditList, Segment};
-pub use ffmpeg::Ffmpeg;
+pub use ffmpeg::{Ffmpeg, RgbFrame};
 pub use index::{Chapter, IndexError, MediaIndex, NO_TS, Packet, StreamInfo, StreamKind};
 pub use job::ExportJob;
 pub use leftovers::TempLedger;
+pub use mask::{Mask, MaskKey, MaskKind, MaskShape, Picture};
 pub use peaks::{PeakBuilder, Peaks};
 pub use plan::{
     AudioMix, ExportPlan, KeptPlan, PacketRange, PlanError, PlanOptions, PlanWarning, Precision,
-    Selector, StartSnap, StreamPlan, VideoPiece, plan,
+    Selector, StartSnap, StreamPlan, VideoPiece, encoded_seconds, plan, plan_with_masks,
 };
 pub use sidecar::{EditState, Sidecar};
 pub use store::{EditStore, IndexEntry, Listed};

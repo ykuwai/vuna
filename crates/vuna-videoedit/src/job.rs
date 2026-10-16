@@ -214,6 +214,7 @@ mod tests {
                 warnings: Vec::new(),
                 identity: false,
                 audio_mix: None,
+                masks: Vec::new(),
             },
             dest_dir: None,
             temps: ledger,

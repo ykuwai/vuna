@@ -33,3 +33,5 @@ The photo editor's icons are drawn by hand in the same style and licence: `crop.
 `grid-view-fill.svg` and `refresh.svg` (the folder page's grid and list switch, which uses `view-list-fill.svg` for the list, and reload) are Material Symbols Rounded 400 (`grid_view`, `refresh`) from the same package.
 
 `mic-fill.svg` (the video editor's "record this part" button) is the Material Symbols `mic` glyph, filled, under the same licence.
+
+The video editor's masks are drawn by hand in the same style and licence: `mask-mosaic.svg` (a frame with two filled blocks, the mask tool and the mosaic style), `mask-blur.svg` (a dot ringed by smaller dots), `mask-solid.svg` (a filled frame), `shape-rect.svg`, `shape-rounded.svg` and `shape-ellipse.svg` (the outlines a mask can have) and `eyedropper.svg` (a pipette, picking a colour from the picture).
