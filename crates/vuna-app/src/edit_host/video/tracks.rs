@@ -204,20 +204,14 @@ impl App {
 /// Connects the track headers' callbacks.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<VideoSoundState>();
-    let a = app.clone();
-    st.on_track_mute(move |id| a.borrow_mut().track_mute(id));
-    let a = app.clone();
-    st.on_track_solo(move |id, only| a.borrow_mut().track_solo(id, only));
-    let a = app.clone();
-    st.on_track_rename(move |id, name| a.borrow_mut().track_rename(id, &name));
-    let a = app.clone();
-    st.on_track_delete(move |id| a.borrow_mut().track_delete(id));
-    let a = app.clone();
-    st.on_track_add(move |index| a.borrow_mut().track_add(index));
-    let a = app.clone();
-    st.on_track_move(move |id, by| a.borrow_mut().track_move(id, by));
-    let a = app.clone();
-    st.on_track_arm(move |id| a.borrow_mut().track_arm(id));
+    on!(app, st.on_track_mute, |a, id| a.track_mute(id));
+    on!(app, st.on_track_solo, |a, id, only| a.track_solo(id, only));
+    on!(app, st.on_track_rename, |a, id, name| a
+        .track_rename(id, &name));
+    on!(app, st.on_track_delete, |a, id| a.track_delete(id));
+    on!(app, st.on_track_add, |a, index| a.track_add(index));
+    on!(app, st.on_track_move, |a, id, by| a.track_move(id, by));
+    on!(app, st.on_track_arm, |a, id| a.track_arm(id));
 }
 
 #[cfg(test)]

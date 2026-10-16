@@ -687,24 +687,18 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let pages = ui.global::<VideoEditsState>();
     push_edit_flags(ui);
     pages.set_archive_open(app.borrow().prefs.borrow().video_edits_archive_open);
-    let a = app.clone();
-    pages.on_open(move |row| a.borrow_mut().video_edits_open(row));
-    let a = app.clone();
-    pages.on_archive(move |row| a.borrow_mut().video_edits_archive(row));
-    let a = app.clone();
-    pages.on_forget(move |row| a.borrow_mut().video_edits_forget(row));
-    let a = app.clone();
-    pages.on_discard(move |row| a.borrow_mut().video_edits_discard(row));
-    let a = app.clone();
-    pages.on_ask_discard(move |row| a.borrow_mut().video_edits_ask_discard(row));
-    let a = app.clone();
-    pages.on_set_sort(move |index| a.borrow_mut().video_edits_set_sort(index));
-    let a = app.clone();
-    pages.on_archive_toggled(move |open| a.borrow_mut().video_edits_archive_toggled(open));
-    let a = app.clone();
-    pages.on_menu(move |row, x, y| {
-        a.borrow_mut()
-            .open_menu(crate::app::MenuKind::VideoEdit, row, 0, x, y)
+    on!(app, pages.on_open, |a, row| a.video_edits_open(row));
+    on!(app, pages.on_archive, |a, row| a.video_edits_archive(row));
+    on!(app, pages.on_forget, |a, row| a.video_edits_forget(row));
+    on!(app, pages.on_discard, |a, row| a.video_edits_discard(row));
+    on!(app, pages.on_ask_discard, |a, row| a
+        .video_edits_ask_discard(row));
+    on!(app, pages.on_set_sort, |a, index| a
+        .video_edits_set_sort(index));
+    on!(app, pages.on_archive_toggled, |a, open| a
+        .video_edits_archive_toggled(open));
+    on!(app, pages.on_menu, |a, row, x, y| {
+        a.open_menu(crate::app::MenuKind::VideoEdit, row, 0, x, y)
     });
 }
 

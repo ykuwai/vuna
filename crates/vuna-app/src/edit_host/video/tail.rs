@@ -215,8 +215,7 @@ fn mode_index(mode: TailMode) -> i32 {
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<VideoTailState>();
     st.set_mode(mode_index(setting()));
-    let a = app.clone();
-    st.on_set_mode(move |i| a.borrow_mut().set_tail_mode(i));
+    on!(app, st.on_set_mode, |a, i| a.set_tail_mode(i));
 }
 
 #[cfg(test)]

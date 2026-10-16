@@ -626,86 +626,62 @@ impl App {
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<VideoSoundState>();
     push_settings(ui);
-    let a = app.clone();
-    st.on_clip_press(move |id, edge, t| a.borrow_mut().clip_press(id, edge, f64::from(t)));
-    let a = app.clone();
-    st.on_clip_drag(move |t, row| a.borrow_mut().clip_drag(f64::from(t), row));
-    let a = app.clone();
-    st.on_clip_release(move || a.borrow_mut().clip_release());
-    let a = app.clone();
-    st.on_clip_set_replace(move |on| a.borrow_mut().clip_set_replace(on));
-    let a = app.clone();
-    st.on_clip_delete(move || {
-        let mut app = a.borrow_mut();
-        if let Some(e) = app.front_editor_mut() {
+    on!(app, st.on_clip_press, |a, id, edge, t| a.clip_press(
+        id,
+        edge,
+        f64::from(t)
+    ));
+    on!(app, st.on_clip_drag, |a, t, row| a
+        .clip_drag(f64::from(t), row));
+    on!(app, st.on_clip_release, |a| a.clip_release());
+    on!(app, st.on_clip_set_replace, |a, on| a.clip_set_replace(on));
+    on!(app, st.on_clip_delete, |a| {
+        if let Some(e) = a.front_editor_mut() {
             e.delete_selected_clip();
         }
-        app.video_edit_sync();
+        a.video_edit_sync();
     });
-    let a = app.clone();
-    st.on_show_volume(move |kind, id| {
-        a.borrow_mut().open_volume_of(match kind {
+    on!(app, st.on_show_volume, |a, kind, id| {
+        a.open_volume_of(match kind {
             0 => VolumeOf::Original,
             1 => VolumeOf::Clip(id.max(0) as u64),
             _ => VolumeOf::Track(id.max(0) as u64),
         })
     });
-    let a = app.clone();
-    st.on_close_volume(move || a.borrow_mut().close_volume());
-    let a = app.clone();
-    st.on_volume_begin(move || a.borrow_mut().volume_begin());
-    let a = app.clone();
-    st.on_volume_set(move |db| a.borrow_mut().volume_set(f64::from(db)));
-    let a = app.clone();
-    st.on_volume_end(move || a.borrow_mut().volume_end());
-    let a = app.clone();
-    st.on_volume_reset(move || a.borrow_mut().volume_reset());
-    let a = app.clone();
-    st.on_volume_mute(move || a.borrow_mut().volume_mute());
-    let a = app.clone();
-    st.on_record(move || a.borrow_mut().video_edit_record());
-    let a = app.clone();
-    st.on_add_sound(move || a.borrow_mut().video_edit_add_sound());
-    let a = app.clone();
-    st.on_stop_recording(move || {
-        a.borrow_mut().video_edit_stop_recording();
+    on!(app, st.on_close_volume, |a| a.close_volume());
+    on!(app, st.on_volume_begin, |a| a.volume_begin());
+    on!(app, st.on_volume_set, |a, db| a.volume_set(f64::from(db)));
+    on!(app, st.on_volume_end, |a| a.volume_end());
+    on!(app, st.on_volume_reset, |a| a.volume_reset());
+    on!(app, st.on_volume_mute, |a| a.volume_mute());
+    on!(app, st.on_record, |a| a.video_edit_record());
+    on!(app, st.on_add_sound, |a| a.video_edit_add_sound());
+    on!(app, st.on_stop_recording, |a| {
+        a.video_edit_stop_recording();
     });
-    let a = app.clone();
-    st.on_set_take_replace(move |on| a.borrow_mut().set_take_replace(on));
-    let a = app.clone();
-    st.on_set_hear_video(move |on| a.borrow_mut().set_hear_video(on));
-    let a = app.clone();
-    st.on_set_pre_roll(move |secs| a.borrow_mut().set_pre_roll(f64::from(secs)));
-    let a = app.clone();
-    st.on_set_delay_ms(move |ms| a.borrow_mut().set_delay_ms(ms));
-    let a = app.clone();
-    st.on_set_loudest(move |on| a.borrow_mut().set_loudest(on));
-    let a = app.clone();
-    st.on_add_recovered(move || a.borrow_mut().video_edit_add_recovered());
-    let a = app.clone();
-    st.on_open_settings(move || {
-        let mut app = a.borrow_mut();
-        app.show_mics();
-        app.list_mics();
+    on!(app, st.on_set_take_replace, |a, on| a.set_take_replace(on));
+    on!(app, st.on_set_hear_video, |a, on| a.set_hear_video(on));
+    on!(app, st.on_set_pre_roll, |a, secs| a
+        .set_pre_roll(f64::from(secs)));
+    on!(app, st.on_set_delay_ms, |a, ms| a.set_delay_ms(ms));
+    on!(app, st.on_set_loudest, |a, on| a.set_loudest(on));
+    on!(app, st.on_add_recovered, |a| a.video_edit_add_recovered());
+    on!(app, st.on_open_settings, |a| {
+        a.show_mics();
+        a.list_mics();
         // The meter starts with the sheet when the microphone may be used without asking.
         if vuna_record::microphone_permission() != vuna_record::MicPermission::NotDetermined {
-            app.mic_test(true);
+            a.mic_test(true);
         }
         // The other panels close.
-        app.video_edit_sync();
+        a.video_edit_sync();
     });
-    let a = app.clone();
-    st.on_panel_opened(move || a.borrow_mut().video_edit_sync());
-    let a = app.clone();
-    st.on_mics_ready(move || a.borrow_mut().show_mics());
-    let a = app.clone();
-    st.on_mic_test(move |on| a.borrow_mut().mic_test(on));
-    let a = app.clone();
-    st.on_choose_mic(move |row| a.borrow_mut().choose_mic(row));
-    let a = app.clone();
-    st.on_dismiss_message(move || {
-        a.borrow_mut()
-            .with_sound(|e| e.sound.say(Message::None, String::new()));
+    on!(app, st.on_panel_opened, |a| a.video_edit_sync());
+    on!(app, st.on_mics_ready, |a| a.show_mics());
+    on!(app, st.on_mic_test, |a, on| a.mic_test(on));
+    on!(app, st.on_choose_mic, |a, row| a.choose_mic(row));
+    on!(app, st.on_dismiss_message, |a| {
+        a.with_sound(|e| e.sound.say(Message::None, String::new()));
     });
 }
 
