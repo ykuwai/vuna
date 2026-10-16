@@ -412,7 +412,9 @@ impl App {
             return;
         }
         self.slot_mut().want_edit = Some((crate::folder::canonical(path), Instant::now()));
-        self.open_in_new_tab(path);
+        // An edit opens at the start of the video, never at a saved position nor with the
+        // "Continued from" cue (Settings, Playback: videos in the editor are not affected).
+        self.open_in_new_tab_at(path, 0.0);
         self.video_edit_sync();
     }
 

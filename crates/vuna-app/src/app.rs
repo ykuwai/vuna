@@ -1106,21 +1106,28 @@ impl App {
             .iter()
             .position(|t| t.loaded && t.path.as_deref() == Some(wanted.as_path()))
         {
+            let forced = self.start_override_for(&wanted);
             // Opened in the background and never shown: asked for now, it plays (the open that
-            // waits for the tab's first frame is replaced by one that isn't paused).
-            if let Some(start) = self.tabs[i].waiting_at.take() {
+            // waits for the tab's first frame is replaced by one that isn't paused), from the
+            // start a menu row forced if there is one (no seek racing the load).
+            let reopened = if let Some(start) = self.tabs[i].waiting_at.take() {
                 self.tabs[i].apply(PlayerCommand::Open {
                     path: wanted.clone(),
-                    start: Some(start),
+                    start: Some(forced.unwrap_or(start)),
                 });
-            }
+                true
+            } else {
+                false
+            };
             self.activate_tab(i);
             // "Continue from 12:34" / "Play from the beginning" on a video already open here:
             // that tab goes there and plays (the open that would have honoured it is not made).
-            if let Some(at) = self.start_override_for(&wanted) {
+            if let Some(at) = forced {
                 self.dismiss_resume_offer();
-                self.apply(PlayerCommand::Seek(SeekTarget::Absolute(at)));
-                self.apply(PlayerCommand::Play);
+                if !reopened {
+                    self.apply(PlayerCommand::Seek(SeekTarget::Absolute(at)));
+                    self.apply(PlayerCommand::Play);
+                }
                 return;
             }
             // A video that was watched to the end starts over, like YouTube.

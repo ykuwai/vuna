@@ -56,6 +56,15 @@ impl App {
         self.resume_override = None;
     }
 
+    /// Opens `path` as `open_in_new_tab` does, starting at `at` whatever the setting says (and
+    /// so with no cue): the Video editing page's "Open and carry on editing".
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
+    pub(crate) fn open_in_new_tab_at(&mut self, path: &Path, at: f64) {
+        self.resume_override = Some((canonical(path), at));
+        self.open_in_new_tab(path);
+        self.resume_override = None;
+    }
+
     /// "Ask me": the video in tab `tab` started at `at`; the window says so for a few seconds
     /// and offers "Start over". Playback is never held up for the answer.
     pub(super) fn offer_start_over(&mut self, tab: TabId, at: f64) {
@@ -105,7 +114,7 @@ impl App {
 
     /// The player in front, when a video is: the photo overlay's while it plays one (it shows
     /// over Home), else the active tab's when Home and the other pages are not in front.
-    fn front_tab_id(&self) -> Option<TabId> {
+    pub(super) fn front_tab_id(&self) -> Option<TabId> {
         let overlay = self
             .overlay_video_live()
             .then(|| self.overlay_video.as_ref().map(|ov| ov.tab.id))
@@ -127,6 +136,12 @@ impl App {
 /// active tab's (`active`) unless Home is in front.
 fn cue_front(overlay: Option<TabId>, showing_home: bool, active: Option<TabId>) -> Option<TabId> {
     overlay.or(if showing_home { None } else { active })
+}
+
+/// Whether an open into the player `into` ends the cue of `cue`, with `front` the player in
+/// front: only an open into the cue's own player or into the one in front does.
+pub(super) fn open_ends_cue(into: Option<TabId>, front: Option<TabId>, cue: Option<TabId>) -> bool {
+    into.is_some() && (into == cue || into == front)
 }
 
 /// Whether a command of the user's moves the playback (and so answers the cue).
@@ -156,6 +171,16 @@ mod tests {
         assert!(!resume_cue_shows(Some(3), Some(4)), "another tab in front");
         assert!(!resume_cue_shows(Some(3), None), "Home in front");
         assert!(!resume_cue_shows(None, Some(3)));
+    }
+
+    /// Autoplay of the next video in a background tab leaves the front tab's cue up.
+    #[test]
+    fn an_open_behind_the_front_leaves_its_cue() {
+        assert!(!open_ends_cue(Some(5), Some(2), Some(2)), "autoplay in tab 5 behind tab 2");
+        assert!(open_ends_cue(Some(2), Some(2), Some(2)), "another video in the cue's tab");
+        assert!(open_ends_cue(Some(2), Some(2), None));
+        assert!(open_ends_cue(Some(4), Some(7), Some(4)), "the cue's tab, gone behind");
+        assert!(!open_ends_cue(None, Some(2), Some(2)));
     }
 
     #[test]
