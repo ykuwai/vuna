@@ -54,7 +54,9 @@ mod system;
 mod wav;
 mod writer;
 
-pub use backend::{AudioBackend, DeviceChoice, InputDevice, InputFormat, RunningStream};
+pub use backend::{
+    AudioBackend, DeviceChoice, InputDevice, InputFormat, OpenedInput, RunningStream,
+};
 pub use countin::{Beep, CountIn, PlaybackCue, Timeline};
 pub use error::RecordError;
 pub use level::LevelMeter;
