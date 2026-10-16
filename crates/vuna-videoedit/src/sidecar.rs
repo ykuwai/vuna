@@ -134,6 +134,8 @@ pub fn is_sidecar(path: &Path) -> bool {
 impl Sidecar {
     /// A sidecar for `edl`, changed now.
     pub fn new(edl: &EditList, state: EditState) -> Sidecar {
+        let mut extra = Map::new();
+        crate::overlay::write_extra(&mut extra, edl.overlays());
         Sidecar {
             version: VERSION,
             state,
@@ -143,13 +145,15 @@ impl Sidecar {
             exported: None,
             audio: audio_of(edl),
             tail: Some(edl.tail_mode()),
-            extra: Map::new(),
+            extra,
         }
     }
 
     /// This sidecar with the content of `edl` and `state`, changed now. Fields this build does not
     /// know are kept, and so is the version when it is newer than this build's.
     pub fn updated(&self, edl: &EditList, state: EditState) -> Sidecar {
+        let mut extra = self.extra.clone();
+        crate::overlay::write_extra(&mut extra, edl.overlays());
         Sidecar {
             version: self.version.max(VERSION),
             state,
@@ -159,26 +163,26 @@ impl Sidecar {
             exported: self.exported.clone(),
             audio: audio_of(edl),
             tail: Some(edl.tail_mode()),
-            extra: self.extra.clone(),
+            extra,
         }
     }
 
-    /// The edit list with its sound, or `None` when the segments are not a valid cover of the
-    /// duration.
+    /// The edit list with its sound and the videos over its picture, or `None` when the segments
+    /// are not a valid cover of the duration.
     pub fn edit_list(&self) -> Option<EditList> {
         EditList::from_segments(self.duration, self.segments.clone()).map(|e| {
             e.with_audio(self.audio.clone().unwrap_or_default())
+                .with_overlays(crate::overlay::read_extra(&self.extra))
                 .with_tail_mode(self.tail.unwrap_or_default())
         })
     }
 
     /// The length of the result, seconds: the kept parts and the tail after the end of the
-    /// video, when a clip runs on past it.
+    /// video, when a clip or an overlay runs on past it.
     pub fn kept_secs(&self) -> f64 {
-        let tail = self
-            .audio
-            .as_ref()
-            .map_or(0.0, |a| crate::tail::tail_secs(a, self.duration));
+        let audio = self.audio.clone().unwrap_or_default();
+        let overlays = crate::overlay::read_extra(&self.extra);
+        let tail = crate::tail::tail_secs_with(&audio, &overlays, self.duration);
         self.segments
             .iter()
             .filter(|s| s.kept)
@@ -277,7 +281,7 @@ mod tests {
             "version": 7, "state": "polished", "modified": 5, "duration": 10.0,
             "segments": [{"start": 0.0, "end": 4.0, "kept": true, "label": "x"},
                          {"start": 4.0, "end": 10.0, "kept": false}],
-            "overlays": [{"gain": 2}]
+            "stickers": [{"gain": 2}]
         }"#;
         std::fs::write(path_for(&video), text).unwrap();
         let sc = read(&video).unwrap().unwrap();
@@ -294,7 +298,7 @@ mod tests {
             serde_json::from_slice(&std::fs::read(path_for(&video)).unwrap()).unwrap();
         assert_eq!(value["version"], 7);
         assert_eq!(value["state"], "archived");
-        assert_eq!(value["overlays"][0]["gain"], 2);
+        assert_eq!(value["stickers"][0]["gain"], 2);
     }
 
     #[test]

@@ -14,6 +14,7 @@
 //! | An edit remembered next to its video, and the list of edited videos | [`sidecar`], [`EditStore`] |
 //! | Mosaic, blur or colour over moving parts of the picture, and their filters | [`mask`], [`plan_with_masks`] |
 //! | A sound that runs on after the end of the video, the picture meanwhile | [`tail`], [`TailMode`] |
+//! | Videos placed over the picture, their filters and the player's tracks | [`overlay`], [`OverlayClip`] |
 //!
 //! Times. The UI and the edit list speak *media seconds*: 0 is the start of the file as mpv's
 //! `time-pos` shows it, which is the container's `start_time` (an MPEG-TS file often starts at
@@ -37,6 +38,7 @@ pub mod job;
 pub mod leftovers;
 pub mod mask;
 pub mod naming;
+pub mod overlay;
 pub mod peaks;
 pub mod plan;
 pub mod sidecar;
@@ -58,6 +60,7 @@ pub use index::{Chapter, IndexError, MediaIndex, NO_TS, Packet, StreamInfo, Stre
 pub use job::ExportJob;
 pub use leftovers::TempLedger;
 pub use mask::{Mask, MaskKey, MaskKind, MaskShape, Picture};
+pub use overlay::{Fit, OverlayClip, OverlayMedia};
 pub use peaks::{PeakBuilder, Peaks};
 pub use plan::{
     AudioMix, ExportPlan, KeptPlan, PacketRange, PlanError, PlanOptions, PlanWarning, Precision,

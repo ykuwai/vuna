@@ -2,6 +2,7 @@
 //! removed. Removing a segment only flips a flag here; the file is never touched.
 
 use crate::audio::AudioTimeline;
+use crate::overlay::{self, OverlayClip};
 use crate::tail::{self, TailMode};
 use serde::{Deserialize, Serialize};
 
@@ -20,25 +21,30 @@ pub struct Segment {
     pub kept: bool,
 }
 
-/// What one undo step brings back: the cuts and the sound together, so a single history
-/// covers both.
+/// What one undo step brings back: the cuts, the sound and the videos over the picture together,
+/// so a single history covers them (an overlay moved with its sound is one step).
 #[derive(Clone, Debug, PartialEq)]
 struct Snapshot {
     segments: Vec<Segment>,
     audio: AudioTimeline,
+    overlays: Vec<OverlayClip>,
 }
 
 /// Segments cover `[0, duration)` without gaps, in order, and the sound of the edit
 /// ([`AudioTimeline`]) lies on the same source timeline. Every change can be undone.
 ///
-/// A clip that is heard past the end of the video gives the timeline a *tail*
-/// ([`EditList::tail`]): `[duration, timeline_end)`, always kept, after the segments. Its
-/// picture is [`EditList::tail_mode`] (not part of the undo history: it is a setting).
+/// Videos placed over the picture ([`OverlayClip`], `overlay.rs`) lie on the same timeline.
+///
+/// A clip that is heard, or an overlay that is shown, past the end of the video gives the
+/// timeline a *tail* ([`EditList::tail`]): `[duration, timeline_end)`, always kept, after the
+/// segments. Its picture is [`EditList::tail_mode`] (not part of the undo history: it is a
+/// setting).
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditList {
     duration: f64,
     segments: Vec<Segment>,
     audio: AudioTimeline,
+    overlays: Vec<OverlayClip>,
     tail_mode: TailMode,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
@@ -55,6 +61,7 @@ impl EditList {
                 kept: true,
             }],
             audio: AudioTimeline::default(),
+            overlays: Vec::new(),
             tail_mode: TailMode::Hold,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -81,6 +88,7 @@ impl EditList {
             duration,
             segments,
             audio: AudioTimeline::default(),
+            overlays: Vec::new(),
             tail_mode: TailMode::Hold,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -93,6 +101,35 @@ impl EditList {
         audio.normalize();
         self.audio = audio;
         self
+    }
+
+    /// This list with `overlays` over its picture (no undo step; for lists read back from a
+    /// file). Links to sound clips that are gone are forgotten.
+    pub fn with_overlays(mut self, mut overlays: Vec<OverlayClip>) -> EditList {
+        overlays.retain(OverlayClip::is_valid);
+        overlay::drop_dead_links(&mut overlays, &self.audio);
+        self.overlays = overlays;
+        self
+    }
+
+    /// The videos over the picture.
+    pub fn overlays(&self) -> &[OverlayClip] {
+        &self.overlays
+    }
+
+    /// Changes the overlays (and the sound, for their linked clips) as one undo step. `edit`
+    /// says whether it changed something; `false` when nothing did (no undo step).
+    pub fn edit_overlays(
+        &mut self,
+        edit: impl FnOnce(&mut Vec<OverlayClip>, &mut AudioTimeline) -> bool,
+    ) -> bool {
+        self.one_step(|e| edit(&mut e.overlays, &mut e.audio))
+    }
+
+    /// The overlays and the sound without an undo step, for a drag in progress: call
+    /// [`EditList::checkpoint_audio`] once when it starts.
+    pub fn overlays_mut_untracked(&mut self) -> (&mut Vec<OverlayClip>, &mut AudioTimeline) {
+        (&mut self.overlays, &mut self.audio)
     }
 
     /// This list with `mode` as the picture after the end of the video.
@@ -113,9 +150,10 @@ impl EditList {
         changed
     }
 
-    /// How long a clip that is heard runs on past the end of the video, seconds (0: none).
+    /// How long a clip that is heard, or an overlay, runs on past the end of the video, seconds
+    /// (0: none).
     pub fn tail(&self) -> f64 {
-        tail::tail_secs(&self.audio, self.duration)
+        tail::tail_secs_with(&self.audio, &self.overlays, self.duration)
     }
 
     /// The end of the timeline: the video's, or the end of the tail.
@@ -143,16 +181,22 @@ impl EditList {
         out
     }
 
-    /// Something worth remembering: a part is removed, the timeline is cut, or the sound has
-    /// clips or changes (a list that is one kept segment with the original sound is the same as
-    /// no list).
+    /// Something worth remembering: a part is removed, the timeline is cut, the sound has
+    /// clips or changes, or a video is placed over the picture (a list that is one kept segment
+    /// with the original sound is the same as no list).
     pub fn has_work(&self) -> bool {
-        self.segments.len() > 1 || self.is_modified() || self.audio.has_content()
+        self.segments.len() > 1
+            || self.is_modified()
+            || self.audio.has_content()
+            || !self.overlays.is_empty()
     }
 
-    /// Something to export: a part is removed or the sound differs from the original.
+    /// Something to export: a part is removed, the sound differs from the original, or a video
+    /// is placed over the picture.
     pub fn has_changes(&self) -> bool {
-        self.is_modified() || self.audio.changes_sound()
+        self.is_modified()
+            || self.audio.changes_sound()
+            || self.overlays.iter().any(OverlayClip::is_valid)
     }
 
     /// The sound of the edit.
@@ -192,6 +236,7 @@ impl EditList {
         Snapshot {
             segments: self.segments.clone(),
             audio: self.audio.clone(),
+            overlays: self.overlays.clone(),
         }
     }
 
@@ -199,6 +244,7 @@ impl EditList {
         let now = self.snapshot();
         self.segments = s.segments;
         self.audio = s.audio;
+        self.overlays = s.overlays;
         now
     }
 
