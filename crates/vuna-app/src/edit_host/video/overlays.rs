@@ -96,14 +96,9 @@ impl Editor {
     }
 }
 
-/// The folder the video is in (relative overlay paths are taken against it).
-fn video_dir(e: &Editor) -> PathBuf {
-    e.path.parent().map(Path::to_path_buf).unwrap_or_default()
-}
-
 /// The overlays with absolute paths, for the planner (and the player).
 pub(super) fn plan_overlays(e: &Editor) -> Vec<OverlayClip> {
-    overlay::resolved(e.edl.overlays(), &video_dir(e))
+    overlay::resolved(e.edl.overlays(), &e.dir())
 }
 
 /// What the player of the editor's tab draws: `None` when there is no overlay to draw (the
@@ -458,7 +453,7 @@ fn cached_composite(e: &mut Editor) -> Option<Composite> {
 /// Starts reading the bars' pictures not read yet, and the still frame after the end of the
 /// video.
 fn want_pictures(e: &mut Editor, position: f64) {
-    let dir = video_dir(e);
+    let dir = e.dir();
     let wake = e.wake.clone();
     for o in e.edl.overlays() {
         let file = o.resolved(&dir);
@@ -562,7 +557,7 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
     if !e.overlays.ui.bars_new() {
         return;
     }
-    let dir = video_dir(e);
+    let dir = e.dir();
     let audio = e.edl.audio().clone();
     let bars: Vec<_> = e
         .edl

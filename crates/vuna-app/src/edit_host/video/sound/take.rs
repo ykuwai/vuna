@@ -181,7 +181,7 @@ impl Editor {
         if takes.is_empty() {
             return;
         }
-        let dir = video_dir(self);
+        let dir = self.dir();
         let at = if at.is_finite() {
             at.clamp(0.0, self.edl.duration())
         } else {

@@ -77,7 +77,7 @@ impl Editor {
     /// every sync).
     pub(in crate::edit_host::video) fn missing_clips(&mut self) -> &[PathBuf] {
         if self.sound.missing_for != Some(self.version) {
-            let dir = video_dir(self);
+            let dir = self.dir();
             let mut missing: Vec<PathBuf> = Vec::new();
             for c in &self.edl.audio().clips {
                 let file = c.resolved(&dir);
