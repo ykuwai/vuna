@@ -1,4 +1,10 @@
 //! Whole takes on the fake backend, in real time (a few hundred milliseconds each).
+//!
+//! Timing. The fake device stamps its blocks with their due times (a device clock), so a late
+//! thread does not move the take; what can still flake on a loaded machine (a Windows CI runner
+//! wakes sleeping threads 15 ms late by default) are the asserts that `start` returns before the
+//! first beep (the count-in's lead is 250 ms for that), that nothing was dropped, and the stall
+//! test's deadline (`STALL` plus 2 s). If one flakes there, lengthen the margin, not the rule.
 
 use std::time::{Duration, Instant};
 

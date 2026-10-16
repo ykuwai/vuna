@@ -177,11 +177,20 @@ fn audio_of(edl: &EditList) -> Option<AudioTimeline> {
 ///
 /// A video whose name is too long for that (see [`MAX_NAME`]) gets a shorter one: the start of
 /// its name and a hash of all of it.
+/// A folder under the plain name that is already there (made by an earlier build) is used.
 pub fn files_dir(video: &Path) -> PathBuf {
+    let mut plain = std::ffi::OsString::from(".");
+    plain.push(video.file_name().unwrap_or_default());
+    plain.push(".vuna-edit");
+    let plain = video.with_file_name(plain);
     let mut name = std::ffi::OsString::from(".");
     name.push(fitted_name(video, ".vuna-edit".len() + 1));
     name.push(".vuna-edit");
-    video.with_file_name(name)
+    let fitted = video.with_file_name(name);
+    if fitted != plain && plain.symlink_metadata().is_ok() {
+        return plain;
+    }
+    fitted
 }
 
 /// The longest file name (bytes) made here, with room left for a temporary name made from it

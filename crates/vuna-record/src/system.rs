@@ -45,24 +45,31 @@ impl SystemAudio {
             .and_then(|d| d.id().ok())
             .map(|id| id.to_string());
         let mut out = Vec::new();
+        let mut hidden = Vec::new();
         for d in self.host.input_devices().map_err(map_error)? {
             let Ok(id) = d.id() else { continue };
             let id = id.to_string();
-            if !listed(&id) {
-                continue;
-            }
             let name = d
                 .description()
                 .map(|desc| desc.name().to_owned())
                 .unwrap_or_else(|_| id.clone());
-            out.push((
+            let entry = (
                 InputDevice {
                     is_default: default_id.as_deref() == Some(id.as_str()),
                     id,
                     name,
                 },
                 d,
-            ));
+            );
+            if listed(&entry.0.id) || entry.0.is_default {
+                out.push(entry);
+            } else {
+                hidden.push(entry);
+            }
+        }
+        // Ids not as expected (another host, a newer cpal): rather all than none.
+        if out.is_empty() {
+            return Ok(hidden);
         }
         Ok(out)
     }
