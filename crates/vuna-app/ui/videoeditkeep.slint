@@ -7,7 +7,7 @@
 // Rust (edit_host/video/close_ask.rs) opens it and gets the answer.
 
 import { Theme } from "theme.slint";
-import { ModalSheet } from "modal.slint";
+import { ConfirmSheet } from "modal.slint";
 import { PillButton, PillKind } from "buttons.slint";
 
 export global EditKeepState {
@@ -25,82 +25,55 @@ export global EditKeepState {
     callback cancel();
 }
 
-export component EditKeepConfirm inherits ModalSheet {
-    property <bool> armed;
-    Timer {
-        interval: Theme.arm-delay;
-        running: true;
-        triggered => {
-            self.running = false;
-            root.armed = true;
-        }
-    }
-    open: true;
+export component EditKeepConfirm inherits ConfirmSheet {
     card-width: 480px;
-    card-margin: 48px;
-    content-height: col.preferred-height;
-    radius: Theme.radius-popup;
-    lift: 8px;
-    clip-content: false;
+    title: @tr("Keep this edit?");
     close => {
         EditKeepState.cancel();
     }
-
-    col := VerticalLayout {
-        padding: 24px;
-        padding-bottom: 20px;
-        spacing: Theme.gap-xl;
-        Text {
-            text: @tr("Keep this edit?");
-            color: Theme.text;
-            font-size: Theme.font-title;
-            font-weight: 700;
-            wrap: word-wrap;
-        }
-        if EditKeepState.name != "": Text {
-            text: EditKeepState.name;
-            color: Theme.text;
-            font-size: Theme.font-label;
-            font-weight: 600;
-            overflow: elide;
-        }
-        Text {
-            text: EditKeepState.save-error != ""
-                ? @tr("The edit could not be saved next to the video ({0}). Keeping it keeps it only while vuna runs. The video itself is never changed.", EditKeepState.save-error)
-                : @tr("The cuts are saved next to the video and listed in Video editing, so you can carry on later. The video itself is never changed.");
-            color: Theme.text-muted;
-            font-size: Theme.font-label;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            alignment: end;
-            padding-top: 6px;
-            spacing: Theme.gap-l;
-            PillButton {
-                font-weight: 500;
-                text: @tr("Cancel");
-                focused: EditKeepState.focus == 2;
-                clicked => {
-                    EditKeepState.cancel();
-                }
+    if EditKeepState.name != "": Text {
+        text: EditKeepState.name;
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+        overflow: elide;
+    }
+    Text {
+        text: EditKeepState.save-error != ""
+            ? @tr("The edit could not be saved next to the video ({0}). Keeping it keeps it only while vuna runs. The video itself is never changed.", EditKeepState.save-error)
+            : @tr("The cuts are saved next to the video and listed in Video editing, so you can carry on later. The video itself is never changed.");
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end;
+        padding-top: 6px;
+        spacing: Theme.gap-l;
+        PillButton {
+            font-weight: 500;
+            text: @tr("Cancel");
+            focused: EditKeepState.focus == 2;
+            clicked => {
+                EditKeepState.cancel();
             }
-            PillButton {
-                font-weight: 500;
-                dim-disabled: true;
-                text: EditKeepState.takes > 0 ? @tr("Delete the edit and its recordings ({0})", EditKeepState.takes) : @tr("Discard the edit");
-                focused: EditKeepState.focus == 1;
-                enabled: root.armed;
-                clicked => {
-                    EditKeepState.discard();
-                }
+        }
+        PillButton {
+            font-weight: 500;
+            dim-disabled: true;
+            text: EditKeepState.takes > 0 ? @tr("Delete the edit and its recordings ({0})", EditKeepState.takes) : @tr("Discard the edit");
+            focused: EditKeepState.focus == 1;
+            enabled: root.armed;
+            clicked => {
+                EditKeepState.discard();
             }
-            PillButton {
-                kind: PillKind.filled;
-                font-weight: 500;
-                text: EditKeepState.save-error != "" ? @tr("Keep anyway") : @tr("Keep the edit");
-                clicked => {
-                    EditKeepState.keep();
-                }
+        }
+        PillButton {
+            kind: PillKind.filled;
+            font-weight: 500;
+            text: EditKeepState.save-error != "" ? @tr("Keep anyway") : @tr("Keep the edit");
+            clicked => {
+                EditKeepState.keep();
             }
         }
     }

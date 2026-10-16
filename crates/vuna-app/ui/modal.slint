@@ -46,3 +46,38 @@ export component ModalSheet inherits Rectangle {
         @children
     }
 }
+
+// A question in a sheet: its title over what goes in as children (the words, the buttons).
+// `armed` turns true a moment after it opens, so a key held down cannot press the button that
+// confirms.
+export component ConfirmSheet inherits ModalSheet {
+    in property <string> title;
+    out property <bool> armed;
+    open: true;
+    card-margin: 48px;
+    content-height: col.preferred-height;
+    radius: Theme.radius-popup;
+    lift: 8px;
+    clip-content: false;
+    Timer {
+        interval: Theme.arm-delay;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.armed = true;
+        }
+    }
+    col := VerticalLayout {
+        padding: 24px;
+        padding-bottom: 20px;
+        spacing: Theme.gap-xl;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.font-title;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        @children
+    }
+}

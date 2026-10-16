@@ -7,7 +7,7 @@ import { Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
-import { ModalSheet } from "modal.slint";
+import { ConfirmSheet } from "modal.slint";
 import { BlockArea } from "blocker.slint";
 import { SoundLanes, RecordTools, RecordChip, SoundMessage, SoundSettings, VolumePopover, VideoSoundState } from "videosound.slint";
 import { TrackHeads, TrackMenu } from "videotracks.slint";
@@ -643,66 +643,39 @@ component ExportSheet inherits Inspector {
 // Closing the tab or the window of a running export, or quitting, asks first. The focus starts
 // on Keep exporting, and the stopping button ignores presses for a moment after the question
 // opens, so a held key or a double click cannot stop an export.
-export component ExportStopConfirm inherits ModalSheet {
-    property <bool> armed;
-    Timer {
-        interval: Theme.arm-delay;
-        running: true;
-        triggered => {
-            self.running = false;
-            root.armed = true;
-        }
-    }
-    open: true;
+export component ExportStopConfirm inherits ConfirmSheet {
     card-width: 440px;
-    card-margin: 48px;
-    content-height: col.preferred-height;
-    radius: Theme.radius-popup;
-    lift: 8px;
-    clip-content: false;
+    title: @tr("An export is running");
     close => {
         VideoEditState.stop-confirm-no();
     }
-
-    col := VerticalLayout {
-        padding: 24px;
-        padding-bottom: 20px;
-        spacing: Theme.gap-xl;
-        Text {
-            text: @tr("An export is running");
-            color: Theme.text;
-            font-size: Theme.font-title;
-            font-weight: 700;
-            wrap: word-wrap;
-        }
-        Text {
-            text: @tr("Closing stops the export.");
-            color: Theme.text-muted;
-            font-size: Theme.font-label;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            alignment: end;
-            padding-top: Theme.gap-s;
-            spacing: Theme.gap-l;
-            PillButton {
-                font-weight: 500;
-                dim-disabled: true;
-                text: @tr("Keep exporting");
-                focused: VideoEditState.stop-confirm-focus == 0;
-                clicked => {
-                    VideoEditState.stop-confirm-no();
-                }
+    Text {
+        text: @tr("Closing stops the export.");
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end;
+        padding-top: Theme.gap-s;
+        spacing: Theme.gap-l;
+        PillButton {
+            font-weight: 500;
+            dim-disabled: true;
+            text: @tr("Keep exporting");
+            focused: VideoEditState.stop-confirm-focus == 0;
+            clicked => {
+                VideoEditState.stop-confirm-no();
             }
-            PillButton {
-                font-weight: 500;
-                dim-disabled: true;
-                text: @tr("Stop and close");
-                focused: VideoEditState.stop-confirm-focus == 1;
-                enabled: root.armed;
-                clicked => {
-                    VideoEditState.stop-confirm-yes();
-                }
+        }
+        PillButton {
+            font-weight: 500;
+            dim-disabled: true;
+            text: @tr("Stop and close");
+            focused: VideoEditState.stop-confirm-focus == 1;
+            enabled: root.armed;
+            clicked => {
+                VideoEditState.stop-confirm-yes();
             }
         }
     }
