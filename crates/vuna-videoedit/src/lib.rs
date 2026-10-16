@@ -45,7 +45,8 @@ pub mod tail;
 pub mod time;
 
 pub use audio::{
-    AudioClip, AudioTimeline, ClipKind, ClipMode, Layer, OriginalAudio, Piece, Track, TrackKind,
+    AudioClip, AudioTimeline, ClipKind, ClipMode, Layer, MAX_PERCENT, OriginalAudio, Piece, Track,
+    TrackKind, db_to_percent, percent_to_db,
 };
 pub use backend::{
     Backend, CancelFlag, ExportError, ExportRequest, ExportResult, Progress, Stage, VerifyProblem,

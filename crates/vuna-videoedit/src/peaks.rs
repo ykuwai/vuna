@@ -5,8 +5,23 @@ use std::fmt::Write;
 
 /// Sample rate the waveform is decoded at. Plenty for seeing speech and silence.
 pub const RATE: u32 = 8000;
-/// About how many buckets the whole file is reduced to.
-pub const TARGET_BUCKETS: usize = 4000;
+/// Buckets per second of audio the waveform is reduced to: 10 ms each, so zooming in on a long
+/// video still shows the words.
+pub const BUCKETS_PER_SEC: f64 = 100.0;
+/// Fewest buckets a file comes to (a short take keeps fine detail).
+pub const MIN_BUCKETS: usize = 4000;
+/// Most buckets a file comes to (200 KB of `u8`); a longer file gets fewer per second.
+pub const MAX_BUCKETS: usize = 200_000;
+
+/// About how many buckets a file of `duration_secs` is reduced to: [`BUCKETS_PER_SEC`], within
+/// [`MIN_BUCKETS`] and [`MAX_BUCKETS`]. An unknown length (0) gets the minimum's worth of
+/// seconds at a plain 50 per second, so nothing is ever kept per sample.
+pub fn buckets_for(duration_secs: f64) -> usize {
+    if !duration_secs.is_finite() || duration_secs <= 0.0 {
+        return MIN_BUCKETS;
+    }
+    ((duration_secs * BUCKETS_PER_SEC).round() as usize).clamp(MIN_BUCKETS, MAX_BUCKETS)
+}
 /// Peaks below this (of 32768) count as silence: a quiet file is not stretched to full height.
 const FLOOR: u16 = 1024;
 
@@ -23,7 +38,12 @@ pub struct PeakBuilder {
 impl PeakBuilder {
     /// `duration_secs` is the file's, so that it comes to about `buckets` buckets.
     pub fn new(duration_secs: f64, rate: u32, buckets: usize) -> PeakBuilder {
-        let total = duration_secs.max(0.0) * f64::from(rate);
+        // An unknown length: 50 buckets a second, as a stream of that length would come to.
+        let total = if duration_secs > 0.0 {
+            duration_secs * f64::from(rate)
+        } else {
+            buckets.max(1) as f64 * f64::from(rate) / 50.0
+        };
         let per_bucket = (total / buckets.max(1) as f64).round().max(1.0) as usize;
         PeakBuilder {
             per_bucket,
@@ -187,6 +207,46 @@ mod tests {
         assert_eq!(p.levels.len(), 100);
         assert!((p.bucket_secs - 0.1).abs() < 1e-9);
         assert!((p.span_secs() - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bucket_counts_grow_with_the_length_within_limits() {
+        // A short take keeps the minimum, a video gets 100 a second, a very long one the cap.
+        assert_eq!(buckets_for(10.0), MIN_BUCKETS);
+        assert_eq!(buckets_for(0.0), MIN_BUCKETS);
+        assert_eq!(buckets_for(f64::NAN), MIN_BUCKETS);
+        assert_eq!(buckets_for(20.0 * 60.0), 120_000);
+        assert_eq!(buckets_for(3.0 * 3600.0), MAX_BUCKETS);
+        // A 20 minute video really comes out that fine (one byte a bucket).
+        let mut b = PeakBuilder::new(1200.0, RATE, buckets_for(1200.0));
+        b.push_samples(&vec![2000; 8000 * 60]);
+        let p = b.finish().unwrap();
+        assert_eq!(
+            p.levels.len(),
+            6000,
+            "100 buckets for each of the 60 s pushed"
+        );
+        assert!((p.bucket_secs - 0.01).abs() < 1e-9);
+        // An unknown length never makes a bucket of a sample.
+        let mut b = PeakBuilder::new(0.0, RATE, buckets_for(0.0));
+        b.push_samples(&vec![2000; 8000]);
+        assert_eq!(b.finish().unwrap().levels.len(), 50);
+    }
+
+    #[test]
+    fn zooming_in_on_a_long_file_shows_its_detail() {
+        // Two bursts a second apart in a 20 minute file: a view of 4 s sees both as separate bars.
+        let n = buckets_for(1200.0);
+        let b = 1200.0 / n as f64;
+        let mut levels = vec![10u8; n];
+        levels[(100.0 / b) as usize] = 255;
+        levels[(101.0 / b) as usize] = 255;
+        let p = Peaks {
+            bucket_secs: b,
+            levels,
+        };
+        let bars = p.bars(99.0, 103.0, 8);
+        assert_eq!(bars.iter().filter(|&&v| v > 0.9).count(), 2);
     }
 
     #[test]

@@ -46,6 +46,26 @@ pub const EDGE_FADE: f64 = 0.005;
 /// Gains are kept in this range (dB).
 pub const GAIN_RANGE: (f64, f64) = (-60.0, 24.0);
 
+/// The loudest volume the window offers, in percent (100 is the sound as it is; 200 is +6 dB).
+pub const MAX_PERCENT: f64 = 200.0;
+
+/// A volume in percent (100 = unchanged) as decibels: `20 * log10(p / 100)`. 0 percent is silent,
+/// which the model keeps as its lowest gain.
+pub fn percent_to_db(percent: f64) -> f64 {
+    if !percent.is_finite() || percent <= 0.0 {
+        return GAIN_RANGE.0;
+    }
+    (20.0 * (percent / 100.0).log10()).clamp(GAIN_RANGE.0, GAIN_RANGE.1)
+}
+
+/// Decibels as a volume in percent; the lowest gain (and below) is 0.
+pub fn db_to_percent(db: f64) -> f64 {
+    if !db.is_finite() || db <= GAIN_RANGE.0 + 1e-6 {
+        return 0.0;
+    }
+    100.0 * 10f64.powf(db / 20.0)
+}
+
 /// Where a clip comes from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -594,6 +614,32 @@ impl AudioTimeline {
 
 #[cfg(test)]
 mod tests {
+    use super::{GAIN_RANGE, MAX_PERCENT, db_to_percent, percent_to_db};
+
+    #[test]
+    fn percent_and_decibels_map_both_ways() {
+        // 100 percent is the sound as it is, 200 is +6 dB, half is -6 dB.
+        assert_eq!(percent_to_db(100.0), 0.0);
+        assert!((percent_to_db(MAX_PERCENT) - 6.0206).abs() < 1e-3);
+        assert!((percent_to_db(50.0) + 6.0206).abs() < 1e-3);
+        assert_eq!(
+            percent_to_db(0.0),
+            GAIN_RANGE.0,
+            "silent is the lowest gain"
+        );
+        assert_eq!(percent_to_db(-5.0), GAIN_RANGE.0);
+        assert_eq!(percent_to_db(f64::NAN), GAIN_RANGE.0);
+        assert_eq!(db_to_percent(GAIN_RANGE.0), 0.0);
+        assert_eq!(db_to_percent(0.0), 100.0);
+        // Every whole percent of the slider comes back as itself.
+        for p in 1..=200 {
+            let back = db_to_percent(percent_to_db(f64::from(p))).round();
+            assert_eq!(back, f64::from(p), "{p}");
+        }
+        // A louder gain from an older edit reads as more than 200.
+        assert_eq!(db_to_percent(12.0).round(), 398.0);
+    }
+
     use super::*;
 
     fn clip(at: f64, len: f64, mode: ClipMode) -> AudioClip {
