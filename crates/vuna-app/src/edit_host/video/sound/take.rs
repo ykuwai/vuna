@@ -107,7 +107,7 @@ pub(in crate::edit_host::video) fn finish_take(e: &mut Editor, ended: Ended) -> 
             e.sound.say(message_for(&err), detail)
         }
     }
-    e.pushed = None;
+    e.pushed.forget();
     rewind
 }
 

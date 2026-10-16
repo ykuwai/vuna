@@ -208,7 +208,7 @@ struct Editor {
     edits: u64,
     export_for: u64,
     /// What the window last got, so an unchanged state is not pushed again.
-    pushed: Option<Pushed>,
+    pushed: Last<Pushed>,
     /// The name a saved edit that did not fit the video was set aside as, for the window to say.
     set_aside: Option<String>,
     /// The name the export will get, looked for once (it asks the folder about each name it
@@ -224,6 +224,30 @@ struct Editor {
     tail: tail::Tail,
 }
 
+/// What the window last got of something: pushing again only what changed is the one pattern
+/// of every part of the editor (`forget` makes the next push go through).
+pub(super) struct Last<K>(Option<K>);
+
+impl<K> Default for Last<K> {
+    fn default() -> Self {
+        Last(None)
+    }
+}
+
+impl<K: PartialEq> Last<K> {
+    /// Whether `now` differs from what the window has; it has it from now on.
+    pub(super) fn changed(&mut self, now: K) -> bool {
+        let changed = self.0.as_ref() != Some(&now);
+        self.0 = Some(now);
+        changed
+    }
+
+    pub(super) fn forget(&mut self) {
+        self.0 = None;
+    }
+}
+
+/// What the window shows of the editor, compared between syncs.
 #[derive(Clone, PartialEq)]
 struct Pushed {
     version: u64,
@@ -367,7 +391,7 @@ impl Editor {
             popovers_seen: Vec::new(),
             edits: 0,
             export_for: 0,
-            pushed: None,
+            pushed: Last::default(),
             set_aside: None,
             out_name: None,
             sound: sound::Sound::new(),
@@ -927,7 +951,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     };
     // The toggle's side follows the playhead while no part is chosen, so it is set on every sync.
     st.set_selected_kept(targets_kept(&e.edl, &e.selected, position));
-    let same = !force && e.pushed.as_ref() == Some(&now);
+    let same = !e.pushed.changed(now) && !force;
     // Frames arrive on their own: the strip's are looked at on every sync while the editor
     // shows (cheap, `ChapterThumbs` keeps the images it made).
     push_frames(e, ui);
@@ -936,7 +960,6 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     if same {
         return;
     }
-    e.pushed = Some(now);
 
     let total = e.edl.duration();
     st.set_duration(e.extent() as f32);

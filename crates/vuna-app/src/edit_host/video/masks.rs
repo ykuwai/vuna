@@ -552,7 +552,7 @@ impl Editor {
     pub(super) fn masks_changed(&mut self) {
         self.version += 1;
         self.remember();
-        self.pushed = None;
+        self.pushed.forget();
     }
 }
 

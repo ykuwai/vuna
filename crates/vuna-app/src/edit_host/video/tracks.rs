@@ -99,7 +99,7 @@ impl App {
                 return;
             }
             f(e);
-            e.pushed = None;
+            e.pushed.forget();
         }
         self.video_edit_sync();
     }

@@ -672,7 +672,7 @@ impl Editor {
         self.sound.forget_edit();
         self.tail = tail::Tail::default();
         self.version += 1;
-        self.pushed = None;
+        self.pushed.forget();
     }
 }
 

@@ -616,7 +616,7 @@ impl App {
     fn with_sound(&mut self, f: impl FnOnce(&mut Editor)) {
         if let Some(e) = self.front_editor_mut() {
             f(e);
-            e.pushed = None;
+            e.pushed.forget();
         }
         self.video_edit_sync();
     }

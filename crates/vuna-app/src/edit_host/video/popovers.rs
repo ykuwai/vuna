@@ -87,7 +87,7 @@ impl Editor {
             Popover::OverlayInspector => self.select_overlay(None),
             Popover::MicSettings | Popover::TrackMenu => {}
         }
-        self.pushed = None;
+        self.pushed.forget();
     }
 
     /// One look at the panels: the one just opened stays, the others close. The window's own

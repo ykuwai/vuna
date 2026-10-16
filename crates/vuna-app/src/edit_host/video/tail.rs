@@ -119,7 +119,7 @@ impl Editor {
                 self.view = ((a - (b - end)).max(0.0), end);
             }
             self.tail.fitted = end;
-            self.pushed = None;
+            self.pushed.forget();
         }
         shown_position(player, paused, video_end, take_at, self.tail.at)
     }
@@ -149,7 +149,7 @@ impl App {
         e.tail.at = Some(t.min(e.edl.timeline_end()));
         e.previewing = false;
         e.range = None;
-        e.pushed = None;
+        e.pushed.forget();
         let wait = (video_end - WAIT_BEFORE_END).max(0.0);
         if !paused {
             self.apply(PlayerCommand::Pause);
