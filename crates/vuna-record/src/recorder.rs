@@ -4,8 +4,8 @@
 use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,7 @@ use crate::countin::{CountIn, Timeline};
 use crate::error::RecordError;
 use crate::level::LevelMeter;
 use crate::ring::{marker_ring, sample_ring};
-use crate::rt::{BeepRenderer, Downmix, InputSink, OutputClock, nanos_since};
+use crate::rt::{BeepRenderer, Downmix, InputSink, OutputClock, instant_at, nanos_since};
 use crate::system::SystemAudio;
 use crate::writer::{self, CoreStats, FILE_RATE, TakeCore, WriterFlags};
 
@@ -99,37 +99,16 @@ impl<B: AudioBackend> Recorder<B> {
         let level = Arc::new(LevelMeter::new());
         let (sp, sc) = sample_ring(SAMPLE_RING);
         let (mp, mc) = marker_ring(MARKER_RING);
-        let sink = InputSink::new(sp, mp, level.clone(), epoch, req.downmix);
+        let sink = InputSink::new(Some((sp, mp)), level.clone(), epoch, req.downmix);
         let input = self.backend.open_input(&req.device, sink)?;
 
         let clock = Arc::new(OutputClock::default());
-        let renderer = BeepRenderer::new(req.count_in, clock.clone(), epoch);
         let (output, output_error, origin) = if req.count_in.beats == 0 {
             (None, None, None)
         } else {
-            match self.backend.open_output(renderer) {
-                Ok(stream) => {
-                    let deadline = Instant::now() + req.output_timeout;
-                    let origin = loop {
-                        if let Some((t, _)) = clock.origin(epoch) {
-                            break Some(t);
-                        }
-                        if Instant::now() >= deadline {
-                            break None;
-                        }
-                        std::thread::sleep(Duration::from_millis(1));
-                    };
-                    match origin {
-                        Some(t) => (Some(stream), None, Some(t)),
-                        None => (
-                            None,
-                            Some(RecordError::Backend(
-                                "the audio output did not start in time".into(),
-                            )),
-                            None,
-                        ),
-                    }
-                }
+            let renderer = BeepRenderer::new(req.count_in, clock.clone(), epoch);
+            match self.open_count_in(renderer, &clock, epoch, req.output_timeout) {
+                Ok((stream, origin)) => (Some(stream), None, Some(origin)),
                 Err(e) => {
                     tracing::warn!("count-in without sound: {e}");
                     (None, Some(e), None)
@@ -156,9 +135,9 @@ impl<B: AudioBackend> Recorder<B> {
 
         Ok(Take {
             input: Some(input.stream),
-            output: std::sync::Mutex::new(output),
+            output: Mutex::new(output),
             clock,
-            watch: std::sync::Mutex::new((0, Instant::now())),
+            watch: Mutex::new((0, Instant::now())),
             opened: Instant::now(),
             output_error,
             writer: Some(writer),
@@ -174,6 +153,32 @@ impl<B: AudioBackend> Recorder<B> {
     }
 }
 
+impl<B: AudioBackend> Recorder<B> {
+    /// Opens the output for the count-in and waits (at most `timeout`) for its first block: the
+    /// instant the count-in's origin is heard.
+    fn open_count_in(
+        &self,
+        renderer: BeepRenderer,
+        clock: &OutputClock,
+        epoch: Instant,
+        timeout: Duration,
+    ) -> Result<(Box<dyn RunningStream>, Instant), RecordError> {
+        let stream = self.backend.open_output(renderer)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some((t, _)) = clock.origin(epoch) {
+                return Ok((stream, t));
+            }
+            if Instant::now() >= deadline {
+                return Err(RecordError::Backend(
+                    "the audio output did not start in time".into(),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
 /// What the writer thread returns.
 type WriterResult = writer::WriterEnd<BufWriter<File>>;
 
@@ -182,6 +187,11 @@ type WriterResult = writer::WriterEnd<BufWriter<File>>;
 pub const STALL: Duration = Duration::from_secs(1);
 /// The first frames may take this long (a Bluetooth microphone starts slowly).
 pub const FIRST_FRAMES: Duration = Duration::from_secs(4);
+
+/// Locks `m`, taking a poisoned mutex's data as it is (nothing here is left half-updated).
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Removes the temporary file unless it was published.
 struct TempFile(Option<PathBuf>);
@@ -209,10 +219,10 @@ pub enum TakeState {
 pub struct Take {
     input: Option<Box<dyn RunningStream>>,
     /// The count-in's output, closed once the last beep has played.
-    output: std::sync::Mutex<Option<Box<dyn RunningStream>>>,
+    output: Mutex<Option<Box<dyn RunningStream>>>,
     clock: Arc<OutputClock>,
     /// The microphone's frame count when it last moved, and when.
-    watch: std::sync::Mutex<(u64, Instant)>,
+    watch: Mutex<(u64, Instant)>,
     opened: Instant,
     output_error: Option<RecordError>,
     writer: Option<JoinHandle<WriterResult>>,
@@ -310,11 +320,7 @@ impl Take {
     pub fn state(&self) -> TakeState {
         // The count-in's output is closed once its last beep has played.
         if self.clock.beeps_done() {
-            let mut out = self
-                .output
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            out.take();
+            lock(&self.output).take();
         }
         if self.flags.failed.load(Ordering::Acquire)
             || self.input.as_ref().is_some_and(|s| s.error().is_some())
@@ -335,10 +341,7 @@ impl Take {
             return false;
         }
         let frames = self.level.frames();
-        let mut w = self
-            .watch
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut w = lock(&self.watch);
         let now = Instant::now();
         if frames != w.0 {
             *w = (frames, now);
@@ -400,14 +403,9 @@ impl Take {
             }
         };
         self.tmp.0 = None;
-        let start_at = if start.ns >= 0 {
-            self.epoch + Duration::from_nanos(start.ns as u64)
-        } else {
-            self.epoch - Duration::from_nanos(start.ns.unsigned_abs())
-        };
         Ok(TakeSummary {
             path,
-            start: start_at,
+            start: instant_at(self.epoch, start.ns),
             input_latency: Duration::from_nanos(start.latency_ns),
             latency_estimated: start.latency_estimated,
             sample_rate: FILE_RATE,
@@ -435,10 +433,7 @@ impl Take {
     fn shut_down(&mut self) -> (WriterResult, Option<RecordError>) {
         let device_error = self.input.as_ref().and_then(|s| s.error());
         self.input = None;
-        self.output
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        lock(&self.output).take();
         self.flags.stop.store(true, Ordering::Release);
         let failed = |why: &str| writer::WriterEnd::<BufWriter<File>> {
             out: None,
@@ -489,16 +484,5 @@ fn publish_free(tmp: &Path, dest: &Path) -> io::Result<PathBuf> {
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
         format!("no free name next to {}", dest.display()),
-    ))
-}
-
-/// Mends a take a vuna that stopped (crashed) left under its temporary name: the sizes in its
-/// header are set from what is on disk. Returns its length. The app then publishes it (its
-/// temporary name is `.<name>.vuna-tmp-<pid>-<n>`; `vuna_videoedit::sidecar::recover_takes`
-/// finds and publishes those of a video).
-pub fn recover(path: &Path) -> io::Result<Duration> {
-    let frames = crate::wav::repair(path)?;
-    Ok(Duration::from_secs_f64(
-        frames as f64 / f64::from(FILE_RATE),
     ))
 }

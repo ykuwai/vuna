@@ -962,25 +962,17 @@ fn plan_fast(m: &Main<'_>, ranges: &[(f64, f64)]) -> VideoSide {
             effective,
             out_secs,
         );
-        for (by, warning) in [
-            (
-                effective.0 - g.req.0,
-                PlanWarning::StartMoved {
-                    range: g.first_req,
-                    by: effective.0 - g.req.0,
-                },
-            ),
-            (
-                effective.1 - g.req.1,
-                PlanWarning::EndMoved {
-                    range: g.last_req,
-                    by: effective.1 - g.req.1,
-                },
-            ),
-        ] {
-            if by.abs() > hf_secs {
-                s.warnings.push(warning);
-            }
+        let (start_by, end_by) = (effective.0 - g.req.0, effective.1 - g.req.1);
+        if start_by.abs() > hf_secs {
+            let range = g.first_req;
+            s.warnings.push(PlanWarning::StartMoved {
+                range,
+                by: start_by,
+            });
+        }
+        if end_by.abs() > hf_secs {
+            let range = g.last_req;
+            s.warnings.push(PlanWarning::EndMoved { range, by: end_by });
         }
         s.out += (r.src_end - r.src_start).max(0);
         s.copied.push(r);

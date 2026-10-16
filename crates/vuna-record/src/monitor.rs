@@ -15,7 +15,6 @@ use crate::backend::{AudioBackend, DeviceChoice, InputDevice, InputFormat, Runni
 use crate::error::RecordError;
 use crate::level::LevelMeter;
 use crate::recorder::Recorder;
-use crate::ring::{marker_ring, sample_ring};
 use crate::rt::{Downmix, InputSink};
 
 /// How long a monitor stays open unless the app closes it sooner.
@@ -36,17 +35,7 @@ impl<B: AudioBackend> Recorder<B> {
     /// microphone, permission refused, in use).
     pub fn monitor(&self, device: &DeviceChoice) -> Result<LevelMonitor, RecordError> {
         let level = Arc::new(LevelMeter::new());
-        // The sink wants rings; these tiny ones are never read and simply stay full. The level
-        // is measured before the rings are looked at.
-        let (samples, _) = sample_ring(2);
-        let (markers, _) = marker_ring(2);
-        let sink = InputSink::new(
-            samples,
-            markers,
-            level.clone(),
-            Instant::now(),
-            Downmix::Average,
-        );
+        let sink = InputSink::new(None, level.clone(), Instant::now(), Downmix::Average);
         let input = self.backend().open_input(device, sink)?;
         Ok(LevelMonitor {
             input: Some(input.stream),
@@ -98,9 +87,7 @@ impl LevelMonitor {
 
 /// The lowest level a meter shows, dBFS (its left end).
 pub const METER_FLOOR_DB: f32 = -60.0;
-/// From here the meter is yellow (loud enough, close to the top)…
-pub const METER_HOT_DB: f32 = -12.0;
-/// …and from here red (too loud: about to clip).
+/// From here the meter is red (too loud: about to clip).
 pub const METER_CLIP_DB: f32 = -3.0;
 /// A whole take under this peak is too quiet to use well.
 pub const METER_QUIET_DB: f32 = -40.0;
@@ -111,11 +98,6 @@ pub fn meter_position(peak: f32) -> f32 {
     if !db.is_finite() {
         return 0.0;
     }
-    ((db - METER_FLOOR_DB) / -METER_FLOOR_DB).clamp(0.0, 1.0)
-}
-
-/// The meter's position of a level in dBFS.
-pub fn meter_position_of_db(db: f32) -> f32 {
     ((db - METER_FLOOR_DB) / -METER_FLOOR_DB).clamp(0.0, 1.0)
 }
 
@@ -280,7 +262,10 @@ mod tests {
             "-60 dB is the floor"
         );
         assert!((meter_position(0.1) - 2.0 / 3.0).abs() < 1e-3, "-20 dB");
-        assert_eq!(meter_position_of_db(-30.0), 0.5);
+        assert!(
+            (meter_position(10f32.powf(-1.5)) - 0.5).abs() < 1e-6,
+            "-30 dB"
+        );
         let t0 = Instant::now();
         let mut m = MeterDisplay::new();
         m.update(0.1, t0);
