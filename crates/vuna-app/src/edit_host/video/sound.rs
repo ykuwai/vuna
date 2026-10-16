@@ -172,11 +172,20 @@ struct Drag {
     moved: bool,
 }
 
+/// A press on the volume slider, while it lasts: the first change takes the undo step.
+#[derive(Clone, Copy, Default)]
+pub(super) struct VolumeDrag {
+    moved: bool,
+}
+
 /// The sound of one editor.
 #[derive(Default)]
 pub(super) struct Sound {
     pub selected: Option<u64>,
     drag: Option<Drag>,
+    /// Whose volume the popover shows: -1 the original sound, else a clip's id.
+    pub volume: Option<i64>,
+    pub(super) volume_drag: Option<VolumeDrag>,
     peaks: HashMap<PathBuf, Arc<Mutex<PeakLoad>>>,
     /// Dropped files whose length is being read: (file, where, its length or none).
     imports: Imports,
@@ -331,7 +340,10 @@ impl Editor {
     /// Starts rendering the mix of the current sound when it changes the sound and no file of
     /// it exists or is being made. Not while a clip is dragged or a take runs.
     pub(super) fn want_preview_mix(&mut self) {
-        if self.sound.drag.is_some() || self.sound.record.is_some() {
+        if self.sound.drag.is_some()
+            || self.sound.volume_drag.is_some()
+            || self.sound.record.is_some()
+        {
             return;
         }
         let Some(index) = self.index.clone() else {
@@ -450,6 +462,22 @@ impl Editor {
     }
 }
 
+/// A volume as the slider gives it: half decibels, and a hair either side of 0 is 0.
+fn round_volume(db: f64) -> f64 {
+    let r = (db * 2.0).round() / 2.0;
+    if r.abs() < 0.25 { 0.0 } else { r }
+}
+
+/// The volume of a clip (its id) or of the original sound (-1), dB.
+fn volume_of(e: &Editor, target: i64) -> f64 {
+    let a = e.edl.audio();
+    if target < 0 {
+        a.original.gain_db
+    } else {
+        a.clip(target as u64).map_or(0.0, |c| c.gain_db)
+    }
+}
+
 /// The clips for the strip.
 fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
     let dir = video_dir(e);
@@ -486,6 +514,7 @@ fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
                 selected: e.sound.selected == Some(c.id),
                 recording: c.kind == ClipKind::Recording,
                 bars: ModelRc::new(VecModel::from(bars)),
+                gain: 10f32.powf(c.gain_db as f32 / 20.0),
             }
         })
         .collect()
@@ -543,6 +572,27 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
     st.set_selected_clip(chosen.map_or(-1, |c| c.id as i32));
     st.set_clip_replace(chosen.is_some_and(|c| c.mode == ClipMode::Replace));
     st.set_clip_muted(chosen.is_some_and(|c| c.muted));
+    st.set_clip_db(chosen.map_or(0.0, |c| c.gain_db as f32));
+    st.set_original_db(a.original.gain_db as f32);
+    // A popover for a clip that is gone (removed, undone away) closes.
+    if let Some(t) = e.sound.volume
+        && t >= 0
+        && a.clip(t as u64).is_none()
+    {
+        e.sound.volume = None;
+        e.sound.volume_drag = None;
+    }
+    match e.sound.volume {
+        Some(-1) => {
+            st.set_volume_target(-1);
+            st.set_volume_db(a.original.gain_db as f32);
+        }
+        Some(t) => {
+            st.set_volume_target(t as i32);
+            st.set_volume_db(a.clip(t as u64).map_or(0.0, |c| c.gain_db) as f32);
+        }
+        None => st.set_volume_target(-2),
+    }
     st.set_take_replace(e.sound.take_replace);
     let (m, detail) = e
         .sound
@@ -822,6 +872,8 @@ impl App {
                 moved: false,
             });
             e.select_clip(Some(c.id));
+            // A press elsewhere puts the volume popover away.
+            e.sound.volume = None;
         });
     }
 
@@ -886,6 +938,107 @@ impl App {
                 ClipMode::Mix
             };
             if e.edl.edit_audio(|a| a.set_mode(id, mode)) {
+                e.changed();
+            }
+            e.sound.stamp += 1;
+        });
+    }
+
+    /// A right click on a clip (its id) or the original sound (-1): the popover with its
+    /// volume, or closed when it is the one showing.
+    fn open_volume(&mut self, target: i32) {
+        self.with_sound(|e| {
+            if e.sound.recording() {
+                return;
+            }
+            let target = i64::from(target);
+            if e.sound.volume == Some(target) && e.sound.volume_drag.is_none() {
+                e.sound.volume = None;
+            } else {
+                if target >= 0 {
+                    if e.edl.audio().clip(target as u64).is_none() {
+                        return;
+                    }
+                    e.select_clip(Some(target as u64));
+                }
+                e.sound.volume = Some(target);
+            }
+            e.sound.volume_drag = None;
+            e.sound.stamp += 1;
+        });
+    }
+
+    fn close_volume(&mut self) {
+        self.with_sound(|e| {
+            e.sound.volume = None;
+            e.sound.volume_drag = None;
+            e.sound.stamp += 1;
+        });
+    }
+
+    fn volume_begin(&mut self) {
+        self.with_sound(|e| {
+            if e.sound.volume.is_some() {
+                e.sound.volume_drag = Some(VolumeDrag::default());
+            }
+        });
+    }
+
+    /// The slider moved to `db`: one undo step for the whole drag, taken on its first change.
+    fn volume_set(&mut self, db: f64) {
+        self.with_sound(|e| {
+            let Some(target) = e.sound.volume else { return };
+            let db = round_volume(db);
+            let current = volume_of(e, target);
+            if (current - db).abs() < 1e-9 {
+                return;
+            }
+            let mut drag = e.sound.volume_drag.unwrap_or_default();
+            if !drag.moved {
+                e.edl.checkpoint_audio();
+                drag.moved = true;
+            }
+            e.sound.volume_drag = Some(drag);
+            let a = e.edl.audio_mut_untracked();
+            let changed = if target < 0 {
+                a.set_original_gain(db)
+            } else {
+                a.set_gain(target as u64, db)
+            };
+            if changed {
+                e.version += 1;
+                e.sound.stamp += 1;
+            }
+        });
+    }
+
+    fn volume_end(&mut self) {
+        self.with_sound(|e| {
+            if let Some(d) = e.sound.volume_drag.take()
+                && d.moved
+            {
+                if e.edl.drop_checkpoint_if_unchanged() {
+                    e.version += 1;
+                } else {
+                    e.changed();
+                }
+            }
+            e.sound.stamp += 1;
+        });
+    }
+
+    fn volume_reset(&mut self) {
+        self.with_sound(|e| {
+            let Some(target) = e.sound.volume else { return };
+            e.sound.volume_drag = None;
+            let done = e.edl.edit_audio(|a| {
+                if target < 0 {
+                    a.set_original_gain(0.0)
+                } else {
+                    a.set_gain(target as u64, 0.0)
+                }
+            });
+            if done {
                 e.changed();
             }
             e.sound.stamp += 1;
@@ -1059,6 +1212,18 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         app.video_edit_sync();
     });
     let a = app.clone();
+    st.on_open_volume(move |t| a.borrow_mut().open_volume(t));
+    let a = app.clone();
+    st.on_close_volume(move || a.borrow_mut().close_volume());
+    let a = app.clone();
+    st.on_volume_begin(move || a.borrow_mut().volume_begin());
+    let a = app.clone();
+    st.on_volume_set(move |db| a.borrow_mut().volume_set(f64::from(db)));
+    let a = app.clone();
+    st.on_volume_end(move || a.borrow_mut().volume_end());
+    let a = app.clone();
+    st.on_volume_reset(move || a.borrow_mut().volume_reset());
+    let a = app.clone();
     st.on_original_mute(move || a.borrow_mut().original_mute());
     let a = app.clone();
     st.on_record(move || a.borrow_mut().video_edit_record());
@@ -1119,6 +1284,14 @@ mod tests {
         let s = settings_from(&odd);
         assert_eq!(s.pre_roll, 10.0);
         assert_eq!(s.mic, DeviceChoice::Default);
+    }
+
+    #[test]
+    fn slider_volumes_are_half_decibels_with_a_notch_at_zero() {
+        assert_eq!(round_volume(0.2), 0.0);
+        assert_eq!(round_volume(-0.1), 0.0);
+        assert_eq!(round_volume(3.3), 3.5);
+        assert_eq!(round_volume(-6.0), -6.0);
     }
 
     #[test]

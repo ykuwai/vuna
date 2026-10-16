@@ -185,6 +185,7 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         hints.set_edit_undo(label(Action::EditUndo).into());
         hints.set_edit_redo(label(Action::EditRedo).into());
         hints.set_edit_preview(label(Action::EditPreview).into());
+        hints.set_edit_play_original(label(Action::EditPlayOriginal).into());
     });
 }
 

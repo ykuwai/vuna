@@ -104,6 +104,10 @@ pub enum EditKey {
     Undo,
     Redo,
     Preview,
+    /// Space in the editor: plays or pauses the result (the original when nothing is changed).
+    PlayResult,
+    /// Shift+Space: plays or pauses the video as it was, with its own sound.
+    PlayOriginal,
 }
 
 /// What is being closed while an export may run: closing it stops the export, so it waits for

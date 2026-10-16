@@ -525,6 +525,23 @@ impl Editor {
         store.save_now(&self.path, sc);
     }
 
+    /// The result starts playing: from the playhead, or from the start of the result when the
+    /// playhead is past its end or inside a removed part at the end. Returns where to seek and
+    /// whether to play (not yet while the edited sound is being made).
+    fn start_preview(&mut self, position: f64) -> (Option<f64>, Option<bool>) {
+        self.previewing = true;
+        self.preview_seek = None;
+        self.preview_since = Some((Instant::now(), false));
+        let ranges = self.edl.kept_ranges();
+        let at_end = ranges.last().is_none_or(|r| position >= r.1 - self.frame);
+        let seek = if at_end {
+            ranges.first().map(|r| r.0)
+        } else {
+            self.edl.skip_target(position)
+        };
+        (seek, (!self.preview_hold()).then_some(true))
+    }
+
     fn changed(&mut self) {
         self.masks.note_cuts();
         self.refreshed();
@@ -912,6 +929,15 @@ impl App {
         if self.front_editor().is_some() {
             let ui = self.ui();
             let sound = ui.global::<crate::VideoSoundState>();
+            if sound.get_volume_target() != -2 {
+                if let Some(e) = self.front_editor_mut() {
+                    e.sound.volume = None;
+                    e.sound.volume_drag = None;
+                    e.pushed = None;
+                }
+                self.video_edit_sync();
+                return true;
+            }
             if sound.get_settings_open() {
                 sound.set_settings_open(false);
                 return true;
@@ -949,6 +975,10 @@ impl App {
             return;
         };
         if e.index.is_none() && !matches!(key, EditKey::Undo | EditKey::Redo) {
+            // Not read yet: the space bar is the plain play and pause.
+            if matches!(key, EditKey::PlayResult | EditKey::PlayOriginal) {
+                self.apply(PlayerCommand::TogglePause);
+            }
             return;
         }
         // A take is running: the timeline stays as it is.
@@ -1046,20 +1076,31 @@ impl App {
                     e.previewing = false;
                     play = Some(false);
                 } else if e.edl.has_changes() {
-                    e.previewing = true;
-                    e.preview_seek = None;
-                    e.preview_since = Some((Instant::now(), false));
-                    let ranges = e.edl.kept_ranges();
-                    // From where the playhead is, or from the start of the result when the
-                    // playhead is past its end or inside a removed part at the end.
-                    let at_end = ranges.last().is_none_or(|r| position >= r.1 - e.frame);
-                    if at_end {
-                        seek = ranges.first().map(|r| r.0);
-                    } else if let Some(t) = e.edl.skip_target(position) {
-                        seek = Some(t);
-                    }
-                    // With an edited sound it plays once the sound is made (see `sound`).
-                    play = (!e.preview_hold()).then_some(true);
+                    (seek, play) = e.start_preview(position);
+                }
+            }
+            // Space: plays or pauses the result. With nothing changed the result is the video.
+            EditKey::PlayResult => {
+                if e.previewing && paused && e.preview_waiting() {
+                    // Waiting for the edited sound: Space gives the wait up.
+                    e.previewing = false;
+                } else if !paused {
+                    e.previewing = false;
+                    play = Some(false);
+                } else if e.edl.has_changes() {
+                    (seek, play) = e.start_preview(position);
+                } else {
+                    play = Some(true);
+                }
+            }
+            // Shift+Space: the video as it was. While the result plays this goes on with the
+            // original from the same place.
+            EditKey::PlayOriginal => {
+                if e.previewing {
+                    e.previewing = false;
+                    play = Some(true);
+                } else {
+                    play = Some(paused);
                 }
             }
         }
@@ -1269,6 +1310,9 @@ impl App {
             e.range = None;
         }
         e.select_clip(None);
+        e.sound.volume = None;
+        // Going to a place while the result plays goes on playing the result from there.
+        let keep_previewing = e.previewing && (mode == 0 || mode == 3);
         match mode {
             1 => {
                 match e.selected.binary_search(&i) {
@@ -1292,7 +1336,12 @@ impl App {
             }
             _ => e.select(vec![i]),
         }
-        e.previewing = false;
+        e.previewing = keep_previewing;
+        if keep_previewing {
+            // The playing check starts over: the seek is no pause.
+            e.preview_seek = None;
+            e.preview_since = Some((Instant::now(), true));
+        }
         e.pushed = None;
         if mode == 0 || mode == 3 {
             self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));

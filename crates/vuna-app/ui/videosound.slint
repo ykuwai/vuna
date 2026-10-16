@@ -23,6 +23,8 @@ export struct EditClip {
     recording: bool,
     // Its waveform as bars across the clip, each 0 to 1 high; empty until read.
     bars: [float],
+    // Its volume as a factor of the sound (1 at 0 dB): the bars are drawn this much higher.
+    gain: float,
 }
 
 export struct MicDevice {
@@ -37,6 +39,14 @@ export global VideoSoundState {
     in property <bool> original-muted;
     // The sound differs from the original (the export makes it again).
     in property <bool> sound-changed;
+    // The volume popover: whose it is (-2 closed, -1 the original sound, else a clip's id), its
+    // volume in dB, and where it was asked for (window x). The chosen clip's volume, and the
+    // original's, show on their own too.
+    in property <int> volume-target: -2;
+    in property <float> volume-db;
+    in property <float> clip-db;
+    in property <float> original-db;
+    in-out property <length> volume-x;
     // The chosen clip (-1: none), and its switch and mute.
     in property <int> selected-clip: -1;
     in property <bool> clip-replace: true;
@@ -70,12 +80,25 @@ export global VideoSoundState {
     in-out property <length> strip-left;
     in-out property <bool> settings-open;
 
+    // "+3 dB", "-6 dB", "0 dB".
+    pure public function db-text(v: float) -> string {
+        return v > 0.04 ? @tr("+{0} dB", v) : @tr("{0} dB", v);
+    }
+
     // A press on a clip: its id, the part pressed (0 the clip, 1 its start edge, 2 its end
     // edge). Then the pointer moved by this many seconds from the press, and it was let go.
     callback clip-press(int, int, float);
     callback clip-drag(float);
     callback clip-release();
     callback clip-mute(int);
+    // A right click on a clip's id, or -1 for the original sound: its volume popover.
+    callback open-volume(int);
+    callback close-volume();
+    // The slider of the popover: pressed, moved to this many dB, let go. Reset puts back 0 dB.
+    callback volume-begin();
+    callback volume-set(float);
+    callback volume-end();
+    callback volume-reset();
     callback clip-set-replace(bool);
     callback clip-delete();
     callback original-mute();
@@ -221,7 +244,7 @@ component ClipBox inherits Rectangle {
         property <length> bar-w: root.width / max(1, root.item.bars.length);
         x: i * self.bar-w;
         width: self.bar-w + 0.5px;
-        height: max(1px, v * (root.height - 4px));
+        height: max(1px, min(1.0, v * root.item.gain) * (root.height - 4px));
         y: root.height / 2 - self.height / 2;
         background: Theme.over-fg.transparentize(root.item.muted ? 75% : 35%);
     }
@@ -235,6 +258,11 @@ component ClipBox inherits Rectangle {
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
                 VideoSoundState.clip-release();
+            }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                VideoSoundState.volume-x = self.absolute-position.x + self.mouse-x;
+                VideoSoundState.open-volume(root.item.id);
+                root.focus-keys();
             }
         }
         moved => {
@@ -281,6 +309,34 @@ component ClipTools inherits Rectangle {
             clicked => {
                 VideoSoundState.clip-mute(VideoSoundState.selected-clip);
                 root.focus-keys();
+            }
+        }
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: max(46px, db-label.preferred-width + 16px);
+            height: 28px;
+            border-radius: self.height / 2;
+            background: db-ta.has-hover || VideoSoundState.volume-target == VideoSoundState.selected-clip ? Theme.hover-strong : transparent;
+            db-label := Text {
+                text: VideoSoundState.db-text(VideoSoundState.clip-db);
+                color: Theme.text;
+                font-size: Theme.font-caption;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+            db-ta := ClickArea {
+                accessible-role: button;
+                accessible-label: @tr("Volume of this sound");
+                clicked => {
+                    VideoSoundState.volume-x = self.absolute-position.x + self.width / 2;
+                    VideoSoundState.open-volume(VideoSoundState.selected-clip);
+                    root.focus-keys();
+                }
+            }
+            Tip {
+                hover: db-ta.has-hover;
+                pressed: db-ta.pressed;
+                text: @tr("Volume of this sound");
             }
         }
         ModeSwitch {
@@ -369,6 +425,14 @@ export component SoundLanes inherits Rectangle {
             root.focus-keys();
         }
     }
+    if root.original-h >= 18px && VideoSoundState.has-original && abs(VideoSoundState.original-db) > 0.04: Text {
+        x: 30px;
+        y: root.original-y + (root.original-h - self.height) / 2;
+        text: VideoSoundState.db-text(VideoSoundState.original-db);
+        color: Theme.over-fg;
+        font-size: Theme.font-caption;
+        font-weight: 600;
+    }
     // Over the chosen clip, inside the strip.
     for c in VideoSoundState.clips: ClipTools {
         property <length> mid: (root.x-of(c.start) + root.x-of(c.end)) / 2;
@@ -451,6 +515,130 @@ export component RecordBar inherits Rectangle {
             clicked => {
                 VideoSoundState.stop-recording();
                 root.focus-keys();
+            }
+        }
+    }
+}
+
+// The volume of a clip or of the original sound: a slider from -24 to +12 dB with a mark at
+// 0 dB. A double click on the slider or Reset puts it back to 0 dB.
+export component VolumePopover inherits PopupSurface {
+    callback focus-keys;
+    property <float> low: -24;
+    property <float> high: 12;
+    property <bool> dragging;
+    property <float> drag;
+    property <float> shown: self.dragging ? self.drag : VideoSoundState.volume-db;
+    function db-at(x: length) -> float {
+        return clamp(round((root.low + (root.high - root.low) * x / max(1px, track.width)) * 2) / 2, root.low, root.high);
+    }
+    width: 260px;
+    height: col.preferred-height;
+    drop-shadow-offset-y: 6px;
+    BlockArea { }
+    col := VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: VideoSoundState.volume-target == -1 ? @tr("Volume of the original sound") : @tr("Volume of this sound");
+                color: Theme.text;
+                font-size: Theme.font-label;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: VideoSoundState.db-text(root.shown);
+                color: abs(root.shown) < 0.04 ? Theme.text-muted : Theme.accent-ink;
+                font-size: Theme.font-label;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            height: 28px;
+            track := Rectangle {
+                x: 8px;
+                width: parent.width - 16px;
+                y: (parent.height - 4px) / 2;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.well;
+                // 0 dB.
+                Rectangle {
+                    x: parent.width * (0 - root.low) / (root.high - root.low) - 1px;
+                    y: -4px;
+                    width: 2px;
+                    height: 12px;
+                    background: Theme.text-faint;
+                }
+            }
+            Rectangle {
+                x: track.x + track.width * (root.shown - root.low) / (root.high - root.low) - 7px;
+                y: (parent.height - 14px) / 2;
+                width: 14px;
+                height: 14px;
+                border-radius: 7px;
+                background: Theme.accent-ink;
+            }
+            ta := TouchArea {
+                x: track.x - 8px;
+                width: track.width + 16px;
+                mouse-cursor: MouseCursor.pointer;
+                pointer-event(ev) => {
+                    if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                        root.dragging = true;
+                        root.drag = root.db-at(self.mouse-x - 8px);
+                        VideoSoundState.volume-begin();
+                        VideoSoundState.volume-set(root.drag);
+                    }
+                    if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up && root.dragging {
+                        root.dragging = false;
+                        VideoSoundState.volume-end();
+                        root.focus-keys();
+                    }
+                }
+                moved => {
+                    if self.pressed && root.dragging {
+                        root.drag = root.db-at(self.mouse-x - 8px);
+                        VideoSoundState.volume-set(root.drag);
+                    }
+                }
+                double-clicked => {
+                    root.dragging = false;
+                    VideoSoundState.volume-reset();
+                    root.focus-keys();
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 4px;
+            padding-top: 2px;
+            PillButton {
+                kind: PillKind.ghost;
+                text: @tr("Reset");
+                pill-height: 28px;
+                pad: 20px;
+                enabled: abs(root.shown) > 0.04;
+                dim-disabled: true;
+                clicked => {
+                    VideoSoundState.volume-reset();
+                    root.focus-keys();
+                }
+            }
+            PillButton {
+                kind: PillKind.ghost;
+                text: @tr("Close");
+                pill-height: 28px;
+                pad: 20px;
+                clicked => {
+                    VideoSoundState.close-volume();
+                    root.focus-keys();
+                }
             }
         }
     }

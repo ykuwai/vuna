@@ -146,6 +146,7 @@ named_enum! {
         EditUndo = "edit-undo",
         EditRedo = "edit-redo",
         EditPreview = "edit-preview",
+        EditPlayOriginal = "edit-play-original",
     }
 }
 
@@ -352,7 +353,8 @@ impl Action {
             | A::EditKeyframeNext
             | A::EditUndo
             | A::EditRedo
-            | A::EditPreview => Scope::Edit,
+            | A::EditPreview
+            | A::EditPlayOriginal => Scope::Edit,
             A::Fullscreen => Scope::Viewer,
             A::PhotoNext | A::PhotoPrev | A::PhotoFirst | A::PhotoLast => Scope::Sequence,
             A::PhotoZoomIn
@@ -501,7 +503,8 @@ impl Action {
             | A::EditKeyframeNext
             | A::EditUndo
             | A::EditRedo
-            | A::EditPreview => Group::Edit,
+            | A::EditPreview
+            | A::EditPlayOriginal => Group::Edit,
             A::BookmarkAdd
             | A::FavoriteToggle
             | A::CopyFrame
@@ -713,6 +716,7 @@ impl Action {
             A::EditRedo if mac => &["Mod+Shift+Z"],
             A::EditRedo => &["Mod+Shift+Z", "Mod+Y"],
             A::EditPreview => &["P"],
+            A::EditPlayOriginal => &["Shift+Space"],
             // Delete and Backspace are kept for text fields (`reserved`): the editor takes them
             // as fixed keys in `keys.rs`, and this action has none of its own by default.
             A::SpeedNormal | A::ShortcutsEdit | A::EditRemove | A::EditKeepOnly | A::EditInvert => {
