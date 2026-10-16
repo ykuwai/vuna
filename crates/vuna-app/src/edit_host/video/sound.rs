@@ -286,8 +286,6 @@ impl Editor {
     }
 }
 
-/// Dragging clips: in time, by their edges, and onto other tracks.
-
 fn spans(v: &[(f64, f64)]) -> ModelRc<ClipSpan> {
     let rows: Vec<ClipSpan> = v
         .iter()
