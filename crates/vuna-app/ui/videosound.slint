@@ -191,6 +191,15 @@ export global VideoSoundState {
         return t.name != "" ? t.name : t.voice ? @tr("Voice {0}", t.number) : @tr("Audio {0}", t.number);
     }
 
+    // The volume popover of the original sound (kind 0), a clip (1) or a track (2) with `id`,
+    // hanging above window point (`x`, `y`); `pin`: opened by a click, it stays a while.
+    public function show-volume-at(kind: int, id: int, x: length, y: length, pin: bool) {
+        root.volume-x = x;
+        root.volume-y = y;
+        root.volume-pin = pin;
+        root.show-volume(kind, id);
+    }
+
     // Track `t` (at `row`) gets its name edited, starting from the one it shows.
     public function start-rename(t: EditTrack, row: int) {
         root.rename-text = root.track-name(t);
@@ -271,9 +280,9 @@ export component VolumeButton inherits Rectangle {
     callback focus-keys;
     property <int> code: root.kind == 0 ? -1 : root.kind == 2 ? -1000 - root.target : root.target;
     property <bool> mine: VideoSoundState.volume-code() == root.code;
-    function anchor() {
-        VideoSoundState.volume-x = ta.absolute-position.x + ta.width / 2;
-        VideoSoundState.volume-y = ta.absolute-position.y;
+    // Its popover, above the middle of the button.
+    function open(pin: bool) {
+        VideoSoundState.show-volume-at(root.kind, root.target, ta.absolute-position.x + ta.width / 2, ta.absolute-position.y, pin);
     }
     border-radius: root.round ? self.height / 2 : 4px;
     background: ta.has-hover || root.mine ? Theme.hover-strong : root.round ? transparent : Theme.well;
@@ -289,9 +298,7 @@ export component VolumeButton inherits Rectangle {
         interval: 140ms;
         running: ta.has-hover && !root.mine && VideoSoundState.rec-stage == 0 && !VideoSoundState.panel-open;
         triggered => {
-            root.anchor();
-            VideoSoundState.volume-pin = false;
-            VideoSoundState.show-volume(root.kind, root.target);
+            root.open(false);
         }
     }
     HorizontalLayout {
@@ -321,9 +328,7 @@ export component VolumeButton inherits Rectangle {
             if root.mine && VideoSoundState.volume-pin {
                 VideoSoundState.close-volume();
             } else {
-                root.anchor();
-                VideoSoundState.volume-pin = true;
-                VideoSoundState.show-volume(root.kind, root.target);
+                root.open(true);
             }
             root.focus-keys();
         }
@@ -456,10 +461,7 @@ component ClipBox inherits Rectangle {
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 // Its volume, next to the pointer.
-                VideoSoundState.volume-x = self.absolute-position.x + self.mouse-x;
-                VideoSoundState.volume-y = self.absolute-position.y + self.mouse-y - 6px;
-                VideoSoundState.volume-pin = true;
-                VideoSoundState.show-volume(1, root.item.id);
+                VideoSoundState.show-volume-at(1, root.item.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y - 6px, true);
                 root.focus-keys();
             }
         }

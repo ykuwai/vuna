@@ -1175,10 +1175,7 @@ component EditStrip inherits Rectangle {
         pointer-event(e) => {
             // A right click on the original sound's lane: its volume (the menu is for the parts).
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && root.lane > 0 && VideoSoundState.has-original && self.mouse-y >= root.picture-h && self.mouse-y < root.picture-h + root.lane {
-                VideoSoundState.volume-x = self.absolute-position.x + self.mouse-x;
-                VideoSoundState.volume-y = self.absolute-position.y + self.mouse-y - 6px;
-                VideoSoundState.volume-pin = true;
-                VideoSoundState.show-volume(0, -1);
+                VideoSoundState.show-volume-at(0, -1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y - 6px, true);
                 root.focus-keys();
             } else if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 VideoEditState.pick(root.t-of(self.mouse-x), 3);
