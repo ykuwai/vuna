@@ -160,10 +160,18 @@ export component MaskInspector inherits Inspector {
             border-width: 1px;
             border-color: hex.has-focus ? Theme.accent-ink : Theme.field-border;
             hex := TextInput {
+                // The colour from the window (the eyedropper, an undo) is shown whenever it
+                // changes: a plain binding would be broken by the first thing typed.
+                property <string> shown: MaskState.hex;
+                changed shown => {
+                    self.text = self.shown;
+                }
+                init => {
+                    self.text = self.shown;
+                }
                 x: 8px;
                 width: parent.width - 16px;
                 vertical-alignment: center;
-                text: MaskState.hex;
                 color: Theme.text;
                 font-size: Theme.font-label;
                 single-line: true;

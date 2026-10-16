@@ -202,7 +202,7 @@ export component PillButton inherits Rectangle {
     // After the text.
     in property <image> trailing-icon;
     in property <bool> enabled: true;
-    // The keyboard has it: a ring in the accent (outlined pills).
+    // The keyboard has it: a ring in the accent (the outline, or round a filled pill).
     in property <bool> focused;
     in property <length> pill-height: 36px;
     in property <length> pad: 32px;
@@ -238,6 +238,16 @@ export component PillButton inherits Rectangle {
         : root.enabled && ta.has-hover ? (root.strong-hover ? Theme.hover-strong : Theme.hover-fill) : transparent;
     opacity: root.enabled || !root.dim-disabled ? 1 : 0.45;
     animate background { duration: root.animated ? Theme.quick : 0ms; }
+    // A filled pill has no outline to thicken: the keyboard's ring goes round it, a little out.
+    if root.kind == PillKind.filled && root.focused: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: self.height / 2;
+        border-width: 2px;
+        border-color: Theme.accent-ink;
+    }
     row := HorizontalLayout {
         alignment: root.icon.width > 0 || root.trailing-icon.width > 0 ? LayoutAlignment.center : LayoutAlignment.stretch;
         spacing: root.gap;

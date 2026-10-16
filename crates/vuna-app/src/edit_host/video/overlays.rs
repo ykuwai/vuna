@@ -584,6 +584,10 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
     st.set_aspect(lanes::aspect_of(e) as f32);
     let chosen = selected.and_then(|id| lane::get(e.edl.overlays(), id));
     st.set_has_selected(chosen.is_some());
+    if chosen.is_none() {
+        // Its panel at the pointer goes with the choice (it would come back with the next one).
+        st.set_menu_open(false);
+    }
     if let Some(o) = chosen {
         st.set_opacity(o.opacity as f32);
         st.set_radius((o.radius / MAX_RADIUS) as f32);
