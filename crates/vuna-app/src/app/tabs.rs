@@ -363,11 +363,12 @@ impl App {
                 .cloned()
                 .map(Page::Folder),
             3 => self
-                .home
-                .locked()
-                .page_folders
+                .view
+                .tile_paths
+                .borrow()
                 .get(index)
-                .map(|f| Page::Folder(f.path.clone())),
+                .cloned()
+                .map(Page::Folder),
             4 => self.device_at(index).map(|v| Page::Folder(v.mount_path)),
             _ => None,
         };
