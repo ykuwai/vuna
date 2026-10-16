@@ -2,7 +2,7 @@
 //! tone delivered by a thread in real time, block by block, with a fixed reported latency; the
 //! output is a thread that pulls the count-in's samples and keeps them for inspection.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -75,6 +75,9 @@ pub struct FakeBackend {
     pub output: Option<FakeOutput>,
     /// Every sample the count-in output produced.
     pub played: Arc<Mutex<Vec<f32>>>,
+    /// Inputs open right now: up on each open, down when its stream is dropped (so a test can
+    /// tell the microphone was let go).
+    pub open_inputs: Arc<AtomicUsize>,
 }
 
 impl Default for FakeBackend {
@@ -89,6 +92,7 @@ impl Default for FakeBackend {
             input_error: None,
             output: Some(FakeOutput::default()),
             played: Arc::default(),
+            open_inputs: Arc::default(),
         }
     }
 }
@@ -97,6 +101,8 @@ impl Default for FakeBackend {
 struct FakeStream {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Counted down when the stream goes.
+    count: Option<Arc<AtomicUsize>>,
 }
 
 impl RunningStream for FakeStream {
@@ -110,6 +116,9 @@ impl Drop for FakeStream {
         self.stop.store(true, Ordering::Release);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
+        }
+        if let Some(c) = self.count.take() {
+            c.fetch_sub(1, Ordering::SeqCst);
         }
     }
 }
@@ -135,6 +144,7 @@ fn paced(period: Duration, mut block: impl FnMut(u64, Instant) + Send + 'static)
     FakeStream {
         stop,
         thread: Some(thread),
+        count: None,
     }
 }
 
@@ -157,13 +167,15 @@ impl AudioBackend for FakeBackend {
         let period = Duration::from_secs_f64(input.block as f64 / f64::from(input.rate));
         let ch = usize::from(input.channels);
         let mut data = vec![0f32; input.block * ch];
-        let stream = paced(period, move |k, now| {
+        let mut stream = paced(period, move |k, now| {
             let first = k * input.block as u64;
             for (i, frame) in data.chunks_mut(ch).enumerate() {
                 frame.fill(input.sample(first + i as u64));
             }
             sink.push(&data, now, input.latency, |s| s);
         });
+        self.open_inputs.fetch_add(1, Ordering::SeqCst);
+        stream.count = Some(self.open_inputs.clone());
         Ok(OpenedInput {
             stream: Box::new(stream),
             device,

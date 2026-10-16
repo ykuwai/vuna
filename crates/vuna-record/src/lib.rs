@@ -10,7 +10,8 @@
 //! | Starting and stopping a take | [`Recorder::start`], [`TakeRequest`], [`Take`], [`TakeSummary`] |
 //! | Count-in beeps and their times | [`CountIn`], [`Beep`], [`Timeline`] |
 //! | When to start the video, where the take lands | [`Timeline::cue`], [`PlaybackCue`] |
-//! | The meter | [`LevelMeter`], [`dbfs`] |
+//! | The meter | [`LevelMeter`], [`dbfs`], [`MeterDisplay`] |
+//! | Checking the input before a take (level only, nothing recorded or played) | [`Recorder::monitor`], [`LevelMonitor`] |
 //! | Tests without hardware | [`fake::FakeBackend`] |
 //!
 //! How a take goes, in the app:
@@ -43,6 +44,7 @@ pub mod countin;
 mod error;
 pub mod fake;
 pub mod level;
+mod monitor;
 mod permission;
 mod recorder;
 pub mod resample;
@@ -56,6 +58,10 @@ pub use backend::{AudioBackend, DeviceChoice, InputDevice, InputFormat, RunningS
 pub use countin::{Beep, CountIn, PlaybackCue, Timeline};
 pub use error::{RecordError, permission_hint};
 pub use level::{LevelMeter, dbfs};
+pub use monitor::{
+    LevelMonitor, METER_CLIP_DB, METER_FLOOR_DB, METER_HOT_DB, METER_QUIET_DB, MONITOR_TIMEOUT,
+    MeterDisplay, PEAK_HOLD, meter_position, meter_position_of_db,
+};
 pub use permission::{MicPermission, microphone_permission, request_microphone_access};
 pub use recorder::{Recorder, Take, TakeRequest, TakeState, TakeSummary};
 pub use rt::Downmix;
