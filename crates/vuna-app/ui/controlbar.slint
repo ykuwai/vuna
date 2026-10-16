@@ -59,6 +59,9 @@ export component ControlBar inherits Rectangle {
     // Previous and next stay on a bar that is narrow (a small window), and the bar's height.
     in property <bool> keep-skips: false;
     in property <length> bar-height: 120px;
+    // The video editor is open over this video: what would leave it (the previous and next
+    // videos, autoplay, up next, the small window, playing on a device) is not offered.
+    in property <bool> editing;
     // The pointer is over the bar or one of its controls.
     out property <bool> hovered: controls-ta.has-hover || seek.active || volume.hovered;
     out property <bool> scrubbing: seek.scrubbing;
@@ -95,7 +98,7 @@ export component ControlBar inherits Rectangle {
     property <bool> compact: PipState.active;
     // Previous and next show from this width up; the 88px they add to the left group is taken off
     // the width the other thresholds below read, so they drop out exactly as they did before.
-    property <bool> skips: root.keep-skips || root.compact || root.width >= 600px;
+    property <bool> skips: !root.editing && (root.keep-skips || root.compact || root.width >= 600px);
     property <length> plate-height: root.compact ? 32px : 40px;
     property <length> plate-bottom: root.compact ? 6px : 12px;
     property <length> room: root.skips ? root.width - 88px : root.width;
@@ -110,7 +113,7 @@ export component ControlBar inherits Rectangle {
     property <length> time-w: root.time-shown ? time-measure.preferred-width + 32px : 0px;
     property <length> right-core: root.compact ? 0px : 104px + (root.slideshow-running ? 48px : 0px);
     property <length> core: transport.preferred-width + 48px + root.time-w + root.right-core + (root.compact ? 2 : 4) * root.gap;
-    property <BarPlan> plan: root.make-plan(root.width - 24px - root.core, root.has-subtitles, CastState.enabled && (CastState.has-devices || CastState.active), root.compact, root.chapter-title != "", root.gap);
+    property <BarPlan> plan: root.make-plan(root.width - 24px - root.core, root.has-subtitles, !root.editing && CastState.enabled && (CastState.has-devices || CastState.active), root.compact, root.editing, root.chapter-title != "", root.gap);
     property <bool> vol-shown: root.plan.vol;
     property <bool> subs-shown: root.plan.subs;
     property <bool> chapters-shown: root.plan.chapters;
@@ -122,20 +125,20 @@ export component ControlBar inherits Rectangle {
     property <length> chapter-room: root.plan.chapter-room;
     property <bool> chapter-shown: root.plan.chapter;
     property <bool> slider-ok: root.plan.slider;
-    pure function make-plan(free: length, has-subs: bool, has-cast: bool, compact: bool, has-chapter: bool, gap: length) -> BarPlan {
+    pure function make-plan(free: length, has-subs: bool, has-cast: bool, compact: bool, editing: bool, has-chapter: bool, gap: length) -> BarPlan {
         let vol = free >= 0px;
         let f1 = vol ? free : free + 48px + gap;
         let subs = has-subs && !compact && f1 >= 48px;
         let f2 = f1 - (subs ? 48px : 0px);
         let chapters = !compact && f2 >= 48px;
         let f3 = f2 - (chapters ? 48px : 0px);
-        let upnext = !compact && f3 >= 48px;
+        let upnext = !compact && !editing && f3 >= 48px;
         let f4 = f3 - (upnext ? 48px : 0px);
         let cast = has-cast && !compact && f4 >= 48px;
         let f5 = f4 - (cast ? 48px : 0px);
-        let pip = !compact && f5 >= 48px;
+        let pip = !compact && !editing && f5 >= 48px;
         let f6 = f5 - (pip ? 48px : 0px);
-        let autoplay = !compact && f6 >= 52px;
+        let autoplay = !compact && !editing && f6 >= 52px;
         let f7 = f6 - (autoplay ? 52px : 0px);
         // The chapter's name next to the time takes what is left, at most 280px, from 80px up.
         let room = min(f7 - 60px, 280px);

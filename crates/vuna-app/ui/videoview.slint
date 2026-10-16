@@ -200,6 +200,8 @@ export component VideoControls inherits Rectangle {
     // Previous and next stay on a bar that is narrow, and the bar's height (a small window).
     in property <bool> keep-skips: false;
     in property <length> bar-height: 120px;
+    // The video editor is open over this video (see ControlBar.editing).
+    in property <bool> editing;
     out property <bool> hovered: bar.hovered;
     out property <bool> scrubbing: bar.scrubbing;
     out property <float> bar-opacity: bar.opacity;
@@ -218,6 +220,7 @@ export component VideoControls inherits Rectangle {
         width: parent.width;
         bar-height: root.bar-height;
         keep-skips: root.keep-skips;
+        editing: root.editing;
         controls-visible: root.controls-visible;
         paused: VideoView.paused;
         has-prev: root.has-prev;
