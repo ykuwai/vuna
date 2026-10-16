@@ -7,6 +7,7 @@
 //! `auto-copy`, whose frames every filter takes, and put back when the last of them goes. Both
 //! share one hold so that neither puts back the other's setting.
 
+use crate::lock;
 use libmpv2::Mpv;
 use std::sync::{Arc, Mutex};
 
@@ -19,8 +20,41 @@ pub(super) struct HwdecHold {
 
 pub(super) type SharedHold = Arc<Mutex<HwdecHold>>;
 
-fn lock(h: &SharedHold) -> std::sync::MutexGuard<'_, HwdecHold> {
-    h.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// One holder's part: on or off, let go when dropped.
+pub(super) struct Holder {
+    mpv: Arc<Mpv>,
+    hold: SharedHold,
+    on: bool,
+}
+
+impl Holder {
+    pub(super) fn new(mpv: Arc<Mpv>, hold: SharedHold) -> Holder {
+        Holder {
+            mpv,
+            hold,
+            on: false,
+        }
+    }
+
+    pub(super) fn mpv(&self) -> &Mpv {
+        &self.mpv
+    }
+
+    /// Holds copy-back decoding (`true`) or lets go of it.
+    pub(super) fn set(&mut self, on: bool) {
+        match (self.on, on) {
+            (false, true) => hold(&self.mpv, &self.hold),
+            (true, false) => release(&self.mpv, &self.hold),
+            _ => {}
+        }
+        self.on = on;
+    }
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        self.set(false);
+    }
 }
 
 /// Whether frames decoded with `hwdec` set to this reach the filters in memory: software
@@ -31,7 +65,7 @@ pub(super) fn filters_take(hwdec: &str) -> bool {
 
 /// One more holder: the first switches hardware decoding to `auto-copy` (when it is on and not
 /// of that kind already).
-pub(super) fn hold(mpv: &Mpv, h: &SharedHold) {
+fn hold(mpv: &Mpv, h: &SharedHold) {
     let mut g = lock(h);
     if g.holders == 0 {
         let now = mpv
@@ -48,7 +82,7 @@ pub(super) fn hold(mpv: &Mpv, h: &SharedHold) {
 }
 
 /// One holder fewer: the last puts hardware decoding back as it was.
-pub(super) fn release(mpv: &Mpv, h: &SharedHold) {
+fn release(mpv: &Mpv, h: &SharedHold) {
     let mut g = lock(h);
     g.holders = g.holders.saturating_sub(1);
     if g.holders == 0

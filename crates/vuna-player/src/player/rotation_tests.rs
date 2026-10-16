@@ -2,13 +2,11 @@
 //! matrix has to come out upright and must not take the process down. Clips are made by
 //! `cargo xtask testdata` (`testdata/rotated/`); each test skips when its clip is missing.
 
-use super::*;
+use crate::test_support::{grab_retrying, headless, open_paused, testdata};
 use std::path::PathBuf;
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
 fn clip(name: &str) -> Option<PathBuf> {
-    crate::test_data::testdata(&format!("rotated/{name}"))
+    testdata(&format!("rotated/{name}"))
 }
 
 /// Which box (R, G, B, Y) sits at each corner of an RGBA picture, `.` for the background.
@@ -42,41 +40,9 @@ fn corners(f: &crate::Frame) -> String {
 
 fn grab(name: &str) -> Option<crate::Frame> {
     let path = clip(name)?;
-    let player = Player::new(|| {}).expect("create player");
-    let mpv = player.mpv();
-    mpv.set_property("vo", "null").expect("vo=null");
-    mpv.set_property("ao", "null").expect("ao=null");
-    mpv.set_property("hwdec", "no").expect("hwdec=no");
-    player.renderer_attached();
-    player.open_with(
-        &path,
-        OpenOptions {
-            paused: true,
-            ..OpenOptions::default()
-        },
-    );
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while !mpv
-        .get_property::<i64>("video-params/w")
-        .is_ok_and(|w| w > 0)
-    {
-        assert!(Instant::now() < deadline, "no picture");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let mut last = String::new();
-    for _ in 0..20 {
-        let (tx, rx) = mpsc::channel();
-        player.grab_frame(move |f| {
-            let _ = tx.send(f);
-        });
-        match rx.recv_timeout(Duration::from_secs(10)) {
-            Ok(Ok(frame)) => return Some(frame),
-            Ok(Err(e)) => last = e.to_string(),
-            Err(e) => last = e.to_string(),
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    panic!("the grab never worked: {last}");
+    let player = headless(true);
+    open_paused(&player, &path, None);
+    Some(grab_retrying(&player))
 }
 
 #[test]

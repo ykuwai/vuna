@@ -6,8 +6,7 @@
 //! `PATH`; the test skips itself without one.
 
 use super::*;
-use std::process::Command;
-use std::sync::mpsc;
+use crate::test_support::{ffmpeg, grab};
 use std::time::{Duration, Instant};
 use vuna_videoedit::mask::{Rect, filter_chain};
 use vuna_videoedit::{Mask, MaskKind, MaskShape, Picture};
@@ -18,23 +17,22 @@ const H: usize = 360;
 fn make_clip(path: &std::path::Path) -> bool {
     // Fine checks (2 px) on a slow wave (64 px): a mosaic or a blur removes the checks, only a
     // blur keeps the wave smooth, a mosaic makes it steps.
-    Command::new("ffmpeg")
-        .args(["-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
-        .arg(format!(
-            "nullsrc=s={W}x{H}:r=30:d=6,geq=lum='128+60*sin(2*PI*X/64)+45*(2*mod(floor(X/2)+floor(Y/2),2)-1)':cb=128:cr=128"
-        ))
-        .args(["-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p"])
-        .arg(path)
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
-fn grab(player: &Player) -> Option<crate::Frame> {
-    let (tx, rx) = mpsc::channel();
-    player.grab_frame_with(false, move |f| {
-        let _ = tx.send(f);
-    });
-    rx.recv_timeout(Duration::from_secs(10)).ok()?.ok()
+    let picture = format!(
+        "nullsrc=s={W}x{H}:r=30:d=6,geq=lum='128+60*sin(2*PI*X/64)+45*(2*mod(floor(X/2)+floor(Y/2),2)-1)':cb=128:cr=128"
+    );
+    ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        &picture,
+        "-c:v",
+        "libx264",
+        "-qp",
+        "0",
+        "-pix_fmt",
+        "yuv420p",
+        path.to_str().unwrap(),
+    ])
 }
 
 /// Gray levels of a frame.
@@ -107,7 +105,7 @@ fn shown(
         let status = player.video_filter_status();
         assert!(status.error.is_none(), "{what}: {:?}", status.error);
         if status.ok()
-            && let Some(f) = grab(player)
+            && let Some(f) = grab(player, false)
             && ok(&f)
         {
             return f;
@@ -165,7 +163,7 @@ fn every_style_on_every_shape_is_drawn_and_switching_styles_works() {
     let plain = {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            if let Some(f) = grab(&player)
+            if let Some(f) = grab(&player, false)
                 && f.width as usize == W
             {
                 break f;

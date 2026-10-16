@@ -18,11 +18,10 @@
 //! `lavfi-complex` is a global option that outlives the file: loading another file clears it
 //! (see `Player::load`).
 
-use super::hwhold::{self, SharedHold};
+use super::hwhold::Holder;
+use super::latest::Latest;
 use libmpv2::Mpv;
 use serde::Deserialize;
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// How long an added track may take to appear.
@@ -44,69 +43,31 @@ enum Want {
     Forget,
 }
 
-#[derive(Default)]
-struct Queue {
-    want: Option<Want>,
-    stop: bool,
-    /// Bumped on every request, so a slow step can give up for a newer one.
-    generation: u64,
-}
-
-type Shared = Arc<(Mutex<Queue>, Condvar)>;
-
 /// The thread that applies composites, started with the first one.
-pub(super) struct Compositor {
-    queue: Shared,
-    worker: Option<JoinHandle<()>>,
-}
+pub(super) struct Compositor(Latest<Want>);
 
 impl Compositor {
-    pub(super) fn start(mpv: Arc<Mpv>, hold: SharedHold) -> Option<Compositor> {
-        let queue: Shared = Arc::default();
-        let q = queue.clone();
-        let worker = std::thread::Builder::new()
-            .name("mpv-composite".into())
-            .spawn(move || run(&mpv, &q, &hold))
-            .map_err(|e| tracing::warn!("composite thread not started: {e}"))
-            .ok()?;
-        Some(Compositor {
-            queue,
-            worker: Some(worker),
-        })
-    }
-
-    fn ask(&self, want: Want) {
-        let (lock, cv) = &*self.queue;
-        let mut q = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        q.want = Some(want);
-        q.generation += 1;
-        cv.notify_all();
+    pub(super) fn start(mut holder: Holder) -> Option<Compositor> {
+        let mut applied = Applied::default();
+        let latest = Latest::start("mpv-composite", move |want, newer| match want {
+            Want::Set(Some(c)) => apply(&mut holder, &mut applied, &c, newer),
+            Want::Set(None) => clear(&mut holder, &mut applied),
+            Want::Forget => {
+                // The tracks went with the old file; only the global settings come back.
+                let _ = holder.mpv().set_property("lavfi-complex", "");
+                holder.set(false);
+                applied = Applied::default();
+            }
+        })?;
+        Some(Compositor(latest))
     }
 
     pub(super) fn set(&self, c: Option<Composite>) {
-        self.ask(Want::Set(c));
+        self.0.send(Want::Set(c));
     }
 
     pub(super) fn forget(&self) {
-        self.ask(Want::Forget);
-    }
-}
-
-impl Drop for Compositor {
-    fn drop(&mut self) {
-        {
-            let (lock, cv) = &*self.queue;
-            let mut q = lock
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            q.stop = true;
-            cv.notify_all();
-        }
-        if let Some(w) = self.worker.take() {
-            let _ = w.join();
-        }
+        self.0.send(Want::Forget);
     }
 }
 
@@ -118,8 +79,6 @@ struct Applied {
     /// The main video track (selected before the first graph).
     main: Option<i64>,
     graph: String,
-    /// Copy-back hardware decoding is held for the graph.
-    holding: bool,
 }
 
 #[derive(Deserialize)]
@@ -164,54 +123,8 @@ pub(super) fn labelled(graph: &str, main: i64, ids: &[i64]) -> String {
     g
 }
 
-fn run(mpv: &Mpv, queue: &Shared, hold: &SharedHold) {
-    let mut applied = Applied::default();
-    loop {
-        let (want, generation) = {
-            let (lock, cv) = &**queue;
-            let mut q = lock
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            while q.want.is_none() && !q.stop {
-                q = cv
-                    .wait(q)
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-            }
-            if q.stop {
-                break;
-            }
-            (q.want.take(), q.generation)
-        };
-        let newer = || {
-            let (lock, _) = &**queue;
-            let q = lock
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            q.stop || q.generation != generation
-        };
-        match want {
-            Some(Want::Set(Some(c))) => apply(mpv, &mut applied, &c, &newer, hold),
-            Some(Want::Set(None)) => clear(mpv, &mut applied, hold),
-            Some(Want::Forget) => {
-                // The tracks went with the old file; only the global settings come back.
-                let _ = mpv.set_property("lavfi-complex", "");
-                if applied.holding {
-                    hwhold::release(mpv, hold);
-                }
-                applied = Applied::default();
-            }
-            None => {}
-        }
-    }
-}
-
-fn apply(
-    mpv: &Mpv,
-    applied: &mut Applied,
-    c: &Composite,
-    newer: &dyn Fn() -> bool,
-    hold: &SharedHold,
-) {
+fn apply(holder: &mut Holder, applied: &mut Applied, c: &Composite, newer: &dyn Fn() -> bool) {
+    let mpv = holder.mpv();
     // The main video: known once the file is loaded.
     let deadline = Instant::now() + TRACK_WAIT;
     let main = loop {
@@ -224,10 +137,8 @@ fn apply(
         std::thread::sleep(Duration::from_millis(30));
     };
     applied.main = Some(main);
-    if !applied.holding {
-        hwhold::hold(mpv, hold);
-        applied.holding = true;
-    }
+    holder.set(true);
+    let mpv = holder.mpv();
     // The tracks the graph needs: those added already, and new ones.
     let mut ids: Vec<i64> = Vec::with_capacity(c.tracks.len());
     for url in &c.tracks {
@@ -289,10 +200,12 @@ fn apply(
     applied.tracks.retain(|(u, _)| c.tracks.contains(u));
 }
 
-fn clear(mpv: &Mpv, applied: &mut Applied, hold: &SharedHold) {
-    if applied.graph.is_empty() && applied.tracks.is_empty() && !applied.holding {
+fn clear(holder: &mut Holder, applied: &mut Applied) {
+    if applied.graph.is_empty() && applied.tracks.is_empty() && applied.main.is_none() {
+        holder.set(false);
         return;
     }
+    let mpv = holder.mpv();
     let _ = mpv.set_property("lavfi-complex", "");
     for (_, id) in applied.tracks.drain(..) {
         let _ = mpv.command("video-remove", &[&id.to_string()]);
@@ -302,10 +215,7 @@ fn clear(mpv: &Mpv, applied: &mut Applied, hold: &SharedHold) {
         .take()
         .map_or_else(|| "auto".to_string(), |m| m.to_string());
     let _ = mpv.set_property("vid", vid.as_str());
-    if applied.holding {
-        hwhold::release(mpv, hold);
-        applied.holding = false;
-    }
+    holder.set(false);
     applied.graph.clear();
 }
 
