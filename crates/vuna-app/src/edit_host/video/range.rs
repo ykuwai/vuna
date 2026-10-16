@@ -141,6 +141,14 @@ impl Editor {
         }
     }
 
+    /// An edge of the range (1 the start, 2 the end) was pressed: letting go is that edge's,
+    /// moved or not (a click alone is not a new range).
+    pub(super) fn press_range_edge(&mut self, edge: i32) {
+        if self.parts.range.is_some() {
+            self.parts.range_edge = Some(edge);
+        }
+    }
+
     /// An edge of the dragged range (1 the start, 2 the end) taken to `t`, never closer to the
     /// other edge than [`MIN_RANGE`].
     pub(super) fn set_range_edge(&mut self, edge: i32, t: f64) {
@@ -280,6 +288,15 @@ impl App {
         }
         e.set_range_edge(edge, t);
         self.video_edit_sync();
+    }
+
+    /// An edge of the range was pressed (1 the start, 2 the end).
+    pub(super) fn video_edit_range_edge_pressed(&mut self, edge: i32) {
+        if let Some(e) = self.front_editor_mut()
+            && !e.sound.recording()
+        {
+            e.press_range_edge(edge);
+        }
     }
 
     /// The range was dragged or its edge moved, and let go: the playhead goes to its start (the
@@ -471,6 +488,33 @@ mod tests {
         e.set_range(30.0, 40.0);
         assert_eq!(e.range_released(15.0, false), (Some(30.0), None));
         assert!(e.parts.range_play.is_none());
+    }
+
+    /// A click on an edge, without moving: the end edge changes nothing, the start edge plays a
+    /// playing range again from its start and otherwise leaves the playhead; neither is taken
+    /// for a new range (which would seek to the start and stop the range's play).
+    #[test]
+    fn a_click_on_an_edge_is_that_edges_not_a_new_range() {
+        let mut e = editor();
+        e.set_range(10.0, 20.0);
+        e.range_released(10.0, true);
+        e.range_play_press(10.0, true);
+        // Playing at 15 s: the end edge clicked.
+        e.press_range_edge(2);
+        assert_eq!(e.range_released(15.0, false), (None, None));
+        assert!(e.range_playing(false), "it plays on");
+        // The start edge clicked while it plays: again from the start.
+        e.press_range_edge(1);
+        assert_eq!(e.range_released(15.0, false), (Some(10.0), Some(true)));
+        assert!(e.range_playing(false));
+        // Paused inside: either edge leaves the playhead where it is.
+        e.range_play_press(15.0, false);
+        for edge in [1, 2] {
+            e.press_range_edge(edge);
+            assert_eq!(e.range_released(15.0, true), (None, None), "edge {edge}");
+        }
+        assert!(e.parts.range_play.is_some(), "the range's play is not dropped");
+        assert_eq!(e.parts.range, Some((10.0, 20.0)));
     }
 
     #[test]

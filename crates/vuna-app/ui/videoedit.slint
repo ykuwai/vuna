@@ -158,6 +158,9 @@ export global VideoEditState {
     // goes to the start of the range, whichever way it was dragged.
     callback range(float, float);
     callback range-edge(int, float);
+    // An edge (1 the start, 2 the end) was pressed: what follows (a drag, or a click alone) is
+    // that edge's, so letting go never counts as a new range.
+    callback range-edge-pressed(int);
     callback range-done();
     // Plays the dragged range with the picture as it is, from its start to its end.
     callback play-range();
@@ -746,6 +749,36 @@ component BandMessage inherits Rectangle {
     }
 }
 
+// An edge of the dragged range, taken by the pointer: its place follows the pointer's place in
+// the strip (`to`, in the strip's coordinates, less where in the handle it was taken), so the
+// view moving on during the drag (the playhead paging it) does not throw the edge off.
+component RangeEdge inherits TouchArea {
+    in property <int> edge;
+    // Where the edge is now, in the strip.
+    in property <length> edge-x;
+    callback to(length);
+    callback done();
+    property <bool> active;
+    property <length> grab;
+    mouse-cursor: MouseCursor.ew-resize;
+    pointer-event(e) => {
+        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            root.active = true;
+            root.grab = root.x + root.mouse-x - root.edge-x;
+            VideoEditState.range-edge-pressed(root.edge);
+        }
+        if root.active && ((e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel) {
+            root.active = false;
+            root.done();
+        }
+    }
+    moved => {
+        if self.pressed && root.active {
+            root.to(root.x + root.mouse-x - root.grab);
+        }
+    }
+}
+
 // A handle dragged to set a length: the length at the press plus how far the pointer went
 // (`sign` -1 when dragging up or left makes it longer). Let go to keep it, a double click for the
 // default.
@@ -1096,12 +1129,15 @@ component EditStrip inherits Rectangle {
                 KeyFocus.focus();
                 root.menu-request(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag == 2 {
-                // A range was dragged: the playhead goes to its start, whichever way it went.
+            if ((e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel) && root.drag == 2 {
+                // A range was dragged: the playhead goes to its start, whichever way it went
+                // (a press taken away by the system ends the drag the same way).
                 root.drag = 0;
                 if VideoEditState.range-start >= 0 {
                     VideoEditState.range-done();
                 }
+            } else if e.kind == PointerEventKind.cancel {
+                root.drag = 0;
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.choosing = e.modifiers.control || e.modifiers.meta || e.modifiers.shift;
@@ -1157,28 +1193,32 @@ component EditStrip inherits Rectangle {
     }
 
     // The edges of the dragged range, to fine-tune where it starts and ends.
-    if VideoEditState.range-start >= 0: DragHandle {
-        horizontal: true;
+    if VideoEditState.range-start >= 0: RangeEdge {
+        edge: 1;
         x: root.x-of(VideoEditState.range-start) - 6px;
+        y: 0;
         width: 10px;
-        value: root.x-of(VideoEditState.range-start);
-        dragged(px) => {
+        height: root.height;
+        edge-x: root.x-of(VideoEditState.range-start);
+        to(px) => {
             VideoEditState.range-edge(1, root.t-of(px));
         }
-        released => {
+        done => {
             VideoEditState.range-done();
             KeyFocus.focus();
         }
     }
-    if VideoEditState.range-start >= 0: DragHandle {
-        horizontal: true;
+    if VideoEditState.range-start >= 0: RangeEdge {
+        edge: 2;
         x: root.x-of(VideoEditState.range-end) - 4px;
+        y: 0;
         width: 10px;
-        value: root.x-of(VideoEditState.range-end);
-        dragged(px) => {
+        height: root.height;
+        edge-x: root.x-of(VideoEditState.range-end);
+        to(px) => {
             VideoEditState.range-edge(2, root.t-of(px));
         }
-        released => {
+        done => {
             VideoEditState.range-done();
             KeyFocus.focus();
         }
