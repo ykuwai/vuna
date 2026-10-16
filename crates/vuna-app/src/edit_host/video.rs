@@ -67,6 +67,8 @@ const SKIP_RETRY: Duration = Duration::from_millis(400);
 const TICK_ROOM: f64 = 8.0;
 /// Snapping a split to a keyframe in fast mode, within this many pixels of the strip.
 const SNAP_PX: f64 = 6.0;
+/// The shortest range the edge handles leave, seconds.
+const MIN_RANGE: f64 = 0.2;
 /// The question before closing stops an export ignores its stopping button this long after it
 /// opened (as the Slint side's `Theme.arm-delay`), so a held key cannot answer it.
 const ARM_AFTER: Duration = Duration::from_millis(450);
@@ -116,6 +118,38 @@ enum Job {
     Cancelled,
 }
 
+/// Playing only the dragged range (the button over it): from its start to its end, then it
+/// pauses. Ends by itself when the range changes, the player is paused or the end is reached.
+#[derive(Clone, Copy)]
+struct RangePlay {
+    range: (f64, f64),
+    since: Instant,
+    /// The player was seen playing since the start (a pause before that is the player's
+    /// start-up, not the user's).
+    seen_playing: bool,
+    /// The playhead was seen inside the range: the seek landed. The end is looked for only
+    /// then, since the playhead is where it was until the player has gone to the start.
+    arrived: bool,
+}
+
+/// A range dragged from `a` to `b` in either direction: ordered, within the timeline `[0, total]`.
+fn ordered_range(a: f64, b: f64, total: f64) -> (f64, f64) {
+    let (a, b) = (a.clamp(0.0, total), b.clamp(0.0, total));
+    (a.min(b), a.max(b))
+}
+
+/// The range with its start edge (`edge` 1) or its end edge (2) dragged to `t`: the edge stays
+/// within `[0, total]` and at least `min` seconds from the other one, which does not move.
+fn moved_edge(range: (f64, f64), edge: i32, t: f64, total: f64, min: f64) -> (f64, f64) {
+    let min = min.min(total.max(0.0));
+    let (a, b) = range;
+    if edge == 1 {
+        (t.clamp(0.0, (b - min).max(0.0)), b)
+    } else {
+        (a, t.clamp((a + min).min(total), total))
+    }
+}
+
 struct Editor {
     tab: TabId,
     path: PathBuf,
@@ -140,6 +174,8 @@ struct Editor {
     mark_in: Option<f64>,
     /// The range dragged on the strip (start before end): Delete removes it, the tools act on it.
     range: Option<(f64, f64)>,
+    /// Only the range is playing (see [`RangePlay`]).
+    range_play: Option<RangePlay>,
     view: (f64, f64),
     strip_px: f64,
     /// The strip's height, in steps of 24 px so dragging the band does not remake the frames at
@@ -412,6 +448,7 @@ impl Editor {
             anchor: None,
             mark_in: None,
             range: None,
+            range_play: None,
             view: full,
             strip_px: 800.0,
             strip_h: 64.0,
@@ -649,14 +686,27 @@ impl Editor {
     /// The range dragged on the strip, ends swapped when needed and put onto close keyframes.
     /// A range too short to see is no range.
     fn set_range(&mut self, a: f64, b: f64) {
-        let total = self.edl.duration();
-        let (a, b) = (a.clamp(0.0, total), b.clamp(0.0, total));
-        let (a, b) = (self.snapped(a.min(b)), self.snapped(a.max(b)));
+        let (a, b) = ordered_range(a, b, self.edl.duration());
+        let (a, b) = (self.snapped(a), self.snapped(b));
         let range = (b - a > self.frame * 0.5).then_some((a, b));
         if self.range != range {
             self.range = range;
             self.selected.clear();
             self.anchor = None;
+            self.previewing = false;
+            self.pushed = None;
+        }
+    }
+
+    /// An edge of the dragged range (1 the start, 2 the end) taken to `t`: put onto a close
+    /// keyframe in fast mode, and never closer to the other edge than [`MIN_RANGE`].
+    fn set_range_edge(&mut self, edge: i32, t: f64) {
+        let Some(range) = self.range else { return };
+        let total = self.edl.duration();
+        let t = self.snapped(t.clamp(0.0, total));
+        let moved = moved_edge(range, edge, t, total, MIN_RANGE);
+        if moved != range {
+            self.range = Some(moved);
             self.previewing = false;
             self.pushed = None;
         }
@@ -1202,6 +1252,9 @@ impl App {
             if state.get_open() {
                 state.set_open(false);
                 state.set_sheet_open(false);
+                // Another tab, Home: its sheets and sliders are not left open for the next
+                // editor to show.
+                tracks::reset_ui(&ui);
             }
             self.masks_sync();
             return;
@@ -1250,6 +1303,32 @@ impl App {
             {
                 pause = true;
                 e.previewing = false;
+            }
+        }
+        // Playing only the dragged range: it pauses at the range's end.
+        if let Some(rp) = e.range_play {
+            if e.range != Some(rp.range) {
+                // The range was changed or went: what plays goes on as it is.
+                e.range_play = None;
+            } else if paused {
+                if rp.seen_playing || rp.since.elapsed() > Duration::from_secs(2) {
+                    e.range_play = None;
+                }
+            } else {
+                let arrived = rp.arrived || (position >= rp.range.0 - 0.3 && position < rp.range.1);
+                e.range_play = Some(RangePlay {
+                    seen_playing: true,
+                    arrived,
+                    ..rp
+                });
+                if arrived && position >= rp.range.1 - e.frame * 0.5 {
+                    pause = true;
+                    seek = seek.or(Some(rp.range.1));
+                    e.range_play = None;
+                } else if !arrived && rp.since.elapsed() > Duration::from_secs(3) {
+                    // The player never went to the start: give up.
+                    e.range_play = None;
+                }
             }
         }
         if !paused || e.sound.recording() {
@@ -1431,6 +1510,69 @@ impl App {
         }
         e.select_clip(None);
         e.set_range(a, b);
+        self.video_edit_sync();
+    }
+
+    /// An edge of the dragged range moved (1 the start, 2 the end).
+    fn video_edit_range_edge(&mut self, edge: i32, t: f64) {
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        if e.sound.recording() {
+            return;
+        }
+        e.set_range_edge(edge, t);
+        self.video_edit_sync();
+    }
+
+    /// The range was dragged or its edge moved, and let go: the playhead goes to its start (the
+    /// smaller time, whichever way it was dragged), so Play starts there.
+    fn video_edit_range_done(&mut self) {
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        let Some((start, _)) = e.range else { return };
+        if e.sound.recording() {
+            return;
+        }
+        e.previewing = false;
+        e.pushed = None;
+        self.apply(PlayerCommand::Seek(SeekTarget::Absolute(start)));
+        self.video_edit_sync();
+    }
+
+    /// The button over the range: the video as it is, from the range's start to its end.
+    fn video_edit_play_range(&mut self) {
+        let paused = self.state().paused;
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        if e.sound.recording() {
+            return;
+        }
+        let Some(range) = e.range else { return };
+        e.previewing = false;
+        e.range_play = Some(RangePlay {
+            range,
+            since: Instant::now(),
+            seen_playing: false,
+            arrived: false,
+        });
+        e.pushed = None;
+        self.apply(PlayerCommand::Seek(SeekTarget::Absolute(range.0)));
+        if paused {
+            self.apply(PlayerCommand::Play);
+        }
+        self.video_edit_sync();
+    }
+
+    /// The bar under the strip: the view's left edge goes to `t`.
+    fn video_edit_view_to(&mut self, t: f64) {
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        let span = e.view.1 - e.view.0;
+        e.set_view(t, span);
         self.video_edit_sync();
     }
 
@@ -2013,7 +2155,8 @@ fn push_wave(e: &mut Editor, ui: &AppWindow) {
     st.set_wave_id(e.wave.id);
     let bars = match &e.wave.peaks {
         Some(p) => {
-            let n = ((e.strip_px / 3.0) as usize).clamp(50, 900);
+            // A bar every 2 px: the finer the peaks (a hundred a second), the more of them show.
+            let n = ((e.strip_px / 2.0) as usize).clamp(50, 1600);
             p.bars(e.view.0, e.view.1, n)
         }
         None => Vec::new(),
@@ -2187,6 +2330,14 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             .video_edit_range(f64::from(from), f64::from(to))
     });
     let a = app.clone();
+    st.on_range_edge(move |edge, t| a.borrow_mut().video_edit_range_edge(edge, f64::from(t)));
+    let a = app.clone();
+    st.on_range_done(move || a.borrow_mut().video_edit_range_done());
+    let a = app.clone();
+    st.on_play_range(move || a.borrow_mut().video_edit_play_range());
+    let a = app.clone();
+    st.on_view_to(move |t| a.borrow_mut().video_edit_view_to(f64::from(t)));
+    let a = app.clone();
     st.on_scrub(move |t| a.borrow_mut().video_edit_scrub(f64::from(t)));
     let a = app.clone();
     st.on_strip_resized(move |w, h| a.borrow_mut().video_edit_strip(f64::from(w), f64::from(h)));
@@ -2194,6 +2345,17 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         // The divider between the picture and the sound, remembered (0: the default again).
         sound::write_setting(
             "strip_split",
+            if px > 0.0 {
+                serde_json::json!(f64::from(px).round())
+            } else {
+                serde_json::Value::Null
+            },
+        );
+    });
+    st.on_head_saved(|px| {
+        // The track headers' column, remembered (0: the default again).
+        sound::write_setting(
+            "head_w",
             if px > 0.0 {
                 serde_json::json!(f64::from(px).round())
             } else {
@@ -2600,6 +2762,60 @@ mod tests {
         e.exact_ok = true;
         e.reencode_all = true;
         assert_eq!(e.snapped(10.05), 10.05);
+    }
+
+    #[test]
+    fn a_range_dragged_either_way_is_the_same_range() {
+        // Right to left gives the smaller time first: Play starts at the start.
+        assert_eq!(ordered_range(30.0, 12.0, 60.0), (12.0, 30.0));
+        assert_eq!(ordered_range(12.0, 30.0, 60.0), (12.0, 30.0));
+        // The pointer may leave the strip at either end.
+        assert_eq!(ordered_range(70.0, -5.0, 60.0), (0.0, 60.0));
+        let mut left_to_right = editor(1);
+        left_to_right.set_range(12.0, 30.0);
+        let mut right_to_left = editor(1);
+        right_to_left.set_range(30.0, 12.0);
+        assert_eq!(left_to_right.range, Some((12.0, 30.0)));
+        assert_eq!(right_to_left.range, left_to_right.range);
+        // Too short to see is no range, from either side.
+        right_to_left.set_range(20.0, 20.0);
+        assert_eq!(right_to_left.range, None);
+    }
+
+    #[test]
+    fn the_edges_of_a_range_move_but_keep_it_at_least_a_fifth_of_a_second() {
+        let r = (10.0, 20.0);
+        assert_eq!(moved_edge(r, 1, 12.5, 60.0, MIN_RANGE), (12.5, 20.0));
+        assert_eq!(moved_edge(r, 2, 15.0, 60.0, MIN_RANGE), (10.0, 15.0));
+        // Pulled across or onto the other edge: it stops short of it.
+        assert_eq!(moved_edge(r, 1, 25.0, 60.0, MIN_RANGE), (19.8, 20.0));
+        assert_eq!(moved_edge(r, 2, 3.0, 60.0, MIN_RANGE), (10.0, 10.2));
+        // And out of the timeline.
+        assert_eq!(moved_edge(r, 1, -4.0, 60.0, MIN_RANGE), (0.0, 20.0));
+        assert_eq!(moved_edge(r, 2, 99.0, 60.0, MIN_RANGE), (10.0, 60.0));
+        // A video shorter than the minimum still has a range.
+        assert_eq!(moved_edge((0.0, 0.1), 2, 0.0, 0.1, MIN_RANGE), (0.0, 0.1));
+
+        let mut e = editor(1);
+        e.set_range(10.0, 20.0);
+        e.set_range_edge(1, 14.0);
+        assert_eq!(e.range, Some((14.0, 20.0)));
+        e.set_range_edge(2, 14.05);
+        assert_eq!(e.range, Some((14.0, 14.2)));
+        // Without a range there is nothing to drag.
+        let mut none = editor(1);
+        none.set_range_edge(1, 3.0);
+        assert_eq!(none.range, None);
+        // In fast mode an edge lands on a keyframe close to it, still apart from the other.
+        let mut k = editor(1);
+        k.keyframes = vec![10.0, 20.0];
+        k.strip_px = 600.0;
+        k.view = (0.0, 60.0);
+        k.set_range(10.0, 20.0);
+        k.set_range_edge(2, 10.05);
+        assert_eq!(k.range, Some((10.0, 10.2)));
+        k.set_range_edge(2, 19.95);
+        assert_eq!(k.range, Some((10.0, 20.0)));
     }
 
     #[test]

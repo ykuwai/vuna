@@ -4,7 +4,6 @@
 //! for the next take is the editor's alone (not saved).
 
 use super::Editor;
-use super::sound::VolumeOf;
 use crate::app::App;
 use crate::{AppWindow, ClipSpan, EditTrack, VideoSoundState};
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -34,7 +33,7 @@ pub(super) fn push(a: &AudioTimeline, armed: Option<u64>, ui: &AppWindow) {
             armed: armed == Some(t.id),
         })
         .collect();
-    st.set_tracks(ModelRc::new(VecModel::from(rows)));
+    set_rows(&st, rows);
     st.set_armed_track(armed.map_or(-1, |id| id as i32));
     st.set_original_solo(a.original.solo);
     st.set_original_heard(a.original_heard());
@@ -51,6 +50,25 @@ pub(super) fn push(a: &AudioTimeline, armed: Option<u64>, ui: &AppWindow) {
     st.set_silenced(ModelRc::new(VecModel::from(silenced)));
 }
 
+/// Hands the window the rows. The same tracks (as when a volume or a mute changes) are updated
+/// where they are: the headers under the pointer stay, with their tips and sliders.
+fn set_rows(st: &VideoSoundState, rows: Vec<EditTrack>) {
+    use slint::Model;
+    let model = st.get_tracks();
+    if let Some(vec) = model.as_any().downcast_ref::<VecModel<EditTrack>>()
+        && vec.row_count() == rows.len()
+        && vec.iter().zip(&rows).all(|(old, new)| old.id == new.id)
+    {
+        for (i, row) in rows.into_iter().enumerate() {
+            if vec.row_data(i).as_ref() != Some(&row) {
+                vec.set_row_data(i, row);
+            }
+        }
+        return;
+    }
+    st.set_tracks(ModelRc::new(VecModel::from(rows)));
+}
+
 /// Puts the headers' own state back (a rename, a menu, the scroll): it belongs to the editor
 /// that was open, and track ids repeat from one video to the next.
 pub(super) fn reset_ui(ui: &AppWindow) {
@@ -58,6 +76,10 @@ pub(super) fn reset_ui(ui: &AppWindow) {
     st.set_renaming(-2);
     st.set_track_menu(-2);
     st.set_lanes_scroll(0.0);
+    // The settings sheet and the volume slider are the editor's: another one starts without
+    // them.
+    st.set_settings_open(false);
+    st.set_volume_pin(false);
 }
 
 impl Editor {
@@ -188,14 +210,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_track_mute(move |id| a.borrow_mut().track_mute(id));
     let a = app.clone();
     st.on_track_solo(move |id, only| a.borrow_mut().track_solo(id, only));
-    let a = app.clone();
-    st.on_track_volume(move |id| {
-        a.borrow_mut().open_volume_of(if id == ORIGINAL {
-            VolumeOf::Original
-        } else {
-            VolumeOf::Track(id as u64)
-        })
-    });
     let a = app.clone();
     st.on_track_rename(move |id, name| a.borrow_mut().track_rename(id, &name));
     let a = app.clone();

@@ -10,7 +10,7 @@ import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
 import { BlockArea } from "blocker.slint";
-import { SoundLanes, RecordTools, RecordBar, SoundMessage, SoundSettings, VolumePopover, VideoSoundState, MicCheck } from "videosound.slint";
+import { SoundLanes, RecordTools, RecordBar, SoundMessage, SoundSettings, VolumePopover, VideoSoundState } from "videosound.slint";
 import { TrackHeads, TrackMenu } from "videotracks.slint";
 import { MaskState, MaskLane, MaskInspector } from "masks.slint";
 import { TailRegion, VideoTailState } from "videotail.slint";
@@ -154,13 +154,25 @@ export global VideoEditState {
     callback pick(float, int);
     // Dragged along the strip.
     callback scrub(float);
-    // A range dragged on the strip, from this second to that one.
+    // A range dragged on the strip, from this second to that one (either way round). One of its
+    // edges (1 the start, 2 the end) dragged to this second. The drag was let go: the playhead
+    // goes to the start of the range, whichever way it was dragged.
     callback range(float, float);
+    callback range-edge(int, float);
+    callback range-done();
+    // Plays the dragged range with the picture as it is, from its start to its end.
+    callback play-range();
+    // The view's left edge moved to this second (the bar under the strip).
+    callback view-to(float);
     callback strip-resized(length, length);
     // The picture's height wanted by the divider in the strip (0: the default split), and the
     // divider being let go, to remember it.
     in-out property <length> picture-pref: 0px;
     callback split-saved(length);
+    // The width of the track headers' column the user wants (0: the default), and the border
+    // being let go, to remember it.
+    in-out property <length> head-pref: 0px;
+    callback head-saved(length);
     callback open-sheet();
     callback close-sheet();
     callback set-reencode-all(bool);
@@ -792,6 +804,26 @@ component BandMessage inherits Rectangle {
     }
 }
 
+// An edge of the dragged range, to take hold of and move. Placed by the strip over the edge.
+component RangeHandle inherits TouchArea {
+    // The strip's left edge in the window.
+    in property <length> strip-left;
+    // The pointer's x inside the strip while dragging, and the end of the drag.
+    callback dragged(length);
+    callback released();
+    mouse-cursor: MouseCursor.ew-resize;
+    pointer-event(e) => {
+        if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+            root.released();
+        }
+    }
+    moved => {
+        if self.pressed {
+            root.dragged(self.absolute-position.x + self.mouse-x - root.strip-left);
+        }
+    }
+}
+
 // The strip: frames, the parts, keyframe ticks, cut marks and the playhead.
 component EditStrip inherits Rectangle {
     callback focus-keys;
@@ -874,9 +906,11 @@ component EditStrip inherits Rectangle {
     for v[i] in VideoEditState.wave-bars: Rectangle {
         property <length> bar-w: root.width / max(1, VideoEditState.wave-bars.length);
         x: i * self.bar-w;
-        width: self.bar-w + 0.5px;
+        // A pixel of air between bars that are wide enough to spare it.
+        width: self.bar-w >= 4px ? self.bar-w - 1px : self.bar-w + 0.5px;
         height: max(1px, v * root.lane * 0.84);
         y: root.picture-h + root.lane / 2 - self.height / 2;
+        border-radius: self.width >= 3px ? 1px : 0px;
         background: Theme.accent.transparentize(15%);
     }
 
@@ -994,6 +1028,31 @@ component EditStrip inherits Rectangle {
         background: Theme.danger-text.transparentize(75%);
         border-width: 2px;
         border-color: Theme.danger-text;
+        // The two edges can be taken hold of.
+        for edge in [0, 1]: Rectangle {
+            x: edge == 0 ? -3px : parent.width - 3px;
+            y: (parent.height - self.height) / 2;
+            width: 6px;
+            height: min(28px, parent.height * 0.5);
+            border-radius: 3px;
+            background: Theme.danger-text;
+        }
+    }
+    // The original sound's volume, when it is not the sound as it is.
+    if root.lane >= 18px && abs(VideoSoundState.original-db) > 0.04: Rectangle {
+        x: 6px;
+        y: root.picture-h + 3px;
+        width: orig-badge.preferred-width + 10px;
+        height: 14px;
+        border-radius: 7px;
+        background: #000000a0;
+        orig-badge := Text {
+            text: VideoSoundState.pct-text(VideoSoundState.original-db);
+            color: Theme.over-fg;
+            font-size: Theme.font-caption;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 
     // The playhead.
@@ -1025,12 +1084,21 @@ component EditStrip inherits Rectangle {
             // A right click on the original sound's lane: its volume (the menu is for the parts).
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && root.lane > 0 && VideoSoundState.has-original && self.mouse-y >= root.picture-h && self.mouse-y < root.picture-h + root.lane {
                 VideoSoundState.volume-x = self.absolute-position.x + self.mouse-x;
-                VideoSoundState.open-volume(-1);
+                VideoSoundState.volume-y = self.absolute-position.y + self.mouse-y - 6px;
+                VideoSoundState.volume-pin = true;
+                VideoSoundState.show-volume(0, -1);
                 root.focus-keys();
             } else if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 VideoEditState.pick(root.t-of(self.mouse-x), 3);
                 root.focus-keys();
                 root.menu-request(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag == 2 {
+                // A range was dragged: the playhead goes to its start, whichever way it went.
+                root.drag = 0;
+                if VideoEditState.range-start >= 0 {
+                    VideoEditState.range-done();
+                }
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.choosing = e.modifiers.control || e.modifiers.meta || e.modifiers.shift;
@@ -1087,33 +1155,97 @@ component EditStrip inherits Rectangle {
         opacity: 0.85;
     }
 
-    // The clip tracks' scroll bar, when they do not all fit: dragged, or the wheel over them.
+    // The edges of the dragged range, to fine-tune where it starts and ends.
+    if VideoEditState.range-start >= 0: RangeHandle {
+        x: root.x-of(VideoEditState.range-start) - 6px;
+        y: 0;
+        width: 10px;
+        height: root.height;
+        strip-left: root.absolute-position.x;
+        dragged(px) => {
+            VideoEditState.range-edge(1, root.t-of(px));
+        }
+        released => {
+            VideoEditState.range-done();
+            root.focus-keys();
+        }
+    }
+    if VideoEditState.range-start >= 0: RangeHandle {
+        x: root.x-of(VideoEditState.range-end) - 4px;
+        y: 0;
+        width: 10px;
+        height: root.height;
+        strip-left: root.absolute-position.x;
+        dragged(px) => {
+            VideoEditState.range-edge(2, root.t-of(px));
+        }
+        released => {
+            VideoEditState.range-done();
+            root.focus-keys();
+        }
+    }
+
+    // The clip tracks' scroll bar, when they do not all fit: 6 px thick at rest and 12 px under
+    // the pointer, with a 14 px strip to take hold of. The thumb is dragged, a click on the
+    // rest of the bar pages, and the wheel over the tracks scrolls too.
     if root.max-scroll > 0: Rectangle {
-        property <length> thumb: max(16px, root.tracks-h * root.tracks-h / max(1px, root.content-h));
+        property <length> thumb: max(24px, root.tracks-h * root.tracks-h / max(1px, root.content-h));
+        property <length> thumb-y: (root.tracks-h - self.thumb) * root.scroll / max(1px, root.max-scroll);
         property <length> drag-from;
         property <length> scroll-from;
-        x: root.width - 6px;
-        width: 5px;
+        property <bool> grabbed;
+        property <bool> big: bar-ta.has-hover || bar-ta.pressed;
+        x: root.width - 14px;
+        width: 14px;
         y: root.tracks-y;
         height: root.tracks-h;
         Rectangle {
-            y: (root.tracks-h - parent.thumb) * root.scroll / max(1px, root.max-scroll);
+            x: parent.width - self.width - 1px;
+            width: parent.big ? 12px : 6px;
+            background: #00000060;
+            border-radius: self.width / 2;
+            opacity: parent.big ? 1 : 0;
+            animate width { duration: 90ms; }
+        }
+        Rectangle {
+            x: parent.width - self.width - 1px;
+            y: parent.thumb-y;
+            width: parent.big ? 12px : 6px;
             height: parent.thumb;
-            border-radius: 2.5px;
+            border-radius: self.width / 2;
             background: Theme.over-fg;
-            opacity: bar-ta.has-hover || bar-ta.pressed ? 0.7 : 0.4;
+            opacity: parent.big ? 0.85 : 0.45;
+            animate width { duration: 90ms; }
         }
         bar-ta := TouchArea {
+            mouse-cursor: MouseCursor.default;
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    parent.drag-from = self.absolute-position.y + self.mouse-y;
-                    parent.scroll-from = root.scroll;
+                    root.focus-keys();
+                    if self.mouse-y >= parent.thumb-y && self.mouse-y <= parent.thumb-y + parent.thumb {
+                        parent.grabbed = true;
+                        parent.drag-from = self.absolute-position.y + self.mouse-y;
+                        parent.scroll-from = root.scroll;
+                    } else {
+                        parent.grabbed = false;
+                        VideoSoundState.lanes-scroll = clamp(root.scroll + (self.mouse-y < parent.thumb-y ? -1 : 1) * root.tracks-h * 0.9, 0, root.max-scroll);
+                    }
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    parent.grabbed = false;
                 }
             }
             moved => {
-                if self.pressed {
+                if self.pressed && parent.grabbed {
                     VideoSoundState.lanes-scroll = clamp(parent.scroll-from + (self.absolute-position.y + self.mouse-y - parent.drag-from) * root.max-scroll / max(1px, root.tracks-h - parent.thumb), 0, root.max-scroll);
                 }
+            }
+            scroll-event(e) => {
+                if e.delta-y != 0 {
+                    VideoSoundState.lanes-scroll = clamp(root.scroll - e.delta-y, 0, root.max-scroll);
+                    return accept;
+                }
+                reject
             }
         }
     }
@@ -1175,6 +1307,15 @@ component EditStrip inherits Rectangle {
             padding: 1px;
             padding-left: 3px;
             padding-right: 3px;
+            // Only this part, as the video is: to judge whether it is what to cut.
+            Tool {
+                icon: Icons.play;
+                tip: @tr("Play only this part (the video as it is)");
+                clicked => {
+                    VideoEditState.play-range();
+                    root.focus-keys();
+                }
+            }
             Tool {
                 icon: Icons.delete;
                 tip: @tr("Remove this part");
@@ -1206,8 +1347,10 @@ export component EditPanel inherits Rectangle {
     callback reset-height;
     callback menu-request(length, length);
     background: Theme.surface;
-    // The track headers' column, left of the strip.
-    property <length> head-w: VideoEditState.state == 1 && VideoEditState.ready ? 188px : 0px;
+    // The track headers' column, left of the strip: the width the user dragged it to (150 to
+    // 320 px; 216 by default) and the 4 px between it and the strip.
+    property <length> head-col: clamp(VideoEditState.head-pref > 0px ? VideoEditState.head-pref : 216px, 150px, 320px);
+    property <length> head-w: VideoEditState.state == 1 && VideoEditState.ready ? root.head-col + 4px : 0px;
     // Closing the microphone settings ends the microphone test it started.
     property <bool> settings-open: VideoSoundState.settings-open;
     changed settings-open => {
@@ -1314,11 +1457,6 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 VideoSoundState.add-sound();
-                root.focus-keys();
-            }
-        }
-        if VideoEditState.ready && VideoSoundState.rec-stage == 0: MicCheck {
-            focus-keys => {
                 root.focus-keys();
             }
         }
@@ -1504,14 +1642,103 @@ export component EditPanel inherits Rectangle {
         }
     }
 
-    // A thin bar under the strip showing where the view is when zoomed in.
+    // The bar under the strip: where the view is when zoomed in. 6 px thick at rest and 12 px
+    // under the pointer, in a 14 px strip. The thumb is dragged, a click beside it pages.
     if VideoEditState.state == 1 && VideoEditState.view-end - VideoEditState.view-start < VideoEditState.duration - 0.001: Rectangle {
-        x: strip.x + VideoEditState.view-start / max(0.001, VideoEditState.duration) * strip.width;
-        width: max(12px, (VideoEditState.view-end - VideoEditState.view-start) / max(0.001, VideoEditState.duration) * strip.width);
-        y: strip.y + strip.height + 4px;
-        height: 3px;
-        border-radius: 1.5px;
-        background: Theme.scroll-thumb;
+        property <float> total: max(0.001, VideoEditState.duration);
+        property <float> span: VideoEditState.view-end - VideoEditState.view-start;
+        property <length> thumb-w: min(self.width, max(28px, self.span / self.total * self.width));
+        property <length> thumb-x: VideoEditState.view-start / max(0.001, self.total - self.span) * (self.width - self.thumb-w);
+        property <length> grab;
+        property <bool> grabbed;
+        property <bool> big: hbar-ta.has-hover || hbar-ta.pressed;
+        x: strip.x;
+        width: strip.width;
+        y: strip.y + strip.height + 2px;
+        height: 14px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: parent.big ? 12px : 6px;
+            border-radius: self.height / 2;
+            background: Theme.well;
+            animate height { duration: 90ms; }
+        }
+        Rectangle {
+            x: parent.thumb-x;
+            y: (parent.height - self.height) / 2;
+            width: parent.thumb-w;
+            height: parent.big ? 12px : 6px;
+            border-radius: self.height / 2;
+            background: parent.big ? Theme.text-faint : Theme.scroll-thumb;
+            animate height { duration: 90ms; }
+        }
+        hbar-ta := TouchArea {
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    root.focus-keys();
+                    if self.mouse-x >= parent.thumb-x && self.mouse-x <= parent.thumb-x + parent.thumb-w {
+                        parent.grabbed = true;
+                        parent.grab = self.mouse-x - parent.thumb-x;
+                    } else {
+                        parent.grabbed = false;
+                        VideoEditState.scroll(self.mouse-x < parent.thumb-x ? -0.9 : 0.9);
+                    }
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    parent.grabbed = false;
+                }
+            }
+            moved => {
+                if self.pressed && parent.grabbed {
+                    VideoEditState.view-to((self.mouse-x - parent.grab) / max(1px, parent.width - parent.thumb-w) * (parent.total - parent.span));
+                }
+            }
+            scroll-event(e) => {
+                VideoEditState.scroll((e.delta-x != 0 ? -e.delta-x : -e.delta-y) / max(1px, strip.width) * 0.5);
+                accept
+            }
+        }
+    }
+
+    // The border between the headers and the strip: dragged to make the column wider or
+    // narrower, a double click for the usual width.
+    if root.head-w > 0: Rectangle {
+        property <length> start-w;
+        property <length> start-x;
+        property <bool> active: col-ta.has-hover || col-ta.pressed;
+        x: 12px + root.head-w - 9px;
+        width: 10px;
+        y: strip.y;
+        height: strip.height;
+        Rectangle {
+            x: 4px;
+            width: 2px;
+            border-radius: 1px;
+            background: Theme.accent-ink;
+            opacity: parent.active ? 0.9 : 0;
+        }
+        col-ta := TouchArea {
+            mouse-cursor: MouseCursor.ew-resize;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    parent.start-w = root.head-col;
+                    parent.start-x = self.absolute-position.x + self.mouse-x;
+                    root.focus-keys();
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    VideoEditState.head-saved(VideoEditState.head-pref);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    VideoEditState.head-pref = clamp(parent.start-w + (self.absolute-position.x + self.mouse-x - parent.start-x), 150px, 320px);
+                }
+            }
+            double-clicked => {
+                VideoEditState.head-pref = 0px;
+                VideoEditState.head-saved(0px);
+            }
+        }
     }
 
     if VideoSoundState.rec-stage != 0: RecordBar {
@@ -1526,14 +1753,15 @@ export component EditPanel inherits Rectangle {
 
     if VideoEditState.state == 1 && (VideoSoundState.message != 0 || VideoSoundState.preparing): SoundMessage {
         x: strip.x;
-        y: strip.y + strip.height + 7px;
+        y: strip.y + strip.height + 15px;
         width: strip.width;
-        height: 18px;
+        height: 16px;
     }
 
+    // Above the button (or the pointer) that asked for it.
     if VideoSoundState.volume-target != -2: VolumePopover {
-        x: clamp(VideoSoundState.volume-x - root.absolute-position.x - self.width / 2, 12px, parent.width - self.width - 12px);
-        y: -self.height - 8px;
+        x: clamp(VideoSoundState.volume-x - root.absolute-position.x - self.width / 2, 4px, parent.width - self.width - 4px);
+        y: max(4px - root.absolute-position.y, VideoSoundState.volume-y - root.absolute-position.y - self.height - 3px);
         focus-keys => {
             root.focus-keys();
         }
@@ -1568,7 +1796,7 @@ export component EditPanel inherits Rectangle {
     // What I and O do, and what is pending.
     if VideoEditState.state == 1 && VideoSoundState.message == 0 && !VideoSoundState.preparing: Text {
         x: strip.x;
-        y: strip.y + strip.height + 10px;
+        y: strip.y + strip.height + 17px;
         width: strip.width;
         height: 14px;
         text: VideoEditState.mark-in >= 0 ? @tr("The part to use starts at {0}. Go to where it ends and press {1}.", VideoEditState.mark-in-text, KeyHints.edit-end)
