@@ -240,6 +240,9 @@ fn documented(mac: bool) -> Vec<Case> {
         case("z", CMD, EDITING, Action::EditUndo),
         case("Z", CMD_SHIFT, EDITING, Action::EditRedo),
         case("p", NONE, EDITING, Action::EditPreview),
+        // Space plays the result (the same action as K), Shift+Space the original.
+        case(" ", NONE, EDITING, Action::PlayPause),
+        case(" ", SHIFT, EDITING, Action::EditPlayOriginal),
         // The player's own keys keep working while editing.
         case("k", NONE, EDITING, Action::PlayPause),
     ]);

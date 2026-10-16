@@ -134,6 +134,19 @@ enum PeakLoad {
     None,
 }
 
+/// What `Editor::preview_sound` found to do about the player's sound.
+#[derive(Debug, PartialEq)]
+pub(super) enum PreviewSound {
+    Idle,
+    /// Play this mix as the sound.
+    Attach(PathBuf),
+    /// A newer mix replaces the one playing.
+    Swap(PathBuf),
+    /// The preview is over: the video's own track (this id) comes back, and the mix file that
+    /// was attached.
+    Detach(Option<i64>, PathBuf),
+}
+
 /// A render in progress: its timeline, its stop flag, and where its file lands.
 type Rendering = (
     AudioTimeline,
@@ -150,8 +163,9 @@ struct Preview {
     ready: Option<(AudioTimeline, PathBuf)>,
     /// A render in progress: its timeline, its stop flag, and where its file lands.
     rendering: Option<Rendering>,
-    /// The mix plays in the player now: the video's own track to select again after.
-    attached: Option<Option<i64>>,
+    /// The mix plays in the player now: the video's own track to select again after, and the
+    /// file that was attached.
+    attached: Option<(Option<i64>, PathBuf)>,
     /// The preview waits for its sound before it plays.
     waiting: bool,
 }
@@ -416,7 +430,9 @@ impl Editor {
             return false;
         }
         self.want_preview_mix();
-        let wait = self.sound.preview.rendering.is_some();
+        // Also when the render cannot start this moment: the sync starts it, and the result
+        // does not play the original meanwhile.
+        let wait = self.sound.preview.rendering.is_some() || self.can_render();
         if wait {
             self.sound.preview.waiting = true;
             self.sound.stamp += 1;
@@ -446,7 +462,55 @@ impl Editor {
     /// the track to select again when the mix was playing.
     pub(super) fn take_preview_track(&mut self) -> Option<Option<i64>> {
         self.sound.preview.waiting = false;
-        self.sound.preview.attached.take()
+        self.sound.preview.attached.take().map(|(aid, _)| aid)
+    }
+
+    /// Whether the edited sound can be made at all (the video is read and ffmpeg is there).
+    fn can_render(&self) -> bool {
+        self.index.is_some() && find_tools().is_ok()
+    }
+
+    /// What the player's sound should be doing while the result plays, from the editor's state
+    /// alone (no clip need be chosen): the mix of the current sound is attached when it is made,
+    /// swapped when the sound changed and a newer mix came in, waited for while it is made.
+    /// Starts the render when none runs.
+    pub(super) fn preview_sound(&mut self) -> PreviewSound {
+        if !(self.previewing && plan_audio(self).is_some()) {
+            return match self.sound.preview.attached.take() {
+                Some((aid, file)) => {
+                    self.sound.preview.waiting = false;
+                    self.sound.stamp += 1;
+                    PreviewSound::Detach(aid, file)
+                }
+                None => {
+                    self.sound.preview.waiting = false;
+                    self.want_preview_mix();
+                    PreviewSound::Idle
+                }
+            };
+        }
+        let mix = self.mix_file();
+        match (self.sound.preview.attached.clone(), mix) {
+            (None, Some(file)) => PreviewSound::Attach(file),
+            (Some((_, current)), Some(file)) if current != file => PreviewSound::Swap(file),
+            (Some(_), Some(_)) => PreviewSound::Idle,
+            // The sound changed while the old mix plays: it goes on until the new one is made.
+            (Some(_), None) => {
+                self.want_preview_mix();
+                PreviewSound::Idle
+            }
+            (None, None) => {
+                self.want_preview_mix();
+                // A render that cannot start yet (a clip is being dragged) is waited for too;
+                // only a sound that cannot be made at all plays the original.
+                let wait = self.sound.preview.rendering.is_some() || self.can_render();
+                if self.sound.preview.waiting != wait {
+                    self.sound.preview.waiting = wait;
+                    self.sound.stamp += 1;
+                }
+                PreviewSound::Idle
+            }
+        }
     }
 
     /// Delete with a clip chosen: the clip goes (one undo step). `false` when none is chosen.
@@ -642,36 +706,43 @@ impl App {
         let mut attach: Option<Option<PathBuf>> = None;
         let mut restore = restore_aid;
         let mut play = false;
-        if e.previewing && plan_audio(e).is_some() {
-            if e.sound.preview.attached.is_none() {
-                match e.mix_file() {
-                    Some(file) => {
-                        e.sound.preview.attached = Some(restore_aid);
-                        attach = Some(Some(file));
-                        if e.sound.preview.waiting {
-                            e.sound.preview.waiting = false;
-                            e.preview_since = Some((Instant::now(), false));
-                            play = previewing_paused;
-                            e.sound.stamp += 1;
-                        }
-                    }
-                    None => {
-                        e.want_preview_mix();
-                        if e.sound.preview.rendering.is_none() {
-                            // It cannot be made (no ffmpeg): the preview plays the original.
-                            e.sound.preview.waiting = false;
-                        }
-                    }
+        let mut stale: Option<PathBuf> = None;
+        match e.preview_sound() {
+            PreviewSound::Idle => {}
+            PreviewSound::Attach(file) => {
+                e.sound.preview.attached = Some((restore_aid, file.clone()));
+                attach = Some(Some(file));
+                if e.sound.preview.waiting {
+                    e.sound.preview.waiting = false;
+                    e.preview_since = Some((Instant::now(), false));
+                    play = previewing_paused;
+                    e.sound.stamp += 1;
                 }
             }
-        } else if let Some(original) = e.sound.preview.attached.take() {
-            attach = Some(None);
-            restore = original;
-            e.sound.preview.waiting = false;
-            e.sound.stamp += 1;
-        } else {
-            e.sound.preview.waiting = false;
-            e.want_preview_mix();
+            PreviewSound::Swap(file) => {
+                // The old mix is taken out and the new one put in; the video's own track stays
+                // the one to come back to.
+                let original = e.sound.preview.attached.take().and_then(|(aid, old)| {
+                    stale = Some(old);
+                    aid
+                });
+                restore = original;
+                e.sound.preview.attached = Some((original, file.clone()));
+                attach = Some(Some(file));
+            }
+            PreviewSound::Detach(original, file) => {
+                attach = Some(None);
+                restore = original;
+                // A mix that was already replaced by a newer one is of no use any more.
+                if e.sound
+                    .preview
+                    .ready
+                    .as_ref()
+                    .is_none_or(|(_, p)| *p != file)
+                {
+                    stale = Some(file);
+                }
+            }
         }
         let recording = e.sound.recording();
         if !recording {
@@ -683,7 +754,14 @@ impl App {
             }
         }
         if let Some(file) = attach {
+            if stale.is_some() {
+                // A mix is playing already: out first, so the new one is the only extra track.
+                self.tab().play_external_audio(None, restore);
+            }
             self.tab().play_external_audio(file.as_deref(), restore);
+        }
+        if let Some(old) = stale {
+            let _ = std::fs::remove_file(old);
         }
         if play {
             self.apply(PlayerCommand::Play);
@@ -1176,6 +1254,14 @@ fn push_settings(ui: &AppWindow) {
     let st = ui.global::<VideoSoundState>();
     st.set_pre_roll(s.pre_roll as f32);
     st.set_hear_video(s.hear_video);
+    // The strip's divider between the picture and the sound.
+    let split = read_settings()
+        .get("strip_split")
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(0.0);
+    ui.global::<crate::VideoEditState>()
+        .set_picture_pref(split as f32);
     st.set_mic_name(match &s.mic {
         DeviceChoice::Default => SharedString::default(),
         DeviceChoice::Saved { name, .. } => name.clone().into(),
@@ -1284,6 +1370,62 @@ mod tests {
         let s = settings_from(&odd);
         assert_eq!(s.pre_roll, 10.0);
         assert_eq!(s.mic, DeviceChoice::Default);
+    }
+
+    fn editor_with_a_take() -> Editor {
+        let load = (
+            Arc::new(Mutex::new(super::super::Load::Reading)),
+            CancelFlag::new(),
+        );
+        let mut e = Editor::with_load(1, PathBuf::from("/nowhere/clip.mp4"), 60.0, None, load);
+        e.edl.edit_audio(|a| {
+            a.add(AudioClip::new("take.wav", 5.0, 10.0, ClipKind::Recording));
+            true
+        });
+        // No clip is chosen: the sound of the result does not depend on it.
+        e.sound.selected = None;
+        e.previewing = true;
+        e
+    }
+
+    #[test]
+    fn the_edited_sound_is_attached_to_the_preview_whether_or_not_a_clip_is_chosen() {
+        let mut e = editor_with_a_take();
+        let timeline = plan_audio(&e).expect("the take changes the sound");
+        // Nothing made yet and nothing can be (no ffmpeg or index in a test): the original.
+        assert_eq!(e.preview_sound(), PreviewSound::Idle);
+        assert!(!e.preview_waiting());
+        // The mix of this sound is there: it is attached.
+        let mix = PathBuf::from("/cache/mix-1.wav");
+        e.sound.preview.ready = Some((timeline.clone(), mix.clone()));
+        assert_eq!(e.preview_sound(), PreviewSound::Attach(mix.clone()));
+        e.sound.preview.attached = Some((Some(1), mix.clone()));
+        assert_eq!(e.preview_sound(), PreviewSound::Idle);
+        // The sound is changed while it plays: the old mix plays on until the new one is in,
+        // then it is swapped.
+        e.edl.edit_audio(|a| a.set_gain(1, 6.0));
+        assert_eq!(e.preview_sound(), PreviewSound::Idle);
+        let newer = PathBuf::from("/cache/mix-2.wav");
+        e.sound.preview.ready = Some((plan_audio(&e).unwrap(), newer.clone()));
+        assert_eq!(e.preview_sound(), PreviewSound::Swap(newer.clone()));
+        // The preview ends: the video's own track comes back.
+        e.sound.preview.attached = Some((Some(1), newer.clone()));
+        e.previewing = false;
+        assert_eq!(e.preview_sound(), PreviewSound::Detach(Some(1), newer));
+        assert!(e.sound.preview.attached.is_none());
+    }
+
+    #[test]
+    fn a_preview_started_while_the_sound_is_made_waits_for_it() {
+        let mut e = editor_with_a_take();
+        let timeline = plan_audio(&e).unwrap();
+        e.sound.preview.rendering = Some((timeline, CancelFlag::new(), Arc::default()));
+        assert_eq!(e.preview_sound(), PreviewSound::Idle);
+        assert!(e.preview_waiting());
+        // Stopping the preview gives the wait up.
+        e.previewing = false;
+        e.preview_sound();
+        assert!(!e.preview_waiting());
     }
 
     #[test]

@@ -362,6 +362,28 @@ impl AudioTimeline {
         }
     }
 
+    /// A clip's volume, dB (kept within [`GAIN_RANGE`]).
+    pub fn set_gain(&mut self, id: u64, db: f64) -> bool {
+        let db = clamp_gain(db);
+        match self.clip_mut(id) {
+            Some(c) if (c.gain_db - db).abs() > 1e-9 => {
+                c.gain_db = db;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The original sound's volume, dB.
+    pub fn set_original_gain(&mut self, db: f64) -> bool {
+        let db = clamp_gain(db);
+        if (self.original.gain_db - db).abs() <= 1e-9 {
+            return false;
+        }
+        self.original.gain_db = db;
+        true
+    }
+
     pub fn set_original_muted(&mut self, muted: bool) -> bool {
         if self.original.muted == muted {
             return false;
@@ -467,6 +489,31 @@ mod tests {
             .filter(|p| p.layer == layer)
             .map(|p| ((p.from * 1e6).round() / 1e6, (p.to * 1e6).round() / 1e6))
             .collect()
+    }
+
+    #[test]
+    fn volumes_are_set_clamped_and_reach_the_pieces() {
+        let mut t = AudioTimeline::default();
+        let id = t.add(clip(2.0, 3.0, ClipMode::Mix));
+        assert!(t.set_gain(id, 3.5));
+        assert!(!t.set_gain(id, 3.5));
+        assert!(!t.set_gain(99, 1.0));
+        assert!(t.set_original_gain(-6.0));
+        assert!(!t.set_original_gain(-6.0));
+        let pieces = t.pieces(10.0);
+        let of = |l: Layer| pieces.iter().find(|p| p.layer == l).unwrap().gain_db;
+        assert_eq!(of(Layer::Original), -6.0);
+        assert_eq!(of(Layer::Clip(0)), 3.5);
+        // Out of range and not-a-number values are kept sane.
+        t.set_gain(id, 500.0);
+        assert_eq!(t.clip(id).unwrap().gain_db, GAIN_RANGE.1);
+        t.set_gain(id, f64::NAN);
+        assert_eq!(t.clip(id).unwrap().gain_db, 0.0);
+        // A louder original alone is a change of the sound.
+        let mut quiet = AudioTimeline::default();
+        assert!(!quiet.changes_sound());
+        quiet.set_original_gain(2.0);
+        assert!(quiet.changes_sound());
     }
 
     #[test]
