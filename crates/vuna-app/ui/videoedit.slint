@@ -1881,7 +1881,7 @@ export component EditPanel inherits Rectangle {
         vertical-alignment: center;
     }
 
-    if VideoEditState.state == 1 && VideoEditState.save-error == "" && (VideoSoundState.message != 0 || VideoSoundState.preparing): SoundMessage {
+    if VideoEditState.state == 1 && VideoEditState.save-error == "" && (VideoSoundState.message != 0 || VideoSoundState.preparing || VideoSoundState.recovered != ""): SoundMessage {
         x: strip.x;
         y: strip.y + strip.height + 15px;
         width: strip.width;

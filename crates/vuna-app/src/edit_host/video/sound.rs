@@ -61,9 +61,6 @@ pub(super) enum Message {
     TakeGaps = 14,
     /// The take could not be saved under its name: it is kept under another (the detail).
     TakeKept = 15,
-    /// Takes a vuna that stopped while recording left were mended (the detail: their lengths);
-    /// the line offers to add them.
-    Recovered = 16,
 }
 
 fn message_for(e: &RecordError) -> Message {
@@ -286,6 +283,8 @@ pub(super) struct Sound {
     /// Takes a vuna that stopped while recording left, mended when the editor opened, waiting
     /// for "Add" (as clips at the playhead).
     pub recovered: Vec<vuna_videoedit::sidecar::RecoveredTake>,
+    /// Their lengths, as the line under the strip says them (empty when none wait).
+    recovered_text: String,
 }
 
 impl Drop for Sound {
@@ -340,6 +339,9 @@ impl Sound {
         self.message = None;
         self.preview.failed = None;
         self.missing_for = None;
+        // Recovered takes are deleted with the edit's other takes.
+        self.recovered.clear();
+        self.recovered_text.clear();
         self.stamp += 1;
     }
 
@@ -784,7 +786,8 @@ impl Editor {
             .collect();
         tracing::info!("recovered {} take(s) of {}", found.len(), self.path.display());
         self.sound.recovered = found;
-        self.sound.say(Message::Recovered, lengths.join(", "));
+        self.sound.recovered_text = lengths.join(", ");
+        self.sound.stamp += 1;
     }
 
     /// "Add" on the line about recovered takes: each becomes a clip at `at` (one undo step),
@@ -814,7 +817,8 @@ impl Editor {
         });
         self.changed();
         self.sound.selected = last;
-        self.sound.say(Message::None, String::new());
+        self.sound.recovered_text.clear();
+        self.sound.stamp += 1;
     }
 
     /// Delete with a clip chosen: the clip goes (one undo step). `false` when none is chosen.
@@ -1157,6 +1161,7 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
     let a = e.edl.audio();
     super::tracks::push(a, e.sound.armed, ui);
     st.set_take_replace(e.sound.take_replace);
+    st.set_recovered(e.sound.recovered_text.clone().into());
     let (m, detail) = e
         .sound
         .message
@@ -2154,6 +2159,11 @@ mod tests {
             path: take,
             secs: 4.0,
         }];
+        e.sound.recovered_text = "0:04".into();
+        // Something else said meanwhile, and dismissed: the offer stays (its own line).
+        e.sound.say(Message::NoSound, "x.txt".into());
+        e.sound.say(Message::None, String::new());
+        assert!(!e.sound.recovered.is_empty() && !e.sound.recovered_text.is_empty());
         e.add_recovered(12.0);
         let clips = &e.edl.audio().clips;
         assert_eq!(clips.len(), 1);
@@ -2164,6 +2174,7 @@ mod tests {
             "kept relative to the video"
         );
         assert!(e.sound.recovered.is_empty());
+        assert!(e.sound.recovered_text.is_empty(), "the offer goes");
         assert!(e.edl.can_undo());
         // Nothing left to add: nothing happens.
         e.add_recovered(0.0);
