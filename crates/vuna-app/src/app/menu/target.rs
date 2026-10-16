@@ -618,7 +618,7 @@ impl App {
                 let archived = self.video_edit_archived(video);
                 // A video that is not there (moved, or its drive out) cannot be opened; the
                 // rest of the menu is still what can be done with its edit.
-                let open = video.exists().then(|| item(MenuAction::OpenEdit));
+                let open = (!self.video_edit_missing(video)).then(|| item(MenuAction::OpenEdit));
                 open.into_iter()
                     .chain([
                     item(if archived {
