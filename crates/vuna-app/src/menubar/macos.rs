@@ -153,17 +153,13 @@ pub fn install() {
         // Whether the key of a menu item started this, found out now: it is the event being
         // handled (a click is a mouse event). A key goes on to the window as that key.
         let keyed = key_down_mods();
-        // A file sheet, a panel or another app's window has the keyboard: the Edit items go to
-        // what has it (as in every Mac app), and a key is that window's, never replayed into a
-        // vuna window as a bare letter.
-        if !key_window_is_ours() {
-            if let Command::Edit(op) = model::command(id) {
+        match route(model::command(id), keyed.is_some(), key_window_is_ours()) {
+            Route::FirstResponder(op) => {
                 send_to_first_responder(op);
                 return;
             }
-            if keyed.is_some() {
-                return;
-            }
+            Route::Swallow => return,
+            Route::Run => {}
         }
         let pressed = keyed
             .and_then(|mods| {
@@ -365,18 +361,58 @@ fn mods_match(chord: crate::keymap::Mods, held: Held) -> bool {
     chord.cmd == held.cmd && chord.alt == held.alt && chord.shift == held.shift && !held.ctrl
 }
 
+/// What a chosen menu item leads to, by what it runs, whether its key chose it and whether the
+/// window with the keyboard is vuna's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    /// The item runs in vuna (`super::run`).
+    Run,
+    /// An Edit item while a file sheet, a panel or another app's window has the keyboard: its
+    /// standard action goes to what has it (as in every Mac app).
+    FirstResponder(EditOp),
+    /// A key while such a window has the keyboard: it is that window's, never replayed into a
+    /// vuna window as a bare letter.
+    Swallow,
+}
+
+fn route(command: Command, keyed: bool, key_window_ours: bool) -> Route {
+    if key_window_ours {
+        return Route::Run;
+    }
+    match command {
+        Command::Edit(op) => Route::FirstResponder(op),
+        _ if keyed => Route::Swallow,
+        _ => Route::Run,
+    }
+}
+
 /// Whether the window with the keyboard is one of vuna's own (winit's), or there is none. A
 /// file sheet (`rfd`), a panel of the system or another app's window is not. winit 0.30 makes
 /// every window of the app as its class `WinitWindow` (`platform_impl/macos/window.rs`), and
 /// Slint's backend (`third_party/i-slint-backend-winit`) subclasses no window of its own.
+///
+/// Asked with `isKindOfClass:`, not by the name of the object's class: winit observes each
+/// window's `effectiveAppearance` with key-value observing, which swaps the object's class for
+/// a generated subclass (`NSKVONotifying_WinitWindow`), and the runtime's class of the object is
+/// that subclass. A subclass is still a kind of `WinitWindow`.
 fn key_window_is_ours() -> bool {
+    use objc2::runtime::{AnyClass, Bool};
     let Some(mtm) = MainThreadMarker::new() else {
         return true;
     };
     let app = NSApplication::sharedApplication(mtm);
     // SAFETY: `keyWindow` returns the key window or nil, retained here.
     let key: Option<Retained<NSObject>> = unsafe { msg_send_id![&app, keyWindow] };
-    key.is_none_or(|w| w.class().name().starts_with("Winit"))
+    let Some(w) = key else {
+        return true;
+    };
+    // No winit class registered means no winit window was ever made, so this one is not ours.
+    let Some(winit) = AnyClass::get("WinitWindow") else {
+        return false;
+    };
+    // SAFETY: `isKindOfClass:` takes a class and only reads the object.
+    let kind: Bool = unsafe { msg_send![&w, isKindOfClass: winit] };
+    kind.as_bool()
 }
 
 /// The standard action of an Edit item (`copy:`, `paste:` ...) sent to whatever has the
@@ -492,5 +528,26 @@ mod tests {
         assert!(!mods_match(cmd_z, held(true, false, true, false)), "Shift+Cmd+Z is Redo");
         assert!(!mods_match(cmd_z, held(true, false, false, true)));
         assert!(!mods_match(cmd_z, held(true, true, false, false)));
+    }
+
+    /// The decision only: whether the key window is ours is asked of the system in
+    /// `key_window_is_ours` (checked by hand on a Mac: with a vuna window in front, Cmd+N opens a
+    /// window, Cmd+Z undoes in the video editor, Cmd+C/V work in a text field; with the folder
+    /// sheet open, Cmd+V pastes into its path field and a menu key does nothing in the window).
+    #[test]
+    fn a_vuna_window_in_front_runs_every_item_and_another_window_keeps_its_keys() {
+        let undo = Command::Edit(EditOp::Undo);
+        let open = Command::NewWindow;
+        // A vuna window has the keyboard: chosen by key or by click, the item runs in vuna (Edit
+        // items included: nothing in winit or Slint answers `copy:` along the responder chain).
+        for keyed in [false, true] {
+            assert_eq!(route(undo, keyed, true), Route::Run);
+            assert_eq!(route(open, keyed, true), Route::Run);
+        }
+        // A file sheet or another app's window has it.
+        assert_eq!(route(undo, true, false), Route::FirstResponder(EditOp::Undo));
+        assert_eq!(route(undo, false, false), Route::FirstResponder(EditOp::Undo));
+        assert_eq!(route(open, true, false), Route::Swallow);
+        assert_eq!(route(open, false, false), Route::Run, "a click still runs the item");
     }
 }
