@@ -5,6 +5,7 @@ use crate::codes::named_enum;
 
 mod actions;
 mod photo;
+mod resume;
 mod target;
 mod sidebar;
 mod video;
@@ -65,6 +66,8 @@ named_enum! {
         Locations = "locations",
         RevealCopy = "reveal-copy",
         Play = "play",
+        ContinueFrom = "continue-from",
+        PlayFromStart = "play-from-start",
         PlayNewTab = "play-new-tab",
         OpenPhoto = "open-photo",
         CopyImage = "copy-image",

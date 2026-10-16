@@ -5935,3 +5935,38 @@ msgctxt "VolumePopover"
 msgid "Volume of this sound"
 msgstr "この音の音量"
 
+msgctxt "Preferences"
+msgid "When a video has a saved position"
+msgstr "再生位置が保存されている動画を開いたとき"
+
+msgctxt "Preferences"
+msgid "Continue where I left off"
+msgstr "前回の続きから再生"
+
+msgctxt "Preferences"
+msgid "Continue and let me start over"
+msgstr "続きから再生し、最初に戻せるようにする"
+
+msgctxt "Preferences"
+msgid "Always start from the beginning"
+msgstr "常に最初から再生"
+
+msgctxt "Preferences"
+msgid "What opening a video you have watched part of does, from a folder, a playlist, Recent or the command line. The right-click menu of such a video offers both ways whatever you choose here. Videos in the editor are not affected."
+msgstr "途中まで見た動画を、フォルダ、プレイリスト、最近見た動画、コマンドラインから開いたときの動作です。そのような動画の右クリックメニューには、ここでの選択に関わらず両方の再生方法が表示されます。編集画面の動画には影響しません。"
+
+msgctxt "ContextMenu"
+msgid "Play from the beginning"
+msgstr "最初から再生"
+
+msgctxt "ContextMenu"
+msgid "Continue from {}"
+msgstr "{} から続けて再生"
+
+msgctxt "ResumeNoteView"
+msgid "Continued from {}"
+msgstr "{} から再生しています"
+
+msgctxt "ResumeNoteView"
+msgid "Start over"
+msgstr "最初から"
