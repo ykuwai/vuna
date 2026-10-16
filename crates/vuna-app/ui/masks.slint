@@ -56,6 +56,12 @@ export global MaskState {
     in property <string> hex;
     // The colour picker waits for a click on the picture.
     in property <bool> picking;
+    // The chosen mask's style may leave what it covers readable (a fine mosaic, a light blur,
+    // a see-through colour).
+    in property <bool> weak;
+    // The video is mirrored (a front camera): the preview of its masks can be off, the export
+    // places them right.
+    in property <bool> mirrored;
 
     // A mask at the playhead.
     callback add();
@@ -211,8 +217,18 @@ export component MaskOverlay inherits Rectangle {
         border-width: b.selected ? 2px : 1px;
         border-color: b.selected ? Theme.accent : #ffffffc8;
         border-radius: b.shape == 2 ? min(self.width, self.height) / 2 : b.shape == 1 ? min(self.width, self.height) * 0.25 : 0;
-        drop-shadow-blur: 3px;
-        drop-shadow-color: #00000080;
+        // No drop shadow: on a shape without a background Slint fills the whole shape with
+        // it, a see-through black box over the masks' preview (mosaic and blur looked like a
+        // dark fill). A thin dark line inside the light one keeps the box seen on any picture.
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-width: 1px;
+            border-color: #00000070;
+            border-radius: max(0px, parent.border-radius - 1px);
+        }
 
         function start(m: int, x: length, y: length) {
             self.mode = m;
@@ -538,6 +554,18 @@ export component MaskInspector inherits PopupSurface {
                 MaskState.set-opacity(v);
                 root.focus-keys();
             }
+        }
+        if MaskState.weak: Text {
+            text: @tr("This may be too weak to hide text.");
+            color: Theme.danger-text;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if MaskState.mirrored: Text {
+            text: @tr("This video is mirrored: the preview may show the masks in the wrong place. The export places them right.");
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
         }
     }
 }

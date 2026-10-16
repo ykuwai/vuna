@@ -145,6 +145,8 @@ export global VideoSoundState {
     // The video's own sound plays during the take (this take; `hear-video` is the setting).
     in property <bool> rec-hear: true;
     in property <bool> hear-video: true;
+    // A take is the loudest input channel (else the mean of all of them).
+    in property <bool> loudest: false;
     // Seconds of video played before the part, as context.
     in property <float> pre-roll: 2;
     // The user's adjustment of where takes are placed, milliseconds added to the player's own
@@ -221,6 +223,9 @@ export global VideoSoundState {
     // A row of `mics`, or -1 for the system's default microphone.
     callback choose-mic(int);
     callback dismiss-message();
+    // The takes a stopped vuna left (message 16) are added as clips at the playhead.
+    callback add-recovered();
+    callback set-loudest(bool);
     // The microphone test on or off (only the settings sheet has it).
     callback mic-test(bool);
     // The tracks, by id (-1 the Original): mute, solo (with `true`: this one alone), a new name, delete with its clips, a new empty track at this row, move by this
@@ -953,6 +958,18 @@ export component SoundMessage inherits Rectangle {
         if m == 12 {
             return @tr("{0} is missing. Put it back or delete its clip.", VideoSoundState.message-detail);
         }
+        if m == 13 {
+            return @tr("The take was saved, but it stopped early: {0}", VideoSoundState.message-detail);
+        }
+        if m == 14 {
+            return @tr("The take was saved with {0} s of silence where the microphone sent nothing.", VideoSoundState.message-detail);
+        }
+        if m == 15 {
+            return @tr("The take could not be saved under its name. It is kept as {0}", VideoSoundState.message-detail);
+        }
+        if m == 16 {
+            return @tr("Recordings cut short when vuna stopped were recovered ({0}).", VideoSoundState.message-detail);
+        }
         return @tr("The recording failed.");
     }
     property <int> shown: VideoSoundState.preparing ? 9 : VideoSoundState.message;
@@ -962,10 +979,19 @@ export component SoundMessage inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             text: root.text-of(root.shown);
-            color: root.shown == 9 ? Theme.text-muted : Theme.danger-text;
+            color: root.shown == 9 || root.shown == 16 ? Theme.text-muted : Theme.danger-text;
             font-size: Theme.font-small;
             overflow: elide;
             vertical-alignment: center;
+        }
+        if root.shown == 16: PillButton {
+            kind: PillKind.ghost;
+            text: @tr("Add");
+            pill-height: 22px;
+            pad: 12px;
+            clicked => {
+                VideoSoundState.add-recovered();
+            }
         }
         if root.shown != 9: Rectangle {
             width: 16px;
@@ -1081,6 +1107,13 @@ export component SoundSettings inherits PopupSurface {
             selected: VideoSoundState.hear-video;
             clicked => {
                 VideoSoundState.set-hear-video(!VideoSoundState.hear-video);
+            }
+        }
+        CheckRow {
+            text: @tr("Record the loudest input channel");
+            selected: VideoSoundState.loudest;
+            clicked => {
+                VideoSoundState.set-loudest(!VideoSoundState.loudest);
             }
         }
         Text {

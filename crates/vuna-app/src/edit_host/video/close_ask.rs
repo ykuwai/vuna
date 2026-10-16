@@ -55,6 +55,21 @@ impl KeepAsk {
     }
 }
 
+/// How many recordings vuna made for `video` (what discarding its edit deletes with it).
+pub(super) fn take_count(video: &Path) -> usize {
+    std::fs::read_dir(sidecar::takes_dir(video))
+        .map(|d| {
+            d.flatten()
+                .filter(|e| {
+                    let name = e.file_name();
+                    let name = name.to_string_lossy();
+                    name.starts_with("take-") && name.to_ascii_lowercase().ends_with(".wav")
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
 /// How much a closing takes with it, for this question: closing the editor's tab takes the
 /// editor with it, so it is wider than closing the editor alone.
 fn keep_breadth(closing: Closing) -> u8 {
@@ -129,6 +144,21 @@ impl App {
                 .unwrap_or_default()
                 .into(),
         );
+        // Written now, so the question can say whether the edit is safe next to the video.
+        let (save_error, takes) = self
+            .slot()
+            .editor
+            .as_ref()
+            .map(|e| {
+                let error = e.store.and_then(|s| {
+                    s.flush_one(&e.path);
+                    s.last_error(&e.path)
+                });
+                (error.unwrap_or_default(), take_count(&e.path))
+            })
+            .unwrap_or_default();
+        st.set_save_error(save_error.into());
+        st.set_takes(i32::try_from(takes).unwrap_or(i32::MAX));
         st.set_open(true);
         true
     }
@@ -363,6 +393,19 @@ mod tests {
         drop(e);
         // Nothing waits to bring the edit back when the editor goes.
         assert!(sidecar::read(&video).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_recordings_a_discard_deletes_are_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        assert_eq!(take_count(&video), 0);
+        let takes = sidecar::takes_dir(&video);
+        std::fs::create_dir_all(&takes).unwrap();
+        for name in ["take-1.wav", "take-2.WAV", "notes.wav", ".take-3.wav.vuna-tmp-1-1"] {
+            std::fs::write(takes.join(name), b"x").unwrap();
+        }
+        assert_eq!(take_count(&video), 2);
     }
 
     #[test]

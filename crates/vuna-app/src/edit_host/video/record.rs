@@ -22,7 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuna_record::{
-    CountIn, DeviceChoice, MicPermission, PlaybackCue, RecordError, Take, TakeRequest, TakeState,
+    CountIn, DeviceChoice, Downmix, MicPermission, PlaybackCue, RecordError, Take, TakeRequest,
+    TakeState,
 };
 use vuna_videoedit::{AudioClip, ClipKind, ClipMode};
 
@@ -87,10 +88,13 @@ pub(super) enum PlayerStep {
 /// How a take ended.
 #[derive(Debug)]
 pub(super) enum Ended {
-    /// A clip to put on the timeline (`warning`: the microphone went away during the take).
+    /// A clip to put on the timeline. `warning`: the microphone went away during the take, or
+    /// writing stopped early (the file holds what came before); `gaps`: seconds of silence put
+    /// in where the microphone delivered nothing.
     Clip {
         clip: AudioClip,
-        warning: Option<RecordError>,
+        warning: Option<TakeWarning>,
+        gaps: f64,
     },
     /// Stopped before the take started (no file), or too short: nothing to add.
     Nothing,
@@ -98,6 +102,15 @@ pub(super) enum Ended {
     /// was removed.
     Silent,
     Failed(RecordError),
+}
+
+/// Why a take that was kept is not all there.
+#[derive(Debug)]
+pub(super) enum TakeWarning {
+    /// The microphone stopped (unplugged): the take ends where it did.
+    Device(RecordError),
+    /// Writing stopped early (a full disk, the size a WAV file can hold).
+    Short(RecordError),
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -132,8 +145,14 @@ pub(super) struct Recording {
     /// The take muted the player (its "hear the video" is off): every way the take ends puts
     /// `was_muted` back, also a take stopped or failed before it started.
     muted: bool,
-    /// How much later than mpv's clock the user sees and hears the video (see [`PLAYER_DELAY`]).
+    /// How much later than mpv's clock the user sees and hears the video (see [`PLAYER_DELAY`]):
+    /// the system's estimate plus the user's offset until the take's output tells its latency.
     pub player_delay: f64,
+    /// The user's "Audio delay for recording", milliseconds (kept for when the output's
+    /// latency is known).
+    pub delay_offset_ms: f64,
+    /// How the microphone's channels become the take's one.
+    pub downmix: Downmix,
     pub count_in: CountIn,
     device: DeviceChoice,
     starter: Starter,
@@ -239,6 +258,8 @@ impl Recording {
             was_muted: false,
             muted: false,
             player_delay: PLAYER_DELAY,
+            delay_offset_ms: 0.0,
+            downmix: Downmix::Average,
             count_in: CountIn::default()
                 .lead_for_pre_roll(Duration::from_secs_f64(pre_roll), MIN_LEAD),
             device,
@@ -265,18 +286,23 @@ impl Recording {
     fn open(&mut self) {
         let slot: Arc<Mutex<Option<Result<Take, RecordError>>>> = Arc::default();
         self.phase = Phase::Opening(slot.clone());
-        if let Some(dir) = self.dest.parent()
-            && let Err(e) = std::fs::create_dir_all(dir)
-        {
-            *slot.locked() = Some(Err(RecordError::Io {
-                context: format!("cannot create {}", dir.display()),
-                source: Arc::new(e),
-            }));
-            return;
+        if let Some(dir) = self.dest.parent() {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                *slot.locked() = Some(Err(RecordError::Io {
+                    context: format!("cannot create {}", dir.display()),
+                    source: Arc::new(e),
+                }));
+                return;
+            }
+            // The video's own folder (`.<video>.vuna-edit`) is hidden in Explorer too.
+            if let Some(files) = dir.parent() {
+                let _ = vuna_videoedit::sidecar::hide_dir(files);
+            }
         }
         let req = TakeRequest {
             device: self.device.clone(),
             count_in: self.count_in,
+            downmix: self.downmix,
             ..TakeRequest::new(self.dest.clone())
         };
         let (starter, wake) = (self.starter.clone(), self.wake.clone());
@@ -340,6 +366,13 @@ impl Recording {
                         return (steps, Some(Ended::Failed(e)));
                     }
                     Ok(take) => {
+                        // The output the beeps went through is the one the video's sound
+                        // leaves through: its latency, when the device tells it, replaces the
+                        // estimate.
+                        if let Some(latency) = take.timeline().output_latency {
+                            self.player_delay =
+                                player_delay(Some(latency.as_secs_f64()), self.delay_offset_ms);
+                        }
                         let cue = take.timeline().cue(self.range.0, self.pre_roll);
                         let length = self.range.1 - self.range.0;
                         let stop_at = (length.is_finite() && length < 1e7).then(|| {
@@ -438,8 +471,18 @@ impl Recording {
                     },
                     played.map_or(0.0, |p| secs_between(cue.at, p)),
                 );
+                // The file may have been published under the next free name.
+                let rel = match (self.rel.parent(), summary.path.file_name()) {
+                    (Some(dir), Some(name)) => dir.join(name),
+                    _ => self.rel.clone(),
+                };
+                let warning = summary
+                    .device_error
+                    .map(TakeWarning::Device)
+                    .or(summary.warning.map(TakeWarning::Short));
+                let gaps = summary.gap_frames as f64 / f64::from(summary.sample_rate.max(1));
                 match take_clip(
-                    self.rel.clone(),
+                    rel,
                     summary.duration.as_secs_f64(),
                     at,
                     self.range,
@@ -447,7 +490,8 @@ impl Recording {
                 ) {
                     Some(clip) => Ended::Clip {
                         clip,
-                        warning: summary.device_error,
+                        warning,
+                        gaps,
                     },
                     None => Ended::Nothing,
                 }
@@ -618,7 +662,7 @@ mod tests {
                 PlayerStep::Pause
             ]
         );
-        let Ended::Clip { clip, warning } = ended else {
+        let Ended::Clip { clip, warning, .. } = ended else {
             panic!("{ended:?}");
         };
         assert!(warning.is_none());

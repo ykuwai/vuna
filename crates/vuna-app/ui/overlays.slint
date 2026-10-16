@@ -309,8 +309,17 @@ export component OverlayFrames inherits Rectangle {
             border-width: b.selected ? 2px : 1px;
             border-color: b.selected ? #2fd1b8 : #ffffffb0;
             border-radius: b.radius * min(parent.width, parent.height);
-            drop-shadow-blur: 3px;
-            drop-shadow-color: #00000080;
+            // No drop shadow: Slint fills a shape without a background with it (a see-through
+            // black box over the picture). A thin dark line inside keeps the frame seen.
+            Rectangle {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                border-width: 1px;
+                border-color: #00000070;
+                border-radius: max(0px, parent.border-radius - 1px);
+            }
         }
 
         TouchArea {

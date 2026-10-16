@@ -3652,6 +3652,14 @@ msgid "Added {} items to favorites"
 msgstr "{} 件をお気に入りに追加しました"
 
 msgctxt "Strings"
+msgid "The saved edit of this video cannot be opened ({0}). It was left as it is"
+msgstr "この動画の保存された編集を開けません（{0}）。ファイルはそのまま残してあります"
+
+msgctxt "Strings"
+msgid "The saved edit could not be used. It was kept as {0}"
+msgstr "保存された編集を使えませんでした。{0} として残してあります"
+
+msgctxt "Strings"
 msgid "Removed {} from the history"
 msgstr "{} 件を履歴から削除しました"
 
@@ -4066,6 +4074,10 @@ msgstr "編集をやり直す"
 msgctxt "ShortcutState"
 msgid "Preview the edit: removed parts skipped, the edited sound"
 msgstr "編集後をプレビュー(削除部分を飛ばし、編集した音で再生)"
+
+msgctxt "EditPanel"
+msgid "This edit cannot be saved here ({0}). It is kept while vuna runs."
+msgstr "この編集はここに保存できません（{0}）。vuna を終了するまでは残ります。"
 
 msgctxt "EditPanel"
 msgid "Undo"
@@ -5475,8 +5487,8 @@ msgid "Discard the edit"
 msgstr "編集を破棄"
 
 msgctxt "EditActions"
-msgid "Discard the edit?"
-msgstr "編集を破棄しますか？"
+msgid "Delete the edit and its recordings?"
+msgstr "編集とその録音を削除しますか？"
 
 msgctxt "EditActions"
 msgid "Discard"
@@ -5602,6 +5614,26 @@ msgctxt "SoundMessage"
 msgid "{0} is missing. Put it back or delete its clip."
 msgstr "{0} が見つかりません。元の場所に戻すか、そのクリップを削除してください。"
 
+msgctxt "SoundMessage"
+msgid "The take was saved, but it stopped early: {0}"
+msgstr "録音は保存されましたが、途中で止まりました（{0}）"
+
+msgctxt "SoundMessage"
+msgid "The take was saved with {0} s of silence where the microphone sent nothing."
+msgstr "録音は保存されましたが、マイクから音が届かなかった {0} 秒は無音になっています。"
+
+msgctxt "SoundMessage"
+msgid "The take could not be saved under its name. It is kept as {0}"
+msgstr "録音を本来の名前で保存できませんでした。{0} として残してあります"
+
+msgctxt "SoundMessage"
+msgid "Recordings cut short when vuna stopped were recovered ({0})."
+msgstr "vuna が止まったときに途中だった録音を復元しました（{0}）。"
+
+msgctxt "SoundMessage"
+msgid "Add"
+msgstr "追加"
+
 msgctxt "SoundSettings"
 msgid "Microphone"
 msgstr "マイク"
@@ -5609,6 +5641,10 @@ msgstr "マイク"
 msgctxt "SoundSettings"
 msgid "The system's default"
 msgstr "システムの標準"
+
+msgctxt "SoundSettings"
+msgid "Record the loudest input channel"
+msgstr "いちばん大きい入力チャンネルを録音する"
 
 msgctxt "SoundSettings"
 msgid "Audio delay for recording"
@@ -5774,9 +5810,21 @@ msgctxt "EditKeepConfirm"
 msgid "Keep the edit"
 msgstr "編集を残す"
 
+msgctxt "EditKeepConfirm"
+msgid "The edit could not be saved next to the video ({0}). Keeping it keeps it only while vuna runs. The video itself is never changed."
+msgstr "編集を動画のそばに保存できませんでした（{0}）。残しても、vuna を終了するまでしか残りません。元の動画は変更されません。"
+
+msgctxt "EditKeepConfirm"
+msgid "Delete the edit and its recordings ({0})"
+msgstr "編集と録音（{0} 件）を削除"
+
+msgctxt "EditKeepConfirm"
+msgid "Keep anyway"
+msgstr "それでも残す"
+
 msgctxt "EditCard"
-msgid "Discard the edit?"
-msgstr "編集を破棄しますか？"
+msgid "Delete the edit and its recordings?"
+msgstr "編集とその録音を削除しますか？"
 msgctxt "EditPanel"
 msgid "Hide part of the picture"
 msgstr "画面の一部を隠す"
@@ -5788,6 +5836,14 @@ msgstr "画面の一部を隠した場面も作り直します。"
 msgctxt "MaskOverlay"
 msgid "Click the colour to use"
 msgstr "使う色をクリック"
+
+msgctxt "MaskInspector"
+msgid "This may be too weak to hide text."
+msgstr "文字を隠すには弱すぎるかもしれません。"
+
+msgctxt "MaskInspector"
+msgid "This video is mirrored: the preview may show the masks in the wrong place. The export places them right."
+msgstr "この動画は左右反転しています。プレビューではマスクの位置がずれることがありますが、書き出しでは正しい位置にかかります。"
 
 msgctxt "MaskInspector"
 msgid "Mosaic"
@@ -6141,6 +6197,18 @@ msgstr "動画を重ねた場面も作り直します。"
 msgctxt "ExportSheet"
 msgid "A video placed over the picture is missing: {0}"
 msgstr "重ねる動画 {0} が見つかりません。"
+
+msgctxt "ExportSheet"
+msgid "{0} masks were made by a newer vuna and cannot be drawn here. Export with that version."
+msgstr "{0} 個のマスクは新しいバージョンの vuna で作られたため、ここでは描けません。そのバージョンで書き出してください。"
+
+msgctxt "ExportSheet"
+msgid "Remove location info (GPS) from the result"
+msgstr "位置情報(GPS)を書き出しに含めない"
+
+msgctxt "ExportSheet"
+msgid "Where the video was recorded is not written into the new file. The original keeps it."
+msgstr "撮影場所の情報を新しいファイルに書き込みません。元の動画からは消えません。"
 
 msgctxt "ExportSheet"
 msgid "A sound file of the edit is missing: {0}. Put it back or delete its clip."

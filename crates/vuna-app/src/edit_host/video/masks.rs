@@ -382,6 +382,44 @@ pub(super) fn parse_colour(text: &str) -> Option<[u8; 3]> {
     }
 }
 
+/// The kind the inspector's buttons choose (`code` as [`kind_code`]), keeping the strength of
+/// the same kind when it is chosen again.
+fn kind_for(code: i32, old: MaskKind) -> MaskKind {
+    match code {
+        1 => MaskKind::Blur {
+            sigma: match old {
+                MaskKind::Blur { sigma } => sigma,
+                _ => 12.0,
+            },
+        },
+        2 => MaskKind::Solid {
+            rgba: match old {
+                MaskKind::Solid { rgba } => rgba,
+                _ => [0, 0, 0, 255],
+            },
+        },
+        _ => MaskKind::Mosaic {
+            block: match old {
+                MaskKind::Mosaic { block } => block,
+                _ => 16.0,
+            },
+        },
+    }
+}
+
+/// The mask's own size on the shown picture, pixels: its largest keyframe.
+fn mask_pixels(m: &Mask, pic: &Picture) -> (u32, u32) {
+    let (pw, ph) = pic.display_size();
+    let (w, h) = m
+        .keyframes
+        .iter()
+        .fold((0.0f64, 0.0f64), |(w, h), k| (w.max(k.w), h.max(k.h)));
+    (
+        (w * f64::from(pw)).round().max(1.0) as u32,
+        (h * f64::from(ph)).round().max(1.0) as u32,
+    )
+}
+
 /// A solid mask's colour (its opacity stays); other kinds have none.
 fn set_colour(m: &mut Mask, rgb: [u8; 3]) {
     if let MaskKind::Solid { rgba } = &mut m.kind {
@@ -540,29 +578,7 @@ impl App {
     }
 
     fn mask_set_kind(&mut self, code: i32) {
-        self.mask_selected_change(move |m, _, _| {
-            let old = m.kind;
-            m.kind = match code {
-                1 => MaskKind::Blur {
-                    sigma: match old {
-                        MaskKind::Blur { sigma } => sigma,
-                        _ => 12.0,
-                    },
-                },
-                2 => MaskKind::Solid {
-                    rgba: match old {
-                        MaskKind::Solid { rgba } => rgba,
-                        _ => [0, 0, 0, 255],
-                    },
-                },
-                _ => MaskKind::Mosaic {
-                    block: match old {
-                        MaskKind::Mosaic { block } => block,
-                        _ => 16.0,
-                    },
-                },
-            };
-        });
+        self.mask_selected_change(move |m, _, _| m.kind = kind_for(code, m.kind));
     }
 
     fn mask_set_shape(&mut self, code: i32) {
@@ -797,6 +813,17 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
     st.set_picking(m.picking);
     let chosen = selected.and_then(|id| m.list.iter().find(|k| k.id == id));
     st.set_has_selected(chosen.is_some());
+    let picture = e.index.as_ref().and_then(|i| picture_of(i)).map(|(p, _)| p);
+    st.set_mirrored(e.index.as_ref().is_some_and(|i| {
+        i.main_video().is_some_and(|v| i.streams[v].mirrored)
+    }));
+    st.set_weak(match (chosen, picture) {
+        (Some(k), Some(p)) => {
+            let (w, h) = mask_pixels(k, &p);
+            k.kind.is_weak(w, h)
+        }
+        _ => false,
+    });
     if let Some(k) = chosen {
         st.set_kind(kind_code(&k.kind));
         st.set_shape(shape_code(k.shape));
@@ -1030,6 +1057,43 @@ mod tests {
         assert!(both(
             mask::filter_chain(&m.list, &pic, 0.0, Some((3.0, 7.0))).unwrap()
         ));
+    }
+
+    /// Regression: after a colour was chosen, switching to mosaic or blur showed only a dark
+    /// box. The kind really changes, and the player's filter is made again for each.
+    #[test]
+    fn switching_the_kind_after_a_colour_changes_what_the_player_draws() {
+        let index = MediaIndex {
+            streams: vec![vuna_videoedit::StreamInfo {
+                index: 0,
+                kind: Some(vuna_videoedit::StreamKind::Video),
+                codec: "h264".into(),
+                time_base: vuna_videoedit::TimeBase::new(1, 30000),
+                width: Some(1280),
+                height: Some(720),
+                ..Default::default()
+            }],
+            packets: vec![Vec::new()],
+            ..Default::default()
+        };
+        let mut m = Masks::default();
+        let id = m.add(2.0, 60.0, 720.0);
+        let change = |m: &mut Masks, f: &dyn Fn(&mut Mask)| assert!(m.change(id, f));
+        change(&mut m, &|k| k.kind = kind_for(2, k.kind));
+        change(&mut m, &|k| set_colour(k, [200, 30, 40]));
+        let solid = player_filter(&m.list, &index);
+        assert!(solid.contains("0xC81E28") || solid.to_ascii_lowercase().contains("c81e28"), "{solid}");
+        change(&mut m, &|k| k.kind = kind_for(0, k.kind));
+        assert!(matches!(m.list[0].kind, MaskKind::Mosaic { .. }));
+        let mosaic = player_filter(&m.list, &index);
+        change(&mut m, &|k| k.kind = kind_for(1, k.kind));
+        assert!(matches!(m.list[0].kind, MaskKind::Blur { .. }));
+        let blur = player_filter(&m.list, &index);
+        assert!(solid != mosaic && mosaic != blur && solid != blur);
+        assert!(!mosaic.to_ascii_lowercase().contains("c81e28"), "no colour left: {mosaic}");
+        // Back to a colour: the one chosen before is gone with the kind, black again.
+        change(&mut m, &|k| k.kind = kind_for(2, k.kind));
+        assert_eq!(m.list[0].kind, MaskKind::Solid { rgba: [0, 0, 0, 255] });
     }
 
     #[test]

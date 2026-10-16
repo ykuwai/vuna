@@ -163,6 +163,15 @@ pub fn clean_export_leftovers(saved: Vec<std::path::PathBuf>) {
 #[cfg(not(feature = "edit"))]
 pub fn clean_export_leftovers(_saved: Vec<std::path::PathBuf>) {}
 
+/// The app is quitting: the video editor's scratch files of runs that are gone are removed.
+#[cfg(feature = "edit")]
+pub fn clean_at_quit() {
+    video::sweep_preview_mixes_now();
+}
+
+#[cfg(not(feature = "edit"))]
+pub fn clean_at_quit() {}
+
 /// Fills the "Video editing" page with the videos that have an edit in progress.
 #[cfg(feature = "edit")]
 pub fn sync_video_edits_page(app: &crate::app::App) {
