@@ -1127,6 +1127,14 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
                 _ => 3,
             });
             st.set_rec_count(r.beats_left(now) as i32);
+            // How long the take runs, from the start of its range.
+            let elapsed = r
+                .timeline_at(now)
+                .map_or(0.0, |t| (t - r.range.0).max(0.0));
+            let text = vuna_core::Clock(elapsed).to_string();
+            if st.get_rec_elapsed() != text.as_str() {
+                st.set_rec_elapsed(text.into());
+            }
             e.sound.rec_meter.update(r.level(), now);
             st.set_rec_level(e.sound.rec_meter.bar());
             st.set_rec_hold(e.sound.rec_meter.hold());
@@ -1410,6 +1418,8 @@ impl App {
             }
             Ok(mut r) => {
                 r.hear_video = settings.hear_video;
+                // Pressed again during the count-in: the player goes back to this.
+                r.restore = Some((position, !paused));
                 r.was_muted = muted;
                 // HOOK (measured latency): pass the player's measured output latency here
                 // once it is exposed; the system's estimate stands in until then.

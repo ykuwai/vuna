@@ -5522,30 +5522,6 @@ msgctxt "ClipTools"
 msgid "Remove this sound"
 msgstr "この音を削除"
 
-msgctxt "RecordBar"
-msgid "Recording"
-msgstr "録音中"
-
-msgctxt "RecordBar"
-msgid "Get ready… {0}"
-msgstr "準備… {0}"
-
-msgctxt "RecordBar"
-msgid "Opening the microphone…"
-msgstr "マイクを準備中…"
-
-msgctxt "RecordBar"
-msgid "Mute the video while recording"
-msgstr "録音中は動画の音を消す"
-
-msgctxt "RecordBar"
-msgid "Hear the video while recording"
-msgstr "録音中も動画の音を鳴らす"
-
-msgctxt "RecordBar"
-msgid "Stop recording"
-msgstr "録音を止める"
-
 msgctxt "SoundMessage"
 msgid "No microphone was found."
 msgstr "マイクが見つかりません。"
@@ -6090,10 +6066,6 @@ msgctxt "ClipBox"
 msgid "{0}%"
 msgstr "{0}%"
 
-msgctxt "RecordTools"
-msgid "Microphone settings"
-msgstr "マイクの設定"
-
 msgctxt "TailChoice"
 msgid "Black screen"
 msgstr "黒い画面"
@@ -6329,3 +6301,23 @@ msgstr "ミュート"
 msgctxt "VolumePopover"
 msgid "Turn on"
 msgstr "ミュートを解除"
+
+msgctxt "EditPanel"
+msgid "Cancel the recording"
+msgstr "録音を取りやめる"
+
+msgctxt "EditPanel"
+msgid "Microphone settings"
+msgstr "マイクの設定"
+
+msgctxt "RecordChip"
+msgid "Get ready"
+msgstr "まもなく録音"
+
+msgctxt "RecordChip"
+msgid "Hear the video while recording"
+msgstr "録音中も動画の音を鳴らす"
+
+msgctxt "RecordChip"
+msgid "Mute the video while recording"
+msgstr "録音中は動画の音を消す"

@@ -127,6 +127,8 @@ export global VideoSoundState {
     in property <bool> take-replace: true;
     // A take: 0 none, 1 getting the microphone ready, 2 counting in, 3 recording.
     in property <int> rec-stage;
+    // How long the take has run (from its range's start), as a time.
+    in property <string> rec-elapsed: "0:00";
     // Beeps still to come during the count-in.
     in property <int> rec-count;
     // The microphone's level during a take, 0 to 1 on the meter's dB scale, its held peak, and
@@ -391,20 +393,6 @@ export component RecordTools inherits HorizontalLayout {
         replace: VideoSoundState.take-replace;
         changed-to(on) => {
             VideoSoundState.set-take-replace(on);
-            root.focus-keys();
-        }
-    }
-    RoundIconButton {
-        size: 30px;
-        icon-size: 18px;
-        icon: Icons.settings-voice;
-        tint: Theme.text-soft;
-        tip: @tr("Microphone settings");
-        clicked => {
-            VideoSoundState.settings-open = !VideoSoundState.settings-open;
-            if VideoSoundState.settings-open {
-                VideoSoundState.open-settings();
-            }
             root.focus-keys();
         }
     }
@@ -688,42 +676,67 @@ export component LevelBar inherits Rectangle {
     }
 }
 
-// The bar over the band's tools while a take runs: red, with the count-in or the level, the
-// video's sound on or off, and stop.
-export component RecordBar inherits Rectangle {
+// The take's chip beside the microphone button (which is its Stop, and its Cancel during the
+// count-in): first a quiet "get ready" with 3 · 2 · 1 (the beep heard lit), then a red dot, the
+// time and the level; and whether the video is heard meanwhile.
+export component RecordChip inherits Rectangle {
     callback focus-keys;
+    property <bool> recording: VideoSoundState.rec-stage == 3;
+    height: 30px;
+    width: row.preferred-width;
     border-radius: self.height / 2;
-    background: VideoSoundState.rec-stage == 3 ? #c5221f : #8a1c19;
+    background: root.recording ? #c5221f : Theme.surface;
+    border-width: root.recording ? 0px : 1px;
+    border-color: #e5484d;
     BlockArea { }
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 4px;
-        spacing: 10px;
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 2px;
+        spacing: 8px;
+        alignment: start;
         Rectangle {
-            width: 12px;
+            width: 10px;
             Rectangle {
-                width: 10px;
-                height: 10px;
-                border-radius: 5px;
-                background: #ffffff;
-                opacity: VideoSoundState.rec-stage == 3 ? 1 : 0.5;
+                width: 9px;
+                height: 9px;
+                border-radius: 4.5px;
+                background: root.recording ? #ffffff : #e5484d;
+                opacity: root.recording ? 1 : 0.6;
             }
         }
-        Text {
+        if !root.recording: Text {
+            vertical-alignment: center;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            text: @tr("Get ready");
+        }
+        // 3 · 2 · 1: the beep just heard is lit, the ones to come are faint.
+        if !root.recording: HorizontalLayout {
+            spacing: 4px;
+            for n in [3, 2, 1]: Text {
+                property <bool> heard: VideoSoundState.rec-stage == 2 && VideoSoundState.rec-count < n;
+                property <bool> now: VideoSoundState.rec-stage == 2 && VideoSoundState.rec-count == n - 1;
+                vertical-alignment: center;
+                text: n == 1 ? "\{n}" : "\{n} ·";
+                color: self.now ? #e5484d : self.heard ? Theme.text-muted : Theme.text-faint;
+                font-size: self.now ? Theme.font-body : Theme.font-label;
+                font-weight: self.now ? 700 : 500;
+            }
+        }
+        if root.recording: Text {
             vertical-alignment: center;
             color: #ffffff;
             font-size: Theme.font-label;
             font-weight: 600;
-            text: VideoSoundState.rec-stage == 3 ? @tr("Recording")
-                : VideoSoundState.rec-stage == 2 ? @tr("Get ready… {0}", VideoSoundState.rec-count)
-                : @tr("Opening the microphone…");
+            text: VideoSoundState.rec-elapsed;
         }
         // The level, during the count-in too: check it before the take starts.
         Rectangle {
-            horizontal-stretch: 1;
+            width: 72px;
             LevelBar {
                 y: (parent.height - self.height) / 2;
-                over: true;
+                over: root.recording;
                 level: VideoSoundState.rec-level;
                 hold: VideoSoundState.rec-hold;
                 clipping: VideoSoundState.rec-clip;
@@ -731,25 +744,14 @@ export component RecordBar inherits Rectangle {
         }
         RoundIconButton {
             y: (parent.height - self.height) / 2;
-            size: 30px;
-            icon-size: 18px;
-            over: true;
+            size: 26px;
+            icon-size: 16px;
+            over: root.recording;
             icon: VideoSoundState.rec-hear ? Icons.volume-up : Icons.volume-off;
+            tint: root.recording ? #ffffff : Theme.text-soft;
             tip: VideoSoundState.rec-hear ? @tr("Mute the video while recording") : @tr("Hear the video while recording");
             clicked => {
                 VideoSoundState.set-hear-video(!VideoSoundState.rec-hear);
-                root.focus-keys();
-            }
-        }
-        RoundIconButton {
-            y: (parent.height - self.height) / 2;
-            size: 30px;
-            icon-size: 18px;
-            over: true;
-            icon: Icons.stop;
-            tip: @tr("Stop recording");
-            clicked => {
-                VideoSoundState.stop-recording();
                 root.focus-keys();
             }
         }

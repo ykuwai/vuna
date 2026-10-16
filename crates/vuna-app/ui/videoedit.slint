@@ -10,7 +10,7 @@ import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
 import { BlockArea } from "blocker.slint";
-import { SoundLanes, RecordTools, RecordBar, SoundMessage, SoundSettings, VolumePopover, VideoSoundState } from "videosound.slint";
+import { SoundLanes, RecordTools, RecordChip, SoundMessage, SoundSettings, VolumePopover, VideoSoundState } from "videosound.slint";
 import { TrackHeads, TrackMenu } from "videotracks.slint";
 import { MaskState, MaskLane, MaskInspector } from "masks.slint";
 import { OverlayState, OverlayLanes, OverlayInspector } from "overlays.slint";
@@ -1465,16 +1465,37 @@ export component EditPanel inherits Rectangle {
         }
         // Sound: record from the microphone (over the dragged range, else from the playhead
         // until Stop), and add a sound file at the playhead.
-        Tool {
-            icon: Icons.mic;
-            tint: VideoSoundState.rec-stage > 0 ? #e5484d : #e5484d.transparentize(25%);
-            tip: VideoSoundState.rec-stage > 0 ? @tr("Stop recording") : VideoEditState.range-start >= 0 ? @tr("Record your voice over the chosen range") : @tr("Record your voice from the playhead");
+        // During a take it is the take's Stop (its Cancel during the count-in); its chip is
+        // beside it.
+        mic := Tool {
+            icon: VideoSoundState.rec-stage > 0 ? Icons.stop : Icons.mic;
+            tint: #e5484d;
+            tip: VideoSoundState.rec-stage == 3 ? @tr("Stop recording")
+                : VideoSoundState.rec-stage > 0 ? @tr("Cancel the recording")
+                : VideoEditState.range-start >= 0 ? @tr("Record your voice over the chosen range") : @tr("Record your voice from the playhead");
             enabled: VideoEditState.ready;
             clicked => {
                 if VideoSoundState.rec-stage > 0 {
                     VideoSoundState.stop-recording();
                 } else {
+                    VideoSoundState.settings-open = false;
                     VideoSoundState.record();
+                }
+                root.focus-keys();
+            }
+        }
+        // The microphone's settings, beside it.
+        if VideoSoundState.rec-stage == 0: Tool {
+            size: 28px;
+            y: (parent.height - self.height) / 2;
+            icon: Icons.settings-voice;
+            icon-size: 17px;
+            tip: @tr("Microphone settings");
+            enabled: VideoEditState.ready;
+            clicked => {
+                VideoSoundState.settings-open = !VideoSoundState.settings-open;
+                if VideoSoundState.settings-open {
+                    VideoSoundState.open-settings();
                 }
                 root.focus-keys();
             }
@@ -1866,11 +1887,11 @@ export component EditPanel inherits Rectangle {
         }
     }
 
-    if VideoSoundState.rec-stage != 0: RecordBar {
-        x: tools.x;
-        y: tools.y;
-        width: tools.width;
-        height: tools.height;
+    // The take's chip, right of the microphone button (over the tools after it, which wait
+    // during a take anyway).
+    if VideoSoundState.rec-stage != 0: RecordChip {
+        x: min(tools.x + mic.x + mic.width + 4px, root.width - self.width - 8px);
+        y: tools.y + (tools.height - self.height) / 2;
         focus-keys => {
             root.focus-keys();
         }
@@ -1923,8 +1944,9 @@ export component EditPanel inherits Rectangle {
         }
     }
 
+    // Above the microphone's buttons, which open it.
     if VideoSoundState.settings-open: SoundSettings {
-        x: parent.width - self.width - 12px;
+        x: clamp(tools.x + mic.x - 12px, 4px, parent.width - self.width - 4px);
         y: -self.height - 8px;
         focus-keys => {
             root.focus-keys();

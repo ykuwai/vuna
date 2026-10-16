@@ -65,6 +65,9 @@ pub(super) fn player_delay(measured: Option<f64>, offset_ms: f64) -> f64 {
 pub(super) const TAIL: Duration = Duration::from_millis(250);
 /// The video never starts sooner than this after the microphone opened.
 const MIN_LEAD: Duration = Duration::from_millis(300);
+/// A quiet moment before the first beep: the take's chip shows first, so the beeps do not come
+/// as a surprise.
+pub(super) const READY: Duration = Duration::from_millis(600);
 /// A take shorter than this is no clip.
 const SHORTEST: f64 = 0.02;
 
@@ -140,6 +143,9 @@ pub(super) struct Recording {
     pub pre_roll: f64,
     /// The video's own sound plays during the take.
     pub hear_video: bool,
+    /// Where the player was and whether it played when the take was asked for: a take stopped
+    /// before it started (during the count-in) puts that back.
+    pub restore: Option<(f64, bool)>,
     /// Whether the player was muted before, to put back.
     pub was_muted: bool,
     /// The take muted the player (its "hear the video" is off): every way the take ends puts
@@ -194,6 +200,12 @@ fn secs_between(a: Instant, b: Instant) -> f64 {
         Some(d) => d.as_secs_f64(),
         None => -a.duration_since(b).as_secs_f64(),
     }
+}
+
+/// `count_in` with the quiet [`READY`] moment before its first beep.
+pub(super) fn ready(mut count_in: CountIn) -> CountIn {
+    count_in.lead += READY;
+    count_in
 }
 
 /// Where the take's first sample belongs on the timeline (see the module's notes).
@@ -255,13 +267,15 @@ impl Recording {
             rel,
             pre_roll,
             hear_video: true,
+            restore: None,
             was_muted: false,
             muted: false,
             player_delay: PLAYER_DELAY,
             delay_offset_ms: 0.0,
             downmix: Downmix::Average,
-            count_in: CountIn::default()
-                .lead_for_pre_roll(Duration::from_secs_f64(pre_roll), MIN_LEAD),
+            count_in: ready(
+                CountIn::default().lead_for_pre_roll(Duration::from_secs_f64(pre_roll), MIN_LEAD),
+            ),
             device,
             starter,
             wake,
@@ -445,12 +459,18 @@ impl Recording {
             if let Phase::Opening(slot) = phase {
                 self.let_go_when_opened(slot);
             }
-            return (self.unmute(), Ended::Nothing);
+            let mut steps = self.unmute();
+            steps.extend(self.put_back());
+            return (steps, Ended::Nothing);
         };
         let mut steps = vec![PlayerStep::Pause];
         steps.extend(self.unmute());
         let ended = match take.stop() {
-            Err(RecordError::StoppedBeforeStart) => Ended::Nothing,
+            Err(RecordError::StoppedBeforeStart) => {
+                // Stopped during the count-in: the player goes back to where it was.
+                steps.extend(self.put_back());
+                Ended::Nothing
+            }
             Err(e) => Ended::Failed(e),
             Ok(summary) if summary.silent => {
                 let _ = std::fs::remove_file(&summary.path);
@@ -542,6 +562,20 @@ impl Recording {
     /// The player's own mute while the take has muted it (`None` when the take has not).
     pub fn muted_for_take(&self) -> Option<bool> {
         self.muted.then_some(self.was_muted)
+    }
+
+    /// Where the player was before the take, and its play (a take that never started).
+    fn put_back(&mut self) -> Vec<PlayerStep> {
+        match self.restore.take() {
+            Some((at, playing)) => {
+                let mut steps = vec![PlayerStep::Seek(at)];
+                if playing {
+                    steps.push(PlayerStep::Play);
+                }
+                steps
+            }
+            None => Vec::new(),
+        }
     }
 
     /// The player's mute as it was, when the take muted it.
@@ -771,6 +805,61 @@ mod tests {
         assert_eq!(steps, vec![PlayerStep::Pause]);
         assert!(matches!(ended, Ended::Nothing));
         assert!(!r.dest.exists());
+    }
+
+    #[test]
+    fn a_take_cancelled_before_it_starts_puts_the_player_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = begin(
+            dir.path(),
+            (5.0, 8.0),
+            MicPermission::Granted,
+            FakeBackend::default(),
+        );
+        // It was asked for at 12 s while the video played.
+        r.restore = Some((12.0, true));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while r.stage(Instant::now()) == 0 {
+            let _ = r.pump(Instant::now());
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The microphone pressed again during the count-in.
+        let (steps, ended) = r.stop();
+        assert!(matches!(ended, Ended::Nothing));
+        assert_eq!(
+            steps,
+            vec![PlayerStep::Pause, PlayerStep::Seek(12.0), PlayerStep::Play]
+        );
+        // Stopped while the microphone still opens: the same.
+        let mut early = begin(
+            dir.path(),
+            (5.0, 8.0),
+            MicPermission::NotDetermined,
+            FakeBackend::default(),
+        );
+        early.restore = Some((3.0, false));
+        let (steps, ended) = early.stop();
+        assert!(matches!(ended, Ended::Nothing));
+        assert_eq!(steps, vec![PlayerStep::Seek(3.0)]);
+    }
+
+    #[test]
+    fn the_first_beep_comes_after_a_quiet_moment_for_the_chip() {
+        let r = Recording::begin(
+            (5.0, 8.0),
+            ClipMode::Replace,
+            take_path(Path::new("/nowhere/clip.mp4"), "x"),
+            0.0,
+            DeviceChoice::Default,
+            MicPermission::NotDetermined,
+            fake(FakeBackend::default()),
+            noop(),
+        )
+        .unwrap();
+        let plain = CountIn::default().lead_for_pre_roll(Duration::ZERO, MIN_LEAD);
+        assert_eq!(r.count_in.lead, plain.lead + READY);
+        assert!(r.count_in.lead >= Duration::from_millis(600));
     }
 
     #[test]
