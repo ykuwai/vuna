@@ -802,26 +802,6 @@ component BandMessage inherits Rectangle {
     }
 }
 
-// An edge of the dragged range, to take hold of and move. Placed by the strip over the edge.
-component RangeHandle inherits TouchArea {
-    // The strip's left edge in the window.
-    in property <length> strip-left;
-    // The pointer's x inside the strip while dragging, and the end of the drag.
-    callback dragged(length);
-    callback released();
-    mouse-cursor: MouseCursor.ew-resize;
-    pointer-event(e) => {
-        if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
-            root.released();
-        }
-    }
-    moved => {
-        if self.pressed {
-            root.dragged(self.absolute-position.x + self.mouse-x - root.strip-left);
-        }
-    }
-}
-
 // A handle dragged to set a length: the length at the press plus how far the pointer went
 // (`sign` -1 when dragging up or left makes it longer). Let go to keep it, a double click for the
 // default.
@@ -1246,12 +1226,11 @@ component EditStrip inherits Rectangle {
     }
 
     // The edges of the dragged range, to fine-tune where it starts and ends.
-    if VideoEditState.range-start >= 0: RangeHandle {
+    if VideoEditState.range-start >= 0: DragHandle {
+        horizontal: true;
         x: root.x-of(VideoEditState.range-start) - 6px;
-        y: 0;
         width: 10px;
-        height: root.height;
-        strip-left: root.absolute-position.x;
+        value: root.x-of(VideoEditState.range-start);
         dragged(px) => {
             VideoEditState.range-edge(1, root.t-of(px));
         }
@@ -1260,12 +1239,11 @@ component EditStrip inherits Rectangle {
             root.focus-keys();
         }
     }
-    if VideoEditState.range-start >= 0: RangeHandle {
+    if VideoEditState.range-start >= 0: DragHandle {
+        horizontal: true;
         x: root.x-of(VideoEditState.range-end) - 4px;
-        y: 0;
         width: 10px;
-        height: root.height;
-        strip-left: root.absolute-position.x;
+        value: root.x-of(VideoEditState.range-end);
         dragged(px) => {
             VideoEditState.range-edge(2, root.t-of(px));
         }
