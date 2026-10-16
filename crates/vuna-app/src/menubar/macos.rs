@@ -39,6 +39,8 @@ struct Bar {
     /// How a press of each item's shown key is run (see `Source`).
     sources: HashMap<Id, Source>,
     labels: HashMap<&'static str, String>,
+    /// Keys shown after an item's text only (plain keys the window keeps for itself).
+    hints: HashMap<Id, String>,
     /// The menus with the text key of their titles, and the system's own items with their
     /// kind: what a change of language has to give new texts.
     submenus: Vec<(Option<&'static str>, Submenu)>,
@@ -170,6 +172,7 @@ pub fn install() {
         _menu: menu,
         items,
         sources: HashMap::new(),
+        hints: HashMap::new(),
         labels,
         submenus,
         natives,
@@ -217,7 +220,7 @@ pub fn language_changed() {
         }
         for (id, item) in &bar.items {
             if let Some(text) = bar.keys.get(id).and_then(|key| labels.get(key)) {
-                item.set_text(text);
+                item.set_text(model::titled(text, bar.hints.get(id).map(String::as_str)));
             }
         }
         bar.labels = labels;
@@ -236,7 +239,9 @@ pub fn keys_changed() {
 }
 
 fn apply_keys(bar: &mut Bar) {
-    let shown: HashMap<Id, model::Shown> = keymap::with(model::accelerators).into_iter().collect();
+    let (shown, hints) = keymap::with(|map| (model::accelerators(map), model::hints(map)));
+    let shown: HashMap<Id, model::Shown> = shown.into_iter().collect();
+    bar.hints = hints.into_iter().collect();
     bar.sources.clear();
     for (id, item) in &bar.items {
         let accel = shown.get(id);
@@ -245,6 +250,10 @@ fn apply_keys(bar: &mut Bar) {
         }
         if let Some(s) = accel {
             bar.sources.insert(*id, s.source);
+        }
+        // The hint is part of the title: set it again whenever the keys may have changed.
+        if let Some(text) = bar.keys.get(id).and_then(|key| bar.labels.get(key)) {
+            item.set_text(model::titled(text, bar.hints.get(id).map(String::as_str)));
         }
     }
 }
@@ -298,7 +307,7 @@ fn refresh() {
             let key = id.label_key(&st);
             if bar.keys.get(id) != Some(&key) {
                 if let Some(text) = bar.labels.get(key) {
-                    item.set_text(text);
+                    item.set_text(model::titled(text, bar.hints.get(id).map(String::as_str)));
                 }
                 bar.keys.insert(*id, key);
             }

@@ -6,7 +6,7 @@
 //! Items carry stable ids (`Id::as_str`, `file-new-window`). Their text is looked up by a key
 //! (`Id::label_key`) in `ui/menustrings.slint`, which is where the translations live.
 
-use crate::keymap::{Action, Ctx, Key, KeyChord, Keymap, reserved};
+use crate::keymap::{Action, Ctx, Key, KeyChord, Keymap, Mods, reserved};
 use std::collections::HashSet;
 
 /// Declares every item of the menu bar once: its name, the id muda carries and the logs show,
@@ -584,12 +584,80 @@ fn fixed(id: Id) -> Option<Accel> {
     }
 }
 
+/// The standard key of an Edit menu item (Cmd+Z, Shift+Cmd+Z, Cmd+X, Cmd+C, Cmd+V, Cmd+A).
+fn edit_shown(id: Id) -> Option<Shown> {
+    let Command::Edit(op) = command(id) else {
+        return None;
+    };
+    let (key, shift) = op.key();
+    let mods = Mods {
+        cmd: true,
+        alt: false,
+        shift,
+    };
+    Some(Shown {
+        accel: Accel {
+            cmd: true,
+            ctrl: false,
+            alt: false,
+            shift,
+            key,
+        },
+        source: Source::Keymap(KeyChord::new(mods, Key::Char(key))),
+    })
+}
+
+/// Text appended to an item's title for a key a menu may not hold (a plain key such as Space or
+/// K, or a Command key the system keeps): shown only, the window keeps the key. The first two
+/// keys of the action, in the Mac's notation, `Space / K`.
+pub fn hints(map: &Keymap) -> Vec<(Id, String)> {
+    let with_accel: HashSet<Id> = accelerators(map).into_iter().map(|(id, _)| id).collect();
+    let mut out = Vec::new();
+    for id in Id::ALL {
+        if with_accel.contains(&id) || !id.surface().includes(Surface::Native) {
+            continue;
+        }
+        let Some(action) = shown_action(id) else {
+            continue;
+        };
+        let text = map
+            .chords(action)
+            .iter()
+            .take(2)
+            .map(|c| c.label_compact(map.mac()))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        if !text.is_empty() {
+            out.push((id, text));
+        }
+    }
+    out
+}
+
+/// An item's title with its display-only key after it.
+pub fn titled(text: &str, hint: Option<&str>) -> String {
+    match hint {
+        Some(hint) => format!("{text}\u{2003}\u{2003}{hint}"),
+        None => text.to_owned(),
+    }
+}
+
 /// The key each item shows now, following the user's keymap: the first chord of its action that
 /// a menu may hold, and none when the action is off or has only plain keys. No two items show
 /// the same key (the first in menu order keeps it).
 pub fn accelerators(map: &Keymap) -> Vec<(Id, Shown)> {
     let mut taken: HashSet<Accel> = HashSet::new();
     let mut out = Vec::new();
+    // The Edit menu's own keys come first, so no action of the keymap can take them over. A
+    // press is replayed to the window as that key, exactly what pressing it would have done
+    // (the text field first, then whatever action has the key), so nothing fires twice.
+    for id in Id::ALL {
+        if let Some(shown) = edit_shown(id)
+            && taken.insert(shown.accel)
+        {
+            out.push((id, shown));
+        }
+    }
     for menu in menus() {
         for item in menu.items {
             let Item::Entry(id) = item else { continue };
@@ -658,7 +726,6 @@ const ONE_COMMAND_TWO_SURFACES: [(Id, Id); 1] = [(Id::About, Id::AppAbout)];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keymap::Mods;
     use std::collections::HashMap;
 
     fn mac() -> Keymap {
@@ -868,9 +935,10 @@ mod tests {
 
     #[test]
     fn the_editing_keys_are_left_to_the_text_fields() {
-        // Copy the frame is Cmd+C by default, and Edit > Copy has no key either.
+        // Copy the frame is Cmd+C by default: no action's item takes the key, Edit > Copy has it.
         let shown = shown(&mac());
-        assert!(!shown.contains_key(&Id::Copy));
+        assert_eq!(shown[&Id::Copy].accel.key, 'c');
+        assert!(!shown.contains_key(&Id::SaveFrame) || shown[&Id::SaveFrame].accel.key != 'c');
         for key in ['a', 'c', 'v', 'x', 'y', 'z'] {
             assert_eq!(menu_key(chord(CMD, Key::Char(key))), None, "{key}");
         }
@@ -880,6 +948,127 @@ mod tests {
         );
         // Cmd+Shift+C (copy the path) is no editing key.
         assert!(menu_key(chord(Mods { shift: true, ..CMD }, Key::Char('c'))).is_some());
+    }
+
+    #[test]
+    fn the_edit_menu_holds_the_standard_keys_and_replays_them() {
+        let shown = shown(&mac());
+        for (id, key, shift) in [
+            (Id::Undo, 'z', false),
+            (Id::Redo, 'z', true),
+            (Id::Cut, 'x', false),
+            (Id::Copy, 'c', false),
+            (Id::Paste, 'v', false),
+            (Id::SelectAll, 'a', false),
+        ] {
+            let s = shown[&id];
+            assert_eq!(
+                (s.accel.cmd, s.accel.shift, s.accel.key),
+                (true, shift, key)
+            );
+            // A press goes to the window as that key: it fires once, and the text field gets it
+            // before the keymap does.
+            let Source::Keymap(chord) = s.source else {
+                panic!("{id:?} runs directly")
+            };
+            assert_eq!(
+                chord.mods,
+                Mods {
+                    cmd: true,
+                    alt: false,
+                    shift
+                }
+            );
+            assert_eq!(
+                chord_text(&chord).unwrap(),
+                if shift {
+                    "Z".to_owned()
+                } else {
+                    key.to_string()
+                }
+            );
+        }
+        // The video editor's undo and redo are the same keys, reached through the window.
+        assert_eq!(mac().chords(Action::EditUndo), [chord(CMD, Key::Char('z'))]);
+    }
+
+    #[test]
+    fn a_user_key_on_an_editing_chord_cannot_take_it_from_the_edit_menu() {
+        let mut map = mac();
+        map.set_chords(Action::NewTab, vec![chord(CMD, Key::Char('c'))]);
+        let all = accelerators(&map);
+        let c: Vec<_> = all
+            .iter()
+            .filter(|(_, s)| s.accel.key == 'c' && !s.accel.shift)
+            .collect();
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].0, Id::Copy);
+    }
+
+    #[test]
+    fn plain_keys_are_hints_in_the_title_never_accelerators() {
+        let map = mac();
+        let hints: HashMap<Id, String> = hints(&map).into_iter().collect();
+        assert!(
+            hints[&Id::PlayPause].contains("Space"),
+            "{:?}",
+            hints.get(&Id::PlayPause)
+        );
+        assert!(hints[&Id::Back5].contains('←'));
+        // An item holding a real accelerator has no hint, and none of the hints is one.
+        let accel = shown(&map);
+        for id in hints.keys() {
+            assert!(
+                !accel.contains_key(id),
+                "{id:?} double: accelerator and hint"
+            );
+        }
+        // Nothing without a key, nothing for the Edit menu's own items.
+        assert!(!hints.contains_key(&Id::Copy));
+        assert!(!hints.contains_key(&Id::MainWindow));
+        assert_eq!(titled("Play", Some("Space")), "Play\u{2003}\u{2003}Space");
+        assert_eq!(titled("Play", None), "Play");
+    }
+
+    #[test]
+    fn hints_follow_the_keymap() {
+        let mut map = mac();
+        map.set_chords(
+            Action::PlayPause,
+            vec![chord(
+                Mods {
+                    shift: true,
+                    alt: true,
+                    ..CMD
+                },
+                Key::Char('p'),
+            )],
+        );
+        let h: HashMap<Id, String> = hints(&map).into_iter().collect();
+        // A key with Command that the menu holds becomes an accelerator, not a hint.
+        assert!(!h.contains_key(&Id::PlayPause));
+        assert_eq!(shown(&map)[&Id::PlayPause].accel.key, 'p');
+        map.set_chords(Action::PlayPause, vec![]);
+        assert!(!hints(&map).iter().any(|(id, _)| *id == Id::PlayPause));
+    }
+
+    #[test]
+    fn keys_read_the_mac_way() {
+        let c = |mods, key| chord(mods, key).label_compact(true);
+        assert_eq!(c(Mods::NONE, Key::Space), "Space");
+        assert_eq!(c(Mods::NONE, Key::Left), "←");
+        assert_eq!(
+            c(
+                Mods {
+                    shift: true,
+                    ..Mods::NONE
+                },
+                Key::Right
+            ),
+            "⇧→"
+        );
+        assert_eq!(c(Mods { shift: true, ..CMD }, Key::Char('z')), "⇧⌘Z");
+        assert_eq!(c(Mods { alt: true, ..CMD }, Key::Char(',')), "⌥⌘,");
     }
 
     #[test]
