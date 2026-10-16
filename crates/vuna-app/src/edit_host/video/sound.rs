@@ -1474,17 +1474,6 @@ impl App {
         self.with_sound(|e| e.release_clip());
     }
 
-    fn clip_mute(&mut self, id: i32) {
-        self.with_sound(|e| {
-            let id = id as u64;
-            let muted = e.edl.audio().clip(id).is_some_and(|c| c.muted);
-            if e.edl.edit_audio(|a| a.set_muted(id, !muted)) {
-                e.changed();
-            }
-            e.sound.stamp += 1;
-        });
-    }
-
     fn clip_set_replace(&mut self, replace: bool) {
         self.with_sound(|e| {
             let Some(id) = e.sound.selected else { return };
@@ -1592,16 +1581,6 @@ impl App {
             let Some(target) = e.sound.volume else { return };
             e.sound.volume_drag = None;
             if e.edl.edit_audio(|a| toggle_mute(a, target)) {
-                e.changed();
-            }
-            e.sound.stamp += 1;
-        });
-    }
-
-    fn original_mute(&mut self) {
-        self.with_sound(|e| {
-            let muted = e.edl.audio().original.muted;
-            if e.edl.edit_audio(|a| a.set_original_muted(!muted)) {
                 e.changed();
             }
             e.sound.stamp += 1;
@@ -1852,8 +1831,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     st.on_clip_release(move || a.borrow_mut().clip_release());
     let a = app.clone();
-    st.on_clip_mute(move |id| a.borrow_mut().clip_mute(id));
-    let a = app.clone();
     st.on_clip_set_replace(move |on| a.borrow_mut().clip_set_replace(on));
     let a = app.clone();
     st.on_clip_delete(move || {
@@ -1881,8 +1858,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_volume_end(move || a.borrow_mut().volume_end());
     let a = app.clone();
     st.on_volume_reset(move || a.borrow_mut().volume_reset());
-    let a = app.clone();
-    st.on_original_mute(move || a.borrow_mut().original_mute());
     let a = app.clone();
     st.on_volume_mute(move || a.borrow_mut().volume_mute());
     let a = app.clone();

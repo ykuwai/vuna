@@ -222,7 +222,7 @@ struct Pushed {
     precision: Precision,
     plans_for: u64,
     sheet_open: bool,
-    job: u8,
+    job: i32,
     sound: u64,
 }
 
@@ -441,10 +441,6 @@ impl Editor {
         (seek, (!self.preview_hold()).then_some(true))
     }
 
-    fn changed(&mut self) {
-        self.refreshed();
-    }
-
     /// Every undo step the edit list took since the last look (cuts, sound, tracks, overlays)
     /// goes into the editor's order of steps beside the masks', so Undo takes back whichever
     /// change came last. Counted from the list itself, so a change that took no step adds none
@@ -477,7 +473,7 @@ impl Editor {
                 if done {
                     self.select(Vec::new());
                     self.select_clip(None);
-                    self.refreshed();
+                    self.changed();
                 }
                 done
             }
@@ -499,15 +495,16 @@ impl Editor {
                 if done {
                     self.select(Vec::new());
                     self.select_clip(None);
-                    self.refreshed();
+                    self.changed();
                 }
                 done
             }
         }
     }
 
-    /// After the edit list changed (also by Undo and Redo).
-    fn refreshed(&mut self) {
+    /// After the edit list changed (also by Undo and Redo): remembered, the plans and the window
+    /// made again, a choice that is gone let go.
+    fn changed(&mut self) {
         self.note_edl_steps();
         self.remember();
         self.version += 1;
@@ -910,13 +907,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         precision: e.effective(),
         plans_for: e.plans_for,
         sheet_open: e.sheet_open,
-        job: match e.job {
-            Job::Idle => 0,
-            Job::Running(_) => 1,
-            Job::Done(_) => 2,
-            Job::Failed(_) | Job::MissingClip(_) | Job::UndrawableMasks(_) => 3,
-            Job::Cancelled => 4,
-        },
+        job: e.job.state(),
         sound: sound::generation(e),
     };
     // The toggle's side follows the playhead while no part is chosen, so it is set on every sync.
@@ -961,8 +952,6 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         })
         .collect();
     st.set_segments(ModelRc::new(VecModel::from(segments)));
-    st.set_has_selection(!e.selected.is_empty());
-    st.set_selected_count(e.selected.len() as i32);
     st.set_mark_in(e.mark_in.map_or(-1.0, |t| t as f32));
     st.set_range_start(e.range.map_or(-1.0, |r| r.0 as f32));
     st.set_range_end(e.range.map_or(-1.0, |r| r.1 as f32));
@@ -973,106 +962,14 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_changed(e.edl.has_changes());
     st.set_kept_length(Clock(e.edl.output_duration()).to_string().into());
     // What the sheet says is what the plan of the chosen precision will really give.
-    let precision = e.effective();
-    let planned = match precision {
-        Precision::Fast => e.plans[0].as_ref(),
-        Precision::Smart => e.plans[1].as_ref(),
-        Precision::Exact => e.plans[2].as_ref(),
-    }
-    .and_then(|p| p.as_ref().ok())
-    .map_or(e.edl.kept_duration(), |p| p.duration);
+    let planned = e
+        .plan(e.effective())
+        .map_or(e.edl.kept_duration(), |p| p.duration);
     st.set_result_length(Clock(planned).to_string().into());
-    st.set_kept_count(e.edl.kept_ranges().len() as i32);
     st.set_cut_points(cut_points_text(&e.edl.cut_points()).into());
     st.set_full_length(Clock(total).to_string().into());
 
-    // The sheet.
-    st.set_sheet_open(e.sheet_open);
-    st.set_precision(match precision {
-        Precision::Fast => 0,
-        Precision::Smart => 1,
-        Precision::Exact => 2,
-    });
-    st.set_smart_ok(e.smart_ok && matches!(e.plans[1], Some(Ok(_))));
-    // Copied although a cut needs making again: this ffmpeg cannot (the cuts move a little).
-    st.set_cuts_move(precision == Precision::Fast && e.edl.is_modified() && !e.copy_is_exact());
-    // Made again whole without being asked: why, in plain words.
-    st.set_reencode_why(if precision == Precision::Exact && !e.reencode_all {
-        if e.smart_why == 0 { 5 } else { e.smart_why }
-    } else {
-        0
-    });
-    st.set_codec(e.codec.clone().into());
-    st.set_exact_ok(e.exact_ok);
-    st.set_reencode_all(e.reencode_all && e.exact_ok);
-    st.set_strip_location(e.strip_location);
-    let mut mb = [0f32; 3];
-    let mut secs = [0f32; 3];
-    if let Some(index) = &e.index {
-        for (i, p) in e.plans.iter().enumerate() {
-            if let Some(Ok(p)) = p {
-                mb[i] = (p.estimated_bytes as f64 / 1_048_576.0) as f32;
-                secs[i] = vuna_videoedit::plan::estimate_seconds(p, index) as f32;
-            }
-        }
-    }
-    st.set_est_mb(ModelRc::new(VecModel::from(mb.to_vec())));
-    st.set_est_secs(ModelRc::new(VecModel::from(secs.to_vec())));
-    let out_name = match &e.out_name {
-        Some(name) => name.clone(),
-        None => {
-            let name = output_name(e);
-            e.out_name = Some(name.clone());
-            name
-        }
-    };
-    st.set_out_name(out_name.into());
-    st.set_max_parts(PlanOptions::default().max_ranges as i32);
-    let (job, job_error, job_detail) = match &e.job {
-        Job::Idle => (0, 0, String::new()),
-        Job::Running(_) => (1, 0, String::new()),
-        Job::Done(r) if r.report.ok() => (2, 0, String::new()),
-        Job::Done(r) => (3, 0, unreadable_detail(r)),
-        Job::Failed(err) => {
-            let code = match err {
-                ExportError::NoSpace { .. } => 1,
-                ExportError::ReadOnly(_) => 2,
-                ExportError::Plan(PlanError::TooManySegments { .. }) => 3,
-                ExportError::Plan(PlanError::NothingKept) => 4,
-                ExportError::ToolMissing => 5,
-                ExportError::OverlayMissing(_) => 6,
-                _ => 0,
-            };
-            (4, code, error_detail(err))
-        }
-        Job::MissingClip(name) => (4, 7, name.clone()),
-        Job::UndrawableMasks(n) => (4, 8, n.to_string()),
-        Job::Cancelled => (5, 0, String::new()),
-    };
-    let problems = match &e.job {
-        Job::Done(r) => problem_rows(&r.report.problems),
-        _ => Vec::new(),
-    };
-    st.set_problems(ModelRc::new(VecModel::from(problems)));
-    st.set_job(job);
-    st.set_job_error(job_error);
-    st.set_detail(
-        if job == 0 || job == 1 {
-            detail
-        } else {
-            job_detail
-        }
-        .into(),
-    );
-    if let Job::Done(r) = &e.job {
-        st.set_out_name(
-            r.path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-                .into(),
-        );
-    }
+    push_sheet(e, &st, detail);
 }
 
 /// Connects the editor's callbacks of a window.
@@ -1086,12 +983,6 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_close(handle(app, App::video_edit_close));
     st.on_split(handle(app, |a| a.video_edit_key(EditKey::Split)));
     st.on_toggle_selected(handle(app, |a| a.video_edit_key(EditKey::Remove)));
-    st.on_keep_only(handle(app, |a| a.video_edit_key(EditKey::KeepOnly)));
-    st.on_use_part(handle(app, |a| a.video_edit_key(EditKey::Use)));
-    st.on_skip_part(handle(app, |a| a.video_edit_key(EditKey::Skip)));
-    st.on_invert(handle(app, |a| a.video_edit_key(EditKey::Invert)));
-    st.on_start_here(handle(app, |a| a.video_edit_key(EditKey::StartHere)));
-    st.on_end_here(handle(app, |a| a.video_edit_key(EditKey::EndHere)));
     st.on_prev_frame(handle(app, |a| a.video_edit_key(EditKey::FramePrev)));
     st.on_next_frame(handle(app, |a| a.video_edit_key(EditKey::FrameNext)));
     st.on_undo(handle(app, |a| a.video_edit_key(EditKey::Undo)));
@@ -1104,7 +995,6 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_stop_confirm_yes(handle(app, App::video_edit_confirm_yes));
     st.on_stop_confirm_no(handle(app, App::video_edit_confirm_no));
     st.on_browse_ffmpeg(handle(app, |a| a.video_edit_browse_tool()));
-    st.on_retry(handle(app, |a| a.video_edit_set_tool_path("")));
     st.on_reveal(handle(app, |a| {
         if let Some(p) = a.video_edit_result() {
             a.reveal(&p);

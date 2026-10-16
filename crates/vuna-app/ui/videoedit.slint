@@ -52,21 +52,15 @@ export global VideoEditState {
     in property <float> view-end: 1;
     in property <[EditSegment]> segments;
     in property <[EditThumb]> thumbs;
-    // The audio waveform under the strip (`wave-bars` below). `wave-id` tells which editor's it is.
-    in-out property <int> wave-id;
-    // The waveform as bars across the strip's view, each 0 to 1 high.
+    // The audio waveform under the strip, as bars across its view, each 0 to 1 high.
     in property <[float]> wave-bars;
     in property <float> wave-buckets;
     // The range dragged on the strip, in seconds; below 0 when there is none.
     in property <float> range-start: -1;
     in property <float> range-end: -1;
-    in property <bool> has-selection;
-    // How many parts are chosen.
-    in property <int> selected-count;
     // The in-point set with I, in seconds; below 0 when none is set.
     in property <float> mark-in: -1;
-    // How many separate parts are kept, and where the output is cut (a short text).
-    in property <int> kept-count;
+    // Where the output is cut (a short text).
     in property <string> cut-points;
     // The in-point as a time.
     in property <string> mark-in-text;
@@ -110,7 +104,6 @@ export global VideoEditState {
     in property <bool> reencode-all;
     // Leave the location tags (GPS) out of the result.
     in property <bool> strip-location;
-    in property <bool> smart-ok;
     in property <bool> exact-ok;
     // Estimates per precision, MB and seconds.
     in property <[float]> est-mb: [0, 0, 0];
@@ -138,13 +131,6 @@ export global VideoEditState {
     callback close();
     callback split();
     callback toggle-selected();
-    // Sets the chosen parts to used, or to unused (the toggle of the band).
-    callback use-part();
-    callback skip-part();
-    callback keep-only();
-    callback invert();
-    callback start-here();
-    callback end-here();
     // One frame back or on.
     callback prev-frame();
     callback next-frame();
@@ -196,7 +182,6 @@ export global VideoEditState {
     callback open-result();
     callback set-ffmpeg-path(string);
     callback browse-ffmpeg();
-    callback retry();
 }
 
 // A tool of the band: an icon with its name in the tip.
@@ -329,17 +314,16 @@ component AdvancedRow inherits Rectangle {
     }
 }
 
-// A label on a part of the strip, on a small dark or accent plate so it reads over any picture.
+// A label on a part of the strip, on a small dark plate so it reads over any picture.
 component PartLabel inherits Rectangle {
     in property <string> text;
-    in property <bool> used;
     height: 18px;
     width: label.preferred-width + 14px;
     border-radius: 9px;
-    background: root.used ? Theme.accent : #000000b8;
+    background: #000000b8;
     label := Text {
         text: root.text;
-        color: root.used ? Theme.on-accent-bright : Theme.over-fg;
+        color: Theme.over-fg;
         font-size: Theme.font-caption;
         font-weight: 600;
         vertical-alignment: center;
@@ -960,7 +944,6 @@ component EditStrip inherits Rectangle {
             x: 6px;
             y: 12px;
             text: @tr("Do not use");
-            used: false;
         }
     }
 

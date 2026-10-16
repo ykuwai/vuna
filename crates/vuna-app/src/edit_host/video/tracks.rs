@@ -34,10 +34,8 @@ pub(super) fn push(a: &AudioTimeline, armed: Option<u64>, ui: &AppWindow) {
         })
         .collect();
     set_rows(&st, rows);
-    st.set_armed_track(armed.map_or(-1, |id| id as i32));
     st.set_original_solo(a.original.solo);
     st.set_original_heard(a.original_heard());
-    st.set_any_solo(a.any_solo());
     // Where the replacing clips that are heard silence the Original.
     let silenced: Vec<ClipSpan> = a
         .silenced_original(f64::INFINITY)
