@@ -55,6 +55,8 @@ use vuna_videoedit::{
 mod masks;
 /// Videos placed over the picture.
 mod overlays;
+/// One floating panel at a time.
+mod popovers;
 /// Removing the preview's mix files, also those the player still holds or a crash left.
 mod preview_files;
 /// A renamed video takes its edit along.
@@ -237,6 +239,8 @@ struct Editor {
     /// The edit list's undo steps already noted in the editor's order of steps (the masks keep
     /// their own list): see [`Editor::note_edl_steps`].
     seen_pushes: u64,
+    /// The floating panels open at the last sync (`popovers::settle`).
+    popovers_seen: Vec<popovers::Popover>,
     /// Bumped on every change that is remembered, and its value when the running export
     /// started: an export is marked as the edit's only when nothing changed while it ran (the
     /// file it made does not have those changes).
@@ -523,6 +527,7 @@ impl Editor {
             state: EditState::Editing,
             touched: false,
             seen_pushes: 0,
+            popovers_seen: Vec::new(),
             edits: 0,
             export_for: 0,
             pushed: None,
@@ -1624,6 +1629,8 @@ impl App {
             }
             self.stash_editor();
         }
+        // A panel that has just opened closes the others.
+        self.popovers_sync();
         let position = self.state().position;
         let paused = self.state().paused;
         let Some(e) = self.front_editor_mut() else {
