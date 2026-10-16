@@ -353,7 +353,7 @@ fn piecewise_values_follow_the_keyframes() {
     assert_eq!(piecewise(&[(0.0, 5.0), (1.0, 5.0)]), "5");
     assert_eq!(
         piecewise(&[(1.0, 0.0), (3.0, 10.0)]),
-        "if(lte(ld(0),3),0+(10)*clip((ld(0)-1)/2,0,1),10)"
+        "0+(10)*clip((ld(0)-1)/2,0,1)"
     );
 }
 
