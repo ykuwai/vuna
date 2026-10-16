@@ -412,7 +412,7 @@ impl App {
             // A file may have come or gone since: the name is looked for again.
             e.out_name = None;
         }
-        e.pushed = None;
+        e.pushed.forget();
         self.video_edit_sync();
     }
 
@@ -422,7 +422,7 @@ impl App {
             && !e.exporting()
         {
             e.strip_location = on;
-            e.pushed = None;
+            e.pushed.forget();
         }
         self.video_edit_sync();
     }

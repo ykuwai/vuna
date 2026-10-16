@@ -140,7 +140,7 @@ pub(super) struct Wave {
     pub(super) id: i32,
     pub(super) peaks: Option<Arc<Peaks>>,
     /// What the window was last given: the editor, the view, the strip's width.
-    pub(super) pushed: Option<(i32, u64, u64, u64)>,
+    pub(super) pushed: Last<(i32, u64, u64, u64)>,
 }
 
 impl Wave {
@@ -284,7 +284,7 @@ impl App {
             let (load, cancel) = start_load(&e.path, &weak);
             e.load = load;
             e.load_cancel = cancel;
-            e.pushed = None;
+            e.pushed.forget();
         }
         self.video_edit_sync();
     }

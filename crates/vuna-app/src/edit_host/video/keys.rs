@@ -42,7 +42,7 @@ impl Editor {
         if keep != Chosen::Overlay {
             self.overlays.deselect();
         }
-        self.pushed = None;
+        self.pushed.forget();
     }
 
     pub(super) fn select(&mut self, indices: Vec<usize>) {
@@ -92,7 +92,7 @@ impl App {
                 if !matches!(e.job, Job::Running(_)) {
                     e.job = Job::Idle;
                 }
-                e.pushed = None;
+                e.pushed.forget();
                 self.video_edit_sync();
             }
             return true;
@@ -176,7 +176,7 @@ impl App {
             EditKey::SelectAll => {
                 let all = (0..e.edl.segments().len()).collect();
                 e.select(all);
-                e.pushed = None;
+                e.pushed.forget();
             }
             EditKey::KeepOnly if e.range.is_some() => {
                 e.keep_dragged_range();
@@ -308,7 +308,7 @@ impl App {
             e.preview_seek = None;
             e.preview_since = Some((Instant::now(), true));
         }
-        e.pushed = None;
+        e.pushed.forget();
         if mode == 0 || mode == 3 {
             self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
         }

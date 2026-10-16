@@ -115,7 +115,7 @@ impl Editor {
             self.selected.clear();
             self.anchor = None;
             self.previewing = false;
-            self.pushed = None;
+            self.pushed.forget();
         }
         // Delete removes the range now, not what was chosen before.
         if self.range.is_some() {
@@ -134,7 +134,7 @@ impl Editor {
         if moved != range {
             self.range = Some(moved);
             self.previewing = false;
-            self.pushed = None;
+            self.pushed.forget();
             // A range that plays goes on: only where it stops (or starts) moves.
             if let Some(rp) = self.range_play.as_mut() {
                 rp.range = moved;
@@ -155,7 +155,7 @@ impl Editor {
             return (None, None);
         };
         let edge = self.range_edge.take();
-        self.pushed = None;
+        self.pushed.forget();
         let inside = position >= start - 1e-6 && position < end;
         match edge {
             None => {
@@ -188,7 +188,7 @@ impl Editor {
             return (None, None);
         };
         self.previewing = false;
-        self.pushed = None;
+        self.pushed.forget();
         if let Some(rp) = self.range_play.as_mut()
             && !rp.held
             && !paused

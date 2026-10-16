@@ -1,6 +1,7 @@
 //! What masks and videos over the picture share in the window (videolanes.slint): a bar on a
 //! lane, a box over the picture, and what the window last got of them.
 
+use super::Last;
 use crate::{LaneBar, PictureBox};
 use slint::{ModelRc, VecModel};
 use vuna_videoedit::MediaIndex;
@@ -51,16 +52,14 @@ pub(super) fn picture_box(id: u64, r: Rect, selected: bool, radius: f64) -> Pict
 /// What the window last got of one kind: the version of its bars, and its boxes.
 #[derive(Default)]
 pub(super) struct Shown {
-    bars: Option<u64>,
+    bars: Last<u64>,
     boxes: Vec<PictureBox>,
 }
 
 impl Shown {
     /// Whether the bars of `version` are new to the window; they count as given from now on.
     pub fn bars_new(&mut self, version: u64) -> bool {
-        let new = self.bars != Some(version);
-        self.bars = Some(version);
-        new
+        self.bars.changed(version)
     }
 
     /// Gives the window `boxes` when they differ from what it has.
