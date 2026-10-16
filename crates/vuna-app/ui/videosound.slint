@@ -105,6 +105,8 @@ export global VideoSoundState {
     in property <int> volume-target: -2;
     in property <int> volume-track: -1;
     in property <float> volume-db;
+    // The popover's sound is muted (its switch at the bottom of the popover).
+    in property <bool> volume-muted;
     in property <float> clip-db;
     in property <float> original-db;
     // Where the popover hangs: the middle of the top edge of the button (or the pointer) that
@@ -207,6 +209,8 @@ export global VideoSoundState {
     callback volume-set(float);
     callback volume-end();
     callback volume-reset();
+    // The mute switch at the bottom of the popover: the popover's own sound.
+    callback volume-mute();
     callback clip-set-replace(bool);
     callback clip-delete();
     callback original-mute();
@@ -241,38 +245,14 @@ export global VideoSoundState {
     callback track-arm(int);
 }
 
-// A small round speaker: on or off.
-component Speaker inherits Rectangle {
-    in property <bool> muted;
-    in property <string> tip;
-    in property <length> size: 20px;
-    callback clicked <=> ta.clicked;
-    width: root.size;
-    height: root.size;
-    border-radius: self.height / 2;
-    background: ta.has-hover ? #000000c0 : #00000080;
-    Icon {
-        source: root.muted ? Icons.volume-off : Icons.volume-up;
-        size: root.size * 0.7;
-        colorize: root.muted ? Theme.over-danger : Theme.over-fg;
-    }
-    ta := ClickArea {
-        accessible-role: button;
-        accessible-label: root.tip;
-    }
-    Tip {
-        hover: ta.has-hover;
-        pressed: ta.pressed;
-        text: root.tip;
-    }
-}
-
-// The volume of a track, a clip or the original sound, as a percent (100% is the sound as it
-// is). The pointer on it opens the slider above it (`VolumePopover`) a moment later, and it
-// stays while the pointer is on the button or the slider; a click keeps it open (for a touch
-// pad), another click closes it.
+// The volume of a track, a clip or the original sound: a speaker and the percent (100% is the
+// sound as it is), one button. The pointer on it opens the slider above it (`VolumePopover`) a
+// moment later, and it stays while the pointer is on the button or the slider; a click keeps it
+// open (for a touch pad), another click closes it. It never mutes: the mute is the popover's
+// (at its bottom) and the track header's M.
 export component VolumeButton inherits Rectangle {
     in property <float> db;
+    in property <bool> muted;
     // 0 the original sound, 1 a clip, 2 a track; and the clip's or track's id.
     in property <int> kind;
     in property <int> target;
@@ -305,15 +285,25 @@ export component VolumeButton inherits Rectangle {
             VideoSoundState.show-volume(root.kind, root.target);
         }
     }
-    Text {
-        x: 2px;
-        width: parent.width - 4px;
-        text: VideoSoundState.pct-text(root.db);
-        color: abs(root.db) > 0.04 ? Theme.accent-ink : root.round ? Theme.text : Theme.text-muted;
-        font-size: Theme.font-caption;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
+    HorizontalLayout {
+        padding-left: root.round ? 6px : 2px;
+        padding-right: root.round ? 6px : 2px;
+        spacing: 1px;
+        alignment: center;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            source: root.muted ? Icons.volume-off : Icons.volume-up;
+            size: 13px;
+            colorize: root.muted ? Theme.danger-text : Theme.text-muted;
+        }
+        Text {
+            text: VideoSoundState.pct-text(root.db);
+            color: root.muted ? Theme.text-faint : abs(root.db) > 0.04 ? Theme.accent-ink : root.round ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-caption;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
     ta := ClickArea {
         accessible-role: button;
@@ -502,20 +492,24 @@ component ClipBox inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    if root.wide: Speaker {
+    // A muted clip says so (its mute is in its volume's popover).
+    if root.wide && root.item.muted: Rectangle {
         x: 3px;
         y: (parent.height - self.height) / 2;
-        size: min(18px, parent.height - 4px);
-        muted: root.item.muted;
-        tip: root.item.muted ? @tr("Turn this sound on") : @tr("Mute this sound");
-        clicked => {
-            VideoSoundState.clip-mute(root.item.id);
-            root.focus-keys();
+        width: min(18px, parent.height - 4px);
+        height: self.width;
+        border-radius: self.height / 2;
+        background: #00000080;
+        Icon {
+            source: Icons.volume-off;
+            size: parent.width * 0.7;
+            colorize: Theme.over-danger;
         }
     }
 }
 
-// The chosen clip's tools, over it: mute, replace or layer, remove.
+// The chosen clip's tools, over it: its volume (the mute is in the volume's popover), replace or
+// layer, remove.
 component ClipTools inherits Rectangle {
     callback focus-keys;
     height: 36px;
@@ -530,26 +524,15 @@ component ClipTools inherits Rectangle {
         spacing: 4px;
         padding-left: 4px;
         padding-right: 4px;
-        RoundIconButton {
-            y: (parent.height - self.height) / 2;
-            size: 30px;
-            icon-size: 18px;
-            icon: VideoSoundState.clip-muted ? Icons.volume-off : Icons.volume-up;
-            tint: Theme.text-soft;
-            tip: VideoSoundState.clip-muted ? @tr("Turn this sound on") : @tr("Mute this sound");
-            clicked => {
-                VideoSoundState.clip-mute(VideoSoundState.selected-clip);
-                root.focus-keys();
-            }
-        }
         VolumeButton {
             y: (parent.height - self.height) / 2;
-            width: 52px;
+            width: 64px;
             height: 28px;
             round: true;
             kind: 1;
             target: VideoSoundState.selected-clip;
             db: VideoSoundState.clip-db;
+            muted: VideoSoundState.clip-muted;
             tip: @tr("Volume of this sound");
             focus-keys => {
                 root.focus-keys();
@@ -796,7 +779,7 @@ export component VolumePopover inherits PopupSurface {
         return 8px + root.track-len * (1 - clamp(p, 0, 200) / 200);
     }
     width: 58px;
-    height: 34px + root.zone-h + 6px;
+    height: 34px + root.zone-h + 40px;
     drop-shadow-offset-y: 4px;
     bg := BlockArea { }
     // Goes when the pointer has been on neither it nor its button for a while (a click, or a
@@ -914,6 +897,33 @@ export component VolumePopover inherits PopupSurface {
                 VideoSoundState.volume-reset();
                 root.focus-keys();
             }
+        }
+    }
+    // The mute of this sound, at the bottom.
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 34px + root.zone-h + 4px;
+        width: 32px;
+        height: 30px;
+        border-radius: 6px;
+        background: VideoSoundState.volume-muted ? Theme.danger-text : mute-ta.has-hover ? Theme.hover-strong : transparent;
+        Icon {
+            source: Icons.volume-off;
+            size: 18px;
+            colorize: VideoSoundState.volume-muted ? #ffffff : Theme.text-soft;
+        }
+        mute-ta := ClickArea {
+            accessible-role: button;
+            accessible-label: mute-tip.text;
+            clicked => {
+                VideoSoundState.volume-mute();
+                root.focus-keys();
+            }
+        }
+        mute-tip := Tip {
+            hover: mute-ta.has-hover;
+            pressed: mute-ta.pressed;
+            text: VideoSoundState.volume-muted ? @tr("Turn on") : @tr("Mute");
         }
     }
 }

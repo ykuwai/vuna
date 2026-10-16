@@ -975,6 +975,34 @@ fn volume_of(e: &Editor, target: VolumeOf) -> f64 {
 }
 
 /// Sets the volume of `target` without an undo step.
+/// Whether the popover's sound is muted (its own switch, not a solo elsewhere).
+fn muted_of(e: &Editor, target: VolumeOf) -> bool {
+    let a = e.edl.audio();
+    match target {
+        VolumeOf::Original => a.original.muted,
+        VolumeOf::Clip(id) => a.clip(id).is_some_and(|c| c.muted),
+        VolumeOf::Track(id) => a.track(id).is_some_and(|t| t.muted),
+    }
+}
+
+/// Mutes the popover's sound, or turns it on again: one undo step.
+fn toggle_mute(a: &mut AudioTimeline, target: VolumeOf) -> bool {
+    match target {
+        VolumeOf::Original => {
+            let m = a.original.muted;
+            a.set_original_muted(!m)
+        }
+        VolumeOf::Clip(id) => {
+            let m = a.clip(id).is_some_and(|c| c.muted);
+            a.set_muted(id, !m)
+        }
+        VolumeOf::Track(id) => {
+            let m = a.track(id).is_some_and(|t| t.muted);
+            a.set_track_muted(id, !m)
+        }
+    }
+}
+
 fn set_volume(a: &mut AudioTimeline, target: VolumeOf, db: f64) -> bool {
     match target {
         VolumeOf::Original => a.set_original_gain(db),
@@ -1161,6 +1189,7 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
     }
     if let Some(t) = e.sound.volume {
         st.set_volume_db(volume_of(e, t) as f32);
+        st.set_volume_muted(muted_of(e, t));
     }
     let a = e.edl.audio();
     super::tracks::push(a, e.sound.armed, ui);
@@ -1626,6 +1655,18 @@ impl App {
         });
     }
 
+    /// The mute switch at the bottom of the volume popover: the popover's own sound.
+    fn volume_mute(&mut self) {
+        self.with_sound(|e| {
+            let Some(target) = e.sound.volume else { return };
+            e.sound.volume_drag = None;
+            if e.edl.edit_audio(|a| toggle_mute(a, target)) {
+                e.changed();
+            }
+            e.sound.stamp += 1;
+        });
+    }
+
     fn original_mute(&mut self) {
         self.with_sound(|e| {
             let muted = e.edl.audio().original.muted;
@@ -1937,6 +1978,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_volume_reset(move || a.borrow_mut().volume_reset());
     let a = app.clone();
     st.on_original_mute(move || a.borrow_mut().original_mute());
+    let a = app.clone();
+    st.on_volume_mute(move || a.borrow_mut().volume_mute());
     let a = app.clone();
     st.on_record(move || a.borrow_mut().video_edit_record());
     let a = app.clone();
@@ -2446,6 +2489,30 @@ mod tests {
         assert!(e.edl.edit_audio(|a| a.set_track_gain(tracks[0], 3.0)));
         e.changed();
         assert!(!e.masks.can_redo_any() && !e.redo_step());
+    }
+
+    #[test]
+    fn the_volume_popovers_mute_is_its_own_sounds_and_one_undo_step() {
+        let (mut e, ids, tracks) = editor_with_tracks();
+        for target in [
+            VolumeOf::Original,
+            VolumeOf::Clip(ids[0]),
+            VolumeOf::Track(tracks[1]),
+        ] {
+            assert!(!muted_of(&e, target));
+            let steps = e.edl.undo_steps();
+            assert!(e.edl.edit_audio(|a| toggle_mute(a, target)));
+            assert!(muted_of(&e, target), "{target:?}");
+            assert_eq!(e.edl.undo_steps(), steps + 1);
+            // Only that one: the others stay as they were.
+            let others = [VolumeOf::Original, VolumeOf::Clip(ids[0]), VolumeOf::Track(tracks[1])]
+                .into_iter()
+                .filter(|t| *t != target && !muted_of(&e, *t))
+                .count();
+            assert_eq!(others, 2);
+            assert!(e.edl.undo());
+            assert!(!muted_of(&e, target));
+        }
     }
 
     #[test]

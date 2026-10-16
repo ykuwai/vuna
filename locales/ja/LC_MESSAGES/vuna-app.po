@@ -5518,22 +5518,6 @@ msgctxt "RecordTools"
 msgid "Record this part again"
 msgstr "この部分を録音し直す"
 
-msgctxt "ClipBox"
-msgid "Turn this sound on"
-msgstr "この音を鳴らす"
-
-msgctxt "ClipBox"
-msgid "Mute this sound"
-msgstr "この音を消す"
-
-msgctxt "ClipTools"
-msgid "Turn this sound on"
-msgstr "この音を鳴らす"
-
-msgctxt "ClipTools"
-msgid "Mute this sound"
-msgstr "この音を消す"
-
 msgctxt "ClipTools"
 msgid "Remove this sound"
 msgstr "この音を削除"
@@ -6337,3 +6321,11 @@ msgstr "一時停止"
 msgctxt "EditStrip"
 msgid "Play only this part"
 msgstr "この部分だけ再生"
+
+msgctxt "VolumePopover"
+msgid "Mute"
+msgstr "ミュート"
+
+msgctxt "VolumePopover"
+msgid "Turn on"
+msgstr "ミュートを解除"
