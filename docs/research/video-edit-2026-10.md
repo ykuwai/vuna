@@ -360,7 +360,9 @@ Measured with FFmpeg 9.0.2 and mpv 0.41 on macOS (Apple Silicon), synthetic clip
 
 After a clean-up pass, where each concept lives:
 
-- `vuna-videoedit`: `edl.rs` (segments, undo of cuts, sound and overlays together), `audio.rs`
+- `vuna-videoedit`: `edl.rs` (segments and the `Layers` over them: sound, overlays and masks,
+  with one undo history for all of it), `lane.rs` (the lanes masks and overlays sit on: one
+  allocator, one rule for a move onto a busy lane), `audio.rs`
   and `audio/track.rs` (the sound's clips and tracks, `AudioTimeline::pieces`), `mask.rs` and
   `overlay.rs` (with `overlay/filter.rs`) for the pictures drawn over the video, `keyframe.rs`
   (the moving rectangle both use), `span.rs` (merging and cutting time ranges, trimming a part
@@ -376,6 +378,12 @@ After a clean-up pass, where each concept lives:
   the meter need. The input callback's sink without rings only measures the level (the monitor).
 - `vuna-player`: `player/latest.rs` applies the latest video filter or composite on a thread of
   its own; `player/hwhold.rs` holds copy-back decoding per holder.
+- `vuna-app`, `edit_host/video`: the `Editor` keeps a part of its state per concern (`Export` in
+  `job.rs`, `Strip` in `view.rs`, `Parts` in `range.rs`, the preview, `Sound`, `Masks`,
+  `Overlays`, `Tail`); `lanes.rs` holds what masks and overlays share in the window (the chosen
+  one, select, move, trim, the box over the picture, delete), so `masks.rs` and `overlays.rs`
+  only add their inspectors and their preview (the player's `vf` or composite). Undo and Redo
+  are the edit list's own.
 - Tests: `vuna-videoedit/tests/common` makes the clips, exports and reads pictures and sound
   back for every end to end test; `vuna-player/src/test_support.rs` does the same for the
   player's unit tests. A source clip takes 0.2 to 0.3 s to make, so the end to end tests' time is
