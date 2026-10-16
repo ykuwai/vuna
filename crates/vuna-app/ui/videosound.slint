@@ -79,12 +79,8 @@ export global VideoSoundState {
     in property <bool> original-solo;
     // The Original is heard (not muted, and soloed when any track is).
     in property <bool> original-heard: true;
-    // Some track is soloed.
-    in property <bool> any-solo;
     // Where replacing clips silence the Original.
     in property <[ClipSpan]> silenced;
-    // The track the next take goes to (-1: the first free one, or a new one).
-    in property <int> armed-track: -1;
     // The lanes' vertical scroll (the strip keeps it within what there is to scroll).
     in-out property <length> lanes-scroll;
     // A track's menu is open (its id, -1 the Original; -2 none) at this window y.
@@ -201,7 +197,6 @@ export global VideoSoundState {
     callback clip-press(int, int, float);
     callback clip-drag(float, int);
     callback clip-release();
-    callback clip-mute(int);
     // The volume popover of the original sound (0), a clip (1) or a track (2) with this id.
     callback show-volume(int, int);
     callback close-volume();
@@ -215,7 +210,6 @@ export global VideoSoundState {
     callback volume-mute();
     callback clip-set-replace(bool);
     callback clip-delete();
-    callback original-mute();
     callback record();
     // Pick a sound file and put it at the playhead.
     callback add-sound();

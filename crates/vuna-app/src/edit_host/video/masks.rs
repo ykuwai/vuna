@@ -1445,7 +1445,7 @@ mod tests {
             1
         );
         while e.edl.undo() {}
-        e.refreshed();
+        e.changed();
         assert!(e.masks.delete_selected());
         e.masks_changed();
         e.store.unwrap().flush();

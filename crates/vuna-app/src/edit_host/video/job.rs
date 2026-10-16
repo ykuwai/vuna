@@ -24,6 +24,110 @@ pub(super) enum Job {
     Cancelled,
 }
 
+impl Job {
+    /// As the sheet reads it (`VideoEditState.job`): 0 nothing, 1 running, 2 done, 3 done but
+    /// the file could not be read back, 4 failed or not started, 5 stopped.
+    pub(super) fn state(&self) -> i32 {
+        match self {
+            Job::Idle => 0,
+            Job::Running(_) => 1,
+            Job::Done(r) if r.report.ok() => 2,
+            Job::Done(_) => 3,
+            Job::Failed(_) | Job::MissingClip(_) | Job::UndrawableMasks(_) => 4,
+            Job::Cancelled => 5,
+        }
+    }
+
+    /// Why it failed (`VideoEditState.job-error`: 1 no space, 2 a read-only folder, 3 too many
+    /// parts, 4 nothing kept, 5 no ffmpeg, 6 a video over the picture is missing, 7 a sound
+    /// clip is missing, 8 masks of a newer vuna; 0 anything else) and the small print.
+    fn error(&self) -> (i32, String) {
+        match self {
+            Job::Done(r) => (0, unreadable_detail(r)),
+            Job::Failed(err) => {
+                let code = match err {
+                    ExportError::NoSpace { .. } => 1,
+                    ExportError::ReadOnly(_) => 2,
+                    ExportError::Plan(PlanError::TooManySegments { .. }) => 3,
+                    ExportError::Plan(PlanError::NothingKept) => 4,
+                    ExportError::ToolMissing => 5,
+                    ExportError::OverlayMissing(_) => 6,
+                    _ => 0,
+                };
+                (code, error_detail(err))
+            }
+            Job::MissingClip(name) => (7, name.clone()),
+            Job::UndrawableMasks(n) => (8, n.to_string()),
+            _ => (0, String::new()),
+        }
+    }
+}
+
+/// Where the plan of `precision` is kept (`Editor::plans`), also its number for the sheet.
+fn slot_of(precision: Precision) -> usize {
+    match precision {
+        Precision::Fast => 0,
+        Precision::Smart => 1,
+        Precision::Exact => 2,
+    }
+}
+
+/// The export sheet: how the export is made and why, the estimates, the job and its result.
+/// `detail` is the index's problem, said while no export ran.
+pub(super) fn push_sheet(e: &mut Editor, st: &VideoEditState<'_>, detail: String) {
+    let precision = e.effective();
+    st.set_sheet_open(e.sheet_open);
+    st.set_precision(slot_of(precision) as i32);
+    // Copied although a cut needs making again: this ffmpeg cannot (the cuts move a little).
+    st.set_cuts_move(precision == Precision::Fast && e.edl.is_modified() && !e.copy_is_exact());
+    // Made again whole without being asked: why, in plain words.
+    st.set_reencode_why(if precision == Precision::Exact && !e.reencode_all {
+        if e.smart_why == 0 { 5 } else { e.smart_why }
+    } else {
+        0
+    });
+    st.set_codec(e.codec.clone().into());
+    st.set_exact_ok(e.exact_ok);
+    st.set_reencode_all(e.reencode_all && e.exact_ok);
+    st.set_strip_location(e.strip_location);
+    let mut mb = [0f32; 3];
+    let mut secs = [0f32; 3];
+    if let Some(index) = &e.index {
+        for (i, p) in e.plans.iter().enumerate() {
+            if let Some(Ok(p)) = p {
+                mb[i] = (p.estimated_bytes as f64 / 1_048_576.0) as f32;
+                secs[i] = vuna_videoedit::plan::estimate_seconds(p, index) as f32;
+            }
+        }
+    }
+    st.set_est_mb(ModelRc::new(VecModel::from(mb.to_vec())));
+    st.set_est_secs(ModelRc::new(VecModel::from(secs.to_vec())));
+    st.set_max_parts(PlanOptions::default().max_ranges as i32);
+    let out_name = match &e.job {
+        Job::Done(r) => r
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        _ => {
+            if e.out_name.is_none() {
+                e.out_name = Some(output_name(e));
+            }
+            e.out_name.clone().unwrap_or_default()
+        }
+    };
+    st.set_out_name(out_name.into());
+    let (job, (job_error, job_detail)) = (e.job.state(), e.job.error());
+    let problems = match &e.job {
+        Job::Done(r) => problem_rows(&r.report.problems),
+        _ => Vec::new(),
+    };
+    st.set_problems(ModelRc::new(VecModel::from(problems)));
+    st.set_job(job);
+    st.set_job_error(job_error);
+    st.set_detail(if job <= 1 { detail } else { job_detail }.into());
+}
+
 /// Why a video cannot be made again in pieces, as the export sheet says it
 /// (`VideoEditState.reencode-why`): 1 its picture is not H.264, 2 interlaced, 3 Dolby Vision,
 /// 4 mirrored, 5 how its picture is stored, 6 this ffmpeg cannot; 0 when it can (`smart` is the
@@ -229,7 +333,7 @@ impl Editor {
             Precision::Exact
         } else if self.copy_is_exact() {
             Precision::Fast
-        } else if self.smart_ok && matches!(self.plans[1], Some(Ok(_))) {
+        } else if self.smart_ok && self.plan(Precision::Smart).is_some() {
             Precision::Smart
         } else if self.exact_ok {
             Precision::Exact
@@ -248,7 +352,7 @@ impl Editor {
             && self.edl.overlays().is_empty()
             && self.edl.tail() <= 0.0
             && self.plans_for == self.version
-            && self.fast_plan().is_some_and(|p| {
+            && self.plan(Precision::Fast).is_some_and(|p| {
                 p.warnings.is_empty()
                     && p.kept.iter().all(|k| {
                         let ((ra, rb), (ea, eb)) = (k.requested, k.effective);
@@ -287,8 +391,9 @@ impl Editor {
         self.plans_for = self.version;
     }
 
-    pub(super) fn fast_plan(&self) -> Option<&ExportPlan> {
-        self.plans[0].as_ref()?.as_ref().ok()
+    /// The plan of `precision`, when it could be made.
+    pub(super) fn plan(&self, precision: Precision) -> Option<&ExportPlan> {
+        self.plans[slot_of(precision)].as_ref()?.as_ref().ok()
     }
 }
 

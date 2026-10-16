@@ -137,7 +137,6 @@ pub(super) fn push_wave(e: &mut Editor, ui: &AppWindow) {
         return;
     }
     e.wave.pushed = Some(key);
-    st.set_wave_id(e.wave.id);
     let bars = match &e.wave.peaks {
         Some(p) => {
             // A bar every 2 px: the finer the peaks (a hundred a second), the more of them show.
