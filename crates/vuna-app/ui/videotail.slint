@@ -20,10 +20,10 @@ export global VideoTailState {
     callback set-mode(int);
 }
 
-// The stretch after the end of the video on the strip: no frames, hatched, with a word on what
-// the picture shows there. Placed by the strip over `[video-end, duration)`.
-export component TailRegion inherits Rectangle {
-    background: VideoTailState.mode == 1 ? Theme.video : Theme.over-field;
+// A stretch of the strip drawn hatched in `ink` over its background.
+export component Hatched inherits Rectangle {
+    in property <brush> ink: Theme.over-fg;
+    in property <float> ink-opacity: 1;
     clip: true;
     for i in ceil(self.width / 24px): Image {
         x: i * 24px;
@@ -31,30 +31,43 @@ export component TailRegion inherits Rectangle {
         width: 24px;
         height: 96px;
         source: Icons.hatch;
-        colorize: Theme.over-fg;
-        opacity: 0.18;
+        colorize: root.ink;
+        opacity: root.ink-opacity;
     }
+}
+
+// A label on a part of the strip, on a small dark plate so it reads over any picture.
+export component PartLabel inherits Rectangle {
+    in property <string> text;
+    height: 18px;
+    width: label.preferred-width + 14px;
+    border-radius: 9px;
+    background: Theme.over-button;
+    label := Text {
+        text: root.text;
+        color: Theme.over-fg;
+        font-size: Theme.font-caption;
+        font-weight: 600;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+// The stretch after the end of the video on the strip: no frames, hatched, with a word on what
+// the picture shows there. Placed by the strip over `[video-end, duration)`.
+export component TailRegion inherits Hatched {
+    background: VideoTailState.mode == 1 ? Theme.video : Theme.over-field;
+    ink-opacity: 0.18;
     Rectangle {
         x: 0;
         width: 2px;
         background: Theme.over-fg;
         opacity: 0.85;
     }
-    if root.width >= 90px: Rectangle {
+    if root.width >= 90px: PartLabel {
         x: 6px;
         y: 12px;
-        height: 18px;
-        width: label.preferred-width + 14px;
-        border-radius: 9px;
-        background: Theme.over-button;
-        label := Text {
-            text: VideoTailState.mode == 1 ? @tr("Past the end: black screen") : @tr("Past the end: last picture held");
-            color: Theme.over-fg;
-            font-size: Theme.font-caption;
-            font-weight: 600;
-            vertical-alignment: center;
-            horizontal-alignment: center;
-        }
+        text: VideoTailState.mode == 1 ? @tr("Past the end: black screen") : @tr("Past the end: last picture held");
     }
 }
 
