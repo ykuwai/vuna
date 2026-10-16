@@ -66,6 +66,14 @@ component TrackHead inherits Rectangle {
     property <bool> compact: self.height < 30px;
     // Too narrow for the ⋮ button (the right click opens the menu all the same).
     property <bool> narrow: self.width < 190px;
+    // Its menu, at this window y.
+    function open-menu(y: length) {
+        VideoSoundState.track-menu-y = y;
+        VideoSoundState.track-menu-row = root.row-index;
+        VideoSoundState.track-menu = root.track.id;
+        VideoSoundState.panel-opened();
+        root.focus-keys();
+    }
     background: root.track.armed ? Theme.rec.transparentize(88%) : row-ta.has-hover ? Theme.well-hover : transparent;
     Rectangle {
         y: 0;
@@ -75,11 +83,7 @@ component TrackHead inherits Rectangle {
     row-ta := TouchArea {
         pointer-event(e) => {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && !root.original {
-                VideoSoundState.track-menu-y = self.absolute-position.y + self.mouse-y;
-                VideoSoundState.track-menu-row = root.row-index;
-                VideoSoundState.track-menu = root.track.id;
-                VideoSoundState.panel-opened();
-                root.focus-keys();
+                root.open-menu(self.absolute-position.y + self.mouse-y);
             }
         }
     }
@@ -138,18 +142,12 @@ component TrackHead inherits Rectangle {
             name-ta := TouchArea {
                 double-clicked => {
                     if !root.original {
-                        VideoSoundState.rename-text = root.track.name != "" ? root.track.name : VideoSoundState.track-name(root.track);
-                        VideoSoundState.renaming-row = root.row-index;
-                        VideoSoundState.renaming = root.track.id;
+                        VideoSoundState.start-rename(root.track, root.row-index);
                     }
                 }
                 pointer-event(e) => {
                     if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && !root.original {
-                        VideoSoundState.track-menu-y = self.absolute-position.y + self.mouse-y;
-                        VideoSoundState.track-menu-row = root.row-index;
-                        VideoSoundState.track-menu = root.track.id;
-                        VideoSoundState.panel-opened();
-                        root.focus-keys();
+                        root.open-menu(self.absolute-position.y + self.mouse-y);
                     }
                 }
             }
@@ -214,11 +212,11 @@ component TrackHead inherits Rectangle {
                 accessible-role: button;
                 accessible-label: @tr("Track menu");
                 clicked => {
-                    VideoSoundState.track-menu-y = self.absolute-position.y + self.height;
-                    VideoSoundState.track-menu-row = root.row-index;
-                    VideoSoundState.track-menu = VideoSoundState.track-menu == root.track.id ? -2 : root.track.id;
-                    VideoSoundState.panel-opened();
-                    root.focus-keys();
+                    if VideoSoundState.track-menu == root.track.id {
+                        VideoSoundState.track-menu = -2;
+                    } else {
+                        root.open-menu(self.absolute-position.y + self.height);
+                    }
                 }
             }
         }
@@ -464,9 +462,7 @@ export component TrackMenu inherits Inspector {
         icon: Icons.edit;
         text: @tr("Rename");
         clicked => {
-            VideoSoundState.rename-text = root.track.name != "" ? root.track.name : VideoSoundState.track-name(root.track);
-            VideoSoundState.renaming-row = root.row-index;
-            VideoSoundState.renaming = root.track.id;
+            VideoSoundState.start-rename(root.track, root.row-index);
             VideoSoundState.track-menu = -2;
         }
     }
@@ -526,5 +522,4 @@ export component TrackMenu inherits Inspector {
             }
         }
     }
-    
 }
