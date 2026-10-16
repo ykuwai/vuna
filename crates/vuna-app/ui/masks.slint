@@ -56,9 +56,6 @@ export global MaskState {
     in property <string> hex;
     // The colour picker waits for a click on the picture.
     in property <bool> picking;
-    // The chosen mask's style may leave what it covers readable (a fine mosaic, a light blur,
-    // a see-through colour).
-    in property <bool> weak;
     // The video is mirrored (a front camera): the preview of its masks can be off, the export
     // places them right.
     in property <bool> mirrored;
@@ -77,7 +74,9 @@ export global MaskState {
     callback delete();
     callback set-kind(int);
     callback set-shape(int);
-    callback set-strength(float);
+    // The strength slider: `false` while it is dragged (the preview follows), `true` when let
+    // go (the drag is one undo step).
+    callback set-strength(float, bool);
     callback set-opacity(float);
     callback set-hex(string);
     // The colour picker on or off, and where it was clicked (fractions of the picture).
@@ -349,13 +348,27 @@ export component Divider inherits Rectangle {
 }
 
 // A value from 0 to 1, set when the drag ends: an icon says what it is, the tip says it in words.
+// With `live`, `moving` says the value while it is dragged too, at most every 30 ms.
 export component MaskSlider inherits Rectangle {
     in property <float> value;
     in property <image> icon;
     in property <string> tip;
+    in property <bool> live;
     callback changed(float);
+    callback moving(float);
     property <bool> dragging;
     property <float> drag;
+    property <float> sent: -1;
+    Timer {
+        interval: 30ms;
+        running: root.live && root.dragging;
+        triggered => {
+            if abs(root.drag - root.sent) > 0.0005 {
+                root.sent = root.drag;
+                root.moving(root.drag);
+            }
+        }
+    }
     property <float> shown: self.dragging ? self.drag : clamp(self.value, 0, 1);
     height: 28px;
     Icon {
@@ -398,6 +411,7 @@ export component MaskSlider inherits Rectangle {
             }
             if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up && root.dragging {
                 root.dragging = false;
+                root.sent = -1;
                 root.changed(root.drag);
             }
         }
@@ -499,8 +513,12 @@ export component MaskInspector inherits PopupSurface {
             icon: MaskState.kind == 0 ? Icons.mask-mosaic : Icons.mask-blur;
             tip: MaskState.kind == 0 ? @tr("Block size") : @tr("Blur strength");
             value: MaskState.strength;
+            live: true;
+            moving(v) => {
+                MaskState.set-strength(v, false);
+            }
             changed(v) => {
-                MaskState.set-strength(v);
+                MaskState.set-strength(v, true);
                 root.focus-keys();
             }
         }
@@ -554,12 +572,6 @@ export component MaskInspector inherits PopupSurface {
                 MaskState.set-opacity(v);
                 root.focus-keys();
             }
-        }
-        if MaskState.weak: Text {
-            text: @tr("This may be too weak to hide text.");
-            color: Theme.danger-text;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
         }
         if MaskState.mirrored: Text {
             text: @tr("This video is mirrored: the preview may show the masks in the wrong place. The export places them right.");

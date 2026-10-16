@@ -127,6 +127,9 @@ pub(super) struct Masks {
     pub(super) applied: Option<String>,
     /// The filter the player refused, once the user was told (not told again).
     refused: Option<String>,
+    /// The mask whose strength slider is being dragged: its undo step was taken at the first
+    /// move, the rest of the drag changes it live (see [`Masks::change_live`]).
+    live: Option<u64>,
     /// Bumped on every change, and what the window got last.
     version: u64,
     pushed: Option<u64>,
@@ -191,6 +194,7 @@ impl Masks {
 
     /// Before a change: the list as it is becomes an undo step.
     fn snapshot(&mut self) {
+        self.live = None;
         self.undo.push(self.list.clone());
         if self.undo.len() > UNDO_DEPTH {
             self.undo.remove(0);
@@ -336,6 +340,29 @@ impl Masks {
         true
     }
 
+    /// Changes mask `id` while a slider is dragged: the first change of the drag is an undo
+    /// step, the others are not ([`Masks::end_live`] ends the drag).
+    fn change_live(&mut self, id: u64, f: impl FnOnce(&mut Mask)) -> bool {
+        if !self.list.iter().any(|m| m.id == id) {
+            return false;
+        }
+        if self.live != Some(id) {
+            self.snapshot();
+            self.live = Some(id);
+        }
+        if let Some(m) = self.get_mut(id) {
+            f(m);
+            m.normalise();
+        }
+        self.version += 1;
+        true
+    }
+
+    /// The slider was let go: the next change is a step of its own.
+    fn end_live(&mut self) {
+        self.live = None;
+    }
+
     fn delete_selected(&mut self) -> bool {
         let Some(id) = self.selected() else {
             return false;
@@ -349,24 +376,61 @@ impl Masks {
     }
 }
 
-/// The mosaic's block (4 to 96 pixels) and the blur's strength (1.5 to 60) from a slider's 0 to 1,
-/// on a scale that gives the small values room.
-fn strength_value(kind: &MaskKind, s: f64) -> f64 {
-    let s = s.clamp(0.0, 1.0);
+/// The weakest mosaic block and blur the slider gives (pixels of the picture).
+const FINEST_BLOCK: f64 = 2.0;
+const FINEST_BLUR: f64 = 0.5;
+
+/// The strongest the slider gives on a picture whose shorter side is `short` pixels: blocks a
+/// quarter of it, a blur of a twelfth of it.
+fn strongest(kind: &MaskKind, short: f64) -> f64 {
+    let short = if short.is_finite() && short > 0.0 {
+        short
+    } else {
+        1080.0
+    };
     match kind {
-        MaskKind::Mosaic { .. } => (4.0 * 24f64.powf(s)).round(),
-        MaskKind::Blur { .. } => 1.5 * 40f64.powf(s),
+        MaskKind::Mosaic { .. } => (short / 4.0).max(8.0),
+        MaskKind::Blur { .. } => (short / 12.0).max(8.0),
         MaskKind::Solid { .. } => 0.0,
     }
 }
 
-/// The slider's 0 to 1 for a kind's strength.
-fn strength_slider(kind: &MaskKind) -> f64 {
-    match *kind {
-        MaskKind::Mosaic { block } => ((block / 4.0).max(1.0).ln() / 24f64.ln()).clamp(0.0, 1.0),
-        MaskKind::Blur { sigma } => ((sigma / 1.5).max(1.0).ln() / 40f64.ln()).clamp(0.0, 1.0),
+/// The mosaic's block and the blur's sigma from a slider's 0 to 1 on a picture whose shorter
+/// side is `short`: from very fine to very coarse on a log scale, so every part of the slider
+/// changes what is seen about as much.
+fn strength_value(kind: &MaskKind, s: f64, short: f64) -> f64 {
+    let s = s.clamp(0.0, 1.0);
+    let top = strongest(kind, short);
+    match kind {
+        MaskKind::Mosaic { .. } => {
+            let v = FINEST_BLOCK * (top / FINEST_BLOCK).powf(s);
+            (v * 10.0).round() / 10.0
+        }
+        MaskKind::Blur { .. } => FINEST_BLUR * (top / FINEST_BLUR).powf(s),
         MaskKind::Solid { .. } => 0.0,
     }
+}
+
+/// The slider's 0 to 1 for a kind's strength on a picture whose shorter side is `short`.
+fn strength_slider(kind: &MaskKind, short: f64) -> f64 {
+    let top = strongest(kind, short);
+    let at = |v: f64, low: f64| ((v / low).max(1.0).ln() / (top / low).ln()).clamp(0.0, 1.0);
+    match *kind {
+        MaskKind::Mosaic { block } => at(block, FINEST_BLOCK),
+        MaskKind::Blur { sigma } => at(sigma, FINEST_BLUR),
+        MaskKind::Solid { .. } => 0.0,
+    }
+}
+
+/// The shorter side of the editor's picture, pixels (0 when it is not known yet).
+fn short_side(e: &Editor) -> f64 {
+    e.index
+        .as_ref()
+        .and_then(|i| picture_of(i))
+        .map_or(0.0, |(p, _)| {
+            let (w, h) = p.display_size();
+            f64::from(w.min(h))
+        })
 }
 
 /// A colour typed in: `#RRGGBB`, `RRGGBB`, `#RGB`, or three numbers 0 to 255 (`10, 20, 30`).
@@ -422,19 +486,6 @@ fn kind_for(code: i32, old: MaskKind) -> MaskKind {
             },
         },
     }
-}
-
-/// The mask's own size on the shown picture, pixels: its largest keyframe.
-fn mask_pixels(m: &Mask, pic: &Picture) -> (u32, u32) {
-    let (pw, ph) = pic.display_size();
-    let (w, h) = m
-        .keyframes
-        .iter()
-        .fold((0.0f64, 0.0f64), |(w, h), k| (w.max(k.w), h.max(k.h)));
-    (
-        (w * f64::from(pw)).round().max(1.0) as u32,
-        (h * f64::from(ph)).round().max(1.0) as u32,
-    )
 }
 
 /// A solid mask's colour (its opacity stays); other kinds have none.
@@ -608,15 +659,27 @@ impl App {
         });
     }
 
-    fn mask_set_strength(&mut self, s: f64) {
-        self.mask_selected_change(move |m, _, _| {
-            let v = strength_value(&m.kind, s);
+    /// The strength slider: while it is dragged (`done` false, about every 30 ms) the preview
+    /// follows, and the whole drag is one undo step, ended when it is let go (`done`).
+    fn mask_set_strength(&mut self, s: f64, done: bool) {
+        let Some(e) = self.mask_editor() else { return };
+        let Some(id) = e.masks.selected() else { return };
+        let short = short_side(e);
+        let changed = e.masks.change_live(id, |m| {
+            let v = strength_value(&m.kind, s, short);
             match &mut m.kind {
                 MaskKind::Mosaic { block } => *block = v,
                 MaskKind::Blur { sigma } => *sigma = v,
                 MaskKind::Solid { .. } => {}
             }
         });
+        if done {
+            e.masks.end_live();
+        }
+        if changed {
+            e.masks_changed();
+        }
+        self.video_edit_sync();
     }
 
     fn mask_set_opacity(&mut self, a: f64) {
@@ -771,6 +834,7 @@ fn clear_window(st: &MaskState<'_>) {
 /// moved.
 fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
     let st = ui.global::<MaskState>();
+    let short = short_side(e);
     let m = &mut e.masks;
     let selected = m.selected();
     // The chosen one last, so its box (and its handles) is over the others where they overlap.
@@ -832,21 +896,13 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
     st.set_picking(m.picking);
     let chosen = selected.and_then(|id| m.list.iter().find(|k| k.id == id));
     st.set_has_selected(chosen.is_some());
-    let picture = e.index.as_ref().and_then(|i| picture_of(i)).map(|(p, _)| p);
     st.set_mirrored(e.index.as_ref().is_some_and(|i| {
         i.main_video().is_some_and(|v| i.streams[v].mirrored)
     }));
-    st.set_weak(match (chosen, picture) {
-        (Some(k), Some(p)) => {
-            let (w, h) = mask_pixels(k, &p);
-            k.kind.is_weak(w, h)
-        }
-        _ => false,
-    });
     if let Some(k) = chosen {
         st.set_kind(kind_code(&k.kind));
         st.set_shape(shape_code(k.shape));
-        st.set_strength(strength_slider(&k.kind) as f32);
+        st.set_strength(strength_slider(&k.kind, short) as f32);
         if let MaskKind::Solid { rgba } = k.kind {
             st.set_color(Color::from_argb_u8(255, rgba[0], rgba[1], rgba[2]));
             st.set_opacity(f32::from(rgba[3]) / 255.0);
@@ -898,7 +954,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     st.on_set_shape(move |k| a.borrow_mut().mask_set_shape(k));
     let a = app.clone();
-    st.on_set_strength(move |v| a.borrow_mut().mask_set_strength(f64::from(v)));
+    st.on_set_strength(move |v, done| a.borrow_mut().mask_set_strength(f64::from(v), done));
     let a = app.clone();
     st.on_set_opacity(move |v| a.borrow_mut().mask_set_opacity(f64::from(v)));
     let a = app.clone();
@@ -944,14 +1000,72 @@ mod tests {
 
     #[test]
     fn strength_goes_both_ways() {
-        for s in [0.0, 0.25, 0.5, 1.0] {
-            let blur = MaskKind::Blur {
-                sigma: strength_value(&MaskKind::Blur { sigma: 0.0 }, s),
-            };
-            assert!((strength_slider(&blur) - s).abs() < 1e-9);
+        for short in [360.0, 1080.0, 2160.0] {
+            for s in [0.0, 0.25, 0.5, 1.0] {
+                let blur = MaskKind::Blur {
+                    sigma: strength_value(&MaskKind::Blur { sigma: 0.0 }, s, short),
+                };
+                assert!((strength_slider(&blur, short) - s).abs() < 1e-9);
+            }
         }
-        let mosaic = |s| strength_value(&MaskKind::Mosaic { block: 0.0 }, s);
-        assert_eq!((mosaic(0.0), mosaic(1.0)), (4.0, 96.0));
+        // From 2 px blocks to a quarter of the shorter side.
+        let mosaic = |s| strength_value(&MaskKind::Mosaic { block: 0.0 }, s, 1080.0);
+        assert_eq!((mosaic(0.0), mosaic(1.0)), (2.0, 270.0));
+        let blur = |s| strength_value(&MaskKind::Blur { sigma: 0.0 }, s, 1080.0);
+        assert_eq!((blur(0.0), blur(1.0)), (0.5, 90.0));
+    }
+
+    /// Every position of the slider (in steps of 2%) makes another mosaic and another blur: the
+    /// values only grow, and the preview's filter of each is different from the one before.
+    #[test]
+    fn every_step_of_the_strength_slider_changes_the_picture() {
+        let pic = Picture {
+            width: 1920,
+            height: 1080,
+            quarter_turns: 0,
+            ten_bit: false,
+            mirrored: false,
+        };
+        for kind in [MaskKind::Mosaic { block: 0.0 }, MaskKind::Blur { sigma: 0.0 }] {
+            let mut last: Option<(f64, String)> = None;
+            for i in 0..=50 {
+                let s = f64::from(i) / 50.0;
+                let v = strength_value(&kind, s, 1080.0);
+                let k = match kind {
+                    MaskKind::Mosaic { .. } => MaskKind::Mosaic { block: v },
+                    _ => MaskKind::Blur { sigma: v },
+                };
+                // A mask over most of the picture, so even big blocks differ.
+                let m = Mask::new(1, k, 0.0, 5.0, Rect::new(0.0, 0.0, 1.0, 1.0));
+                let g = vuna_videoedit::mask::filter_chain(&[m], &pic, 0.0, None).unwrap();
+                if let Some((before, graph)) = &last {
+                    assert!(v > *before, "{kind:?} at {s}: {v} after {before}");
+                    assert_ne!(*graph, g, "{kind:?} at {s}: the same filter");
+                }
+                last = Some((v, g));
+            }
+        }
+    }
+
+    #[test]
+    fn a_strength_drag_changes_the_mask_live_in_one_undo_step() {
+        let mut m = masks();
+        let id = m.selected().unwrap();
+        let undo = m.undo.len();
+        for b in [10.0, 20.0, 30.0] {
+            assert!(m.change_live(id, |k| k.kind = MaskKind::Mosaic { block: b }));
+        }
+        m.end_live();
+        assert_eq!(m.list[0].kind, MaskKind::Mosaic { block: 30.0 });
+        assert_eq!(m.undo.len(), undo + 1, "one step for the drag");
+        // The next drag is a step of its own.
+        assert!(m.change_live(id, |k| k.kind = MaskKind::Mosaic { block: 5.0 }));
+        assert_eq!(m.undo.len(), undo + 2);
+        m.end_live();
+        assert_eq!(m.take_undo(), Step::Masks);
+        assert_eq!(m.list[0].kind, MaskKind::Mosaic { block: 30.0 });
+        assert_eq!(m.take_undo(), Step::Masks);
+        assert_eq!(m.list[0].kind, MaskKind::Mosaic { block: 24.0 });
     }
 
     #[test]

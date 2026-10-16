@@ -246,26 +246,24 @@ fn a_moving_or_round_mask_gets_an_alpha() {
     );
     round.shape = MaskShape::Ellipse;
     let g = filter_chain(&[round], &pic, 0.0, None).unwrap();
-    // A blur of 10 on a box 360 high is drawn at the floor, a 24th of it.
+    // A blur of 10 is drawn as asked (the floor is far below it).
     assert!(
-        g.contains("gblur=sigma=15:") && g.contains("pow(ld(5)"),
+        g.contains("gblur=sigma=10:") && g.contains("pow(ld(5)"),
         "{g}"
     );
 }
 
 #[test]
-fn weak_settings_are_drawn_at_a_floor_relative_to_the_box() {
+fn the_floor_is_only_a_small_safety_whatever_the_box() {
     let (w, h) = (640, 360);
-    assert_eq!(strength_floor(&MaskKind::Mosaic { block: 0.0 }, w, h), 22.5);
-    assert_eq!(strength_floor(&MaskKind::Blur { sigma: 0.0 }, w, h), 15.0);
-    // Small boxes: never below 8 px blocks and a blur of 4.
-    assert_eq!(
-        strength_floor(&MaskKind::Mosaic { block: 0.0 }, 40, 40),
-        8.0
-    );
-    assert_eq!(strength_floor(&MaskKind::Blur { sigma: 0.0 }, 40, 40), 4.0);
-    assert!(MaskKind::Mosaic { block: 4.0 }.is_weak(w, h));
-    assert!(!MaskKind::Mosaic { block: 40.0 }.is_weak(w, h));
+    // Blocks of at least 2 px and a blur of at least half a pixel, on any box.
+    for (bw, bh) in [(w, h), (40, 40), (3840, 2160)] {
+        assert_eq!(strength_floor(&MaskKind::Mosaic { block: 0.0 }, bw, bh), 2.0);
+        assert_eq!(strength_floor(&MaskKind::Blur { sigma: 0.0 }, bw, bh), 0.5);
+    }
+    assert!(MaskKind::Mosaic { block: 1.0 }.is_weak(w, h));
+    assert!(!MaskKind::Mosaic { block: 4.0 }.is_weak(w, h));
+    assert!(!MaskKind::Blur { sigma: 1.0 }.is_weak(w, h));
     assert!(
         MaskKind::Solid {
             rgba: [0, 0, 0, 100]
@@ -285,16 +283,26 @@ fn weak_settings_are_drawn_at_a_floor_relative_to_the_box() {
         ten_bit: false,
         mirrored: false,
     };
-    let weak = Mask::new(
+    let fine = Mask::new(
         1,
         MaskKind::Mosaic { block: 4.0 },
         0.0,
         1.0,
         Rect::new(0.25, 0.25, 0.5, 0.5),
     );
-    // 640 x 360 box: blocks of 22.5 px, 28 x 16 of them.
-    let g = filter_chain(&[weak], &pic, 0.0, None).unwrap();
-    assert!(g.contains("scale=28:16:flags=area"), "{g}");
+    // 640 x 360 box: blocks of 4 px as asked, 160 x 90 of them.
+    let g = filter_chain(&[fine], &pic, 0.0, None).unwrap();
+    assert!(g.contains("scale=160:90:flags=area"), "{g}");
+    // Below the floor: 2 px blocks.
+    let finer = Mask::new(
+        1,
+        MaskKind::Mosaic { block: 0.5 },
+        0.0,
+        1.0,
+        Rect::new(0.25, 0.25, 0.5, 0.5),
+    );
+    let g = filter_chain(&[finer], &pic, 0.0, None).unwrap();
+    assert!(g.contains("scale=320:180:flags=area"), "{g}");
 }
 
 #[test]
@@ -588,9 +596,9 @@ fn a_moving_mask_is_as_strong_in_every_chain() {
     };
     let whole = filter_chain(std::slice::from_ref(&m), &pic, 0.0, None).unwrap();
     let piece = filter_chain(std::slice::from_ref(&m), &pic, 0.0, Some((6.0, 7.0))).unwrap();
-    // The floor of a 48 px mask: 8 px blocks, whatever the box it moves in.
-    assert!((block(&whole) - 8.0).abs() < 0.5, "{}", block(&whole));
-    assert!((block(&piece) - 8.0).abs() < 0.5, "{}", block(&piece));
+    // Its own 4 px blocks, whatever the box it moves in, in the whole and in a piece.
+    assert!((block(&whole) - 4.0).abs() < 0.5, "{}", block(&whole));
+    assert!((block(&piece) - 4.0).abs() < 0.5, "{}", block(&piece));
 }
 
 #[test]
