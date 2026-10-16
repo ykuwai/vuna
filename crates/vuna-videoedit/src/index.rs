@@ -92,6 +92,32 @@ pub struct Packet {
     pub key: bool,
 }
 
+impl Packet {
+    /// When it is shown (its pts, else its dts), stream ticks; `None` when neither is known.
+    pub fn time(&self) -> Option<i64> {
+        [self.pts, self.dts].into_iter().find(|&t| t != NO_TS)
+    }
+
+    /// When it is decoded (its dts, else its pts).
+    pub fn decode_time(&self) -> Option<i64> {
+        [self.dts, self.pts].into_iter().find(|&t| t != NO_TS)
+    }
+}
+
+/// The median of the positive steps between sorted times (the lower one of an even count).
+pub(crate) fn median_gap(sorted: &[i64]) -> Option<i64> {
+    let mut gaps: Vec<i64> = sorted
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .filter(|g| *g > 0)
+        .collect();
+    if gaps.is_empty() {
+        return None;
+    }
+    let mid = (gaps.len() - 1) / 2;
+    Some(*gaps.select_nth_unstable(mid).1)
+}
+
 /// A chapter in media seconds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Chapter {
@@ -186,13 +212,9 @@ impl MediaIndex {
     /// packet without a duration counts as long as the gap before it.
     pub fn presentation_end(&self, stream: usize) -> Option<i64> {
         let pk = self.packets.get(stream)?;
-        let ts = |p: &Packet| if p.pts != NO_TS { p.pts } else { p.dts };
         let mut best: Option<(i64, usize)> = None;
         for (i, p) in pk.iter().enumerate() {
-            let t = ts(p);
-            if t == NO_TS {
-                continue;
-            }
+            let Some(t) = p.time() else { continue };
             let end = t.saturating_add(p.duration.max(0));
             if best.is_none_or(|(b, _)| end > b) {
                 best = Some((end, i));
@@ -202,8 +224,12 @@ impl MediaIndex {
         if pk[i].duration > 0 {
             return Some(end);
         }
-        let last = ts(&pk[i]);
-        let before = pk.iter().map(ts).filter(|&t| t != NO_TS && t < last).max();
+        let last = pk[i].time()?;
+        let before = pk
+            .iter()
+            .filter_map(Packet::time)
+            .filter(|&t| t < last)
+            .max();
         Some(end.saturating_add(before.map_or(0, |b| last - b)))
     }
 
@@ -234,10 +260,8 @@ impl MediaIndex {
         let mut out: Vec<f64> = self.packets[v]
             .iter()
             .filter(|p| p.key)
-            .filter_map(|p| {
-                let t = if p.pts != NO_TS { p.pts } else { p.dts };
-                (t != NO_TS).then(|| self.media_secs(v, t))
-            })
+            .filter_map(Packet::time)
+            .map(|t| self.media_secs(v, t))
             .collect();
         out.sort_by(f64::total_cmp);
         out.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
@@ -249,26 +273,9 @@ impl MediaIndex {
     pub fn frame_duration(&self) -> Option<f64> {
         let v = self.main_video()?;
         let tb = self.streams[v].time_base?;
-        let mut pts: Vec<i64> = self.packets[v]
-            .iter()
-            .map(|p| if p.pts != NO_TS { p.pts } else { p.dts })
-            .filter(|t| *t != NO_TS)
-            .collect();
-        if pts.len() < 2 {
-            return None;
-        }
+        let mut pts: Vec<i64> = self.packets[v].iter().filter_map(Packet::time).collect();
         pts.sort_unstable();
-        let mut gaps: Vec<i64> = pts
-            .windows(2)
-            .map(|w| w[1] - w[0])
-            .filter(|g| *g > 0)
-            .collect();
-        if gaps.is_empty() {
-            return None;
-        }
-        let mid = (gaps.len() - 1) / 2;
-        let (_, m, _) = gaps.select_nth_unstable(mid);
-        Some(tb.secs(*m))
+        Some(tb.secs(median_gap(&pts)?))
     }
 }
 
