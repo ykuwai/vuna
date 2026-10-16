@@ -72,6 +72,8 @@ pub enum Target {
     Playlist(i64),
     /// A mix list suggestion on Home or on the mix list page, by its word.
     Mix(String),
+    /// A row of the Video editing page, by its video.
+    VideoEdit(PathBuf),
     /// The sidebar's "add a folder" button: the suggested folders it offered.
     AddFolder(Vec<PathBuf>),
     /// The folder button of the icon rail: the saved folders it listed.
@@ -304,6 +306,7 @@ impl App {
             MenuKind::Subfolder => {
                 Target::Tree(self.with_home(|h| h.page_folders.get(first).map(|f| f.path.clone()))?)
             }
+            MenuKind::VideoEdit => Target::VideoEdit(self.video_edit_listed(a)?),
             MenuKind::Playlist => Target::Playlist(self.playlist_at(first)?),
             MenuKind::Mix => {
                 Target::Mix(self.with_home(|h| h.mixes.get(first).map(|m| m.key.clone()))?)
@@ -354,6 +357,7 @@ impl App {
             | Target::HomeFolder(path)
             | Target::PanelFile(path)
             | Target::Queued(path)
+            | Target::VideoEdit(path)
             | Target::DupeCopy(path)
             | Target::FolderPage(path)
             | Target::Tree(path) => Some(path.clone()),
@@ -601,6 +605,21 @@ impl App {
                 items
             }
             Target::Playlist(id) => self.playlist_menu_items(*id),
+            Target::VideoEdit(video) => {
+                let archived = self.video_edit_archived(video);
+                vec![
+                    item(MenuAction::OpenEdit),
+                    item(if archived {
+                        MenuAction::UnarchiveEdit
+                    } else {
+                        MenuAction::ArchiveEdit
+                    }),
+                    item(MenuAction::ForgetEdit),
+                    item(MenuAction::DiscardEdit),
+                    after_line(MenuAction::Reveal),
+                    item(MenuAction::CopyPath),
+                ]
+            }
             Target::Mix(_) => vec![
                 item(MenuAction::Play),
                 item(MenuAction::SaveMix),
