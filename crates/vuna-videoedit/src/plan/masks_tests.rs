@@ -125,6 +125,7 @@ fn frames_out(ix: &MediaIndex, p: &ExportPlan) -> Vec<usize> {
                         .map(|&t| (t / FD) as usize),
                 );
             }
+            VideoPiece::Tail { .. } => {}
         }
     }
     out
@@ -151,6 +152,9 @@ fn assert_contiguous(p: &ExportPlan) {
                 end,
                 out_start,
             } => (*out_start, end - start),
+            VideoPiece::Tail {
+                out_start, secs, ..
+            } => (*out_start, *secs),
         };
         assert!((start - at).abs() < 1e-6, "{:?}", p.video_pieces);
         at = start + len;

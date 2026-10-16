@@ -195,7 +195,10 @@ mod tests {
         b.per_bucket = 4;
         b.push_samples(&[0, -20000, 5, 0, 100, 200, 300, 400]);
         let p = b.finish().unwrap();
-        assert_eq!(p.levels, vec![255, ((400f32 / 20000.0).sqrt() * 255.0) as u8]);
+        assert_eq!(
+            p.levels,
+            vec![255, ((400f32 / 20000.0).sqrt() * 255.0) as u8]
+        );
     }
 
     #[test]

@@ -23,8 +23,19 @@ use super::{
 use crate::index::MediaIndex;
 use crate::mask::{Mask, covered};
 
-/// [`super::plan`] with masks drawn on the picture.
+/// [`super::plan`] with masks drawn on the picture (and the tail after the end of the video
+/// when the sound runs on, `tail.rs`).
 pub fn plan_with_masks(
+    index: &MediaIndex,
+    keep: &[(f64, f64)],
+    options: &PlanOptions,
+    masks: &[Mask],
+) -> Result<ExportPlan, PlanError> {
+    let p = masks_only(index, keep, options, masks)?;
+    super::tail::extend(index, keep, options, p)
+}
+
+fn masks_only(
     index: &MediaIndex,
     keep: &[(f64, f64)],
     options: &PlanOptions,
@@ -185,7 +196,7 @@ fn join_encodes(pieces: Vec<VideoPiece>) -> Vec<VideoPiece> {
 }
 
 /// Copied bytes plus re-encoded seconds at the source's video bit rate, plus the copied streams.
-fn estimate(index: &MediaIndex, v: usize, p: &ExportPlan) -> u64 {
+pub(super) fn estimate(index: &MediaIndex, v: usize, p: &ExportPlan) -> u64 {
     let video_bytes: u64 = index.packets[v].iter().map(|k| u64::from(k.size)).sum();
     let rate = video_bytes as f64 / index.duration_secs.max(1e-3);
     let mut bytes = 0.0;
@@ -193,6 +204,7 @@ fn estimate(index: &MediaIndex, v: usize, p: &ExportPlan) -> u64 {
         match piece {
             VideoPiece::Copy(r) => bytes += range_bytes(&index.packets[v], r) as f64,
             VideoPiece::Encode { start, end, .. } => bytes += rate * (end - start).max(0.0),
+            VideoPiece::Tail { secs, .. } => bytes += rate * secs,
         }
     }
     for s in &p.streams {
@@ -221,6 +233,7 @@ pub fn encoded_seconds(plan: &ExportPlan) -> f64 {
             .iter()
             .map(|p| match p {
                 VideoPiece::Encode { start, end, .. } => (end - start).max(0.0),
+                VideoPiece::Tail { secs, .. } => *secs,
                 VideoPiece::Copy(_) => 0.0,
             })
             .sum(),

@@ -2,6 +2,7 @@
 //! removed. Removing a segment only flips a flag here; the file is never touched.
 
 use crate::audio::AudioTimeline;
+use crate::tail::{self, TailMode};
 use serde::{Deserialize, Serialize};
 
 /// Split points closer than this to an existing boundary or to either end are ignored, in
@@ -29,11 +30,16 @@ struct Snapshot {
 
 /// Segments cover `[0, duration)` without gaps, in order, and the sound of the edit
 /// ([`AudioTimeline`]) lies on the same source timeline. Every change can be undone.
+///
+/// A clip that is heard past the end of the video gives the timeline a *tail*
+/// ([`EditList::tail`]): `[duration, timeline_end)`, always kept, after the segments. Its
+/// picture is [`EditList::tail_mode`] (not part of the undo history: it is a setting).
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditList {
     duration: f64,
     segments: Vec<Segment>,
     audio: AudioTimeline,
+    tail_mode: TailMode,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
 }
@@ -49,6 +55,7 @@ impl EditList {
                 kept: true,
             }],
             audio: AudioTimeline::default(),
+            tail_mode: TailMode::Hold,
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -74,6 +81,7 @@ impl EditList {
             duration,
             segments,
             audio: AudioTimeline::default(),
+            tail_mode: TailMode::Hold,
             undo: Vec::new(),
             redo: Vec::new(),
         })
@@ -83,6 +91,54 @@ impl EditList {
     pub fn with_audio(mut self, audio: AudioTimeline) -> EditList {
         self.audio = audio;
         self
+    }
+
+    /// This list with `mode` as the picture after the end of the video.
+    pub fn with_tail_mode(mut self, mode: TailMode) -> EditList {
+        self.tail_mode = mode;
+        self
+    }
+
+    /// What the picture shows after the end of the video while a clip runs on.
+    pub fn tail_mode(&self) -> TailMode {
+        self.tail_mode
+    }
+
+    /// Sets [`EditList::tail_mode`] (no undo step). `false` when it was that already.
+    pub fn set_tail_mode(&mut self, mode: TailMode) -> bool {
+        let changed = self.tail_mode != mode;
+        self.tail_mode = mode;
+        changed
+    }
+
+    /// How long a clip that is heard runs on past the end of the video, seconds (0: none).
+    pub fn tail(&self) -> f64 {
+        tail::tail_secs(&self.audio, self.duration)
+    }
+
+    /// The end of the timeline: the video's, or the end of the tail.
+    pub fn timeline_end(&self) -> f64 {
+        self.duration + self.tail()
+    }
+
+    /// The length of the result: the kept parts plus the tail.
+    pub fn output_duration(&self) -> f64 {
+        self.kept_duration() + self.tail()
+    }
+
+    /// [`EditList::kept_ranges`] with the tail as the last range (joined to the last kept part
+    /// when that reaches the end of the video).
+    pub fn kept_ranges_with_tail(&self) -> Vec<(f64, f64)> {
+        let mut out = self.kept_ranges();
+        let tail = self.tail();
+        if tail > 0.0 {
+            let end = self.duration + tail;
+            match out.last_mut() {
+                Some(last) if last.1 >= self.duration => last.1 = end,
+                _ => out.push((self.duration, end)),
+            }
+        }
+        out
     }
 
     /// Something worth remembering: a part is removed, the timeline is cut, or the sound has
@@ -487,6 +543,10 @@ impl EditList {
     /// (the start of the next kept segment, or `duration` when nothing kept follows). `None`
     /// when `t` is in a kept segment.
     pub fn skip_target(&self, t: f64) -> Option<f64> {
+        // The tail is always kept.
+        if t >= self.duration && self.tail() > 0.0 {
+            return None;
+        }
         let i = self.segment_at(t);
         if self.segments[i].kept {
             return None;
@@ -500,10 +560,11 @@ impl EditList {
     }
 
     /// Where source time `t` lands in the output (removed parts squeezed out). A time inside a
-    /// removed segment maps to the output position of the next kept part.
+    /// removed segment maps to the output position of the next kept part; a time in the tail
+    /// lands after all of them.
     pub fn output_time(&self, t: f64) -> f64 {
         if t >= self.duration {
-            return self.kept_duration();
+            return self.kept_duration() + (t - self.duration).clamp(0.0, self.tail());
         }
         let i = self.segment_at(t);
         let before: f64 = self.segments[..i]
@@ -822,6 +883,44 @@ mod tests {
         e.drop_checkpoint_if_unchanged();
         assert!(e.undo());
         assert_eq!(e.audio().clip(id).unwrap().at, 10.0);
+    }
+
+    #[test]
+    fn a_clip_past_the_end_gives_the_timeline_a_kept_tail() {
+        use crate::audio::{AudioClip, ClipKind};
+        let mut e = EditList::new(100.0);
+        assert_eq!((e.tail(), e.timeline_end()), (0.0, 100.0));
+        assert_eq!(e.tail_mode(), TailMode::Hold);
+        let mut id = 0;
+        e.edit_audio(|a| {
+            id = a.add(AudioClip::new("t.wav", 10.0, 95.0, ClipKind::Recording));
+            true
+        });
+        assert!((e.tail() - 5.0).abs() < 1e-9);
+        assert!((e.timeline_end() - 105.0).abs() < 1e-9);
+        assert!((e.output_duration() - 105.0).abs() < 1e-9);
+        assert_eq!(e.kept_ranges(), vec![(0.0, 100.0)], "the video's own parts");
+        assert_eq!(e.kept_ranges_with_tail(), vec![(0.0, 105.0)]);
+        // The end of the video removed: the tail follows what is kept.
+        e.split(90.0);
+        e.set_kept(1, false);
+        assert_eq!(e.kept_ranges_with_tail(), vec![(0.0, 90.0), (100.0, 105.0)]);
+        assert!((e.output_time(102.0) - 92.0).abs() < 1e-9);
+        assert!((e.output_time(500.0) - 95.0).abs() < 1e-9);
+        assert_eq!(e.output_time(95.0), 90.0);
+        // Playing the result goes from the removed end into the tail, and on through it.
+        assert_eq!(e.skip_target(95.0), Some(100.0));
+        assert_eq!(e.skip_target(101.0), None);
+        // A setting, not an edit.
+        assert!(e.set_tail_mode(TailMode::Black));
+        assert!(!e.set_tail_mode(TailMode::Black));
+        assert!(e.undo());
+        assert_eq!(e.tail_mode(), TailMode::Black);
+        assert_eq!(e.kept_ranges_with_tail(), vec![(0.0, 105.0)]);
+        // Muting the clip takes the tail away.
+        e.edit_audio(|a| a.set_muted(id, true));
+        assert_eq!(e.tail(), 0.0);
+        assert_eq!(e.output_time(500.0), 100.0);
     }
 
     #[test]

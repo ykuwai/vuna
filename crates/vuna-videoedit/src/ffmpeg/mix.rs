@@ -88,12 +88,30 @@ fn piece_chain(g: &mut String, mix: &AudioMix, p: &Piece) {
     }
 }
 
+/// The pieces of `mix`'s timeline, the original's ending where the source does when the
+/// timeline runs on past it (a tail): there is nothing of it to hear after.
+fn heard_pieces(mix: &AudioMix) -> Vec<Piece> {
+    let mut pieces = mix.timeline.pieces(mix.duration);
+    if let Some(end) = mix.original_end.filter(|e| *e < mix.duration) {
+        pieces.retain_mut(|p| {
+            if p.layer != Layer::Original || p.to <= end {
+                return true;
+            }
+            p.to = end;
+            p.fade_out = 0.0;
+            p.fade_in = p.fade_in.min(p.len() / 2.0);
+            !p.is_empty()
+        });
+    }
+    pieces
+}
+
 /// The mix over the whole timeline (`[0, mix.duration)`), as the label `out`. Every chain ends
 /// with `;`.
 pub fn mix_graph(mix: &AudioMix, inputs: &MixInputs, out: &str) -> MixGraph {
     let rate = mix.rate;
     let total = samples(mix.duration, rate).max(1);
-    let pieces = mix.timeline.pieces(mix.duration);
+    let pieces = heard_pieces(mix);
     let mut g = String::new();
     let mut files: Vec<PathBuf> = Vec::new();
     // Which input each layer reads, and how many pieces it gives.
@@ -298,6 +316,7 @@ mod tests {
             stream: Some(1),
             timeline,
             duration: 10.0,
+            original_end: None,
             rate: 48000,
             layout: "stereo".into(),
             start_secs: 0.0,
@@ -431,6 +450,44 @@ mod tests {
         ));
         // The original is whole under a mixed clip: no fade at the video's ends.
         assert!(!g.graph.contains("[0:1]asplit"));
+    }
+
+    #[test]
+    fn the_original_stops_where_the_source_does_and_clips_run_on() {
+        let mut t = AudioTimeline::default();
+        t.add(take(9.0, 3.0, ClipMode::Replace));
+        t.add(take(11.0, 0.5, ClipMode::Replace));
+        let mut m = mix(t, vec![(0.0, 10.0), (10.0, 12.0)]);
+        m.duration = 12.0;
+        m.original_end = Some(10.0);
+        let pieces = heard_pieces(&m);
+        let original: Vec<(f64, f64)> = pieces
+            .iter()
+            .filter(|p| p.layer == Layer::Original)
+            .map(|p| (p.from, p.to))
+            .collect();
+        assert_eq!(original, vec![(0.0, 9.0)]);
+        // The first take is cut by the second one, inside the tail; both are heard.
+        let c0: Vec<(f64, f64)> = pieces
+            .iter()
+            .filter(|p| p.layer == Layer::Clip(0))
+            .map(|p| (p.from, p.to))
+            .collect();
+        assert_eq!(c0, vec![(9.0, 11.0), (11.5, 12.0)]);
+        let g = mix_graph(
+            &m,
+            &MixInputs {
+                source: 0,
+                first_clip: 1,
+            },
+            "mix",
+        );
+        assert!(
+            g.graph
+                .contains("anullsrc=r=48000:cl=stereo,atrim=end_sample=576000,"),
+            "{}",
+            g.graph
+        );
     }
 
     #[test]

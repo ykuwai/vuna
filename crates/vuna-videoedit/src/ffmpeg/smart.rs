@@ -6,6 +6,11 @@
 //! sequence parameter set id so they do not clash with the source's. The pieces are then joined
 //! by the concat demuxer (each with its exact duration) while audio, subtitles, chapters and
 //! metadata come from the source in the same run.
+//!
+//! A tail after the end of the video (`plan/tail.rs`) is one more re-encoded piece: the last
+//! frame of the picture decoded once (with the masks that cover it), held with `tpad` for the
+//! tail's frames (or filled black first), encoded exactly like the other re-encoded pieces so
+//! the join is as clean as theirs.
 
 use super::command;
 use super::locate::Caps;
@@ -132,12 +137,23 @@ enum Piece {
         seek: Option<f64>,
         duration: f64,
     },
+    /// The frame at `first` held for `frames` frames (`duration` long), black when `black`.
+    Tail {
+        first: f64,
+        frames: usize,
+        duration: f64,
+        black: bool,
+        /// The masks drawn on that frame, when any covers it.
+        masks: Option<String>,
+    },
 }
 
 impl Piece {
     fn duration(&self) -> f64 {
         match self {
-            Piece::Encode { duration, .. } | Piece::Copy { duration, .. } => *duration,
+            Piece::Encode { duration, .. }
+            | Piece::Copy { duration, .. }
+            | Piece::Tail { duration, .. } => *duration,
         }
     }
 }
@@ -198,9 +214,53 @@ fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Vec<Piece> {
                     duration: tb.secs(range.src_end - range.src_start),
                 });
             }
+            VideoPiece::Tail {
+                at,
+                frames: n,
+                secs,
+                black,
+                ..
+            } => {
+                // The last frame shown before `at`.
+                let i = frames.first_at_or_after(*at);
+                let Some(&first) = i.checked_sub(1).and_then(|i| frames.times.get(i)) else {
+                    continue;
+                };
+                let masks = crate::mask::filter_chain(
+                    &plan.masks,
+                    &crate::mask::Picture::coded(&index.streams[v]),
+                    first,
+                    Some((first - EPS, first + EPS)),
+                );
+                out.push(Piece::Tail {
+                    first,
+                    frames: (*n).max(1),
+                    duration: *secs,
+                    black: *black,
+                    masks,
+                });
+            }
         }
     }
     out
+}
+
+/// The filters of a tail piece: its first frame alone, from time 0, masked, filled black when
+/// asked, then held for `frames` frames.
+fn tail_filters(frames: usize, black: bool, masks: Option<&str>) -> String {
+    let mut f = String::from("trim=end_frame=1,setpts=PTS-STARTPTS");
+    if let Some(m) = masks {
+        f.push(',');
+        f.push_str(m);
+    }
+    if black {
+        f.push_str(",drawbox=c=black:t=fill");
+    }
+    f.push_str(&format!(
+        ",tpad=stop_mode=clone:stop={}",
+        frames.saturating_sub(1)
+    ));
+    f
 }
 
 fn push(args: &mut Vec<OsString>, items: &[&str]) {
@@ -407,10 +467,10 @@ pub(super) fn run(
         .unwrap_or_else(|| "video".into());
     let encodes = pieces
         .iter()
-        .filter(|p| matches!(p, Piece::Encode { .. }))
+        .filter(|p| matches!(p, Piece::Encode { .. } | Piece::Tail { .. }))
         .count();
     let weight = |p: &Piece| match p {
-        Piece::Encode { duration, .. } => duration * ENCODE_WEIGHT,
+        Piece::Encode { duration, .. } | Piece::Tail { duration, .. } => duration * ENCODE_WEIGHT,
         Piece::Copy { duration, .. } => *duration,
     };
     let total: f64 = pieces.iter().map(weight).sum::<f64>().max(EPS);
@@ -456,6 +516,30 @@ pub(super) fn run(
                 Stage::Copy,
                 copy_args(index, v, &request.source, &path, range, *selector, *seek),
             ),
+            Piece::Tail {
+                first,
+                frames,
+                black,
+                masks,
+                ..
+            } => {
+                encoded += 1;
+                (
+                    Stage::Encode {
+                        piece: encoded,
+                        of: encodes,
+                    },
+                    encode_args(
+                        index,
+                        v,
+                        &request.source,
+                        &path,
+                        *first,
+                        *frames,
+                        Some(&tail_filters(*frames, *black, masks.as_deref())),
+                    ),
+                )
+            }
         };
         let share = weight(piece) / total;
         let length = piece.duration().max(EPS);
@@ -463,7 +547,7 @@ pub(super) fn run(
         ff.run(args, cancel, &mut |secs| {
             // An encoded piece reports from its own zero, a copied one in source time.
             let inside = match piece {
-                Piece::Encode { .. } => secs / length,
+                Piece::Encode { .. } | Piece::Tail { .. } => secs / length,
                 Piece::Copy { .. } => (secs / length).min(1.0),
             }
             .clamp(0.0, 1.0);
