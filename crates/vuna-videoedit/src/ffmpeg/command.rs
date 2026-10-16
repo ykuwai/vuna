@@ -3,12 +3,13 @@
 use super::locate::Caps;
 use super::mix::{self, MixInputs};
 use super::push;
-use crate::graph::fan_out;
+use crate::graph::{self, fan_out};
 use crate::index::{MediaIndex, NO_TS, StreamInfo, StreamKind};
 use crate::naming::{self, Container};
 use crate::overlay::{OverlayClip, Source};
 use crate::plan::{ExportPlan, PacketRange, Selector, StreamPlan, VideoPiece};
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// `\,` for every comma: ffmpeg's option parser would otherwise split the filter chain there.
@@ -565,28 +566,19 @@ fn exact_graph(
         }
         None => video_input,
     };
-    let sources: Vec<(String, &str, &str, &str, String)> =
-        std::iter::once((video_input, "split", "trim", "setpts", "v".to_string()))
-            .chain(audio.iter().enumerate().filter_map(|(k, s)| {
-                s.map(|s| {
-                    (
-                        format!("0:{s}"),
-                        "asplit",
-                        "atrim",
-                        "asetpts",
-                        format!("a{k}"),
-                    )
-                })
-            }))
-            .collect();
-    for (input, split, trim, setpts, name) in &sources {
-        let from = fan_out(&mut g, split, input, n, &format!("{name}s"));
+    // Every kept range of the picture and of each copied sound, its time from 0.
+    let sources = std::iter::once((video_input, false, "v".to_string())).chain(
+        audio
+            .iter()
+            .enumerate()
+            .filter_map(|(k, s)| s.map(|s| (format!("0:{s}"), true, format!("a{k}")))),
+    );
+    for (input, is_audio, name) in sources {
+        let split = if is_audio { "asplit" } else { "split" };
+        let from = fan_out(&mut g, split, &input, n, &format!("{name}s"));
         for (i, (k, from)) in plan.kept.iter().zip(&from).enumerate() {
-            g.push_str(&format!(
-                "[{from}]{trim}=start={:.6}:end={:.6},{setpts}=PTS-STARTPTS[{name}t{i}];",
-                k.effective.0 + offset,
-                k.effective.1 + offset,
-            ));
+            let (a, b) = (k.effective.0 + offset, k.effective.1 + offset);
+            let _ = write!(g, "[{from}]{}[{name}t{i}];", graph::trim(is_audio, a, b));
         }
     }
     for i in 0..n {

@@ -33,10 +33,7 @@ impl Ffmpeg {
         index: &MediaIndex,
         cancel: &CancelFlag,
     ) -> Result<Option<Peaks>, ExportError> {
-        let Some(pos) = crate::plan::audio_positions(index, &crate::plan::PlanOptions::default())
-            .first()
-            .copied()
-        else {
+        let Some(pos) = crate::plan::first_audio(index) else {
             return Ok(None);
         };
         let map = format!("0:{}", index.streams[pos].index);
@@ -67,9 +64,7 @@ impl Ffmpeg {
             .args(["-map", map, "-vn", "-sn", "-dn"]);
         if let Some(s) = start_secs {
             // The mix's own head: media time 0 is the video's start, silence before the sound.
-            cmd.arg("-af").arg(format!(
-                "asetpts=PTS-{s:.6}/TB,aresample=async=1:min_hard_comp=0.001:first_pts=0"
-            ));
+            cmd.arg("-af").arg(crate::graph::audio_from(s));
         }
         cmd.args(["-ac", "1", "-ar"])
             .arg(RATE.to_string())

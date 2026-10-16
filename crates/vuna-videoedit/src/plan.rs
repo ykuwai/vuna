@@ -269,9 +269,7 @@ impl AudioMix {
 /// least to `end` (media seconds): to the end of the last clip, or of an overlay, when that is
 /// past the end of the video (the tail), silent after the sound.
 pub fn preview_mix_to(index: &MediaIndex, timeline: &AudioTimeline, end: f64) -> AudioMix {
-    let pos = audio_positions(index, &PlanOptions::default())
-        .first()
-        .copied();
+    let pos = first_audio(index);
     let mut mix = AudioMix::of(index, pos, timeline.clone(), Vec::new());
     mix.duration = index
         .duration_secs
@@ -795,6 +793,14 @@ pub(crate) fn smart_blocker(s: &StreamInfo) -> Option<String> {
 
 fn check_smart(index: &MediaIndex, v: usize) -> Result<(), PlanError> {
     smart_blocker(&index.streams[v]).map_or(Ok(()), |why| Err(PlanError::SmartUnavailable(why)))
+}
+
+/// The audio stream a mix replaces when every stream is kept: the first one (a position in
+/// `index.streams`).
+pub(crate) fn first_audio(index: &MediaIndex) -> Option<usize> {
+    audio_positions(index, &PlanOptions::default())
+        .first()
+        .copied()
 }
 
 /// Container indexes (positions in `index.streams`) of the audio streams to keep.

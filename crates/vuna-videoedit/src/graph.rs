@@ -56,6 +56,20 @@ pub(crate) fn enable(start: f64, end: f64, offset: f64) -> String {
     )
 }
 
+/// Keeps the frames (or, `audio`, the samples) between the source times `start` and `end`
+/// (seconds) and starts their time at 0.
+pub(crate) fn trim(audio: bool, start: f64, end: f64) -> String {
+    let a = if audio { "a" } else { "" };
+    format!("{a}trim=start={start:.6}:end={end:.6},{a}setpts=PTS-STARTPTS")
+}
+
+/// Sound whose timestamps are the source's own (`-copyts`) put on the media timeline from `start`
+/// seconds: media time 0 at the asked start (not at the first sample's own time), the gap before
+/// a sound that starts late filled with silence.
+pub(crate) fn audio_from(start: f64) -> String {
+    format!("asetpts=PTS-{start:.6}/TB,aresample=async=1:min_hard_comp=0.001:first_pts=0")
+}
+
 /// The pixel formats of a picture with an alpha drawn over 8 or 10 bit frames: the opaque
 /// picture, the one with an alpha, and `overlay`'s `format`.
 pub(crate) fn formats(ten_bit: bool) -> (&'static str, &'static str, &'static str) {
