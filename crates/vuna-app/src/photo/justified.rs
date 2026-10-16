@@ -138,6 +138,9 @@ pub struct Layout {
     /// Set when every card has the same shape: the aspect all of them are drawn with. Then the
     /// cards form a plain grid and every one of them, the last row's too, is the same size.
     pub uniform: Option<f32>,
+    /// With `uniform`: the width of every card, a whole number of pixels (the aspect times the
+    /// height would put the cards at fractions of a pixel, a little different in every row).
+    pub cell: f32,
 }
 
 /// How far the shapes of cards may differ (relative) and still count as one shape.
@@ -157,8 +160,8 @@ fn common_aspect(items: &[Item]) -> Option<f32> {
 /// Cards of one shape in a grid: how many go in a row, and the height of every picture, a whole
 /// number of pixels, so the tiles are pixel-identical in every row. The count is the one that
 /// brings the height nearest the target; what is left of the width stays empty at the right.
-fn uniform_grid(aspect: f32, width: f32, target: f32) -> (usize, f32) {
-    let mut best = (1usize, f32::MAX, 0.0f32);
+fn uniform_grid(aspect: f32, width: f32, target: f32) -> (usize, f32, f32) {
+    let mut best = (1usize, f32::MAX, 0.0f32, 0.0f32);
     let max_cols = ((width + GAP) / (GAP + 1.0)).floor().max(1.0) as usize;
     for n in 1..=max_cols {
         let tile_w = ((width - (n as f32 - 1.0) * GAP) / n as f32).floor();
@@ -168,7 +171,7 @@ fn uniform_grid(aspect: f32, width: f32, target: f32) -> (usize, f32) {
         }
         let off = (h - target).abs();
         if off < best.1 {
-            best = (n, off, h);
+            best = (n, off, h, tile_w);
         }
         // Past the target the tiles only get smaller.
         if h < target {
@@ -176,9 +179,10 @@ fn uniform_grid(aspect: f32, width: f32, target: f32) -> (usize, f32) {
         }
     }
     if best.2 < 1.0 {
-        return (1, (width / aspect).floor().max(1.0));
+        let h = (width / aspect).floor().max(1.0);
+        return (1, h, width.floor().max(1.0));
     }
-    (best.0, best.2)
+    (best.0, best.2, best.3)
 }
 
 impl Layout {
@@ -199,7 +203,8 @@ impl Layout {
         }
         let target = target_height(width) * scale;
         if let Some(aspect) = common_aspect(items) {
-            let (cols, h) = uniform_grid(aspect, width, target);
+            let (cols, h, cell) = uniform_grid(aspect, width, target);
+            layout.cell = cell;
             let below = items[0].below;
             let mut y = 0.0;
             for start in (0..items.len()).step_by(cols) {
@@ -258,7 +263,10 @@ impl Layout {
         for row in &self.rows[rows] {
             let mut x = 0.0;
             for i in row.items.clone() {
-                let w = self.uniform.unwrap_or(items[i].aspect) * row.h;
+                let w = match self.uniform {
+                    Some(_) => self.cell,
+                    None => items[i].aspect * row.h,
+                };
                 out.push(Slot {
                     index: i,
                     x,
@@ -278,16 +286,19 @@ impl Layout {
     pub fn slot(&self, items: &[Item], i: usize) -> Option<Slot> {
         let at = self.rows.partition_point(|r| r.items.end <= i);
         let row = self.rows.get(at).filter(|r| r.items.contains(&i))?;
-        let aspect = |c: &Item| self.uniform.unwrap_or(c.aspect);
+        let width = |c: &Item| match self.uniform {
+            Some(_) => self.cell,
+            None => c.aspect * row.h,
+        };
         let x: f32 = items[row.items.start..i]
             .iter()
-            .map(|c| aspect(c) * row.h + GAP)
+            .map(|c| width(c) + GAP)
             .sum();
         Some(Slot {
             index: i,
             x,
             y: row.y,
-            w: aspect(&items[i]) * row.h,
+            w: width(&items[i]),
             h: row.h,
             below: row.below,
             video: items[i].video,
@@ -455,8 +466,11 @@ mod tests {
                     assert_eq!(slots.len(), count);
                     let (w, h) = (slots[0].w, slots[0].h);
                     assert!(h >= 1.0 && h.fract() == 0.0, "{width} {scale}: {h}");
+                    // Whole pixels across too, so every tile is drawn alike.
+                    assert!(w >= 1.0 && w.fract() == 0.0, "{width} {scale}: width {w}");
                     for s in &slots {
                         assert_eq!((s.w, s.h), (w, h), "{count} at {width} x{scale}");
+                        assert_eq!(s.x.fract(), 0.0, "{width} {scale}: x {}", s.x);
                         assert!(s.x + s.w <= width + 0.01, "{width} x{scale}");
                     }
                     // Every row but the last is full; the last starts at the left like them.
