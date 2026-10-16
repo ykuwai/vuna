@@ -1020,28 +1020,39 @@ export component Preferences inherits ModalSheet {
                                 text: @tr("When a video has a saved position");
                                 wrap: word-wrap;
                             }
-                            HorizontalLayout {
-                                spacing: Theme.gap-m;
+                            // One chip a row: the three long labels do not fit side by side
+                            // in the narrower cards (in English nor in Japanese).
+                            VerticalLayout {
+                                spacing: Theme.gap-s;
                                 alignment: start;
-                                ChipChoice {
-                                    label: @tr("Continue where I left off");
-                                    selected: root.resume-mode == 0;
-                                    picked => {
-                                        root.set-resume-mode(0);
+                                HorizontalLayout {
+                                    alignment: start;
+                                    ChipChoice {
+                                        label: @tr("Continue where I left off");
+                                        selected: root.resume-mode == 0;
+                                        picked => {
+                                            root.set-resume-mode(0);
+                                        }
                                     }
                                 }
-                                ChipChoice {
-                                    label: @tr("Continue and let me start over");
-                                    selected: root.resume-mode == 1;
-                                    picked => {
-                                        root.set-resume-mode(1);
+                                HorizontalLayout {
+                                    alignment: start;
+                                    ChipChoice {
+                                        label: @tr("Continue and let me start over");
+                                        selected: root.resume-mode == 1;
+                                        picked => {
+                                            root.set-resume-mode(1);
+                                        }
                                     }
                                 }
-                                ChipChoice {
-                                    label: @tr("Always start from the beginning");
-                                    selected: root.resume-mode == 2;
-                                    picked => {
-                                        root.set-resume-mode(2);
+                                HorizontalLayout {
+                                    alignment: start;
+                                    ChipChoice {
+                                        label: @tr("Always start from the beginning");
+                                        selected: root.resume-mode == 2;
+                                        picked => {
+                                            root.set-resume-mode(2);
+                                        }
                                     }
                                 }
                             }
