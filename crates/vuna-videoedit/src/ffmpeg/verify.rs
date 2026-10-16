@@ -2,7 +2,7 @@
 
 use super::run;
 use crate::backend::{CancelFlag, VerifyProblem, VerifyReport};
-use crate::index::{MediaIndex, NO_TS, Packet, StreamKind};
+use crate::index::{MediaIndex, NO_TS, Packet, StreamKind, median_gap};
 use crate::plan::{ExportPlan, Precision};
 use std::path::Path;
 
@@ -20,19 +20,6 @@ pub fn verify(ffprobe: &Path, out: &Path, plan: &ExportPlan, cancel: &CancelFlag
 }
 
 /// The median distance between neighbouring times, in ticks (0 when there are fewer than two).
-fn median_delta(times: &[i64]) -> i64 {
-    let mut d: Vec<i64> = times
-        .windows(2)
-        .map(|w| w[1] - w[0])
-        .filter(|&d| d > 0)
-        .collect();
-    if d.is_empty() {
-        return 0;
-    }
-    d.sort_unstable();
-    d[d.len() / 2]
-}
-
 /// One stream of the new file, with times in seconds.
 struct Timeline {
     index: usize,
@@ -55,17 +42,14 @@ fn timeline(index: &MediaIndex, stream: usize) -> Option<Timeline> {
     let packets = &index.packets[stream];
     let mut items: Vec<(i64, i64)> = packets
         .iter()
-        .filter_map(|p| {
-            let t = if p.pts != NO_TS { p.pts } else { p.dts };
-            (t != NO_TS).then_some((t, p.duration))
-        })
+        .filter_map(|p| Some((p.time()?, p.duration)))
         .collect();
     if items.is_empty() {
         return None;
     }
     items.sort_unstable();
     let times: Vec<i64> = items.iter().map(|i| i.0).collect();
-    let typical = median_delta(&times).max(1);
+    let typical = median_gap(&times).unwrap_or(0).max(1);
     let lengths_ticks: Vec<i64> = items
         .iter()
         .map(|&(_, d)| if d > 0 { d } else { typical })

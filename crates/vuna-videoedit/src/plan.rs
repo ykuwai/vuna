@@ -72,7 +72,7 @@
 //! over it, and the mix runs on through it.
 
 use crate::audio::AudioTimeline;
-use crate::index::{Chapter, MediaIndex, NO_TS, Packet, StreamInfo, StreamKind};
+use crate::index::{Chapter, MediaIndex, Packet, StreamInfo, StreamKind, median_gap};
 use crate::mask::Mask;
 use crate::overlay::OverlayClip;
 use crate::tail::TailMode;
@@ -445,10 +445,7 @@ fn timestamps(pk: &[Packet]) -> Vec<i64> {
     let mut last = 0;
     pk.iter()
         .map(|p| {
-            let t = if p.pts != NO_TS { p.pts } else { p.dts };
-            if t != NO_TS {
-                last = t;
-            }
+            last = p.time().unwrap_or(last);
             last
         })
         .collect()
@@ -507,17 +504,7 @@ impl<'a> Video<'a> {
         let pts = timestamps(pk);
         let mut sorted = pts.clone();
         sorted.sort_unstable();
-        let mut gaps: Vec<i64> = sorted
-            .windows(2)
-            .map(|w| w[1] - w[0])
-            .filter(|g| *g > 0)
-            .collect();
-        let gap = if gaps.is_empty() {
-            tb.ticks(1.0 / 30.0).max(1)
-        } else {
-            let mid = (gaps.len() - 1) / 2;
-            *gaps.select_nth_unstable(mid).1
-        };
+        let gap = median_gap(&sorted).unwrap_or_else(|| tb.ticks(1.0 / 30.0).max(1));
         let mut pmax = vec![i64::MIN; n + 1];
         for i in 0..n {
             pmax[i + 1] = pmax[i].max(pts[i]);
@@ -1273,9 +1260,8 @@ fn seek_to(index: &MediaIndex, v: usize, p: &ExportPlan) -> Option<f64> {
         return None;
     }
     let decode_time = |pos: usize, first: usize| {
-        let pk = index.packets[pos].get(first)?;
-        let t = if pk.dts != NO_TS { pk.dts } else { pk.pts };
-        (t != NO_TS).then(|| index.media_secs(pos, t))
+        let t = index.packets[pos].get(first)?.decode_time()?;
+        Some(index.media_secs(pos, t))
     };
     let mut earliest = f64::INFINITY;
     for s in p.streams.iter().filter(|s| s.kind != StreamKind::Subtitle) {

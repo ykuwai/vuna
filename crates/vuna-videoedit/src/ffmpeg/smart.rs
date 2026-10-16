@@ -30,7 +30,7 @@ use super::command;
 use super::locate::Caps;
 use super::{COPY_END, Cut, Ffmpeg, TempFiles, free_space, push};
 use crate::backend::{CancelFlag, ExportError, Progress, Stage};
-use crate::index::{MediaIndex, NO_TS, StreamInfo, StreamKind};
+use crate::index::{MediaIndex, Packet, StreamInfo, StreamKind};
 use crate::plan::{ExportPlan, PacketRange, Selector, StreamPlan, VideoPiece};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -84,8 +84,7 @@ impl Frames {
     fn new(index: &MediaIndex, v: usize) -> Frames {
         let mut times: Vec<f64> = index.packets[v]
             .iter()
-            .map(|p| if p.pts != NO_TS { p.pts } else { p.dts })
-            .filter(|&t| t != NO_TS)
+            .filter_map(Packet::time)
             .map(|t| index.media_secs(v, t))
             .collect();
         times.sort_by(f64::total_cmp);
@@ -248,10 +247,10 @@ fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Result<Vec<Piec
                 });
             }
             VideoPiece::Copy(range) => {
-                let pk = &index.packets[v][range.first];
-                let dts = if pk.dts != NO_TS { pk.dts } else { pk.pts };
-                let seek = (by_pos && dts != NO_TS)
-                    .then(|| index.media_secs(v, dts) - 2.0)
+                let seek = index.packets[v][range.first]
+                    .decode_time()
+                    .filter(|_| by_pos)
+                    .map(|dts| index.media_secs(v, dts) - 2.0)
                     .filter(|&s| s >= 1.0);
                 out.push(Piece::Copy {
                     range: *range,
