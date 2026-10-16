@@ -168,6 +168,52 @@ fn first_version() -> u32 {
     1
 }
 
+// ---- blocks of items (masks, overlays): `{"version": 1, "items": [...]}` under a key ----
+
+/// The items of the block under `key` in a sidecar's fields (none when there is no such block).
+pub(crate) fn block_items<'a>(extra: &'a Map<String, Value>, key: &str) -> &'a [Value] {
+    extra
+        .get(key)
+        .and_then(|b| b.get("items"))
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Writes `items` as the block under `key`, followed by the items there that this build cannot
+/// use (`unknown`, kept as they are), keeping the block's other fields and a newer version. No
+/// items and nothing kept removes the key; a value under it that is no block is left alone when
+/// there is nothing to write.
+pub(crate) fn write_block(
+    extra: &mut Map<String, Value>,
+    key: &str,
+    version: u32,
+    mut items: Vec<Value>,
+    unknown: impl Fn(&Value) -> bool,
+) {
+    let mut block = match extra.get(key) {
+        Some(Value::Object(m)) => m.clone(),
+        Some(_) if items.is_empty() => return,
+        _ => Map::new(),
+    };
+    let kept: Vec<Value> = block_items(extra, key)
+        .iter()
+        .filter(|v| unknown(v))
+        .cloned()
+        .collect();
+    if items.is_empty() && kept.is_empty() {
+        extra.remove(key);
+        return;
+    }
+    items.extend(kept);
+    let version = block
+        .get("version")
+        .and_then(Value::as_u64)
+        .map_or(version, |v| (v as u32).max(version));
+    block.insert("version".into(), Value::from(version));
+    block.insert("items".into(), Value::Array(items));
+    extra.insert(key.into(), Value::Object(block));
+}
+
 fn audio_of(edl: &EditList) -> Option<AudioTimeline> {
     edl.audio().has_content().then(|| edl.audio().clone())
 }

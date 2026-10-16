@@ -248,7 +248,9 @@ impl AudioTimeline {
     /// Whether no clip of `track` (but `except`) overlaps `[at, end)`.
     pub fn is_free(&self, track: u64, at: f64, end: f64, except: Option<u64>) -> bool {
         !self.clips.iter().any(|c| {
-            c.track == track && Some(c.id) != except && c.at < end - 1e-9 && c.end() > at + 1e-9
+            c.track == track
+                && Some(c.id) != except
+                && crate::span::overlaps((c.at, c.end()), (at, end))
         })
     }
 

@@ -85,6 +85,15 @@ fn from_hex(_hex: &str) -> Option<PathBuf> {
     None
 }
 
+/// `path`, a relative one taken against `dir` (a clip's file next to its video).
+pub fn resolve(path: &Path, dir: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        dir.join(path)
+    }
+}
+
 pub fn serialize<S: Serializer>(path: &Path, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(&to_text(path))
 }

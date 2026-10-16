@@ -2,6 +2,7 @@
 
 use super::locate::Caps;
 use super::mix::{self, MixInputs};
+use crate::graph::fan_out;
 use crate::index::{MediaIndex, NO_TS, StreamInfo, StreamKind};
 use crate::naming::{self, Container};
 use crate::plan::{ExportPlan, PacketRange, Selector, StreamPlan, VideoPiece};
@@ -351,10 +352,6 @@ pub(super) enum VideoEncoder {
     VideoToolbox,
 }
 
-fn is_10bit(info: &StreamInfo) -> bool {
-    info.pix_fmt.as_deref().is_some_and(|p| p.contains("10le"))
-}
-
 /// The container of an exact export: the source's, except that WebM needs both VP9 and Opus
 /// encoders and is MKV otherwise.
 pub(super) fn exact_container(source: &Path, index: &MediaIndex, caps: &Caps) -> Container {
@@ -378,7 +375,7 @@ pub(super) fn exact_video_encoder(
             Err("this ffmpeg has no libvpx-vp9 encoder".into())
         };
     }
-    if info.codec == "hevc" && is_10bit(info) {
+    if info.codec == "hevc" && info.is_ten_bit() {
         return if caps.libx265 {
             Ok(VideoEncoder::X265)
         } else {
@@ -387,7 +384,7 @@ pub(super) fn exact_video_encoder(
     }
     if caps.libx264 {
         Ok(VideoEncoder::X264)
-    } else if caps.h264_videotoolbox && !is_10bit(info) {
+    } else if caps.h264_videotoolbox && !info.is_ten_bit() {
         Ok(VideoEncoder::VideoToolbox)
     } else {
         Err("this ffmpeg has no libx264 or h264_videotoolbox encoder".into())
@@ -586,23 +583,10 @@ fn exact_graph(
             }))
             .collect();
     for (input, split, trim, setpts, name) in &sources {
-        let src = if n > 1 {
-            g.push_str(&format!("[{input}]{split}={n}"));
-            for i in 0..n {
-                g.push_str(&format!("[{name}s{i}]"));
-            }
-            g.push(';');
-            None
-        } else {
-            Some(input)
-        };
-        for (i, k) in plan.kept.iter().enumerate() {
-            let from = match src {
-                Some(input) => format!("[{input}]"),
-                None => format!("[{name}s{i}]"),
-            };
+        let from = fan_out(&mut g, split, input, n, &format!("{name}s"));
+        for (i, (k, from)) in plan.kept.iter().zip(&from).enumerate() {
             g.push_str(&format!(
-                "{from}{trim}=start={:.6}:end={:.6},{setpts}=PTS-STARTPTS[{name}t{i}];",
+                "[{from}]{trim}=start={:.6}:end={:.6},{setpts}=PTS-STARTPTS[{name}t{i}];",
                 k.effective.0 + offset,
                 k.effective.1 + offset,
             ));

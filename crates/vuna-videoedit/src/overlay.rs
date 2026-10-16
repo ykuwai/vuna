@@ -9,8 +9,8 @@
 //! overlay still playing over it.
 //!
 //! **Place.** The rectangle is in *display* coordinates of the main picture, normalised to 0..1,
-//! as a mask's ([`crate::mask::Rect`]). It moves and changes size with keyframes, the masks'
-//! interpolation ([`crate::mask::keyed_rect`]), when [`OverlayClip::motion`] is on; otherwise its
+//! as a mask's ([`crate::mask::Rect`]). It moves and changes size with keyframes, as a mask does
+//! ([`crate::keyframe`]), when [`OverlayClip::motion`] is on; otherwise its
 //! first keyframe is where it stays. How the overlay's picture fills the rectangle is its
 //! [`Fit`]. It has an opacity, a corner radius and an optional thin border.
 //!
@@ -39,12 +39,12 @@
 mod filter;
 
 pub use filter::{
-    PREVIEW_LEAD, PreviewTrack, Source, covered, labelled_chain, preview_graph, preview_tracks,
+    PREVIEW_LEAD, PreviewTrack, Source, labelled_chain, preview_graph, preview_tracks,
 };
 
 use crate::audio::{AudioClip, AudioTimeline, ClipKind, ClipMode};
-use crate::mask::{self, MaskKey, Rect};
-use crate::sidecar::Sidecar;
+use crate::keyframe::{self, MaskKey, Rect};
+use crate::sidecar::{self, Sidecar};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -111,16 +111,12 @@ pub struct OverlayMedia {
 impl OverlayMedia {
     /// Quarter turns clockwise from the coded frames to the display.
     pub fn quarter_turns(&self) -> u8 {
-        mask::quarter_turns(Some(self.rotation))
+        crate::mask::quarter_turns(Some(self.rotation))
     }
 
     /// The picture as shown, pixels.
     pub fn display_size(&self) -> (u32, u32) {
-        if self.quarter_turns() % 2 == 1 {
-            (self.height, self.width)
-        } else {
-            (self.width, self.height)
-        }
+        crate::mask::turned_size(self.width, self.height, self.quarter_turns())
     }
 
     /// Width over height as shown (16:9 when unknown).
@@ -243,21 +239,14 @@ impl OverlayClip {
         .iter()
         .all(|v| v.is_finite())
             && !self.is_empty()
-            && !self.keyframes.is_empty()
-            && self.keyframes.iter().all(|k| {
-                [k.t, k.x, k.y, k.w, k.h].iter().all(|v| v.is_finite()) && k.w > 0.0 && k.h > 0.0
-            })
+            && keyframe::valid(&self.keyframes)
             && self.media.width > 0
             && self.media.height > 0
     }
 
     /// The file's path, a relative one taken against `video_dir`.
     pub fn resolved(&self, video_dir: &Path) -> PathBuf {
-        if self.file.is_absolute() {
-            self.file.clone()
-        } else {
-            video_dir.join(&self.file)
-        }
+        crate::portable_path::resolve(&self.file, video_dir)
     }
 
     /// The keyframes that count: all of them with motion, the first alone without.
@@ -271,12 +260,12 @@ impl OverlayClip {
 
     /// Whether the rectangle changes over time.
     pub fn moves(&self) -> bool {
-        self.motion && mask::keys_move(&self.keyframes)
+        self.motion && keyframe::moves(&self.keyframes)
     }
 
     /// The rectangle at `t`.
     pub fn rect_at(&self, t: f64) -> Rect {
-        mask::keyed_rect(self.keys(), t)
+        keyframe::rect_at(self.keys(), t)
     }
 
     /// Puts it at `rect` at time `t`: with motion the keyframe near `t` changes or one is added
@@ -284,7 +273,7 @@ impl OverlayClip {
     pub fn set_rect(&mut self, t: f64, rect: Rect, tolerance: f64) -> bool {
         let before = self.keyframes.clone();
         if self.motion {
-            mask::set_key(&mut self.keyframes, t, rect, tolerance);
+            keyframe::set(&mut self.keyframes, t, rect, tolerance);
         } else {
             let kt = self.keyframes.first().map_or(self.at, |k| k.t);
             self.keyframes = vec![MaskKey::at(kt, rect.clamped())];
@@ -294,7 +283,7 @@ impl OverlayClip {
 
     /// Keyframes sorted, rectangles inside the picture, numbers in range.
     pub fn normalise(&mut self) {
-        mask::normalise_keys(&mut self.keyframes);
+        keyframe::normalise(&mut self.keyframes);
         if self.keyframes.is_empty() {
             self.keyframes = vec![MaskKey::at(self.at, default_rect(16.0 / 9.0, 16.0 / 9.0))];
         }
@@ -415,7 +404,9 @@ pub fn free_lane(list: &[OverlayClip], at: f64, end: f64, except: Option<u64>) -
     let mut lane = 0;
     loop {
         let busy = list.iter().any(|o| {
-            o.lane == lane && Some(o.id) != except && o.at < end - 1e-9 && o.end() > at + 1e-9
+            o.lane == lane
+                && Some(o.id) != except
+                && crate::span::overlaps((o.at, o.end()), (at, end))
         });
         if !busy {
             return lane;
@@ -547,9 +538,7 @@ pub fn move_to(list: &mut [OverlayClip], audio: &mut AudioTimeline, id: u64, at:
         return false;
     }
     o.at = at;
-    for k in &mut o.keyframes {
-        k.t += dt;
-    }
+    keyframe::shift(&mut o.keyframes, dt);
     sync_audio(list, audio, id);
     true
 }
@@ -650,19 +639,18 @@ pub fn read(sc: &Sidecar) -> Vec<OverlayClip> {
     read_extra(&sc.extra)
 }
 
+/// The overlay as this build reads `item`, when it can show it.
+fn parse(item: &Value) -> Option<OverlayClip> {
+    serde_json::from_value::<OverlayClip>(item.clone())
+        .ok()
+        .filter(OverlayClip::is_valid)
+}
+
 /// [`read`] from a sidecar's fields.
 pub fn read_extra(extra: &Map<String, Value>) -> Vec<OverlayClip> {
-    let Some(items) = extra
-        .get(KEY)
-        .and_then(|b| b.get("items"))
-        .and_then(Value::as_array)
-    else {
-        return Vec::new();
-    };
-    items
+    sidecar::block_items(extra, KEY)
         .iter()
-        .filter_map(|v| serde_json::from_value::<OverlayClip>(v.clone()).ok())
-        .filter(OverlayClip::is_valid)
+        .filter_map(parse)
         .map(|mut o| {
             o.normalise();
             o
@@ -671,45 +659,13 @@ pub fn read_extra(extra: &Map<String, Value>) -> Vec<OverlayClip> {
 }
 
 /// Writes `list` into the sidecar's fields, keeping the items this build cannot read and the
-/// block's other fields. No overlays and nothing kept removes the key; a value under the key
-/// that is not a block of this kind is left as it is when there is nothing to write.
+/// block's other fields ([`sidecar::write_block`]).
 pub fn write_extra(extra: &mut Map<String, Value>, list: &[OverlayClip]) {
-    let mut block = match extra.get(KEY) {
-        Some(Value::Object(m)) => m.clone(),
-        Some(_) if list.is_empty() => return,
-        _ => Map::new(),
-    };
-    let unknown: Vec<Value> = block
-        .get("items")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter(|v| {
-                    serde_json::from_value::<OverlayClip>((*v).clone())
-                        .ok()
-                        .is_none_or(|o| !o.is_valid())
-                })
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-    if list.is_empty() && unknown.is_empty() {
-        extra.remove(KEY);
-        return;
-    }
-    let mut items: Vec<Value> = list
+    let items = list
         .iter()
         .filter_map(|o| serde_json::to_value(o).ok())
         .collect();
-    items.extend(unknown);
-    let version = block
-        .get("version")
-        .and_then(Value::as_u64)
-        .map_or(VERSION, |v| (v as u32).max(VERSION));
-    block.insert("version".into(), Value::from(version));
-    block.insert("items".into(), Value::Array(items));
-    extra.insert(KEY.into(), Value::Object(block));
+    sidecar::write_block(extra, KEY, VERSION, items, |v| parse(v).is_none());
 }
 
 #[cfg(test)]

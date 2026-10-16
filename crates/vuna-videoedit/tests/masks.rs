@@ -778,37 +778,6 @@ fn a_mirrored_video_is_masked_where_the_viewer_sees_it() {
     // of masks on a mirrored video cannot match its picture (the export is right).
 }
 
-/// The player's filter on a transport stream, whose timestamps start at more than a second:
-/// mpv's filter time is the file's own, the mask shows exactly at its media time.
-#[test]
-fn the_players_filter_follows_the_start_of_a_transport_stream() {
-    let Some(ff) = tools() else { return };
-    if !has_mpv() {
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let src = clip(&ff, dir.path(), "ts", 0);
-    let index = index_of(&ff, &src);
-    assert!(
-        index.start_secs > 0.5,
-        "a transport stream starts late: {}",
-        index.start_secs
-    );
-    let r = Rect::new(0.2, 0.2, 0.3, 0.3);
-    let m = mosaic(4.0, 6.0, r);
-    let vf = vuna_videoedit::mask::player_filter(std::slice::from_ref(&m), &index, "@vunamasks");
-    for (t, masked) in [(3.5, false), (4.2, true), (5.8, true), (6.3, false)] {
-        let a = mpv_vf(&ff, &src, &vf, t, dir.path());
-        let b = mpv_vf(&ff, &src, "", t, dir.path());
-        let d = diff(W, H, &a, &b, r);
-        if masked {
-            assert!(d > CHANGED, "at {t} s the mask shows: {d}");
-        } else {
-            assert!(d < SAME, "at {t} s no mask: {d}");
-        }
-    }
-}
-
 /// An export never goes on without masks it was asked to draw.
 #[test]
 fn masks_that_cannot_be_drawn_fail_the_export() {

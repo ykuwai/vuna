@@ -226,9 +226,7 @@ impl Backend for Ffmpeg {
         match precision {
             Precision::Fast => Ok(()),
             Precision::Exact => {
-                let tenbit_hevc = info.codec == "hevc"
-                    && info.pix_fmt.as_deref().is_some_and(|p| p.contains("10le"));
-                if tenbit_hevc {
+                if info.codec == "hevc" && info.is_ten_bit() {
                     if !self.caps.libx265 {
                         return Err("this ffmpeg has no libx265 encoder".into());
                     }

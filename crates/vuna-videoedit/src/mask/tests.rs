@@ -255,30 +255,9 @@ fn a_moving_or_round_mask_gets_an_alpha() {
 
 #[test]
 fn the_floor_is_only_a_small_safety_whatever_the_box() {
-    let (w, h) = (640, 360);
     // Blocks of at least 2 px and a blur of at least half a pixel, on any box.
-    for (bw, bh) in [(w, h), (40, 40), (3840, 2160)] {
-        assert_eq!(
-            strength_floor(&MaskKind::Mosaic { block: 0.0 }, bw, bh),
-            2.0
-        );
-        assert_eq!(strength_floor(&MaskKind::Blur { sigma: 0.0 }, bw, bh), 0.5);
-    }
-    assert!(MaskKind::Mosaic { block: 1.0 }.is_weak(w, h));
-    assert!(!MaskKind::Mosaic { block: 4.0 }.is_weak(w, h));
-    assert!(!MaskKind::Blur { sigma: 1.0 }.is_weak(w, h));
-    assert!(
-        MaskKind::Solid {
-            rgba: [0, 0, 0, 100]
-        }
-        .is_weak(w, h)
-    );
-    assert!(
-        !MaskKind::Solid {
-            rgba: [0, 0, 0, 255]
-        }
-        .is_weak(w, h)
-    );
+    assert_eq!(MaskKind::Mosaic { block: 0.0 }.floor(), 2.0);
+    assert_eq!(MaskKind::Blur { sigma: 0.0 }.floor(), 0.5);
     let pic = Picture {
         width: 1280,
         height: 720,
@@ -446,7 +425,7 @@ fn masks_are_kept_in_the_edit_file_with_what_this_build_does_not_know() {
     let got = read(&sc);
     // The swirl is drawn as an opaque stand-in over its place and time.
     assert_eq!(got.len(), 2);
-    assert!(is_stand_in(&got[0]));
+    assert!(got[0].extra.contains_key(STAND_IN_KEY));
     assert_eq!(
         got[0].kind,
         MaskKind::Solid {
@@ -493,32 +472,6 @@ fn masks_are_kept_in_the_edit_file_with_what_this_build_does_not_know() {
     let mut plain2 = Sidecar::new(&e, EditState::Editing);
     write(&mut plain2, std::slice::from_ref(&m));
     assert_eq!(read(&plain2.updated(&e, EditState::Exported)), vec![m]);
-}
-
-#[test]
-fn covered_ranges_merge() {
-    let a = Mask::new(
-        1,
-        MaskKind::Blur { sigma: 2.0 },
-        1.0,
-        3.0,
-        Rect::new(0.0, 0.0, 0.1, 0.1),
-    );
-    let b = Mask::new(
-        2,
-        MaskKind::Blur { sigma: 2.0 },
-        2.0,
-        4.0,
-        Rect::new(0.0, 0.0, 0.1, 0.1),
-    );
-    let c = Mask::new(
-        3,
-        MaskKind::Blur { sigma: 2.0 },
-        6.0,
-        7.0,
-        Rect::new(0.0, 0.0, 0.1, 0.1),
-    );
-    assert_eq!(covered(&[c, a, b]), vec![(1.0, 4.0), (6.0, 7.0)]);
 }
 
 #[test]

@@ -14,6 +14,7 @@ use super::Ffmpeg;
 use super::run::{command, run_capture, run_ffmpeg};
 use crate::audio::{Layer, Piece};
 use crate::backend::{CancelFlag, ExportError};
+use crate::graph::fan_out;
 use crate::plan::AudioMix;
 use std::ffi::OsString;
 use std::fmt::Write;
@@ -164,17 +165,7 @@ pub fn mix_graph(mix: &AudioMix, inputs: &MixInputs, out: &str) -> MixGraph {
             Layer::Original => "o".to_string(),
             Layer::Clip(i) => format!("c{i}"),
         };
-        let sources: Vec<String> = if ps.len() > 1 {
-            let _ = write!(g, "[{input}]asplit={}", ps.len());
-            let v: Vec<String> = (0..ps.len()).map(|k| format!("{tag}s{k}")).collect();
-            for l in &v {
-                let _ = write!(g, "[{l}]");
-            }
-            g.push(';');
-            v
-        } else {
-            vec![input]
-        };
+        let sources = fan_out(&mut g, "asplit", &input, ps.len(), &format!("{tag}s"));
         for (k, (p, src)) in ps.iter().zip(&sources).enumerate() {
             let _ = write!(g, "[{src}]");
             piece_chain(&mut g, mix, p);
@@ -220,17 +211,7 @@ pub fn cut_graph(mix: &AudioMix, input: &str, prefix: &str) -> (String, Vec<Stri
     let rate = mix.rate;
     let mut g = String::new();
     let n = mix.cuts.len();
-    let sources: Vec<String> = if n > 1 {
-        let _ = write!(g, "[{input}]asplit={n}");
-        let v: Vec<String> = (0..n).map(|k| format!("{prefix}s{k}")).collect();
-        for l in &v {
-            let _ = write!(g, "[{l}]");
-        }
-        g.push(';');
-        v
-    } else {
-        vec![input.to_string()]
-    };
+    let sources = fan_out(&mut g, "asplit", input, n, &format!("{prefix}s"));
     let mut labels = Vec::new();
     let mut out_secs = 0.0;
     let mut out_samples = 0i64;
