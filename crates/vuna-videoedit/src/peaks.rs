@@ -75,17 +75,26 @@ impl PeakBuilder {
         self.push_samples(&block[..k]);
     }
 
-    /// The peaks, 0..=255 against the loudest one (or against [`FLOOR`] when all is quiet).
+    /// The peaks, 0..=255 against the 98th percentile (or against [`FLOOR`] when all is quiet).
     /// `None` when there was nothing to see.
     pub fn finish(mut self) -> Option<Peaks> {
         if self.n > 0 {
             self.out.push(self.peak);
         }
-        let top = self.out.iter().copied().max()?.max(FLOOR);
+        let max = self.out.iter().copied().max()?;
+        // Against a high percentile, not the loudest peak: one bang in a recording must not
+        // flatten the speech around it. A square root makes quiet speech readable.
+        let mut sorted = self.out.clone();
+        sorted.sort_unstable();
+        let loud = sorted[(sorted.len() * 98 / 100).min(sorted.len() - 1)];
+        let top = loud.max(FLOOR).min(max.max(FLOOR));
         let levels = self
             .out
             .iter()
-            .map(|&p| (u32::from(p) * 255 / u32::from(top)) as u8)
+            .map(|&p| {
+                let x = (f32::from(p) / f32::from(top)).min(1.0);
+                (x.sqrt() * 255.0) as u8
+            })
             .collect();
         Some(Peaks {
             bucket_secs: self.per_bucket as f64 / f64::from(self.rate),
@@ -163,7 +172,7 @@ mod tests {
         b.per_bucket = 4;
         b.push_samples(&[0, -20000, 5, 0, 100, 200, 300, 400]);
         let p = b.finish().unwrap();
-        assert_eq!(p.levels, vec![255, (400u32 * 255 / 20000) as u8]);
+        assert_eq!(p.levels, vec![255, ((400f32 / 20000.0).sqrt() * 255.0) as u8]);
     }
 
     #[test]
@@ -180,7 +189,20 @@ mod tests {
         let mut b = PeakBuilder::new(0.0, 8000, 1);
         b.per_bucket = 2;
         b.push_samples(&[100, 50]);
-        assert!(b.finish().unwrap().levels[0] < 30);
+        assert!(b.finish().unwrap().levels[0] < 90);
+    }
+
+    #[test]
+    fn one_bang_does_not_flatten_the_speech_around_it() {
+        let mut b = PeakBuilder::new(0.0, 8000, 1);
+        b.per_bucket = 1;
+        let mut s = vec![6000i16; 200];
+        s[100] = 32000;
+        b.push_samples(&s);
+        let levels = b.finish().unwrap().levels;
+        // The speech reads well above a flat line, the bang is clipped to the top.
+        assert!(levels[0] > 120, "{}", levels[0]);
+        assert_eq!(levels[100], 255);
     }
 
     #[test]

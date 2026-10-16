@@ -81,6 +81,8 @@ export global VideoSoundState {
     callback clip-delete();
     callback original-mute();
     callback record();
+    // Pick a sound file and put it at the playhead.
+    callback add-sound();
     callback stop-recording();
     callback set-take-replace(bool);
     callback set-hear-video(bool);

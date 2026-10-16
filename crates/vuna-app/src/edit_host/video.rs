@@ -684,7 +684,7 @@ impl Editor {
     fn tiles(&self, aspect: f64) -> Vec<(f64, f64, f64)> {
         let (a, b) = self.view;
         let span = (b - a).max(1e-3);
-        let tile_px = (self.strip_h * aspect).clamp(48.0, 192.0);
+        let tile_px = (self.strip_h * aspect).clamp(48.0, 480.0);
         let count = (self.strip_px / tile_px).ceil().max(1.0);
         let step = nice_step(span / count);
         let first = (a / step).floor() as i64;

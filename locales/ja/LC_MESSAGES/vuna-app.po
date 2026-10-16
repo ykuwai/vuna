@@ -5862,3 +5862,19 @@ msgstr "色（#RRGGBB または R, G, B）"
 msgctxt "MaskInspector"
 msgid "Opacity"
 msgstr "不透明度"
+
+msgctxt "EditPanel"
+msgid "Stop recording"
+msgstr "録音を止める"
+
+msgctxt "EditPanel"
+msgid "Record your voice over the chosen range"
+msgstr "選んだ範囲に声を録音"
+
+msgctxt "EditPanel"
+msgid "Record your voice from the playhead"
+msgstr "再生位置から声を録音"
+
+msgctxt "EditPanel"
+msgid "Add a sound file at the playhead"
+msgstr "再生位置に音声ファイルを追加"
