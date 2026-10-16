@@ -865,12 +865,14 @@ component EditStrip inherits Rectangle {
     property <length> clip-min: VideoEditState.ready ? 32px : 0px;
     property <length> sound-min: root.lane-min + root.clip-min;
     property <length> picture-max: max(48px, root.height - root.sound-min);
-    // The height the lanes of masks and videos over the picture want under the ruler: the picture
-    // is at least that tall when the band has the room.
-    in property <length> lanes-need;
-    out property <length> picture-h: root.sound-min == 0px ? root.height : clamp(max(root.lanes-need, VideoEditState.picture-pref > 0px ? VideoEditState.picture-pref : min(140px, root.height - 76px)), 48px, root.picture-max);
+    // The rows of the masks and of the videos over the picture: at the top of the scrolled
+    // tracks, before the sound's, so they never cover the frames.
+    in property <int> visual-rows;
+    out property <length> picture-h: root.sound-min == 0px ? root.height : clamp(VideoEditState.picture-pref > 0px ? VideoEditState.picture-pref : min(140px, root.height - 76px), 48px, root.picture-max);
     property <length> sound-h: root.height - root.picture-h;
-    property <int> rows: VideoSoundState.tracks.length;
+    property <int> rows: VideoSoundState.tracks.length + root.visual-rows;
+    // The masks' and videos' rows' height in the scrolled window (the sound's tracks start under).
+    out property <length> visual-h: root.visual-rows * root.track-h;
     out property <length> lane: root.lane-min == 0px ? 0px : (root.clip-min == 0px ? root.sound-h : clamp(root.sound-h / (max(1, root.rows) + 1), root.lane-min, min(48px, root.sound-h - root.clip-min)));
     // The clip tracks' window, a track's height (at least 32 px; tall when there are few), the
     // room they need (a row for the + under the last), and the scroll kept within it.
@@ -1165,6 +1167,7 @@ component EditStrip inherits Rectangle {
         tracks-y: root.tracks-y;
         tracks-h: root.tracks-h;
         track-h: root.track-h;
+        visual-h: root.visual-h;
         scroll: root.scroll;
         focus-keys => {
             root.focus-keys();
@@ -1697,6 +1700,8 @@ export component EditPanel inherits Rectangle {
         track-h: strip.track-h;
         scroll: strip.scroll;
         max-scroll: strip.max-scroll;
+        mask-rows: root.mask-lanes;
+        overlay-rows: root.overlay-lanes;
         focus-keys => {
             root.focus-keys();
         }
@@ -1708,7 +1713,7 @@ export component EditPanel inherits Rectangle {
         width: parent.width - 24px - root.head-w;
         height: parent.height - self.y - 12px - 20px;
         visible: VideoEditState.state == 1;
-        lanes-need: root.lane-rows > 0 ? 22px + root.lane-rows * 14px : 0px;
+        visual-rows: root.lane-rows;
         focus-keys => {
             root.focus-keys();
         }
@@ -1717,27 +1722,50 @@ export component EditPanel inherits Rectangle {
         }
     }
 
-    // The masks' lanes along the top of the strip under its ruler, then the videos' lanes: they
-    // share the picture's height, a lane 10 to 18 px high (masks) or 12 to 22 px (videos).
+    // The masks' lanes, then the videos' lanes over the picture: rows at the top of the scrolled
+    // tracks under the picture (before the sound's), as tall as a track and scrolled with them,
+    // so they never cover the frames. Their names are in the header column (videotracks.slint).
     property <int> mask-lanes: VideoEditState.state == 1 && MaskState.count > 0 ? max(1, MaskState.lanes) : 0;
     property <int> overlay-lanes: VideoEditState.state == 1 && OverlayState.count > 0 ? max(1, OverlayState.lanes) : 0;
     property <int> lane-rows: root.mask-lanes + root.overlay-lanes;
-    // The room under the ruler, one height for every lane (8 to 18 px), and what does not fit
-    // is cut off at the picture's bottom (a taller band or picture shows it), never over the sound.
-    property <length> lane-room: max(0px, strip.picture-h - 22px);
-    property <length> mask-lane-h: clamp(root.lane-room / max(1, root.lane-rows), 8px, 18px);
-    property <length> mask-block: root.mask-lanes * root.mask-lane-h + (root.mask-lanes > 0 ? 2px : 0px);
-    // The masks' lanes, and the chosen mask's panel.
-    if root.mask-lanes > 0: MaskLane {
+    if root.lane-rows > 0: Rectangle {
         x: strip.x;
-        y: strip.y + 18px;
-        width: strip.width;
-        lane-h: root.mask-lane-h;
-        height: min(root.mask-lanes * root.mask-lane-h, root.lane-room);
-        view-start: VideoEditState.view-start;
-        view-end: VideoEditState.view-end;
-        focus-keys => {
-            root.focus-keys();
+        y: strip.y + strip.tracks-y;
+        // Short of the strip's scroll bar, which stays usable beside them.
+        width: strip.width - (strip.max-scroll > 0 ? 14px : 0px);
+        height: strip.tracks-h;
+        clip: true;
+        // The wheel over these rows scrolls the tracks too (the lanes pass it on).
+        TouchArea {
+            scroll-event(e) => {
+                if strip.max-scroll > 0 && e.delta-y != 0 && abs(e.delta-y) >= abs(e.delta-x) {
+                    VideoSoundState.lanes-scroll = clamp(strip.scroll - e.delta-y, 0, strip.max-scroll);
+                    return accept;
+                }
+                reject
+            }
+        if root.mask-lanes > 0: MaskLane {
+            y: -strip.scroll;
+            width: strip.width;
+            lane-h: strip.track-h;
+            height: root.mask-lanes * strip.track-h;
+            view-start: VideoEditState.view-start;
+            view-end: VideoEditState.view-end;
+            focus-keys => {
+                root.focus-keys();
+            }
+        }
+        if root.overlay-lanes > 0: OverlayLanes {
+            y: root.mask-lanes * strip.track-h - strip.scroll;
+            width: strip.width;
+            lane-h: strip.track-h;
+            height: root.overlay-lanes * strip.track-h;
+            view-start: VideoEditState.view-start;
+            view-end: VideoEditState.view-end;
+            focus-keys => {
+                root.focus-keys();
+            }
+        }
         }
     }
     if MaskState.has-selected && !VideoEditState.sheet-open: MaskInspector {
@@ -1748,21 +1776,7 @@ export component EditPanel inherits Rectangle {
         }
     }
 
-    // The videos over the picture: their lanes under the masks', and the chosen one's panel
-    // (above the band, or at the pointer after a right click on its bar).
-    if VideoEditState.state == 1 && OverlayState.count > 0: OverlayLanes {
-        property <length> top: 18px + root.mask-block;
-        x: strip.x;
-        y: strip.y + self.top;
-        width: strip.width;
-        lane-h: root.mask-lane-h;
-        height: max(0px, min(self.lane-h * max(1, OverlayState.lanes), strip.picture-h - self.top - 2px));
-        view-start: VideoEditState.view-start;
-        view-end: VideoEditState.view-end;
-        focus-keys => {
-            root.focus-keys();
-        }
-    }
+    // The chosen video's panel (above the band, or at the pointer after a right click on its bar).
     if OverlayState.has-selected && !VideoEditState.sheet-open && !OverlayState.menu-open: OverlayInspector {
         x: 12px;
         y: -self.height - 8px;
