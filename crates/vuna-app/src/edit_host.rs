@@ -101,6 +101,9 @@ pub enum EditKey {
     EndHere,
     KeyframePrev,
     KeyframeNext,
+    /// One frame back or on (the band's frame buttons, and Left / Right while editing).
+    FramePrev,
+    FrameNext,
     Undo,
     Redo,
     Preview,

@@ -142,6 +142,9 @@ export global VideoEditState {
     callback end-here();
     callback prev-keyframe();
     callback next-keyframe();
+    // One frame back or on.
+    callback prev-frame();
+    callback next-frame();
     callback undo();
     callback redo();
     callback preview();
@@ -415,7 +418,7 @@ component ExportSheet inherits PopupSurface {
         spacing: Theme.gap-m;
 
         Text {
-            text: VideoEditState.job == 1 ? @tr("Writing the copy") : VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Copy written") : @tr("Write a copy");
+            text: VideoEditState.job == 1 ? @tr("Exporting") : VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Exported") : @tr("Export");
             color: Theme.text;
             font-size: Theme.font-lead;
             font-weight: 600;
@@ -425,7 +428,7 @@ component ExportSheet inherits PopupSurface {
         if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
             spacing: 2px;
             Text {
-                text: @tr("Using {0} part, {1} in all" | "Using {0} parts, {1} in all" % VideoEditState.kept-count, VideoEditState.kept-count, VideoEditState.result-length);
+                text: VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.result-length, VideoEditState.full-length) : @tr("Length: {0}", VideoEditState.result-length);
                 color: Theme.text;
                 font-size: Theme.font-body;
             }
@@ -648,7 +651,7 @@ component ExportSheet inherits PopupSurface {
             }
             if VideoEditState.job == 0 || VideoEditState.job >= 4: PillButton {
                 kind: PillKind.filled;
-                text: @tr("Write the copy");
+                text: @tr("Export");
                 pill-height: 32px;
                 pad: 32px;
                 enabled: (VideoEditState.changed || MaskState.count > 0) && VideoEditState.ready;
@@ -1485,7 +1488,7 @@ export component EditPanel inherits Rectangle {
         }
         if root.width >= 700px: Tool {
             icon: Icons.keyframe-prev;
-            tip: @tr("Previous keyframe");
+            tip: @tr("Previous cut point (keyframe): a fast export cuts exactly here");
             key: KeyHints.edit-key-prev;
             enabled: VideoEditState.ready;
             clicked => {
@@ -1494,8 +1497,28 @@ export component EditPanel inherits Rectangle {
             }
         }
         if root.width >= 700px: Tool {
+            icon: Icons.chevron-left;
+            tip: @tr("Previous frame");
+            key: KeyHints.edit-frame-prev;
+            enabled: VideoEditState.ready;
+            clicked => {
+                VideoEditState.prev-frame();
+                root.focus-keys();
+            }
+        }
+        if root.width >= 700px: Tool {
+            icon: Icons.chevron-right;
+            tip: @tr("Next frame");
+            key: KeyHints.edit-frame-next;
+            enabled: VideoEditState.ready;
+            clicked => {
+                VideoEditState.next-frame();
+                root.focus-keys();
+            }
+        }
+        if root.width >= 700px: Tool {
             icon: Icons.keyframe-next;
-            tip: @tr("Next keyframe");
+            tip: @tr("Next cut point (keyframe): a fast export cuts exactly here");
             key: KeyHints.edit-key-next;
             enabled: VideoEditState.ready;
             clicked => {
@@ -1520,7 +1543,7 @@ export component EditPanel inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             vertical-alignment: center;
-            text: VideoEditState.modified ? @tr("Using {0} part, {1} in all (the original is {2})" | "Using {0} parts, {1} in all (the original is {2})" % VideoEditState.kept-count, VideoEditState.kept-count, VideoEditState.kept-length, VideoEditState.full-length) : "";
+            text: VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.kept-length, VideoEditState.full-length) : "";
             color: Theme.text-muted;
             font-size: Theme.font-label;
             overflow: elide;
@@ -1548,9 +1571,9 @@ export component EditPanel inherits Rectangle {
         }
         PillButton {
             kind: PillKind.filled;
-            text: @tr("Write a copy…");
-            icon: Icons.copy;
-            tip: @tr("Opens the details first. A new file is written next to the original, which is never overwritten.");
+            text: @tr("Export…");
+            icon: Icons.export-out;
+            tip: @tr("Open the export settings");
             pill-height: 34px;
             pad: 28px;
             enabled: VideoEditState.ready && (VideoEditState.changed || VideoEditState.job != 0 || MaskState.count > 0);

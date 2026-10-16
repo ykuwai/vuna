@@ -1104,6 +1104,7 @@ impl App {
         }
         let mut seek: Option<f64> = None;
         let mut play: Option<bool> = None;
+        let mut step: Option<bool> = None;
         match key {
             EditKey::Split => {
                 let at = e.snapped(position);
@@ -1159,6 +1160,11 @@ impl App {
             }
             EditKey::StartHere => e.mark_range_start(position),
             EditKey::EndHere => e.keep_range_to(position),
+            // A frame step pauses the player (mpv's own frame stepping), so a preview ends.
+            EditKey::FramePrev | EditKey::FrameNext => {
+                e.previewing = false;
+                step = Some(key == EditKey::FrameNext);
+            }
             EditKey::KeyframePrev | EditKey::KeyframeNext => {
                 let (before, after) = neighbour_keyframes(position, &e.keyframes);
                 seek = if key == EditKey::KeyframePrev {
@@ -1223,6 +1229,9 @@ impl App {
         }
         if let Some(t) = seek {
             self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
+        }
+        if let Some(forward) = step {
+            self.apply(PlayerCommand::FrameStep { forward });
         }
         match play {
             Some(true) if paused => self.apply(PlayerCommand::Play),
@@ -2312,6 +2321,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_end_here(handle(app, |a| a.video_edit_key(EditKey::EndHere)));
     st.on_prev_keyframe(handle(app, |a| a.video_edit_key(EditKey::KeyframePrev)));
     st.on_next_keyframe(handle(app, |a| a.video_edit_key(EditKey::KeyframeNext)));
+    st.on_prev_frame(handle(app, |a| a.video_edit_key(EditKey::FramePrev)));
+    st.on_next_frame(handle(app, |a| a.video_edit_key(EditKey::FrameNext)));
     st.on_undo(handle(app, |a| a.video_edit_key(EditKey::Undo)));
     st.on_redo(handle(app, |a| a.video_edit_key(EditKey::Redo)));
     st.on_preview(handle(app, |a| a.video_edit_key(EditKey::Preview)));
