@@ -1,6 +1,7 @@
 //! Writing a new file safely: the bytes go to a temporary name in the same directory, are
 //! flushed to disk, and only then appear under the final name. A crash leaves either nothing or
-//! a stray temporary file, never a half written picture. An existing file is never replaced.
+//! a stray temporary file, never a half written picture. A user's file is never replaced
+//! ([`write_new_file_atomic`]); only the app's own small files are, with [`replace_file_atomic`].
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
