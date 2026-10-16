@@ -66,6 +66,7 @@ fn plan_of(streams: Vec<StreamPlan>) -> ExportPlan {
         identity: false,
         audio_mix: None,
         masks: Vec::new(),
+        overlays: Vec::new(),
     }
 }
 

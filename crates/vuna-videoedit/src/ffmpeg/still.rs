@@ -1,9 +1,14 @@
 //! One decoded frame of the source, upright as it is shown, for the masks' colour picker. It
 //! comes from the file itself, not from the player, whose picture already has the masks on it.
+//! Small frames of a video placed over the picture, for its bar on the strip, and what is known
+//! about such a video's file.
 
 use super::Ffmpeg;
-use super::run::{command, run_stream};
+use super::run::{command, run_capture, run_stream};
 use crate::backend::{CancelFlag, ExportError};
+use crate::index::{MediaIndex, StreamKind};
+use crate::overlay::OverlayMedia;
+use std::ffi::OsString;
 use std::path::Path;
 
 /// A frame as packed 8 bit RGB.
@@ -41,6 +46,30 @@ impl RgbFrame {
         }
         (n > 0).then(|| sum.map(|s| ((s + n / 2) / n) as u8))
     }
+}
+
+/// The facts of a video placed over the picture, from its index (no packets needed).
+pub(crate) fn media_of(index: &MediaIndex) -> Option<OverlayMedia> {
+    let v = index.main_video()?;
+    let s = &index.streams[v];
+    let start = index.start_secs;
+    let audio = index
+        .streams
+        .iter()
+        .find(|a| a.kind == Some(StreamKind::Audio) && !a.attached_pic);
+    let audio_offset = audio
+        .and_then(|a| Some(a.time_base?.secs(a.start_pts?) - start))
+        .filter(|o| o.is_finite() && o.abs() < 10.0)
+        .unwrap_or(0.0);
+    Some(OverlayMedia {
+        width: s.width.filter(|w| *w > 0)?,
+        height: s.height.filter(|h| *h > 0)?,
+        rotation: s.rotation.unwrap_or(0.0),
+        duration: index.duration_secs.max(0.0),
+        start,
+        has_audio: audio.is_some(),
+        audio_offset,
+    })
 }
 
 /// Reads a binary PPM (`P6`, 8 bit).
@@ -87,27 +116,77 @@ impl Ffmpeg {
         secs: f64,
         cancel: &CancelFlag,
     ) -> Result<RgbFrame, ExportError> {
+        self.frame_scaled(path, secs, None, cancel)
+    }
+
+    /// [`Ffmpeg::frame_at`] at most `width` pixels wide (its proportions kept).
+    pub fn small_frame_at(
+        &self,
+        path: &Path,
+        secs: f64,
+        width: u32,
+        cancel: &CancelFlag,
+    ) -> Result<RgbFrame, ExportError> {
+        self.frame_scaled(path, secs, Some(width.max(2)), cancel)
+    }
+
+    /// What a video placed over the picture is: its picture's size and turn, its length and
+    /// start, its sound. An error when it has no picture.
+    pub fn overlay_media(
+        &self,
+        path: &Path,
+        cancel: &CancelFlag,
+    ) -> Result<OverlayMedia, ExportError> {
+        let args: Vec<OsString> = [
+            "-v",
+            "error",
+            "-show_format",
+            "-show_streams",
+            "-of",
+            "json",
+        ]
+        .iter()
+        .map(OsString::from)
+        .chain([path.into()])
+        .collect();
+        let json = run_capture(&self.ffprobe, &args, cancel).map_err(|e| match e {
+            ExportError::Cancelled => e,
+            ExportError::Ffmpeg { log, .. } => ExportError::Probe(log),
+            other => ExportError::Probe(other.to_string()),
+        })?;
+        let index =
+            MediaIndex::from_ffprobe(&json, "").map_err(|e| ExportError::Probe(e.to_string()))?;
+        media_of(&index).ok_or_else(|| ExportError::Probe("the file has no picture".into()))
+    }
+
+    fn frame_scaled(
+        &self,
+        path: &Path,
+        secs: f64,
+        width: Option<u32>,
+        cancel: &CancelFlag,
+    ) -> Result<RgbFrame, ExportError> {
         let mut cmd = command(&self.ffmpeg);
         cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-ss"])
             .arg(format!("{:.6}", secs.max(0.0)))
             .arg("-i")
             .arg(path)
-            .args([
-                "-map",
-                "0:v:0",
-                "-an",
-                "-sn",
-                "-dn",
-                "-frames:v",
-                "1",
-                "-f",
-                "image2pipe",
-                "-c:v",
-                "ppm",
-                "-pix_fmt",
-                "rgb24",
-                "-",
-            ]);
+            .args(["-map", "0:v:0", "-an", "-sn", "-dn"]);
+        if let Some(w) = width {
+            cmd.arg("-vf")
+                .arg(format!("scale='min({w},iw)':-2:flags=bilinear"));
+        }
+        cmd.args([
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "ppm",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ]);
         let mut bytes: Vec<u8> = Vec::new();
         run_stream(&mut cmd, cancel, &mut |b| bytes.extend_from_slice(b))?;
         parse_ppm(&bytes).ok_or_else(|| ExportError::Probe("no frame was decoded".into()))

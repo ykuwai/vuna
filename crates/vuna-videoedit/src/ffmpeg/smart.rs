@@ -11,6 +11,12 @@
 //! frame of the picture decoded once (with the masks that cover it), held with `tpad` for the
 //! tail's frames (or filled black first), encoded exactly like the other re-encoded pieces so
 //! the join is as clean as theirs.
+//!
+//! Videos placed over the picture are drawn on the re-encoded pieces they touch (the tail's
+//! included): each is one more input of that piece's run (`-noautorotate`, seeked to a little
+//! before the part needed without dropping the frames before the seek point, so a frame that is
+//! held through a still stretch is there), and the piece's filters become a `-filter_complex`
+//! whose last label is mapped.
 
 use super::command;
 use super::locate::Caps;
@@ -120,6 +126,15 @@ impl Frames {
     }
 }
 
+/// What a re-encoded piece draws: a simple chain (`-vf`), or a graph over more inputs (the
+/// overlays, given with their options) whose output is `[vout]`.
+#[derive(Default)]
+struct Filters {
+    vf: Option<String>,
+    graph: Option<String>,
+    inputs: Vec<OsString>,
+}
+
 /// One piece of the video, ready to be written.
 enum Piece {
     Encode {
@@ -127,8 +142,8 @@ enum Piece {
         first: f64,
         frames: usize,
         duration: f64,
-        /// The masks drawn on this piece (`-vf`), when any covers part of it.
-        filters: Option<String>,
+        /// The masks and overlays drawn on this piece.
+        filters: Filters,
     },
     Copy {
         range: PacketRange,
@@ -137,14 +152,13 @@ enum Piece {
         seek: Option<f64>,
         duration: f64,
     },
-    /// The frame at `first` held for `frames` frames (`duration` long), black when `black`.
+    /// The frame at `first` held for `frames` frames (`duration` long), black when `black`, with
+    /// the overlays from `start` on the timeline drawn over it.
     Tail {
         first: f64,
         frames: usize,
         duration: f64,
-        black: bool,
-        /// The masks drawn on that frame, when any covers it.
-        masks: Option<String>,
+        filters: Filters,
     },
 }
 
@@ -183,13 +197,17 @@ fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Vec<Piece> {
                 let duration = frames.time_or_end(i1) - first;
                 // The piece's frames start at 0 (`setpts`), so a mask's media time is `t + first`.
                 // These frames keep the coded orientation (`-noautorotate`).
-                let filters = crate::mask::filter_chain(
+                let masks = crate::mask::filter_chain(
                     &plan.masks,
                     &crate::mask::Picture::coded(&index.streams[v]),
                     first,
                     Some((first - EPS, first + duration)),
-                )
-                .map(|chain| format!("setpts=PTS-STARTPTS,{chain}"));
+                );
+                let base = match &masks {
+                    Some(chain) => format!("setpts=PTS-STARTPTS,{chain}"),
+                    None => "setpts=PTS-STARTPTS".to_string(),
+                };
+                let filters = with_overlays(plan, index, v, base, masks.is_some(), first, duration);
                 out.push(Piece::Encode {
                     first,
                     frames: i1 - i0,
@@ -219,6 +237,7 @@ fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Vec<Piece> {
                 frames: n,
                 secs,
                 black,
+                start,
                 ..
             } => {
                 // The last frame shown before `at`.
@@ -232,17 +251,89 @@ fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Vec<Piece> {
                     first,
                     Some((first - EPS, first + EPS)),
                 );
+                let frames = (*n).max(1);
+                let base = tail_filters(frames, *black, masks.as_deref());
+                let filters = with_overlays(plan, index, v, base, true, *start, *secs);
                 out.push(Piece::Tail {
                     first,
-                    frames: (*n).max(1),
+                    frames,
                     duration: *secs,
-                    black: *black,
-                    masks,
+                    filters,
                 });
             }
         }
     }
     out
+}
+
+/// The filters of a re-encoded piece: `base` (a chain whose frames start at 0, which is `from`
+/// on the timeline; `needed` when it must run even without overlays), and the overlays shown in
+/// `[from, from + duration)` drawn over it, each one more input.
+fn with_overlays(
+    plan: &ExportPlan,
+    index: &MediaIndex,
+    v: usize,
+    base: String,
+    needed: bool,
+    from: f64,
+    duration: f64,
+) -> Filters {
+    let to = from + duration;
+    let shown: Vec<&crate::overlay::OverlayClip> = crate::overlay::drawing_order(&plan.overlays)
+        .into_iter()
+        .filter(|o| o.at < to - EPS && o.end() > from + EPS)
+        .collect();
+    if shown.is_empty() {
+        return Filters {
+            vf: needed.then_some(base),
+            ..Filters::default()
+        };
+    }
+    let mut inputs: Vec<OsString> = Vec::new();
+    let mut sources = Vec::new();
+    for (k, o) in shown.iter().enumerate() {
+        // The overlay's source time at the piece's start; read from a little before, from the
+        // keyframe before that (`-noaccurate_seek` keeps those frames, their times stay the
+        // source's minus the seek). No `-t`: it would count from that keyframe; the graph's
+        // `trim` ends the input instead.
+        let need = o.source_in + (from - o.at).max(0.0);
+        let seek = (need - 0.5).max(0.0);
+        push(
+            &mut inputs,
+            &[
+                "-noautorotate",
+                "-noaccurate_seek",
+                "-ss",
+                &format!("{seek:.6}"),
+                "-i",
+            ],
+        );
+        inputs.push(o.file.clone().into());
+        sources.push(crate::overlay::Source {
+            clip: o,
+            input: format!("[{}:v:0]", k + 1),
+            shift: seek,
+        });
+    }
+    let pic = crate::mask::Picture::coded(&index.streams[v]);
+    let chain = crate::overlay::labelled_chain(
+        &sources,
+        &pic,
+        from,
+        Some((from, to)),
+        "[base]",
+        "[vout]",
+        "ov",
+    );
+    let graph = match chain {
+        Some(chain) => format!("[0:{v}]{base}[base];{chain}"),
+        None => format!("[0:{v}]{base}[vout]"),
+    };
+    Filters {
+        vf: None,
+        graph: Some(graph),
+        inputs,
+    }
 }
 
 /// The filters of a tail piece: its first frame alone, from time 0, masked, filled black when
@@ -275,7 +366,7 @@ fn encode_args(
     out: &Path,
     first: f64,
     frames: usize,
-    filters: Option<&str>,
+    filters: &Filters,
 ) -> Vec<OsString> {
     let info = &index.streams[v];
     let mut a = Vec::new();
@@ -287,9 +378,14 @@ fn encode_args(
     );
     a.push("-i".into());
     a.push(source.into());
-    push(&mut a, &["-map", &format!("0:{v}"), "-an", "-sn", "-dn"]);
+    a.extend(filters.inputs.iter().cloned());
+    match &filters.graph {
+        Some(g) => push(&mut a, &["-filter_complex", g, "-map", "[vout]"]),
+        None => push(&mut a, &["-map", &format!("0:{v}")]),
+    }
+    push(&mut a, &["-an", "-sn", "-dn"]);
     push(&mut a, &["-frames:v", &frames.to_string()]);
-    if let Some(f) = filters {
+    if let Some(f) = &filters.vf {
         push(&mut a, &["-vf", f]);
     }
     push(
@@ -496,15 +592,7 @@ pub(super) fn run(
                         piece: encoded,
                         of: encodes,
                     },
-                    encode_args(
-                        index,
-                        v,
-                        &request.source,
-                        &path,
-                        *first,
-                        *frames,
-                        filters.as_deref(),
-                    ),
+                    encode_args(index, v, &request.source, &path, *first, *frames, filters),
                 )
             }
             Piece::Copy {
@@ -519,8 +607,7 @@ pub(super) fn run(
             Piece::Tail {
                 first,
                 frames,
-                black,
-                masks,
+                filters,
                 ..
             } => {
                 encoded += 1;
@@ -529,15 +616,7 @@ pub(super) fn run(
                         piece: encoded,
                         of: encodes,
                     },
-                    encode_args(
-                        index,
-                        v,
-                        &request.source,
-                        &path,
-                        *first,
-                        *frames,
-                        Some(&tail_filters(*frames, *black, masks.as_deref())),
-                    ),
+                    encode_args(index, v, &request.source, &path, *first, *frames, filters),
                 )
             }
         };

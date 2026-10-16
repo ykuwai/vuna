@@ -1,9 +1,10 @@
-//! Plans with a tail: a clip of the sound runs on past the end of the video, so the output gets
-//! more picture after its last frame.
+//! Plans with a tail: a clip of the sound or a video placed over the picture runs on past the end
+//! of the video, so the output gets more picture after its last frame.
 //!
 //! The rules, on top of the plan without it (each has a unit test in `tail_tests.rs`):
-//! - The tail exists when the edit's sound changes something and a heard clip ends more than
-//!   half a frame after where the tail starts ([`crate::tail::sound_end`]). It starts on the
+//! - The tail exists when the edit's sound changes something and a heard clip ends, or an
+//!   overlay ends ([`crate::overlay::picture_end`]), more than half a frame after where the tail
+//!   starts ([`crate::tail::sound_end`]). It starts on the
 //!   timeline where the picture of the output ends when the last kept range reaches the end of
 //!   the video (its effective end), else at the end of the video: what lies between is removed.
 //! - Its length is whole frames of the source's frame duration, rounded up, so the sound is
@@ -16,14 +17,17 @@
 //!   then, an identity plan is made again as a plain cut. The tail piece is re-encoded with the
 //!   same encoder settings as smart mode's pieces and joined after them.
 //! - The picture of the tail is the last frame of the output as exported (masks drawn on that
-//!   frame are held with it); masks are not drawn anywhere else in the tail.
+//!   frame are held with it); masks are not drawn anywhere else in the tail. Overlays are drawn
+//!   over it as on the rest of the timeline: the tail's first frame is at its `start`.
 //! - The sound: the mix's timeline runs to the tail's end, the original sound stops at the end of
 //!   the source, and the tail's span `[start, start + length)` is one more cut after the kept
-//!   ranges. Other sound tracks (copied as they are) end with the picture of the video.
+//!   ranges. A sound that is not made again otherwise (an overlay alone runs on, the source's
+//!   sound unchanged) is made again so that it runs on too, silent after the original. Other
+//!   sound tracks (copied as they are) end with the picture of the video.
 
 use super::{
-    ExportPlan, MIX_BYTES_PER_SEC, PlanError, PlanOptions, Precision, StreamKind, Video,
-    VideoPiece, check_smart, plan_impl,
+    AudioMix, ExportPlan, MIX_BYTES_PER_SEC, PlanError, PlanOptions, Precision, StreamKind, Video,
+    VideoPiece, audio_positions, check_smart, mix_format, plan_impl,
 };
 use crate::index::MediaIndex;
 use crate::tail::{TailMode, sound_end};
@@ -69,15 +73,19 @@ pub(super) fn extend(
     options: &PlanOptions,
     plan: ExportPlan,
 ) -> Result<ExportPlan, PlanError> {
-    let Some(audio) = options.audio.as_ref().filter(|a| a.changes_sound()) else {
+    let audio = options.audio.as_ref().filter(|a| a.changes_sound());
+    let end = audio
+        .map_or(0.0, sound_end)
+        .max(crate::overlay::picture_end(&options.overlays));
+    if end <= 0.0 {
         return Ok(plan);
-    };
+    }
     let v = index.main_video().ok_or(PlanError::NoVideo)?;
     let vtb = index.streams[v].time_base.ok_or(PlanError::NoVideo)?;
     let vid = Video::new(&index.packets[v], vtb);
     let video_end = index.media_secs(v, index.presentation_end(v).unwrap_or(vid.end_all));
     let frame = index.frame_duration().unwrap_or(1.0 / 30.0);
-    let Some(tail) = span(&plan, video_end, sound_end(audio), frame) else {
+    let Some(tail) = span(&plan, video_end, end, frame) else {
         return Ok(plan);
     };
     if options.precision != Precision::Exact {
@@ -111,8 +119,29 @@ pub(super) fn extend(
         secs: tail.secs,
         out_start: p.duration,
         black: options.tail_mode == TailMode::Black,
+        start: tail.start,
     });
     p.duration += tail.secs;
+    // The sound runs on as long as the picture: a sound copied as it is is made again.
+    if p.audio_mix.is_none()
+        && let Some(&pos) = audio_positions(index, options).first()
+    {
+        let (rate, layout) = mix_format(index, Some(pos));
+        let stream = index.streams[pos].index;
+        p.streams.retain(|s| s.stream != stream);
+        p.audio_mix = Some(AudioMix {
+            stream: Some(stream),
+            timeline: options.audio.clone().unwrap_or_default(),
+            duration: index.duration_secs,
+            original_end: None,
+            rate,
+            layout,
+            start_secs: index.start_secs,
+            cuts: p.kept.iter().map(|k| k.effective).collect(),
+        });
+        // The mix reads the source's sound from its start.
+        p.seek_to = None;
+    }
     if let Some(m) = p.audio_mix.as_mut() {
         let end = tail.start + tail.secs;
         if end > m.duration {

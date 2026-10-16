@@ -148,13 +148,15 @@ pub(super) fn ordered_streams(plan: &ExportPlan) -> Vec<&StreamPlan> {
 }
 
 /// The input options shared by every mode: the source, then the chapter file when there is one,
-/// then the clip files of the sound's mix (`clips`, from input 1 or 2 on).
+/// then the clip files of the sound's mix (`clips`, from input 1 or 2 on), then `more` (inputs
+/// with their own options: the videos placed over the picture).
 fn inputs(
     args: &mut Vec<OsString>,
     source: &Path,
     seek_to: Option<f64>,
     chapters: Option<&Path>,
     clips: &[PathBuf],
+    more: &[OsString],
 ) {
     push(args, &["-copyts"]);
     if let Some(ss) = seek_to {
@@ -170,6 +172,7 @@ fn inputs(
         args.push("-i".into());
         args.push(c.into());
     }
+    args.extend(more.iter().cloned());
     if chapters.is_some() {
         push(args, &["-map_chapters", "1"]);
     } else {
@@ -284,7 +287,7 @@ pub fn fast_args(
     let first_clip = 1 + usize::from(chapters.is_some());
     let mixed = mix_filter(plan, 0, first_clip);
     let clips = mixed.as_ref().map_or(&[][..], |m| m.1.as_slice());
-    inputs(&mut args, source, plan.seek_to, chapters, clips);
+    inputs(&mut args, source, plan.seek_to, chapters, clips, &[]);
     match &mixed {
         Some((graph, _)) => {
             push(&mut args, &["-filter_complex", graph]);
@@ -397,9 +400,94 @@ fn pix_fmt(info: &StreamInfo) -> &'static str {
     }
 }
 
+/// The videos placed over the picture in an exact export: inputs of their own (options and all),
+/// drawn over the source's frames up to the end of the video (`body`) and again over the tail
+/// (`tail`) when they reach into it.
+struct ExactOverlays<'a> {
+    args: Vec<OsString>,
+    body: Vec<crate::overlay::Source<'a>>,
+    tail: Vec<crate::overlay::Source<'a>>,
+}
+
+/// The tail of a plan: where it starts on the timeline and in the output, and how long it is.
+fn tail_of(plan: &ExportPlan) -> Option<(f64, f64, f64)> {
+    plan.video_pieces.iter().find_map(|p| match p {
+        VideoPiece::Tail {
+            start,
+            out_start,
+            secs,
+            ..
+        } => Some((*start, *out_start, *secs)),
+        _ => None,
+    })
+}
+
+/// The end of the source's picture, media seconds.
+fn video_end(index: &MediaIndex, video: usize) -> f64 {
+    index
+        .presentation_end(video)
+        .map_or(index.duration_secs, |e| index.media_secs(video, e))
+}
+
+/// The overlays' inputs, from input `first` on. With `-copyts` an input's frames keep their own
+/// times: the overlay's source time plus its start.
+fn exact_overlays<'a>(
+    plan: &'a ExportPlan,
+    index: &MediaIndex,
+    video: usize,
+    first: usize,
+) -> ExactOverlays<'a> {
+    let end = video_end(index, video);
+    let tail = tail_of(plan);
+    let mut out = ExactOverlays {
+        args: Vec::new(),
+        body: Vec::new(),
+        tail: Vec::new(),
+    };
+    let mut n = first;
+    for o in crate::overlay::drawing_order(&plan.overlays) {
+        let mut add = |from: f64, list: &mut Vec<crate::overlay::Source<'a>>| {
+            let seek = (o.source_in + (from - o.at).max(0.0) - 0.5).max(0.0);
+            push(
+                &mut out.args,
+                &[
+                    "-noautorotate",
+                    "-noaccurate_seek",
+                    "-ss",
+                    &format!("{seek:.6}"),
+                    "-i",
+                ],
+            );
+            out.args.push(o.file.clone().into());
+            list.push(crate::overlay::Source {
+                clip: o,
+                input: format!("[{n}:v:0]"),
+                shift: -o.media.start,
+            });
+            n += 1;
+        };
+        if o.at < end {
+            add(o.at, &mut out.body);
+        }
+        if let Some((start, _, secs)) = tail
+            && o.at < start + secs
+            && o.end() > start
+        {
+            add(start, &mut out.tail);
+        }
+    }
+    out
+}
+
 /// The `-filter_complex` graph that keeps the plan's ranges: every range of the video and of each
 /// selected audio stream is cut with `trim` and joined by `concat`. Outputs `[v]`, `[a0]`, ...
-fn exact_graph(plan: &ExportPlan, index: &MediaIndex, video: usize, first_clip: usize) -> String {
+fn exact_graph(
+    plan: &ExportPlan,
+    index: &MediaIndex,
+    video: usize,
+    first_clip: usize,
+    overlays: &ExactOverlays<'_>,
+) -> String {
     let n = plan.kept.len();
     let audio = exact_audio(plan);
     let offset = index.start_secs;
@@ -436,6 +524,23 @@ fn exact_graph(plan: &ExportPlan, index: &MediaIndex, video: usize, first_clip: 
             "vmask".to_string()
         }
         None => format!("0:{video}"),
+    };
+    // Then the overlays, over the source's own frames up to the end of the video.
+    let video_input = match crate::overlay::labelled_chain(
+        &overlays.body,
+        &crate::mask::Picture::displayed(&index.streams[video]),
+        -offset,
+        Some((-1e9, video_end(index, video))),
+        &format!("[{video_input}]"),
+        "[vover]",
+        "oa",
+    ) {
+        Some(chain) => {
+            g.push_str(&chain);
+            g.push(';');
+            "vover".to_string()
+        }
+        None => video_input,
     };
     let sources: Vec<(String, &str, &str, &str, String)> =
         std::iter::once((video_input, "split", "trim", "setpts", "v".to_string()))
@@ -502,7 +607,22 @@ fn exact_graph(plan: &ExportPlan, index: &MediaIndex, video: usize, first_clip: 
         } else {
             "stop_mode=clone"
         };
-        g.push_str(&format!(";[vbody]tpad={pad}:stop={frames}[v]"));
+        // The overlays over the tail: its first frame is `start` on the timeline.
+        let over = tail_of(plan).and_then(|(start, out_start, secs)| {
+            crate::overlay::labelled_chain(
+                &overlays.tail,
+                &crate::mask::Picture::displayed(&index.streams[video]),
+                start - out_start,
+                Some((start, start + secs)),
+                "[vpad]",
+                "[v]",
+                "ob",
+            )
+        });
+        match over {
+            Some(chain) => g.push_str(&format!(";[vbody]tpad={pad}:stop={frames}[vpad];{chain}")),
+            None => g.push_str(&format!(";[vbody]tpad={pad}:stop={frames}[v]")),
+        }
         for k in (0..audio.len()).filter(|&k| tailed(k)) {
             g.push_str(&format!(";[a{k}body][a{k}t{n}]concat=n=2:v=0:a=1[a{k}]"));
         }
@@ -553,12 +673,13 @@ pub(super) fn exact_args(
     let mut args = Vec::new();
     let first_clip = 1 + usize::from(chapters.is_some());
     let clips = mix_filter(plan, 0, first_clip).map_or_else(Vec::new, |m| m.1);
-    inputs(&mut args, source, None, chapters, &clips);
+    let overlays = exact_overlays(plan, index, video, first_clip + clips.len());
+    inputs(&mut args, source, None, chapters, &clips, &overlays.args);
     push(
         &mut args,
         &[
             "-filter_complex",
-            &exact_graph(plan, index, video, first_clip),
+            &exact_graph(plan, index, video, first_clip, &overlays),
         ],
     );
     push(&mut args, &["-map", "[v]"]);
