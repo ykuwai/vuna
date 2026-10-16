@@ -26,8 +26,8 @@
 //!   sound tracks (copied as they are) end with the picture of the video.
 
 use super::{
-    AudioMix, ExportPlan, MIX_BYTES_PER_SEC, PlanError, PlanOptions, Precision, StreamKind, Video,
-    VideoPiece, audio_positions, check_smart, mix_format, plan_impl,
+    AudioMix, ExportPlan, PlanError, PlanOptions, Precision, Video, VideoPiece, audio_positions,
+    check_smart, estimate_bytes, into_pieces, plan_impl,
 };
 use crate::index::MediaIndex;
 use crate::tail::{TailMode, sound_end};
@@ -102,16 +102,7 @@ pub(super) fn extend(
     } else {
         plan
     };
-    if p.precision == Precision::Fast {
-        let pos = p
-            .streams
-            .iter()
-            .position(|s| s.kind == StreamKind::Video)
-            .ok_or(PlanError::NoVideo)?;
-        let video = p.streams.remove(pos);
-        p.video_pieces = video.ranges.into_iter().map(VideoPiece::Copy).collect();
-        p.precision = Precision::Smart;
-    }
+    into_pieces(&mut p)?;
     let at = p.kept.last().map_or(video_end, |k| k.effective.1);
     p.video_pieces.push(VideoPiece::Tail {
         at,
@@ -126,21 +117,11 @@ pub(super) fn extend(
     if p.audio_mix.is_none()
         && let Some(&pos) = audio_positions(index, options).first()
     {
-        let (rate, layout) = mix_format(index, Some(pos));
         let stream = index.streams[pos].index;
         p.streams.retain(|s| s.stream != stream);
-        p.audio_mix = Some(AudioMix {
-            stream: Some(stream),
-            timeline: options.audio.clone().unwrap_or_default(),
-            duration: index.duration_secs,
-            original_end: None,
-            rate,
-            layout,
-            start_secs: index.start_secs,
-            cuts: p.kept.iter().map(|k| k.effective).collect(),
-            mono_clips: Vec::new(),
-            limit: true,
-        });
+        let cuts = p.kept.iter().map(|k| k.effective).collect();
+        let timeline = options.audio.clone().unwrap_or_default();
+        p.audio_mix = Some(AudioMix::of(index, Some(pos), timeline, cuts));
         // The mix reads the source's sound from its start.
         p.seek_to = None;
     }
@@ -152,14 +133,7 @@ pub(super) fn extend(
         }
         m.cuts.push((tail.start, end));
     }
-    p.estimated_bytes = match p.precision {
-        Precision::Exact => {
-            let source: u64 = index.packets[v].iter().map(|k| u64::from(k.size)).sum();
-            let rate = source as f64 / index.duration_secs.max(1e-3);
-            p.estimated_bytes + ((rate + MIX_BYTES_PER_SEC) * tail.secs) as u64
-        }
-        _ => super::masks::estimate(index, v, &p),
-    };
+    p.estimated_bytes = estimate_bytes(index, v, &p);
     Ok(p)
 }
 

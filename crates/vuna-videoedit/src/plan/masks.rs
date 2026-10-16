@@ -21,8 +21,8 @@
 //! - The size estimate counts the re-encoded seconds at the source's bit rate.
 
 use super::{
-    ExportPlan, PacketRange, PlanError, PlanOptions, Precision, StreamKind, Video, VideoPiece,
-    check_smart, plan_impl, range_bytes,
+    ExportPlan, PacketRange, PlanError, PlanOptions, Precision, Video, VideoPiece, check_smart,
+    estimate_bytes, into_pieces, plan_impl,
 };
 use crate::index::MediaIndex;
 use crate::mask::{MASK_SLACK, Mask};
@@ -71,30 +71,19 @@ fn masks_only(
     if vid.keys.is_empty() {
         return Err(PlanError::NoKeyframe);
     }
-    let pieces: Vec<VideoPiece> = if p.precision == Precision::Fast {
-        let pos = p
-            .streams
-            .iter()
-            .position(|s| s.kind == StreamKind::Video)
-            .ok_or(PlanError::NoVideo)?;
-        let video = p.streams.remove(pos);
-        video.ranges.into_iter().map(VideoPiece::Copy).collect()
-    } else {
-        std::mem::take(&mut p.video_pieces)
-    };
+    into_pieces(&mut p)?;
     let windows = windows(&p.masks, &p.overlays, index.duration_secs);
     let media = |t: i64| index.media_secs(v, t);
     let ticks = |s: f64| index.source_ticks(v, s);
     let mut out: Vec<VideoPiece> = Vec::new();
-    for piece in pieces {
+    for piece in std::mem::take(&mut p.video_pieces) {
         match piece {
             VideoPiece::Copy(r) => split_copy(&vid, r, &windows, &media, &ticks, vtb, &mut out),
             enc => out.push(enc),
         }
     }
     p.video_pieces = join_encodes(out);
-    p.precision = Precision::Smart;
-    p.estimated_bytes = estimate(index, v, &p);
+    p.estimated_bytes = estimate_bytes(index, v, &p);
     Ok(p)
 }
 
@@ -240,51 +229,6 @@ fn join_encodes(pieces: Vec<VideoPiece>) -> Vec<VideoPiece> {
         out.push(p);
     }
     out
-}
-
-/// Copied bytes plus re-encoded seconds at the source's video bit rate, plus the copied streams.
-pub(super) fn estimate(index: &MediaIndex, v: usize, p: &ExportPlan) -> u64 {
-    let video_bytes: u64 = index.packets[v].iter().map(|k| u64::from(k.size)).sum();
-    let rate = video_bytes as f64 / index.duration_secs.max(1e-3);
-    let mut bytes = 0.0;
-    for piece in &p.video_pieces {
-        match piece {
-            VideoPiece::Copy(r) => bytes += range_bytes(&index.packets[v], r) as f64,
-            VideoPiece::Encode { start, end, .. } => bytes += rate * (end - start).max(0.0),
-            VideoPiece::Tail { secs, .. } => bytes += rate * secs,
-        }
-    }
-    for s in &p.streams {
-        if let Some(pos) = index.streams.iter().position(|x| x.index == s.stream) {
-            bytes += s
-                .ranges
-                .iter()
-                .map(|r| range_bytes(&index.packets[pos], r))
-                .sum::<u64>() as f64;
-        }
-    }
-    if p.audio_mix.is_some() {
-        // The sound made again is written too (it is not among the copied streams).
-        bytes += super::MIX_BYTES_PER_SEC * p.duration;
-    }
-    (bytes * 1.01 + super::OVERHEAD_BYTES) as u64
-}
-
-/// The seconds of video a plan makes again (0 for a copy, everything for an exact export).
-pub fn encoded_seconds(plan: &ExportPlan) -> f64 {
-    match plan.precision {
-        Precision::Fast => 0.0,
-        Precision::Exact => plan.duration,
-        Precision::Smart => plan
-            .video_pieces
-            .iter()
-            .map(|p| match p {
-                VideoPiece::Encode { start, end, .. } => (end - start).max(0.0),
-                VideoPiece::Tail { secs, .. } => *secs,
-                VideoPiece::Copy(_) => 0.0,
-            })
-            .sum(),
-    }
 }
 
 #[cfg(test)]

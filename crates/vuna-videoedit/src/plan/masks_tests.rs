@@ -1,7 +1,7 @@
 use super::*;
-use crate::index::{Packet, StreamInfo};
+use crate::index::{Packet, StreamInfo, StreamKind};
 use crate::mask::{MaskKind, Rect};
-use crate::plan::{PlanOptions, plan};
+use crate::plan::{PlanOptions, encoded_seconds, plan};
 use crate::time::TimeBase;
 
 const VTB: TimeBase = TimeBase { num: 1, den: 30000 };

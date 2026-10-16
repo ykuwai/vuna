@@ -376,6 +376,15 @@ pub fn run_capture(
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// A failed probe: everything but a cancel is [`ExportError::Probe`].
+pub(super) fn probe_error(e: ExportError) -> ExportError {
+    match e {
+        ExportError::Cancelled => e,
+        ExportError::Ffmpeg { log, .. } => ExportError::Probe(log),
+        other => ExportError::Probe(other.to_string()),
+    }
+}
+
 /// Reads the packet index of `path` with two ffprobe runs (see [`MediaIndex::from_ffprobe`]).
 /// Failures other than cancel are [`ExportError::Probe`].
 pub(super) fn probe_index(
@@ -383,39 +392,31 @@ pub(super) fn probe_index(
     path: &Path,
     cancel: &CancelFlag,
 ) -> Result<MediaIndex, ExportError> {
-    // Everything except a cancel is a probe failure.
-    let to_probe = |e: ExportError| match e {
-        ExportError::Cancelled => e,
-        ExportError::Ffmpeg { log, .. } => ExportError::Probe(log),
-        other => ExportError::Probe(other.to_string()),
-    };
-    let show: Vec<OsString> = [
-        "-v",
-        "error",
-        "-show_format",
-        "-show_streams",
-        "-show_chapters",
-        "-of",
-        "json",
-    ]
-    .iter()
-    .map(OsString::from)
-    .chain([path.into()])
-    .collect();
-    let json = run_capture(ffprobe, &show, cancel).map_err(to_probe)?;
-    let packets: Vec<OsString> = [
-        "-v",
-        "error",
-        "-show_entries",
-        "packet=stream_index,pts,dts,duration,size,pos,flags",
-        "-of",
-        "compact=p=0",
-    ]
-    .iter()
-    .map(OsString::from)
-    .chain([path.into()])
-    .collect();
-    let packets = run_capture(ffprobe, &packets, cancel).map_err(to_probe)?;
+    let show = super::probe_args(
+        &[
+            "-v",
+            "error",
+            "-show_format",
+            "-show_streams",
+            "-show_chapters",
+            "-of",
+            "json",
+        ],
+        path,
+    );
+    let json = run_capture(ffprobe, &show, cancel).map_err(probe_error)?;
+    let packets = super::probe_args(
+        &[
+            "-v",
+            "error",
+            "-show_entries",
+            "packet=stream_index,pts,dts,duration,size,pos,flags",
+            "-of",
+            "compact=p=0",
+        ],
+        path,
+    );
+    let packets = run_capture(ffprobe, &packets, cancel).map_err(probe_error)?;
     MediaIndex::from_ffprobe(&json, &packets).map_err(|e| ExportError::Probe(e.to_string()))
 }
 

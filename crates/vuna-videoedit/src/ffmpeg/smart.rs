@@ -28,13 +28,12 @@
 
 use super::command;
 use super::locate::Caps;
-use super::{COPY_END, COUNTER, Ffmpeg, TempFiles, free_space};
+use super::{COPY_END, Ffmpeg, TempFiles, free_space, push};
 use crate::backend::{CancelFlag, ExportError, ExportOptions, ExportRequest, Progress, Stage};
 use crate::index::{MediaIndex, NO_TS, StreamInfo, StreamKind};
 use crate::naming::Container;
 use crate::plan::{ExportPlan, PacketRange, Selector, StreamPlan, VideoPiece};
 use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What one smart export works on.
@@ -58,30 +57,8 @@ pub(super) fn supports(caps: &Caps, video: &StreamInfo) -> Result<(), String> {
     if !caps.libx264 {
         return Err("this ffmpeg has no libx264 encoder".into());
     }
-    if video.codec != "h264" {
-        return Err(format!(
-            "the video is {}, smart cut needs h264",
-            video.codec
-        ));
-    }
-    if matches!(
-        video.field_order.as_deref(),
-        Some("tt" | "bb" | "tb" | "bt")
-    ) {
-        return Err("the video is interlaced".into());
-    }
-    if video.dolby_vision {
-        return Err("the video has Dolby Vision".into());
-    }
-    if video.mirrored {
-        // The join can only give the pieces a turn (`-display_rotation`), not a mirror.
-        return Err("the video is mirrored by its display matrix".into());
-    }
-    if video.has_b_frames > 2 {
-        return Err(format!(
-            "the video reorders {} frames, smart cut handles two",
-            video.has_b_frames
-        ));
+    if let Some(why) = crate::plan::smart_blocker(video) {
+        return Err(why);
     }
     if video.pix_fmt.as_deref() != Some("yuv420p") {
         return Err("smart cut needs 8 bit 4:2:0 video".into());
@@ -160,8 +137,9 @@ struct Window {
 
 /// One piece of the video, ready to be written.
 enum Piece {
+    /// Made again: `frames` frames from the one at `first` (media seconds), `duration` long;
+    /// also a tail (the frame at `first` held).
     Encode {
-        /// The first frame's media time.
         first: f64,
         frames: usize,
         duration: f64,
@@ -176,23 +154,12 @@ enum Piece {
         seek: Option<f64>,
         duration: f64,
     },
-    /// The frame at `first` held for `frames` frames (`duration` long), black when `black`, with
-    /// the overlays from `start` on the timeline drawn over it.
-    Tail {
-        first: f64,
-        frames: usize,
-        duration: f64,
-        window: Window,
-        filters: Filters,
-    },
 }
 
 impl Piece {
     fn duration(&self) -> f64 {
         match self {
-            Piece::Encode { duration, .. }
-            | Piece::Copy { duration, .. }
-            | Piece::Tail { duration, .. } => *duration,
+            Piece::Encode { duration, .. } | Piece::Copy { duration, .. } => *duration,
         }
     }
 }
@@ -340,7 +307,7 @@ fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Result<Vec<Piec
                 let frames = (*n).max(1);
                 let base = tail_filters(frames, *black, masks.as_deref(), &window);
                 let filters = with_overlays(plan, index, v, base, true, *start, *secs);
-                out.push(Piece::Tail {
+                out.push(Piece::Encode {
                     first,
                     frames,
                     duration: *secs,
@@ -377,33 +344,11 @@ fn with_overlays(
         };
     }
     let mut inputs: Vec<OsString> = Vec::new();
-    let mut sources = Vec::new();
-    for (k, o) in shown.iter().enumerate() {
-        // The overlay's source time at the piece's start; read from a little before, from the
-        // keyframe before that (`-noaccurate_seek` keeps those frames, their times stay the
-        // source's minus the seek). No `-t`: it would count from that keyframe; the graph's
-        // `trim` ends the input instead.
-        let need = o.source_in + (from - o.at).max(0.0);
-        let seek = (need - 0.5).max(0.0);
-        push(
-            &mut inputs,
-            &[
-                "-noautorotate",
-                "-noaccurate_seek",
-                "-ss",
-                &format!("{seek:.6}"),
-                "-i",
-            ],
-        );
-        inputs.push(o.file.clone().into());
-        // The run keeps every input's own times (`-copyts`): the overlay's source time plus
-        // its start.
-        sources.push(crate::overlay::Source {
-            clip: o,
-            input: format!("[{}:v:0]", k + 1),
-            shift: -o.media.start,
-        });
-    }
+    let sources: Vec<_> = shown
+        .iter()
+        .enumerate()
+        .map(|(k, o)| command::overlay_input(&mut inputs, o, from, k + 1))
+        .collect();
     let pic = crate::mask::Picture::coded(&index.streams[v]);
     let chain = crate::overlay::labelled_chain(
         &sources,
@@ -444,10 +389,6 @@ fn tail_filters(frames: usize, black: bool, masks: Option<&str>, window: &Window
         frames.saturating_sub(1)
     ));
     f
-}
-
-fn push(args: &mut Vec<OsString>, items: &[&str]) {
-    args.extend(items.iter().map(OsString::from));
 }
 
 /// The arguments that re-encode one piece into an MPEG-TS file.
@@ -630,21 +571,20 @@ fn check_frames(
     first: f64,
     cancel: &CancelFlag,
 ) -> Result<(), ExportError> {
-    let args: Vec<OsString> = [
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-count_packets",
-        "-show_entries",
-        "stream=nb_read_packets",
-        "-of",
-        "csv=p=0",
-    ]
-    .iter()
-    .map(OsString::from)
-    .chain([part.into()])
-    .collect();
+    let args = super::probe_args(
+        &[
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_packets",
+            "-show_entries",
+            "stream=nb_read_packets",
+            "-of",
+            "csv=p=0",
+        ],
+        part,
+    );
     let out = super::run::run_capture(&ff.ffprobe, &args, cancel)?;
     let got: Option<usize> = out
         .lines()
@@ -691,10 +631,10 @@ pub(super) fn run(
 
     let encodes = pieces
         .iter()
-        .filter(|p| matches!(p, Piece::Encode { .. } | Piece::Tail { .. }))
+        .filter(|p| matches!(p, Piece::Encode { .. }))
         .count();
     let weight = |p: &Piece| match p {
-        Piece::Encode { duration, .. } | Piece::Tail { duration, .. } => duration * ENCODE_WEIGHT,
+        Piece::Encode { duration, .. } => duration * ENCODE_WEIGHT,
         Piece::Copy { duration, .. } => *duration,
     };
     let total: f64 = pieces.iter().map(weight).sum::<f64>().max(EPS);
@@ -716,13 +656,12 @@ pub(super) fn run(
                 ..
             } => {
                 encoded += 1;
-                (
-                    Stage::Encode {
-                        piece: encoded,
-                        of: encodes,
-                    },
-                    encode_args(index, v, &request.source, &path, window, *frames, filters),
-                )
+                let stage = Stage::Encode {
+                    piece: encoded,
+                    of: encodes,
+                };
+                let args = encode_args(index, v, &request.source, &path, window, *frames, filters);
+                (stage, args)
             }
             Piece::Copy {
                 range,
@@ -733,49 +672,25 @@ pub(super) fn run(
                 Stage::Copy,
                 copy_args(index, v, &request.source, &path, range, *selector, *seek),
             ),
-            Piece::Tail {
-                window,
-                frames,
-                filters,
-                ..
-            } => {
-                encoded += 1;
-                (
-                    Stage::Encode {
-                        piece: encoded,
-                        of: encodes,
-                    },
-                    encode_args(index, v, &request.source, &path, window, *frames, filters),
-                )
-            }
         };
         let share = weight(piece) / total;
         let length = piece.duration().max(EPS);
         let base = done / total;
         ff.run(args, cancel, &mut |secs| {
             // An encoded piece reports from its own zero, a copied one in source time.
-            let inside = match piece {
-                Piece::Encode { .. } | Piece::Tail { .. } => secs / length,
-                Piece::Copy { .. } => (secs / length).min(1.0),
-            }
-            .clamp(0.0, 1.0);
+            let inside = (secs / length).clamp(0.0, 1.0);
             progress(Progress {
                 stage,
                 fraction: (base + share * inside) * PIECES_END,
             });
         })?;
-        if let Piece::Encode { frames, first, .. } | Piece::Tail { frames, first, .. } = piece {
+        if let Piece::Encode { frames, first, .. } = piece {
             check_frames(ff, &path, *frames, *first, cancel)?;
         }
         done += weight(piece);
         written.push((path, piece.duration()));
     }
-
-    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let list =
-        std::env::temp_dir().join(format!("vuna-concat-{}-{n}.ffconcat", std::process::id()));
-    files.add(list.clone());
-    fs::write(&list, concat_list(&written)).map_err(|e| super::io_error("write", &list, e))?;
+    let list = files.write("concat", "ffconcat", &concat_list(&written))?;
 
     let rotation = index.streams[v].rotation.filter(|r| r.abs() > f64::EPSILON);
     let mut args = join_args(plan, index, job, &list, rotation);

@@ -378,43 +378,23 @@ fn a_file_that_starts_mid_gop_starts_at_packet_zero() {
             audio(1000, 1024, 0, PosMode::Real),
         )],
     );
-    for snap in [StartSnap::Before, StartSnap::After, StartSnap::Nearest] {
-        let o = PlanOptions {
-            start_snap: snap,
-            ..PlanOptions::default()
-        };
-        let p = plan(&ix, &[(0.0, 5.0), (9.0, 12.0)], &o).unwrap();
-        let r = &video_plan(&p).ranges[0];
-        assert_eq!((r.first, r.pts_floor, r.shift()), (0, None, 0));
-        assert_eq!(audio_plan(&p, 1).ranges[0].first, 0);
-    }
+    let p = plan(&ix, &[(0.0, 5.0), (9.0, 12.0)], &PlanOptions::default()).unwrap();
+    let r = &video_plan(&p).ranges[0];
+    assert_eq!((r.first, r.pts_floor, r.shift()), (0, None, 0));
+    assert_eq!(audio_plan(&p, 1).ranges[0].first, 0);
 }
 
 #[test]
-fn start_snap_modes() {
+fn a_start_between_keyframes_goes_to_the_keyframe_before() {
     let ix = std_index(600);
-    let start = |snap: StartSnap, a: f64| {
-        let o = PlanOptions {
-            start_snap: snap,
-            ..PlanOptions::default()
-        };
-        let p = plan(&ix, &[(a, 15.0)], &o).unwrap();
+    let start = |a: f64| {
+        let p = plan(&ix, &[(a, 15.0)], &PlanOptions::default()).unwrap();
         video_plan(&p).ranges[0].src_start / FD
     };
-    assert_eq!(start(StartSnap::Before, 5.5), 150);
-    assert_eq!(start(StartSnap::After, 5.5), 180);
-    assert_eq!(start(StartSnap::Nearest, 5.5), 150);
-    assert_eq!(start(StartSnap::Nearest, 5.7), 180);
-    assert_eq!(start(StartSnap::Before, 6.006), 180);
-    assert_eq!(start(StartSnap::After, 6.006), 180);
+    assert_eq!(start(5.5), 150);
+    assert_eq!(start(6.006), 180);
     // Before the first key frame is the start of the file.
-    assert_eq!(start(StartSnap::After, 0.0), 0);
-    // After snapping past the end of the range, the range is dropped.
-    let o = PlanOptions {
-        start_snap: StartSnap::After,
-        ..PlanOptions::default()
-    };
-    assert_eq!(plan(&ix, &[(5.5, 5.9)], &o), Err(PlanError::NothingKept));
+    assert_eq!(start(0.0), 0);
 }
 
 #[test]
@@ -943,6 +923,6 @@ fn a_mix_takes_the_sound_format_of_the_source() {
     let p = plan(&silent, &[(0.0, 5.0)], &with_take()).unwrap();
     assert!(p.audio_streams.is_empty());
     assert_eq!(p.audio_mix.unwrap().stream, None);
-    let preview = preview_mix(&ix, &with_take().audio.unwrap());
+    let preview = preview_mix_to(&ix, &with_take().audio.unwrap(), 0.0);
     assert_eq!(preview.cuts, vec![(0.0, ix.duration_secs)]);
 }

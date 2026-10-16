@@ -2,32 +2,14 @@
 
 use super::locate::Caps;
 use super::mix::{self, MixInputs};
+use super::push;
 use crate::graph::fan_out;
 use crate::index::{MediaIndex, NO_TS, StreamInfo, StreamKind};
 use crate::naming::{self, Container};
+use crate::overlay::{OverlayClip, Source};
 use crate::plan::{ExportPlan, PacketRange, Selector, StreamPlan, VideoPiece};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-
-/// Options every run starts with: quiet, no stdin, machine readable progress on stdout.
-pub(super) fn base_args() -> Vec<OsString> {
-    [
-        "-hide_banner",
-        "-nostdin",
-        "-loglevel",
-        "error",
-        "-nostats",
-        "-progress",
-        "pipe:1",
-    ]
-    .iter()
-    .map(OsString::from)
-    .collect()
-}
-
-fn push(args: &mut Vec<OsString>, items: &[&str]) {
-    args.extend(items.iter().map(OsString::from));
-}
 
 /// `\,` for every comma: ffmpeg's option parser would otherwise split the filter chain there.
 fn esc(expr: &str) -> String {
@@ -202,28 +184,32 @@ pub(super) fn mix_filter(
     Some((mix::finish(graph), g.files))
 }
 
-/// Whether this ffmpeg can encode a mixed sound for `container`, and the encoder's name.
-pub(super) fn mix_encoder(container: &Container, caps: &Caps) -> (bool, &'static str) {
+/// The encoder and bit rate of a sound made again for `container`: Opus in WebM, AAC otherwise.
+fn sound_codec(container: &Container) -> (&'static str, &'static str) {
     if container.muxer == "webm" {
-        (caps.libopus, "libopus")
+        ("libopus", "128k")
     } else {
-        (caps.aac, "aac")
+        ("aac", "192k")
     }
 }
 
-/// The encoder options of a sound stream made again, as output stream `i`.
-pub(super) fn audio_encoder(args: &mut Vec<OsString>, i: usize, container: &Container) {
-    if container.muxer == "webm" {
-        push(
-            args,
-            &[&format!("-c:{i}"), "libopus", &format!("-b:{i}"), "128k"],
-        );
-    } else {
-        push(
-            args,
-            &[&format!("-c:{i}"), "aac", &format!("-b:{i}"), "192k"],
-        );
-    }
+/// The name of [`sound_codec`]'s encoder, and whether this ffmpeg has it.
+pub(super) fn sound_encoder(container: &Container, caps: &Caps) -> (&'static str, bool) {
+    let (codec, _) = sound_codec(container);
+    (
+        codec,
+        if codec == "aac" {
+            caps.aac
+        } else {
+            caps.libopus
+        },
+    )
+}
+
+/// The encoder options of a sound stream made again, as output stream `i` (`a` for all).
+fn audio_encoder(args: &mut Vec<OsString>, i: &str, container: &Container) {
+    let (codec, rate) = sound_codec(container);
+    push(args, &[&format!("-c:{i}"), codec, &format!("-b:{i}"), rate]);
 }
 
 /// Maps the plan's copied streams of input `input` and the mixed sound (`[aout]`, first among
@@ -242,7 +228,7 @@ pub(super) fn map_streams(
     for sp in ordered_streams(plan) {
         if !mixed && sp.kind != StreamKind::Video {
             push(args, &["-map", "[aout]"]);
-            audio_encoder(args, i, container);
+            audio_encoder(args, &i.to_string(), container);
             mixed = true;
             i += 1;
         }
@@ -258,7 +244,7 @@ pub(super) fn map_streams(
     }
     if !mixed {
         push(args, &["-map", "[aout]"]);
-        audio_encoder(args, i, container);
+        audio_encoder(args, &i.to_string(), container);
     }
 }
 
@@ -430,8 +416,8 @@ fn pix_fmt(info: &StreamInfo) -> &'static str {
 /// (`tail`) when they reach into it.
 struct ExactOverlays<'a> {
     args: Vec<OsString>,
-    body: Vec<crate::overlay::Source<'a>>,
-    tail: Vec<crate::overlay::Source<'a>>,
+    body: Vec<Source<'a>>,
+    tail: Vec<Source<'a>>,
 }
 
 /// The tail of a plan: where it starts on the timeline and in the output, and how long it is.
@@ -469,39 +455,50 @@ fn exact_overlays<'a>(
         body: Vec::new(),
         tail: Vec::new(),
     };
-    let mut n = first;
     for o in crate::overlay::drawing_order(&plan.overlays) {
-        let mut add = |from: f64, list: &mut Vec<crate::overlay::Source<'a>>| {
-            let seek = (o.source_in + (from - o.at).max(0.0) - 0.5).max(0.0);
-            push(
-                &mut out.args,
-                &[
-                    "-noautorotate",
-                    "-noaccurate_seek",
-                    "-ss",
-                    &format!("{seek:.6}"),
-                    "-i",
-                ],
-            );
-            out.args.push(o.file.clone().into());
-            list.push(crate::overlay::Source {
-                clip: o,
-                input: format!("[{n}:v:0]"),
-                shift: -o.media.start,
-            });
-            n += 1;
-        };
         if o.at < end {
-            add(o.at, &mut out.body);
+            let n = first + out.body.len() + out.tail.len();
+            out.body.push(overlay_input(&mut out.args, o, o.at, n));
         }
         if let Some((start, _, secs)) = tail
             && o.at < start + secs
             && o.end() > start
         {
-            add(start, &mut out.tail);
+            let n = first + out.body.len() + out.tail.len();
+            out.tail.push(overlay_input(&mut out.args, o, start, n));
         }
     }
     out
+}
+
+/// Overlay `o` as input `n` of a run, for the part of it from `from` on the timeline: its file
+/// as decoded (`-noautorotate`), read from a little before the part needed, from the keyframe
+/// before that (`-noaccurate_seek` keeps those frames, so a frame held through a still stretch is
+/// there). No `-t`: it would count from that keyframe; the graph's `trim` ends the input. With
+/// `-copyts` its frames keep their own times: the overlay's source time plus its start.
+pub(super) fn overlay_input<'a>(
+    args: &mut Vec<OsString>,
+    o: &'a OverlayClip,
+    from: f64,
+    n: usize,
+) -> Source<'a> {
+    let seek = (o.source_in + (from - o.at).max(0.0) - 0.5).max(0.0);
+    push(
+        args,
+        &[
+            "-noautorotate",
+            "-noaccurate_seek",
+            "-ss",
+            &format!("{seek:.6}"),
+            "-i",
+        ],
+    );
+    args.push(o.file.clone().into());
+    Source {
+        clip: o,
+        input: format!("[{n}:v:0]"),
+        shift: -o.media.start,
+    }
 }
 
 /// The `-filter_complex` graph that keeps the plan's ranges: every range of the video and of each
@@ -672,16 +669,10 @@ pub(super) fn exact_args(
     let video = index.main_video().ok_or("the file has no video")?;
     let info = &index.streams[video];
     let encoder = exact_video_encoder(info, container, caps)?;
-    let webm = container.muxer == "webm";
     let audio_count = exact_audio(plan).len();
-    if audio_count > 0 {
-        let ok = if webm { caps.libopus } else { caps.aac };
-        if !ok {
-            return Err(format!(
-                "this ffmpeg has no {} encoder",
-                if webm { "libopus" } else { "aac" }
-            ));
-        }
+    let (sound, has_sound) = sound_encoder(container, caps);
+    if audio_count > 0 && !has_sound {
+        return Err(format!("this ffmpeg has no {sound} encoder"));
     }
     let mut args = Vec::new();
     let first_clip = 1 + usize::from(chapters.is_some());
@@ -739,11 +730,7 @@ pub(super) fn exact_args(
     push(&mut args, &["-pix_fmt", pix_fmt(info)]);
     color_args(&mut args, info);
     if audio_count > 0 {
-        if webm {
-            push(&mut args, &["-c:a", "libopus", "-b:a", "128k"]);
-        } else {
-            push(&mut args, &["-c:a", "aac", "-b:a", "192k"]);
-        }
+        audio_encoder(&mut args, "a", container);
     }
     if !subs.is_empty() {
         push(&mut args, &["-c:s", "copy"]);

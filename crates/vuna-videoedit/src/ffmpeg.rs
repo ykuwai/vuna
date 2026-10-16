@@ -109,6 +109,33 @@ impl TempFiles {
         self.ledger.record(&path);
         self.noted.push(path);
     }
+
+    /// Writes `text` to a new file in the system's temporary folder ([`scratch_path`]).
+    fn write(&mut self, what: &str, ext: &str, text: &str) -> Result<PathBuf, ExportError> {
+        let path = scratch_path(what, ext);
+        self.add(path.clone());
+        fs::write(&path, text).map_err(|e| io_error("write", &path, e))?;
+        Ok(path)
+    }
+}
+
+/// A new name in the system's temporary folder: `vuna-<what>-<pid>-<n>.<ext>`.
+pub(super) fn scratch_path(what: &str, ext: &str) -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("vuna-{what}-{}-{n}.{ext}", std::process::id()))
+}
+
+/// Appends `items` to an argument list.
+pub(super) fn push(args: &mut Vec<OsString>, items: &[&str]) {
+    args.extend(items.iter().map(OsString::from));
+}
+
+/// An ffprobe argument list: `items`, then `path`.
+pub(super) fn probe_args(items: &[&str], path: &Path) -> Vec<OsString> {
+    let mut args = Vec::new();
+    push(&mut args, items);
+    args.push(path.into());
+    args
 }
 
 impl Drop for TempFiles {
@@ -283,7 +310,7 @@ impl Backend for Ffmpeg {
             _ => naming::container_for(&request.source, &index.format_name),
         };
         if let Some(mix) = &plan.audio_mix {
-            let (ok, name) = command::mix_encoder(&container, &self.caps);
+            let (name, ok) = command::sound_encoder(&container, &self.caps);
             if !ok {
                 return Err(ExportError::Unsupported(format!(
                     "this ffmpeg has no {name} encoder for the new sound"
@@ -348,13 +375,7 @@ impl Backend for Ffmpeg {
         let chapters = if plan.chapters.is_empty() {
             None
         } else {
-            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path =
-                std::env::temp_dir().join(format!("vuna-chapters-{}-{n}.txt", std::process::id()));
-            files.add(path.clone());
-            fs::write(&path, ffmetadata(&plan.chapters))
-                .map_err(|e| io_error("write", &path, e))?;
-            Some(path)
+            Some(files.write("chapters", "txt", &ffmetadata(&plan.chapters))?)
         };
 
         progress(Progress {
@@ -473,7 +494,17 @@ impl Ffmpeg {
         let (args, _graphs) = script::with_graph_files(args, &self.caps)
             .map_err(|e| io_error("write a filter graph in", &std::env::temp_dir(), e))?;
         let mut cmd = run::command(&self.ffmpeg);
-        cmd.args(command::base_args()).args(args);
+        // Quiet, no stdin, machine readable progress on stdout.
+        cmd.args([
+            "-hide_banner",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-nostats",
+            "-progress",
+            "pipe:1",
+        ])
+        .args(args);
         tracing::debug!(?cmd, "ffmpeg");
         run::run_ffmpeg(&mut cmd, cancel, on_time)
     }
