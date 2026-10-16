@@ -367,7 +367,7 @@ impl App {
             return;
         };
         if wanted != self.front_editor().and_then(|e| e.overlays.applied.clone()) {
-            if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+            if let Some(t) = self.video_by_id(tab) {
                 t.set_composite(wanted.clone());
             }
             if let Some(e) = self.front_editor_mut() {
@@ -395,7 +395,7 @@ impl App {
         else {
             return;
         };
-        if applied && let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+        if applied && let Some(t) = self.video_by_id(tab) {
             t.set_composite(None);
         }
         if let Some(e) = self.slot_mut().editor.as_mut() {

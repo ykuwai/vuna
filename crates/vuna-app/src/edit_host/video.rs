@@ -764,7 +764,7 @@ impl App {
         // cuts are put aside (an export runs on until it ends).
         let gone = self.slot().editor.as_ref().filter(|e| {
             !e.exporting()
-                && self.tabs.iter().find(|t| t.id == e.tab).is_none_or(|t| {
+                && self.video_by_id(e.tab).is_none_or(|t| {
                     t.path.as_deref() != Some(e.path.as_path()) || t.photo.is_some()
                 })
         });
