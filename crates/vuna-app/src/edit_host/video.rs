@@ -480,6 +480,44 @@ impl Editor {
         (seek, (!self.preview_hold()).then_some(true))
     }
 
+    /// Follows the preview of the result on every sync: the seek over a removed part, and
+    /// `true` to pause at the end. It ends when the player is paused by something else.
+    fn preview_tick(&mut self, position: f64, paused: bool) -> (Option<f64>, bool) {
+        if !self.previewing {
+            return (None, false);
+        }
+        let (since, seen_playing) = self.preview_since.unwrap_or((Instant::now(), true));
+        if !paused && !seen_playing {
+            self.preview_since = Some((since, true));
+        }
+        if paused {
+            // Paused by the user once playing (or never started): the preview is over.
+            // Waiting for its sound to be made is not a pause.
+            if !self.preview_waiting() && (seen_playing || since.elapsed() > Duration::from_secs(2))
+            {
+                self.previewing = false;
+            }
+        } else if let Some(target) = self.edl.skip_target(position) {
+            if target >= self.edl.timeline_end() - self.frame {
+                self.previewing = false;
+                return (None, true);
+            }
+            let fresh = self
+                .preview_seek
+                .is_none_or(|(t, at)| (t - target).abs() > 1e-3 || at.elapsed() > SKIP_RETRY);
+            if fresh {
+                self.preview_seek = Some((target, Instant::now()));
+                return (Some(target), false);
+            }
+        } else if let Some(last) = self.edl.kept_ranges_with_tail().last()
+            && position >= last.1 - self.frame * 0.5
+        {
+            self.previewing = false;
+            return (None, true);
+        }
+        (None, false)
+    }
+
     /// Every undo step the edit list took since the last look (cuts, sound, tracks, overlays)
     /// goes into the editor's order of steps beside the masks', so Undo takes back whichever
     /// change came last. Counted from the list itself, so a change that took no step adds none
@@ -849,39 +887,7 @@ impl App {
         let position = e.tail_position(position, paused, Instant::now());
 
         // Previewing the result: removed parts are skipped, the end stops.
-        let mut seek: Option<f64> = None;
-        let mut pause = false;
-        if e.previewing {
-            let (since, seen_playing) = e.preview_since.unwrap_or((Instant::now(), true));
-            if !paused && !seen_playing {
-                e.preview_since = Some((since, true));
-            }
-            if paused {
-                // Paused by the user once playing (or never started): the preview is over.
-                // Waiting for its sound to be made is not a pause.
-                if !e.preview_waiting()
-                    && (seen_playing || since.elapsed() > Duration::from_secs(2))
-                {
-                    e.previewing = false;
-                }
-            } else if let Some(target) = e.edl.skip_target(position) {
-                let fresh = e
-                    .preview_seek
-                    .is_none_or(|(t, at)| (t - target).abs() > 1e-3 || at.elapsed() > SKIP_RETRY);
-                if target >= e.edl.timeline_end() - e.frame {
-                    pause = true;
-                    e.previewing = false;
-                } else if fresh {
-                    seek = Some(target);
-                    e.preview_seek = Some((target, Instant::now()));
-                }
-            } else if let Some(last) = e.edl.kept_ranges_with_tail().last()
-                && position >= last.1 - e.frame * 0.5
-            {
-                pause = true;
-                e.previewing = false;
-            }
-        }
+        let (mut seek, mut pause) = e.preview_tick(position, paused);
         // Playing only the dragged range: it pauses at the range's end.
         if e.range_play_tick(position, paused) {
             pause = true;
