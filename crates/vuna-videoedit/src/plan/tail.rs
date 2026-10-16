@@ -51,7 +51,7 @@ pub(super) fn span(
         video_end
     };
     let wanted = sound_end - start;
-    if !(wanted >= frame / 2.0) || !frame.is_finite() || frame <= 0.0 {
+    if !frame.is_finite() || frame <= 0.0 || wanted.is_nan() || wanted < frame / 2.0 {
         return None;
     }
     let frames = ((wanted / frame) - 1e-6).ceil().max(1.0) as usize;
