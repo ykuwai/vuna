@@ -1036,6 +1036,41 @@ mod tests {
         assert_eq!(v["segments"][1]["kept"], true);
     }
 
+    /// An `audio` block whose only content is what a newer vuna wrote (on the timeline, the
+    /// Original or a track) is kept on save, and the edit is not empty (the sidecar is not
+    /// deleted).
+    #[test]
+    fn an_audio_block_of_newer_fields_only_is_kept() {
+        for audio in [
+            r#"{"reverb": {"room": 2}}"#,
+            r#"{"original": {"pan": 0.5}}"#,
+            r#"{"tracks": [{"id": 1, "colour": "red"}]}"#,
+        ] {
+            let text = format!(
+                r#"{{"version": 7, "duration": 10.0,
+                "segments": [{{"start": 0.0, "end": 10.0, "kept": true}}], "audio": {audio}}}"#
+            );
+            let sc: Sidecar = serde_json::from_str(&text).unwrap();
+            assert!(sc.audio.is_some(), "{audio}");
+            assert!(!sc.is_empty_edit(), "{audio}");
+            let e = sc.edit_list().unwrap();
+            assert!(e.has_work(), "{audio}");
+            let saved = sc.updated(&e, EditState::Editing);
+            assert!(!saved.is_empty_edit(), "{audio}");
+            let v = serde_json::to_value(&saved).unwrap();
+            let want: Value = serde_json::from_str(audio).unwrap();
+            for (k, val) in want.as_object().unwrap() {
+                match k.as_str() {
+                    "tracks" => assert_eq!(v["audio"]["tracks"][0]["colour"], "red"),
+                    "original" => assert_eq!(v["audio"]["original"]["pan"], 0.5),
+                    _ => assert_eq!(&v["audio"][k], val, "{audio}"),
+                }
+            }
+            let fresh = Sidecar::new(&e, EditState::Editing);
+            assert_eq!(fresh.audio, saved.audio, "{audio}");
+        }
+    }
+
     #[test]
     fn an_edit_back_to_nothing_is_empty_unless_it_holds_more() {
         let mut sc = Sidecar::new(&EditList::new(10.0), EditState::Editing);

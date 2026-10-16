@@ -59,9 +59,14 @@ impl Track {
         }
     }
 
-    /// Nothing about it was changed: the default name, heard, at 0 dB.
+    /// Nothing about it was changed: the default name, heard, at 0 dB, nothing a newer vuna
+    /// wrote.
     pub fn is_plain(&self) -> bool {
-        self.name.is_empty() && !self.muted && !self.solo && self.gain_db.abs() <= 1e-9
+        self.name.is_empty()
+            && !self.muted
+            && !self.solo
+            && self.gain_db.abs() <= 1e-9
+            && self.extra.is_empty()
     }
 }
 

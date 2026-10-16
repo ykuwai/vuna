@@ -300,9 +300,11 @@ impl AudioTimeline {
     }
 
     /// Whether there is anything to remember (a muted clip counts, an empty track that was
-    /// never changed does not).
+    /// never changed does not, fields a newer vuna wrote do).
     pub fn has_content(&self) -> bool {
         !self.clips.is_empty()
+            || !self.extra.is_empty()
+            || !self.original.extra.is_empty()
             || self.original.muted
             || self.original.solo
             || self.original.gain_db.abs() > 1e-9
