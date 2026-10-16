@@ -187,11 +187,11 @@ pub struct Prefs {
     pub edit_button_off: bool,
     /// Where the picture in picture window was left: its size, and its place on a screen. A value
     /// this build cannot read costs nothing else (see `pip`).
-    #[serde(deserialize_with = "tolerant_pip")]
+    #[serde(deserialize_with = "tolerant")]
     pub pip: Option<crate::pip::Saved>,
     /// The sidebar's pages: which are listed and which sit under "More", in order. A value
     /// this build cannot read is left out (the default layout).
-    #[serde(deserialize_with = "tolerant_sidebar_layout")]
+    #[serde(deserialize_with = "tolerant")]
     pub sidebar_layout: Option<crate::sidebar_layout::Stored>,
     /// Settings, Playback, "Play on a device" switched off (it is on by default): no button and
     /// no menu rows for it, and nothing looks for devices.
@@ -200,16 +200,10 @@ pub struct Prefs {
     pub cast_consented: bool,
 }
 
-fn tolerant_sidebar_layout<'de, D: serde::Deserializer<'de>>(
+/// A value that does not read (written by another version) as none, not as a broken file.
+fn tolerant<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
     d: D,
-) -> Result<Option<crate::sidebar_layout::Stored>, D::Error> {
-    let raw = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value(raw).ok())
-}
-
-fn tolerant_pip<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Option<crate::pip::Saved>, D::Error> {
+) -> Result<Option<T>, D::Error> {
     let raw = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(raw).ok())
 }
