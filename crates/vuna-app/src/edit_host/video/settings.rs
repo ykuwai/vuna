@@ -31,7 +31,9 @@ impl<T: Serialize> Serialize for Lenient<T> {
 
 impl<'de, T: DeserializeOwned> Deserialize<'de> for Lenient<T> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Ok(Lenient(serde_json::from_value(serde_json::Value::deserialize(d)?).ok()))
+        Ok(Lenient(
+            serde_json::from_value(serde_json::Value::deserialize(d)?).ok(),
+        ))
     }
 }
 
@@ -106,11 +108,11 @@ impl Settings {
         }
     }
 
-    /// The file's text: the unset fields left out.
+    /// The file's text: the unset fields left out (a newer vuna's keys stay, also as null).
     fn to_text(&self) -> String {
         let mut v = serde_json::to_value(self).unwrap_or_default();
         if let Some(all) = v.as_object_mut() {
-            all.retain(|_, v| !v.is_null());
+            all.retain(|k, v| !v.is_null() || self.other.contains_key(k));
         }
         v.to_string()
     }
@@ -142,7 +144,8 @@ impl Settings {
 
     /// Seconds of video played before a take, 0 to 10.
     pub fn pre_roll(&self) -> f64 {
-        self.pre_roll.0
+        self.pre_roll
+            .0
             .filter(|p| p.is_finite())
             .map_or(DEFAULT_PRE_ROLL, |p| p.clamp(0.0, 10.0))
     }
@@ -179,7 +182,8 @@ impl Settings {
 
     /// Whole milliseconds within [`DELAY_OFFSET_RANGE`], 0 when unset.
     pub fn delay_ms(&self) -> f64 {
-        self.audio_delay_ms.0
+        self.audio_delay_ms
+            .0
             .filter(|d| d.is_finite())
             .map_or(0.0, |d| {
                 d.round().clamp(DELAY_OFFSET_RANGE.0, DELAY_OFFSET_RANGE.1)
@@ -210,7 +214,8 @@ impl Settings {
     }
 
     pub fn tail(&self) -> TailMode {
-        self.tail.0
+        self.tail
+            .0
             .as_deref()
             .map_or(TailMode::Hold, TailMode::from_name)
     }
@@ -228,7 +233,7 @@ mod tests {
     fn settings_read_back_and_keep_what_they_do_not_know() {
         let s = Settings::parse(
             r#"{"ffmpeg": "/opt/ffmpeg", "mic": {"id": "coreaudio:7", "name": "USB Mic"},
-                "pre_roll": 3.5, "hear_video": false, "newer": [1, 2]}"#,
+                "pre_roll": 3.5, "hear_video": false, "newer": [1, 2], "newest": null}"#,
         );
         assert_eq!(s.ffmpeg(), Some(PathBuf::from("/opt/ffmpeg")));
         assert_eq!(
@@ -243,6 +248,7 @@ mod tests {
         // Written again: the same, with the key of a newer vuna still there.
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert!(s.to_text().contains("\"newer\":[1,2]"));
+        assert!(s.to_text().contains("\"newest\":null"));
     }
 
     #[test]
