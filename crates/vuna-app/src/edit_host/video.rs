@@ -411,6 +411,8 @@ impl Editor {
         let load = start_load(&path, ui);
         let mut e = Editor::with_load(tab, path, duration, edl, load);
         tail::adopt_setting(&mut e.edl, loaded.as_ref(), tail::setting());
+        // Replace or layer, as the last take was made (in any video).
+        e.sound.take_replace = sound::settings().take_replace;
         e.wake = Some(ui.clone());
         e.state = loaded.as_ref().map_or(EditState::Editing, |sc| sc.state);
         e.masks = masks::Masks::from_list(
