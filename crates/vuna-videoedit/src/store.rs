@@ -205,13 +205,6 @@ impl EditStore {
         lock(&self.shared.inner).errors.get(video).cloned()
     }
 
-    /// Whether `video`'s edit is on disk as last handed over: nothing waits and the last write
-    /// did not fail.
-    pub fn saved_ok(&self, video: &Path) -> bool {
-        let g = lock(&self.shared.inner);
-        !g.pending.contains_key(video) && !g.errors.contains_key(video)
-    }
-
     /// Takes `video` off the list. Its sidecar stays next to it (opening the video in the
     /// editor still finds the cuts).
     pub fn forget(&self, video: &Path) {
@@ -697,7 +690,7 @@ mod tests {
             sidecar::read(&a).unwrap().is_some(),
             "written when flush_one returns"
         );
-        assert!(s.saved_ok(&a));
+        assert!(s.last_error(&a).is_none());
     }
 
     #[cfg(unix)]
@@ -717,11 +710,11 @@ mod tests {
             return;
         }
         assert!(s.last_error(&a).is_some());
-        assert!(!s.saved_ok(&a));
+
         assert!(!s.contains(&a), "not listed: nothing was written");
         // A write that works clears it.
         s.save_now(&a, Sidecar::new(&cut(true), EditState::Editing));
-        assert!(s.last_error(&a).is_none() && s.saved_ok(&a));
+        assert!(s.last_error(&a).is_none());
     }
 
     #[test]

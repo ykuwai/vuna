@@ -27,7 +27,6 @@ pub struct LevelMonitor {
     device: InputDevice,
     format: InputFormat,
     opened: Instant,
-    timeout: Duration,
 }
 
 impl<B: AudioBackend> Recorder<B> {
@@ -43,7 +42,6 @@ impl<B: AudioBackend> Recorder<B> {
             device: input.device,
             format: input.format,
             opened: Instant::now(),
-            timeout: MONITOR_TIMEOUT,
         })
     }
 }
@@ -68,15 +66,9 @@ impl LevelMonitor {
         self.input.as_ref().and_then(|s| s.error())
     }
 
-    /// Closes after `timeout` instead of [`MONITOR_TIMEOUT`].
-    pub fn with_timeout(mut self, timeout: Duration) -> LevelMonitor {
-        self.timeout = timeout;
-        self
-    }
-
-    /// Open longer than its timeout: the app should drop it.
+    /// Open longer than [`MONITOR_TIMEOUT`]: the app should drop it.
     pub fn expired(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.opened) >= self.timeout
+        now.saturating_duration_since(self.opened) >= MONITOR_TIMEOUT
     }
 
     /// Closes the input now (as dropping it does).
@@ -211,8 +203,6 @@ mod tests {
         assert!(m.error().is_none());
         assert!(!m.expired(Instant::now()));
         assert!(m.expired(Instant::now() + MONITOR_TIMEOUT));
-        let m = m.with_timeout(Duration::ZERO);
-        assert!(m.expired(Instant::now()));
         m.stop();
         // Closed: the device is free again, and nothing was ever played.
         assert_eq!(open.load(std::sync::atomic::Ordering::SeqCst), 0);

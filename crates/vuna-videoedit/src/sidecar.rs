@@ -433,13 +433,6 @@ fn plain_path_for(video: &Path) -> PathBuf {
     video.with_file_name(name)
 }
 
-/// Whether `path` names a sidecar (for code that lists folders).
-pub fn is_sidecar(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.ends_with(SUFFIX))
-}
-
 impl Sidecar {
     /// A sidecar for `edl`, changed now.
     pub fn new(edl: &EditList, state: EditState) -> Sidecar {
@@ -562,14 +555,6 @@ pub enum ReadError {
     Unadoptable,
 }
 
-impl ReadError {
-    /// Whether the file should be set aside ([`quarantine`]) before anything is written there:
-    /// it holds something this build cannot read.
-    pub fn should_quarantine(&self) -> bool {
-        !matches!(self, ReadError::Unreadable(_))
-    }
-}
-
 impl From<ReadError> for io::Error {
     fn from(e: ReadError) -> io::Error {
         match e {
@@ -686,8 +671,6 @@ mod tests {
             path_for(Path::new("/a/b/clip.mp4")),
             PathBuf::from("/a/b/clip.mp4.vuna-edit.json")
         );
-        assert!(is_sidecar(Path::new("/a/clip.mp4.vuna-edit.json")));
-        assert!(!is_sidecar(Path::new("/a/clip.mp4")));
     }
 
     #[test]
@@ -993,7 +976,6 @@ mod tests {
         std::fs::write(path_for(&video), br#"{"version": 99, "duration": "long"}"#).unwrap();
         let err = read(&video).unwrap_err();
         assert!(matches!(err, ReadError::TooNew { version: 99 }), "{err}");
-        assert!(err.should_quarantine());
         let bad = quarantine(&video).unwrap();
         assert!(
             bad.file_name()
@@ -1072,7 +1054,7 @@ mod tests {
         let sc_path = path_for(&video);
         let n = sc_path.file_name().unwrap().len();
         assert!(n <= MAX_NAME, "{n}");
-        assert!(is_sidecar(&sc_path));
+        assert!(sc_path.to_string_lossy().ends_with(SUFFIX));
         assert!(files_dir(&video).file_name().unwrap().len() <= MAX_NAME);
         // Written, read, removed.
         write(&video, &Sidecar::new(&cut(), EditState::Editing)).unwrap();
