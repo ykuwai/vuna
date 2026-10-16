@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The format of the index file this build writes.
@@ -100,6 +100,9 @@ struct Shared {
     /// Tests: called by the worker with `io` held, right before it writes due jobs.
     #[cfg(test)]
     before_write: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Tests: called by [`EditStore::list`] right before it looks whether a video is there.
+    #[cfg(test)]
+    before_stat: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 /// The index and the debounced saver. One per process; cheap to share by reference.
@@ -130,6 +133,8 @@ impl EditStore {
             io: Mutex::new(()),
             #[cfg(test)]
             before_write: Mutex::new(None),
+            #[cfg(test)]
+            before_stat: Mutex::new(None),
         });
         let worker = shared.clone();
         if let Err(e) = std::thread::Builder::new()
@@ -212,7 +217,7 @@ impl EditStore {
         let mut g = lock(&self.shared.inner);
         g.pending.remove(video);
         if remove_entry(&mut g.file, video) {
-            self.shared.write_index(&g.file);
+            self.shared.write_index(g);
         }
     }
 
@@ -220,11 +225,11 @@ impl EditStore {
     /// as it is (nothing is written next to the video). `false` when it has no sidecar any more.
     pub fn relist(&self, video: &Path) -> bool {
         let _io = lock(&self.shared.io);
-        let mut g = lock(&self.shared.inner);
         match sidecar::read(video) {
             Ok(Some(sc)) => {
+                let mut g = lock(&self.shared.inner);
                 upsert(&mut g.file, IndexEntry::of(video, &sc));
-                self.shared.write_index(&g.file);
+                self.shared.write_index(g);
                 true
             }
             _ => false,
@@ -235,11 +240,11 @@ impl EditStore {
     /// touched.
     pub fn discard(&self, video: &Path) -> io::Result<()> {
         let _io = lock(&self.shared.io);
-        let mut g = lock(&self.shared.inner);
-        g.pending.remove(video);
+        lock(&self.shared.inner).pending.remove(video);
         let removed = sidecar::remove(video);
+        let mut g = lock(&self.shared.inner);
         if removed.is_ok() && remove_entry(&mut g.file, video) {
-            self.shared.write_index(&g.file);
+            self.shared.write_index(g);
         }
         removed
     }
@@ -251,8 +256,7 @@ impl EditStore {
         if let Some((job, _)) = lock(&self.shared.inner).pending.remove(video) {
             let _ = apply(&self.shared, video, job);
         }
-        let mut g = lock(&self.shared.inner);
-        let entry = match sidecar::read(video) {
+        let from_sidecar = match sidecar::read(video) {
             Ok(Some(mut sc)) => {
                 sc.state = state;
                 sc.modified = sidecar::now_secs();
@@ -261,25 +265,34 @@ impl EditStore {
                 }
                 Some(IndexEntry::of(video, &sc))
             }
-            _ => g.file.edits.iter().find(|e| e.path == video).cloned(),
+            _ => None,
         };
+        let mut g = lock(&self.shared.inner);
+        let entry =
+            from_sidecar.or_else(|| g.file.edits.iter().find(|e| e.path == video).cloned());
         if let Some(mut entry) = entry {
             entry.state = state;
             upsert(&mut g.file, entry);
-            self.shared.write_index(&g.file);
+            self.shared.write_index(g);
         }
     }
 
     /// The listed videos: the ones being worked on first, the archived ones last, each group
-    /// newest first.
+    /// newest first. Whether each video is there is looked up with no lock held (a slow or
+    /// sleeping volume does not hold up the rest of the store).
     pub fn list(&self) -> Vec<Listed> {
-        let mut out: Vec<Listed> = lock(&self.shared.inner)
-            .file
-            .edits
-            .iter()
-            .map(|e| Listed {
-                exists: e.path.is_file(),
-                entry: e.clone(),
+        let edits = lock(&self.shared.inner).file.edits.clone();
+        let mut out: Vec<Listed> = edits
+            .into_iter()
+            .map(|entry| {
+                #[cfg(test)]
+                if let Some(hook) = lock(&self.shared.before_stat).clone() {
+                    hook();
+                }
+                Listed {
+                    exists: entry.path.is_file(),
+                    entry,
+                }
             })
             .collect();
         out.sort_by(|a, b| {
@@ -319,16 +332,19 @@ impl Drop for EditStore {
 }
 
 impl Shared {
-    fn write_index(&self, file: &IndexFile) {
+    /// Writes the index as `g` holds it. The lock is let go first, so the disk is not touched
+    /// with it held; the caller holds `io`, which keeps the index writes in order.
+    fn write_index(&self, g: MutexGuard<'_, Inner>) {
         if self.index_unreadable {
             tracing::warn!("list of video edits not saved: the file there could not be read");
             return;
         }
         let out = IndexFile {
-            version: file.version.max(INDEX_VERSION),
-            edits: file.edits.clone(),
-            extra: file.extra.clone(),
+            version: g.file.version.max(INDEX_VERSION),
+            edits: g.file.edits.clone(),
+            extra: g.file.extra.clone(),
         };
+        drop(g);
         let result = serde_json::to_vec_pretty(&out)
             .map_err(io::Error::other)
             .and_then(|bytes| {
@@ -392,12 +408,12 @@ fn apply(shared: &Shared, video: &Path, job: Job) -> io::Result<()> {
         Job::Save(sc) => sidecar::write(video, &sc).map(|()| {
             let mut g = lock(&shared.inner);
             upsert(&mut g.file, IndexEntry::of(video, &sc));
-            shared.write_index(&g.file);
+            shared.write_index(g);
         }),
         Job::Remove => sidecar::remove(video).map(|()| {
             let mut g = lock(&shared.inner);
             if remove_entry(&mut g.file, video) {
-                shared.write_index(&g.file);
+                shared.write_index(g);
             }
         }),
     };
@@ -669,6 +685,47 @@ mod tests {
             "the discarded edit came back"
         );
         assert!(!s.contains(&a));
+    }
+
+    /// `list` looks at the disk with no lock held: a save, a look at the list and the editor's
+    /// flags go on while it waits on a video that is not there (or on a slow volume).
+    #[test]
+    fn the_list_looks_at_the_disk_without_holding_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Arc::new(store(dir.path(), 60_000));
+        let a = video(dir.path(), "a.mp4");
+        let gone = video(dir.path(), "gone.mp4");
+        s.save_now(&a, Sidecar::new(&cut(true), EditState::Editing));
+        s.save_now(&gone, Sidecar::new(&cut(true), EditState::Archived));
+        std::fs::remove_file(&gone).unwrap();
+        let b = video(dir.path(), "b.mp4");
+        let weak = Arc::downgrade(&s);
+        let free = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let seen = free.clone();
+        let b2 = b.clone();
+        *lock(&s.shared.before_stat) = Some(Arc::new(move || {
+            let Some(st) = weak.upgrade() else { return };
+            let (tx, rx) = std::sync::mpsc::channel();
+            let v = b2.clone();
+            std::thread::spawn(move || {
+                st.save_now(&v, Sidecar::new(&cut(true), EditState::Editing));
+                let _ = st.has_any() && st.contains(&v);
+                let _ = tx.send(());
+            });
+            lock(&seen).push(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+        }));
+        let listed = s.list();
+        *lock(&s.shared.before_stat) = None;
+        assert_eq!(*lock(&free), vec![true, true], "a save went on during each look");
+        // The same answer as before: what was listed when it was called, missing ones flagged,
+        // the archived last.
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].entry.path, a);
+        assert!(listed[0].exists);
+        assert_eq!(listed[1].entry.path, gone);
+        assert!(!listed[1].exists);
+        assert!(s.contains(&b));
+        assert_eq!(s.list().len(), 3);
     }
 
     #[test]
