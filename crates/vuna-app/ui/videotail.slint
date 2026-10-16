@@ -23,7 +23,7 @@ export global VideoTailState {
 // The stretch after the end of the video on the strip: no frames, hatched, with a word on what
 // the picture shows there. Placed by the strip over `[video-end, duration)`.
 export component TailRegion inherits Rectangle {
-    background: VideoTailState.mode == 1 ? #000000 : #00000060;
+    background: VideoTailState.mode == 1 ? Theme.video : Theme.over-field;
     clip: true;
     for i in ceil(self.width / 24px): Image {
         x: i * 24px;
@@ -46,7 +46,7 @@ export component TailRegion inherits Rectangle {
         height: 18px;
         width: label.preferred-width + 14px;
         border-radius: 9px;
-        background: #000000b8;
+        background: Theme.over-button;
         label := Text {
             text: VideoTailState.mode == 1 ? @tr("Past the end: black screen") : @tr("Past the end: last picture held");
             color: Theme.over-fg;

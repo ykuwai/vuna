@@ -67,7 +67,7 @@ component TrackHead inherits Rectangle {
     property <bool> compact: self.height < 30px;
     // Too narrow for the ⋮ button (the right click opens the menu all the same).
     property <bool> narrow: self.width < 190px;
-    background: root.track.armed ? #e5484d.transparentize(88%) : row-ta.has-hover ? Theme.well-hover : transparent;
+    background: root.track.armed ? Theme.rec.transparentize(88%) : row-ta.has-hover ? Theme.well-hover : transparent;
     Rectangle {
         y: 0;
         height: 1px;
@@ -98,8 +98,8 @@ component TrackHead inherits Rectangle {
                 height: 10px;
                 border-radius: 5px;
                 border-width: 1.5px;
-                border-color: root.track.armed ? #e5484d : arm-ta.has-hover ? #e5484d : Theme.text-faint;
-                background: root.track.armed ? #e5484d : transparent;
+                border-color: root.track.armed ? Theme.rec : arm-ta.has-hover ? Theme.rec : Theme.text-faint;
+                background: root.track.armed ? Theme.rec : transparent;
             }
             arm-ta := ClickArea {
                 accessible-role: button;
@@ -167,7 +167,7 @@ component TrackHead inherits Rectangle {
             letter: "M";
             on: root.track.muted;
             on-color: Theme.danger-text;
-            on-ink: #ffffff;
+            on-ink: Theme.over-fg;
             tip: root.track.muted ? @tr("Turn this track on") : @tr("Mute this track");
             clicked => {
                 VideoSoundState.track-mute(root.track.id);

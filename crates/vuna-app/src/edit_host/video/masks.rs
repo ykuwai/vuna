@@ -20,15 +20,16 @@
 //! **Colour picker.** It reads the frame at the playhead from the file with ffmpeg, upright as
 //! shown, on a worker thread: the player's own picture already has the masks on it.
 
+use super::lanes::{self, Shown, picture_of};
 use super::{App, Editor, find_tools};
 use crate::AppWindow;
+use crate::MaskState;
 use crate::sync::MutexExt;
-use crate::{MaskBar, MaskBox, MaskState};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use vuna_videoedit::mask::{self, Mask, MaskKind, MaskShape, Picture, Rect};
+use vuna_videoedit::mask::{self, Mask, MaskKind, MaskShape, Rect};
 use vuna_videoedit::{CancelFlag, MediaIndex};
 
 /// How many changes of the masks can be undone.
@@ -133,8 +134,7 @@ pub(super) struct Masks {
     live: Option<u64>,
     /// Bumped on every change, and what the window got last.
     version: u64,
-    pushed: Option<u64>,
-    boxes: Vec<(i32, [u64; 4], bool, i32)>,
+    shown: Shown,
 }
 
 impl Masks {
@@ -516,12 +516,13 @@ fn shape_code(shape: MaskShape) -> i32 {
     }
 }
 
-/// The picture the player's filters get, and the shown picture's width over height.
-fn picture_of(index: &MediaIndex) -> Option<(Picture, f64)> {
-    let v = index.main_video()?;
-    let pic = Picture::coded(&index.streams[v]);
-    let (w, h) = pic.display_size();
-    (w > 0 && h > 0).then(|| (pic, f64::from(w) / f64::from(h)))
+/// A shape as the radius of its box's corners, a fraction of its shorter side.
+fn shape_radius(shape: MaskShape) -> f64 {
+    match shape {
+        MaskShape::Rect => 0.0,
+        MaskShape::Rounded => 0.25,
+        MaskShape::Ellipse => 0.5,
+    }
 }
 
 /// What the player's `vf` is set to for these masks: empty for none. mpv (0.41) gives its
@@ -752,8 +753,7 @@ impl App {
             }
             // An editor behind another tab gives the window everything again when it is back.
             if let Some(e) = self.slot_mut().editor.as_mut() {
-                e.masks.pushed = None;
-                e.masks.boxes.clear();
+                e.masks.shown.forget();
             }
             return;
         };
@@ -840,53 +840,32 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
     let m = &mut e.masks;
     let selected = m.selected();
     // The chosen one last, so its box (and its handles) is over the others where they overlap.
-    let mut boxes: Vec<(i32, [u64; 4], bool, i32)> = m
+    let mut boxes: Vec<_> = m
         .list
         .iter()
         .filter(|k| k.active_at(position))
         .map(|k| {
-            let r = k.rect_at(position);
-            (
-                k.id as i32,
-                [r.x.to_bits(), r.y.to_bits(), r.w.to_bits(), r.h.to_bits()],
-                Some(k.id) == selected,
-                shape_code(k.shape),
-            )
+            let chosen = Some(k.id) == selected;
+            lanes::picture_box(k.id, k.rect_at(position), chosen, shape_radius(k.shape))
         })
         .collect();
-    boxes.sort_by_key(|b| b.2);
-    if boxes != m.boxes || m.pushed != Some(m.version) {
-        let model: Vec<MaskBox> = boxes
-            .iter()
-            .map(|(id, r, sel, shape)| MaskBox {
-                id: *id,
-                x: f64::from_bits(r[0]) as f32,
-                y: f64::from_bits(r[1]) as f32,
-                w: f64::from_bits(r[2]) as f32,
-                h: f64::from_bits(r[3]) as f32,
-                selected: *sel,
-                shape: *shape,
-            })
-            .collect();
-        st.set_boxes(ModelRc::new(VecModel::from(model)));
-        m.boxes = boxes;
-    }
-    if m.pushed == Some(m.version) {
+    boxes.sort_by_key(|b| b.selected);
+    m.shown.boxes(boxes, |model| st.set_boxes(model));
+    if !m.shown.bars_new(m.version) {
         return;
     }
-    m.pushed = Some(m.version);
-    let bars: Vec<MaskBar> = m
+    let bars: Vec<_> = m
         .list
         .iter()
-        .map(|k| MaskBar {
-            id: k.id as i32,
-            start: k.start as f32,
-            end: k.end as f32,
-            selected: Some(k.id) == selected,
-            lane: lane_of(k) as i32,
-            keys: ModelRc::new(VecModel::from(
-                k.keyframes.iter().map(|f| f.t as f32).collect::<Vec<_>>(),
-            )),
+        .map(|k| {
+            let keys = k.keyframes.iter().map(|f| f.t);
+            lanes::bar(
+                k.id,
+                lane_of(k),
+                (k.start, k.end),
+                Some(k.id) == selected,
+                keys,
+            )
         })
         .collect();
     st.set_bars(ModelRc::new(VecModel::from(bars)));
@@ -983,6 +962,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 mod tests {
     use super::super::testing::remembering;
     use super::*;
+    use vuna_videoedit::mask::Picture;
 
     fn masks() -> Masks {
         let mut m = Masks::default();

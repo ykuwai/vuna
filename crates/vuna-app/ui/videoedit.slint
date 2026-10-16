@@ -12,8 +12,9 @@ import { ModalSheet } from "modal.slint";
 import { BlockArea } from "blocker.slint";
 import { SoundLanes, RecordTools, RecordChip, SoundMessage, SoundSettings, VolumePopover, VideoSoundState } from "videosound.slint";
 import { TrackHeads, TrackMenu } from "videotracks.slint";
-import { MaskState, MaskLane, MaskInspector } from "masks.slint";
-import { OverlayState, OverlayLanes, OverlayInspector } from "overlays.slint";
+import { MaskState, MaskInspector } from "masks.slint";
+import { OverlayState, OverlayInspector } from "overlays.slint";
+import { LaneBars } from "videolanes.slint";
 import { TailRegion, VideoTailState } from "videotail.slint";
 
 // A part of the timeline, in seconds of the source.
@@ -320,7 +321,7 @@ component PartLabel inherits Rectangle {
     height: 18px;
     width: label.preferred-width + 14px;
     border-radius: 9px;
-    background: #000000b8;
+    background: Theme.over-button;
     label := Text {
         text: root.text;
         color: Theme.over-fg;
@@ -930,7 +931,7 @@ component EditStrip inherits Rectangle {
         width: max(1px, root.x-of(seg.end) - root.x-of(seg.start));
         y: 0;
         height: root.height;
-        background: #000000a8;
+        background: Theme.over-button;
         clip: true;
         for i in ceil(self.width / 24px): Image {
             x: i * 24px;
@@ -1028,7 +1029,7 @@ component EditStrip inherits Rectangle {
         width: orig-badge.preferred-width + 10px;
         height: 14px;
         border-radius: 7px;
-        background: #000000a0;
+        background: Theme.over-button;
         orig-badge := Text {
             text: VideoSoundState.pct-text(VideoSoundState.original-db);
             color: Theme.over-fg;
@@ -1186,7 +1187,7 @@ component EditStrip inherits Rectangle {
         Rectangle {
             x: parent.width - self.width - 1px;
             width: parent.big ? 12px : 6px;
-            background: #00000060;
+            background: Theme.over-field;
             border-radius: self.width / 2;
             opacity: parent.big ? 1 : 0;
             animate width { duration: 90ms; }
@@ -1426,7 +1427,7 @@ export component EditPanel inherits Rectangle {
         // beside it.
         mic := Tool {
             icon: VideoSoundState.rec-stage > 0 ? Icons.stop : Icons.mic;
-            tint: #e5484d;
+            tint: Theme.rec;
             tip: VideoSoundState.rec-stage == 3 ? @tr("Stop recording")
                 : VideoSoundState.rec-stage > 0 ? @tr("Cancel the recording")
                 : VideoEditState.range-start >= 0 ? @tr("Record your voice over the chosen range") : @tr("Record your voice from the playhead");
@@ -1679,28 +1680,62 @@ export component EditPanel inherits Rectangle {
                 }
                 reject
             }
-        if root.mask-lanes > 0: MaskLane {
-            y: -strip.scroll;
-            width: strip.width;
-            lane-h: strip.track-h;
-            height: root.mask-lanes * strip.track-h;
-            view-start: VideoEditState.view-start;
-            view-end: VideoEditState.view-end;
-            focus-keys => {
-                root.focus-keys();
+            if root.mask-lanes > 0: LaneBars {
+                y: -strip.scroll;
+                width: strip.width;
+                lane-h: strip.track-h;
+                height: root.mask-lanes * strip.track-h;
+                view-start: VideoEditState.view-start;
+                view-end: VideoEditState.view-end;
+                bars: MaskState.bars;
+                lanes: MaskState.lanes;
+                select(id) => {
+                    MaskState.select(id);
+                }
+                move-time(id, dt, lane) => {
+                    MaskState.move-time(id, dt, lane);
+                }
+                set-span(id, a, b) => {
+                    MaskState.set-span(id, a, b);
+                }
+                remove-key(id, i) => {
+                    MaskState.remove-key(id, i);
+                }
+                focus-keys => {
+                    root.focus-keys();
+                }
             }
-        }
-        if root.overlay-lanes > 0: OverlayLanes {
-            y: root.mask-lanes * strip.track-h - strip.scroll;
-            width: strip.width;
-            lane-h: strip.track-h;
-            height: root.overlay-lanes * strip.track-h;
-            view-start: VideoEditState.view-start;
-            view-end: VideoEditState.view-end;
-            focus-keys => {
-                root.focus-keys();
+            if root.overlay-lanes > 0: LaneBars {
+                y: root.mask-lanes * strip.track-h - strip.scroll;
+                width: strip.width;
+                lane-h: strip.track-h;
+                height: root.overlay-lanes * strip.track-h;
+                view-start: VideoEditState.view-start;
+                view-end: VideoEditState.view-end;
+                bars: OverlayState.bars;
+                lanes: OverlayState.lanes;
+                fill: Theme.lane-overlay;
+                select(id) => {
+                    OverlayState.select(id);
+                }
+                move-time(id, dt, lane) => {
+                    OverlayState.move-time(id, dt, lane);
+                }
+                set-span(id, a, b) => {
+                    OverlayState.set-span(id, a, b);
+                }
+                remove-key(id, i) => {
+                    OverlayState.remove-key(id, i);
+                }
+                context(id, x, y) => {
+                    OverlayState.menu-x = x;
+                    OverlayState.menu-y = y;
+                    OverlayState.menu-open = true;
+                }
+                focus-keys => {
+                    root.focus-keys();
+                }
             }
-        }
         }
     }
     if MaskState.has-selected && !VideoEditState.sheet-open: MaskInspector {
