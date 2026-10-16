@@ -8,7 +8,7 @@
 
 import { Theme, KeyFocus } from "theme.slint";
 import { Icons } from "icons.slint";
-import { LaneBar, PictureBox, PictureBoxes, Inspector, ChoiceRow, Choice, ChoiceDivider, PanelSlider } from "videolanes.slint";
+import { LaneBar, PictureBox, PictureBoxes, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider } from "videolanes.slint";
 
 export global MaskState {
     in property <[LaneBar]> bars;
@@ -104,59 +104,27 @@ export component MaskOverlay inherits Rectangle {
 // The chosen mask's panel, above the band: its style, its shape, how strong it is or its colour.
 export component MaskInspector inherits Inspector {
     ChoiceRow {
-        Choice {
-            icon: Icons.mask-mosaic;
-            tip: @tr("Mosaic");
-            on: MaskState.kind == 0;
-            clicked => {
-                MaskState.set-kind(0);
-                KeyFocus.focus();
-            }
-        }
-        Choice {
-            icon: Icons.mask-blur;
-            tip: @tr("Blur");
-            on: MaskState.kind == 1;
-            clicked => {
-                MaskState.set-kind(1);
-                KeyFocus.focus();
-            }
-        }
-        Choice {
-            icon: Icons.mask-solid;
-            tip: @tr("Fill with a colour");
-            on: MaskState.kind == 2;
-            clicked => {
-                MaskState.set-kind(2);
-                KeyFocus.focus();
+        Choices {
+            items: [
+                { icon: Icons.mask-mosaic, tip: @tr("Mosaic") },
+                { icon: Icons.mask-blur, tip: @tr("Blur") },
+                { icon: Icons.mask-solid, tip: @tr("Fill with a colour") },
+            ];
+            chosen: MaskState.kind;
+            picked(i) => {
+                MaskState.set-kind(i);
             }
         }
         ChoiceDivider { }
-        Choice {
-            icon: Icons.shape-rect;
-            tip: @tr("Rectangle");
-            on: MaskState.shape == 0;
-            clicked => {
-                MaskState.set-shape(0);
-                KeyFocus.focus();
-            }
-        }
-        Choice {
-            icon: Icons.shape-rounded;
-            tip: @tr("Rounded rectangle");
-            on: MaskState.shape == 1;
-            clicked => {
-                MaskState.set-shape(1);
-                KeyFocus.focus();
-            }
-        }
-        Choice {
-            icon: Icons.shape-ellipse;
-            tip: @tr("Ellipse");
-            on: MaskState.shape == 2;
-            clicked => {
-                MaskState.set-shape(2);
-                KeyFocus.focus();
+        Choices {
+            items: [
+                { icon: Icons.shape-rect, tip: @tr("Rectangle") },
+                { icon: Icons.shape-rounded, tip: @tr("Rounded rectangle") },
+                { icon: Icons.shape-ellipse, tip: @tr("Ellipse") },
+            ];
+            chosen: MaskState.shape;
+            picked(i) => {
+                MaskState.set-shape(i);
             }
         }
         ChoiceDivider { }
