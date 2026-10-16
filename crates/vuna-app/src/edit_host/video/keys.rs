@@ -13,7 +13,38 @@ pub(super) fn targets_kept(edl: &EditList, selected: &[usize], position: f64) ->
     }
 }
 
+/// What is chosen: one kind at a time, so Delete removes what was chosen last.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Chosen {
+    Parts,
+    Range,
+    Clip,
+    Mask,
+    Overlay,
+}
+
 impl Editor {
+    /// Lets go of everything chosen but `keep`.
+    pub(super) fn let_go(&mut self, keep: Chosen) {
+        if keep != Chosen::Parts {
+            self.selected.clear();
+            self.anchor = None;
+        }
+        if keep != Chosen::Range {
+            self.range = None;
+        }
+        if keep != Chosen::Clip {
+            self.select_clip(None);
+        }
+        if keep != Chosen::Mask {
+            self.masks.deselect();
+        }
+        if keep != Chosen::Overlay {
+            self.overlays.deselect();
+        }
+        self.pushed = None;
+    }
+
     pub(super) fn select(&mut self, indices: Vec<usize>) {
         self.anchor = indices.first().copied();
         self.selected = indices;
@@ -240,13 +271,11 @@ impl App {
             return;
         };
         let t = t.clamp(0.0, e.edl.duration());
-        e.masks.deselect();
-        e.overlays.deselect();
         let i = e.edl.segment_at(t);
-        if mode != 3 || !e.range.is_some_and(|(a, b)| t >= a && t <= b) {
-            e.range = None;
-        }
-        e.select_clip(None);
+        // A right click inside the range keeps it (its menu acts on it).
+        let range = e.range.filter(|(a, b)| mode == 3 && t >= *a && t <= *b);
+        e.let_go(Chosen::Parts);
+        e.range = range;
         e.sound.volume = None;
         // Going to a place while the result plays goes on playing the result from there.
         let keep_previewing = e.previewing && (mode == 0 || mode == 3);

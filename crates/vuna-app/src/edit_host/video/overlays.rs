@@ -230,12 +230,7 @@ impl Editor {
             self.overlays.version += 1;
         }
         if id.is_some() {
-            self.masks.deselect();
-            self.select_clip(None);
-            self.selected.clear();
-            self.anchor = None;
-            self.range = None;
-            self.pushed = None;
+            self.let_go(super::Chosen::Overlay);
         }
     }
 

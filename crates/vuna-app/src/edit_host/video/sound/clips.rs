@@ -50,14 +50,7 @@ impl Editor {
             self.sound.stamp += 1;
         }
         if id.is_some() {
-            // One thing is chosen at a time (Delete removes it): not a mask, an overlay, a
-            // part or a range besides.
-            self.masks.deselect();
-            self.overlays.deselect();
-            self.selected.clear();
-            self.anchor = None;
-            self.range = None;
-            self.pushed = None;
+            self.let_go(super::super::Chosen::Clip);
         }
     }
 
