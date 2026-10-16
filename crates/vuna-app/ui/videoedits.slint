@@ -208,17 +208,23 @@ component EditRow inherits Rectangle {
     animate background { duration: root.flashing ? Theme.hover : 700ms; }
     clip: true;
 
+    // Enabled for a missing video too: the pointer on it shows the buttons and a right click
+    // its menu (Forget, Show in folder); only opening it does nothing.
     ta := NavTouch {
-        enabled: !root.item.missing && !root.asking;
+        enabled: !root.asking;
         intent: true;
         mouse-cursor: root.item.missing ? MouseCursor.default : MouseCursor.pointer;
         accessible-role: button;
         accessible-label: root.item.name;
         activated => {
-            VideoEditsState.open(root.index);
+            if !root.item.missing {
+                VideoEditsState.open(root.index);
+            }
         }
         open-new => {
-            VideoEditsState.open(root.index);
+            if !root.item.missing {
+                VideoEditsState.open(root.index);
+            }
         }
         menu(x, y) => {
             VideoEditsState.menu(root.index, x, y);
@@ -417,17 +423,23 @@ component EditCard inherits Rectangle {
     property <bool> asking: VideoEditsState.confirm == root.index;
     property <bool> flashing: VideoEditsState.flash == root.index;
     out property <bool> hovered: ta.has-hover || actions.hovered;
+    // Enabled for a missing video too: the pointer on it shows the buttons and a right click
+    // its menu (Forget, Show in folder); only opening it does nothing.
     ta := NavTouch {
-        enabled: !root.item.missing && !root.asking;
+        enabled: !root.asking;
         intent: true;
         mouse-cursor: root.item.missing ? MouseCursor.default : MouseCursor.pointer;
         accessible-role: button;
         accessible-label: root.item.name;
         activated => {
-            VideoEditsState.open(root.index);
+            if !root.item.missing {
+                VideoEditsState.open(root.index);
+            }
         }
         open-new => {
-            VideoEditsState.open(root.index);
+            if !root.item.missing {
+                VideoEditsState.open(root.index);
+            }
         }
         menu(x, y) => {
             VideoEditsState.menu(root.index, x, y);
@@ -450,11 +462,13 @@ component EditCard inherits Rectangle {
             // The icons, over the top of the picture, while the pointer is on the card (or the
             // question is asked).
             Rectangle {
-                background: root.hovered || root.asking ? Theme.over-shade-soft.transparentize(40%) : transparent;
+                // A missing video's card shows them all the time (its picture does not open).
+                property <bool> shown: root.hovered || root.asking || root.item.missing;
+                background: self.shown ? Theme.over-shade-soft.transparentize(40%) : transparent;
                 animate background { duration: Theme.hover; }
                 height: 48px;
                 y: 0;
-                opacity: root.hovered || root.asking ? 1 : 0;
+                opacity: self.shown ? 1 : 0;
                 animate opacity { duration: Theme.hover; }
                 // The question, where the three icons were.
                 if root.asking: Text {
@@ -462,7 +476,7 @@ component EditCard inherits Rectangle {
                     width: parent.width - 100px;
                     height: 40px;
                     y: 4px;
-                    text: @tr("Delete the edit and its recordings?");
+                    text: VideoEditsState.confirm-takes > 0 ? @tr("Delete the edit and its recordings ({0})?", VideoEditsState.confirm-takes) : @tr("Delete the edit?");
                     color: Theme.over-text;
                     font-size: Theme.font-label;
                     font-weight: 600;

@@ -69,6 +69,10 @@ fn every_text_of_the_editor_has_japanese_under_its_component() {
         include_str!("../../../ui/videolanes.slint"),
         include_str!("../../../ui/videoedits.slint"),
         include_str!("../../../ui/videoeditkeep.slint"),
+        // Shared with the editor's pages since the toolbars and the confirm sheet became one.
+        include_str!("../../../ui/listtoolbar.slint"),
+        include_str!("../../../ui/modal.slint"),
+        include_str!("../../../ui/duplicates.slint"),
     ];
     let mut seen = 0;
     for text in files {

@@ -616,8 +616,11 @@ impl App {
             Target::Playlist(id) => self.playlist_menu_items(*id),
             Target::VideoEdit(video) => {
                 let archived = self.video_edit_archived(video);
-                vec![
-                    item(MenuAction::OpenEdit),
+                // A video that is not there (moved, or its drive out) cannot be opened; the
+                // rest of the menu is still what can be done with its edit.
+                let open = video.exists().then(|| item(MenuAction::OpenEdit));
+                open.into_iter()
+                    .chain([
                     item(if archived {
                         MenuAction::UnarchiveEdit
                     } else {
@@ -627,7 +630,8 @@ impl App {
                     item(MenuAction::DiscardEdit),
                     after_line(MenuAction::Reveal),
                     item(MenuAction::CopyPath),
-                ]
+                ])
+                    .collect()
             }
             Target::Mix(_) => vec![
                 item(MenuAction::Play),
