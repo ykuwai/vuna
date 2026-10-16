@@ -311,10 +311,26 @@ mod tests {
         assert_eq!(err, 0.0);
         for t in [0.0, 13.37, 50.0, 99.9, 120.0] {
             let (a, b) = (rect_at(&keys, t), rect_at(&out, t));
-            assert!(edges(a).iter().zip(edges(b)).all(|(p, q)| (p - q).abs() < 1e-9));
+            assert!(
+                edges(a)
+                    .iter()
+                    .zip(edges(b))
+                    .all(|(p, q)| (p - q).abs() < 1e-9)
+            );
         }
         // A few corners stay.
-        let zig = path(9, |t| Rect::new(if (t * 10.0).round() as i64 % 4 == 0 { 0.1 } else { 0.3 }, 0.2, 0.2, 0.2));
+        let zig = path(9, |t| {
+            Rect::new(
+                if (t * 10.0).round() as i64 % 4 == 0 {
+                    0.1
+                } else {
+                    0.3
+                },
+                0.2,
+                0.2,
+                0.2,
+            )
+        });
         let (out, err) = simplified(&zig, MAX_FILTER_KEYS);
         assert_eq!(err, 0.0);
         assert!(out.len() < zig.len() && out.len() >= 5, "{}", out.len());
@@ -324,7 +340,12 @@ mod tests {
     #[test]
     fn a_long_winding_path_is_cut_to_the_cap_and_the_error_is_measured() {
         let keys = path(5000, |t| {
-            Rect::new(0.4 + 0.3 * (t * 0.05).sin(), 0.4 + 0.3 * (t * 0.09).cos(), 0.15, 0.1)
+            Rect::new(
+                0.4 + 0.3 * (t * 0.05).sin(),
+                0.4 + 0.3 * (t * 0.09).cos(),
+                0.15,
+                0.1,
+            )
         });
         let (out, err) = simplified(&keys, MAX_FILTER_KEYS);
         assert!(out.len() <= MAX_FILTER_KEYS, "{}", out.len());
@@ -338,7 +359,10 @@ mod tests {
             let (a, b) = (rect_at(&keys, t), rect_at(&wide, t));
             let tol = 1e-9;
             assert!(b.x <= a.x + tol && b.y <= a.y + tol, "{t}");
-            assert!(b.x + b.w >= a.x + a.w - tol && b.y + b.h >= a.y + a.h - tol, "{t}");
+            assert!(
+                b.x + b.w >= a.x + a.w - tol && b.y + b.h >= a.y + a.h - tol,
+                "{t}"
+            );
         }
     }
 }

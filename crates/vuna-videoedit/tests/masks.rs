@@ -951,7 +951,14 @@ fn thirty_masks_run_as_fast_as_a_few() {
 /// A white mask that sways left and right along `n` keyframes from 2 s to 18 s (a curve, so
 /// few of them lie on a line between their neighbours).
 fn swaying(n: usize) -> Mask {
-    let at = |t: f64| Rect::new(0.3 + 0.25 * (t * std::f64::consts::TAU / 4.0).sin(), 0.3, 0.2, 0.4);
+    let at = |t: f64| {
+        Rect::new(
+            0.3 + 0.25 * (t * std::f64::consts::TAU / 4.0).sin(),
+            0.3,
+            0.2,
+            0.4,
+        )
+    };
     let mut m = Mask::new(
         1,
         MaskKind::Solid {
@@ -1011,7 +1018,10 @@ fn masks_with_many_keyframes_export() {
                 let (core, away) = core_and_away(&m, f as f64 / 30.0);
                 let what = format!("{n} keys {precision:?} frame {f}");
                 assert!(mean(w, h, &b[i], core) > 230.0, "{what}: not white");
-                assert!(diff(w, h, &a[i], &b[i], away) < SAME, "{what}: away changed");
+                assert!(
+                    diff(w, h, &a[i], &b[i], away) < SAME,
+                    "{what}: away changed"
+                );
             }
         }
     }

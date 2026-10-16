@@ -604,7 +604,10 @@ fn stand_ins_without_an_id_get_ids_of_their_own_not_written() {
     assert_eq!(ids, vec![4, 5, 6]);
     assert_eq!(read(&sc.extra), got, "the same ids on every read");
     let swirls: Vec<&Mask> = got.iter().filter(|m| m.id != 4).collect();
-    assert_ne!(swirls[0].lane, swirls[1].lane, "overlapping stand-ins spread over lanes");
+    assert_ne!(
+        swirls[0].lane, swirls[1].lane,
+        "overlapping stand-ins spread over lanes"
+    );
     write(&mut sc.extra, &got);
     let items = serde_json::to_value(&sc).unwrap()["masks"]["items"].clone();
     let items = items.as_array().unwrap();

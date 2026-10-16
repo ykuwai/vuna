@@ -268,8 +268,7 @@ impl EditStore {
             _ => None,
         };
         let mut g = lock(&self.shared.inner);
-        let entry =
-            from_sidecar.or_else(|| g.file.edits.iter().find(|e| e.path == video).cloned());
+        let entry = from_sidecar.or_else(|| g.file.edits.iter().find(|e| e.path == video).cloned());
         if let Some(mut entry) = entry {
             entry.state = state;
             upsert(&mut g.file, entry);
@@ -716,7 +715,11 @@ mod tests {
         }));
         let listed = s.list();
         *lock(&s.shared.before_stat) = None;
-        assert_eq!(*lock(&free), vec![true, true], "a save went on during each look");
+        assert_eq!(
+            *lock(&free),
+            vec![true, true],
+            "a save went on during each look"
+        );
         // The same answer as before: what was listed when it was called, missing ones flagged,
         // the archived last.
         assert_eq!(listed.len(), 2);
