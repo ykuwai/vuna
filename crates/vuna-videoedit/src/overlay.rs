@@ -249,6 +249,16 @@ impl OverlayClip {
         crate::portable_path::resolve(&self.file, video_dir)
     }
 
+    fn placed(&mut self) -> crate::span::Placed<'_> {
+        crate::span::Placed {
+            at: &mut self.at,
+            source_in: &mut self.source_in,
+            source_out: &mut self.source_out,
+            file_len: self.media.duration,
+            min_len: MIN_LEN,
+        }
+    }
+
     /// The keyframes that count: all of them with motion, the first alone without.
     pub fn keys(&self) -> &[MaskKey] {
         if self.motion {
@@ -546,41 +556,19 @@ pub fn move_to(list: &mut [OverlayClip], audio: &mut AudioTimeline, id: u64, at:
 /// Moves overlay `id`'s start edge to `t` on the timeline, its end staying where it is: the used
 /// part of the file starts later or earlier, within the file.
 pub fn trim_start(list: &mut [OverlayClip], audio: &mut AudioTimeline, id: u64, t: f64) -> bool {
-    let Some(o) = get_mut(list, id) else {
-        return false;
-    };
-    let lo = (-o.source_in).max(-o.at);
-    let hi = o.len() - MIN_LEN;
-    if hi < lo {
-        return false;
+    get_mut(list, id).is_some_and(|o| o.placed().trim_start(t)) && {
+        sync_audio(list, audio, id);
+        true
     }
-    let by = (t - o.at).clamp(lo, hi);
-    if !by.is_finite() || by.abs() < 1e-9 {
-        return false;
-    }
-    o.at += by;
-    o.source_in += by;
-    sync_audio(list, audio, id);
-    true
 }
 
 /// Moves overlay `id`'s end edge to `t` on the timeline (within the file when its length is
 /// known).
 pub fn trim_end(list: &mut [OverlayClip], audio: &mut AudioTimeline, id: u64, t: f64) -> bool {
-    let Some(o) = get_mut(list, id) else {
-        return false;
-    };
-    let mut out = o.source_in + (t - o.at);
-    if o.media.duration > 0.0 {
-        out = out.min(o.media.duration);
+    get_mut(list, id).is_some_and(|o| o.placed().trim_end(t)) && {
+        sync_audio(list, audio, id);
+        true
     }
-    out = out.max(o.source_in + MIN_LEN);
-    if !out.is_finite() || (out - o.source_out).abs() < 1e-9 {
-        return false;
-    }
-    o.source_out = out;
-    sync_audio(list, audio, id);
-    true
 }
 
 /// Puts overlay `id` on `lane` (a higher lane is drawn over a lower one).

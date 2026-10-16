@@ -275,7 +275,7 @@ pub fn takes_dir(video: &Path) -> PathBuf {
 /// (`.<name>.vuna-tmp-<pid>-<n>`, a take that was being written when vuna stopped).
 fn is_ours(name: &str) -> bool {
     let wav = name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(".wav");
-    (name.starts_with("take-") && wav) || (name.starts_with('.') && name.contains(".vuna-tmp-"))
+    (name.starts_with("take-") && wav) || crate::leftovers::temp_name(name).is_some()
 }
 
 /// Whether `p` is a real folder (not a link to one somewhere else).
@@ -382,13 +382,7 @@ pub fn recover_takes(video: &Path) -> io::Result<Vec<RecoveredTake>> {
 
 /// `(take name, pid)` of a temporary take `.take-....wav.vuna-tmp-<pid>-<n>`.
 fn temp_take(name: &str) -> Option<(&str, u32)> {
-    let rest = name.strip_prefix('.')?;
-    let (base, tail) = rest.rsplit_once(".vuna-tmp-")?;
-    if !base.starts_with("take-") {
-        return None;
-    }
-    let pid = tail.split('-').next()?.parse().ok()?;
-    Some((base, pid))
+    crate::leftovers::temp_name(name).filter(|(base, _)| base.starts_with("take-"))
 }
 
 /// Hides `dir` in Explorer on Windows (its leading dot hides it elsewhere): call it on
@@ -629,24 +623,30 @@ pub fn quarantine(video: &Path) -> io::Result<PathBuf> {
         .into_iter()
         .find(|p| p.symlink_metadata().is_ok())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no edit file"))?;
+    set_aside(&path)
+}
+
+/// Renames `path` to `<its name>.bad-<unix seconds>` (with `-<n>` when that is taken), never
+/// over another file, and returns the new name.
+pub(crate) fn set_aside(path: &Path) -> io::Result<PathBuf> {
     let stamp = now_secs();
     for n in 0..1000 {
-        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        let mut name = path.as_os_str().to_os_string();
         name.push(if n == 0 {
             format!(".bad-{stamp}")
         } else {
             format!(".bad-{stamp}-{n}")
         });
-        let dest = path.with_file_name(name);
+        let dest = PathBuf::from(name);
         if dest.symlink_metadata().is_ok() {
             continue;
         }
-        std::fs::rename(&path, &dest)?;
+        std::fs::rename(path, &dest)?;
         return Ok(dest);
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        "no free name to set the edit file aside",
+        "no free name to set the file aside",
     ))
 }
 

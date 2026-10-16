@@ -6,13 +6,14 @@
 //! writes the sidecar once, a moment after the last one. The index and the sidecars are replaced
 //! atomically. Nothing here touches a video.
 
+use crate::leftovers::lock;
 use crate::sidecar::{self, EditState, Sidecar};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The format of the index file this build writes.
@@ -104,10 +105,6 @@ struct Shared {
 /// The index and the debounced saver. One per process; cheap to share by reference.
 pub struct EditStore {
     shared: Arc<Shared>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl EditStore {
@@ -369,25 +366,8 @@ fn load_index(path: &Path) -> (IndexFile, bool) {
         Ok(file) => (file, false),
         Err(e) => {
             tracing::warn!("list of video edits is not valid, set aside: {e}");
-            let stamp = sidecar::now_secs();
-            for n in 0..1000 {
-                let mut bad = path.as_os_str().to_os_string();
-                bad.push(if n == 0 {
-                    format!(".bad-{stamp}")
-                } else {
-                    format!(".bad-{stamp}-{n}")
-                });
-                let bad = PathBuf::from(bad);
-                if bad.symlink_metadata().is_ok() {
-                    continue;
-                }
-                return match std::fs::rename(path, &bad) {
-                    Ok(()) => (IndexFile::default(), false),
-                    // Not set aside: not written over either.
-                    Err(_) => (IndexFile::default(), true),
-                };
-            }
-            (IndexFile::default(), true)
+            // Not set aside: not written over either.
+            (IndexFile::default(), sidecar::set_aside(path).is_err())
         }
     }
 }

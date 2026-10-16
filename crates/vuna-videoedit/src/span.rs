@@ -44,6 +44,50 @@ pub(crate) fn overlaps(a: (f64, f64), b: (f64, f64)) -> bool {
     a.0 < b.1 - 1e-9 && a.1 > b.0 + 1e-9
 }
 
+/// A part `source_in..source_out` of a file placed at `at` on the timeline (a sound clip, a
+/// video over the picture), trimmed: its edges move within the file (`file_len` seconds, 0 when
+/// unknown) and leave at least `min_len`. `false` when nothing changed.
+pub(crate) struct Placed<'a> {
+    pub at: &'a mut f64,
+    pub source_in: &'a mut f64,
+    pub source_out: &'a mut f64,
+    pub file_len: f64,
+    pub min_len: f64,
+}
+
+impl Placed<'_> {
+    /// Moves the start edge to `t` on the timeline, the end staying where it is.
+    pub fn trim_start(self, t: f64) -> bool {
+        // How far the edge moves, as far as the file and the other edge allow.
+        let lo = (-*self.source_in).max(-*self.at);
+        let hi = (*self.source_out - *self.source_in).max(0.0) - self.min_len;
+        if hi < lo {
+            return false;
+        }
+        let by = (t - *self.at).clamp(lo, hi);
+        if !by.is_finite() || by.abs() < 1e-9 {
+            return false;
+        }
+        *self.at += by;
+        *self.source_in += by;
+        true
+    }
+
+    /// Moves the end edge to `t` on the timeline.
+    pub fn trim_end(self, t: f64) -> bool {
+        let mut out = *self.source_in + (t - *self.at);
+        if self.file_len > 0.0 {
+            out = out.min(self.file_len);
+        }
+        out = out.max(*self.source_in + self.min_len);
+        if !out.is_finite() || (out - *self.source_out).abs() < 1e-9 {
+            return false;
+        }
+        *self.source_out = out;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
