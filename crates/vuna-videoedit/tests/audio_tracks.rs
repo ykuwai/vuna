@@ -6,7 +6,7 @@ mod common;
 
 use common::*;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use vuna_videoedit::audio::EDGE_FADE;
 use vuna_videoedit::mask::Rect;
 use vuna_videoedit::plan::preview_mix_to;
@@ -14,33 +14,6 @@ use vuna_videoedit::{
     AudioClip, AudioTimeline, Backend, CancelFlag, ClipKind, ClipMode, ExportPlan, Ffmpeg, Mask,
     MaskKind, MaskShape, PlanOptions, Precision, StreamKind, TrackKind,
 };
-
-/// 640x360 30 fps H.264 ([`X264`]); a 440 Hz tone at full level on both sides (ffmpeg's own
-/// upmix would put it 3 dB down on each), none when `audio` is false. `container` is `mp4` or
-/// `ts`.
-fn source(ff: &Ffmpeg, dir: &Path, secs: u32, container: &str, audio: bool) -> PathBuf {
-    let video = format!("testsrc2=s=640x360:r=30:d={secs}");
-    let tone = format!("sine=f=440:r={RATE}:d={secs}");
-    let mut inputs = vec!["-f", "lavfi", "-i", &video];
-    let mut extra = vec![];
-    if audio {
-        inputs.extend(["-f", "lavfi", "-i", &tone]);
-        extra.extend([
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-af",
-            "pan=stereo|c0=c0|c1=c0",
-        ]);
-    }
-    encode(ff, &dir.join(format!("clip.{container}")), &inputs, &extra)
-}
-
-/// A 1000 Hz tone, `secs` long, mono 16-bit WAV.
-fn clip_wav(ff: &Ffmpeg, dir: &Path, name: &str, secs: f64) -> PathBuf {
-    tone_wav(ff, dir, name, secs, 1000)
-}
 
 fn export_sound(
     ff: &Ffmpeg,
@@ -116,9 +89,9 @@ fn timeline(clips: Vec<AudioClip>) -> AudioTimeline {
 fn a_sound_only_change_copies_the_picture_and_replaces_the_take_span() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 12, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "640x360", 12, "mp4", true);
     let before = fs::read(&src).unwrap();
-    let wav = clip_wav(&ff, dir.path(), "take.wav", 3.0);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 3.0, 1000);
     let out = tempfile::tempdir().unwrap();
     let t = timeline(vec![take(&wav, 3.0, 5.0, ClipMode::Replace)]);
     let case = export_sound(&ff, &src, out.path(), &[(0.0, 12.0)], Precision::Fast, &t);
@@ -153,8 +126,8 @@ fn a_sound_only_change_copies_the_picture_and_replaces_the_take_span() {
 fn a_mixed_clip_is_added_at_full_level() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 8, "mp4", true);
-    let wav = clip_wav(&ff, dir.path(), "music.wav", 2.0);
+    let src = tone_source(&ff, dir.path(), "640x360", 8, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "music.wav", 2.0, 1000);
     let out = tempfile::tempdir().unwrap();
     let t = timeline(vec![take(&wav, 2.0, 3.0, ClipMode::Mix)]);
     let case = export_sound(&ff, &src, out.path(), &[(0.0, 8.0)], Precision::Fast, &t);
@@ -179,8 +152,8 @@ fn a_mixed_clip_is_added_at_full_level() {
 fn a_take_across_a_cut_is_cut_with_the_picture() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 20, "mp4", true);
-    let wav = clip_wav(&ff, dir.path(), "take.wav", 4.0);
+    let src = tone_source(&ff, dir.path(), "640x360", 20, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 4.0, 1000);
     let out = tempfile::tempdir().unwrap();
     // The take covers 6 to 10 s; 8 to 12 s is removed (12 s is a keyframe).
     let t = timeline(vec![take(&wav, 4.0, 6.0, ClipMode::Replace)]);
@@ -206,8 +179,8 @@ fn a_take_across_a_cut_is_cut_with_the_picture() {
 fn smart_and_exact_cuts_carry_the_new_sound_too() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 20, "mp4", true);
-    let wav = clip_wav(&ff, dir.path(), "take.wav", 2.0);
+    let src = tone_source(&ff, dir.path(), "640x360", 20, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let index = index_of(&ff, &src);
     let out = tempfile::tempdir().unwrap();
     let t = timeline(vec![take(&wav, 2.0, 13.0, ClipMode::Replace)]);
@@ -250,10 +223,10 @@ fn smart_and_exact_cuts_carry_the_new_sound_too() {
 fn a_transport_stream_that_starts_late_keeps_the_take_in_place() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 12, "ts", true);
+    let src = tone_source(&ff, dir.path(), "640x360", 12, "ts", true);
     let index = index_of(&ff, &src);
     assert!(index.start_secs > 0.5, "start {}", index.start_secs);
-    let wav = clip_wav(&ff, dir.path(), "take.wav", 2.0);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let out = tempfile::tempdir().unwrap();
     let t = timeline(vec![take(&wav, 2.0, 3.0, ClipMode::Replace)]);
     let case = export_sound(
@@ -279,8 +252,8 @@ fn a_transport_stream_that_starts_late_keeps_the_take_in_place() {
 fn a_video_without_sound_gets_a_track_for_its_clips() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 8, "mp4", false);
-    let wav = clip_wav(&ff, dir.path(), "take.wav", 2.0);
+    let src = tone_source(&ff, dir.path(), "640x360", 8, "mp4", false);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let out = tempfile::tempdir().unwrap();
     let t = timeline(vec![take(&wav, 2.0, 2.0, ClipMode::Mix)]);
     let case = export_sound(&ff, &src, out.path(), &[(0.0, 8.0)], Precision::Fast, &t);
@@ -296,8 +269,8 @@ fn a_video_without_sound_gets_a_track_for_its_clips() {
 fn the_preview_renders_the_uncut_mix() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 8, "mp4", true);
-    let wav = clip_wav(&ff, dir.path(), "take.wav", 2.0);
+    let src = tone_source(&ff, dir.path(), "640x360", 8, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let index = index_of(&ff, &src);
     let t = timeline(vec![take(&wav, 2.0, 3.0, ClipMode::Replace)]);
     let out = dir.path().join("preview.wav");
@@ -326,9 +299,9 @@ fn the_preview_renders_the_uncut_mix() {
 fn masks_a_take_and_a_cut_in_one_export() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 16, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "640x360", 16, "mp4", true);
     let before = fs::read(&src).unwrap();
-    let wav = clip_wav(&ff, dir.path(), "take.wav", 1.0);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 1.0, 1000);
     if let Err(why) = ff.supports(Precision::Smart, &index_of(&ff, &src)) {
         eprintln!("skipped: {why}");
         return;
@@ -422,7 +395,7 @@ fn assert_in_sync(case: &Case) {
 
 /// Two takes recorded over the same moment, placed as the editor places them: one track each.
 fn two_takes(ff: &Ffmpeg, dir: &Path) -> (AudioTimeline, u64, u64) {
-    let first = clip_wav(ff, dir, "take-1.wav", 3.0);
+    let first = tone_wav(ff, dir, "take-1.wav", 3.0, 1000);
     let second = tone_wav(ff, dir, "take-2.wav", 3.0, SECOND_HZ as u32);
     let mut t = AudioTimeline::default();
     let a = t.place(take(&first, 3.0, 3.0, ClipMode::Replace), None);
@@ -438,7 +411,7 @@ const ALL: (f64, f64, f64) = (1.0, 1.0, 1.0);
 fn two_takes_over_the_same_moment_on_two_tracks_are_both_heard() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 10, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "640x360", 10, "mp4", true);
     let (t, _, _) = two_takes(&ff, dir.path());
     let out = tempfile::tempdir().unwrap();
     let case = export_sound(&ff, &src, out.path(), &[(0.0, 10.0)], Precision::Fast, &t);
@@ -478,7 +451,7 @@ fn two_takes_over_the_same_moment_on_two_tracks_are_both_heard() {
 fn track_mute_solo_and_volume_are_honoured_in_the_export() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 10, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "640x360", 10, "mp4", true);
     let (base, ta, tb) = two_takes(&ff, dir.path());
     let out = tempfile::tempdir().unwrap();
     let run = |t: &AudioTimeline| {
@@ -522,9 +495,9 @@ fn track_mute_solo_and_volume_are_honoured_in_the_export() {
 fn a_take_past_the_end_makes_a_tail_only_while_its_track_is_heard() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 6, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "640x360", 6, "mp4", true);
     let wav = tone_wav(&ff, dir.path(), "late.wav", 2.5, SECOND_HZ as u32);
-    let first = clip_wav(&ff, dir.path(), "early.wav", 2.0);
+    let first = tone_wav(&ff, dir.path(), "early.wav", 2.0, 1000);
     let mut t = AudioTimeline::default();
     t.place(take(&first, 2.0, 1.0, ClipMode::Replace), None);
     let voice = t.add_track(TrackKind::Voice, 9);
@@ -601,8 +574,8 @@ fn render(ff: &Ffmpeg, src: &Path, t: &AudioTimeline, out: &Path) -> Vec<f32> {
 fn zero_percent_is_silence() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 6, "mp4", true);
-    let wav = clip_wav(&ff, dir.path(), "take.wav", 2.0);
+    let src = tone_source(&ff, dir.path(), "640x360", 6, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let floor = vuna_videoedit::audio::GAIN_RANGE.0;
     let out = dir.path().join("p.wav");
     // A replacing take at 0 percent: silence where it is.
@@ -639,8 +612,8 @@ fn zero_percent_is_silence() {
 fn a_mono_take_is_at_its_own_level_on_both_sides() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 6, "mp4", true);
-    let wav = clip_wav(&ff, dir.path(), "take.wav", 2.0);
+    let src = tone_source(&ff, dir.path(), "640x360", 6, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let t = timeline(vec![take(&wav, 2.0, 2.0, ClipMode::Replace)]);
     let out = dir.path().join("p.wav");
     let index = index_of(&ff, &src);
@@ -678,8 +651,8 @@ fn a_mono_take_is_at_its_own_level_on_both_sides() {
 fn the_sum_is_limited_below_full_scale() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 6, "mp4", true);
-    let wav = clip_wav(&ff, dir.path(), "take.wav", 2.0);
+    let src = tone_source(&ff, dir.path(), "640x360", 6, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let mut c = take(&wav, 2.0, 2.0, ClipMode::Mix);
     c.gain_db = 20.0; // 1.25 alone, more with the original.
     let out = dir.path().join("p.wav");
@@ -738,7 +711,7 @@ fn the_waveform_of_a_late_sound_starts_late() {
 fn a_missing_clip_file_is_named() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 4, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "640x360", 4, "mp4", true);
     let gone = dir.path().join("gone take.wav");
     let t = timeline(vec![take(&gone, 1.0, 1.0, ClipMode::Replace)]);
     let index = index_of(&ff, &src);
@@ -762,8 +735,8 @@ fn a_missing_clip_file_is_named() {
 fn seventy_takes_and_thirty_moving_masks_fit() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = source(&ff, dir.path(), 20, "mp4", true);
-    let wav = clip_wav(&ff, dir.path(), "take.wav", 0.2);
+    let src = tone_source(&ff, dir.path(), "640x360", 20, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 0.2, 1000);
     let clips: Vec<AudioClip> = (0..70)
         .map(|k| take(&wav, 0.2, 0.5 + f64::from(k) * 0.27, ClipMode::Replace))
         .collect();

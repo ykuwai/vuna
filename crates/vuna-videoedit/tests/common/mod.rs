@@ -139,6 +139,35 @@ pub fn rotated(ff: &Ffmpeg, src: &Path, rotation: i32, out: &Path) -> PathBuf {
     out.to_path_buf()
 }
 
+/// `size` 30 fps H.264 ([`X264`]), `secs` long, with a 440 Hz tone at full level on both sides
+/// (ffmpeg's own upmix would put it 3 dB down on each) when `audio`. `container` is `mp4` or
+/// `ts`. A moving picture, so frames are told apart.
+pub fn tone_source(
+    ff: &Ffmpeg,
+    dir: &Path,
+    size: &str,
+    secs: u32,
+    container: &str,
+    audio: bool,
+) -> PathBuf {
+    let video = format!("testsrc2=s={size}:r=30:d={secs}");
+    let tone = format!("sine=f=440:r={RATE}:d={secs}");
+    let mut inputs = vec!["-f", "lavfi", "-i", &video];
+    let mut extra = vec![];
+    if audio {
+        inputs.extend(["-f", "lavfi", "-i", &tone]);
+        extra.extend([
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-af",
+            "pan=stereo|c0=c0|c1=c0",
+        ]);
+    }
+    encode(ff, &dir.join(format!("clip.{container}")), &inputs, &extra)
+}
+
 /// A `hz` tone, `secs` long, mono 16-bit WAV.
 pub fn tone_wav(ff: &Ffmpeg, dir: &Path, name: &str, secs: f64, hz: u32) -> PathBuf {
     let out = dir.join(name);

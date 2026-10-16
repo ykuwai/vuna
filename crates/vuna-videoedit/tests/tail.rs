@@ -18,29 +18,9 @@ use vuna_videoedit::{
 const W: usize = 320;
 const H: usize = 180;
 
-/// 320x180 30 fps H.264 ([`X264`]), `secs` long, and a 440 Hz stereo tone. A moving picture, so
-/// the last frame is told apart from the others.
+/// 320x180 with a tone ([`tone_source`]).
 fn source(ff: &Ffmpeg, dir: &Path, secs: u32, container: &str) -> PathBuf {
-    let video = format!("testsrc2=s={W}x{H}:r=30:d={secs}");
-    let tone = format!("sine=f=440:r={RATE}:d={secs}");
-    encode(
-        ff,
-        &dir.join(format!("clip.{container}")),
-        &["-f", "lavfi", "-i", &video, "-f", "lavfi", "-i", &tone],
-        &[
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-af",
-            "pan=stereo|c0=c0|c1=c0",
-        ],
-    )
-}
-
-/// A 1000 Hz take, `secs` long.
-fn take_wav(ff: &Ffmpeg, dir: &Path, secs: f64) -> PathBuf {
-    tone_wav(ff, dir, "take.wav", secs, 1000)
+    tone_source(ff, dir, &format!("{W}x{H}"), secs, container, true)
 }
 
 fn tail_options(precision: Precision, audio: &AudioTimeline, mode: TailMode) -> PlanOptions {
@@ -135,7 +115,7 @@ fn the_last_frame_is_held_while_the_take_runs_on_and_the_video_is_still_copied()
     let src = source(&ff, dir.path(), 6, "mp4");
     let before = fs::read(&src).unwrap();
     // A take from 4.5 s, 2.5 s long: 1 s past the end.
-    let wav = take_wav(&ff, dir.path(), 2.5);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.5, 1000);
     let out = tempfile::tempdir().unwrap();
     let case = export_tail(
         &ff,
@@ -180,7 +160,7 @@ fn black_after_a_cut_end_in_a_transport_stream() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
     let src = source(&ff, dir.path(), 6, "ts");
-    let wav = take_wav(&ff, dir.path(), 3.0);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 3.0, 1000);
     let out = tempfile::tempdir().unwrap();
     // The middle and the last two seconds are removed; the take runs from 3.5 s to 0.5 s past
     // the end: its sound in the removed end is gone, 0.5 s of it make the tail.
@@ -213,7 +193,7 @@ fn exact_mode_pads_the_picture_and_a_masked_last_frame_stays_masked() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
     let src = source(&ff, dir.path(), 6, "mp4");
-    let wav = take_wav(&ff, dir.path(), 1.0);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 1.0, 1000);
     let out = tempfile::tempdir().unwrap();
     let audio = take(&wav, 1.0, 5.5);
     // Exact: everything made again, the last frame cloned.
@@ -288,7 +268,7 @@ fn the_preview_of_the_sound_runs_through_the_tail() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
     let src = source(&ff, dir.path(), 4, "mp4");
-    let wav = take_wav(&ff, dir.path(), 2.0);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let index = index_of(&ff, &src);
     let mix = vuna_videoedit::plan::preview_mix_to(&index, &take(&wav, 2.0, 3.0), 0.0);
     assert!((mix.duration - 5.0).abs() < 1e-9);
@@ -311,7 +291,7 @@ fn the_held_frame_of_a_transport_stream_is_the_last_kept_one() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
     let src = source(&ff, dir.path(), 12, "ts");
-    let wav = take_wav(&ff, dir.path(), 3.0);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 3.0, 1000);
     let out = tempfile::tempdir().unwrap();
     // Kept to 9.5 s; the take from 10.5 s runs 1.5 s past the end of the video (12 s).
     let case = export_tail(
