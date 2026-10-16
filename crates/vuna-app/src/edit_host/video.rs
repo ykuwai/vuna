@@ -3390,7 +3390,10 @@ mod tests {
     }
 
     /// A plan of `precision` keeping `kept`: (asked for, where it lands).
-    fn plan_of(precision: Precision, kept: &[((f64, f64), (f64, f64))]) -> ExportPlan {
+    /// A kept part as asked for and where it lands.
+    type Kept = ((f64, f64), (f64, f64));
+
+    fn plan_of(precision: Precision, kept: &[Kept]) -> ExportPlan {
         ExportPlan {
             precision,
             kept: kept
