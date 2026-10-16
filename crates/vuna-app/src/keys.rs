@@ -336,9 +336,6 @@ fn perform(app: &mut App, action: Action) {
         A::SeekForward10 => app.skip(10.0),
         A::SeekBack60 => app.skip(-60.0),
         A::SeekForward60 => app.skip(60.0),
-        // In the video editor the arrows step one frame: cuts are placed frame by frame there.
-        A::SeekBack5 if app.video_editing() => app.video_edit_key(EditKey::FramePrev),
-        A::SeekForward5 if app.video_editing() => app.video_edit_key(EditKey::FrameNext),
         A::SeekBack5 => app.skip(-5.0),
         A::SeekForward5 => app.skip(5.0),
         A::ChapterPrev => app.jump_marker(-1),
@@ -385,6 +382,9 @@ fn perform(app: &mut App, action: Action) {
         A::SubtitleBigger => apply_in_front(app, PlayerCommand::ScaleSubtitle(1.1)),
         A::SubtitleSmaller => apply_in_front(app, PlayerCommand::ScaleSubtitle(1.0 / 1.1)),
         A::AudioTrackNext => app.cycle_audio_with_bezel(),
+        // In the video editor the frame steps also end a preview (the editor's own step).
+        A::FrameBack if app.video_editing() => app.video_edit_key(EditKey::FramePrev),
+        A::FrameForward if app.video_editing() => app.video_edit_key(EditKey::FrameNext),
         A::FrameBack => apply_in_front(app, PlayerCommand::FrameStep { forward: false }),
         A::FrameForward => apply_in_front(app, PlayerCommand::FrameStep { forward: true }),
         A::SpeedDown => app.step_speed_with_bezel(false),
