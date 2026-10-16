@@ -1705,10 +1705,6 @@ export component EditPanel inherits Rectangle {
     }
 
     // The chosen video's panel (above the band, or at the pointer after a right click on its bar).
-    if OverlayState.has-selected && !VideoEditState.sheet-open && !OverlayState.menu-open: OverlayInspector {
-        x: 12px;
-        y: -self.height - 8px;
-    }
     if OverlayState.has-selected && OverlayState.menu-open: DismissArea {
         x: -root.absolute-position.x;
         y: -root.absolute-position.y;
@@ -1716,9 +1712,9 @@ export component EditPanel inherits Rectangle {
             OverlayState.menu-open = false;
         }
     }
-    if OverlayState.has-selected && OverlayState.menu-open: OverlayInspector {
-        x: clamp(OverlayState.menu-x - root.absolute-position.x - 16px, 4px, root.width - self.width - 4px);
-        y: max(4px - root.absolute-position.y, OverlayState.menu-y - root.absolute-position.y - self.height - 6px);
+    if OverlayState.has-selected && (OverlayState.menu-open || !VideoEditState.sheet-open): OverlayInspector {
+        x: OverlayState.menu-open ? clamp(OverlayState.menu-x - root.absolute-position.x - 16px, 4px, root.width - self.width - 4px) : 12px;
+        y: OverlayState.menu-open ? max(4px - root.absolute-position.y, OverlayState.menu-y - root.absolute-position.y - self.height - 6px) : -self.height - 8px;
     }
 
     // The bar under the strip: where the view is when zoomed in.
