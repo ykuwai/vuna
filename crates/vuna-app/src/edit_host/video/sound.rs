@@ -194,7 +194,7 @@ pub(super) struct Sound {
     /// Wakes the window while a take runs (UI thread only; none in tests).
     ticker: Option<slint::Timer>,
     /// Outlines of the clips' waveforms: (file, in, out) to (path commands, buckets).
-    outlines: HashMap<(PathBuf, u64, u64), (SharedString, f32)>,
+    outlines: HashMap<(PathBuf, u64, u64), Vec<f32>>,
     /// Microphones listed for the settings, filled by a worker.
     mics: Arc<Mutex<Option<Vec<InputDevice>>>>,
 }
@@ -465,10 +465,8 @@ fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
                     let made = e.sound.peaks.get(&file).and_then(|p| match &*p.locked() {
                         PeakLoad::Ready(peaks) => {
                             let slice = peaks.slice(c.source_in, c.source_out);
-                            Some((
-                                SharedString::from(slice.outline()),
-                                slice.levels.len() as f32,
-                            ))
+                            let n = slice.levels.len().clamp(1, 240);
+                            Some(slice.bars(0.0, c.source_out - c.source_in, n))
                         }
                         _ => None,
                     });
@@ -478,7 +476,7 @@ fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
                     made
                 }
             };
-            let (wave, buckets) = outline.unwrap_or_default();
+            let bars = outline.unwrap_or_default();
             EditClip {
                 id: c.id as i32,
                 start: c.at as f32,
@@ -487,8 +485,7 @@ fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
                 replace: c.mode == ClipMode::Replace,
                 selected: e.sound.selected == Some(c.id),
                 recording: c.kind == ClipKind::Recording,
-                wave,
-                wave_buckets: buckets,
+                bars: ModelRc::new(VecModel::from(bars)),
             }
         })
         .collect()

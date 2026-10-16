@@ -58,13 +58,11 @@ export global VideoEditState {
     in property <[EditSegment]> segments;
     in property <[float]> keyframes;
     in property <[EditThumb]> thumbs;
-    // The audio waveform behind the strip: a closed outline (see `Peaks::outline`) over
-    // `wave-buckets` x 1000 units that covers the first `wave-span` seconds. `wave-id` tells
-    // which one is shown; 0 and an empty outline when there is none.
+    // The audio waveform under the strip (`wave-bars` below). `wave-id` tells which editor's it is.
     in-out property <int> wave-id;
-    in property <string> wave-commands;
+    // The waveform as bars across the strip's view, each 0 to 1 high.
+    in property <[float]> wave-bars;
     in property <float> wave-buckets;
-    in property <float> wave-span;
     in property <[EditMark]> marks;
     // The range dragged on the strip, in seconds; below 0 when there is none.
     in property <float> range-start: -1;
@@ -845,15 +843,13 @@ component EditStrip inherits Rectangle {
             opacity: 0.25;
         }
     }
-    if VideoEditState.wave-buckets > 0: Path {
-        x: root.x-of(0);
-        y: root.picture-h + root.lane * 0.08;
-        width: max(1px, root.x-of(VideoEditState.wave-span) - root.x-of(0));
-        height: root.lane * 0.84;
-        viewbox-width: VideoEditState.wave-buckets;
-        viewbox-height: 1000;
-        commands: VideoEditState.wave-commands;
-        fill: Theme.accent.transparentize(15%);
+    for v[i] in VideoEditState.wave-bars: Rectangle {
+        property <length> bar-w: root.width / max(1, VideoEditState.wave-bars.length);
+        x: i * self.bar-w;
+        width: self.bar-w + 0.5px;
+        height: max(1px, v * root.lane * 0.84);
+        y: root.picture-h + root.lane / 2 - self.height / 2;
+        background: Theme.accent.transparentize(15%);
     }
 
     // Removed parts: dimmed and hatched.

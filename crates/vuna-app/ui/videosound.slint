@@ -21,9 +21,8 @@ export struct EditClip {
     selected: bool,
     // Recorded in vuna (else a dropped file).
     recording: bool,
-    // Its waveform: a closed outline over `wave-buckets` x 1000 units; empty until read.
-    wave: string,
-    wave-buckets: float,
+    // Its waveform as bars across the clip, each 0 to 1 high; empty until read.
+    bars: [float],
 }
 
 export struct MicDevice {
@@ -218,15 +217,13 @@ component ClipBox inherits Rectangle {
     background: (root.item.recording ? Theme.accent : #3f9a78).transparentize(root.item.muted ? 82% : 45%);
     border-width: root.item.selected ? 2px : 1px;
     border-color: root.item.selected ? Theme.over-fg : (root.item.recording ? Theme.accent : #3f9a78);
-    if root.item.wave-buckets > 0: Path {
-        x: 0;
-        y: 2px;
-        width: root.width;
-        height: root.height - 4px;
-        viewbox-width: root.item.wave-buckets;
-        viewbox-height: 1000;
-        commands: root.item.wave;
-        fill: Theme.over-fg.transparentize(root.item.muted ? 75% : 35%);
+    for v[i] in root.item.bars: Rectangle {
+        property <length> bar-w: root.width / max(1, root.item.bars.length);
+        x: i * self.bar-w;
+        width: self.bar-w + 0.5px;
+        height: max(1px, v * (root.height - 4px));
+        y: root.height / 2 - self.height / 2;
+        background: Theme.over-fg.transparentize(root.item.muted ? 75% : 35%);
     }
     ta := TouchArea {
         mouse-cursor: self.mouse-x < root.grab || self.mouse-x > root.width - root.grab ? MouseCursor.ew-resize : MouseCursor.move;
