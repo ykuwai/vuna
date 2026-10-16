@@ -609,9 +609,12 @@ fn edit_shown(id: Id) -> Option<Shown> {
 
 /// Text appended to an item's title for a key a menu may not hold (a plain key such as Space or
 /// K, or a Command key the system keeps): shown only, the window keeps the key. The first two
-/// keys of the action, in the Mac's notation, `Space / K`.
+/// keys of the action, in the Mac's notation, `Space / K`. A key another item holds (Cmd+C is
+/// Copy's, or the user gave two actions one key) is not shown again: pressing it runs that item.
 pub fn hints(map: &Keymap) -> Vec<(Id, String)> {
-    let with_accel: HashSet<Id> = accelerators(map).into_iter().map(|(id, _)| id).collect();
+    let held = accelerators(map);
+    let with_accel: HashSet<Id> = held.iter().map(|(id, _)| *id).collect();
+    let taken: HashSet<Accel> = held.iter().map(|(_, s)| s.accel).collect();
     let mut out = Vec::new();
     for id in Id::ALL {
         if with_accel.contains(&id) || !id.surface().includes(Surface::Native) {
@@ -623,6 +626,7 @@ pub fn hints(map: &Keymap) -> Vec<(Id, String)> {
         let text = map
             .chords(action)
             .iter()
+            .filter(|c| menu_key(**c).is_none_or(|a| !taken.contains(&a)))
             .take(2)
             .map(|c| c.label_compact(map.mac()))
             .collect::<Vec<_>>()
@@ -1028,6 +1032,32 @@ mod tests {
         assert!(!hints.contains_key(&Id::MainWindow));
         assert_eq!(titled("Play", Some("Space")), "Play\u{2003}\u{2003}Space");
         assert_eq!(titled("Play", None), "Play");
+    }
+
+    /// Save frame's Cmd+C (Copy's in the Edit menu), or a key the user gave two actions: the
+    /// item that does not hold it shows no hint of it either.
+    #[test]
+    fn no_hint_shows_a_key_another_item_holds() {
+        let mut map = mac();
+        let cmd_k = chord(CMD, Key::Char('k'));
+        map.set_chords(Action::PlayPause, vec![cmd_k]);
+        map.set_chords(Action::Mute, vec![cmd_k, chord(Mods::NONE, Key::Char('m'))]);
+        let held: HashSet<Accel> = accelerators(&map).into_iter().map(|(_, s)| s.accel).collect();
+        for (id, text) in hints(&map) {
+            let action = shown_action(id).unwrap();
+            for c in map.chords(action) {
+                if let Some(a) = menu_key(*c)
+                    && held.contains(&a)
+                {
+                    assert!(
+                        !text.contains(&c.label_compact(true)),
+                        "{id:?} shows {text}, which another item holds"
+                    );
+                }
+            }
+        }
+        let h: HashMap<Id, String> = hints(&map).into_iter().collect();
+        assert_eq!(h.get(&Id::Mute).map(String::as_str), Some("M"));
     }
 
     #[test]
