@@ -1,9 +1,11 @@
 // The track headers beside the sound lanes (edit_host/video/tracks.rs fills `VideoSoundState`):
 // one row per track, lined up with its lane and scrolled with it. A row has the track for the
 // next take (the red dot; none chosen: the first free track, or a new one), the name (a double
-// click renames it), mute, solo (S: only the soloed tracks are heard) and the volume. A right
-// click, or the ⋮ button, opens its menu: rename, add a track above or below, move, delete. The
-// Original track has mute, solo and volume only. The + under the last row adds an empty track.
+// click renames it; a long one is cut with … and its tip says all of it), mute, solo (S: only
+// the soloed tracks are heard) and the volume in percent (the pointer on it opens its slider). A
+// right click, or the ⋮ button (not in a narrow column), opens its menu: rename, add a track
+// above or below, move, delete. The Original track has mute, solo and volume only. The + under
+// the last row adds an empty track. The column's width is the user's (the strip's handle).
 
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -11,7 +13,7 @@ import { Tip } from "tip.slint";
 import { ClickArea } from "buttons.slint";
 import { PopupSurface } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
-import { VideoSoundState, EditTrack } from "videosound.slint";
+import { VideoSoundState, EditTrack, VolumeButton } from "videosound.slint";
 
 // A small square button with an icon or a letter, lit when on.
 component HeadButton inherits Rectangle {
@@ -63,6 +65,8 @@ component TrackHead inherits Rectangle {
     in property <bool> original;
     callback focus-keys;
     property <bool> compact: self.height < 30px;
+    // Too narrow for the ⋮ button (the right click opens the menu all the same).
+    property <bool> narrow: self.width < 190px;
     background: root.track.armed ? #e5484d.transparentize(88%) : row-ta.has-hover ? Theme.well-hover : transparent;
     Rectangle {
         y: 0;
@@ -113,7 +117,7 @@ component TrackHead inherits Rectangle {
         if root.original: Rectangle {
             width: 16px;
             Icon {
-                source: Icons.movie-outline;
+                source: Icons.audio;
                 size: 14px;
                 colorize: Theme.text-muted;
             }
@@ -148,10 +152,11 @@ component TrackHead inherits Rectangle {
                     }
                 }
             }
+            // All of the name, which the row may have cut.
             Tip {
                 hover: name-ta.has-hover && !root.original;
                 pressed: name-ta.pressed;
-                text: @tr("Double click to rename");
+                text: @tr("{0} (double click to rename)", VideoSoundState.track-name(root.track));
             }
         }
         HeadButton {
@@ -178,36 +183,20 @@ component TrackHead inherits Rectangle {
                 root.focus-keys();
             }
         }
-        // The volume: opens the slider.
-        Rectangle {
+        // The volume in percent: the pointer on it opens the slider.
+        VolumeButton {
             y: (parent.height - self.height) / 2;
-            width: 40px;
+            width: 38px;
             height: 20px;
-            border-radius: 4px;
-            background: db-ta.has-hover ? Theme.hover-strong : Theme.well;
-            Text {
-                text: VideoSoundState.db-text(root.track.db);
-                color: abs(root.track.db) > 0.04 ? Theme.accent-ink : Theme.text-muted;
-                font-size: Theme.font-caption;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            db-ta := ClickArea {
-                accessible-role: button;
-                accessible-label: @tr("Volume of this track");
-                clicked => {
-                    VideoSoundState.volume-x = self.absolute-position.x + self.width / 2;
-                    VideoSoundState.track-volume(root.track.id);
-                    root.focus-keys();
-                }
-            }
-            Tip {
-                hover: db-ta.has-hover;
-                pressed: db-ta.pressed;
-                text: @tr("Volume of this track");
+            kind: root.original ? 0 : 2;
+            target: root.original ? -1 : root.track.id;
+            db: root.track.db;
+            tip: root.original ? @tr("Volume of the original sound") : @tr("Volume of this track");
+            focus-keys => {
+                root.focus-keys();
             }
         }
-        if !root.original: Rectangle {
+        if !root.original && !root.narrow: Rectangle {
             width: 16px;
             Icon {
                 source: Icons.more;
@@ -225,7 +214,7 @@ component TrackHead inherits Rectangle {
                 }
             }
         }
-        if root.original: Rectangle {
+        if root.original && !root.narrow: Rectangle {
             width: 16px;
         }
     }
@@ -247,15 +236,6 @@ export component TrackHeads inherits Rectangle {
     background: Theme.well-soft;
     clip: true;
 
-    // The picture's row: what is above the sound.
-    Rectangle {
-        height: root.picture-h;
-        Icon {
-            source: Icons.movie;
-            size: 16px;
-            colorize: Theme.text-faint;
-        }
-    }
     if root.original-h > 0: TrackHead {
         y: root.picture-h;
         height: root.original-h;

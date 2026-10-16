@@ -4087,11 +4087,6 @@ msgctxt "EditPanel"
 msgid "Close the editor"
 msgstr "編集を閉じる"
 
-
-
-
-
-
 msgctxt "EditPanel"
 msgid "Using {0} part, {1} in all (the original is {2})"
 msgid_plural "Using {0} parts, {1} in all (the original is {2})"
@@ -4882,7 +4877,6 @@ msgctxt "PhotoView"
 msgid "Remove from favorites"
 msgstr "お気に入りから外す"
 
-
 msgctxt "EditStrip"
 msgid "Do not use"
 msgstr "使わない"
@@ -5354,7 +5348,6 @@ msgctxt "AppSidebar"
 msgid "Show {} more"
 msgstr "さらに {} 件を表示"
 
-
 msgctxt "DetailList"
 msgid "Date modified"
 msgstr "更新日時"
@@ -5479,7 +5472,6 @@ msgctxt "EditStrip"
 msgid "Remove this part"
 msgstr "この部分を削除"
 
-
 msgctxt "AppSidebar"
 msgid "Video editing"
 msgstr "動画の編集"
@@ -5551,10 +5543,6 @@ msgstr "新しい音を元の音に重ねて鳴らします"
 msgctxt "RecordTools"
 msgid "Record this part again"
 msgstr "この部分を録音し直す"
-
-msgctxt "RecordTools"
-msgid "Microphone and lead-in"
-msgstr "マイクと録音前の再生"
 
 msgctxt "ClipBox"
 msgid "Turn this sound on"
@@ -5903,30 +5891,6 @@ msgctxt "ShortcutState"
 msgid "Play the original, as it was recorded"
 msgstr "元のまま再生"
 
-msgctxt "VideoSoundState"
-msgid "+{0} dB"
-msgstr "+{0} dB"
-
-msgctxt "VideoSoundState"
-msgid "{0} dB"
-msgstr "{0} dB"
-
-msgctxt "VolumePopover"
-msgid "Close"
-msgstr "閉じる"
-
-msgctxt "VolumePopover"
-msgid "Reset"
-msgstr "リセット"
-
-msgctxt "VolumePopover"
-msgid "Volume of the original sound"
-msgstr "元の音の音量"
-
-msgctxt "VolumePopover"
-msgid "Volume of this sound"
-msgstr "この音の音量"
-
 msgctxt "Preferences"
 msgid "When a video has a saved position"
 msgstr "再生位置が保存されている動画を開いたとき"
@@ -5962,38 +5926,6 @@ msgstr "{} から再生しています"
 msgctxt "ResumeNoteView"
 msgid "Start over"
 msgstr "最初から"
-
-msgctxt "TailRegion"
-msgid "After the end: black"
-msgstr "終了後は黒い画面"
-
-msgctxt "TailRegion"
-msgid "After the end: last picture"
-msgstr "終了後は最後の画面"
-
-msgctxt "TailChoice"
-msgid "After the end of the video"
-msgstr "動画が終わったあと"
-
-msgctxt "TailChoice"
-msgid "Keep the last picture"
-msgstr "最後の画面のまま"
-
-msgctxt "TailChoice"
-msgid "Black"
-msgstr "黒い画面"
-
-msgctxt "MicCheck"
-msgid "Check the microphone level"
-msgstr "マイクの入力レベルを確かめる"
-
-msgctxt "MicCheck"
-msgid "Check the microphone level (nothing is recorded)"
-msgstr "マイクの入力レベルを確かめる（録音はされません）"
-
-msgctxt "MicCheck"
-msgid "Stop the microphone test"
-msgstr "マイクのテストをやめる"
 
 msgctxt "MicLevel"
 msgid "Check the level before recording."
@@ -6034,10 +5966,6 @@ msgstr "とても小さい音です。マイクに近づくか、入力を上げ
 msgctxt "MicLevel"
 msgid "vuna may not use the microphone."
 msgstr "vuna はマイクの使用を許可されていません。"
-
-msgctxt "TrackHead"
-msgid "Double click to rename"
-msgstr "ダブルクリックで名前を変更"
 
 msgctxt "TrackHead"
 msgid "Mute this track"
@@ -6115,11 +6043,59 @@ msgctxt "VideoSoundState"
 msgid "Voice {0}"
 msgstr "ナレーション {0}"
 
-msgctxt "VolumePopover"
-msgid "Volume of this track"
-msgstr "このトラックの音量"
-
 msgctxt "TrackMenu"
 msgid "Delete it with its {0} sound"
 msgid_plural "Delete it with its {0} sounds"
 msgstr[0] "トラックと {0} 個の音をまとめて削除"
+
+msgctxt "ClipBox"
+msgid "{0}%"
+msgstr "{0}%"
+
+msgctxt "EditStrip"
+msgid "Play only this part (the video as it is)"
+msgstr "この部分だけ再生（元の動画のまま）"
+
+msgctxt "RecordTools"
+msgid "Microphone settings"
+msgstr "マイクの設定"
+
+msgctxt "TailChoice"
+msgid "Black screen"
+msgstr "黒い画面"
+
+msgctxt "TailChoice"
+msgid "Hold the last picture"
+msgstr "最後の画像を表示"
+
+msgctxt "TailChoice"
+msgid "When recording runs past the end"
+msgstr "録音が動画の最後を超えたとき"
+
+msgctxt "TailRegion"
+msgid "Past the end: black screen"
+msgstr "最後を超えた部分は黒い画面"
+
+msgctxt "TailRegion"
+msgid "Past the end: last picture held"
+msgstr "最後を超えた部分は最後の画像"
+
+msgctxt "TrackHead"
+msgid "Volume of the original sound"
+msgstr "元の音声の音量"
+
+msgctxt "TrackHead"
+msgid "{0} (double click to rename)"
+msgstr "{0}（ダブルクリックで名前を変更）"
+
+msgctxt "VideoSoundState"
+msgid "{0}%"
+msgstr "{0}%"
+
+msgctxt "VolumePopover"
+msgid "Back to 100%"
+msgstr "100%に戻す"
+
+msgctxt "VolumePopover"
+msgid "{0}%"
+msgstr "{0}%"

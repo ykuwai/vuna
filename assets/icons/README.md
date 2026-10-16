@@ -37,3 +37,5 @@ The photo editor's icons are drawn by hand in the same style and licence: `crop.
 The video editor's masks are drawn by hand in the same style and licence: `mask-mosaic.svg` (a frame with two filled blocks, the mask tool and the mosaic style), `mask-blur.svg` (a dot ringed by smaller dots), `mask-solid.svg` (a filled frame), `shape-rect.svg`, `shape-rounded.svg` and `shape-ellipse.svg` (the outlines a mask can have) and `eyedropper.svg` (a pipette, picking a colour from the picture).
 
 `sound-add.svg` (drawn here from the Material Symbols note glyph and a plus, same licence) is the video editor's "add a sound file" button.
+
+`settings-voice.svg` (the microphone settings button of the video editor) is drawn here from the Material Symbols `mic` glyph and a small gear, in the manner of the `settings_voice` symbol, same licence.

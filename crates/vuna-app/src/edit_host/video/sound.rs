@@ -27,7 +27,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuna_core::{PlayerCommand, SeekTarget, TrackKind};
 use vuna_record::{DeviceChoice, InputDevice, MeterDisplay, RecordError};
-use vuna_videoedit::{AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, Peaks};
+use vuna_videoedit::{
+    AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, MAX_PERCENT, Peaks, percent_to_db,
+};
 
 /// The pre-roll when none is set, seconds.
 const DEFAULT_PRE_ROLL: f64 = 2.0;
@@ -672,10 +674,13 @@ impl Editor {
     }
 }
 
-/// A volume as the slider gives it: half decibels, and a hair either side of 0 is 0.
-fn round_volume(db: f64) -> f64 {
-    let r = (db * 2.0).round() / 2.0;
-    if r.abs() < 0.25 { 0.0 } else { r }
+/// A volume as the slider gives it: whole percents from 0 to 200 (100 is the sound as it is),
+/// as decibels. 100 gives exactly 0 dB, and 0 the lowest gain (silent).
+pub(super) fn slider_db(percent: f64) -> f64 {
+    if !percent.is_finite() {
+        return 0.0;
+    }
+    percent_to_db(percent.round().clamp(0.0, MAX_PERCENT))
 }
 
 /// The volume of a clip, a track or the original sound, dB.
@@ -1180,28 +1185,28 @@ impl App {
         });
     }
 
-    /// A right click on a clip (its id) or the original sound (-1): the popover with its
-    /// volume, or closed when it is the one showing.
+    /// The volume slider of a clip, a track or the original sound (the pointer on its button,
+    /// or a right click on a clip). Asking again for the one showing changes nothing; closing
+    /// is `close_volume`'s.
     pub(super) fn open_volume_of(&mut self, target: VolumeOf) {
         self.with_sound(|e| {
             if e.sound.recording() {
                 return;
             }
-            if e.sound.volume == Some(target) && e.sound.volume_drag.is_none() {
-                e.sound.volume = None;
-            } else {
-                match target {
-                    VolumeOf::Clip(id) => {
-                        if e.edl.audio().clip(id).is_none() {
-                            return;
-                        }
-                        e.select_clip(Some(id));
-                    }
-                    VolumeOf::Track(id) if e.edl.audio().track(id).is_none() => return,
-                    _ => {}
-                }
-                e.sound.volume = Some(target);
+            if e.sound.volume == Some(target) {
+                return;
             }
+            match target {
+                VolumeOf::Clip(id) => {
+                    if e.edl.audio().clip(id).is_none() {
+                        return;
+                    }
+                    e.select_clip(Some(id));
+                }
+                VolumeOf::Track(id) if e.edl.audio().track(id).is_none() => return,
+                _ => {}
+            }
+            e.sound.volume = Some(target);
             e.sound.volume_drag = None;
             e.sound.stamp += 1;
         });
@@ -1223,11 +1228,12 @@ impl App {
         });
     }
 
-    /// The slider moved to `db`: one undo step for the whole drag, taken on its first change.
-    fn volume_set(&mut self, db: f64) {
+    /// The slider moved to `percent`: one undo step for the whole drag, taken on its first
+    /// change.
+    fn volume_set(&mut self, percent: f64) {
         self.with_sound(|e| {
             let Some(target) = e.sound.volume else { return };
-            let db = round_volume(db);
+            let db = slider_db(percent);
             let current = volume_of(e, target);
             if (current - db).abs() < 1e-9 {
                 return;
@@ -1467,6 +1473,14 @@ fn push_settings(ui: &AppWindow) {
         .unwrap_or(0.0);
     ui.global::<crate::VideoEditState>()
         .set_picture_pref(split as f32);
+    // The track headers' column.
+    let head = read_settings()
+        .get("head_w")
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(0.0);
+    ui.global::<crate::VideoEditState>()
+        .set_head_pref(head as f32);
     st.set_mic_name(match &s.mic {
         DeviceChoice::Default => SharedString::default(),
         DeviceChoice::Saved { name, .. } => name.clone().into(),
@@ -1503,11 +1517,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         app.video_edit_sync();
     });
     let a = app.clone();
-    st.on_open_volume(move |t| {
-        a.borrow_mut().open_volume_of(if t < 0 {
-            VolumeOf::Original
-        } else {
-            VolumeOf::Clip(t as u64)
+    st.on_show_volume(move |kind, id| {
+        a.borrow_mut().open_volume_of(match kind {
+            0 => VolumeOf::Original,
+            1 => VolumeOf::Clip(id.max(0) as u64),
+            _ => VolumeOf::Track(id.max(0) as u64),
         })
     });
     let a = app.clone();
@@ -1646,11 +1660,16 @@ mod tests {
     }
 
     #[test]
-    fn slider_volumes_are_half_decibels_with_a_notch_at_zero() {
-        assert_eq!(round_volume(0.2), 0.0);
-        assert_eq!(round_volume(-0.1), 0.0);
-        assert_eq!(round_volume(3.3), 3.5);
-        assert_eq!(round_volume(-6.0), -6.0);
+    fn slider_volumes_are_whole_percents_with_100_as_the_sound_as_it_is() {
+        assert_eq!(slider_db(100.0), 0.0);
+        assert_eq!(slider_db(99.6), 0.0, "whole percents");
+        assert!((slider_db(200.0) - 6.0206).abs() < 1e-3);
+        assert!((slider_db(50.0) + 6.0206).abs() < 1e-3);
+        // Silent is the lowest gain, and the slider cannot go past either end.
+        assert_eq!(slider_db(0.0), vuna_videoedit::audio::GAIN_RANGE.0);
+        assert_eq!(slider_db(-20.0), slider_db(0.0));
+        assert_eq!(slider_db(500.0), slider_db(200.0));
+        assert_eq!(slider_db(f64::NAN), 0.0);
     }
 
     #[test]

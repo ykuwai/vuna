@@ -48,7 +48,7 @@ export component TailRegion inherits Rectangle {
         border-radius: 9px;
         background: #000000b8;
         label := Text {
-            text: VideoTailState.mode == 1 ? @tr("After the end: black") : @tr("After the end: last picture");
+            text: VideoTailState.mode == 1 ? @tr("Past the end: black screen") : @tr("Past the end: last picture held");
             color: Theme.over-fg;
             font-size: Theme.font-caption;
             font-weight: 600;
@@ -63,13 +63,13 @@ export component TailRegion inherits Rectangle {
 export component TailChoice inherits VerticalLayout {
     spacing: 6px;
     Text {
-        text: @tr("After the end of the video");
+        text: @tr("When recording runs past the end");
         color: Theme.text;
         font-size: Theme.font-label;
         font-weight: 600;
     }
     CheckRow {
-        text: @tr("Keep the last picture");
+        text: @tr("Hold the last picture");
         icon: Icons.image;
         selected: VideoTailState.mode == 0;
         clicked => {
@@ -77,7 +77,7 @@ export component TailChoice inherits VerticalLayout {
         }
     }
     CheckRow {
-        text: @tr("Black");
+        text: @tr("Black screen");
         icon: Icons.mask-solid;
         selected: VideoTailState.mode == 1;
         clicked => {
