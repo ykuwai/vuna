@@ -20,7 +20,7 @@ export global OverlayState {
     in property <float> aspect: 1.7778;
     // The chosen one: its opacity (0 to 1), its corners (0 to 1 of the most), how its picture
     // fills its rectangle (0 all of it inside, 1 filled and cut, 2 stretched), whether its
-    // sound plays and whether it has any, whether it moves with keyframes.
+    // sound plays and whether it has any, whether it moves along motion points.
     in property <bool> has-selected;
     in property <float> opacity: 1;
     in property <float> radius;
@@ -42,7 +42,7 @@ export global OverlayState {
     callback set-span(int, float, float);
     // Dragged on the video to this rectangle (fractions of the picture) at the playhead.
     callback moved(int, float, float, float, float);
-    // A double click on a keyframe (the overlay, which keyframe) removes it.
+    // A double click on a motion point (the overlay, which point) removes it.
     callback remove-key(int, int);
     callback delete();
     callback set-opacity(float);

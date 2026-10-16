@@ -44,7 +44,7 @@ export global MaskState {
     callback set-span(int, float, float);
     // Dragged on the video to this rectangle (fractions of the picture) at the playhead.
     callback moved(int, float, float, float, float);
-    // A double click on a keyframe (the mask, which keyframe) removes it.
+    // A double click on a motion point (the mask, which point) removes it.
     callback remove-key(int, int);
     callback delete();
     callback set-kind(int);
