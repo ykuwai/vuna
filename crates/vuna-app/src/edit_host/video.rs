@@ -496,6 +496,10 @@ pub(super) enum Note {
     ExportBusyEdit,
     /// Another window has this video's editor open.
     OpenElsewhere,
+    /// The editor cannot close while its video is exported (E, X, the close button).
+    ExportRunning,
+    /// Export was asked for while a take records.
+    ExportWhileRecording,
     /// A video opened from the page did not start playing in time for its editor.
     WaitGaveUp,
     ExportDone,
@@ -519,6 +523,8 @@ impl App {
             Note::ExportBusyOpen => (s.get_export_busy_open(), false),
             Note::ExportBusyEdit => (s.get_export_busy_edit(), false),
             Note::OpenElsewhere => (s.get_edit_open_elsewhere(), false),
+            Note::ExportRunning => (s.get_export_running_close(), false),
+            Note::ExportWhileRecording => (s.get_export_while_recording(), false),
             Note::WaitGaveUp => (s.get_edit_wait_gave_up(), false),
             Note::ExportDone => (s.get_export_done(), false),
             Note::ExportFailed => (s.get_export_failed(), true),
@@ -733,6 +739,7 @@ impl App {
 
     fn video_edit_close(&mut self) {
         if self.slot().editor.as_ref().is_some_and(Editor::exporting) {
+            self.say(Note::ExportRunning);
             return;
         }
         // An edit that is not exported asks what to do with its cuts first.

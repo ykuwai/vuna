@@ -17,6 +17,9 @@ export global Strings {
     // The edit of a video that is being exported is not archived, forgotten or discarded until
     // the export is over.
     out property <string> export-busy-edit: @tr("This edit cannot be changed while its video is exported");
+    // The editor is closed (E, X) while its video is exported; Export while a take records.
+    out property <string> export-running-close: @tr("The video is being exported. Stop the export to close the editor");
+    out property <string> export-while-recording: @tr("Stop the recording to export");
     // Another video is opened while the editor exports: it opens beside, the editor stays.
     out property <string> export-busy-open: @tr("Another video is being exported. Edit this one when that export is over");
     // The same video has its editor open in another window.

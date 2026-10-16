@@ -455,6 +455,12 @@ impl App {
             return;
         };
         if e.exporting() {
+            // While it runs the sheet only opens (its Stop must stay reachable).
+            if open && !e.export.sheet_open {
+                e.export.sheet_open = true;
+                e.pushed.forget();
+                self.video_edit_sync();
+            }
             return;
         }
         e.export.sheet_open = open;
@@ -487,6 +493,8 @@ impl App {
         if on != e.export.reencode_all && !e.exporting() {
             e.export.reencode_all = on && e.export.exact_ok;
             e.export.job = Job::Idle;
+            // The precision may be Exact already, so nothing else the window is given changes.
+            e.pushed.forget();
         }
         self.video_edit_sync();
     }
@@ -497,9 +505,15 @@ impl App {
             return;
         };
         let Some(index) = e.index.clone() else { return };
-        if e.exporting() || !e.edl.has_changes() || e.sound.recording() {
+        if e.exporting() || !e.edl.has_changes() {
             return;
         }
+        if e.sound.recording() {
+            self.say(Note::ExportWhileRecording);
+            return;
+        }
+        // Each refusal below is a new error text: the window is given it whatever it had.
+        e.pushed.forget();
         let tools = match find_tools() {
             Ok(t) => t,
             Err(_) => {
@@ -566,7 +580,10 @@ impl App {
                 e.export.for_edits = e.edits;
                 e.export.sheet_open = true;
             }
-            Err(err) => tracing::warn!("thread vuna-edit-export not started: {err}"),
+            Err(err) => {
+                tracing::warn!("thread vuna-edit-export not started: {err}");
+                self.say(Note::ExportFailed);
+            }
         }
         self.video_edit_sync();
     }
@@ -819,6 +836,26 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// The sheet holds the only Stop of a running export: a panel opening over it (a volume
+    /// slider by hover, a chosen mask) never puts it away.
+    #[test]
+    fn a_running_exports_sheet_stays_when_another_panel_opens() {
+        let (mut e, finish, _) = exporting(1);
+        e.export.sheet_open = true;
+        assert!(e.settle_popovers(false, false).is_empty());
+        e.sound.volume = Some(super::super::sound::VolumeOf::Original);
+        assert!(e.settle_popovers(false, false).is_empty());
+        assert!(e.export.sheet_open, "the sheet stays while the export runs");
+        // Over: the next panel closes it as before.
+        *finish.locked() = Some(Ok(result()));
+        poll_until_over(&mut e);
+        e.sound.volume = None;
+        e.settle_popovers(false, false);
+        e.add_mask(2.0);
+        assert!(e.settle_popovers(false, false).contains(&super::super::popovers::Popover::Export));
+        assert!(!e.export.sheet_open);
     }
 
     #[test]

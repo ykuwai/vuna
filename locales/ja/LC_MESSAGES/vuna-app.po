@@ -101,6 +101,14 @@ msgid "This edit cannot be changed while its video is exported"
 msgstr "書き出し中の動画の編集は変更できません"
 
 msgctxt "Strings"
+msgid "The video is being exported. Stop the export to close the editor"
+msgstr "動画を書き出し中です。エディターを閉じるには書き出しを停止してください"
+
+msgctxt "Strings"
+msgid "Stop the recording to export"
+msgstr "書き出すには録音を停止してください"
+
+msgctxt "Strings"
 msgid "Another video is being exported. Edit this one when that export is over"
 msgstr "別の動画を書き出し中です。書き出しが終わってから編集してください"
 

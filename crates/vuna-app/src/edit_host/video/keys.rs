@@ -98,6 +98,10 @@ impl App {
             return true;
         }
         if e.exporting() {
+            // The sheet was put away: Esc brings it back, with its Stop.
+            e.export.sheet_open = true;
+            e.pushed.forget();
+            self.video_edit_sync();
             return true;
         }
         self.video_edit_close();
