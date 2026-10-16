@@ -128,6 +128,29 @@ impl Peaks {
         }
     }
 
+    /// `n` bars over `[from, to)` seconds, each 0..=1: the loudest bucket under it, 0 where
+    /// there is no audio. The window draws them across its width, so no aspect ratio is involved.
+    pub fn bars(&self, from: f64, to: f64, n: usize) -> Vec<f32> {
+        let b = self.bucket_secs.max(1e-9);
+        let n = n.max(1);
+        let step = (to - from).max(1e-9) / n as f64;
+        (0..n)
+            .map(|i| {
+                let t0 = from + i as f64 * step;
+                let t1 = t0 + step;
+                let i0 = (t0 / b).floor().max(0.0) as usize;
+                let i1 = ((t1 / b).ceil().max(0.0) as usize).max(i0 + 1);
+                self.levels
+                    .iter()
+                    .skip(i0)
+                    .take(i1 - i0)
+                    .copied()
+                    .max()
+                    .map_or(0.0, |l| f32::from(l) / 255.0)
+            })
+            .collect()
+    }
+
     /// A closed outline, mirrored around the middle, for a Slint `Path` with a view box
     /// `levels.len()` wide and 1000 high. A thin line stays where it is quiet.
     pub fn outline(&self) -> String {
@@ -203,6 +226,20 @@ mod tests {
         // The speech reads well above a flat line, the bang is clipped to the top.
         assert!(levels[0] > 120, "{}", levels[0]);
         assert_eq!(levels[100], 255);
+    }
+
+    #[test]
+    fn bars_cover_the_asked_seconds_and_are_empty_past_the_audio() {
+        let p = Peaks {
+            bucket_secs: 1.0,
+            levels: vec![255, 0, 0, 51],
+        };
+        // The whole file in two bars: the loud first bucket, then the quieter pair.
+        assert_eq!(p.bars(0.0, 4.0, 2), vec![1.0, 0.2]);
+        // A view that reaches past the end shows nothing there.
+        assert_eq!(p.bars(2.0, 8.0, 3), vec![0.2, 0.0, 0.0]);
+        // More bars than buckets: each bar still looks at one bucket.
+        assert_eq!(p.bars(0.0, 1.0, 4), vec![1.0; 4]);
     }
 
     #[test]

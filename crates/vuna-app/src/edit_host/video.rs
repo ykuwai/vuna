@@ -712,6 +712,8 @@ struct Wave {
     /// Told to the window as `wave-id` (never 0).
     id: i32,
     peaks: Option<Arc<Peaks>>,
+    /// What the window was last given: the editor, the view, the strip's width.
+    pushed: Option<(i32, u64, u64, u64)>,
 }
 
 impl Wave {
@@ -1856,26 +1858,31 @@ fn push_frames(e: &mut Editor, ui: &AppWindow) {
     st.set_thumbs(ModelRc::new(VecModel::from(model)));
 }
 
-/// The waveform, once, and again when another editor comes to the front.
+/// The waveform as bars over the strip's view: made again when the view, the strip's width or
+/// the editor in front changes.
 fn push_wave(e: &mut Editor, ui: &AppWindow) {
     e.wave.pick_up();
     let st = ui.global::<VideoEditState>();
-    if st.get_wave_id() == e.wave.id {
+    let key = (
+        e.wave.id,
+        e.view.0.to_bits(),
+        e.view.1.to_bits(),
+        e.strip_px as u64,
+    );
+    if e.wave.pushed == Some(key) {
         return;
     }
+    e.wave.pushed = Some(key);
     st.set_wave_id(e.wave.id);
-    match &e.wave.peaks {
+    let bars = match &e.wave.peaks {
         Some(p) => {
-            st.set_wave_commands(p.outline().into());
-            st.set_wave_buckets(p.levels.len() as f32);
-            st.set_wave_span(p.span_secs() as f32);
+            let n = ((e.strip_px / 3.0) as usize).clamp(50, 900);
+            p.bars(e.view.0, e.view.1, n)
         }
-        None => {
-            st.set_wave_commands(SharedString::default());
-            st.set_wave_buckets(0.0);
-            st.set_wave_span(0.0);
-        }
-    }
+        None => Vec::new(),
+    };
+    st.set_wave_buckets(bars.len() as f32);
+    st.set_wave_bars(ModelRc::new(VecModel::from(bars)));
 }
 
 /// The places where the output is cut, as the sheet lists them: the first few, then a count.
