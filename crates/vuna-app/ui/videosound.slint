@@ -1060,6 +1060,15 @@ export component SoundSettings inherits PopupSurface {
             }
         }
         MicLevel { }
+        // Kept for every video (video-edit.json), as are the lead-in and the end below.
+        CheckRow {
+            text: @tr("Hear the video while recording");
+            icon: VideoSoundState.hear-video ? Icons.volume-up : Icons.volume-off;
+            selected: VideoSoundState.hear-video;
+            clicked => {
+                VideoSoundState.set-hear-video(!VideoSoundState.hear-video);
+            }
+        }
         Text {
             text: @tr("Played before the part");
             color: Theme.text;

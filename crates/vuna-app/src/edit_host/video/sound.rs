@@ -69,6 +69,8 @@ pub(super) struct SoundSettings {
     pub mic: DeviceChoice,
     pub pre_roll: f64,
     pub hear_video: bool,
+    /// A take replaces the original sound where it is (else it is layered on top).
+    pub take_replace: bool,
 }
 
 impl Default for SoundSettings {
@@ -77,6 +79,7 @@ impl Default for SoundSettings {
             mic: DeviceChoice::Default,
             pre_roll: DEFAULT_PRE_ROLL,
             hear_video: true,
+            take_replace: true,
         }
     }
 }
@@ -125,10 +128,13 @@ pub(super) fn settings_from(all: &serde_json::Map<String, serde_json::Value>) ->
     if let Some(h) = all.get("hear_video").and_then(|v| v.as_bool()) {
         s.hear_video = h;
     }
+    if let Some(r) = all.get("take_replace").and_then(|v| v.as_bool()) {
+        s.take_replace = r;
+    }
     s
 }
 
-fn settings() -> SoundSettings {
+pub(super) fn settings() -> SoundSettings {
     settings_from(&read_settings())
 }
 
@@ -1312,6 +1318,8 @@ impl App {
     }
 
     fn set_take_replace(&mut self, on: bool) {
+        // Kept for the next takes, of this video and of the others.
+        write_setting("take_replace", serde_json::Value::Bool(on));
         self.with_sound(|e| {
             e.sound.take_replace = on;
             e.sound.stamp += 1;
@@ -1623,6 +1631,23 @@ mod tests {
         let s = settings_from(&odd);
         assert_eq!(s.pre_roll, 10.0);
         assert_eq!(s.mic, DeviceChoice::Default);
+    }
+
+    #[test]
+    fn replace_or_layer_is_a_setting_like_the_others() {
+        // Unset: a take replaces the original, as before the setting existed.
+        assert!(settings_from(&Default::default()).take_replace);
+        let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
+            r#"{"take_replace": false, "hear_video": false, "pre_roll": 0, "tail": "black"}"#,
+        )
+        .unwrap();
+        let s = settings_from(&all);
+        assert!(!s.take_replace && !s.hear_video);
+        assert_eq!(s.pre_roll, 0.0);
+        // Not a yes or no: the default.
+        let odd: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(r#"{"take_replace": "no"}"#).unwrap();
+        assert!(settings_from(&odd).take_replace);
     }
 
     fn editor_with_a_take() -> Editor {

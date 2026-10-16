@@ -5602,6 +5602,10 @@ msgctxt "SoundSettings"
 msgid "Close"
 msgstr "閉じる"
 
+msgctxt "SoundSettings"
+msgid "Hear the video while recording"
+msgstr "録音中も動画の音を鳴らす"
+
 msgctxt "ExportSheet"
 msgid "The picture is copied as it is. Only the sound is made again."
 msgstr "映像はそのまま使い、音声だけを作り直します。"
