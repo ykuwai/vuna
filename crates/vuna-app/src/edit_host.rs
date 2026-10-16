@@ -111,9 +111,25 @@ pub enum EditKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Closing {
     Tab(vuna_core::TabId),
+    /// The editor's own close (its x, E or Esc), the tab and the window staying.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
+    Editor,
     Window,
     /// The whole app (Cmd+Q on macOS).
     Quit,
+}
+
+/// What the icons of a row of the "Video editing" page, and the items of its menu, do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditRowAction {
+    /// Open the video with its edit.
+    Open,
+    /// Archive the edit, or bring an archived one back.
+    Archive,
+    /// Take the video off the list; its cuts stay next to it.
+    Forget,
+    /// Throw the cuts away.
+    Discard,
 }
 
 /// The video editor of one window. Empty in a build without the `edit` feature.
@@ -168,6 +184,13 @@ impl crate::app::App {
         false
     }
     pub fn video_edit_stop(&mut self) {}
+    pub fn video_edit_listed(&self, _row: i32) -> Option<std::path::PathBuf> {
+        None
+    }
+    pub fn video_edit_archived(&self, _path: &std::path::Path) -> bool {
+        false
+    }
+    pub fn video_edit_row_do(&mut self, _action: EditRowAction, _path: &std::path::Path) {}
     pub fn video_edit_confirm_key(&mut self, _text: &str) -> bool {
         false
     }

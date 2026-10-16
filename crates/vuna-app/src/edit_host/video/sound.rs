@@ -317,12 +317,11 @@ impl Editor {
             .and_then(|(_, _, slot)| slot.locked().take());
         if let Some(result) = finished {
             let (timeline, _, _) = self.sound.preview.rendering.take().expect("rendering");
-            if let Some(path) = result {
-                if let Some((_, old)) = self.sound.preview.ready.replace((timeline, path))
-                    && self.sound.preview.attached.is_none()
-                {
-                    let _ = std::fs::remove_file(old);
-                }
+            if let Some(path) = result
+                && let Some((_, old)) = self.sound.preview.ready.replace((timeline, path))
+                && self.sound.preview.attached.is_none()
+            {
+                let _ = std::fs::remove_file(old);
             }
             self.sound.stamp += 1;
         }
@@ -886,14 +885,13 @@ impl App {
         let mut mute: Option<bool> = None;
         if let Some(e) = self.front_editor_mut()
             && let Some(r) = e.sound.record.as_mut()
+            && r.hear_video != on
         {
-            if r.hear_video != on {
-                r.hear_video = on;
-                // While the take runs the video's sound follows at once.
-                mute = Some(if on { r.was_muted } else { true });
-                if !on {
-                    r.was_muted = muted_before;
-                }
+            r.hear_video = on;
+            // While the take runs the video's sound follows at once.
+            mute = Some(if on { r.was_muted } else { true });
+            if !on {
+                r.was_muted = muted_before;
             }
         }
         if let Some(m) = mute {

@@ -16,6 +16,7 @@ import { HomePage } from "homepage.slint";
 import { LibraryPage } from "librarypage.slint";
 import { MixesPage } from "mixespage.slint";
 import { VideoEditsPage } from "videoedits.slint";
+import { VideoEditsState } from "videoeditsstate.slint";
 import { FolderSortOverlay } from "listtoolbar.slint";
 import { FilterState } from "filterstate.slint";
 import { PhotoFoldersPage } from "photopages.slint";
@@ -687,7 +688,12 @@ export component StartScreen inherits Rectangle {
                         root.mix-menu(i, x, y);
                     }
                 }
-                if root.page == 12: VideoEditsPage { }
+                if root.page == 12: VideoEditsPage {
+                    thumb-level: root.thumb-level;
+                    set-thumb-level(l) => {
+                        root.set-thumb-level(l);
+                    }
+                }
                 if root.page == 7: DuplicatesPage {
                     wide: root.width > 760px;
                     view-top: flick.absolute-position.y;
@@ -754,6 +760,16 @@ export component StartScreen inherits Rectangle {
     if root.page == 6 && (FilterState.open || FilterState.sort-open): FilterOverlay {
         width: root.width;
         height: root.height;
+    }
+    // The order menu of the video editing page.
+    if root.page == 12 && FilterState.folder-sort-open: FolderSortOverlay {
+        width: root.width;
+        height: root.height;
+        current: VideoEditsState.sort;
+        options: [1, 0, 11];
+        picked(i) => {
+            VideoEditsState.set-sort(i);
+        }
     }
     // The folder page's order menu: only the orders that mean something for what is listed.
     if root.page == 2 && FilterState.folder-sort-open: FolderSortOverlay {
