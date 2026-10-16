@@ -72,6 +72,8 @@ export global VideoEditState {
     // Something to export: a cut, or a sound that differs from the original.
     in property <bool> changed;
     in property <bool> previewing;
+    // Shift+Space plays the video as it was.
+    in property <bool> playing-original;
     // The player plays (the result when previewing, the dragged range, or the original).
     in property <bool> playing;
     in property <bool> range-playing;
@@ -616,7 +618,7 @@ component ExportSheet inherits Inspector {
             text: @tr("Export");
             pill-height: 32px;
             pad: 32px;
-            enabled: (VideoEditState.changed || MaskState.count > 0) && VideoEditState.ready;
+            enabled: VideoEditState.changed && VideoEditState.ready;
             dim-disabled: true;
             clicked => {
                 VideoEditState.export();
@@ -1516,7 +1518,7 @@ export component EditPanel inherits Rectangle {
             // What is heard is said while it plays: the edit, the chosen part, or the original.
             text: VideoEditState.playing && VideoEditState.previewing ? @tr("Playing the edit (edited sound)")
                 : VideoEditState.playing && VideoEditState.range-playing ? @tr("Playing the chosen part (edited sound)")
-                : VideoEditState.playing && VideoEditState.changed ? @tr("Playing the original")
+                : VideoEditState.playing && VideoEditState.playing-original ? @tr("Playing the original")
                 : VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.kept-length, VideoEditState.full-length) : "";
             color: VideoEditState.playing && (VideoEditState.previewing || VideoEditState.range-playing) ? Theme.accent : Theme.text-muted;
             font-size: Theme.font-label;
@@ -1558,7 +1560,7 @@ export component EditPanel inherits Rectangle {
             tip: @tr("Open the export settings");
             pill-height: 34px;
             pad: 28px;
-            enabled: VideoEditState.ready && (VideoEditState.changed || VideoEditState.job != 0 || MaskState.count > 0);
+            enabled: VideoEditState.ready && (VideoEditState.changed || VideoEditState.job != 0);
             dim-disabled: true;
             clicked => {
                 VideoEditState.open-sheet();
@@ -1810,7 +1812,8 @@ export component EditPanel inherits Rectangle {
     }
 
     // What I and O do, and what is pending.
-    if VideoEditState.state == 1 && VideoSoundState.message == 0 && !VideoSoundState.preparing: Text {
+    // One line at a time there: a save error first, then the sound's message, then this hint.
+    if VideoEditState.state == 1 && VideoEditState.save-error == "" && VideoSoundState.message == 0 && !VideoSoundState.preparing && VideoSoundState.recovered == "": Text {
         x: strip.x;
         y: strip.y + strip.height + 17px;
         width: strip.width;

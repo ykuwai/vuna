@@ -223,6 +223,7 @@ impl App {
             }
             // Space: plays or pauses the result. With nothing changed the result is the video.
             EditKey::PlayResult => {
+                e.preview.original = false;
                 if e.preview.on && paused && e.preview_waiting() {
                     // Waiting for the edited sound: Space gives the wait up.
                     e.preview.on = false;
@@ -244,6 +245,7 @@ impl App {
                 } else {
                     play = Some(paused);
                 }
+                e.preview.original = play == Some(true);
             }
         }
         if let Some(t) = seek {

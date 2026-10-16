@@ -981,6 +981,17 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---- the video editor's black picture after the end of the video (videotail.slint) ----
+    // (In full screen too, where the band is away: the preview stays the result.) Under the
+    // control bar and the title, which stay usable over it.
+    if VideoEditState.open && root.has-media && !root.photo-mode && !root.pip && VideoTailState.black-now: Rectangle {
+        x: root.left-shown;
+        y: root.top-inset;
+        width: root.video-shown-width;
+        height: root.height - root.top-inset - root.edit-inset;
+        background: #000000;
+    }
+
     // ---- fullscreen title ----
     Rectangle {
         visible: root.has-media && root.fullscreen;
@@ -1031,16 +1042,6 @@ export component AppWindow inherits Window {
             root.panel-tab = tab;
             root.panel-open = true;
         }
-    }
-
-    // ---- the video editor's black picture after the end of the video (videotail.slint) ----
-    // (In full screen too, where the band is away: the preview stays the result.)
-    if VideoEditState.open && root.has-media && !root.photo-mode && !root.pip && VideoTailState.black-now: Rectangle {
-        x: root.left-shown;
-        y: root.top-inset;
-        width: root.video-shown-width;
-        height: root.height - root.top-inset - root.edit-inset;
-        background: #000000;
     }
 
     // ---- the video editor's masks over the picture (masks.slint) ----
