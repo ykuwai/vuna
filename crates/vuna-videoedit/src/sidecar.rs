@@ -528,7 +528,7 @@ impl Sidecar {
     pub fn kept_secs(&self) -> f64 {
         let audio = self.audio.clone().unwrap_or_default();
         let overlays = crate::overlay::read_extra(&self.extra);
-        let tail = crate::tail::tail_secs_with(&audio, &overlays, self.duration);
+        let tail = crate::tail::tail_secs(&audio, &overlays, self.duration);
         self.segments
             .iter()
             .filter(|s| s.kept)

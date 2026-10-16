@@ -157,7 +157,7 @@ impl EditList {
     /// How long a clip that is heard, or an overlay, runs on past the end of the video, seconds
     /// (0: none).
     pub fn tail(&self) -> f64 {
-        tail::tail_secs_with(&self.audio, &self.overlays, self.duration)
+        tail::tail_secs(&self.audio, &self.overlays, self.duration)
     }
 
     /// The end of the timeline: the video's, or the end of the tail.
