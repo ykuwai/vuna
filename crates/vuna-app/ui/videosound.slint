@@ -415,9 +415,9 @@ component ClipBox inherits Rectangle {
     property <bool> wide: self.width >= 30px;
     border-radius: 4px;
     clip: true;
-    background: (root.item.recording ? Theme.accent : #3f9a78).transparentize(!root.item.heard ? 82% : 45%);
+    background: (root.item.recording ? Theme.accent : Theme.lane-sound).transparentize(!root.item.heard ? 82% : 45%);
     border-width: root.item.selected || root.item.missing ? 2px : 1px;
-    border-color: root.item.missing ? Theme.danger-text : root.item.selected ? Theme.over-fg : (root.item.recording ? Theme.accent : #3f9a78);
+    border-color: root.item.missing ? Theme.danger-text : root.item.selected ? Theme.over-fg : (root.item.recording ? Theme.accent : Theme.lane-sound);
     for v[i] in root.item.bars: Rectangle {
         property <length> bar-w: root.width / max(1, root.item.bars.length);
         x: i * self.bar-w;
@@ -430,7 +430,7 @@ component ClipBox inherits Rectangle {
     for c in root.item.covered: Rectangle {
         x: (c.start - root.item.start) / max(0.000001, root.secs-per-px) * 1px;
         width: max(1px, (c.end - c.start) / max(0.000001, root.secs-per-px) * 1px);
-        background: #000000a0;
+        background: Theme.over-button;
     }
     ta := TouchArea {
         mouse-cursor: self.mouse-x < root.grab || self.mouse-x > root.width - root.grab ? MouseCursor.ew-resize : MouseCursor.move;
@@ -470,7 +470,7 @@ component ClipBox inherits Rectangle {
         width: badge.preferred-width + 8px;
         height: 14px;
         border-radius: 7px;
-        background: #000000a0;
+        background: Theme.over-button;
         badge := Text {
             text: @tr("{0}%", round(root.item.gain * 100));
             color: Theme.over-fg;
@@ -486,7 +486,7 @@ component ClipBox inherits Rectangle {
         width: min(18px, parent.height - 4px);
         height: self.width;
         border-radius: self.height / 2;
-        background: #00000080;
+        background: Theme.over-shadow;
         Icon {
             source: Icons.volume-off;
             size: parent.width * 0.7;
@@ -579,12 +579,12 @@ export component SoundLanes inherits Rectangle {
         width: max(1px, root.x-of(c.end) - root.x-of(c.start));
         y: root.original-y;
         height: root.original-h;
-        background: #000000b0;
+        background: Theme.over-button;
     }
     if !VideoSoundState.original-heard && root.original-h > 0: Rectangle {
         y: root.original-y;
         height: root.original-h;
-        background: #000000a8;
+        background: Theme.over-button;
     }
 
     lanes := Rectangle {
@@ -595,7 +595,7 @@ export component SoundLanes inherits Rectangle {
         for t[i] in VideoSoundState.tracks: Rectangle {
             y: i * root.track-h + root.audio-top;
             height: root.track-h;
-            background: t.armed ? #e5484d.transparentize(88%) : mod(i, 2) == 1 ? #ffffff08 : transparent;
+            background: t.armed ? Theme.rec.transparentize(88%) : mod(i, 2) == 1 ? #ffffff08 : transparent;
             Rectangle {
                 height: 1px;
                 y: 0;
@@ -622,7 +622,7 @@ export component SoundLanes inherits Rectangle {
             visible: !t.heard;
             y: i * root.track-h + root.audio-top;
             height: root.track-h;
-            background: #00000070;
+            background: Theme.over-shade-soft;
         }
     }
     // Over the chosen clip, above its lane.
@@ -650,7 +650,7 @@ export component LevelBar inherits Rectangle {
     property <float> top: 0.95;
     height: 6px;
     border-radius: self.height / 2;
-    background: root.over ? #ffffff40 : Theme.well;
+    background: root.over ? Theme.over-track-soft : Theme.well;
     clip: true;
     Rectangle {
         x: 0;
@@ -675,7 +675,7 @@ export component LevelBar inherits Rectangle {
     if root.hold > 0.01: Rectangle {
         x: min(root.width - 2px, root.width * clamp(root.hold, 0, 1));
         width: 2px;
-        background: root.hold >= root.top || root.clipping ? #f85149 : root.hold >= root.hot ? #f2c94c : (root.over ? #ffffff : Theme.text);
+        background: root.hold >= root.top || root.clipping ? #f85149 : root.hold >= root.hot ? #f2c94c : (root.over ? Theme.over-fg : Theme.text);
     }
 }
 
@@ -690,7 +690,7 @@ export component RecordChip inherits Rectangle {
     border-radius: self.height / 2;
     background: root.recording ? #c5221f : Theme.surface;
     border-width: root.recording ? 0px : 1px;
-    border-color: #e5484d;
+    border-color: Theme.rec;
     BlockArea { }
     row := HorizontalLayout {
         padding-left: 10px;
@@ -703,7 +703,7 @@ export component RecordChip inherits Rectangle {
                 width: 9px;
                 height: 9px;
                 border-radius: 4.5px;
-                background: root.recording ? #ffffff : #e5484d;
+                background: root.recording ? Theme.over-fg : Theme.rec;
                 opacity: root.recording ? 1 : 0.6;
             }
         }
@@ -722,14 +722,14 @@ export component RecordChip inherits Rectangle {
                 property <bool> now: VideoSoundState.rec-stage == 2 && VideoSoundState.rec-count == n - 1;
                 vertical-alignment: center;
                 text: n == 1 ? "\{n}" : "\{n} ·";
-                color: self.now ? #e5484d : self.heard ? Theme.text-muted : Theme.text-faint;
+                color: self.now ? Theme.rec : self.heard ? Theme.text-muted : Theme.text-faint;
                 font-size: self.now ? Theme.font-body : Theme.font-label;
                 font-weight: self.now ? 700 : 500;
             }
         }
         if root.recording: Text {
             vertical-alignment: center;
-            color: #ffffff;
+            color: Theme.over-fg;
             font-size: Theme.font-label;
             font-weight: 600;
             text: VideoSoundState.rec-elapsed;
@@ -751,7 +751,7 @@ export component RecordChip inherits Rectangle {
             icon-size: 16px;
             over: root.recording;
             icon: VideoSoundState.rec-hear ? Icons.volume-up : Icons.volume-off;
-            tint: root.recording ? #ffffff : Theme.text-soft;
+            tint: root.recording ? Theme.over-fg : Theme.text-soft;
             tip: VideoSoundState.rec-hear ? @tr("Mute the video while recording") : @tr("Hear the video while recording");
             clicked => {
                 VideoSoundState.set-hear-video(!VideoSoundState.rec-hear);
@@ -915,7 +915,7 @@ export component VolumePopover inherits PopupSurface {
         Icon {
             source: Icons.volume-off;
             size: 18px;
-            colorize: VideoSoundState.volume-muted ? #ffffff : Theme.text-soft;
+            colorize: VideoSoundState.volume-muted ? Theme.over-fg : Theme.text-soft;
         }
         mute-ta := ClickArea {
             accessible-role: button;

@@ -56,6 +56,9 @@ mod index;
 mod job;
 /// The keys and tool buttons.
 mod keys;
+/// What masks and videos over the picture share in the window.
+mod lanes;
+/// Mosaic, blur or colour over parts of the picture.
 mod masks;
 /// Videos placed over the picture.
 mod overlays;

@@ -20,11 +20,12 @@
 //! playhead is read with ffmpeg and shown in its rectangle (a still picture, also while the
 //! result plays through the tail).
 
+use super::lanes::{self, Shown, picture_of};
 use super::{App, Editor, find_tools};
 use crate::AppWindow;
+use crate::OverlayState;
 use crate::sync::MutexExt;
-use crate::{OverlayBar, OverlayBox, OverlayState};
-use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -32,11 +33,11 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuna_player::Composite;
-use vuna_videoedit::mask::{Mask, Picture, Rect};
+use vuna_videoedit::mask::{Mask, Rect};
 use vuna_videoedit::overlay::{
     self, Fit, MAX_RADIUS, OverlayClip, Preset, preview_graph, preview_tracks,
 };
-use vuna_videoedit::{CancelFlag, MediaIndex, OverlayMedia, RgbFrame};
+use vuna_videoedit::{CancelFlag, OverlayMedia, RgbFrame};
 
 /// How often the files of the overlays are looked for again while nothing changes.
 const RECHECK: Duration = Duration::from_secs(2);
@@ -65,8 +66,7 @@ pub(super) struct Overlays {
     selected: Option<u64>,
     /// Bumped on every change of what the window shows of them; what it got last.
     version: u64,
-    pushed: Option<u64>,
-    boxes: Vec<(i32, [u64; 4], bool)>,
+    shown: Shown,
     adding: Adding,
     pub(super) reading: usize,
     /// The bars' pictures: by file and second, read once.
@@ -120,14 +120,6 @@ fn video_dir(e: &Editor) -> PathBuf {
 /// The overlays with absolute paths, for the planner (and the player).
 pub(super) fn plan_overlays(e: &Editor) -> Vec<OverlayClip> {
     overlay::resolved(e.edl.overlays(), &video_dir(e))
-}
-
-/// The picture the player's filters get, and the shown picture's width over height.
-fn picture_of(index: &MediaIndex) -> Option<(Picture, f64)> {
-    let v = index.main_video()?;
-    let pic = Picture::coded(&index.streams[v]);
-    let (w, h) = pic.display_size();
-    (w > 0 && h > 0).then(|| (pic, f64::from(w) / f64::from(h)))
 }
 
 /// What the player of the editor's tab draws: `None` when there is no overlay to draw (the
@@ -522,8 +514,7 @@ impl App {
                 clear_window(&st);
             }
             if let Some(e) = self.slot_mut().editor.as_mut() {
-                e.overlays.pushed = None;
-                e.overlays.boxes.clear();
+                e.overlays.shown.forget();
             }
             return;
         };
@@ -708,56 +699,31 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
         e.overlays.selected = selected;
         e.overlays.version += 1;
     }
-    let boxes: Vec<(i32, [u64; 4], bool)> = overlay::drawing_order(e.edl.overlays())
-        .into_iter()
-        .filter(|o| o.active_at(position))
-        .map(|o| {
-            let r = o.rect_at(position);
-            (
-                o.id as i32,
-                [r.x.to_bits(), r.y.to_bits(), r.w.to_bits(), r.h.to_bits()],
-                Some(o.id) == selected,
-            )
-        })
-        .collect();
     let still = e
         .overlays
         .still
         .as_ref()
         .and_then(|((id, _), _, img)| img.clone().map(|i| (*id, i)));
-    if boxes != e.overlays.boxes || e.overlays.pushed != Some(e.overlays.version) {
-        let model: Vec<OverlayBox> = boxes
-            .iter()
-            .map(|(id, r, sel)| {
-                let o = overlay::get(e.edl.overlays(), *id as u64);
-                let frame = still
-                    .as_ref()
-                    .filter(|(sid, _)| *sid as i32 == *id)
-                    .map(|(_, i)| i.clone());
-                OverlayBox {
-                    id: *id,
-                    x: f64::from_bits(r[0]) as f32,
-                    y: f64::from_bits(r[1]) as f32,
-                    w: f64::from_bits(r[2]) as f32,
-                    h: f64::from_bits(r[3]) as f32,
-                    selected: *sel,
-                    radius: o.map_or(0.0, |o| o.radius) as f32,
-                    aspect: o.map_or(1.0, |o| o.media.aspect()) as f32,
-                    has_frame: frame.is_some(),
-                    frame: frame.unwrap_or_default(),
-                }
-            })
-            .collect();
-        st.set_boxes(ModelRc::new(VecModel::from(model)));
-        e.overlays.boxes = boxes;
-    }
-    if e.overlays.pushed == Some(e.overlays.version) {
+    let boxes: Vec<_> = overlay::drawing_order(e.edl.overlays())
+        .into_iter()
+        .filter(|o| o.active_at(position))
+        .map(|o| {
+            let mut b =
+                lanes::picture_box(o.id, o.rect_at(position), Some(o.id) == selected, o.radius);
+            if let Some((_, frame)) = still.as_ref().filter(|(id, _)| *id == o.id) {
+                b.has_frame = true;
+                b.frame = frame.clone();
+            }
+            b
+        })
+        .collect();
+    e.overlays.shown.boxes(boxes, |model| st.set_boxes(model));
+    if !e.overlays.shown.bars_new(e.overlays.version) {
         return;
     }
-    e.overlays.pushed = Some(e.overlays.version);
     let dir = video_dir(e);
     let audio = e.edl.audio().clone();
-    let bars: Vec<OverlayBar> = e
+    let bars: Vec<_> = e
         .edl
         .overlays()
         .iter()
@@ -767,30 +733,25 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
             let thumb = e
                 .overlays
                 .thumbs
-                .get(&(file, (secs * 10.0).round() as u64))
+                .get(&(file.clone(), (secs * 10.0).round() as u64))
                 .and_then(|(_, img)| img.clone());
-            OverlayBar {
-                id: o.id as i32,
-                lane: o.lane as i32,
-                start: o.at as f32,
-                end: o.end() as f32,
-                selected: Some(o.id) == selected,
-                name: SharedString::from(
-                    o.file
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                ),
-                has_thumb: thumb.is_some(),
-                thumb: thumb.unwrap_or_default(),
-                sound: overlay::has_sound(o, &audio),
-                missing: !o.resolved(&dir).is_file(),
-                keys: ModelRc::new(VecModel::from(if o.motion {
-                    o.keyframes.iter().map(|k| k.t as f32).collect::<Vec<_>>()
-                } else {
-                    Vec::new()
-                })),
-            }
+            let keys = if o.motion {
+                o.keyframes.iter().map(|k| k.t).collect()
+            } else {
+                Vec::new()
+            };
+            let mut bar = lanes::bar(o.id, o.lane, (o.at, o.end()), Some(o.id) == selected, keys);
+            bar.name = o
+                .file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+                .into();
+            bar.has_thumb = thumb.is_some();
+            bar.thumb = thumb.unwrap_or_default();
+            bar.muted = !overlay::has_sound(o, &audio);
+            bar.missing = !file.is_file();
+            bar
         })
         .collect();
     st.set_bars(ModelRc::new(VecModel::from(bars)));
@@ -997,7 +958,7 @@ mod tests {
     fn the_players_picture_has_the_masks_first_then_the_overlays() {
         let dir = tempfile::tempdir().unwrap();
         let (mut e, _) = remembering(dir.path());
-        e.index = Some(Arc::new(MediaIndex {
+        e.index = Some(Arc::new(vuna_videoedit::MediaIndex {
             streams: vec![vuna_videoedit::StreamInfo {
                 index: 0,
                 kind: Some(vuna_videoedit::StreamKind::Video),
