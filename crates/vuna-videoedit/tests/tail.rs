@@ -474,6 +474,25 @@ fn exact_mode_pads_the_picture_and_a_masked_last_frame_stays_masked() {
     for f in &b[180..] {
         assert!(mean_abs_diff(&b[179], f) < 1.0);
     }
+    // Exact and black.
+    let out_black = tempfile::tempdir().unwrap();
+    let case = export(
+        &ff,
+        &src,
+        out_black.path(),
+        &[(0.0, 6.0)],
+        Precision::Exact,
+        &audio,
+        TailMode::Black,
+        &[],
+    );
+    assert_tailed(&ff, &case, 0.5);
+    let b = gray_frames(&ff, &case.result.path);
+    assert_eq!(b.len(), 195);
+    assert!(mean(&b[179]) > 40.0);
+    for f in &b[180..] {
+        assert!(mean(f) < 1.0, "a black frame is {}", mean(f));
+    }
 
     // A mask over the last second: the held frame is the masked one, in both ways of making it.
     let r = Rect::new(0.25, 0.25, 0.5, 0.5);

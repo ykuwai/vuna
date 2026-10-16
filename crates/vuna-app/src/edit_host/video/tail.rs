@@ -73,9 +73,16 @@ pub(super) fn shown_position(
     }
 }
 
-/// Whether the picture is covered black now: the tail is black and the playhead is in it.
-pub(super) fn black_now(mode: TailMode, shown: f64, video_end: f64, frame: f64) -> bool {
-    mode == TailMode::Black && shown >= video_end - frame * 0.5
+/// Whether the picture is covered black now: there is a tail (`extent` runs past the end of
+/// the video), it is black, and the playhead is in it.
+pub(super) fn black_now(
+    mode: TailMode,
+    shown: f64,
+    video_end: f64,
+    extent: f64,
+    frame: f64,
+) -> bool {
+    mode == TailMode::Black && extent > video_end + 1e-6 && shown >= video_end - frame * 0.5
 }
 
 impl Editor {
@@ -179,7 +186,7 @@ impl App {
         st.set_has_tail(extent > video_end + 1e-6);
         let mode = e.edl.tail_mode();
         st.set_mode(mode_index(mode));
-        st.set_black_now(black_now(mode, position, video_end, e.frame));
+        st.set_black_now(black_now(mode, position, video_end, extent, e.frame));
     }
 
     /// The sheet's choice: 0 the last frame, 1 black. The setting, and the open edit's.
@@ -240,10 +247,12 @@ mod tests {
     #[test]
     fn black_covers_the_picture_only_in_the_tail() {
         let frame = 1.0 / 30.0;
-        assert!(!black_now(TailMode::Black, 9.0, 10.0, frame));
-        assert!(black_now(TailMode::Black, 10.0, 10.0, frame));
-        assert!(black_now(TailMode::Black, 11.0, 10.0, frame));
-        assert!(!black_now(TailMode::Hold, 11.0, 10.0, frame));
+        assert!(!black_now(TailMode::Black, 9.0, 10.0, 12.0, frame));
+        assert!(black_now(TailMode::Black, 10.0, 10.0, 12.0, frame));
+        assert!(black_now(TailMode::Black, 11.0, 10.0, 12.0, frame));
+        assert!(!black_now(TailMode::Hold, 11.0, 10.0, 12.0, frame));
+        // No tail: the end of the video is the end, whatever the setting says.
+        assert!(!black_now(TailMode::Black, 10.0, 10.0, 10.0, frame));
     }
 
     #[test]
