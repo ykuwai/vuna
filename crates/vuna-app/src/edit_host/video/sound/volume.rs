@@ -133,11 +133,11 @@ impl App {
             }
             let mut drag = e.sound.volume_drag.unwrap_or_default();
             if !drag.moved {
-                e.edl.checkpoint_audio();
+                e.edl.checkpoint();
                 drag.moved = true;
             }
             e.sound.volume_drag = Some(drag);
-            let changed = set_volume(e.edl.audio_mut_untracked(), target, db);
+            let changed = set_volume(&mut e.edl.untracked().audio, target, db);
             if changed {
                 e.version += 1;
                 e.sound.stamp += 1;

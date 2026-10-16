@@ -30,7 +30,7 @@
 use crate::graph::{self, num, piecewise};
 use crate::index::StreamInfo;
 use crate::keyframe;
-use crate::sidecar::{self, Sidecar};
+use crate::sidecar;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fmt::Write as _;
@@ -108,6 +108,10 @@ pub struct Mask {
     /// Media seconds, `start < end`.
     pub start: f64,
     pub end: f64,
+    /// The lane it is on ([`crate::lane`]); 0, the lowest, is not written (as in files from
+    /// before lanes).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lane: u32,
     /// Sorted by time, at least one.
     pub keyframes: Vec<MaskKey>,
     /// A soft edge of this many source pixels (0: as sharp as the alpha allows).
@@ -127,6 +131,7 @@ impl Mask {
             shape: MaskShape::Rect,
             start,
             end,
+            lane: 0,
             keyframes: vec![MaskKey::at(start, rect.clamped())],
             feather: 0.0,
             extra: Map::new(),
@@ -210,18 +215,44 @@ impl Mask {
     }
 }
 
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+impl crate::lane::OnLane for Mask {
+    fn id(&self) -> u64 {
+        self.id
+    }
+    fn lane(&self) -> u32 {
+        self.lane
+    }
+    fn set_lane(&mut self, lane: u32) {
+        self.lane = lane;
+    }
+    fn span(&self) -> (f64, f64) {
+        (self.start, self.end)
+    }
+}
+
+/// The drawing order the list is kept in: lane by lane from the lowest, by start within a lane
+/// (the preview and the export draw them in this order).
+pub fn sort(list: &mut [Mask]) {
+    list.sort_by(|a, b| a.lane.cmp(&b.lane).then(a.start.total_cmp(&b.start)));
+}
+
 // ---- the edit file ----
 
-/// The masks remembered in `sc`, sorted by start.
+/// The masks remembered in a sidecar's fields, in drawing order ([`sort`]); masks that overlap on a lane (all
+/// on lane 0 in files from before lanes) are spread over lanes ([`crate::lane::spread`]).
 ///
 /// An item this build cannot read (a kind of mask from a newer vuna) but whose time range and
 /// keyframes it can is given as a **stand-in**: an opaque black rectangle over the same place
 /// and time, so that a privacy mask is never left out of an export by an older build. The
-/// stand-in carries the item itself; [`write()`] puts the item back as it was unless the stand-in
+/// stand-in carries the item itself; [`write`] puts the item back as it was unless the stand-in
 /// was changed (then the changed mask is written). Items that cannot be placed at all are kept by
-/// [`write()`] and counted by [`undrawable`].
-pub fn read(sc: &Sidecar) -> Vec<Mask> {
-    let mut out: Vec<Mask> = sidecar::block_items(&sc.extra, KEY)
+/// [`write`] and counted by [`undrawable`].
+pub fn read(extra: &Map<String, Value>) -> Vec<Mask> {
+    let mut out: Vec<Mask> = sidecar::block_items(extra, KEY)
         .iter()
         .filter_map(|v| Mask::parse(v).or_else(|| stand_in(v)))
         .map(|mut m| {
@@ -229,7 +260,8 @@ pub fn read(sc: &Sidecar) -> Vec<Mask> {
             m
         })
         .collect();
-    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    crate::lane::spread(&mut out);
+    sort(&mut out);
     out
 }
 
@@ -240,6 +272,8 @@ struct Placement {
     id: u64,
     start: f64,
     end: f64,
+    #[serde(default)]
+    lane: u32,
     keyframes: Vec<MaskKey>,
 }
 
@@ -252,6 +286,7 @@ fn stand_in(item: &Value) -> Option<Mask> {
     };
     let mut m = Mask::new(p.id, black, p.start, p.end, Rect::FULL);
     m.keyframes = p.keyframes;
+    m.lane = p.lane;
     m.extra.insert(STAND_IN_KEY.into(), item.clone());
     if !m.is_valid() {
         return None;
@@ -265,11 +300,11 @@ fn unplaceable(item: &Value) -> bool {
     Mask::parse(item).is_none() && stand_in(item).is_none()
 }
 
-/// How many items of the masks block in `sc` cannot be drawn by this build at all (neither
+/// How many items of the masks block in a sidecar's fields cannot be drawn by this build at all (neither
 /// read nor placed for a stand-in, see [`read`]) although they may cover something. An export
 /// with such items would leave their regions as they are: the editor should refuse it or say so.
-pub fn undrawable(sc: &Sidecar) -> usize {
-    sidecar::block_items(&sc.extra, KEY)
+pub fn undrawable(extra: &Map<String, Value>) -> usize {
+    sidecar::block_items(extra, KEY)
         .iter()
         .filter(|v| {
             // An item whose time range is empty covers nothing.
@@ -280,25 +315,33 @@ pub fn undrawable(sc: &Sidecar) -> usize {
         .count()
 }
 
-/// Writes `masks` into `sc`, keeping the items it holds that this build cannot place and the
-/// block's other fields. A stand-in ([`read`]) that was not changed is written as the item it
-/// stands for.
-pub fn write(sc: &mut Sidecar, masks: &[Mask]) {
+/// Writes `masks` into the sidecar's fields, keeping the items there that this build cannot
+/// place and the block's other fields. A stand-in ([`read`]) that was not changed (but for its
+/// lane) is written as the item it stands for, on its lane.
+pub fn write(extra: &mut Map<String, Value>, masks: &[Mask]) {
     let items = masks
         .iter()
         .filter_map(|m| match m.extra.get(STAND_IN_KEY) {
-            Some(original) if stand_in(original).as_ref() == Some(m) => Some(original.clone()),
-            Some(_) => {
-                let mut changed = m.clone();
-                changed.extra.remove(STAND_IN_KEY);
-                serde_json::to_value(&changed).ok()
-            }
+            Some(original) => match stand_in(original) {
+                Some(s) if Mask { lane: m.lane, ..s.clone() } == *m => {
+                    let mut item = original.clone();
+                    if let Some(o) = item.as_object_mut().filter(|_| s.lane != m.lane) {
+                        o.insert("lane".into(), Value::from(m.lane));
+                    }
+                    Some(item)
+                }
+                _ => {
+                    let mut changed = m.clone();
+                    changed.extra.remove(STAND_IN_KEY);
+                    serde_json::to_value(&changed).ok()
+                }
+            },
             None => serde_json::to_value(m).ok(),
         })
         .collect();
     // Items that are placeable come back through their stand-ins, or are gone because the
     // stand-in was deleted.
-    sidecar::write_block(&mut sc.extra, KEY, VERSION, items, unplaceable);
+    sidecar::write_block(extra, KEY, VERSION, items, unplaceable);
 }
 
 // ---- the picture the filters see ----

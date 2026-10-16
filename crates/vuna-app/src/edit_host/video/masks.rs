@@ -1,7 +1,8 @@
 //! The video editor's masks: a mosaic, a blur or a colour over a region of the picture for a
 //! stretch of time, moving along its motion points (`vuna_videoedit::mask`). They are part of the
-//! edit: remembered in the sidecar under their own key, undone with the cuts, and drawn by the
-//! export.
+//! edit list (`Layers::masks`): remembered in the sidecar under their own key, undone with the
+//! cuts, drawn by the export. They sit on lanes as the videos over the picture do, and the window
+//! moves them the same way (`lanes.rs`).
 //!
 //! **Preview.** The player of the editor's tab draws them itself: its `vf` gets the same ffmpeg
 //! filter chain the export uses (`lavfi`), on the frames as decoded (mpv turns the picture after
@@ -10,18 +11,10 @@
 //! what the export makes. The filter is set again only when the masks change, and taken off when
 //! the editor closes. Over the video, Slint draws only the boxes to drag (`MaskOverlay`).
 //!
-//! **Lanes.** Masks sit on lanes, as the videos over the picture do: a new one goes to the lowest
-//! lane free over its time, a bar is dragged up or down to another, and two masks never share a
-//! lane where they overlap in time (one moved onto another goes up to the next free lane). The
-//! lane is kept in the mask's own fields (`extra["lane"]`, which the sidecar keeps as it is), so
-//! the file format needs nothing new. Masks draw lane by lane from the lowest, so a higher lane is
-//! over a lower one where they overlap, in the preview and in the export alike (both get the list
-//! in that order).
-//!
 //! **Colour picker.** It reads the frame at the playhead from the file with ffmpeg, upright as
 //! shown, on a worker thread: the player's own picture already has the masks on it.
 
-use super::lanes::{self, Shown, picture_of};
+use super::lanes::{self, Kind, LaneUi, clear_lanes, picture_of, wire_lanes};
 use super::{App, Editor, find_tools};
 use crate::AppWindow;
 use crate::MaskState;
@@ -30,99 +23,26 @@ use slint::{Color, ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use vuna_videoedit::lane;
 use vuna_videoedit::mask::{self, Mask, MaskKind, MaskShape, Rect};
 use vuna_videoedit::{CancelFlag, MediaIndex};
 
-/// How many changes of the masks can be undone.
-const UNDO_DEPTH: usize = 200;
 /// A new mask lasts this long, seconds.
 const NEW_LENGTH: f64 = 5.0;
 /// The label of the player's filter, so it is recognisable in mpv's logs.
 const FILTER_LABEL: &str = "@vunamasks";
-/// The mask's own field that holds its lane.
-const LANE_KEY: &str = "lane";
-
-/// The lane of mask `m` (0 the lowest; a mask from before lanes is on 0).
-pub(super) fn lane_of(m: &Mask) -> u32 {
-    m.extra
-        .get(LANE_KEY)
-        .and_then(serde_json::Value::as_u64)
-        .map_or(0, |l| l.min(u64::from(u32::MAX)) as u32)
-}
-
-/// Puts `m` on `lane` (lane 0 is left unwritten, as a mask from before lanes has it).
-fn set_lane(m: &mut Mask, lane: u32) {
-    if lane == 0 {
-        m.extra.remove(LANE_KEY);
-    } else {
-        m.extra
-            .insert(LANE_KEY.into(), serde_json::Value::from(lane));
-    }
-}
-
-/// Whether two masks' times overlap.
-fn overlap(a: (f64, f64), b: (f64, f64)) -> bool {
-    a.0 < b.1 - 1e-9 && a.1 > b.0 + 1e-9
-}
-
-/// The lowest lane from `from` up with no mask over `[start, end)` (but `except`).
-fn free_lane(list: &[Mask], start: f64, end: f64, from: u32, except: Option<u64>) -> u32 {
-    let mut lane = from;
-    while list.iter().any(|m| {
-        Some(m.id) != except && lane_of(m) == lane && overlap((m.start, m.end), (start, end))
-    }) {
-        lane += 1;
-    }
-    lane
-}
-
-/// How many lanes the masks use (the highest lane plus one; 0 with none).
-pub(super) fn lane_count(list: &[Mask]) -> u32 {
-    list.iter().map(|m| lane_of(m) + 1).max().unwrap_or(0)
-}
-
-/// Mask `id` goes up to the next free lane when it overlaps another on its own.
-fn settle_lane(list: &mut [Mask], id: u64) {
-    let Some(m) = list.iter().find(|m| m.id == id) else {
-        return;
-    };
-    let lane = free_lane(list, m.start, m.end, lane_of(m), Some(id));
-    if let Some(m) = list.iter_mut().find(|m| m.id == id) {
-        set_lane(m, lane);
-    }
-}
-
-/// The drawing order: lane by lane from the lowest, by start within a lane.
-fn sort(list: &mut [Mask]) {
-    list.sort_by(|a, b| {
-        lane_of(a)
-            .cmp(&lane_of(b))
-            .then(a.start.total_cmp(&b.start))
-    });
-}
-
-/// Which list an undo step belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Step {
-    Cuts,
-    Masks,
-}
+/// The shapes in the order of the inspector's buttons.
+const SHAPES: [MaskShape; 3] = [MaskShape::Rect, MaskShape::Rounded, MaskShape::Ellipse];
 
 /// A colour the picker read on its worker, and the mask it was picked for.
 type Picked = Arc<Mutex<Option<(u64, [u8; 3])>>>;
 
+/// The masks' part of the window (the masks themselves are in the edit list).
 #[derive(Default)]
 pub(super) struct Masks {
-    list: Vec<Mask>,
-    selected: Option<u64>,
-    undo: Vec<Vec<Mask>>,
-    redo: Vec<Vec<Mask>>,
-    /// The editor's undo steps in order, newest last, so Undo takes back the last change of
-    /// either list; and the steps that Redo can bring back.
-    steps: Vec<Step>,
-    redo_steps: Vec<Step>,
+    pub(super) ui: LaneUi,
     /// The colour picker waits for a click on the picture.
-    picking: bool,
+    pub(super) picking: bool,
     /// The colour the picker read, from its worker, and the mask it was picked for.
     picked: Picked,
     /// The filter last handed to the player of the editor's tab. It stays noted when the
@@ -131,251 +51,44 @@ pub(super) struct Masks {
     /// The filter the player refused, once the user was told (not told again).
     refused: Option<String>,
     /// The mask whose strength slider is being dragged: its undo step was taken at the first
-    /// move, the rest of the drag changes it live (see [`Masks::change_live`]).
+    /// move, the rest of the drag changes it without one ([`Editor::end_mask_drag`]).
     live: Option<u64>,
-    /// Bumped on every change, and what the window got last.
-    version: u64,
-    shown: Shown,
 }
 
 impl Masks {
-    pub(super) fn from_list(mut list: Vec<Mask>) -> Masks {
-        list.retain(Mask::is_valid);
-        // Masks from before lanes all sit on lane 0: those that overlap move up, in the order
-        // they start.
-        list.sort_by(|a, b| a.start.total_cmp(&b.start));
-        let ids: Vec<u64> = list.iter().map(|m| m.id).collect();
-        for (i, id) in ids.iter().enumerate() {
-            let (before, _) = list.split_at(i);
-            let m = &list[i];
-            let lane = free_lane(before, m.start, m.end, lane_of(m), Some(*id));
-            set_lane(&mut list[i], lane);
-        }
-        sort(&mut list);
-        Masks {
-            list,
-            ..Masks::default()
-        }
-    }
-
-    pub(super) fn list(&self) -> &[Mask] {
-        &self.list
-    }
-
-    /// No masks and no undo steps (the edit was thrown away). What is on the player stays
-    /// noted, so the next sync takes it off.
+    /// The edit was thrown away: nothing is chosen. What is on the player stays noted, so the
+    /// next sync takes it off.
     pub(super) fn reset(&mut self) {
         let applied = self.applied.take();
-        let version = self.version;
         *self = Masks {
             applied,
-            version: version + 1,
             ..Masks::default()
         };
     }
+}
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.list.is_empty()
-    }
-
-    pub(super) fn selected(&self) -> Option<u64> {
-        self.selected
-            .filter(|id| self.list.iter().any(|m| m.id == *id))
-    }
-
-    pub(super) fn deselect(&mut self) {
-        if self.selected.take().is_some() {
-            self.picking = false;
-            self.version += 1;
-        }
-    }
-
-    fn get_mut(&mut self, id: u64) -> Option<&mut Mask> {
-        self.list.iter_mut().find(|m| m.id == id)
-    }
-
-    /// Before a change: the list as it is becomes an undo step.
-    fn snapshot(&mut self) {
-        self.live = None;
-        self.undo.push(self.list.clone());
-        if self.undo.len() > UNDO_DEPTH {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
-        self.push_step(Step::Masks);
-    }
-
-    /// A new change of either list: nothing is left to redo, of either.
-    fn push_step(&mut self, step: Step) {
-        self.steps.push(step);
-        if self.steps.len() > UNDO_DEPTH * 2 {
-            self.steps.remove(0);
-        }
-        self.redo_steps.clear();
-        self.redo.clear();
-    }
-
-    /// The cuts changed (a new change, not an undo).
-    pub(super) fn note_cuts(&mut self) {
-        self.push_step(Step::Cuts);
-    }
-
-    /// The cuts' last step was dropped again (a drag that changed nothing): its place goes.
-    pub(super) fn unnote_cuts(&mut self) {
-        if let Some(i) = self.steps.iter().rposition(|s| *s == Step::Cuts) {
-            self.steps.remove(i);
-        }
-    }
-
-    pub(super) fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
-    }
-
-    #[cfg(test)]
-    pub(super) fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
-    }
-
-    /// Which list Undo takes back now. For the masks, it is done here.
-    pub(super) fn take_undo(&mut self) -> Step {
-        match self.steps.pop() {
-            Some(Step::Masks) if !self.undo.is_empty() => {
-                let back = self.undo.pop().unwrap_or_default();
-                self.redo.push(std::mem::replace(&mut self.list, back));
-                self.redo_steps.push(Step::Masks);
-                self.after_restore();
-                Step::Masks
-            }
-            Some(_) | None => {
-                self.redo_steps.push(Step::Cuts);
-                Step::Cuts
-            }
-        }
-    }
-
-    /// Which list Redo brings back now (for the masks, it is done here); `None` when nothing
-    /// was undone since the last change (the cuts' own redo steps are stale then too).
-    pub(super) fn take_redo(&mut self) -> Option<Step> {
-        match self.redo_steps.pop()? {
-            Step::Masks if !self.redo.is_empty() => {
-                let again = self.redo.pop().unwrap_or_default();
-                self.undo.push(std::mem::replace(&mut self.list, again));
-                self.steps.push(Step::Masks);
-                self.after_restore();
-                Some(Step::Masks)
-            }
-            Step::Masks => None,
-            Step::Cuts => {
-                self.steps.push(Step::Cuts);
-                Some(Step::Cuts)
-            }
-        }
-    }
-
-    /// Whether Redo has something to bring back, of either list.
-    pub(super) fn can_redo_any(&self) -> bool {
-        !self.redo_steps.is_empty()
-    }
-
-    fn after_restore(&mut self) {
-        if self.selected().is_none() {
-            self.selected = None;
-            self.picking = false;
-        }
-        self.version += 1;
-    }
-
-    /// A new mask at `t`, lasting [`NEW_LENGTH`] (less at the end), a mosaic in the middle of the
-    /// picture. It is chosen.
-    pub(super) fn add(&mut self, t: f64, duration: f64, picture_height: f64) -> u64 {
-        // A playhead or a length that is not a number (a player not ready) would make a mask
-        // that cannot be drawn, or panic in `clamp`: the start of the video stands in.
-        let duration = if duration.is_finite() {
-            duration.max(0.0)
-        } else {
-            0.0
-        };
-        let t = if t.is_finite() { t } else { 0.0 };
-        let picture_height = if picture_height.is_finite() {
-            picture_height
-        } else {
-            720.0
-        };
-        self.snapshot();
-        let id = self.list.iter().map(|m| m.id).max().unwrap_or(0) + 1;
-        let len = NEW_LENGTH.min(duration);
-        let start = t.clamp(0.0, (duration - len).max(0.0));
-        let block = (picture_height / 30.0).round().clamp(8.0, 64.0);
-        let m = Mask::new(
-            id,
-            MaskKind::Mosaic { block },
-            start,
-            start + len,
-            Rect::new(0.35, 0.35, 0.3, 0.3),
-        );
-        // The rectangle is where the playhead is, even when the mask had to start earlier.
-        let mut m = m;
-        m.keyframes[0].t = t.clamp(start, start + len);
-        // The lowest lane free over its time.
-        set_lane(&mut m, free_lane(&self.list, start, start + len, 0, None));
-        self.list.push(m);
-        sort(&mut self.list);
-        self.selected = Some(id);
-        self.version += 1;
-        id
-    }
-
-    /// Changes mask `id` (an undo step).
-    fn change(&mut self, id: u64, f: impl FnOnce(&mut Mask)) -> bool {
-        if !self.list.iter().any(|m| m.id == id) {
-            return false;
-        }
-        self.snapshot();
-        if let Some(m) = self.get_mut(id) {
-            f(m);
-            m.normalise();
-        }
-        // Moved or made longer over another on its lane: up to the next free one.
-        settle_lane(&mut self.list, id);
-        sort(&mut self.list);
-        self.version += 1;
-        true
-    }
-
-    /// Changes mask `id` while a slider is dragged: the first change of the drag is an undo
-    /// step, the others are not ([`Masks::end_live`] ends the drag).
-    fn change_live(&mut self, id: u64, f: impl FnOnce(&mut Mask)) -> bool {
-        if !self.list.iter().any(|m| m.id == id) {
-            return false;
-        }
-        if self.live != Some(id) {
-            self.snapshot();
-            self.live = Some(id);
-        }
-        if let Some(m) = self.get_mut(id) {
-            f(m);
-            m.normalise();
-        }
-        self.version += 1;
-        true
-    }
-
-    /// The slider was let go: the next change is a step of its own.
-    fn end_live(&mut self) {
-        self.live = None;
-    }
-
-    fn delete_selected(&mut self) -> bool {
-        let Some(id) = self.selected() else {
-            return false;
-        };
-        self.snapshot();
-        self.list.retain(|m| m.id != id);
-        self.selected = None;
-        self.picking = false;
-        self.version += 1;
-        true
-    }
+/// A new mask at `t`, lasting [`NEW_LENGTH`] (less at the end), a mosaic in the middle of the
+/// picture, on the lowest lane free over its time.
+fn new_mask(list: &[Mask], t: f64, duration: f64, picture_height: f64) -> Mask {
+    // A playhead or a length that is not a number (a player not ready) would make a mask that
+    // cannot be drawn, or panic in `clamp`: the start of the video stands in.
+    let finite = |v: f64, or: f64| if v.is_finite() { v } else { or };
+    let duration = finite(duration, 0.0).max(0.0);
+    let t = finite(t, 0.0);
+    let len = NEW_LENGTH.min(duration);
+    let start = t.clamp(0.0, (duration - len).max(0.0));
+    let block = (finite(picture_height, 720.0) / 30.0).round().clamp(8.0, 64.0);
+    let mut m = Mask::new(
+        lane::next_id(list),
+        MaskKind::Mosaic { block },
+        start,
+        start + len,
+        Rect::new(0.35, 0.35, 0.3, 0.3),
+    );
+    // The rectangle is where the playhead is, even when the mask had to start earlier.
+    m.keyframes[0].t = t.clamp(start, start + len);
+    m.lane = lane::free_lane(list, (m.start, m.end), 0, None);
+    m
 }
 
 /// The weakest mosaic block and blur the slider gives (pixels of the picture).
@@ -427,8 +140,8 @@ fn strength_slider(kind: &MaskKind, short: f64) -> f64 {
 /// The shorter side of the editor's picture, pixels (0 when it is not known yet).
 fn short_side(e: &Editor) -> f64 {
     e.index
-        .as_ref()
-        .and_then(|i| picture_of(i))
+        .as_deref()
+        .and_then(picture_of)
         .map_or(0.0, |(p, _)| {
             let (w, h) = p.display_size();
             f64::from(w.min(h))
@@ -509,14 +222,6 @@ fn kind_code(kind: &MaskKind) -> i32 {
     }
 }
 
-fn shape_code(shape: MaskShape) -> i32 {
-    match shape {
-        MaskShape::Rect => 0,
-        MaskShape::Rounded => 1,
-        MaskShape::Ellipse => 2,
-    }
-}
-
 /// A shape as the radius of its box's corners, a fraction of its shorter side.
 fn shape_radius(shape: MaskShape) -> f64 {
     match shape {
@@ -549,151 +254,102 @@ impl Editor {
         self.masks.applied.is_some()
     }
 
-    /// After a change of the masks: remembered, planned and shown again.
-    pub(super) fn masks_changed(&mut self) {
-        self.version += 1;
-        self.remember();
-        self.pushed.forget();
-    }
-}
-
-impl App {
-    fn mask_editor(&mut self) -> Option<&mut Editor> {
-        self.front_editor_mut().filter(|e| e.index.is_some())
-    }
-
-    fn mask_add(&mut self) {
-        let position = self.state().position;
-        let Some(e) = self.mask_editor() else { return };
-        let height = e
+    /// A new mask at the playhead `t` ([`new_mask`]), chosen. Returns its id.
+    pub(super) fn add_mask(&mut self, t: f64) -> u64 {
+        let height = self
             .index
-            .as_ref()
-            .and_then(|i| picture_of(i))
+            .as_deref()
+            .and_then(picture_of)
             .map_or(720.0, |(p, _)| f64::from(p.display_size().1));
-        e.let_go(super::Chosen::Mask);
-        e.masks.add(position, e.edl.duration(), height);
-        e.masks_changed();
-        self.video_edit_sync();
-    }
-
-    fn mask_select(&mut self, id: u64) {
-        let position = self.state().position;
-        let Some(e) = self.mask_editor() else { return };
-        let Some(m) = e.masks.list.iter().find(|m| m.id == id) else {
-            return;
-        };
-        // The playhead goes inside the mask, so its box shows over the video.
-        let seek = (!m.active_at(position)).then_some(m.start);
-        e.let_go(super::Chosen::Mask);
-        e.masks.selected = Some(id);
-        e.masks.picking = false;
-        e.masks.version += 1;
-        if let Some(t) = seek {
-            self.apply(vuna_core::PlayerCommand::Seek(
-                vuna_core::SeekTarget::Absolute(t),
-            ));
-        }
-        self.video_edit_sync();
-    }
-
-    /// Applies `f` to mask `id` as one undo step.
-    fn mask_change(&mut self, id: u64, f: impl FnOnce(&mut Mask, f64, f64)) {
-        let Some(e) = self.mask_editor() else { return };
-        let (duration, frame) = (e.edl.duration(), e.frame);
-        if e.masks.change(id, |m| f(m, duration, frame)) {
-            e.masks_changed();
-        }
-        self.video_edit_sync();
-    }
-
-    fn mask_selected_change(&mut self, f: impl FnOnce(&mut Mask, f64, f64)) {
-        let id = self.front_editor().and_then(|e| e.masks.selected());
-        if let Some(id) = id {
-            self.mask_change(id, f);
-        }
-    }
-
-    fn mask_moved(&mut self, id: u64, r: Rect) {
-        let position = self.state().position;
-        self.mask_change(id, move |m, _, frame| {
-            m.set_key(position, r, frame * 0.5);
-        });
-    }
-
-    fn mask_delete(&mut self) {
-        let Some(e) = self.mask_editor() else { return };
-        if e.masks.delete_selected() {
-            e.masks_changed();
-        }
-        self.video_edit_sync();
-    }
-
-    /// Delete: removes the chosen mask. `false` when none is chosen.
-    pub(super) fn mask_delete_key(&mut self) -> bool {
-        if self
-            .front_editor()
-            .is_some_and(|e| e.masks.selected().is_some())
-        {
-            self.mask_delete();
+        let m = new_mask(self.edl.masks(), t, self.edl.duration(), height);
+        let id = m.id;
+        self.edit_layers(Kind::Mask, |l| {
+            l.masks.push(m);
             true
-        } else {
-            false
+        });
+        self.choose(Kind::Mask, Some(id));
+        id
+    }
+
+    /// Changes the chosen mask as one undo step.
+    fn change_chosen_mask(&mut self, f: impl FnOnce(&mut Mask)) {
+        if let Some(id) = self.chosen(Kind::Mask) {
+            self.change_mask(id, f);
         }
     }
 
-    fn mask_set_kind(&mut self, code: i32) {
-        self.mask_selected_change(move |m, _, _| m.kind = kind_for(code, m.kind));
-    }
-
-    fn mask_set_shape(&mut self, code: i32) {
-        self.mask_selected_change(move |m, _, _| {
-            m.shape = match code {
-                1 => MaskShape::Rounded,
-                2 => MaskShape::Ellipse,
-                _ => MaskShape::Rect,
-            };
+    fn change_mask(&mut self, id: u64, f: impl FnOnce(&mut Mask)) {
+        self.edit_layers(Kind::Mask, |l| {
+            lane::get_mut(&mut l.masks, id).is_some_and(|m| {
+                f(m);
+                m.normalise();
+                true
+            })
         });
     }
 
     /// The strength slider: while it is dragged (`done` false, about every 30 ms) the preview
     /// follows, and the whole drag is one undo step, ended when it is let go (`done`).
-    fn mask_set_strength(&mut self, s: f64, done: bool) {
-        let Some(e) = self.mask_editor() else { return };
-        let Some(id) = e.masks.selected() else { return };
-        let short = short_side(e);
-        let changed = e.masks.change_live(id, |m| {
+    fn set_mask_strength(&mut self, s: f64, done: bool) {
+        let Some(id) = self.chosen(Kind::Mask) else {
+            return;
+        };
+        if self.masks.live != Some(id) {
+            self.end_mask_drag();
+            self.edl.checkpoint();
+            self.masks.live = Some(id);
+        }
+        let short = short_side(self);
+        if let Some(m) = lane::get_mut(&mut self.edl.untracked().masks, id) {
             let v = strength_value(&m.kind, s, short);
             match &mut m.kind {
                 MaskKind::Mosaic { block } => *block = v,
                 MaskKind::Blur { sigma } => *sigma = v,
                 MaskKind::Solid { .. } => {}
             }
-        });
-        if done {
-            e.masks.end_live();
         }
-        if changed {
-            e.masks_changed();
+        self.version += 1;
+        self.masks.ui.touch();
+        if done {
+            self.end_mask_drag();
+        }
+    }
+
+    /// The strength slider was let go: its step stays when it changed something.
+    pub(super) fn end_mask_drag(&mut self) {
+        if self.masks.live.take().is_some() && !self.edl.drop_checkpoint_if_unchanged() {
+            self.changed();
+        }
+    }
+}
+
+impl App {
+    fn mask_add(&mut self) {
+        let position = self.state().position;
+        if let Some(e) = self.picture_editor() {
+            e.add_mask(position);
         }
         self.video_edit_sync();
     }
 
-    fn mask_set_opacity(&mut self, a: f64) {
-        self.mask_selected_change(move |m, _, _| {
-            if let MaskKind::Solid { rgba } = &mut m.kind {
-                rgba[3] = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
-            }
-        });
+    fn mask_change(&mut self, f: impl FnOnce(&mut Mask)) {
+        if let Some(e) = self.picture_editor() {
+            e.change_chosen_mask(f);
+        }
+        self.video_edit_sync();
     }
 
-    fn mask_set_colour(&mut self, rgb: [u8; 3]) {
-        self.mask_selected_change(move |m, _, _| set_colour(m, rgb));
+    fn mask_set_strength(&mut self, s: f64, done: bool) {
+        if let Some(e) = self.picture_editor() {
+            e.set_mask_strength(s, done);
+        }
+        self.video_edit_sync();
     }
 
     fn mask_pick(&mut self) {
-        let Some(e) = self.mask_editor() else { return };
-        e.masks.picking = !e.masks.picking && e.masks.selected().is_some();
-        e.masks.version += 1;
+        let Some(e) = self.picture_editor() else { return };
+        e.masks.picking = !e.masks.picking && e.chosen(Kind::Mask).is_some();
+        e.masks.ui.touch();
         self.video_edit_sync();
     }
 
@@ -702,10 +358,10 @@ impl App {
     fn mask_picked(&mut self, x: f64, y: f64) {
         let position = self.state().position;
         let weak = self.ui.clone();
-        let Some(e) = self.mask_editor() else { return };
+        let Some(e) = self.picture_editor() else { return };
         e.masks.picking = false;
-        e.masks.version += 1;
-        let Some(for_mask) = e.masks.selected() else {
+        e.masks.ui.touch();
+        let Some(for_mask) = e.chosen(Kind::Mask) else {
             return;
         };
         let (path, out) = (e.path.clone(), e.masks.picked.clone());
@@ -735,7 +391,10 @@ impl App {
             .and_then(|e| e.masks.picked.locked().take());
         // The colour goes to the mask it was picked for, whichever is chosen now.
         if let Some((id, rgb)) = picked {
-            self.mask_change(id, move |m, _, _| set_colour(m, rgb));
+            if let Some(e) = self.front_editor_mut() {
+                e.change_mask(id, |m| set_colour(m, rgb));
+            }
+            self.video_edit_sync();
             return;
         }
         let composite = self
@@ -743,11 +402,12 @@ impl App {
             .is_some_and(super::overlays::composite_on);
         let Some(e) = self.front_editor() else {
             if st.get_count() != 0 || st.get_picking() || st.get_has_selected() {
-                clear_window(&st);
+                clear_lanes!(&st);
+                st.set_picking(false);
             }
             // An editor behind another tab gives the window everything again when it is back.
             if let Some(e) = self.slot_mut().editor.as_mut() {
-                e.masks.shown.forget();
+                e.masks.ui.forget();
             }
             return;
         };
@@ -759,7 +419,7 @@ impl App {
         } else {
             e.index
                 .as_ref()
-                .map(|i| player_filter(&e.masks.list, i))
+                .map(|i| player_filter(e.edl.masks(), i))
                 .unwrap_or_default()
         };
         let applied = e.masks.applied.clone().unwrap_or_default();
@@ -812,17 +472,11 @@ impl App {
         if let Some(e) = self.slot_mut().editor.as_mut() {
             e.masks.applied = None;
         }
-        clear_window(&self.ui().global::<MaskState>());
+        let ui = self.ui();
+        let st = ui.global::<MaskState>();
+        clear_lanes!(&st);
+        st.set_picking(false);
     }
-}
-
-fn clear_window(st: &MaskState<'_>) {
-    st.set_count(0);
-    st.set_lanes(0);
-    st.set_bars(ModelRc::default());
-    st.set_boxes(ModelRc::default());
-    st.set_has_selected(false);
-    st.set_picking(false);
 }
 
 /// Hands the window the masks: the bars when they changed, the boxes at the playhead when they
@@ -830,11 +484,15 @@ fn clear_window(st: &MaskState<'_>) {
 fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
     let st = ui.global::<MaskState>();
     let short = short_side(e);
-    let m = &mut e.masks;
-    let selected = m.selected();
+    let aspect = lanes::aspect_of(e);
+    let mirrored = e
+        .index
+        .as_ref()
+        .is_some_and(|i| i.main_video().is_some_and(|v| i.streams[v].mirrored));
+    let selected = e.chosen(Kind::Mask);
+    let list = e.edl.masks();
     // The chosen one last, so its box (and its handles) is over the others where they overlap.
-    let mut boxes: Vec<_> = m
-        .list
+    let mut boxes: Vec<_> = list
         .iter()
         .filter(|k| k.active_at(position))
         .map(|k| {
@@ -843,41 +501,26 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
         })
         .collect();
     boxes.sort_by_key(|b| b.selected);
-    m.shown.boxes(boxes, |model| st.set_boxes(model));
-    if !m.shown.bars_new(m.version) {
+    let m = &mut e.masks;
+    m.ui.boxes(boxes, |model| st.set_boxes(model));
+    if !m.ui.bars_new() {
         return;
     }
-    let bars: Vec<_> = m
-        .list
+    let bars: Vec<_> = list
         .iter()
-        .map(|k| {
-            let keys = k.keyframes.iter().map(|f| f.t);
-            lanes::bar(
-                k.id,
-                lane_of(k),
-                (k.start, k.end),
-                Some(k.id) == selected,
-                keys,
-            )
-        })
+        .map(|k| lanes::bar(k, selected, k.keyframes.iter().map(|f| f.t)))
         .collect();
     st.set_bars(ModelRc::new(VecModel::from(bars)));
-    st.set_count(m.list.len() as i32);
-    st.set_lanes(lane_count(&m.list) as i32);
-    if let Some((_, aspect)) = e.index.as_ref().and_then(|i| picture_of(i)) {
-        st.set_aspect(aspect as f32);
-    }
+    st.set_count(list.len() as i32);
+    st.set_lanes(lane::lane_count(list) as i32);
+    st.set_aspect(aspect as f32);
     st.set_picking(m.picking);
-    let chosen = selected.and_then(|id| m.list.iter().find(|k| k.id == id));
+    let chosen = selected.and_then(|id| lane::get(list, id));
     st.set_has_selected(chosen.is_some());
-    st.set_mirrored(
-        e.index
-            .as_ref()
-            .is_some_and(|i| i.main_video().is_some_and(|v| i.streams[v].mirrored)),
-    );
+    st.set_mirrored(mirrored);
     if let Some(k) = chosen {
         st.set_kind(kind_code(&k.kind));
-        st.set_shape(shape_code(k.shape));
+        st.set_shape(SHAPES.iter().position(|s| *s == k.shape).unwrap_or(0) as i32);
         st.set_strength(strength_slider(&k.kind, short) as f32);
         if let MaskKind::Solid { rgba } = k.kind {
             st.set_color(Color::from_argb_u8(255, rgba[0], rgba[1], rgba[2]));
@@ -890,45 +533,27 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
 /// Connects the masks' callbacks of a window.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<MaskState>();
+    wire_lanes!(app, st, Kind::Mask);
     on!(app, st.on_add, |a| a.mask_add());
-    on!(app, st.on_select, |a, id| a.mask_select(id as u64));
-    on!(app, st.on_move_time, |a, id, dt, lane| {
-        a.mask_change(id as u64, move |m, duration, _| {
-            m.shift(f64::from(dt), duration);
-            // A lane below 0: it stays on its own (a busy one sends it further up).
-            if lane >= 0 {
-                set_lane(m, lane as u32);
-            }
-        });
-    });
-    on!(app, st.on_set_span, |a, id, start, end| {
-        a.mask_change(id as u64, move |m, duration, frame| {
-            m.set_span(f64::from(start), f64::from(end), frame * 2.0, duration);
-        });
-    });
-    on!(app, st.on_moved, |a, id, x, y, w, h| {
-        let r = Rect::new(f64::from(x), f64::from(y), f64::from(w), f64::from(h));
-        a.mask_moved(id as u64, r);
-    });
-    on!(app, st.on_remove_key, |a, id, i| {
-        a.mask_change(id as u64, move |m, _, _| {
-            m.remove_key(i.max(0) as usize);
-        });
-    });
-    on!(app, st.on_delete, |a| a.mask_delete());
-    on!(app, st.on_set_kind, |a, k| a.mask_set_kind(k));
-    on!(app, st.on_set_shape, |a, k| a.mask_set_shape(k));
+    on!(app, st.on_set_kind, |a, k| a
+        .mask_change(move |m| m.kind = kind_for(k, m.kind)));
+    on!(app, st.on_set_shape, |a, k| a.mask_change(move |m| {
+        m.shape = SHAPES.get(k.max(0) as usize).copied().unwrap_or_default();
+    }));
     on!(app, st.on_set_strength, |a, v, done| a
         .mask_set_strength(f64::from(v), done));
-    on!(app, st.on_set_opacity, |a, v| a
-        .mask_set_opacity(f64::from(v)));
+    on!(app, st.on_set_opacity, |a, v| a.mask_change(move |m| {
+        if let MaskKind::Solid { rgba } = &mut m.kind {
+            rgba[3] = (f64::from(v).clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    }));
     on!(app, st.on_set_hex, |a, text| {
         if let Some(rgb) = parse_colour(&text) {
-            a.mask_set_colour(rgb);
+            a.mask_change(move |m| set_colour(m, rgb));
         } else {
             // Not a colour: the field shows the mask's own again.
             if let Some(e) = a.front_editor_mut() {
-                e.masks.version += 1;
+                e.masks.ui.touch();
             }
             a.video_edit_sync();
         }
@@ -940,14 +565,25 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::remembering;
+    use super::super::lanes::Op;
+    use super::super::testing::{editor, remembering, video_index};
     use super::*;
     use vuna_videoedit::mask::Picture;
 
-    fn masks() -> Masks {
-        let mut m = Masks::default();
-        m.add(2.0, 60.0, 720.0);
-        m
+    /// One mask from 2 to 7 s on a minute of 720p.
+    fn masks() -> Vec<Mask> {
+        vec![new_mask(&[], 2.0, 60.0, 720.0)]
+    }
+
+    /// An editor on a minute of 720p video, read.
+    fn ready() -> Editor {
+        let mut e = editor();
+        e.index = Some(Arc::new(video_index()));
+        e
+    }
+
+    fn lane_of(e: &Editor, id: u64) -> u32 {
+        lane::get(e.edl.masks(), id).unwrap().lane
     }
 
     #[test]
@@ -1017,150 +653,93 @@ mod tests {
 
     #[test]
     fn a_strength_drag_changes_the_mask_live_in_one_undo_step() {
-        let mut m = masks();
-        let id = m.selected().unwrap();
-        let undo = m.undo.len();
-        for b in [10.0, 20.0, 30.0] {
-            assert!(m.change_live(id, |k| k.kind = MaskKind::Mosaic { block: b }));
+        let mut e = ready();
+        let id = e.add_mask(2.0);
+        let steps = e.edl.undo_steps();
+        for s in [0.2, 0.4, 0.6] {
+            e.set_mask_strength(s, false);
         }
-        m.end_live();
-        assert_eq!(m.list[0].kind, MaskKind::Mosaic { block: 30.0 });
-        assert_eq!(m.undo.len(), undo + 1, "one step for the drag");
+        e.set_mask_strength(0.7, true);
+        let after = e.edl.masks()[0].kind;
+        assert_eq!(e.edl.undo_steps(), steps + 1, "one step for the drag");
         // The next drag is a step of its own.
-        assert!(m.change_live(id, |k| k.kind = MaskKind::Mosaic { block: 5.0 }));
-        assert_eq!(m.undo.len(), undo + 2);
-        m.end_live();
-        assert_eq!(m.take_undo(), Step::Masks);
-        assert_eq!(m.list[0].kind, MaskKind::Mosaic { block: 30.0 });
-        assert_eq!(m.take_undo(), Step::Masks);
-        assert_eq!(m.list[0].kind, MaskKind::Mosaic { block: 24.0 });
+        e.set_mask_strength(0.1, true);
+        assert_eq!(e.edl.undo_steps(), steps + 2);
+        assert!(e.undo_step());
+        assert_eq!(e.edl.masks()[0].kind, after);
+        assert!(e.undo_step());
+        assert_eq!(e.edl.masks()[0].kind, MaskKind::Mosaic { block: 24.0 });
+        assert_eq!(e.chosen(Kind::Mask), Some(id));
     }
 
     #[test]
     fn a_new_mask_starts_at_the_playhead_and_is_chosen() {
-        let m = masks();
-        assert_eq!(m.list.len(), 1);
-        assert_eq!(m.selected(), Some(1));
-        assert_eq!((m.list[0].start, m.list[0].end), (2.0, 7.0));
+        let mut e = ready();
+        let id = e.add_mask(2.0);
+        assert_eq!(e.chosen(Kind::Mask), Some(id));
+        let m = &e.edl.masks()[0];
+        assert_eq!((m.start, m.end), (2.0, 7.0));
         // Near the end it starts earlier but its rectangle is at the playhead.
-        let mut m = Masks::default();
-        m.add(58.0, 60.0, 1080.0);
-        assert_eq!((m.list[0].start, m.list[0].end), (55.0, 60.0));
-        assert_eq!(m.list[0].keyframes[0].t, 58.0);
-        assert_eq!(m.list[0].kind, MaskKind::Mosaic { block: 36.0 });
-    }
-
-    #[test]
-    fn undo_takes_back_the_last_change_of_either_list() {
-        let mut m = masks();
-        m.note_cuts();
-        assert!(m.change(1, |k| k.shift(3.0, 60.0)));
-        // Undo: the move of the mask, then the cut (done by the caller), then the new mask.
-        assert_eq!(m.take_undo(), Step::Masks);
-        assert_eq!(m.list[0].start, 2.0);
-        assert_eq!(m.take_undo(), Step::Cuts);
-        assert_eq!(m.take_undo(), Step::Masks);
-        assert!(m.list.is_empty());
-        assert_eq!(m.selected(), None);
-        // Redo brings them back in order.
-        assert_eq!(m.take_redo(), Some(Step::Masks));
-        assert_eq!(m.list.len(), 1);
-        assert_eq!(m.take_redo(), Some(Step::Cuts));
-        assert_eq!(m.take_redo(), Some(Step::Masks));
-        assert_eq!(m.list[0].start, 5.0);
-        // A new change ends the redo, of both lists.
-        assert_eq!(m.take_undo(), Step::Masks);
-        m.note_cuts();
-        assert!(!m.can_redo() && !m.can_redo_any());
-        assert_eq!(m.take_redo(), None);
+        let m = new_mask(&[], 58.0, 60.0, 1080.0);
+        assert_eq!((m.start, m.end), (55.0, 60.0));
+        assert_eq!(m.keyframes[0].t, 58.0);
+        assert_eq!(m.kind, MaskKind::Mosaic { block: 36.0 });
     }
 
     #[test]
     fn new_masks_take_the_lowest_lane_free_over_their_time() {
-        let mut m = Masks::default();
-        let a = m.add(2.0, 60.0, 720.0); // 2 to 7
-        let b = m.add(4.0, 60.0, 720.0); // 4 to 9: over a
-        let c = m.add(5.0, 60.0, 720.0); // 5 to 10: over both
-        let d = m.add(20.0, 60.0, 720.0); // alone
-        let lane = |m: &Masks, id| lane_of(m.list.iter().find(|k| k.id == id).unwrap());
-        assert_eq!([a, b, c, d].map(|id| lane(&m, id)), [0, 1, 2, 0]);
-        assert_eq!(lane_count(&m.list), 3);
-        // Lane 0 is not written: a mask from before lanes reads the same.
-        assert!(
-            !m.list
-                .iter()
-                .find(|k| k.id == a)
-                .unwrap()
-                .extra
-                .contains_key("lane")
-        );
+        let mut e = ready();
+        let a = e.add_mask(2.0); // 2 to 7
+        let b = e.add_mask(4.0); // 4 to 9: over a
+        let c = e.add_mask(5.0); // 5 to 10: over both
+        let d = e.add_mask(20.0); // alone
+        assert_eq!([a, b, c, d].map(|id| lane_of(&e, id)), [0, 1, 2, 0]);
+        assert_eq!(lane::lane_count(e.edl.masks()), 3);
         // Drawn lane by lane from the lowest.
-        let order: Vec<u64> = m.list.iter().map(|k| k.id).collect();
+        let order: Vec<u64> = e.edl.masks().iter().map(|k| k.id).collect();
         assert_eq!(order, vec![a, d, b, c]);
     }
 
     #[test]
     fn a_mask_moved_onto_a_busy_lane_goes_up_to_a_free_one() {
-        let mut m = Masks::default();
-        let a = m.add(2.0, 60.0, 720.0); // lane 0
-        let b = m.add(30.0, 60.0, 720.0); // lane 0, later
-        let lane = |m: &Masks, id| lane_of(m.list.iter().find(|k| k.id == id).unwrap());
+        let mut e = ready();
+        let a = e.add_mask(2.0); // lane 0
+        let b = e.add_mask(30.0); // lane 0, later
+        let op = |e: &mut Editor, op: Op| {
+            let at = e.at(0.0);
+            e.edit_layers(Kind::Mask, |l| super::super::lanes::apply(Kind::Mask, l, b, op, at))
+        };
         // Moved in time over a, on the same lane: it goes up.
-        assert!(m.change(b, |k| k.shift(-27.0, 60.0)));
-        assert_eq!((lane(&m, a), lane(&m, b)), (0, 1));
+        assert!(op(&mut e, Op::MoveTime(-27.0, -1)));
+        assert_eq!((lane_of(&e, a), lane_of(&e, b)), (0, 1));
         // Dragged down onto a's lane: still over a, so it stays up.
-        assert!(m.change(b, |k| set_lane(k, 0)));
-        assert_eq!(lane(&m, b), 1);
-        // Moved clear of a, then down: lane 0 is free there.
-        assert!(m.change(b, |k| {
-            k.shift(20.0, 60.0);
-            set_lane(k, 0);
-        }));
-        assert_eq!(lane(&m, b), 0);
+        assert!(!op(&mut e, Op::MoveTime(0.0, 0)));
+        assert_eq!(lane_of(&e, b), 1);
+        // Moved clear of a and down: lane 0 is free there.
+        assert!(op(&mut e, Op::MoveTime(20.0, 0)));
+        assert_eq!(lane_of(&e, b), 0);
         // Dragged to a new lane above the others: it is there, alone.
-        assert!(m.change(b, |k| set_lane(k, 3)));
-        assert_eq!((lane(&m, b), lane_count(&m.list)), (3, 4));
+        assert!(op(&mut e, Op::MoveTime(0.0, 3)));
+        assert_eq!((lane_of(&e, b), lane::lane_count(e.edl.masks())), (3, 4));
         // Undo puts the lane back with the rest.
-        assert_eq!(m.take_undo(), Step::Masks);
-        assert_eq!(lane(&m, b), 0);
-    }
-
-    #[test]
-    fn masks_from_before_lanes_are_spread_over_lanes_where_they_overlap() {
-        let rect = Rect::new(0.1, 0.1, 0.2, 0.2);
-        let mosaic = MaskKind::Mosaic { block: 16.0 };
-        let list = vec![
-            Mask::new(1, mosaic, 0.0, 10.0, rect),
-            Mask::new(2, mosaic, 5.0, 15.0, rect),
-            Mask::new(3, mosaic, 12.0, 20.0, rect),
-        ];
-        let m = Masks::from_list(list);
-        let lanes: Vec<(u64, u32)> = m.list.iter().map(|k| (k.id, lane_of(k))).collect();
-        // 3 starts after 1 ends: back on lane 0. Lane 0 first, then lane 1.
-        assert_eq!(lanes, vec![(1, 0), (3, 0), (2, 1)]);
+        assert!(e.undo_step());
+        assert_eq!(lane_of(&e, b), 0);
     }
 
     #[test]
     fn overlapping_masks_on_different_lanes_are_all_drawn() {
-        let mut m = Masks::default();
-        m.add(2.0, 60.0, 720.0);
-        m.add(3.0, 60.0, 720.0);
-        assert_eq!(lane_count(&m.list), 2);
-        let pic = Picture::coded(&vuna_videoedit::StreamInfo {
-            index: 0,
-            kind: Some(vuna_videoedit::StreamKind::Video),
-            codec: "h264".into(),
-            time_base: vuna_videoedit::TimeBase::new(1, 30000),
-            width: Some(1280),
-            height: Some(720),
-            ..Default::default()
-        });
+        let mut e = ready();
+        e.add_mask(2.0);
+        e.add_mask(3.0);
+        assert_eq!(lane::lane_count(e.edl.masks()), 2);
+        let pic = Picture::coded(&video_index().streams[0]);
         // The preview's chain and the export's for the time they share both draw the two.
         // Each mask drawn takes its own copy of the frames, `[ms0]` and `[ms1]`.
         let both = |chain: String| chain.contains("[ms0]") && chain.contains("[ms1]");
-        assert!(both(mask::filter_chain(&m.list, &pic, 0.0, None).unwrap()));
+        let list = e.edl.masks();
+        assert!(both(mask::filter_chain(list, &pic, 0.0, None).unwrap()));
         assert!(both(
-            mask::filter_chain(&m.list, &pic, 0.0, Some((3.0, 7.0))).unwrap()
+            mask::filter_chain(list, &pic, 0.0, Some((3.0, 7.0))).unwrap()
         ));
     }
 
@@ -1168,44 +747,32 @@ mod tests {
     /// box. The kind really changes, and the player's filter is made again for each.
     #[test]
     fn switching_the_kind_after_a_colour_changes_what_the_player_draws() {
-        let index = MediaIndex {
-            streams: vec![vuna_videoedit::StreamInfo {
-                index: 0,
-                kind: Some(vuna_videoedit::StreamKind::Video),
-                codec: "h264".into(),
-                time_base: vuna_videoedit::TimeBase::new(1, 30000),
-                width: Some(1280),
-                height: Some(720),
-                ..Default::default()
-            }],
-            packets: vec![Vec::new()],
-            ..Default::default()
-        };
-        let mut m = Masks::default();
-        let id = m.add(2.0, 60.0, 720.0);
-        let change = |m: &mut Masks, f: &dyn Fn(&mut Mask)| assert!(m.change(id, f));
-        change(&mut m, &|k| k.kind = kind_for(2, k.kind));
-        change(&mut m, &|k| set_colour(k, [200, 30, 40]));
-        let solid = player_filter(&m.list, &index);
+        let index = video_index();
+        let mut e = ready();
+        e.add_mask(2.0);
+        let kind = |e: &mut Editor, code: i32| e.change_chosen_mask(|k| k.kind = kind_for(code, k.kind));
+        kind(&mut e, 2);
+        e.change_chosen_mask(|k| set_colour(k, [200, 30, 40]));
+        let solid = player_filter(e.edl.masks(), &index);
         assert!(
             solid.contains("0xC81E28") || solid.to_ascii_lowercase().contains("c81e28"),
             "{solid}"
         );
-        change(&mut m, &|k| k.kind = kind_for(0, k.kind));
-        assert!(matches!(m.list[0].kind, MaskKind::Mosaic { .. }));
-        let mosaic = player_filter(&m.list, &index);
-        change(&mut m, &|k| k.kind = kind_for(1, k.kind));
-        assert!(matches!(m.list[0].kind, MaskKind::Blur { .. }));
-        let blur = player_filter(&m.list, &index);
+        kind(&mut e, 0);
+        assert!(matches!(e.edl.masks()[0].kind, MaskKind::Mosaic { .. }));
+        let mosaic = player_filter(e.edl.masks(), &index);
+        kind(&mut e, 1);
+        assert!(matches!(e.edl.masks()[0].kind, MaskKind::Blur { .. }));
+        let blur = player_filter(e.edl.masks(), &index);
         assert!(solid != mosaic && mosaic != blur && solid != blur);
         assert!(
             !mosaic.to_ascii_lowercase().contains("c81e28"),
             "no colour left: {mosaic}"
         );
         // Back to a colour: the one chosen before is gone with the kind, black again.
-        change(&mut m, &|k| k.kind = kind_for(2, k.kind));
+        kind(&mut e, 2);
         assert_eq!(
-            m.list[0].kind,
+            e.edl.masks()[0].kind,
             MaskKind::Solid {
                 rgba: [0, 0, 0, 255]
             }
@@ -1214,35 +781,23 @@ mod tests {
 
     #[test]
     fn deleting_the_chosen_mask() {
-        let mut m = masks();
-        assert!(m.delete_selected());
-        assert!(m.list.is_empty());
-        assert!(!m.delete_selected());
-        assert_eq!(m.take_undo(), Step::Masks);
-        assert_eq!(m.list.len(), 1);
+        let mut e = ready();
+        e.add_mask(2.0);
+        assert!(e.delete_chosen(Kind::Mask));
+        assert!(e.edl.masks().is_empty());
+        assert!(!e.delete_chosen(Kind::Mask));
+        assert!(e.undo_step());
+        assert_eq!(e.edl.masks().len(), 1);
     }
 
     #[test]
     fn the_player_gets_the_exports_filters_in_mpvs_quoting() {
-        let index = MediaIndex {
-            streams: vec![vuna_videoedit::StreamInfo {
-                index: 0,
-                kind: Some(vuna_videoedit::StreamKind::Video),
-                codec: "h264".into(),
-                time_base: vuna_videoedit::TimeBase::new(1, 30000),
-                width: Some(1280),
-                height: Some(720),
-                rotation: Some(-90.0),
-                ..Default::default()
-            }],
-            packets: vec![Vec::new()],
-            ..Default::default()
-        };
+        let mut index = video_index();
+        index.streams[0].rotation = Some(-90.0);
         assert_eq!(player_filter(&[], &index), "");
         let m = masks();
-        let f = player_filter(&m.list, &index);
-        let chain =
-            mask::filter_chain(&m.list, &Picture::coded(&index.streams[0]), 0.0, None).unwrap();
+        let f = player_filter(&m, &index);
+        let chain = mask::filter_chain(&m, &Picture::coded(&index.streams[0]), 0.0, None).unwrap();
         assert_eq!(
             f,
             format!("@vunamasks:lavfi=graph=%{}%{chain}", chain.len())
@@ -1257,29 +812,18 @@ mod tests {
     /// draw the masks 1.4 s late in the preview).
     #[test]
     fn the_players_masks_are_timed_in_playback_time_whatever_the_files_start() {
-        let mut index = MediaIndex {
-            streams: vec![vuna_videoedit::StreamInfo {
-                index: 0,
-                kind: Some(vuna_videoedit::StreamKind::Video),
-                codec: "h264".into(),
-                time_base: vuna_videoedit::TimeBase::new(1, 90000),
-                width: Some(1280),
-                height: Some(720),
-                ..Default::default()
-            }],
-            packets: vec![Vec::new()],
-            ..Default::default()
-        };
+        let mut index = video_index();
+        index.streams[0].time_base = vuna_videoedit::TimeBase::new(1, 90000);
         let m = masks();
         let pic = Picture::coded(&index.streams[0]);
-        let from_zero = player_filter(&m.list, &index);
+        let from_zero = player_filter(&m, &index);
         index.start_secs = 1.4;
-        let chain = mask::filter_chain(&m.list, &pic, 0.0, None).unwrap();
+        let chain = mask::filter_chain(&m, &pic, 0.0, None).unwrap();
         assert_eq!(
-            player_filter(&m.list, &index),
+            player_filter(&m, &index),
             format!("@vunamasks:lavfi=graph=%{}%{chain}", chain.len())
         );
-        assert_eq!(player_filter(&m.list, &index), from_zero);
+        assert_eq!(player_filter(&m, &index), from_zero);
     }
 
     /// The same in mpv itself, on a real transport stream (skipped without ffmpeg and mpv): a
@@ -1391,47 +935,26 @@ mod tests {
         use vuna_videoedit::sidecar;
         let dir = tempfile::tempdir().unwrap();
         let (mut e, video) = remembering(dir.path());
-        e.masks.add(3.0, 60.0, 720.0);
-        e.masks_changed();
+        e.add_mask(3.0);
+        e.add_mask(4.0);
         e.store.unwrap().flush();
         let sc = sidecar::read(&video)
             .unwrap()
             .expect("kept with no cut at all");
-        assert_eq!(mask::read(&sc), e.masks.list().to_vec());
-        // The next editor reads them back (as Editor::new does).
-        let back = Masks::from_list(mask::read(&sc));
-        assert_eq!(back.list(), e.masks.list());
-        // A cut later keeps them; taking the mask away again forgets the edit.
+        // The next editor reads them back, on their lanes.
+        let back = sc.edit_list().unwrap();
+        assert_eq!(back.masks(), e.edl.masks());
+        let lanes: Vec<u32> = back.masks().iter().map(|m| m.lane).collect();
+        assert_eq!(lanes, vec![0, 1]);
+        // A cut later keeps them; taking the masks away again forgets the edit.
         e.edl.split(20.0);
         e.edl.set_kept(1, false);
         e.changed();
         e.store.unwrap().flush();
-        assert_eq!(
-            mask::read(&sidecar::read(&video).unwrap().unwrap()).len(),
-            1
-        );
-        while e.edl.undo() {}
-        e.changed();
-        assert!(e.masks.delete_selected());
-        e.masks_changed();
+        assert_eq!(sidecar::read(&video).unwrap().unwrap().edit_list().unwrap().masks().len(), 2);
+        while e.undo_step() {}
         e.store.unwrap().flush();
         assert!(sidecar::read(&video).unwrap().is_none());
-    }
-
-    #[test]
-    fn a_masks_lane_is_remembered_with_it() {
-        use vuna_videoedit::sidecar;
-        let dir = tempfile::tempdir().unwrap();
-        let (mut e, video) = remembering(dir.path());
-        e.masks.add(3.0, 60.0, 720.0);
-        e.masks.add(4.0, 60.0, 720.0);
-        e.masks_changed();
-        e.store.unwrap().flush();
-        let sc = sidecar::read(&video).unwrap().unwrap();
-        let back = Masks::from_list(mask::read(&sc));
-        let lanes: Vec<u32> = back.list().iter().map(lane_of).collect();
-        assert_eq!(lanes, vec![0, 1]);
-        assert_eq!(back.list(), e.masks.list());
     }
 
     #[test]
@@ -1441,29 +964,9 @@ mod tests {
         e.exact_ok = true;
         // No plan yet: a copy is not known to be exact, so the whole video is made again.
         assert_eq!(e.effective(), vuna_videoedit::Precision::Exact);
-        e.masks.add(3.0, 60.0, 720.0);
+        e.add_mask(3.0);
         assert_eq!(e.effective(), vuna_videoedit::Precision::Exact);
         e.exact_ok = false;
         assert_eq!(e.effective(), vuna_videoedit::Precision::Fast);
-    }
-
-    #[test]
-    fn undo_in_the_editor_takes_the_mask_then_the_cut() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut e, _) = remembering(dir.path());
-        e.edl.split(20.0);
-        e.changed();
-        e.masks.add(3.0, 60.0, 720.0);
-        e.masks_changed();
-        // As the Undo key does it.
-        assert_eq!(e.masks.take_undo(), Step::Masks);
-        assert!(e.masks.is_empty());
-        assert_eq!(e.masks.take_undo(), Step::Cuts);
-        assert!(e.edl.undo());
-        assert!(!e.edl.is_modified());
-        assert_eq!(e.masks.take_redo(), Some(Step::Cuts));
-        assert!(e.edl.redo());
-        assert_eq!(e.masks.take_redo(), Some(Step::Masks));
-        assert_eq!(e.masks.list().len(), 1);
     }
 }

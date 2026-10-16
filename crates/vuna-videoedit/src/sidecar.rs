@@ -214,6 +214,12 @@ fn audio_of(edl: &EditList) -> Option<AudioTimeline> {
     edl.audio().has_content().then(|| edl.audio().clone())
 }
 
+/// The blocks of the videos over the picture and of the masks, written into `extra`.
+fn write_layers(extra: &mut Map<String, Value>, edl: &EditList) {
+    crate::overlay::write(extra, edl.overlays());
+    crate::mask::write(extra, edl.masks());
+}
+
 /// The folder of `video`'s own files (recorded takes): `.<video file name>.vuna-edit` next to
 /// it. Hidden (a leading dot), so folder pages and the sidebar never list it.
 ///
@@ -437,7 +443,7 @@ impl Sidecar {
     /// A sidecar for `edl`, changed now.
     pub fn new(edl: &EditList, state: EditState) -> Sidecar {
         let mut extra = Map::new();
-        crate::overlay::write_extra(&mut extra, edl.overlays());
+        write_layers(&mut extra, edl);
         Sidecar {
             version: VERSION,
             state,
@@ -478,7 +484,7 @@ impl Sidecar {
             return Err(ReadError::Unadoptable);
         }
         let mut extra = self.extra.clone();
-        crate::overlay::write_extra(&mut extra, edl.overlays());
+        write_layers(&mut extra, edl);
         Ok(Sidecar {
             version: self.version.max(VERSION),
             state,
@@ -513,12 +519,13 @@ impl Sidecar {
                 .all(|(k, v)| (k == crate::mask::KEY || k == crate::overlay::KEY) && empty_block(v))
     }
 
-    /// The edit list with its sound and the videos over its picture, or `None` when the segments
-    /// are not a valid cover of the duration.
+    /// The edit list with its sound, the videos over its picture and its masks, or `None` when
+    /// the segments are not a valid cover of the duration.
     pub fn edit_list(&self) -> Option<EditList> {
         EditList::from_segments(self.duration, self.segments.clone()).map(|e| {
             e.with_audio(self.audio.clone().unwrap_or_default())
-                .with_overlays(crate::overlay::read_extra(&self.extra))
+                .with_overlays(crate::overlay::read(&self.extra))
+                .with_masks(crate::mask::read(&self.extra))
                 .with_tail_mode(self.tail.unwrap_or_default())
         })
     }
@@ -527,7 +534,7 @@ impl Sidecar {
     /// video, when a clip or an overlay runs on past it.
     pub fn kept_secs(&self) -> f64 {
         let audio = self.audio.clone().unwrap_or_default();
-        let overlays = crate::overlay::read_extra(&self.extra);
+        let overlays = crate::overlay::read(&self.extra);
         let tail = crate::tail::tail_secs(&audio, &overlays, self.duration);
         self.segments
             .iter()
@@ -781,7 +788,6 @@ mod tests {
             a.add(AudioClip::new("t.wav", 1.0, 2.0, ClipKind::Recording));
             true
         });
-        let mut sc = Sidecar::new(&e, EditState::Editing);
         let m = Mask::new(
             1,
             MaskKind::Mosaic { block: 20.0 },
@@ -789,16 +795,19 @@ mod tests {
             3.0,
             Rect::new(0.1, 0.1, 0.2, 0.2),
         );
-        crate::mask::write(&mut sc, std::slice::from_ref(&m));
-        write(&video, &sc).unwrap();
-        // A later save of the cuts and the sound keeps the masks, and the other way round.
+        e.edit(|l| {
+            l.masks.push(m);
+            true
+        });
+        write(&video, &Sidecar::new(&e, EditState::Editing)).unwrap();
         let back = read(&video).unwrap().unwrap();
-        let mut again = back.updated(&e, EditState::Editing);
-        assert_eq!(crate::mask::read(&again).len(), 1);
-        crate::mask::write(&mut again, &[]);
-        write(&video, &again).unwrap();
+        let mut e = back.edit_list().unwrap();
+        assert_eq!((e.masks().len(), e.audio().clips.len()), (1, 1));
+        // Taken away again, the block goes and the sound stays.
+        e.edit(|l| l.masks.pop().is_some());
+        write(&video, &back.updated(&e, EditState::Editing)).unwrap();
         let back = read(&video).unwrap().unwrap();
-        assert!(crate::mask::read(&back).is_empty());
+        assert!(!back.extra.contains_key(crate::mask::KEY));
         assert_eq!(back.edit_list().unwrap().audio().clips.len(), 1);
     }
 
@@ -1031,7 +1040,7 @@ mod tests {
     fn an_edit_back_to_nothing_is_empty_unless_it_holds_more() {
         let mut sc = Sidecar::new(&EditList::new(10.0), EditState::Editing);
         assert!(sc.is_empty_edit());
-        crate::mask::write(&mut sc, &[]);
+        crate::mask::write(&mut sc.extra, &[]);
         assert!(sc.is_empty_edit());
         sc.extra.insert(
             crate::mask::KEY.into(),
@@ -1131,12 +1140,10 @@ mod tests {
         }"#;
         let sc: Sidecar = serde_json::from_str(input).unwrap();
         let edl = sc.edit_list().unwrap();
-        let masks = crate::mask::read(&sc);
-        assert_eq!(masks.len(), 2, "the readable one and a stand-in");
-        assert_eq!(crate::mask::undrawable(&sc), 1);
+        assert_eq!(edl.masks().len(), 2, "the readable one and a stand-in");
+        assert_eq!(crate::mask::undrawable(&sc.extra), 1);
         assert_eq!(edl.overlays().len(), 1);
         let mut saved = sc.updated(&edl, sc.state);
-        crate::mask::write(&mut saved, &masks);
         saved.modified = 5;
         let got: Value = serde_json::to_value(&saved).unwrap();
         let want: Value = serde_json::from_str(input).unwrap();
@@ -1159,26 +1166,14 @@ mod tests {
         let input = include_str!("testdata/sidecar-v3.json");
         let sc: Sidecar = serde_json::from_str(input).unwrap();
         let edl = sc.edit_list().unwrap();
-        let masks = crate::mask::read(&sc);
-        assert_eq!(masks.len(), 4);
         assert_eq!(edl.overlays().len(), 2);
         assert_eq!(edl.audio().tracks.len(), 2);
         assert_eq!(edl.tail_mode(), TailMode::Black);
-        let lane = |id: u64| {
-            masks
-                .iter()
-                .find(|m| m.id == id)
-                .map(|m| m.extra.get("lane").and_then(Value::as_u64).unwrap_or(0))
-        };
-        assert_eq!([1, 2, 4].map(lane), [Some(0), Some(2), Some(0)]);
-        // In drawing order, as the editor keeps them: lane by lane, by start within a lane.
-        let mut masks = masks;
-        masks.sort_by(|a, b| {
-            let l = |m: &crate::mask::Mask| m.extra.get("lane").and_then(Value::as_u64);
-            l(a).cmp(&l(b)).then(a.start.total_cmp(&b.start))
-        });
-        let mut saved = sc.updated(&edl, sc.state);
-        crate::mask::write(&mut saved, &masks);
+        // In drawing order: lane by lane, by start within a lane; the stand-in on its lane.
+        let lanes: Vec<(u64, u32)> = edl.masks().iter().map(|m| (m.id, m.lane)).collect();
+        assert_eq!(lanes, vec![(1, 0), (4, 0), (3, 1), (2, 2)]);
+        assert!(edl.masks().iter().all(|m| m.extra.get("lane").is_none()));
+        let saved = sc.updated(&edl, sc.state);
         let got: Value = serde_json::to_value(&saved).unwrap();
         let mut want: Value = serde_json::from_str(input).unwrap();
         want["modified"] = got["modified"].clone();

@@ -37,6 +37,23 @@ pub(super) fn remembering(dir: &Path) -> (Editor, PathBuf) {
     remembering_for(dir, 60.0)
 }
 
+/// The index of a video of one 1280x720 picture stream (no packets).
+pub(super) fn video_index() -> vuna_videoedit::MediaIndex {
+    vuna_videoedit::MediaIndex {
+        streams: vec![vuna_videoedit::StreamInfo {
+            index: 0,
+            kind: Some(vuna_videoedit::StreamKind::Video),
+            codec: "h264".into(),
+            time_base: vuna_videoedit::TimeBase::new(1, 30000),
+            width: Some(1280),
+            height: Some(720),
+            ..Default::default()
+        }],
+        packets: vec![Vec::new()],
+        ..Default::default()
+    }
+}
+
 /// Every text of the editor's windows has Japanese under the component (or global) it is in: the
 /// catalogue is by component, so a text moved to another one would show in English.
 #[test]

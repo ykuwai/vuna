@@ -658,12 +658,11 @@ impl Editor {
         self.range_play = None;
         self.mark_in = None;
         self.previewing = false;
-        // The masks go with their undo steps. The filter on the player is taken off by the
-        // next sync, which sees no masks where the old filter is still applied.
+        // The masks and the overlays went with the list; nothing of them stays chosen. The
+        // filter on the player is taken off by the next sync, which sees no masks where the old
+        // filter is still applied.
         self.masks.reset();
-        // The overlays went with the list; nothing of them stays chosen.
-        self.overlays.deselect();
-        self.overlays.touch();
+        self.overlays.ui = super::lanes::LaneUi::default();
         // The sound's choices and drags of the old edit.
         self.sound.forget_edit();
         self.tail = tail::Tail::default();

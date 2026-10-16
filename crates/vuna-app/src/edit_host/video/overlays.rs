@@ -20,7 +20,7 @@
 //! playhead is read with ffmpeg and shown in its rectangle (a still picture, also while the
 //! result plays through the tail).
 
-use super::lanes::{self, Shown, picture_of};
+use super::lanes::{self, Kind, LaneUi, clear_lanes, picture_of, wire_lanes};
 use super::{App, Editor, find_tools};
 use crate::AppWindow;
 use crate::OverlayState;
@@ -33,7 +33,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuna_player::Composite;
-use vuna_videoedit::mask::{Mask, Rect};
+use vuna_videoedit::lane;
+use vuna_videoedit::mask::Mask;
 use vuna_videoedit::overlay::{
     self, Fit, MAX_RADIUS, OverlayClip, Preset, preview_graph, preview_tracks,
 };
@@ -59,14 +60,13 @@ type Wanted = (
 );
 /// A picture being read: none yet, or the frame (none when it could not be read).
 type Reading = Arc<Mutex<Option<Option<RgbFrame>>>>;
+/// The fits in the order of the inspector's buttons.
+const FITS: [Fit; 3] = [Fit::Contain, Fit::Cover, Fit::Stretch];
 
 /// The overlays' part of one editor.
 #[derive(Default)]
 pub(super) struct Overlays {
-    selected: Option<u64>,
-    /// Bumped on every change of what the window shows of them; what it got last.
-    version: u64,
-    shown: Shown,
+    pub(super) ui: LaneUi,
     adding: Adding,
     pub(super) reading: usize,
     /// The bars' pictures: by file and second, read once.
@@ -86,22 +86,6 @@ pub(super) struct Overlays {
 impl Drop for Overlays {
     fn drop(&mut self) {
         self.cancel.cancel();
-    }
-}
-
-impl Overlays {
-    pub(super) fn selected(&self) -> Option<u64> {
-        self.selected
-    }
-
-    pub(super) fn deselect(&mut self) {
-        if self.selected.take().is_some() {
-            self.version += 1;
-        }
-    }
-
-    pub(super) fn touch(&mut self) {
-        self.version += 1;
     }
 }
 
@@ -135,7 +119,7 @@ pub(super) fn wanted_composite(e: &Editor) -> Option<Composite> {
         return None;
     }
     let tracks = preview_tracks(&list);
-    let graph = preview_graph(e.masks.list(), &list, &tracks, &pic);
+    let graph = preview_graph(e.edl.masks(), &list, &tracks, &pic);
     Some(Composite {
         tracks: tracks.into_iter().map(|t| t.url).collect(),
         graph,
@@ -171,12 +155,6 @@ fn read_frame(
 }
 
 impl Editor {
-    /// After a change of the overlays: remembered, planned and shown again.
-    fn overlays_changed(&mut self) {
-        self.overlays.version += 1;
-        self.changed();
-    }
-
     /// Takes in what the workers read: files to place.
     pub(super) fn pick_up_overlays(&mut self) {
         let arrived: Vec<(PathBuf, f64, Result<OverlayMedia, String>)> =
@@ -189,22 +167,16 @@ impl Editor {
             }
             match read {
                 Ok(media) => {
-                    let aspect = self
-                        .index
-                        .as_ref()
-                        .and_then(|i| picture_of(i))
-                        .map_or(16.0 / 9.0, |(_, a)| a);
-                    let rect = overlay::default_rect(aspect, media.aspect());
+                    let rect = overlay::default_rect(lanes::aspect_of(self), media.aspect());
                     let at = at.clamp(0.0, (self.edl.duration() - self.frame).max(0.0));
                     let clip = OverlayClip::new(file, media, at, 10.0, rect);
                     let mut id = 0;
-                    self.edl.edit_overlays(|list, audio| {
-                        id = overlay::add(list, audio, clip, true);
+                    self.edit_layers(Kind::Overlay, |l| {
+                        id = overlay::add(l, clip, true);
                         true
                     });
-                    self.select_overlay(Some(id));
+                    self.choose(Kind::Overlay, Some(id));
                     self.sound.say(super::sound::Message::None, String::new());
-                    self.overlays_changed();
                 }
                 Err(_) => self.sound.say(
                     super::sound::Message::NoPicture,
@@ -216,55 +188,14 @@ impl Editor {
         }
         // Links to sound clips deleted by hand are forgotten (no undo step: nothing is heard
         // differently).
-        let audio = self.edl.audio().clone();
-        let (list, _) = self.edl.overlays_mut_untracked();
-        if overlay::drop_dead_links(list, &audio) {
-            self.overlays.version += 1;
+        let l = self.edl.untracked();
+        if overlay::drop_dead_links(&mut l.overlays, &l.audio) {
+            self.overlays.ui.touch();
         }
-    }
-
-    /// Chooses overlay `id` (none: none); masks and sound clips are no longer chosen.
-    pub(super) fn select_overlay(&mut self, id: Option<u64>) {
-        if self.overlays.selected != id {
-            self.overlays.selected = id;
-            self.overlays.version += 1;
-        }
-        if id.is_some() {
-            self.let_go(super::Chosen::Overlay);
-        }
-    }
-
-    /// Changes overlay `id` (and its sound) as one undo step.
-    fn change_overlay(
-        &mut self,
-        id: u64,
-        f: impl FnOnce(&mut Vec<OverlayClip>, &mut vuna_videoedit::AudioTimeline) -> bool,
-    ) {
-        if overlay::get(self.edl.overlays(), id).is_none() {
-            return;
-        }
-        if self.edl.edit_overlays(f) {
-            self.overlays_changed();
-        } else {
-            self.overlays.version += 1;
-        }
-    }
-
-    /// Delete with an overlay chosen: it goes with its sound. `false` when none is chosen.
-    pub(super) fn delete_selected_overlay(&mut self) -> bool {
-        let Some(id) = self.overlays.selected.take() else {
-            return false;
-        };
-        self.change_overlay(id, |list, audio| overlay::remove(list, audio, id));
-        true
     }
 }
 
 impl App {
-    fn overlay_editor(&mut self) -> Option<&mut Editor> {
-        self.front_editor_mut().filter(|e| e.index.is_some())
-    }
-
     /// The band's "add a video" button: a file dialog of videos, then the file goes in like a
     /// dropped one, at the playhead.
     pub(super) fn video_edit_add_overlay(&mut self) {
@@ -281,7 +212,7 @@ impl App {
         let future = dialog.pick_file();
         crate::dialog::raise_when_shown(parent);
         let weak = self.ui.clone();
-        let Some(e) = self.overlay_editor() else {
+        let Some(e) = self.picture_editor() else {
             return;
         };
         let at = position;
@@ -349,7 +280,7 @@ impl App {
         let left = f64::from(sound.get_strip_left());
         let position = self.state().position;
         let weak = self.ui.clone();
-        let Some(e) = self.overlay_editor() else {
+        let Some(e) = self.picture_editor() else {
             return false;
         };
         let (a, b) = e.view;
@@ -373,128 +304,60 @@ impl App {
         true
     }
 
-    fn ov_select(&mut self, id: u64) {
+    /// Changes the chosen overlay as one undo step: `f` gets it, the playhead and a frame's
+    /// length.
+    fn ov_change(&mut self, f: impl FnOnce(&mut OverlayClip, f64, f64) -> bool) {
         let position = self.state().position;
-        let Some(e) = self.overlay_editor() else {
+        let Some(e) = self.picture_editor() else {
             return;
         };
-        let Some(o) = overlay::get(e.edl.overlays(), id) else {
-            return;
-        };
-        // The playhead goes inside it, so its rectangle shows over the video.
-        let seek = (!o.active_at(position) && o.at < e.edl.duration()).then_some(o.at);
-        e.select_overlay(Some(id));
-        if let Some(t) = seek {
-            self.apply(vuna_core::PlayerCommand::Seek(
-                vuna_core::SeekTarget::Absolute(t),
-            ));
-        }
-        self.video_edit_sync();
-    }
-
-    fn ov_change(
-        &mut self,
-        id: u64,
-        f: impl FnOnce(&mut Vec<OverlayClip>, &mut vuna_videoedit::AudioTimeline, f64, f64) -> bool,
-    ) {
-        let position = self.state().position;
-        let Some(e) = self.overlay_editor() else {
+        let Some(id) = e.chosen(Kind::Overlay) else {
             return;
         };
         let frame = e.frame;
-        e.change_overlay(id, |list, audio| f(list, audio, position, frame));
-        self.video_edit_sync();
-    }
-
-    fn ov_selected_change(&mut self, f: impl FnOnce(&mut OverlayClip, f64, f64) -> bool) {
-        let Some(id) = self.front_editor().and_then(|e| e.overlays.selected) else {
-            return;
-        };
-        self.ov_change(id, move |list, _, position, frame| {
-            overlay::get_mut(list, id).is_some_and(|o| {
+        e.edit_layers(Kind::Overlay, |l| {
+            lane::get_mut(&mut l.overlays, id).is_some_and(|o| {
                 let changed = f(o, position, frame);
                 o.normalise();
                 changed
             })
         });
+        self.video_edit_sync();
     }
 
-    fn ov_moved(&mut self, id: u64, r: Rect) {
-        self.ov_change(id, move |list, _, position, frame| {
-            overlay::get_mut(list, id).is_some_and(|o| {
-                let t = position.clamp(o.at, o.end());
-                o.set_rect(t, r, frame * 0.5)
-            })
-        });
-    }
-
-    fn ov_move_time(&mut self, id: u64, dt: f64, lane: i32) {
-        self.ov_change(id, move |list, audio, _, _| {
-            let Some(o) = overlay::get(list, id) else {
-                return false;
-            };
-            let at = o.at + dt;
-            let mut changed = overlay::move_to(list, audio, id, at);
-            if lane >= 0 {
-                changed |= overlay::set_lane(list, id, lane as u32);
-            }
-            changed
-        });
-    }
-
-    fn ov_set_span(&mut self, id: u64, start: f64, end: f64) {
-        self.ov_change(id, move |list, audio, _, _| {
-            let a = overlay::trim_start(list, audio, id, start);
-            let b = overlay::trim_end(list, audio, id, end);
-            a || b
-        });
-    }
-
+    /// The inspector's arrows: the chosen overlay a lane up or down (a busy lane sends it on
+    /// up).
     fn ov_raise(&mut self, by: i32) {
-        self.ov_selected_change(move |o, _, _| {
-            let lane = (i64::from(o.lane) + i64::from(by)).max(0) as u32;
-            let changed = lane != o.lane;
-            o.lane = lane;
-            changed
-        });
+        let Some(e) = self.picture_editor() else {
+            return;
+        };
+        let Some(o) = e.chosen(Kind::Overlay).and_then(|id| lane::get(e.edl.overlays(), id)) else {
+            return;
+        };
+        let (id, to) = (o.id, (i64::from(o.lane) + i64::from(by)).max(0) as i32);
+        self.lane_change(Kind::Overlay, id, lanes::Op::MoveTime(0.0, to));
     }
 
     fn ov_set_sound(&mut self, on: bool) {
-        let Some(id) = self.front_editor().and_then(|e| e.overlays.selected) else {
+        let Some(e) = self.picture_editor() else {
             return;
         };
-        self.ov_change(id, move |list, audio, _, _| {
-            overlay::set_sound(list, audio, id, on)
-        });
+        if let Some(id) = e.chosen(Kind::Overlay) {
+            e.edit_layers(Kind::Overlay, |l| overlay::set_sound(l, id, on));
+        }
+        self.video_edit_sync();
     }
 
     fn ov_preset(&mut self, code: i32) {
         let Some(preset) = Preset::from_code(code) else {
             return;
         };
-        let aspect = self
-            .front_editor()
-            .and_then(|e| e.index.as_ref())
-            .and_then(|i| picture_of(i))
-            .map_or(16.0 / 9.0, |(_, a)| a);
-        self.ov_selected_change(move |o, position, frame| {
+        let aspect = self.front_editor().map_or(16.0 / 9.0, lanes::aspect_of);
+        self.ov_change(move |o, position, frame| {
             let r = overlay::preset_rect(preset, aspect, o.media.aspect());
             let t = position.clamp(o.at, o.end());
             o.set_rect(t, r, frame * 0.5)
         });
-    }
-
-    /// Delete: removes the chosen overlay. `false` when none is chosen.
-    pub(super) fn overlay_delete_key(&mut self) -> bool {
-        let Some(e) = self.front_editor_mut() else {
-            return false;
-        };
-        if e.overlays.selected().is_none() {
-            return false;
-        }
-        e.delete_selected_overlay();
-        self.video_edit_sync();
-        true
     }
 
     /// On every sync of the window: the player's picture and what the window shows of the
@@ -506,10 +369,10 @@ impl App {
         let position = self.state().position;
         let Some(e) = self.front_editor() else {
             if st.get_count() != 0 || st.get_has_selected() {
-                clear_window(&st);
+                clear_lanes!(&st);
             }
             if let Some(e) = self.slot_mut().editor.as_mut() {
-                e.overlays.shown.forget();
+                e.overlays.ui.forget();
             }
             return;
         };
@@ -552,7 +415,8 @@ impl App {
         if let Some(e) = self.slot_mut().editor.as_mut() {
             e.overlays.applied = None;
         }
-        clear_window(&self.ui().global::<OverlayState>());
+        let ui = self.ui();
+        clear_lanes!(&ui.global::<OverlayState>());
     }
 }
 
@@ -571,7 +435,7 @@ fn cached_composite(e: &mut Editor) -> Option<Composite> {
         .as_ref()
         .is_some_and(|(o, m, ready, at, _)| {
             o.as_slice() == e.edl.overlays()
-                && m.as_slice() == e.masks.list()
+                && m.as_slice() == e.edl.masks()
                 && *ready == e.index.is_some()
                 && at.elapsed() < RECHECK
         });
@@ -579,7 +443,7 @@ fn cached_composite(e: &mut Editor) -> Option<Composite> {
         let made = wanted_composite(e);
         e.overlays.wanted = Some((
             e.edl.overlays().to_vec(),
-            e.masks.list().to_vec(),
+            e.edl.masks().to_vec(),
             e.index.is_some(),
             Instant::now(),
             made,
@@ -614,7 +478,7 @@ fn want_pictures(e: &mut Editor, position: f64) {
             && let Some(Some(f)) = slot.locked().as_ref()
         {
             *image = Some(image_of(f));
-            e.overlays.version += 1;
+            e.overlays.ui.touch();
         }
     }
     // After the end of the video: the frame of the overlay shown there (the chosen one first).
@@ -623,8 +487,9 @@ fn want_pictures(e: &mut Editor, position: f64) {
         .then(|| {
             let list = e.edl.overlays();
             e.overlays
-                .selected
-                .and_then(|id| overlay::get(list, id))
+                .ui
+                .chosen()
+                .and_then(|id| lane::get(list, id))
                 .filter(|o| o.active_at(position))
                 .or_else(|| list.iter().rev().find(|o| o.active_at(position)))
         })
@@ -655,30 +520,14 @@ fn want_pictures(e: &mut Editor, position: f64) {
             {
                 *image = Some(image_of(&f));
                 *slot.locked() = Some(None);
-                e.overlays.version += 1;
+                e.overlays.ui.touch();
             }
         }
         None => {
             if e.overlays.still.take().is_some() {
-                e.overlays.version += 1;
+                e.overlays.ui.touch();
             }
         }
-    }
-}
-
-fn clear_window(st: &OverlayState<'_>) {
-    st.set_count(0);
-    st.set_lanes(0);
-    st.set_bars(ModelRc::default());
-    st.set_boxes(ModelRc::default());
-    st.set_has_selected(false);
-}
-
-fn fit_code(fit: Fit) -> i32 {
-    match fit {
-        Fit::Contain => 0,
-        Fit::Cover => 1,
-        Fit::Stretch => 2,
     }
 }
 
@@ -686,14 +535,8 @@ fn fit_code(fit: Fit) -> i32 {
 /// when they moved.
 fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
     let st = ui.global::<OverlayState>();
-    let selected = e
-        .overlays
-        .selected
-        .filter(|id| overlay::get(e.edl.overlays(), *id).is_some());
-    if selected != e.overlays.selected {
-        e.overlays.selected = selected;
-        e.overlays.version += 1;
-    }
+    let selected = e.chosen(Kind::Overlay);
+    e.overlays.ui.select(selected);
     let still = e
         .overlays
         .still
@@ -712,8 +555,8 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
             b
         })
         .collect();
-    e.overlays.shown.boxes(boxes, |model| st.set_boxes(model));
-    if !e.overlays.shown.bars_new(e.overlays.version) {
+    e.overlays.ui.boxes(boxes, |model| st.set_boxes(model));
+    if !e.overlays.ui.bars_new() {
         return;
     }
     let dir = video_dir(e);
@@ -735,7 +578,7 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
             } else {
                 Vec::new()
             };
-            let mut bar = lanes::bar(o.id, o.lane, (o.at, o.end()), Some(o.id) == selected, keys);
+            let mut bar = lanes::bar(o, selected, keys);
             bar.name = o
                 .file
                 .file_name()
@@ -751,16 +594,14 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
         .collect();
     st.set_bars(ModelRc::new(VecModel::from(bars)));
     st.set_count(e.edl.overlays().len() as i32);
-    st.set_lanes(overlay::lane_count(e.edl.overlays()) as i32);
-    if let Some((_, aspect)) = e.index.as_ref().and_then(|i| picture_of(i)) {
-        st.set_aspect(aspect as f32);
-    }
-    let chosen = selected.and_then(|id| overlay::get(e.edl.overlays(), id));
+    st.set_lanes(lane::lane_count(e.edl.overlays()) as i32);
+    st.set_aspect(lanes::aspect_of(e) as f32);
+    let chosen = selected.and_then(|id| lane::get(e.edl.overlays(), id));
     st.set_has_selected(chosen.is_some());
     if let Some(o) = chosen {
         st.set_opacity(o.opacity as f32);
         st.set_radius((o.radius / MAX_RADIUS) as f32);
-        st.set_fit(fit_code(o.fit));
+        st.set_fit(FITS.iter().position(|f| *f == o.fit).unwrap_or(0) as i32);
         st.set_sound(overlay::has_sound(o, &audio));
         st.set_has_audio(o.media.has_audio);
         st.set_motion(o.motion);
@@ -770,64 +611,27 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
 /// Connects the overlays' callbacks of a window.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<OverlayState>();
+    wire_lanes!(app, st, Kind::Overlay);
     on!(app, st.on_add, |a| a.video_edit_add_overlay());
-    on!(app, st.on_select, |a, id| a.ov_select(id as u64));
-    on!(app, st.on_move_time, |a, id, dt, lane| {
-        a.ov_move_time(id as u64, f64::from(dt), lane)
-    });
-    on!(app, st.on_set_span, |a, id, start, end| {
-        a.ov_set_span(id as u64, f64::from(start), f64::from(end))
-    });
-    on!(app, st.on_moved, |a, id, x, y, w, h| {
-        let r = Rect::new(f64::from(x), f64::from(y), f64::from(w), f64::from(h));
-        a.ov_moved(id as u64, r);
-    });
-    on!(app, st.on_remove_key, |a, id, i| {
-        let id = id as u64;
-        a.ov_change(id, move |list, _, _, _| {
-            overlay::get_mut(list, id).is_some_and(|o| {
-                vuna_videoedit::mask::remove_key(&mut o.keyframes, i.max(0) as usize)
-            })
-        });
-    });
-    on!(app, st.on_delete, |a| {
-        a.overlay_delete_key();
-    });
-    on!(app, st.on_set_opacity, |a, v| {
-        a.ov_selected_change(move |o, _, _| {
-            let v = f64::from(v).clamp(0.0, 1.0);
-            let changed = (o.opacity - v).abs() > 1e-6;
-            o.opacity = v;
-            changed
-        });
-    });
-    on!(app, st.on_set_radius, |a, v| {
-        a.ov_selected_change(move |o, _, _| {
-            let v = f64::from(v).clamp(0.0, 1.0) * MAX_RADIUS;
-            let changed = (o.radius - v).abs() > 1e-6;
-            o.radius = v;
-            changed
-        });
-    });
-    on!(app, st.on_set_fit, |a, code| {
-        a.ov_selected_change(move |o, _, _| {
-            let fit = match code {
-                1 => Fit::Cover,
-                2 => Fit::Stretch,
-                _ => Fit::Contain,
-            };
-            let changed = o.fit != fit;
-            o.fit = fit;
-            changed
-        });
-    });
-    on!(app, st.on_set_motion, |a, on| {
-        a.ov_selected_change(move |o, _, _| {
-            let changed = o.motion != on;
-            o.motion = on;
-            changed
-        });
-    });
+    on!(app, st.on_set_opacity, |a, v| a.ov_change(move |o, _, _| {
+        let v = f64::from(v).clamp(0.0, 1.0);
+        let changed = (o.opacity - v).abs() > 1e-6;
+        o.opacity = v;
+        changed
+    }));
+    on!(app, st.on_set_radius, |a, v| a.ov_change(move |o, _, _| {
+        let v = f64::from(v).clamp(0.0, 1.0) * MAX_RADIUS;
+        let changed = (o.radius - v).abs() > 1e-6;
+        o.radius = v;
+        changed
+    }));
+    on!(app, st.on_set_fit, |a, code| a.ov_change(move |o, _, _| {
+        let fit = FITS.get(code.max(0) as usize).copied().unwrap_or_default();
+        std::mem::replace(&mut o.fit, fit) != fit
+    }));
+    on!(app, st.on_set_motion, |a, on| a.ov_change(move |o, _, _| {
+        std::mem::replace(&mut o.motion, on) != on
+    }));
     on!(app, st.on_set_sound, |a, on| a.ov_set_sound(on));
     on!(app, st.on_preset, |a, code| a.ov_preset(code));
     on!(app, st.on_raise, |a, by| a.ov_raise(by));
@@ -869,7 +673,7 @@ mod tests {
         assert_eq!(e.overlays.reading, 0);
         let o = &e.edl.overlays()[0];
         assert_eq!((o.at, o.len()), (12.0, 20.0));
-        assert_eq!(e.overlays.selected(), Some(o.id));
+        assert_eq!(e.chosen(Kind::Overlay), Some(o.id));
         assert!(e.edl.has_changes());
         assert_eq!(e.edl.audio().clips.len(), 1, "its sound is a clip");
         assert_eq!(e.effective(), vuna_videoedit::Precision::Fast);
@@ -877,10 +681,9 @@ mod tests {
         let sc = sidecar::read(&video).unwrap().expect("remembered");
         assert_eq!(sc.edit_list().unwrap().overlays().len(), 1);
         // Delete takes it and its sound; one undo brings both back.
-        assert!(e.delete_selected_overlay());
+        assert!(e.delete_chosen(Kind::Overlay));
         assert!(e.edl.overlays().is_empty() && e.edl.audio().clips.is_empty());
-        assert_eq!(e.masks.take_undo(), super::super::masks::Step::Cuts);
-        assert!(e.edl.undo());
+        assert!(e.undo_step());
         assert_eq!(e.edl.overlays().len(), 1);
         assert_eq!(e.edl.audio().clips.len(), 1);
     }
@@ -901,8 +704,8 @@ mod tests {
             20.0,
             overlay::default_rect(16.0 / 9.0, silent.aspect()),
         );
-        e.edl.edit_overlays(|list, audio| {
-            overlay::add(list, audio, clip, true);
+        e.edl.edit(|l| {
+            overlay::add(l, clip, true);
             true
         });
         assert!(e.edl.audio().clips.is_empty(), "no sound to add");
@@ -915,12 +718,12 @@ mod tests {
     fn choosing_an_overlay_lets_go_of_masks_and_clips() {
         let dir = tempfile::tempdir().unwrap();
         let (mut e, _) = remembering(dir.path());
-        e.masks.add(3.0, 60.0, 720.0);
-        assert!(e.masks.selected().is_some());
+        e.add_mask(3.0);
+        assert!(e.chosen(Kind::Mask).is_some());
         let screen = dir.path().join("screen.mov");
         std::fs::write(&screen, b"rec").unwrap();
         arrive(&mut e, &screen, 1.0);
-        assert!(e.masks.selected().is_none());
+        assert!(e.chosen(Kind::Mask).is_none());
         assert!(e.sound.selected.is_none());
         // A file without a picture says so.
         e.overlays.reading += 1;
@@ -938,21 +741,9 @@ mod tests {
     fn the_players_picture_has_the_masks_first_then_the_overlays() {
         let dir = tempfile::tempdir().unwrap();
         let (mut e, _) = remembering(dir.path());
-        e.index = Some(Arc::new(vuna_videoedit::MediaIndex {
-            streams: vec![vuna_videoedit::StreamInfo {
-                index: 0,
-                kind: Some(vuna_videoedit::StreamKind::Video),
-                codec: "h264".into(),
-                time_base: vuna_videoedit::TimeBase::new(1, 30000),
-                width: Some(1280),
-                height: Some(720),
-                ..Default::default()
-            }],
-            packets: vec![Vec::new()],
-            ..Default::default()
-        }));
+        e.index = Some(Arc::new(super::super::testing::video_index()));
         assert!(wanted_composite(&e).is_none(), "nothing over the picture");
-        e.masks.add(3.0, 60.0, 720.0);
+        e.add_mask(3.0);
         assert!(wanted_composite(&e).is_none(), "masks alone stay in the vf");
         let screen = dir.path().join("screen.mov");
         std::fs::write(&screen, b"rec").unwrap();

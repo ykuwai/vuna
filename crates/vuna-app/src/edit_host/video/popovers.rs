@@ -65,10 +65,10 @@ impl Editor {
         if track_menu {
             open.push(Popover::TrackMenu);
         }
-        if self.masks.selected().is_some() {
+        if self.chosen(super::lanes::Kind::Mask).is_some() {
             open.push(Popover::MaskInspector);
         }
-        if self.overlays.selected().is_some() {
+        if self.chosen(super::lanes::Kind::Overlay).is_some() {
             open.push(Popover::OverlayInspector);
         }
         open
@@ -83,8 +83,8 @@ impl Editor {
                 self.sound.volume = None;
                 self.sound.stamp += 1;
             }
-            Popover::MaskInspector => self.masks.deselect(),
-            Popover::OverlayInspector => self.select_overlay(None),
+            Popover::MaskInspector => self.choose(super::lanes::Kind::Mask, None),
+            Popover::OverlayInspector => self.choose(super::lanes::Kind::Overlay, None),
             Popover::MicSettings | Popover::TrackMenu => {}
         }
         self.pushed.forget();
@@ -229,12 +229,12 @@ mod tests {
         assert_eq!(e.settle_popovers(false, false), vec![P::Export]);
         assert!(!e.sheet_open);
         // A mask is chosen: the slider goes.
-        e.masks.add(2.0, 60.0, 720.0);
+        e.add_mask(2.0);
         assert_eq!(e.settle_popovers(false, false), vec![P::Volume]);
-        assert!(e.sound.volume.is_none() && e.masks.selected().is_some());
+        assert!(e.sound.volume.is_none() && e.chosen(super::super::lanes::Kind::Mask).is_some());
         // The microphone settings open (the window's switch): the mask is let go.
         assert_eq!(e.settle_popovers(true, false), vec![P::MaskInspector]);
-        assert!(e.masks.selected().is_none());
+        assert!(e.chosen(super::super::lanes::Kind::Mask).is_none());
         // The export sheet by its key: the window is told to close the settings.
         e.sheet_open = true;
         assert_eq!(e.settle_popovers(true, false), vec![P::MicSettings]);

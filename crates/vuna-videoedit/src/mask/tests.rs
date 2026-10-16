@@ -1,6 +1,6 @@
 use super::*;
 use crate::edl::EditList;
-use crate::sidecar::EditState;
+use crate::sidecar::{EditState, Sidecar};
 
 fn moving() -> Mask {
     let mut m = Mask::new(
@@ -397,14 +397,14 @@ fn piecewise_values_follow_the_keyframes() {
 fn masks_are_kept_in_the_edit_file_with_what_this_build_does_not_know() {
     let e = EditList::new(10.0);
     let mut sc = Sidecar::new(&e, EditState::Editing);
-    assert!(read(&sc).is_empty());
+    assert!(read(&sc.extra).is_empty());
     let mut m = moving();
     m.shape = MaskShape::Rounded;
     m.feather = 3.0;
-    write(&mut sc, std::slice::from_ref(&m));
+    write(&mut sc.extra, std::slice::from_ref(&m));
     let text = serde_json::to_string(&sc).unwrap();
     let back: Sidecar = serde_json::from_str(&text).unwrap();
-    assert_eq!(read(&back), vec![m.clone()]);
+    assert_eq!(read(&back.extra), vec![m.clone()]);
     let v: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(v["masks"]["version"], 1);
     assert_eq!(v["masks"]["items"][0]["kind"]["type"], "mosaic");
@@ -422,7 +422,7 @@ fn masks_are_kept_in_the_edit_file_with_what_this_build_does_not_know() {
     let mut sc: Sidecar = serde_json::from_str(newer).unwrap();
     let original: Value =
         serde_json::from_str::<Value>(newer).unwrap()["masks"]["items"][0].clone();
-    let got = read(&sc);
+    let got = read(&sc.extra);
     // The swirl is drawn as an opaque stand-in over its place and time.
     assert_eq!(got.len(), 2);
     assert!(got[0].extra.contains_key(STAND_IN_KEY));
@@ -436,11 +436,11 @@ fn masks_are_kept_in_the_edit_file_with_what_this_build_does_not_know() {
     assert_eq!(got[0].bounds(), Rect::new(0.0, 0.0, 0.5, 0.5));
     assert_eq!(got[1].shape, MaskShape::Rect);
     assert_eq!(got[1].extra["glow"], true);
-    assert_eq!(undrawable(&sc), 1, "the item with no place");
+    assert_eq!(undrawable(&sc.extra), 1, "the item with no place");
     // Written back unchanged: the swirl as it was, nothing added, read again the same.
     for _ in 0..2 {
-        let again = read(&sc);
-        write(&mut sc, &again);
+        let again = read(&sc.extra);
+        write(&mut sc.extra, &again);
         let v = serde_json::to_value(&sc).unwrap();
         assert_eq!(v["masks"]["version"], 3);
         assert_eq!(v["masks"]["note"], "x");
@@ -450,28 +450,28 @@ fn masks_are_kept_in_the_edit_file_with_what_this_build_does_not_know() {
         assert_eq!(items[1]["glow"], true);
         assert_eq!(items[2]["kind"]["type"], "path");
         assert_eq!(v["audio_tracks"][0], 1);
-        assert_eq!(read(&sc), got);
+        assert_eq!(read(&sc.extra), got);
     }
     // A stand-in that was moved is written as the mask it now is.
     let mut moved = got.clone();
     moved[0].set_key(0.0, Rect::new(0.2, 0.2, 0.3, 0.3), 0.01);
-    write(&mut sc, &moved);
+    write(&mut sc.extra, &moved);
     let v = serde_json::to_value(&sc).unwrap();
     assert_eq!(v["masks"]["items"][0]["kind"]["type"], "solid");
     assert!(v["masks"]["items"][0].get("vuna_unreadable_item").is_none());
     // Clearing keeps only what cannot be placed (a deleted stand-in is gone).
-    write(&mut sc, &[]);
+    write(&mut sc.extra, &[]);
     let items = serde_json::to_value(&sc).unwrap()["masks"]["items"].clone();
     assert_eq!(items.as_array().unwrap().len(), 1);
     assert_eq!(items[0]["kind"]["type"], "path");
     // A sidecar with no masks at all has no key.
     let mut plain = Sidecar::new(&e, EditState::Editing);
-    write(&mut plain, &[]);
+    write(&mut plain.extra, &[]);
     assert!(!serde_json::to_string(&plain).unwrap().contains("masks"));
-    // An edit of the cuts keeps the masks.
-    let mut plain2 = Sidecar::new(&e, EditState::Editing);
-    write(&mut plain2, std::slice::from_ref(&m));
-    assert_eq!(read(&plain2.updated(&e, EditState::Exported)), vec![m]);
+    // The edit list's masks are what is written.
+    let with = e.clone().with_masks(vec![m.clone()]);
+    let sc = Sidecar::new(&e, EditState::Editing).updated(&with, EditState::Exported);
+    assert_eq!(read(&sc.extra), vec![m]);
 }
 
 #[test]
@@ -582,4 +582,29 @@ fn a_colour_stays_on_top_of_a_mosaic_it_overlaps() {
         let (m, d) = (g.find("overlay=").unwrap(), g.find("drawbox=x=").unwrap());
         assert!(d > m, "the colour is drawn last: {g}");
     }
+}
+
+/// A stand-in on a lane keeps its lane, and one spread up to a free lane (it overlapped another
+/// mask on its own) is still written as the item it stands for, on its new lane.
+#[test]
+fn a_stand_in_keeps_its_item_when_it_changes_lane() {
+    let text = r#"{"duration": 10.0, "segments": [{"start": 0.0, "end": 10.0, "kept": true}],
+        "masks": {"version": 1, "items": [
+          {"id": 1, "kind": {"type": "blur", "sigma": 4}, "start": 0, "end": 5,
+           "keyframes": [{"t": 0, "x": 0, "y": 0, "w": 0.5, "h": 0.5}]},
+          {"id": 2, "kind": {"type": "swirl"}, "start": 2, "end": 3,
+           "keyframes": [{"t": 2, "x": 0, "y": 0, "w": 0.5, "h": 0.5}]},
+          {"id": 3, "kind": {"type": "swirl"}, "start": 6, "end": 7, "lane": 4,
+           "keyframes": [{"t": 6, "x": 0, "y": 0, "w": 0.5, "h": 0.5}]}
+        ]}}"#;
+    let mut sc: Sidecar = serde_json::from_str(text).unwrap();
+    let got = read(&sc.extra);
+    let lanes: Vec<(u64, u32)> = got.iter().map(|m| (m.id, m.lane)).collect();
+    assert_eq!(lanes, vec![(1, 0), (2, 1), (3, 4)]);
+    write(&mut sc.extra, &got);
+    let items = serde_json::to_value(&sc).unwrap()["masks"]["items"].clone();
+    assert_eq!(items[1]["kind"]["type"], "swirl");
+    assert_eq!(items[1]["lane"], 1);
+    assert_eq!(items[2]["kind"]["type"], "swirl");
+    assert_eq!(items[2]["lane"], 4);
 }

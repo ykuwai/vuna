@@ -193,7 +193,7 @@ impl App {
         {
             // Remembered with the edit; the plans make the other picture.
             e.version += 1;
-            if e.edl.has_work() || !e.masks.is_empty() {
+            if e.edl.has_work() {
                 e.remember();
             }
         }

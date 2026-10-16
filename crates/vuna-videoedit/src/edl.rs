@@ -2,6 +2,7 @@
 //! removed. Removing a segment only flips a flag here; the file is never touched.
 
 use crate::audio::AudioTimeline;
+use crate::mask::{self, Mask};
 use crate::overlay::{self, OverlayClip};
 use crate::tail::{self, TailMode};
 use serde::{Deserialize, Serialize};
@@ -31,19 +32,27 @@ impl Segment {
     }
 }
 
-/// What one undo step brings back: the cuts, the sound and the videos over the picture together,
-/// so a single history covers them (an overlay moved with its sound is one step).
+/// What lies on the source's timeline besides the cuts: the sound, the videos over the picture
+/// and the masks. Changed through [`EditList::edit`], so one history covers them with the cuts
+/// (an overlay moved with its sound is one step).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layers {
+    pub audio: AudioTimeline,
+    pub overlays: Vec<OverlayClip>,
+    /// In drawing order ([`mask::sort`]), kept so after every change.
+    pub masks: Vec<Mask>,
+}
+
+/// What one undo step brings back.
 #[derive(Clone, Debug, PartialEq)]
 struct Snapshot {
     segments: Vec<Segment>,
-    audio: AudioTimeline,
-    overlays: Vec<OverlayClip>,
+    layers: Layers,
 }
 
-/// Segments cover `[0, duration)` without gaps, in order, and the sound of the edit
-/// ([`AudioTimeline`]) lies on the same source timeline. Every change can be undone.
-///
-/// Videos placed over the picture ([`OverlayClip`], `overlay.rs`) lie on the same timeline.
+/// Segments cover `[0, duration)` without gaps, in order, and the [`Layers`] of the edit (sound,
+/// videos over the picture, masks) lie on the same source timeline. Every change can be undone,
+/// from one history.
 ///
 /// A clip that is heard, or an overlay that is shown, past the end of the video gives the
 /// timeline a *tail* ([`EditList::tail`]): `[duration, timeline_end)`, always kept, after the
@@ -53,14 +62,10 @@ struct Snapshot {
 pub struct EditList {
     duration: f64,
     segments: Vec<Segment>,
-    audio: AudioTimeline,
-    overlays: Vec<OverlayClip>,
+    layers: Layers,
     tail_mode: TailMode,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
-    /// Undo steps taken so far (never less after a step is dropped for its depth), so a caller
-    /// that keeps a history of its own beside this one can tell a new step was taken.
-    pushes: u64,
 }
 
 impl EditList {
@@ -73,12 +78,10 @@ impl EditList {
         EditList {
             duration,
             segments,
-            audio: AudioTimeline::default(),
-            overlays: Vec::new(),
+            layers: Layers::default(),
             tail_mode: TailMode::Hold,
             undo: Vec::new(),
             redo: Vec::new(),
-            pushes: 0,
         }
     }
 
@@ -105,7 +108,7 @@ impl EditList {
     /// Clips from before tracks are put on a first track ([`AudioTimeline::normalize`]).
     pub fn with_audio(mut self, mut audio: AudioTimeline) -> EditList {
         audio.normalize();
-        self.audio = audio;
+        self.layers.audio = audio;
         self
     }
 
@@ -113,29 +116,48 @@ impl EditList {
     /// file). Links to sound clips that are gone are forgotten.
     pub fn with_overlays(mut self, mut overlays: Vec<OverlayClip>) -> EditList {
         overlays.retain(OverlayClip::is_valid);
-        overlay::drop_dead_links(&mut overlays, &self.audio);
-        self.overlays = overlays;
+        overlay::drop_dead_links(&mut overlays, &self.layers.audio);
+        self.layers.overlays = overlays;
         self
+    }
+
+    /// This list with `masks` (no undo step; for lists read back from a file, [`mask::read`]).
+    pub fn with_masks(mut self, mut masks: Vec<Mask>) -> EditList {
+        masks.retain(Mask::is_valid);
+        mask::sort(&mut masks);
+        self.layers.masks = masks;
+        self
+    }
+
+    pub fn audio(&self) -> &AudioTimeline {
+        &self.layers.audio
     }
 
     /// The videos over the picture.
     pub fn overlays(&self) -> &[OverlayClip] {
-        &self.overlays
+        &self.layers.overlays
     }
 
-    /// Changes the overlays (and the sound, for their linked clips) as one undo step. `edit`
-    /// says whether it changed something; `false` when nothing did (no undo step).
-    pub fn edit_overlays(
-        &mut self,
-        edit: impl FnOnce(&mut Vec<OverlayClip>, &mut AudioTimeline) -> bool,
-    ) -> bool {
-        self.one_step(|e| edit(&mut e.overlays, &mut e.audio))
+    /// The masks, in drawing order.
+    pub fn masks(&self) -> &[Mask] {
+        &self.layers.masks
     }
 
-    /// The overlays and the sound without an undo step, for a drag in progress: call
-    /// [`EditList::checkpoint_audio`] once when it starts.
-    pub fn overlays_mut_untracked(&mut self) -> (&mut Vec<OverlayClip>, &mut AudioTimeline) {
-        (&mut self.overlays, &mut self.audio)
+    /// Changes the layers as one undo step (shared with the cuts). `edit` says whether it changed
+    /// something; `false` when nothing did (no undo step).
+    pub fn edit(&mut self, edit: impl FnOnce(&mut Layers) -> bool) -> bool {
+        self.one_step(|e| edit(&mut e.layers))
+    }
+
+    /// [`EditList::edit`] of the sound alone.
+    pub fn edit_audio(&mut self, edit: impl FnOnce(&mut AudioTimeline) -> bool) -> bool {
+        self.edit(|l| edit(&mut l.audio))
+    }
+
+    /// The layers without an undo step, for a drag in progress: call [`EditList::checkpoint`]
+    /// once when it starts.
+    pub fn untracked(&mut self) -> &mut Layers {
+        &mut self.layers
     }
 
     /// This list with `mode` as the picture after the end of the video.
@@ -157,7 +179,7 @@ impl EditList {
     /// How long a clip that is heard, or an overlay, runs on past the end of the video, seconds
     /// (0: none).
     pub fn tail(&self) -> f64 {
-        tail::tail_secs(&self.audio, &self.overlays, self.duration)
+        tail::tail_secs(&self.layers.audio, &self.layers.overlays, self.duration)
     }
 
     /// The end of the timeline: the video's, or the end of the tail.
@@ -186,52 +208,37 @@ impl EditList {
     }
 
     /// Something worth remembering: a part is removed, the timeline is cut, the sound has
-    /// clips or changes, or a video is placed over the picture (a list that is one kept segment
-    /// with the original sound is the same as no list).
+    /// clips or changes, or a video or a mask is placed over the picture (a list that is one kept
+    /// segment with the original sound is the same as no list).
     pub fn has_work(&self) -> bool {
         self.segments.len() > 1
             || self.is_modified()
-            || self.audio.has_content()
-            || !self.overlays.is_empty()
+            || self.layers.audio.has_content()
+            || !self.layers.overlays.is_empty()
+            || !self.layers.masks.is_empty()
     }
 
     /// Something to export: a part is removed, the sound differs from the original, or a video
-    /// is placed over the picture.
+    /// or a mask is placed over the picture.
     pub fn has_changes(&self) -> bool {
         self.is_modified()
-            || self.audio.changes_sound()
-            || self.overlays.iter().any(OverlayClip::is_valid)
+            || self.layers.audio.changes_sound()
+            || self.layers.overlays.iter().any(OverlayClip::is_valid)
+            || !self.layers.masks.is_empty()
     }
 
-    /// The sound of the edit.
-    pub fn audio(&self) -> &AudioTimeline {
-        &self.audio
-    }
-
-    /// Changes the sound as one undo step (shared with the cuts). `edit` says whether it changed
-    /// something; `false` when nothing did (no undo step).
-    pub fn edit_audio(&mut self, edit: impl FnOnce(&mut AudioTimeline) -> bool) -> bool {
-        self.one_step(|e| edit(&mut e.audio))
-    }
-
-    /// Changes the sound without an undo step, for a drag in progress: call
-    /// [`EditList::checkpoint_audio`] once when it starts.
-    pub fn audio_mut_untracked(&mut self) -> &mut AudioTimeline {
-        &mut self.audio
-    }
-
-    /// Remembers the state now as one undo step, for a change made in pieces (a drag).
-    pub fn checkpoint_audio(&mut self) {
-        self.checkpoint();
+    /// Remembers the state now as one undo step and forgets the redo steps, for a change made
+    /// in pieces (a drag).
+    pub fn checkpoint(&mut self) {
+        let now = self.snapshot();
+        self.push_undo(now);
     }
 
     /// Drops the last undo step when the change it was taken for came to nothing (a drag that
-    /// ended where it started).
-    /// `true` when the step was dropped.
+    /// ended where it started). `true` when the step was dropped.
     pub fn drop_checkpoint_if_unchanged(&mut self) -> bool {
         if self.undo.last().is_some_and(|s| *s == self.snapshot()) {
             self.undo.pop();
-            self.pushes = self.pushes.saturating_sub(1);
             return true;
         }
         false
@@ -240,16 +247,14 @@ impl EditList {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             segments: self.segments.clone(),
-            audio: self.audio.clone(),
-            overlays: self.overlays.clone(),
+            layers: self.layers.clone(),
         }
     }
 
     fn restore(&mut self, s: Snapshot) -> Snapshot {
         let now = self.snapshot();
         self.segments = s.segments;
-        self.audio = s.audio;
-        self.overlays = s.overlays;
+        self.layers = s.layers;
         now
     }
 
@@ -261,19 +266,12 @@ impl EditList {
         &self.segments
     }
 
-    /// Remembers the current state as one undo step and forgets the redo steps.
-    fn checkpoint(&mut self) {
-        let now = self.snapshot();
-        self.push_undo(now);
-    }
-
     fn push_undo(&mut self, step: Snapshot) {
         if self.undo.len() >= UNDO_DEPTH {
             self.undo.remove(0);
         }
         self.undo.push(step);
         self.redo.clear();
-        self.pushes += 1;
     }
 
     /// The boundary (a segment start) within [`MIN_SEGMENT`] of `t`, as a segment index.
@@ -359,6 +357,7 @@ impl EditList {
     fn one_step(&mut self, edit: impl FnOnce(&mut EditList) -> bool) -> bool {
         let before = self.snapshot();
         let ok = edit(self);
+        mask::sort(&mut self.layers.masks);
         if ok && self.snapshot() != before {
             self.push_undo(before);
             true
@@ -503,13 +502,6 @@ impl EditList {
             }
             None => false,
         }
-    }
-
-    /// How many undo steps were taken since this list was made (a step dropped again by
-    /// [`EditList::drop_checkpoint_if_unchanged`] does not count; undo and redo do not change
-    /// it). Grows by one with every change that can be undone, also once the history is full.
-    pub fn undo_pushes(&self) -> u64 {
-        self.pushes
     }
 
     /// How many steps Undo can take back.
@@ -772,26 +764,6 @@ mod tests {
     }
 
     #[test]
-    fn every_new_undo_step_is_counted_also_when_the_history_is_full() {
-        let mut e = EditList::new(1000.0);
-        assert_eq!(e.undo_pushes(), 0);
-        for i in 1..=(UNDO_DEPTH + 5) {
-            e.split(i as f64 * 2.0);
-        }
-        assert_eq!(e.undo_pushes(), (UNDO_DEPTH + 5) as u64);
-        // Undo and redo take no new step; a change that came to nothing neither.
-        e.undo();
-        e.redo();
-        assert!(!e.edit_audio(|_| false));
-        assert_eq!(e.undo_pushes(), (UNDO_DEPTH + 5) as u64);
-        // A drag's step, dropped again when it changed nothing.
-        e.checkpoint_audio();
-        assert_eq!(e.undo_pushes(), (UNDO_DEPTH + 6) as u64);
-        assert!(e.drop_checkpoint_if_unchanged());
-        assert_eq!(e.undo_pushes(), (UNDO_DEPTH + 5) as u64);
-    }
-
-    #[test]
     fn undo_redo_depth_and_clearing() {
         let mut e = EditList::new(1000.0);
         for i in 1..=(UNDO_DEPTH + 20) {
@@ -862,9 +834,9 @@ mod tests {
         assert!(e.redo() && e.redo() && e.redo());
         assert_eq!(e.audio().clip(id).unwrap().at, 20.0);
         // A drag: one step taken at its start; one that ended where it began leaves none.
-        e.checkpoint_audio();
-        e.audio_mut_untracked().move_clip(id, 30.0);
-        e.audio_mut_untracked().move_clip(id, 20.0);
+        e.checkpoint();
+        e.untracked().audio.move_clip(id, 30.0);
+        e.untracked().audio.move_clip(id, 20.0);
         e.drop_checkpoint_if_unchanged();
         assert!(e.undo());
         assert_eq!(e.audio().clip(id).unwrap().at, 10.0);
