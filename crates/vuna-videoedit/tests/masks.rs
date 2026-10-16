@@ -947,3 +947,120 @@ fn thirty_masks_run_as_fast_as_a_few() {
     let took = started.elapsed();
     assert!(took.as_secs() < 30, "30 masks over 60 frames took {took:?}");
 }
+
+/// A white mask that sways left and right along `n` keyframes from 2 s to 18 s (a curve, so
+/// few of them lie on a line between their neighbours).
+fn swaying(n: usize) -> Mask {
+    let at = |t: f64| Rect::new(0.3 + 0.25 * (t * std::f64::consts::TAU / 4.0).sin(), 0.3, 0.2, 0.4);
+    let mut m = Mask::new(
+        1,
+        MaskKind::Solid {
+            rgba: [255, 255, 255, 255],
+        },
+        2.0,
+        18.0,
+        at(2.0),
+    );
+    m.shape = MaskShape::Ellipse;
+    for k in 0..n {
+        let t = 2.0 + 16.0 * k as f64 / (n - 1) as f64;
+        m.insert_key(t, at(t));
+    }
+    assert_eq!(m.keyframes.len(), n);
+    m
+}
+
+/// The middle of the mask's rectangle at `t`, and a part of the picture well away from it.
+fn core_and_away(m: &Mask, t: f64) -> (Rect, Rect) {
+    let r = m.rect_at(t);
+    let core = Rect::new(r.x + r.w * 0.3, r.y + r.h * 0.3, r.w * 0.4, r.h * 0.4);
+    let away = if r.x < 0.3 {
+        Rect::new(0.75, 0.3, 0.2, 0.4)
+    } else {
+        Rect::new(0.0, 0.3, 0.2, 0.4)
+    };
+    (core, away)
+}
+
+/// Masks with 150 and 1000 keyframes (ffmpeg's expression parser refused a chain of one nested
+/// `if` per keyframe past about a hundred) export in the smart and the exact mode, and the mask
+/// is where its keyframes put it.
+#[test]
+fn masks_with_many_keyframes_export() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = clip(&ff, dir.path(), "mp4", 0);
+    let frames = [75, 100, 222, 301, 444, 500];
+    let (w, h, a) = gray_frames(&ff, &src, &frames);
+    for n in [150, 1000] {
+        let m = swaying(n);
+        for precision in [Precision::Smart, Precision::Exact] {
+            let out = tempfile::tempdir().unwrap();
+            let case = export_masks(
+                &ff,
+                &src,
+                out.path(),
+                &[(0.0, 100.0)],
+                precision,
+                std::slice::from_ref(&m),
+            );
+            assert_in_step(&case);
+            assert_eq!(decode_errors(&ff, &case.result.path), "");
+            let (_, _, b) = gray_frames(&ff, &case.result.path, &frames);
+            for (i, &f) in frames.iter().enumerate() {
+                let (core, away) = core_and_away(&m, f as f64 / 30.0);
+                let what = format!("{n} keys {precision:?} frame {f}");
+                assert!(mean(w, h, &b[i], core) > 230.0, "{what}: not white");
+                assert!(diff(w, h, &a[i], &b[i], away) < SAME, "{what}: away changed");
+            }
+        }
+    }
+}
+
+/// The player's chain of a mask with 150 and 1000 keyframes is a graph ffmpeg takes, and the
+/// mask's left edge is where the straight lines between the keyframes put it (up to the
+/// alpha's growth).
+#[test]
+fn the_preview_chain_of_many_keyframes_runs_and_follows_them() {
+    let Some(ff) = tools() else { return };
+    let (fw, fh) = (320usize, 180usize);
+    let pic = Picture::new(fw as u32, fh as u32);
+    for n in [150, 1000] {
+        let mut m = swaying(n);
+        m.shape = MaskShape::Rect;
+        let chain = filter_chain(std::slice::from_ref(&m), &pic, 0.0, None).unwrap();
+        let times = [2.0, 3.3, 5.0, 9.9, 12.4, 17.5];
+        let select: Vec<String> = times
+            .iter()
+            .map(|t| format!("eq(n\\,{})", (t * 10.0_f64).round() as i64))
+            .collect();
+        let raw = ffmpeg_out(
+            &ff,
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color=c=black:s={fw}x{fh}:r=10:d=20,format=yuv420p"),
+                "-vf",
+                &format!("{chain},select='{}',format=gray", select.join("+")),
+                "-fps_mode",
+                "passthrough",
+                "-f",
+                "rawvideo",
+                "-",
+            ],
+        );
+        assert_eq!(raw.len(), fw * fh * times.len(), "{n} keys");
+        for (i, &t) in times.iter().enumerate() {
+            let frame = &raw[i * fw * fh..(i + 1) * fw * fh];
+            let row = &frame[(fh / 2) * fw..(fh / 2 + 1) * fw];
+            let left = row.iter().position(|&v| v > 128).expect("a white mask") as f64;
+            let want = m.rect_at(t).x * fw as f64;
+            // A moving mask's alpha is grown by one of its pixels (here two of the frame's).
+            assert!(
+                left <= want + 1.0 && left >= want - 4.0,
+                "{n} keys at {t}: left edge {left}, keyframes say {want}"
+            );
+        }
+    }
+}

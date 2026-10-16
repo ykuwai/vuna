@@ -722,6 +722,14 @@ pub fn try_labelled_chain(
     chain(masks, pic, offset, within, (input, output), true)
 }
 
+/// A mask's keyframes as its filter draws them: at most [`keyframe::MAX_FILTER_KEYS`], those
+/// on a straight line between their neighbours left out, and when more had to go, every
+/// rectangle grown by the furthest any edge moved, so the mask still covers the whole path.
+fn capped(keys: &[MaskKey]) -> Vec<MaskKey> {
+    let (keys, err) = keyframe::simplified(keys, keyframe::MAX_FILTER_KEYS);
+    keyframe::grown(&keys, err)
+}
+
 fn chain(
     masks: &[Mask],
     pic: &Picture,
@@ -734,13 +742,21 @@ fn chain(
         .iter()
         .filter(|m| m.is_valid())
         .filter(|m| within.is_none_or(|(a, b)| m.start < b && m.end > a))
-        .map(|m| match within {
-            // Only the keyframes around the window: shorter expressions, a smaller box.
-            Some((a, b)) => Mask {
-                keyframes: keyframe::around(&m.keyframes, a.max(m.start), b.min(m.end)),
-                ..m.clone()
-            },
-            None => m.clone(),
+        .map(|m| {
+            // At most so many keyframes (the same ones in every chain, so a piece, the whole
+            // video and the preview draw one path), grown by how far that moved any edge.
+            let keys = capped(&m.keyframes);
+            match within {
+                // Only the keyframes around the window: shorter expressions, a smaller box.
+                Some((a, b)) => Mask {
+                    keyframes: keyframe::around(&keys, a.max(m.start), b.min(m.end)),
+                    ..m.clone()
+                },
+                None => Mask {
+                    keyframes: keys,
+                    ..m.clone()
+                },
+            }
         })
         .collect();
     // Solid colours last: every other mask makes its effect from the input frames (one copy
