@@ -80,15 +80,25 @@ struct Inner {
     /// Saves waiting for their moment, with the time they are due.
     pending: HashMap<PathBuf, (Job, Instant)>,
     closed: bool,
+    /// The last write of a video's edit that failed, and why; gone once one succeeds.
+    errors: HashMap<PathBuf, String>,
 }
 
 struct Shared {
     index_file: PathBuf,
+    /// The index file was there but could not be read: it is never written over.
+    index_unreadable: bool,
     debounce: Duration,
     inner: Mutex<Inner>,
     wake: Condvar,
     /// Held while a job touches the disk, so a discard cannot be undone by a save in flight.
+    /// The worker takes it *before* it takes due jobs off `pending` and holds it until they
+    /// are written: a job is either still waiting (a flush or a discard finds it) or being
+    /// written under this lock (they wait for it). Lock order: `io`, then `inner`.
     io: Mutex<()>,
+    /// Tests: called by the worker with `io` held, right before it writes due jobs.
+    #[cfg(test)]
+    before_write: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 /// The index and the debounced saver. One per process; cheap to share by reference.
@@ -108,7 +118,7 @@ impl EditStore {
     }
 
     pub fn with_debounce(index_file: PathBuf, debounce: Duration) -> EditStore {
-        let file = load_index(&index_file);
+        let (file, index_unreadable) = load_index(&index_file);
         let shared = Arc::new(Shared {
             index_file,
             debounce,
@@ -116,9 +126,13 @@ impl EditStore {
                 file,
                 pending: HashMap::new(),
                 closed: false,
+                errors: HashMap::new(),
             }),
+            index_unreadable,
             wake: Condvar::new(),
             io: Mutex::new(()),
+            #[cfg(test)]
+            before_write: Mutex::new(None),
         });
         let worker = shared.clone();
         if let Err(e) = std::thread::Builder::new()
@@ -149,26 +163,56 @@ impl EditStore {
         self.shared.wake.notify_all();
     }
 
-    /// Writes the sidecar of `video` now (and drops its waiting save).
+    /// Writes the sidecar of `video` now (and drops its waiting save). A failure is kept for
+    /// [`EditStore::last_error`]; [`EditStore::try_save_now`] returns it.
     pub fn save_now(&self, video: &Path, sc: Sidecar) {
-        lock(&self.shared.inner).pending.remove(video);
-        apply(&self.shared, video, Job::Save(Box::new(sc)));
+        let _ = self.try_save_now(video, sc);
     }
 
-    /// Does everything that waits now.
+    /// [`EditStore::save_now`], returning whether the sidecar could be written.
+    pub fn try_save_now(&self, video: &Path, sc: Sidecar) -> io::Result<()> {
+        let _io = lock(&self.shared.io);
+        lock(&self.shared.inner).pending.remove(video);
+        apply(&self.shared, video, Job::Save(Box::new(sc)))
+    }
+
+    /// Does everything that waits now, and waits for a write in progress.
     pub fn flush(&self) {
+        let _io = lock(&self.shared.io);
         let jobs: Vec<_> = lock(&self.shared.inner).pending.drain().collect();
         for (video, (job, _)) in jobs {
-            apply(&self.shared, &video, job);
+            let _ = apply(&self.shared, &video, job);
         }
     }
 
-    /// Does what waits for `video` now.
+    /// Does what waits for `video` now, and waits for a write of it in progress (when this
+    /// returns, the last edit handed over is on disk or its failure is known).
     pub fn flush_one(&self, video: &Path) {
+        let _ = self.try_flush_one(video);
+    }
+
+    /// [`EditStore::flush_one`], returning the failure of the write it did, if any.
+    pub fn try_flush_one(&self, video: &Path) -> io::Result<()> {
+        let _io = lock(&self.shared.io);
         let job = lock(&self.shared.inner).pending.remove(video);
-        if let Some((job, _)) = job {
-            apply(&self.shared, video, job);
+        match job {
+            Some((job, _)) => apply(&self.shared, video, job),
+            None => Ok(()),
         }
+    }
+
+    /// Why the last write of `video`'s edit failed (the folder is read-only, the disk is full,
+    /// the name is too long ...), until a write of it succeeds. The editor polls it to tell the
+    /// user that the edit is not being kept.
+    pub fn last_error(&self, video: &Path) -> Option<String> {
+        lock(&self.shared.inner).errors.get(video).cloned()
+    }
+
+    /// Whether `video`'s edit is on disk as last handed over: nothing waits and the last write
+    /// did not fail.
+    pub fn saved_ok(&self, video: &Path) -> bool {
+        let g = lock(&self.shared.inner);
+        !g.pending.contains_key(video) && !g.errors.contains_key(video)
     }
 
     /// Takes `video` off the list. Its sidecar stays next to it (opening the video in the
@@ -198,8 +242,10 @@ impl EditStore {
     /// Changes the state of the work on `video` (archive, restore, exported), in the sidecar when
     /// there is one and in the index.
     pub fn set_state(&self, video: &Path, state: EditState) {
-        self.flush_one(video);
         let _io = lock(&self.shared.io);
+        if let Some((job, _)) = lock(&self.shared.inner).pending.remove(video) {
+            let _ = apply(&self.shared, video, job);
+        }
         let mut g = lock(&self.shared.inner);
         let entry = match sidecar::read(video) {
             Ok(Some(mut sc)) => {
@@ -269,6 +315,10 @@ impl Drop for EditStore {
 
 impl Shared {
     fn write_index(&self, file: &IndexFile) {
+        if self.index_unreadable {
+            tracing::warn!("list of video edits not saved: the file there could not be read");
+            return;
+        }
         let out = IndexFile {
             version: file.version.max(INDEX_VERSION),
             edits: file.edits.clone(),
@@ -288,23 +338,41 @@ impl Shared {
     }
 }
 
-fn load_index(path: &Path) -> IndexFile {
+/// The index, and whether the file is there but could not be read. A file that is not a valid
+/// index is set aside as `<name>.bad-<unix seconds>` (an earlier one is never replaced) and the
+/// index starts empty.
+fn load_index(path: &Path) -> (IndexFile, bool) {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return IndexFile::default(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return (IndexFile::default(), false),
         Err(e) => {
-            tracing::warn!("list of video edits not read: {e}");
-            return IndexFile::default();
+            tracing::warn!("list of video edits not read (and not written over): {e}");
+            return (IndexFile::default(), true);
         }
     };
     match serde_json::from_slice(&bytes) {
-        Ok(file) => file,
+        Ok(file) => (file, false),
         Err(e) => {
             tracing::warn!("list of video edits is not valid, set aside: {e}");
-            let mut bad = path.as_os_str().to_os_string();
-            bad.push(".bad");
-            let _ = std::fs::rename(path, bad);
-            IndexFile::default()
+            let stamp = sidecar::now_secs();
+            for n in 0..1000 {
+                let mut bad = path.as_os_str().to_os_string();
+                bad.push(if n == 0 {
+                    format!(".bad-{stamp}")
+                } else {
+                    format!(".bad-{stamp}-{n}")
+                });
+                let bad = PathBuf::from(bad);
+                if bad.symlink_metadata().is_ok() {
+                    continue;
+                }
+                return match std::fs::rename(path, &bad) {
+                    Ok(()) => (IndexFile::default(), false),
+                    // Not set aside: not written over either.
+                    Err(_) => (IndexFile::default(), true),
+                };
+            }
+            (IndexFile::default(), true)
         }
     }
 }
@@ -330,30 +398,32 @@ fn remove_entry(file: &mut IndexFile, video: &Path) -> bool {
 }
 
 /// Does one job: the sidecar first, then the index (so the index never lists an edit that was
-/// not written).
-fn apply(shared: &Shared, video: &Path, job: Job) {
-    let _io = lock(&shared.io);
-    match job {
-        Job::Save(sc) => {
-            if let Err(e) = sidecar::write(video, &sc) {
-                tracing::warn!("edit of {} not saved: {e}", video.display());
-                return;
-            }
+/// not written). The caller holds `io`. A failure is kept for [`EditStore::last_error`].
+fn apply(shared: &Shared, video: &Path, job: Job) -> io::Result<()> {
+    let result = match job {
+        Job::Save(sc) => sidecar::write(video, &sc).map(|()| {
             let mut g = lock(&shared.inner);
             upsert(&mut g.file, IndexEntry::of(video, &sc));
             shared.write_index(&g.file);
-        }
-        Job::Remove => {
-            if let Err(e) = sidecar::remove(video) {
-                tracing::warn!("edit of {} not removed: {e}", video.display());
-                return;
-            }
+        }),
+        Job::Remove => sidecar::remove(video).map(|()| {
             let mut g = lock(&shared.inner);
             if remove_entry(&mut g.file, video) {
                 shared.write_index(&g.file);
             }
+        }),
+    };
+    let mut g = lock(&shared.inner);
+    match &result {
+        Ok(()) => {
+            g.errors.remove(video);
+        }
+        Err(e) => {
+            tracing::warn!("edit of {} not saved: {e}", video.display());
+            g.errors.insert(video.to_path_buf(), e.to_string());
         }
     }
+    result
 }
 
 fn run(shared: Arc<Shared>) {
@@ -363,21 +433,32 @@ fn run(shared: Arc<Shared>) {
             return;
         }
         let now = Instant::now();
-        let due: Vec<PathBuf> = g
-            .pending
-            .iter()
-            .filter(|(_, (_, at))| *at <= now)
-            .map(|(p, _)| p.clone())
-            .collect();
-        if !due.is_empty() {
-            let jobs: Vec<_> = due
-                .into_iter()
-                .filter_map(|p| g.pending.remove(&p).map(|(job, _)| (p, job)))
-                .collect();
+        let any_due = g.pending.values().any(|(_, at)| *at <= now);
+        if any_due {
+            // `io` first (the lock order), then the due jobs are taken and written under it.
             drop(g);
-            for (video, job) in jobs {
-                apply(&shared, &video, job);
+            let io = lock(&shared.io);
+            let jobs: Vec<(PathBuf, Job)> = {
+                let mut g = lock(&shared.inner);
+                let now = Instant::now();
+                let due: Vec<PathBuf> = g
+                    .pending
+                    .iter()
+                    .filter(|(_, (_, at))| *at <= now)
+                    .map(|(p, _)| p.clone())
+                    .collect();
+                due.into_iter()
+                    .filter_map(|p| g.pending.remove(&p).map(|(job, _)| (p, job)))
+                    .collect()
+            };
+            #[cfg(test)]
+            if let Some(hook) = lock(&shared.before_write).clone() {
+                hook();
             }
+            for (video, job) in jobs {
+                let _ = apply(&shared, &video, job);
+            }
+            drop(io);
             g = lock(&shared.inner);
             continue;
         }
@@ -540,7 +621,12 @@ mod tests {
         std::fs::write(&file, b"{ nope").unwrap();
         let s = store(dir.path(), 60_000);
         assert!(s.list().is_empty());
-        assert!(file.with_extension("json.bad").is_file());
+        assert!(std::fs::read_dir(file.parent().unwrap()).unwrap().any(|e| {
+            e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".json.bad-")
+        }));
         drop(s);
 
         let v = video(dir.path(), "a.mp4");
@@ -557,5 +643,122 @@ mod tests {
         assert_eq!(value["later"], true);
         assert_eq!(value["edits"][0]["tags"][0], 1);
         assert_eq!(value["edits"][0]["state"], "editing");
+    }
+
+    #[test]
+    fn a_discard_while_the_worker_writes_is_not_undone_by_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(dir.path(), 1);
+        let a = video(dir.path(), "a.mp4");
+        // The worker stops right before writing (with the disk lock held) and says so.
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let tx = Mutex::new(tx);
+        *lock(&s.shared.before_write) = Some(Arc::new(move || {
+            let _ = lock(&tx).send(());
+            std::thread::sleep(Duration::from_millis(150));
+        }));
+        s.schedule(&a, Sidecar::new(&cut(true), EditState::Editing));
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("the worker took the job");
+        // The worker holds the job now; the discard waits for its write and then removes it.
+        s.discard(&a).unwrap();
+        assert!(
+            sidecar::read(&a).unwrap().is_none(),
+            "the discarded edit came back"
+        );
+        assert!(!s.contains(&a));
+    }
+
+    #[test]
+    fn flush_one_waits_for_a_write_in_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(dir.path(), 1);
+        let a = video(dir.path(), "a.mp4");
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let tx = Mutex::new(tx);
+        *lock(&s.shared.before_write) = Some(Arc::new(move || {
+            let _ = lock(&tx).send(());
+            std::thread::sleep(Duration::from_millis(150));
+        }));
+        s.schedule(&a, Sidecar::new(&cut(true), EditState::Editing));
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Nothing waits any more, but the write is not done: flush_one waits for it.
+        s.flush_one(&a);
+        assert!(
+            sidecar::read(&a).unwrap().is_some(),
+            "written when flush_one returns"
+        );
+        assert!(s.saved_ok(&a));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_written_is_reported() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(dir.path(), 60_000);
+        let videos = dir.path().join("ro");
+        std::fs::create_dir(&videos).unwrap();
+        let a = video(&videos, "a.mp4");
+        std::fs::set_permissions(&videos, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let r = s.try_save_now(&a, Sidecar::new(&cut(true), EditState::Editing));
+        std::fs::set_permissions(&videos, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if r.is_ok() {
+            eprintln!("skipped: the folder is writable anyway (running as root?)");
+            return;
+        }
+        assert!(s.last_error(&a).is_some());
+        assert!(!s.saved_ok(&a));
+        assert!(!s.contains(&a), "not listed: nothing was written");
+        // A write that works clears it.
+        s.save_now(&a, Sidecar::new(&cut(true), EditState::Editing));
+        assert!(s.last_error(&a).is_none() && s.saved_ok(&a));
+    }
+
+    #[test]
+    fn broken_indexes_are_set_aside_side_by_side() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("data").join("video-edits.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        for _ in 0..2 {
+            std::fs::write(&file, b"{ nope").unwrap();
+            drop(store(dir.path(), 60_000));
+        }
+        let bad = std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".bad-")
+            })
+            .count();
+        assert_eq!(bad, 2, "the second does not replace the first");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_index_that_cannot_be_read_is_never_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("data").join("video-edits.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, br#"{"version": 1, "edits": []}"#).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&file).is_ok() {
+            eprintln!("skipped: the file can be read anyway (running as root?)");
+            return;
+        }
+        let s = store(dir.path(), 60_000);
+        let a = video(dir.path(), "a.mp4");
+        s.save_now(&a, Sidecar::new(&cut(true), EditState::Editing));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            br#"{"version": 1, "edits": []}"#
+        );
+        // The edit itself is next to the video.
+        assert!(sidecar::read(&a).unwrap().is_some());
     }
 }

@@ -300,6 +300,8 @@ pub fn run_stream(
     loop {
         if cancel.is_cancelled() {
             kill_and_wait(&mut child);
+            // The reader may be blocked handing over a block: let it go before waiting for it.
+            drop(rx);
             let _ = reader.join();
             let _ = tail.finish();
             return Err(ExportError::Cancelled);
@@ -472,6 +474,29 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_stream_cancelled_while_its_reader_waits_to_hand_over_stops() {
+        // The reader fills the channel while the sink is slow; then the read is cancelled.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let cancel = CancelFlag::new();
+            let mut first = true;
+            let mut cmd = sh("exec cat /dev/zero");
+            let r = run_stream(&mut cmd, &cancel, &mut |_| {
+                if first {
+                    first = false;
+                    thread::sleep(Duration::from_millis(300));
+                    cancel.cancel();
+                }
+            });
+            let _ = done_tx.send(matches!(r, Err(ExportError::Cancelled)));
+        });
+        let cancelled = done_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the cancelled read never returned");
+        assert!(cancelled);
     }
 
     #[test]

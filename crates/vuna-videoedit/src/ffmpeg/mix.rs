@@ -55,13 +55,24 @@ fn piece_chain(g: &mut String, mix: &AudioMix, p: &Piece) {
                 e = s + len,
             );
         }
-        Layer::Clip(_) => {
+        Layer::Clip(i) => {
             let s = p.source_from;
             let _ = write!(
                 g,
                 "asetpts=PTS-STARTPTS,atrim=start={s:.6}:end={e:.6},asetpts=PTS-STARTPTS,",
                 e = s + len,
             );
+            // A mono file into a stereo mix: the same on both sides at its own level (ffmpeg's
+            // upmix would put it 3 dB down on each).
+            if layout == "stereo"
+                && mix
+                    .timeline
+                    .clips
+                    .get(i)
+                    .is_some_and(|c| mix.mono_clips.contains(&c.file))
+            {
+                g.push_str("pan=stereo|c0=c0|c1=c0,");
+            }
         }
     }
     let _ = write!(
@@ -105,6 +116,21 @@ fn heard_pieces(mix: &AudioMix) -> Vec<Piece> {
     }
     pieces
 }
+
+/// Whether the pieces can sum above full scale: two of them play at the same time, or one is
+/// made louder.
+fn can_clip(pieces: &[Piece]) -> bool {
+    pieces.iter().any(|p| p.gain_db > 1e-9)
+        || pieces.iter().enumerate().any(|(i, a)| {
+            pieces[i + 1..]
+                .iter()
+                .any(|b| a.from < b.to - 1e-9 && b.from < a.to - 1e-9)
+        })
+}
+
+/// The limiter on the sum: -1 dBFS, no level raised, its delay compensated (the mix stays sample
+/// exact in time).
+const LIMITER: &str = "alimiter=limit=0.891251:attack=5:release=50:level=0:latency=1";
 
 /// The mix over the whole timeline (`[0, mix.duration)`), as the label `out`. Every chain ends
 /// with `;`.
@@ -169,11 +195,20 @@ pub fn mix_graph(mix: &AudioMix, inputs: &MixInputs, out: &str) -> MixGraph {
         for l in &labels {
             let _ = write!(g, "[{l}]");
         }
+        let limited = mix.limit && can_clip(&pieces);
+        let sum = if limited {
+            format!("{out}sum")
+        } else {
+            out.to_string()
+        };
         let _ = write!(
             g,
-            "amix=inputs={}:duration=first:dropout_transition=0:normalize=0[{out}];",
+            "amix=inputs={}:duration=first:dropout_transition=0:normalize=0[{sum}];",
             labels.len() + 1
         );
+        if limited {
+            let _ = write!(g, "[{sum}]{LIMITER}[{out}];");
+        }
     }
     MixGraph { graph: g, files }
 }
@@ -240,8 +275,11 @@ pub fn finish(mut g: String) -> String {
 }
 
 impl Ffmpeg {
-    /// Renders the uncut mix of `source` (`mix.cuts` ignored) to a 16-bit WAV file `out`, for
-    /// hearing the result while editing. `out` is replaced. `on_time` gets the seconds written.
+    /// Renders the uncut mix of `source` (`mix.cuts` ignored) to a WAV file `out`, for hearing the
+    /// result while editing: 16-bit stereo (whatever the source's layout), RF64 when it would pass
+    /// the 4 GiB a plain WAV can hold. `out` is replaced. `on_time` gets the seconds written. A
+    /// clip file that is missing is an error naming it; an ffmpeg without the filters the mix
+    /// needs is [`ExportError::ToolTooOld`].
     pub fn render_mix(
         &self,
         source: &Path,
@@ -250,27 +288,96 @@ impl Ffmpeg {
         cancel: &CancelFlag,
         on_time: &mut dyn FnMut(f64),
     ) -> Result<(), ExportError> {
+        self.check_mix(mix)?;
+        let mut mix = mix.clone();
+        mix.mono_clips = self.mono_files(&mix, cancel);
         let g = mix_graph(
-            mix,
+            &mix,
             &MixInputs {
                 source: 0,
                 first_clip: 1,
             },
             "mix",
         );
-        let mut cmd = command(&self.ffmpeg);
-        cmd.args(super::command::base_args())
-            .arg("-copyts")
-            .arg("-i")
-            .arg(source);
+        let mut args: Vec<OsString> = vec!["-copyts".into(), "-i".into(), source.into()];
         for f in &g.files {
-            cmd.arg("-i").arg(f);
+            args.push("-i".into());
+            args.push(f.into());
         }
-        cmd.arg("-filter_complex")
-            .arg(finish(g.graph))
-            .args(["-map", "[mix]", "-c:a", "pcm_s16le", "-f", "wav", "-y"])
-            .arg(out);
+        for a in [
+            "-filter_complex",
+            &finish(g.graph),
+            "-map",
+            "[mix]",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            "-rf64",
+            "auto",
+            "-f",
+            "wav",
+            "-y",
+        ] {
+            args.push(a.into());
+        }
+        args.push(out.into());
+        let (args, _graphs) = super::script::with_graph_files(args, &self.caps)
+            .map_err(|e| super::io_error("write a filter graph in", &std::env::temp_dir(), e))?;
+        let mut cmd = command(&self.ffmpeg);
+        cmd.args(super::command::base_args()).args(args);
         run_ffmpeg(&mut cmd, cancel, on_time)
+    }
+
+    /// Whether `mix` can be made by this ffmpeg from files that are there.
+    pub(super) fn check_mix(&self, mix: &AudioMix) -> Result<(), ExportError> {
+        if !self.caps.mix_filters {
+            return Err(ExportError::ToolTooOld {
+                path: self.ffmpeg.clone(),
+                missing: "the amix and adelay options the edited sound needs (FFmpeg 4.4 or later)"
+                    .into(),
+            });
+        }
+        for (i, c) in mix.timeline.clips.iter().enumerate() {
+            if mix.timeline.clip_heard(i) && !c.file.is_file() {
+                return Err(ExportError::Unsupported(format!(
+                    "the sound file {} is missing",
+                    c.file.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The clip files of `mix` whose first sound stream is mono.
+    pub(super) fn mono_files(&self, mix: &AudioMix, cancel: &CancelFlag) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = Vec::new();
+        for c in &mix.timeline.clips {
+            if out.contains(&c.file) || !c.file.is_file() {
+                continue;
+            }
+            let args: Vec<OsString> = [
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=channels",
+                "-of",
+                "csv=p=0",
+            ]
+            .iter()
+            .map(OsString::from)
+            .chain([c.file.as_os_str().to_os_string()])
+            .collect();
+            let mono = run_capture(&self.ffprobe, &args, cancel)
+                .ok()
+                .is_some_and(|t| t.trim().trim_end_matches(',') == "1");
+            if mono {
+                out.push(c.file.clone());
+            }
+        }
+        out
     }
 
     /// The length of the first audio stream of `path` (or of the file), seconds, `None` when it
@@ -321,6 +428,8 @@ mod tests {
             layout: "stereo".into(),
             start_secs: 0.0,
             cuts,
+            mono_clips: Vec::new(),
+            limit: true,
         }
     }
 

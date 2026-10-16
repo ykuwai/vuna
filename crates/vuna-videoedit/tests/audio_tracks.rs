@@ -75,7 +75,16 @@ fn source(ff: &Ffmpeg, dir: &Path, secs: u32, container: &str, audio: bool) -> P
         "yuv420p",
     ]);
     if audio {
-        args.extend(["-c:a", "aac", "-b:a", "192k", "-ac", "2"]);
+        // Stereo with the tone at full level on each side (ffmpeg's own upmix would put it
+        // 3 dB down on each).
+        args.extend([
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-af",
+            "pan=stereo|c0=c0|c1=c0",
+        ]);
     }
     if container == "ts" {
         args.extend(["-f", "mpegts"]);
@@ -153,8 +162,9 @@ fn samples(ff: &Ffmpeg, path: &Path) -> Vec<f32> {
         let tb = index.streams[v].time_base.unwrap();
         tb.secs(index.packets[v].iter().map(|p| p.pts).min().unwrap())
     });
+    // The left side alone: levels as they are on one side (a downmix would add the two).
     let align = format!(
-        "aresample=async=1:min_hard_comp=0.001:first_pts={}",
+        "aresample=async=1:min_hard_comp=0.001:first_pts={},pan=mono|c0=c0",
         (start * f64::from(RATE)).round() as i64
     );
     let out = Command::new(&ff.ffmpeg)
@@ -167,16 +177,7 @@ fn samples(ff: &Ffmpeg, path: &Path) -> Vec<f32> {
             "-i",
             s(path),
         ])
-        .args([
-            "-map",
-            "0:a:0",
-            "-af",
-            &align,
-            "-ac",
-            "1",
-            "-ar",
-            &RATE.to_string(),
-        ])
+        .args(["-map", "0:a:0", "-af", &align, "-ar", &RATE.to_string()])
         .args(["-f", "f32le", "-"])
         .output()
         .unwrap();
@@ -814,4 +815,259 @@ fn a_take_past_the_end_makes_a_tail_only_while_its_track_is_heard() {
     assert_in_sync(&case);
     let x = samples(&ff, &case.result.path);
     assert_tones(&x, 5.0, (true, false, false), ALL);
+}
+
+/// One side of a file's first sound stream, aligned like [`samples`]: `side` 0 left, 1 right.
+fn side(ff: &Ffmpeg, path: &Path, side: usize) -> Vec<f32> {
+    let out = Command::new(&ff.ffmpeg)
+        .args(["-hide_banner", "-nostdin", "-v", "error", "-i", s(path)])
+        .args(["-map", "0:a:0", "-af", &format!("pan=mono|c0=c{side}")])
+        .args(["-ar", &RATE.to_string(), "-f", "f32le", "-"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    out.stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect()
+}
+
+fn render(ff: &Ffmpeg, src: &Path, t: &AudioTimeline, out: &Path) -> Vec<f32> {
+    let index = index_of(ff, src);
+    ff.render_mix(
+        src,
+        &preview_mix(&index, t),
+        out,
+        &CancelFlag::new(),
+        &mut |_| {},
+    )
+    .unwrap();
+    samples(ff, out)
+}
+
+/// 0 percent is silence: a clip at 0, a clip on a track at 0, the original at 0. A replacing
+/// clip at 0 still silences the original where it is.
+#[test]
+fn zero_percent_is_silence() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 6, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0);
+    let floor = vuna_videoedit::audio::GAIN_RANGE.0;
+    let out = dir.path().join("p.wav");
+    // A replacing take at 0 percent: silence where it is.
+    let mut c = take(&wav, 2.0, 2.0, ClipMode::Replace);
+    c.gain_db = floor;
+    let x = render(&ff, &src, &timeline(vec![c.clone()]), &out);
+    let (a, b) = heard(&x, 3.0);
+    assert!(a < 1e-4 && b < 1e-4, "silence: {a} {b}");
+    assert_original(&x, 1.0);
+    // A mixed one: the original alone.
+    c.mode = ClipMode::Mix;
+    let x = render(&ff, &src, &timeline(vec![c.clone()]), &out);
+    let (a, b) = heard(&x, 3.0);
+    assert!((a - TONE).abs() < TONE * 0.1 && b < TONE * 0.05, "{a} {b}");
+    // A take at 100 percent on a track at 0 percent.
+    let mut t = timeline(vec![take(&wav, 2.0, 2.0, ClipMode::Mix)]);
+    let track = t.clips[0].track;
+    t.tracks.iter_mut().find(|k| k.id == track).unwrap().gain_db = floor;
+    let x = render(&ff, &src, &t, &out);
+    assert!(heard(&x, 3.0).1 < TONE * 0.05);
+    // The original at 0 percent.
+    let mut t = AudioTimeline::default();
+    t.set_original_gain(floor);
+    let x = render(&ff, &src, &t, &out);
+    assert!(x.iter().all(|v| v.abs() < 1e-4), "the original is silent");
+    // A silent take past the end makes no tail.
+    let mut late = take(&wav, 2.0, 5.0, ClipMode::Replace);
+    late.gain_db = floor;
+    assert_eq!(vuna_videoedit::tail::sound_end(&timeline(vec![late])), 0.0);
+}
+
+/// A mono take into a stereo video is at its own level on both sides (not 3 dB down).
+#[test]
+fn a_mono_take_is_at_its_own_level_on_both_sides() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 6, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0);
+    let t = timeline(vec![take(&wav, 2.0, 2.0, ClipMode::Replace)]);
+    let out = dir.path().join("p.wav");
+    let index = index_of(&ff, &src);
+    ff.render_mix(
+        &src,
+        &preview_mix(&index, &t),
+        &out,
+        &CancelFlag::new(),
+        &mut |_| {},
+    )
+    .unwrap();
+    for k in 0..2 {
+        let x = side(&ff, &out, k);
+        let b = amplitude(&x, 1000.0, 3.0, 0.04);
+        assert!((b - TONE).abs() < TONE * 0.05, "side {k}: {b}");
+        let a = amplitude(&x, 440.0, 1.0, 0.04);
+        assert!(
+            (a - TONE).abs() < TONE * 0.05,
+            "side {k}, the original: {a}"
+        );
+    }
+    // And in an export.
+    let o = tempfile::tempdir().unwrap();
+    let case = export(&ff, &src, o.path(), &[(0.0, 6.0)], Precision::Fast, &t);
+    for k in 0..2 {
+        let x = side(&ff, &case.result.path, k);
+        let b = amplitude(&x, 1000.0, 3.0, 0.04);
+        assert!((b - TONE).abs() < TONE * 0.08, "export side {k}: {b}");
+    }
+}
+
+/// Layers summed above full scale are limited to -1 dBFS; a sum that cannot go over is left
+/// as it is.
+#[test]
+fn the_sum_is_limited_below_full_scale() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 6, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0);
+    let mut c = take(&wav, 2.0, 2.0, ClipMode::Mix);
+    c.gain_db = 20.0; // 1.25 alone, more with the original.
+    let out = dir.path().join("p.wav");
+    let x = render(&ff, &src, &timeline(vec![c]), &out);
+    let peak = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    assert!(peak <= 0.8913 + 1e-3 && peak > 0.8, "peak {peak}");
+    // Away from the loud part, the original is untouched.
+    assert_original(&x, 0.5);
+}
+
+/// The waveform of a sound that starts after the picture starts that late; a clip's waveform
+/// starts at its first sample.
+#[test]
+fn the_waveform_of_a_late_sound_starts_late() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("late.mp4");
+    ffmpeg(
+        &ff,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:r=30:d=4",
+            "-itsoffset",
+            "0.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=440:r=48000:d=3.5",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            s(&src),
+        ],
+    );
+    let index = index_of(&ff, &src);
+    let peaks = ff
+        .waveform_of_video(&src, &index, &CancelFlag::new())
+        .unwrap()
+        .unwrap();
+    let per_sec = peaks.levels.len() as f64 / index.duration_secs;
+    let first = peaks.levels.iter().position(|&l| l > 100).unwrap() as f64 / per_sec;
+    assert!((first - 0.5).abs() < 0.05, "the sound starts at {first} s");
+    let from_first = ff
+        .waveform(&src, index.duration_secs, &CancelFlag::new())
+        .unwrap()
+        .unwrap();
+    let f0 = from_first.levels.iter().position(|&l| l > 100).unwrap() as f64 / per_sec;
+    assert!(f0 < 0.1, "from the first sample: {f0}");
+}
+
+/// A clip file that is gone stops the mix with its name, before ffmpeg runs.
+#[test]
+fn a_missing_clip_file_is_named() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 4, "mp4", true);
+    let gone = dir.path().join("gone take.wav");
+    let t = timeline(vec![take(&gone, 1.0, 1.0, ClipMode::Replace)]);
+    let index = index_of(&ff, &src);
+    let err = ff
+        .render_mix(
+            &src,
+            &preview_mix(&index, &t),
+            &dir.path().join("p.wav"),
+            &CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("gone take.wav"), "{err}");
+}
+
+/// Seventy takes and thirty moving masks: graphs far longer than a command line may be (the
+/// limit on Windows is 32,767 characters) go to ffmpeg in files, and the export is right. The
+/// masks are short (drawing thirty moving masks over a whole video takes ffmpeg long), their
+/// keyframes many.
+#[test]
+fn seventy_takes_and_thirty_moving_masks_fit() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 20, "mp4", true);
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 0.2);
+    let clips: Vec<AudioClip> = (0..70)
+        .map(|k| take(&wav, 0.2, 0.5 + f64::from(k) * 0.27, ClipMode::Replace))
+        .collect();
+    let t = timeline(clips);
+    let masks: Vec<vuna_videoedit::Mask> = (0..30)
+        .map(|k| {
+            use vuna_videoedit::mask::Rect;
+            let mut m = vuna_videoedit::Mask::new(
+                k + 1,
+                vuna_videoedit::MaskKind::Solid {
+                    rgba: [0, 0, 0, 255],
+                },
+                4.1,
+                4.6,
+                Rect::new(0.0, 0.0, 0.1, 0.1),
+            );
+            m.shape = vuna_videoedit::MaskShape::Ellipse;
+            for j in 0..12 {
+                let x = f64::from((j + k as u32) % 9) * 0.1;
+                m.insert_key(4.1 + f64::from(j) * 0.04, Rect::new(x, 0.3, 0.1, 0.1));
+            }
+            m
+        })
+        .collect();
+    let index = Arc::new(index_of(&ff, &src));
+    for (precision, masks) in [
+        (Precision::Smart, &masks[..]),
+        (Precision::Exact, &masks[..2]),
+    ] {
+        let options = PlanOptions {
+            precision,
+            audio: Some(t.clone()),
+            ..PlanOptions::default()
+        };
+        let plan =
+            vuna_videoedit::plan_with_masks(&index, &[(0.0, 20.0)], &options, masks).unwrap();
+        let o = tempfile::tempdir().unwrap();
+        let request = ExportRequest {
+            source: src.clone(),
+            index: index.clone(),
+            plan,
+            dest_dir: Some(o.path().to_path_buf()),
+            temps: Default::default(),
+        };
+        let result = ff
+            .export(&request, &mut |_| {}, &CancelFlag::new())
+            .unwrap_or_else(|e| panic!("{precision:?}: {e}"));
+        let x = samples(&ff, &result.path);
+        // Take 10 (2.2 s to 2.4 s) and take 60 (16.7 s to 16.9 s) are heard, the original
+        // before the first.
+        assert_clip_alone(&x, 2.3);
+        assert_clip_alone(&x, 16.8);
+        assert_original(&x, 0.25);
+    }
 }

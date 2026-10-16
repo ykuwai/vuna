@@ -1206,3 +1206,45 @@ fn location_tags_can_be_left_out() {
         );
     }
 }
+
+/// Many masks at once run as fast as a few: each takes its copy of the frames from one split
+/// (masks that each split the previous one's output made ffmpeg's frame requests double with
+/// every mask: 14 masks took a minute before the first frame, 30 never finished).
+#[test]
+fn thirty_masks_run_as_fast_as_a_few() {
+    let Some(ff) = tools() else { return };
+    let pic = Picture {
+        width: 640,
+        height: 360,
+        quarter_turns: 0,
+        ten_bit: false,
+        mirrored: false,
+    };
+    let masks: Vec<Mask> = (0..30)
+        .map(|k| {
+            let mut m = mosaic(0.0, 2.0, Rect::new(0.0, 0.0, 0.1, 0.1));
+            m.id = k + 1;
+            m.shape = MaskShape::Ellipse;
+            m.insert_key(1.0, Rect::new((k % 9) as f64 * 0.1, 0.5, 0.1, 0.1));
+            m
+        })
+        .collect();
+    let chain = filter_chain(&masks, &pic, 0.0, None).unwrap();
+    let started = std::time::Instant::now();
+    ffmpeg(
+        &ff,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=640x360:r=30:d=2",
+            "-vf",
+            &chain,
+            "-f",
+            "null",
+            "-",
+        ],
+    );
+    let took = started.elapsed();
+    assert!(took.as_secs() < 30, "30 masks over 60 frames took {took:?}");
+}

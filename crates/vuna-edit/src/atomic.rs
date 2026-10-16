@@ -58,13 +58,34 @@ pub fn replace_file_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
     let (tmp, mut file) = create_temp_file(dir, &name)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    let done = written.and_then(|()| fs::rename(&tmp, dest));
+    let done = written.and_then(|()| rename_over(&tmp, dest));
     if let Err(e) = done {
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
     sync_dir(dir);
     Ok(())
+}
+
+/// Renames `tmp` over `dest`. On Windows a file another program holds open for a moment (the
+/// virus scanner, the search indexer, a sync client) makes the rename fail with "access
+/// denied" (5) or "sharing violation" (32): it is tried again a few times before giving up.
+fn rename_over(tmp: &Path, dest: &Path) -> io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match fs::rename(tmp, dest) {
+            Err(e) if cfg!(windows) && tries < 10 && is_transient(&e) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50 * tries));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// An error a moment later may not repeat: the file is held by another program (Windows).
+fn is_transient(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(5 | 32))
 }
 
 /// Gives the finished file `tmp` the name `dest`, which must not exist (`ErrorKind::AlreadyExists`

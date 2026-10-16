@@ -23,13 +23,14 @@ mod command;
 mod locate;
 mod mix;
 mod run;
+mod script;
 mod smart;
 mod still;
 mod verify;
 mod waveform;
 
 pub use command::{bsf_chain, fast_args};
-pub use locate::Caps;
+pub use locate::{Caps, ScriptStyle};
 pub use still::RgbFrame;
 // The runners (cancel, progress, last stderr lines, child killed with vuna) are shared with
 // vuna-cast, which probes and remuxes with the same ffmpeg.
@@ -290,18 +291,25 @@ impl Backend for Ffmpeg {
                     "this ffmpeg has no {name} encoder for the new sound"
                 )));
             }
-            for c in &mix.timeline.clips {
-                if !c.muted && !c.file.exists() {
-                    return Err(ExportError::Unsupported(format!(
-                        "the sound file {} is missing",
-                        c.file.display()
-                    )));
-                }
-            }
+            self.check_mix(mix)?;
         }
         if let Some(o) = plan.overlays.iter().find(|o| !o.file.is_file()) {
             return Err(ExportError::OverlayMissing(o.file.clone()));
         }
+        // The mix learns which clip files are mono (read here: the planner reads no files).
+        let with_mono;
+        let request = match &plan.audio_mix {
+            Some(mix) => {
+                let mut r = request.clone();
+                if let Some(m) = r.plan.audio_mix.as_mut() {
+                    m.mono_clips = self.mono_files(mix, cancel);
+                }
+                with_mono = r;
+                &with_mono
+            }
+            None => request,
+        };
+        let plan = &request.plan;
         let dir = request
             .dest_dir
             .clone()
@@ -463,6 +471,9 @@ impl Ffmpeg {
         cancel: &CancelFlag,
         on_time: &mut dyn FnMut(f64),
     ) -> Result<(), ExportError> {
+        // Long graphs are read from files (the command line has a length limit).
+        let (args, _graphs) = script::with_graph_files(args, &self.caps)
+            .map_err(|e| io_error("write a filter graph in", &std::env::temp_dir(), e))?;
         let mut cmd = run::command(&self.ffmpeg);
         cmd.args(command::base_args()).args(args);
         tracing::debug!(?cmd, "ffmpeg");

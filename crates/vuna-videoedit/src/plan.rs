@@ -79,6 +79,7 @@ use crate::overlay::OverlayClip;
 use crate::tail::TailMode;
 use crate::time::TimeBase;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 /// How exact the cut points are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -210,6 +211,20 @@ pub struct AudioMix {
     pub start_secs: f64,
     /// The kept ranges as the picture has them (after snapping), media seconds, in order.
     pub cuts: Vec<(f64, f64)>,
+    /// Clip files whose sound is mono, filled in by the backend right before it mixes (the
+    /// planner reads no files): into a stereo mix they go to both sides at their own level
+    /// (`pan`), not 3 dB down as ffmpeg's upmix would put them.
+    #[serde(default)]
+    pub mono_clips: Vec<PathBuf>,
+    /// Keep the sum below -1 dBFS with a limiter where layers playing together (or a gain above
+    /// 0 dB) can go over full scale. On for every planned mix; with nothing that can go over,
+    /// no limiter is put in and the sound stays sample exact.
+    #[serde(default = "yes")]
+    pub limit: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Bytes per second of a rebuilt sound track (192 kbit/s).
@@ -265,6 +280,8 @@ pub fn preview_mix_to(index: &MediaIndex, timeline: &AudioTimeline, end: f64) ->
         layout,
         start_secs: index.start_secs,
         cuts: vec![(0.0, duration)],
+        mono_clips: Vec::new(),
+        limit: true,
     }
 }
 
@@ -801,7 +818,7 @@ fn check_smart(index: &MediaIndex, v: usize) -> Result<(), PlanError> {
 }
 
 /// Container indexes (positions in `index.streams`) of the audio streams to keep.
-fn audio_positions(index: &MediaIndex, options: &PlanOptions) -> Vec<usize> {
+pub(crate) fn audio_positions(index: &MediaIndex, options: &PlanOptions) -> Vec<usize> {
     (0..index.streams.len())
         .filter(|&i| {
             let s = &index.streams[i];
@@ -1252,6 +1269,8 @@ fn plan_impl(
             layout,
             start_secs: index.start_secs,
             cuts: kept.iter().map(|k| k.effective).collect(),
+            mono_clips: Vec::new(),
+            limit: true,
         }
     });
     Ok(ExportPlan {

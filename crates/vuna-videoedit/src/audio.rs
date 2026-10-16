@@ -58,6 +58,12 @@ pub fn percent_to_db(percent: f64) -> f64 {
     (20.0 * (percent / 100.0).log10()).clamp(GAIN_RANGE.0, GAIN_RANGE.1)
 }
 
+/// Whether a gain (dB) is silence: the lowest gain (0 percent) and below. Such a layer is left
+/// out of the mix altogether rather than played at -60 dB (which is audible).
+pub fn is_silent(db: f64) -> bool {
+    db.is_finite() && db <= GAIN_RANGE.0 + 1e-6
+}
+
 /// Decibels as a volume in percent; the lowest gain (and below) is 0.
 pub fn db_to_percent(db: f64) -> f64 {
     if !db.is_finite() || db <= GAIN_RANGE.0 + 1e-6 {
@@ -99,6 +105,7 @@ pub struct AudioClip {
     pub id: u64,
     /// The audio file. Relative paths are relative to the video's folder (takes are kept that
     /// way so a folder can move); see [`AudioClip::resolved`].
+    #[serde(with = "crate::portable_path")]
     pub file: PathBuf,
     /// The used part of the file, seconds from its start.
     pub source_in: f64,
@@ -347,6 +354,15 @@ impl AudioTimeline {
         self.clip_live(i) && self.track_heard(self.clips[i].track)
     }
 
+    /// Whether the clip at `i` is at 0 percent: its own volume, its track's, or both together at
+    /// the lowest gain or below. It is in the mix as silence (a replacing clip still silences
+    /// the original), and does not make the sound run on past the video (`tail::sound_end`).
+    pub fn clip_silent(&self, i: usize) -> bool {
+        let c = &self.clips[i];
+        let track = self.track(c.track).map_or(0.0, |t| t.gain_db);
+        is_silent(c.gain_db) || is_silent(track) || is_silent(c.gain_db + track)
+    }
+
     /// The parts of the clip at `i` (timeline spans) cut by later clips of its track: the
     /// stretches where another clip of the same track is heard instead.
     pub fn covered(&self, i: usize) -> Vec<(f64, f64)> {
@@ -563,8 +579,8 @@ impl AudioTimeline {
                 EDGE_FADE
             }
         };
-        // The original.
-        if self.original_heard() && duration > 0.0 {
+        // The original (at 0 percent: silent, left out).
+        if self.original_heard() && duration > 0.0 && !is_silent(self.original.gain_db) {
             let gain = clamp_gain(self.original.gain_db);
             for (a, b) in subtract(&[(0.0, duration)], &self.silenced_original(duration)) {
                 // The ends of the video need no fade; an edge made by a clip on top does.
@@ -585,8 +601,12 @@ impl AudioTimeline {
                 });
             }
         }
-        // The clips.
+        // The clips. A clip at 0 percent, or on a track at 0 percent, is silent: no piece (it
+        // still silences the original where it replaces it, `silenced_original`).
         for (i, c) in self.clips.iter().enumerate() {
+            if self.clip_silent(i) {
+                continue;
+            }
             let gain = clamp_gain(c.gain_db + self.track(c.track).map_or(0.0, |t| t.gain_db));
             for (pa, pb) in self.heard_spans(i, duration) {
                 let own_start = (pa - c.at).abs() < 1e-9;

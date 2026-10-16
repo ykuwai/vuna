@@ -423,6 +423,8 @@ fn caps() -> Caps {
         libopus: true,
         libvpx_vp9: true,
         h264_videotoolbox: false,
+        version: Some((9, 0)),
+        mix_filters: true,
     }
 }
 
@@ -572,7 +574,7 @@ fn exact_falls_back_to_videotoolbox_and_draws_masks_first() {
     // The masks are drawn on the whole video before it is cut, in the source's own time (the
     // source starts at 1.4 s).
     let graph = &args[at("-filter_complex") + 1];
-    assert!(graph.starts_with("[0:0]split[m0a][m0c];"), "{graph}");
+    assert!(graph.starts_with("[0:0]split=2[mmain][ms0];"), "{graph}");
     assert!(
         graph.contains("enable='gte(t,3.3995)*lt(t,4.3995)'"),
         "{graph}"
