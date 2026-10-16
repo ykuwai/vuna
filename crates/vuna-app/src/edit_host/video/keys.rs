@@ -38,43 +38,19 @@ impl App {
         }
     }
 
-    /// Esc: the export sheet first, then the editor. `false` when neither is open.
+    /// Esc: a take, an open panel, the microphone test, the export sheet, then the editor.
+    /// `false` when none of them is open.
     pub fn video_edit_escape(&mut self) -> bool {
         if self.video_edit_stop_recording() {
             return true;
         }
-        // The microphone settings close first.
-        if self.front_editor().is_some() {
-            let ui = self.ui();
-            let sound = ui.global::<crate::VideoSoundState>();
-            if sound.get_volume_target() != -2 {
-                if let Some(e) = self.front_editor_mut() {
-                    // A drag under way ends where it is (one undo step), as letting go would.
-                    e.end_drags();
-                    e.sound.volume = None;
-                    e.pushed = None;
-                }
-                self.video_edit_sync();
-                return true;
-            }
-            if sound.get_track_menu() != -2 {
-                sound.set_track_menu(-2);
-                return true;
-            }
-            let overlays = ui.global::<crate::OverlayState>();
-            if overlays.get_menu_open() {
-                overlays.set_menu_open(false);
-                return true;
-            }
-            if sound.get_settings_open() {
-                sound.set_settings_open(false);
-                self.mic_test(false);
-                return true;
-            }
-            if sound.get_mic_stage() != 0 {
-                self.mic_test(false);
-                return true;
-            }
+        // An open panel closes first, then a microphone test still running.
+        if self.escape_popover() {
+            return true;
+        }
+        if self.front_editor().is_some_and(|e| e.sound.mic.is_on()) {
+            self.mic_test(false);
+            return true;
         }
         let Some(e) = self.front_editor_mut() else {
             return false;
