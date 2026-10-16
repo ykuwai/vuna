@@ -613,6 +613,92 @@ fn cuts_and_masks_together() {
     assert!(diff(w, h, &a[3], &b[3], r) > CHANGED);
 }
 
+/// One frame as mpv shows it (`vf` set as the editor sets it on its player), gray, upright.
+fn mpv_frame(ff: &Ffmpeg, src: &Path, vf: &str, start: f64, dir: &Path) -> Vec<u8> {
+    let out = tempfile::tempdir_in(dir).unwrap();
+    let run = Command::new("mpv")
+        .args([
+            "--no-config",
+            "--really-quiet",
+            "--ao=null",
+            "--vo=image",
+            "--vo-image-format=png",
+            "--frames=1",
+            "--hr-seek=yes",
+        ])
+        .arg(format!("--start={start}"))
+        .arg(format!("--vo-image-outdir={}", out.path().display()))
+        .arg(format!("--vf={vf}"))
+        .arg(src)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let png = out.path().join("00000001.png");
+    ffmpeg_out(
+        ff,
+        &["-i", s(&png), "-vf", "format=gray", "-f", "rawvideo", "-"],
+    )
+}
+
+/// The player draws what the export draws: the editor's `vf` string (mpv's quoting, the
+/// export's chain on the frames as decoded, mpv's time) on a turned clip, a moving rounded mask.
+#[test]
+fn the_players_filter_draws_what_the_export_draws() {
+    let Some(ff) = tools() else { return };
+    if Command::new("mpv").arg("--version").output().is_err() {
+        eprintln!("skipped: no mpv");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let src = clip(&ff, dir.path(), "mp4", 90);
+    let a = Rect::new(0.1, 0.1, 0.4, 0.3);
+    let b = Rect::new(0.45, 0.55, 0.45, 0.3);
+    let mut m = mosaic(4.0, 9.0, a);
+    m.shape = MaskShape::Rounded;
+    m.insert_key(5.0, a);
+    m.insert_key(7.0, b);
+    let index = ff.probe(&src, &CancelFlag::new()).unwrap();
+    let pic = Picture::coded(&index.streams[index.main_video().unwrap()]);
+    let chain = filter_chain(std::slice::from_ref(&m), &pic, 0.0, None).unwrap();
+    let vf = format!("@vunamasks:lavfi=graph=%{}%{chain}", chain.len());
+    let out = tempfile::tempdir().unwrap();
+    let case = export(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 100.0)],
+        Precision::Fast,
+        &[m],
+    );
+    // 6 s (a keyframe, where mpv lands exactly): the mask halfway between its two places.
+    let (w, h) = (H, W);
+    let middle = Rect::new(0.275 + 0.4 * 0.25, 0.325 + 0.3 * 0.25, 0.4 * 0.5, 0.3 * 0.5);
+    let far = Rect::new(0.0, 0.85, 0.3, 0.15);
+    let masked = mpv_frame(&ff, &src, &vf, 6.0, dir.path());
+    let plain = mpv_frame(&ff, &src, "", 6.0, dir.path());
+    let exported = mpv_frame(&ff, &case.result.path, "", 6.0, dir.path());
+    assert_eq!(masked.len(), w * h, "shown upright");
+    assert!(
+        diff(w, h, &masked, &plain, middle) > CHANGED,
+        "the player draws the mask"
+    );
+    assert!(
+        diff(w, h, &masked, &plain, far) < SAME,
+        "and nothing elsewhere"
+    );
+    let same = diff(w, h, &masked, &exported, middle);
+    assert!(same < SAME, "the export draws the same: {same}");
+    assert!(diff(w, h, &masked, &exported, Rect::new(0.0, 0.0, 1.0, 1.0)) < SAME);
+    // Outside the mask's time the player shows the picture as it is.
+    let before = mpv_frame(&ff, &src, &vf, 2.0, dir.path());
+    let plain_before = mpv_frame(&ff, &src, "", 2.0, dir.path());
+    assert!(diff(w, h, &before, &plain_before, a) < 0.5);
+}
+
 /// Every kind of chain is a graph ffmpeg accepts, on odd sizes and 10 bit frames too.
 #[test]
 fn every_chain_runs_in_ffmpeg() {
