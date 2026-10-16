@@ -175,6 +175,9 @@ struct Preview {
     /// When it started, and whether the player was seen playing since: a pause after that ends
     /// the preview, the pause before the player starts does not.
     since: Option<(Instant, bool)>,
+    /// Shift+Space started the video as it was: the band says "Playing the original" (and only
+    /// then: with nothing previewed the player may still draw the masks).
+    original: bool,
 }
 
 /// What the window last got of something: pushing again only what changed is the one pattern
@@ -387,6 +390,7 @@ impl Editor {
     /// whether to play (not yet while the edited sound is being made).
     fn start_preview(&mut self, position: f64) -> (Option<f64>, Option<bool>) {
         self.preview.on = true;
+        self.preview.original = false;
         self.preview.seek = None;
         self.preview.since = Some((Instant::now(), false));
         // Asked again: a sound that could not be made, or a clip file that was missing, is
@@ -873,6 +877,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         st.set_save_error(save_error.into());
     }
     st.set_previewing(e.preview.on);
+    st.set_playing_original(e.preview.original && !e.preview.on);
     if let Job::Running(job) = &e.export.job {
         st.set_progress(job.fraction() as f32);
     }

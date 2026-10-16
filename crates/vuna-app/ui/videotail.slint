@@ -25,14 +25,21 @@ export component Hatched inherits Rectangle {
     in property <brush> ink: Theme.over-fg;
     in property <float> ink-opacity: 1;
     clip: true;
-    for i in ceil(self.width / 24px): Image {
-        x: i * 24px;
-        y: 0;
-        width: 24px;
+    // The tile repeats both ways (its lines run on across its edges), so a tall band is
+    // hatched to the bottom.
+    for j in ceil(self.height / 96px): Rectangle {
+        y: j * 96px;
+        width: root.width;
         height: 96px;
-        source: Icons.hatch;
-        colorize: root.ink;
-        opacity: root.ink-opacity;
+        for i in ceil(root.width / 24px): Image {
+            x: i * 24px;
+            y: 0;
+            width: 24px;
+            height: 96px;
+            source: Icons.hatch;
+            colorize: root.ink;
+            opacity: root.ink-opacity;
+        }
     }
 }
 
