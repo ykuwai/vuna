@@ -10,7 +10,7 @@
 //! | Starting and stopping a take | [`Recorder::start`], [`TakeRequest`], [`Take`], [`TakeSummary`] |
 //! | Count-in beeps and their times | [`CountIn`], [`Beep`], [`Timeline`] |
 //! | When to start the video, where the take lands | [`Timeline::cue`], [`PlaybackCue`] |
-//! | The meter | [`LevelMeter`], [`dbfs`], [`MeterDisplay`] |
+//! | The meter | [`LevelMeter`], [`MeterDisplay`] |
 //! | Checking the input before a take (level only, nothing recorded or played) | [`Recorder::monitor`], [`LevelMonitor`] |
 //! | Tests without hardware | [`fake::FakeBackend`] |
 //!
@@ -31,7 +31,7 @@
 //!    sample belongs at media time `cue.media_time_at(summary.start)`.
 //!
 //! Real time. The device callbacks only downmix into a lock-free ring, update atomics and read
-//! the clock ([`rt`]); a writer thread drains the ring to disk ([`writer`]). Everything else
+//! the clock (`rt.rs`); a writer thread drains the ring to disk (`writer.rs`). Everything else
 //! (WAV, ring, level, resampling, beeps, schedule) is plain logic tested without hardware.
 //!
 //! Times. Every instant is a `std::time::Instant`. The input's capture time is the callback's
@@ -39,36 +39,30 @@
 //! the output's heard time is `Instant::now()` plus its reported playback latency. Hardware
 //! converter delays the driver does not report are not included.
 
-pub mod backend;
-pub mod countin;
+mod backend;
+mod countin;
 mod error;
 pub mod fake;
-pub mod level;
+mod level;
 mod monitor;
 mod permission;
 mod recorder;
-pub mod resample;
-pub mod ring;
-pub mod rt;
+mod resample;
+mod ring;
+mod rt;
 mod system;
-pub mod wav;
-pub mod writer;
+mod wav;
+mod writer;
 
 pub use backend::{AudioBackend, DeviceChoice, InputDevice, InputFormat, RunningStream};
 pub use countin::{Beep, CountIn, PlaybackCue, Timeline};
-pub use error::{RecordError, permission_hint};
-pub use level::{LevelMeter, dbfs};
-pub use monitor::{
-    LevelMonitor, METER_CLIP_DB, METER_FLOOR_DB, METER_HOT_DB, METER_QUIET_DB, MONITOR_TIMEOUT,
-    MeterDisplay, PEAK_HOLD, meter_position, meter_position_of_db,
-};
+pub use error::RecordError;
+pub use level::LevelMeter;
+pub use monitor::{LevelMonitor, METER_QUIET_DB, MONITOR_TIMEOUT, MeterDisplay};
 pub use permission::{MicPermission, microphone_permission, request_microphone_access};
-pub use recorder::{
-    FIRST_FRAMES, Recorder, STALL, Take, TakeRequest, TakeState, TakeSummary, recover,
-};
-pub use rt::{Downmix, OutputClock};
+pub use recorder::{Recorder, Take, TakeRequest, TakeState, TakeSummary};
+pub use rt::{BeepRenderer, Downmix, InputSink};
 pub use system::SystemAudio;
-pub use writer::FILE_RATE;
 
 #[cfg(test)]
 mod tests;

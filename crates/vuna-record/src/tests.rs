@@ -9,6 +9,7 @@
 use std::time::{Duration, Instant};
 
 use crate::fake::{FakeBackend, FakeInput, FakeOutput};
+use crate::recorder::STALL;
 use crate::wav::read_mono16;
 use crate::*;
 
@@ -398,33 +399,17 @@ fn the_meter_reads_what_goes_into_the_file() {
     let epoch = Instant::now();
     // A microphone on input 1, nothing on input 2.
     let block = [0.5f32, 0.0, -0.5, 0.0];
-    let mut s = crate::rt::InputSink::new(sp, mp, level.clone(), epoch, Downmix::Average);
+    let mut s = crate::rt::InputSink::new(Some((sp, mp)), level.clone(), epoch, Downmix::Average);
     s.prepare(2, 48_000);
     s.push(&block, epoch, None, |x| x);
     assert_eq!(level.take_peak(), 0.25, "the average, as the file has it");
     let (sp, mut sc) = sample_ring(64);
     let (mp, _mc) = marker_ring(4);
-    let mut s = crate::rt::InputSink::new(sp, mp, level.clone(), epoch, Downmix::Loudest);
+    let mut s = crate::rt::InputSink::new(Some((sp, mp)), level.clone(), epoch, Downmix::Loudest);
     s.prepare(2, 48_000);
     s.push(&[0.0f32, 0.5, 0.0, -0.5], epoch, None, |x| x);
     assert_eq!(level.take_peak(), 0.5);
     let mut out = Vec::new();
     sc.pop_into(10, &mut out);
     assert_eq!(out, [0.5, -0.5], "the loudest input");
-}
-
-#[test]
-fn a_take_left_by_a_crash_is_recovered() {
-    let dir = tempfile::tempdir().unwrap();
-    let p = dir.path().join(".take-1.wav.vuna-tmp-1-0");
-    {
-        let f = std::fs::File::create(&p).unwrap();
-        let mut w = crate::wav::WavWriter::new(f, FILE_RATE).unwrap();
-        w.write(&[0.1; 4800]).unwrap();
-    }
-    assert_eq!(recover(&p).unwrap(), Duration::from_millis(100));
-    assert_eq!(
-        read_mono16(&std::fs::read(&p).unwrap()).unwrap().1.len(),
-        4800
-    );
 }

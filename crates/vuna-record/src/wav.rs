@@ -27,10 +27,6 @@ impl<W: Write + Seek> WavWriter<W> {
         })
     }
 
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
     /// Samples written so far.
     pub fn frames(&self) -> u64 {
         self.data_bytes / 2
@@ -128,8 +124,8 @@ pub fn repair(path: &std::path::Path) -> io::Result<u64> {
     Ok(data / 2)
 }
 
-/// Reads back what [`WavWriter`] wrote: (sample rate, samples). For tests and checks; it accepts
-/// only this writer's exact layout.
+/// Reads back what [`WavWriter`] wrote: (sample rate, samples), only this writer's exact layout.
+#[cfg(test)]
 pub fn read_mono16(bytes: &[u8]) -> Option<(u32, Vec<i16>)> {
     let le32 = |at: usize| -> Option<u32> {
         Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))

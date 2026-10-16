@@ -35,11 +35,19 @@ pub(crate) fn nanos_since(epoch: Instant, t: Instant) -> i64 {
     }
 }
 
+/// The instant `ns` nanoseconds after `epoch` (before it when negative).
+pub(crate) fn instant_at(epoch: Instant, ns: i64) -> Instant {
+    if ns >= 0 {
+        epoch + Duration::from_nanos(ns as u64)
+    } else {
+        epoch - Duration::from_nanos(ns.unsigned_abs())
+    }
+}
+
 /// The input callback's side: downmixes each block to mono into the sample ring, describes it
-/// with a [`Marker`], updates the level.
+/// with a [`Marker`], updates the level. Without rings it only measures the level.
 pub struct InputSink {
-    samples: SampleProducer,
-    markers: MarkerProducer,
+    rings: Option<(SampleProducer, MarkerProducer)>,
     level: Arc<LevelMeter>,
     epoch: Instant,
     downmix: Downmix,
@@ -53,15 +61,13 @@ pub struct InputSink {
 
 impl InputSink {
     pub(crate) fn new(
-        samples: SampleProducer,
-        markers: MarkerProducer,
+        rings: Option<(SampleProducer, MarkerProducer)>,
         level: Arc<LevelMeter>,
         epoch: Instant,
         downmix: Downmix,
     ) -> InputSink {
         InputSink {
-            samples,
-            markers,
+            rings,
             level,
             epoch,
             downmix,
@@ -137,18 +143,19 @@ impl InputSink {
 
         let first = self.frame;
         self.frame += frames as u64;
-        if !self.markers.has_space() {
+        let Some((samples, markers)) = &mut self.rings else {
+            return;
+        };
+        if !markers.has_space() {
             self.lost += frames as u64;
             return;
         }
-        let pushed = self
-            .samples
-            .push_with(frames, |i| mono(&data[i * ch..(i + 1) * ch]));
+        let pushed = samples.push_with(frames, |i| mono(&data[i * ch..(i + 1) * ch]));
         if pushed == 0 {
             self.lost += frames as u64;
             return;
         }
-        let pushed_marker = self.markers.push(Marker {
+        let pushed_marker = markers.push(Marker {
             frame: first,
             capture_ns,
             pushed: pushed as u32,
@@ -180,12 +187,7 @@ impl OutputClock {
         if !self.ready.load(Ordering::Acquire) {
             return None;
         }
-        let ns = self.origin_ns.load(Ordering::Relaxed);
-        let t = if ns >= 0 {
-            epoch + Duration::from_nanos(ns as u64)
-        } else {
-            epoch - Duration::from_nanos(ns.unsigned_abs())
-        };
+        let t = instant_at(epoch, self.origin_ns.load(Ordering::Relaxed));
         Some((t, self.rate.load(Ordering::Relaxed)))
     }
 
@@ -311,7 +313,7 @@ mod tests {
         let (mp, mc) = marker_ring(markers);
         let level = Arc::new(LevelMeter::new());
         let epoch = Instant::now();
-        let mut s = InputSink::new(sp, mp, level.clone(), epoch, downmix);
+        let mut s = InputSink::new(Some((sp, mp)), level.clone(), epoch, downmix);
         s.prepare(2, 48_000);
         (s, sc, mc, level, epoch)
     }
