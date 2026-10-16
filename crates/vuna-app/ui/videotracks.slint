@@ -14,9 +14,8 @@ import { ClickArea } from "buttons.slint";
 import { Inspector } from "videolanes.slint";
 import { VideoSoundState, EditTrack, VolumeButton } from "videosound.slint";
 
-// A small square button with an icon or a letter, lit when on.
+// A small square button with a letter, lit when on.
 component HeadButton inherits Rectangle {
-    in property <image> icon;
     in property <string> letter;
     in property <bool> on;
     in property <color> on-color: Theme.accent-fill;
@@ -27,18 +26,13 @@ component HeadButton inherits Rectangle {
     height: 20px;
     border-radius: Theme.radius-tiny;
     background: root.on ? root.on-color : ta.has-hover ? Theme.hover-strong : Theme.well;
-    if root.letter != "": Text {
+    Text {
         text: root.letter;
         color: root.on ? root.on-ink : Theme.text-muted;
         font-size: Theme.font-caption;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
-    }
-    if root.letter == "": Icon {
-        source: root.icon;
-        size: 14px;
-        colorize: root.on ? root.on-ink : Theme.text-muted;
     }
     ta := ClickArea {
         accessible-role: button;
@@ -62,7 +56,6 @@ component TrackHead inherits Rectangle {
     in property <int> row-index;
     // The Original track (no arm, name, menu).
     in property <bool> original;
-    property <bool> compact: self.height < 30px;
     // Too narrow for the ⋮ button (the right click opens the menu all the same).
     property <bool> narrow: self.width < 190px;
     // Its menu, at this window y.
