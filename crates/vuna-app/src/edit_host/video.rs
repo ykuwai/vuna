@@ -320,6 +320,11 @@ impl Editor {
         }
     }
 
+    /// The folder the video is in: relative paths of clips and overlays are taken against it.
+    fn dir(&self) -> PathBuf {
+        self.path.parent().map(Path::to_path_buf).unwrap_or_default()
+    }
+
     /// Remembers the edit list next to the video (saved a moment later, once the changes stop).
     /// An edit that is back to nothing is forgotten. Any change makes the work "being edited"
     /// again, also after an export.

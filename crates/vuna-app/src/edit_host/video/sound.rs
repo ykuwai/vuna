@@ -187,17 +187,12 @@ impl Sound {
     }
 }
 
-/// The folder the video is in (relative take paths are taken against it).
-fn video_dir(e: &Editor) -> PathBuf {
-    e.path.parent().map(Path::to_path_buf).unwrap_or_default()
-}
-
 /// The edit's sound with absolute file paths, for the planner, when it changes anything, or when
 /// the timeline runs on past the end of the video (an overlay does): the sound is then made
 /// again to run on too, so the preview plays through that tail.
 pub(super) fn plan_audio(e: &Editor) -> Option<AudioTimeline> {
     let a = e.edl.audio();
-    (a.changes_sound() || e.edl.tail() > 0.0).then(|| a.sound_only().resolved(&video_dir(e)))
+    (a.changes_sound() || e.edl.tail() > 0.0).then(|| a.sound_only().resolved(&e.dir()))
 }
 
 /// Where the preview's mix files go: the app's cache, never next to the video.
@@ -210,7 +205,7 @@ pub(super) fn preview_dir() -> PathBuf {
 impl Editor {
     /// Starts reading the peaks of every clip file not read yet.
     fn want_peaks(&mut self) {
-        let dir = video_dir(self);
+        let dir = self.dir();
         let wake = self.wake.clone();
         for c in &self.edl.audio().clips {
             let file = c.resolved(&dir);
@@ -316,7 +311,7 @@ fn set_clip_rows(st: &VideoSoundState, rows: Vec<EditClip>) {
 
 /// The clips for the strip.
 fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
-    let dir = video_dir(e);
+    let dir = e.dir();
     let missing = e.missing_clips().to_vec();
     let audio = e.edl.audio().clone();
     let clips = &audio.clips;
