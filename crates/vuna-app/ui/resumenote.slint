@@ -109,6 +109,9 @@ export component ResumeNoteView inherits Rectangle {
             }
             root.on = false;
             self.running = false;
+            // The offer is over: nothing still names the tab (a later seek or sync has no cue
+            // to dismiss).
+            ResumeNote.tab = -1;
         }
     }
 }
