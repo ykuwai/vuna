@@ -114,19 +114,23 @@ fn a_composite_set_right_after_a_load_is_drawn_on_the_new_file() {
     let red = dir.path().join("red.mp4");
     let green = dir.path().join("green.mp4");
     let blue = dir.path().join("blue.mp4");
-    let made = [("red", &red, "320x180"), ("green", &green, "320x180"), ("blue", &blue, "160x90")]
-        .iter()
-        .all(|(c, p, s)| {
-            ffmpeg(&[
-                "-f",
-                "lavfi",
-                "-i",
-                &format!("color=c={c}:s={s}:r=30:d=10"),
-                "-pix_fmt",
-                "yuv420p",
-                p.to_str().unwrap(),
-            ])
-        });
+    let made = [
+        ("red", &red, "320x180"),
+        ("green", &green, "320x180"),
+        ("blue", &blue, "160x90"),
+    ]
+    .iter()
+    .all(|(c, p, s)| {
+        ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("color=c={c}:s={s}:r=30:d=10"),
+            "-pix_fmt",
+            "yuv420p",
+            p.to_str().unwrap(),
+        ])
+    });
     if !made {
         eprintln!("skipped: no ffmpeg to make the clips");
         return;

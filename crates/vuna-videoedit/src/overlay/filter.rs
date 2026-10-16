@@ -121,10 +121,7 @@ fn draw_one(
     let (_, _, overlay_fmt) = graph::formats(pic.ten_bit);
     // At most so many keyframes (a few hundred are plenty for a filter).
     let (capped, _) = keyframe::simplified(o.keys(), keyframe::MAX_FILTER_KEYS);
-    let keys: Vec<(f64, Slot)> = capped
-        .iter()
-        .map(|k| (k.t, slot(pic, k.rect())))
-        .collect();
+    let keys: Vec<(f64, Slot)> = capped.iter().map(|k| (k.t, slot(pic, k.rect()))).collect();
     let moving = o.moves() && keys.len() > 1;
     let (bw, bh) = branch_size(o.fit, &keys, aspect, moving);
     let mut g = String::new();
@@ -542,7 +539,13 @@ mod tests {
             let g = labelled_chain(&[s], &pic(), 0.0, None, "[0:v]", "[out]", "x").unwrap();
             // Each moving value has one `lte` per stretch boundary of the tree; the x of the
             // overlay holds two of them (its place and its width).
-            let x = g.split("overlay=x='").nth(1).unwrap().split("':y=").next().unwrap();
+            let x = g
+                .split("overlay=x='")
+                .nth(1)
+                .unwrap()
+                .split("':y=")
+                .next()
+                .unwrap();
             let stretches = x.matches("lte(ld(0),").count() / 2 + 1;
             assert!(stretches < keyframe::MAX_FILTER_KEYS, "{n}: {stretches}");
             assert!(stretches > 20, "{n}: still a curve");
@@ -559,7 +562,11 @@ mod tests {
                 .args(["-map", "[out]", "-f", "null", "-"])
                 .output()
                 .unwrap();
-            assert!(out.status.success(), "{n}: {}", String::from_utf8_lossy(&out.stderr));
+            assert!(
+                out.status.success(),
+                "{n}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         }
     }
 

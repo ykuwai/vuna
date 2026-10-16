@@ -242,7 +242,11 @@ fn clearing_either_way_lets_go_of_copy_back_decoding() {
     assert_eq!(hwdec(), "auto-copy");
     player.set_video_filter("");
     assert!(wait_until(|| player.video_filter_status().ok()));
-    assert_eq!(hwdec(), "videotoolbox", "set here, cleared through the worker");
+    assert_eq!(
+        hwdec(),
+        "videotoolbox",
+        "set here, cleared through the worker"
+    );
     assert_eq!(mpv.get_property::<String>("vf").unwrap_or_default(), "");
 
     player.set_video_filter(filter);
@@ -250,6 +254,9 @@ fn clearing_either_way_lets_go_of_copy_back_decoding() {
     assert_eq!(hwdec(), "auto-copy");
     player.try_set_video_filter("").expect("vf cleared");
     assert!(wait_until(|| player.video_filter_status().ok()));
-    assert!(wait_until(|| hwdec() == "videotoolbox"), "set through the worker, cleared here");
+    assert!(
+        wait_until(|| hwdec() == "videotoolbox"),
+        "set through the worker, cleared here"
+    );
     assert_eq!(mpv.get_property::<String>("vf").unwrap_or_default(), "");
 }

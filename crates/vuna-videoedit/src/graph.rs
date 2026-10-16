@@ -185,14 +185,26 @@ mod tests {
                 continue;
             };
             let out = std::process::Command::new(&ff.ffmpeg)
-                .args(["-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+                .args([
+                    "-hide_banner",
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                ])
                 .arg("color=c=black:s=2x2:r=10:d=11,format=gray")
                 .arg("-vf")
                 .arg(format!("geq=lum='st(0,T);{e}'"))
                 .args(["-f", "rawvideo", "-"])
                 .output()
                 .unwrap();
-            assert!(out.status.success(), "{n}: {}", String::from_utf8_lossy(&out.stderr));
+            assert!(
+                out.status.success(),
+                "{n}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
             assert_eq!(out.stdout.len(), 110 * 4, "{n}");
             for (k, px) in out.stdout.chunks(4).enumerate() {
                 let want = linear(&points, k as f64 * 0.1);
@@ -279,10 +291,15 @@ mod tests {
                     return v;
                 }
                 let start = self.i;
-                while self.i < self.s.len() && (self.s[self.i].is_ascii_digit() || self.s[self.i] == b'.') {
+                while self.i < self.s.len()
+                    && (self.s[self.i].is_ascii_digit() || self.s[self.i] == b'.')
+                {
                     self.i += 1;
                 }
-                std::str::from_utf8(&self.s[start..self.i]).unwrap().parse().unwrap()
+                std::str::from_utf8(&self.s[start..self.i])
+                    .unwrap()
+                    .parse()
+                    .unwrap()
             }
         }
         let mut p = P {

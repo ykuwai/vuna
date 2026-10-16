@@ -153,7 +153,10 @@ fn apply(
     // The main video: known once the file is loaded (a file still loading has the old one's).
     let deadline = Instant::now() + TRACK_WAIT;
     let main = loop {
-        if let Some(m) = applied.main.or_else(|| settled().then(|| main_track(mpv)).flatten()) {
+        if let Some(m) = applied
+            .main
+            .or_else(|| settled().then(|| main_track(mpv)).flatten())
+        {
             break m;
         }
         if newer() || Instant::now() > deadline {

@@ -63,7 +63,10 @@ pub fn free_lane<T: OnLane>(list: &[T], span: (f64, f64), from: u32, except: Opt
 
 /// How many lanes the items use (the highest lane plus one; 0 with none).
 pub fn lane_count<T: OnLane>(list: &[T]) -> u32 {
-    list.iter().map(|o| o.lane().saturating_add(1)).max().unwrap_or(0)
+    list.iter()
+        .map(|o| o.lane().saturating_add(1))
+        .max()
+        .unwrap_or(0)
 }
 
 /// Item `id` goes up to the next free lane when it overlaps another on its own. `true` when it

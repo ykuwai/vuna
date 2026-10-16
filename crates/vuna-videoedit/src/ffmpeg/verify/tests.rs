@@ -296,7 +296,10 @@ fn alternating_frame_steps_are_not_a_gap() {
         v.push(packet(t, t, step));
         t += step;
     }
-    assert_eq!(median_delta(&v.iter().map(|p| p.pts).collect::<Vec<_>>()), 4500);
+    assert_eq!(
+        median_delta(&v.iter().map(|p| p.pts).collect::<Vec<_>>()),
+        4500
+    );
     let idx = file(vec![
         (StreamKind::Video, v),
         (StreamKind::Audio, audio(0, 141)),
