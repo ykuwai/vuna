@@ -253,12 +253,9 @@ impl App {
 /// Connects the question's buttons.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<EditKeepState>();
-    let a = app.clone();
-    st.on_keep(move || a.borrow_mut().keep_yes());
-    let a = app.clone();
-    st.on_discard(move || a.borrow_mut().keep_discard());
-    let a = app.clone();
-    st.on_cancel(move || a.borrow_mut().keep_cancel());
+    on!(app, st.on_keep, |a| a.keep_yes());
+    on!(app, st.on_discard, |a| a.keep_discard());
+    on!(app, st.on_cancel, |a| a.keep_cancel());
 }
 
 #[cfg(test)]

@@ -770,58 +770,47 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
 /// Connects the overlays' callbacks of a window.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<OverlayState>();
-    let a = app.clone();
-    st.on_add(move || a.borrow_mut().video_edit_add_overlay());
-    let a = app.clone();
-    st.on_select(move |id| a.borrow_mut().ov_select(id as u64));
-    let a = app.clone();
-    st.on_move_time(move |id, dt, lane| {
-        a.borrow_mut().ov_move_time(id as u64, f64::from(dt), lane)
+    on!(app, st.on_add, |a| a.video_edit_add_overlay());
+    on!(app, st.on_select, |a, id| a.ov_select(id as u64));
+    on!(app, st.on_move_time, |a, id, dt, lane| {
+        a.ov_move_time(id as u64, f64::from(dt), lane)
     });
-    let a = app.clone();
-    st.on_set_span(move |id, start, end| {
-        a.borrow_mut()
-            .ov_set_span(id as u64, f64::from(start), f64::from(end))
+    on!(app, st.on_set_span, |a, id, start, end| {
+        a.ov_set_span(id as u64, f64::from(start), f64::from(end))
     });
-    let a = app.clone();
-    st.on_moved(move |id, x, y, w, h| {
+    on!(app, st.on_moved, |a, id, x, y, w, h| {
         let r = Rect::new(f64::from(x), f64::from(y), f64::from(w), f64::from(h));
-        a.borrow_mut().ov_moved(id as u64, r);
+        a.ov_moved(id as u64, r);
     });
-    let a = app.clone();
-    st.on_remove_key(move |id, i| {
+    on!(app, st.on_remove_key, |a, id, i| {
         let id = id as u64;
-        a.borrow_mut().ov_change(id, move |list, _, _, _| {
+        a.ov_change(id, move |list, _, _, _| {
             overlay::get_mut(list, id).is_some_and(|o| {
                 vuna_videoedit::mask::remove_key(&mut o.keyframes, i.max(0) as usize)
             })
         });
     });
-    let a = app.clone();
-    st.on_delete(move || {
-        a.borrow_mut().overlay_delete_key();
+    on!(app, st.on_delete, |a| {
+        a.overlay_delete_key();
     });
-    let a = app.clone();
-    st.on_set_opacity(move |v| {
-        a.borrow_mut().ov_selected_change(move |o, _, _| {
+    on!(app, st.on_set_opacity, |a, v| {
+        a.ov_selected_change(move |o, _, _| {
             let v = f64::from(v).clamp(0.0, 1.0);
             let changed = (o.opacity - v).abs() > 1e-6;
             o.opacity = v;
             changed
         });
     });
-    let a = app.clone();
-    st.on_set_radius(move |v| {
-        a.borrow_mut().ov_selected_change(move |o, _, _| {
+    on!(app, st.on_set_radius, |a, v| {
+        a.ov_selected_change(move |o, _, _| {
             let v = f64::from(v).clamp(0.0, 1.0) * MAX_RADIUS;
             let changed = (o.radius - v).abs() > 1e-6;
             o.radius = v;
             changed
         });
     });
-    let a = app.clone();
-    st.on_set_fit(move |code| {
-        a.borrow_mut().ov_selected_change(move |o, _, _| {
+    on!(app, st.on_set_fit, |a, code| {
+        a.ov_selected_change(move |o, _, _| {
             let fit = match code {
                 1 => Fit::Cover,
                 2 => Fit::Stretch,
@@ -832,20 +821,16 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             changed
         });
     });
-    let a = app.clone();
-    st.on_set_motion(move |on| {
-        a.borrow_mut().ov_selected_change(move |o, _, _| {
+    on!(app, st.on_set_motion, |a, on| {
+        a.ov_selected_change(move |o, _, _| {
             let changed = o.motion != on;
             o.motion = on;
             changed
         });
     });
-    let a = app.clone();
-    st.on_set_sound(move |on| a.borrow_mut().ov_set_sound(on));
-    let a = app.clone();
-    st.on_preset(move |code| a.borrow_mut().ov_preset(code));
-    let a = app.clone();
-    st.on_raise(move |by| a.borrow_mut().ov_raise(by));
+    on!(app, st.on_set_sound, |a, on| a.ov_set_sound(on));
+    on!(app, st.on_preset, |a, code| a.ov_preset(code));
+    on!(app, st.on_raise, |a, by| a.ov_raise(by));
 }
 
 #[cfg(test)]

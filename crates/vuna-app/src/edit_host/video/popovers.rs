@@ -140,7 +140,10 @@ impl App {
         let others = e.popovers_seen.iter().any(|p| *p != Popover::Volume);
         for p in closed {
             // The editor's part is closed already.
-            if matches!(p, Popover::MicSettings | Popover::TrackMenu | Popover::OverlayInspector) {
+            if matches!(
+                p,
+                Popover::MicSettings | Popover::TrackMenu | Popover::OverlayInspector
+            ) {
                 self.close_popover(p);
             }
         }

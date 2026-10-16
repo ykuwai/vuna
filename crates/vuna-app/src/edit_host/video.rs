@@ -10,6 +10,18 @@
 //! the editor stops the export, kills ffmpeg and removes the unfinished file. The export's news
 //! is picked up on every sync of the window, whichever tab is in front.
 
+/// Connects callback `$reg` of `$st` to the window's `App` (borrowed as `$a` while it runs).
+macro_rules! on {
+    ($app:expr, $st:ident . $reg:ident, |$a:ident $(, $arg:pat_param)*| $body:expr) => {{
+        let app = $app.clone();
+        $st.$reg(move |$($arg),*| {
+            let mut guard = app.borrow_mut();
+            let $a = &mut *guard;
+            $body
+        })
+    }};
+}
+
 mod arrange;
 mod close_ask;
 mod page;
@@ -978,36 +990,35 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
 /// Connects the editor's callbacks of a window.
 pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<VideoEditState>();
-    let handle = |app: &Rc<RefCell<App>>, f: fn(&mut App)| {
-        let app = app.clone();
-        move || f(&mut app.borrow_mut())
-    };
-    ui.on_toggle_edit(handle(app, App::video_edit_toggle));
-    st.on_close(handle(app, App::video_edit_close));
-    st.on_split(handle(app, |a| a.video_edit_key(EditKey::Split)));
-    st.on_toggle_selected(handle(app, |a| a.video_edit_key(EditKey::Remove)));
-    st.on_prev_frame(handle(app, |a| a.video_edit_key(EditKey::FramePrev)));
-    st.on_next_frame(handle(app, |a| a.video_edit_key(EditKey::FrameNext)));
-    st.on_undo(handle(app, |a| a.video_edit_key(EditKey::Undo)));
-    st.on_redo(handle(app, |a| a.video_edit_key(EditKey::Redo)));
-    st.on_preview(handle(app, |a| a.video_edit_key(EditKey::Preview)));
-    st.on_open_sheet(handle(app, |a| a.video_edit_sheet(true)));
-    st.on_close_sheet(handle(app, |a| a.video_edit_sheet(false)));
-    st.on_export(handle(app, App::video_edit_export));
-    st.on_cancel(handle(app, App::video_edit_cancel));
-    st.on_stop_confirm_yes(handle(app, App::video_edit_confirm_yes));
-    st.on_stop_confirm_no(handle(app, App::video_edit_confirm_no));
-    st.on_browse_ffmpeg(handle(app, |a| a.video_edit_browse_tool()));
-    st.on_reveal(handle(app, |a| {
+    on!(app, ui.on_toggle_edit, |a| a.video_edit_toggle());
+    on!(app, st.on_close, |a| a.video_edit_close());
+    on!(app, st.on_split, |a| a.video_edit_key(EditKey::Split));
+    on!(app, st.on_toggle_selected, |a| a
+        .video_edit_key(EditKey::Remove));
+    on!(app, st.on_prev_frame, |a| a
+        .video_edit_key(EditKey::FramePrev));
+    on!(app, st.on_next_frame, |a| a
+        .video_edit_key(EditKey::FrameNext));
+    on!(app, st.on_undo, |a| a.video_edit_key(EditKey::Undo));
+    on!(app, st.on_redo, |a| a.video_edit_key(EditKey::Redo));
+    on!(app, st.on_preview, |a| a.video_edit_key(EditKey::Preview));
+    on!(app, st.on_open_sheet, |a| a.video_edit_sheet(true));
+    on!(app, st.on_close_sheet, |a| a.video_edit_sheet(false));
+    on!(app, st.on_export, |a| a.video_edit_export());
+    on!(app, st.on_cancel, |a| a.video_edit_cancel());
+    on!(app, st.on_stop_confirm_yes, |a| a.video_edit_confirm_yes());
+    on!(app, st.on_stop_confirm_no, |a| a.video_edit_confirm_no());
+    on!(app, st.on_browse_ffmpeg, |a| a.video_edit_browse_tool());
+    on!(app, st.on_reveal, |a| {
         if let Some(p) = a.video_edit_result() {
             a.reveal(&p);
         }
-    }));
-    st.on_open_result(handle(app, |a| {
+    });
+    on!(app, st.on_open_result, |a| {
         if let Some(p) = a.video_edit_result() {
             a.open_in_new_tab(&p);
         }
-    }));
+    });
     sound::wire(ui, app);
     tracks::wire(ui, app);
     masks::wire(ui, app);
@@ -1015,44 +1026,36 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     tail::wire(ui, app);
     page::wire(ui, app);
     close_ask::wire(ui, app);
-    let a = app.clone();
-    st.on_zoom(move |factor, anchor| {
-        a.borrow_mut()
-            .video_edit_zoom(f64::from(factor), f64::from(anchor))
+    on!(app, st.on_zoom, |a, factor, anchor| {
+        a.video_edit_zoom(f64::from(factor), f64::from(anchor))
     });
-    let a = app.clone();
-    st.on_zoom_to(move |level| a.borrow_mut().video_edit_zoom_to(f64::from(level)));
-    let a = app.clone();
-    st.on_scroll(move |fraction| a.borrow_mut().video_edit_scroll(f64::from(fraction)));
-    let a = app.clone();
-    st.on_pick(move |t, mode| a.borrow_mut().video_edit_pick(f64::from(t), mode));
-    let a = app.clone();
-    st.on_range(move |from, to| {
-        a.borrow_mut()
-            .video_edit_range(f64::from(from), f64::from(to))
+    on!(app, st.on_zoom_to, |a, level| a
+        .video_edit_zoom_to(f64::from(level)));
+    on!(app, st.on_scroll, |a, fraction| a
+        .video_edit_scroll(f64::from(fraction)));
+    on!(app, st.on_pick, |a, t, mode| a
+        .video_edit_pick(f64::from(t), mode));
+    on!(app, st.on_range, |a, from, to| {
+        a.video_edit_range(f64::from(from), f64::from(to))
     });
-    let a = app.clone();
-    st.on_range_edge(move |edge, t| a.borrow_mut().video_edit_range_edge(edge, f64::from(t)));
-    let a = app.clone();
-    st.on_range_done(move || a.borrow_mut().video_edit_range_done());
-    let a = app.clone();
-    st.on_play_range(move || a.borrow_mut().video_edit_play_range());
-    let a = app.clone();
-    st.on_view_to(move |t| a.borrow_mut().video_edit_view_to(f64::from(t)));
-    let a = app.clone();
-    st.on_scrub(move |t| a.borrow_mut().video_edit_scrub(f64::from(t)));
-    let a = app.clone();
-    st.on_strip_resized(move |w, h| a.borrow_mut().video_edit_strip(f64::from(w), f64::from(h)));
+    on!(app, st.on_range_edge, |a, edge, t| a
+        .video_edit_range_edge(edge, f64::from(t)));
+    on!(app, st.on_range_done, |a| a.video_edit_range_done());
+    on!(app, st.on_play_range, |a| a.video_edit_play_range());
+    on!(app, st.on_view_to, |a, t| a
+        .video_edit_view_to(f64::from(t)));
+    on!(app, st.on_scrub, |a, t| a.video_edit_scrub(f64::from(t)));
+    on!(app, st.on_strip_resized, |a, w, h| a
+        .video_edit_strip(f64::from(w), f64::from(h)));
     // The band's layout, remembered (0: the default again).
     st.on_split_saved(|px| settings::Settings::change(|s| s.set_strip_split(f64::from(px))));
     st.on_head_saved(|px| settings::Settings::change(|s| s.set_head_w(f64::from(px))));
-    let a = app.clone();
-    st.on_set_reencode_all(move |on| a.borrow_mut().video_edit_reencode_all(on));
-    let a = app.clone();
-    st.on_set_strip_location(move |on| a.borrow_mut().video_edit_strip_location(on));
-    let a = app.clone();
-    st.on_set_ffmpeg_path(move |text: SharedString| {
-        a.borrow_mut().video_edit_set_tool_path(text.as_str())
+    on!(app, st.on_set_reencode_all, |a, on| a
+        .video_edit_reencode_all(on));
+    on!(app, st.on_set_strip_location, |a, on| a
+        .video_edit_strip_location(on));
+    on!(app, st.on_set_ffmpeg_path, |a, text| {
+        a.video_edit_set_tool_path(text.as_str())
     });
     st.set_ffmpeg_path(
         settings_path()

@@ -25,7 +25,7 @@ use super::{App, Editor, find_tools};
 use crate::AppWindow;
 use crate::MaskState;
 use crate::sync::MutexExt;
-use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{Color, ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -890,65 +890,52 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
 /// Connects the masks' callbacks of a window.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<MaskState>();
-    let a = app.clone();
-    st.on_add(move || a.borrow_mut().mask_add());
-    let a = app.clone();
-    st.on_select(move |id| a.borrow_mut().mask_select(id as u64));
-    let a = app.clone();
-    st.on_move_time(move |id, dt, lane| {
-        a.borrow_mut()
-            .mask_change(id as u64, move |m, duration, _| {
-                m.shift(f64::from(dt), duration);
-                // A lane below 0: it stays on its own (a busy one sends it further up).
-                if lane >= 0 {
-                    set_lane(m, lane as u32);
-                }
-            });
+    on!(app, st.on_add, |a| a.mask_add());
+    on!(app, st.on_select, |a, id| a.mask_select(id as u64));
+    on!(app, st.on_move_time, |a, id, dt, lane| {
+        a.mask_change(id as u64, move |m, duration, _| {
+            m.shift(f64::from(dt), duration);
+            // A lane below 0: it stays on its own (a busy one sends it further up).
+            if lane >= 0 {
+                set_lane(m, lane as u32);
+            }
+        });
     });
-    let a = app.clone();
-    st.on_set_span(move |id, start, end| {
-        a.borrow_mut()
-            .mask_change(id as u64, move |m, duration, frame| {
-                m.set_span(f64::from(start), f64::from(end), frame * 2.0, duration);
-            });
+    on!(app, st.on_set_span, |a, id, start, end| {
+        a.mask_change(id as u64, move |m, duration, frame| {
+            m.set_span(f64::from(start), f64::from(end), frame * 2.0, duration);
+        });
     });
-    let a = app.clone();
-    st.on_moved(move |id, x, y, w, h| {
+    on!(app, st.on_moved, |a, id, x, y, w, h| {
         let r = Rect::new(f64::from(x), f64::from(y), f64::from(w), f64::from(h));
-        a.borrow_mut().mask_moved(id as u64, r);
+        a.mask_moved(id as u64, r);
     });
-    let a = app.clone();
-    st.on_remove_key(move |id, i| {
-        a.borrow_mut().mask_change(id as u64, move |m, _, _| {
+    on!(app, st.on_remove_key, |a, id, i| {
+        a.mask_change(id as u64, move |m, _, _| {
             m.remove_key(i.max(0) as usize);
         });
     });
-    let a = app.clone();
-    st.on_delete(move || a.borrow_mut().mask_delete());
-    let a = app.clone();
-    st.on_set_kind(move |k| a.borrow_mut().mask_set_kind(k));
-    let a = app.clone();
-    st.on_set_shape(move |k| a.borrow_mut().mask_set_shape(k));
-    let a = app.clone();
-    st.on_set_strength(move |v, done| a.borrow_mut().mask_set_strength(f64::from(v), done));
-    let a = app.clone();
-    st.on_set_opacity(move |v| a.borrow_mut().mask_set_opacity(f64::from(v)));
-    let a = app.clone();
-    st.on_set_hex(move |text: SharedString| {
+    on!(app, st.on_delete, |a| a.mask_delete());
+    on!(app, st.on_set_kind, |a, k| a.mask_set_kind(k));
+    on!(app, st.on_set_shape, |a, k| a.mask_set_shape(k));
+    on!(app, st.on_set_strength, |a, v, done| a
+        .mask_set_strength(f64::from(v), done));
+    on!(app, st.on_set_opacity, |a, v| a
+        .mask_set_opacity(f64::from(v)));
+    on!(app, st.on_set_hex, |a, text| {
         if let Some(rgb) = parse_colour(&text) {
-            a.borrow_mut().mask_set_colour(rgb);
+            a.mask_set_colour(rgb);
         } else {
             // Not a colour: the field shows the mask's own again.
-            if let Some(e) = a.borrow_mut().front_editor_mut() {
+            if let Some(e) = a.front_editor_mut() {
                 e.masks.version += 1;
             }
-            a.borrow_mut().video_edit_sync();
+            a.video_edit_sync();
         }
     });
-    let a = app.clone();
-    st.on_pick(move || a.borrow_mut().mask_pick());
-    let a = app.clone();
-    st.on_picked(move |x, y| a.borrow_mut().mask_picked(f64::from(x), f64::from(y)));
+    on!(app, st.on_pick, |a| a.mask_pick());
+    on!(app, st.on_picked, |a, x, y| a
+        .mask_picked(f64::from(x), f64::from(y)));
 }
 
 #[cfg(test)]
