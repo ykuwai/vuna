@@ -187,6 +187,9 @@ impl crate::app::App {
     pub fn video_edit_exporting(&self, _id: vuna_core::TabId) -> bool {
         false
     }
+    pub fn video_edit_holds(&self, _id: vuna_core::TabId) -> bool {
+        false
+    }
     pub fn video_edit_stop(&mut self) {}
     pub fn video_edit_listed(&self, _row: i32) -> Option<std::path::PathBuf> {
         None

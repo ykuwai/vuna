@@ -1146,7 +1146,7 @@ impl App {
 }
 
 /// What a finished take leaves: a clip, or a word under the strip.
-fn finish_take(e: &mut Editor, ended: Ended) {
+pub(super) fn finish_take(e: &mut Editor, ended: Ended) {
     e.sound.record = None;
     e.sound.ticker = None;
     match ended {
