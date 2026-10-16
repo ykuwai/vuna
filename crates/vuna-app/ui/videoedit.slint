@@ -14,7 +14,7 @@ import { TrackHeads, TrackMenu } from "videotracks.slint";
 import { MaskState, MaskInspector } from "masks.slint";
 import { OverlayState, OverlayInspector } from "overlays.slint";
 import { Inspector, LaneBars } from "videolanes.slint";
-import { TailRegion, VideoTailState } from "videotail.slint";
+import { Hatched, PartLabel, TailRegion, VideoTailState } from "videotail.slint";
 
 // A part of the timeline, in seconds of the source.
 export struct EditSegment {
@@ -310,23 +310,6 @@ component AdvancedRow inherits Rectangle {
         clicked => {
             root.toggled();
         }
-    }
-}
-
-// A label on a part of the strip, on a small dark plate so it reads over any picture.
-component PartLabel inherits Rectangle {
-    in property <string> text;
-    height: 18px;
-    width: label.preferred-width + 14px;
-    border-radius: 9px;
-    background: Theme.over-button;
-    label := Text {
-        text: root.text;
-        color: Theme.over-fg;
-        font-size: Theme.font-caption;
-        font-weight: 600;
-        vertical-alignment: center;
-        horizontal-alignment: center;
     }
 }
 
@@ -972,22 +955,14 @@ component EditStrip inherits Rectangle {
     }
 
     // Removed parts: dimmed and hatched.
-    for seg in VideoEditState.segments: Rectangle {
+    for seg in VideoEditState.segments: Hatched {
         visible: !seg.kept;
         x: root.x-of(seg.start);
         width: max(1px, root.x-of(seg.end) - root.x-of(seg.start));
         y: 0;
         height: root.height;
         background: Theme.over-button;
-        clip: true;
-        for i in ceil(self.width / 24px): Image {
-            x: i * 24px;
-            y: 0;
-            width: 24px;
-            height: 96px;
-            source: Icons.hatch;
-            colorize: Theme.over-pressed;
-        }
+        ink: Theme.over-pressed;
         if parent.width >= 100px: PartLabel {
             x: 6px;
             y: 12px;
