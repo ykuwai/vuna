@@ -247,6 +247,9 @@ export global VideoSoundState {
     callback track-arm(int);
     // A panel the window opened by itself (a track's menu): the editor closes the others.
     callback panel-opened();
+    // Another floating panel than a volume slider is open (the export sheet, the microphone
+    // settings, a track's menu, an inspector): the volume buttons open on a click only.
+    in property <bool> panel-open;
 }
 
 // The volume of a track, a clip or the original sound: a speaker and the percent (100% is the
@@ -282,7 +285,7 @@ export component VolumeButton inherits Rectangle {
     }
     Timer {
         interval: 140ms;
-        running: ta.has-hover && !root.mine && VideoSoundState.rec-stage == 0;
+        running: ta.has-hover && !root.mine && VideoSoundState.rec-stage == 0 && !VideoSoundState.panel-open;
         triggered => {
             root.anchor();
             VideoSoundState.volume-pin = false;

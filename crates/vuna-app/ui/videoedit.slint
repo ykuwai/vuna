@@ -1682,9 +1682,10 @@ export component EditPanel inherits Rectangle {
     if root.lane-rows > 0: Rectangle {
         x: strip.x;
         y: strip.y + strip.tracks-y;
-        // Short of the strip's scroll bar, which stays usable beside them.
+        // Short of the strip's scroll bar, which stays usable beside them, and only as tall as
+        // their rows still in view: the sound's tracks under them get their own presses.
         width: strip.width - (strip.max-scroll > 0 ? 14px : 0px);
-        height: strip.tracks-h;
+        height: clamp(root.lane-rows * strip.track-h - strip.scroll, 0px, strip.tracks-h);
         clip: true;
         // The wheel over these rows scrolls the tracks too (the lanes pass it on).
         TouchArea {

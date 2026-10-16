@@ -129,7 +129,10 @@ export component ControlBar inherits Rectangle {
     // volume and the time on its left, the rest on its right. Only when the left part fits
     // beside it; else it goes back to the left, as in the viewer.
     property <length> left-room: (root.width - 24px - transport.preferred-width) / 2 - root.gap;
-    property <bool> center-play: root.editing && root.left-room >= (root.vol-shown ? 48px : 0px) + root.time-w + root.gap;
+    // The right group while editing: settings and full screen, and the subtitles, chapters and
+    // device buttons when they are there (no autoplay, up next or small window then).
+    property <length> right-w: root.right-core + 8px + 48px * ((root.subs-shown ? 1 : 0) + (root.chapters-shown ? 1 : 0) + (root.cast-shown ? 1 : 0));
+    property <bool> center-play: root.editing && root.left-room >= (root.vol-shown ? 48px : 0px) + root.time-w + root.gap && root.left-room >= root.right-w;
     pure function make-plan(free: length, has-subs: bool, has-cast: bool, compact: bool, editing: bool, has-chapter: bool, gap: length) -> BarPlan {
         let vol = free >= 0px;
         let f1 = vol ? free : free + 48px + gap;
