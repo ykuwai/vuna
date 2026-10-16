@@ -3,8 +3,7 @@
 // `VideoEditState` (edit_host/video.rs) and answers its callbacks. Removing a part only marks it
 // in the plan; the file itself is never changed.
 
-import { Theme, Ease } from "theme.slint";
-import { PopupSurface } from "menuparts.slint";
+import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
@@ -14,7 +13,7 @@ import { SoundLanes, RecordTools, RecordChip, SoundMessage, SoundSettings, Volum
 import { TrackHeads, TrackMenu } from "videotracks.slint";
 import { MaskState, MaskInspector } from "masks.slint";
 import { OverlayState, OverlayInspector } from "overlays.slint";
-import { LaneBars } from "videolanes.slint";
+import { Inspector, LaneBars } from "videolanes.slint";
 import { TailRegion, VideoTailState } from "videotail.slint";
 
 // A part of the timeline, in seconds of the source.
@@ -333,11 +332,11 @@ component PartLabel inherits Rectangle {
 }
 
 // The sheet over the band's right end: how exact the cuts are, then progress and the result.
-component ExportSheet inherits PopupSurface {
+component ExportSheet inherits Inspector {
     callback focus-keys;
+    pad: 16px;
+    gap: Theme.gap-m;
     width: 384px;
-    height: body.preferred-height;
-    drop-shadow-offset-y: 6px;
 
     function size-text(mb: float) -> string {
         if mb < 1 {
@@ -393,269 +392,263 @@ component ExportSheet inherits PopupSurface {
         return @tr("A track of the original is missing.");
     }
 
-    // Swallows clicks so they do not reach the video.
-    BlockArea { }
 
-    body := VerticalLayout {
-        padding: 16px;
-        spacing: Theme.gap-m;
+    Text {
+        text: VideoEditState.job == 1 ? @tr("Exporting") : VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Exported") : @tr("Export settings");
+        color: Theme.text;
+        font-size: Theme.font-lead;
+        font-weight: 600;
+    }
 
+    // ---- what is kept ----
+    if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
+        spacing: 2px;
         Text {
-            text: VideoEditState.job == 1 ? @tr("Exporting") : VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Exported") : @tr("Export settings");
+            text: VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.result-length, VideoEditState.full-length) : @tr("Length: {0}", VideoEditState.result-length);
             color: Theme.text;
-            font-size: Theme.font-lead;
-            font-weight: 600;
+            font-size: Theme.font-body;
         }
-
-        // ---- what is kept ----
-        if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
-            spacing: 2px;
-            Text {
-                text: VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.result-length, VideoEditState.full-length) : @tr("Length: {0}", VideoEditState.result-length);
-                color: Theme.text;
-                font-size: Theme.font-body;
-            }
-            if VideoEditState.cut-points != "": Text {
-                text: @tr("Cut at {0}", VideoEditState.cut-points);
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                width: root.width - 32px;
-                wrap: word-wrap;
-            }
-        }
-
-        // ---- how it is made: decided by itself, said in one line ----
-        if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
-            spacing: 2px;
-            Text {
-                text: VideoEditState.precision == 0 && VideoEditState.cuts-move ? @tr("The picture is copied as it is. This ffmpeg cannot make parts of it again, so the cuts may move a little.")
-                    : VideoEditState.precision == 0 && !VideoEditState.modified ? @tr("The picture is copied as it is. Only the sound is made again.")
-                    : VideoEditState.precision == 0 ? @tr("The picture is copied as it is.")
-                    : VideoEditState.precision == 1 ? @tr("Only the parts around the cuts are made again, the rest is copied.")
-                    : VideoEditState.reencode-why == 1 ? @tr("The whole video is made again because its picture is {0}, not H.264. It takes longer.", VideoEditState.codec)
-                    : VideoEditState.reencode-why == 2 ? @tr("The whole video is made again because it is interlaced. It takes longer.")
-                    : VideoEditState.reencode-why == 3 ? @tr("The whole video is made again because it has Dolby Vision. It takes longer.")
-                    : VideoEditState.reencode-why == 4 ? @tr("The whole video is made again because it is shown mirrored. It takes longer.")
-                    : VideoEditState.reencode-why == 5 ? @tr("The whole video is made again because of how its picture is stored. It takes longer.")
-                    : VideoEditState.reencode-why == 6 ? @tr("The whole video is made again because this ffmpeg cannot make parts of it. It takes longer.")
-                    : @tr("The whole video is made again. It takes longer, and the picture changes slightly.");
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                width: root.width - 32px;
-                wrap: word-wrap;
-            }
-            if VideoSoundState.sound-changed && VideoEditState.modified: Text {
-                text: @tr("The sound is made again from the original and the sounds under the picture.");
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                width: root.width - 32px;
-                wrap: word-wrap;
-            }
-            Text {
-                text: root.estimate(VideoEditState.precision);
-                color: Theme.text-faint;
-                font-size: Theme.font-small;
-            }
-        }
-        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision != 2 && MaskState.count > 0: Text {
-            text: @tr("The moments with a hidden part of the picture are made again too.");
+        if VideoEditState.cut-points != "": Text {
+            text: @tr("Cut at {0}", VideoEditState.cut-points);
             color: Theme.text-muted;
             font-size: Theme.font-small;
             width: root.width - 32px;
             wrap: word-wrap;
         }
-        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision != 2 && OverlayState.count > 0: Text {
-            text: @tr("The moments with a video over the picture are made again too.");
+    }
+
+    // ---- how it is made: decided by itself, said in one line ----
+    if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: VideoEditState.precision == 0 && VideoEditState.cuts-move ? @tr("The picture is copied as it is. This ffmpeg cannot make parts of it again, so the cuts may move a little.")
+                : VideoEditState.precision == 0 && !VideoEditState.modified ? @tr("The picture is copied as it is. Only the sound is made again.")
+                : VideoEditState.precision == 0 ? @tr("The picture is copied as it is.")
+                : VideoEditState.precision == 1 ? @tr("Only the parts around the cuts are made again, the rest is copied.")
+                : VideoEditState.reencode-why == 1 ? @tr("The whole video is made again because its picture is {0}, not H.264. It takes longer.", VideoEditState.codec)
+                : VideoEditState.reencode-why == 2 ? @tr("The whole video is made again because it is interlaced. It takes longer.")
+                : VideoEditState.reencode-why == 3 ? @tr("The whole video is made again because it has Dolby Vision. It takes longer.")
+                : VideoEditState.reencode-why == 4 ? @tr("The whole video is made again because it is shown mirrored. It takes longer.")
+                : VideoEditState.reencode-why == 5 ? @tr("The whole video is made again because of how its picture is stored. It takes longer.")
+                : VideoEditState.reencode-why == 6 ? @tr("The whole video is made again because this ffmpeg cannot make parts of it. It takes longer.")
+                : @tr("The whole video is made again. It takes longer, and the picture changes slightly.");
             color: Theme.text-muted;
             font-size: Theme.font-small;
             width: root.width - 32px;
             wrap: word-wrap;
         }
-        if VideoEditState.job == 0 || VideoEditState.job >= 4: Text {
-            text: @tr("A copy is written as {0} next to the original. The original is never changed or overwritten.", VideoEditState.out-name);
-            color: Theme.text;
+        if VideoSoundState.sound-changed && VideoEditState.modified: Text {
+            text: @tr("The sound is made again from the original and the sounds under the picture.");
+            color: Theme.text-muted;
             font-size: Theme.font-small;
             width: root.width - 32px;
             wrap: word-wrap;
         }
-        // The one real tradeoff, kept out of the way.
-        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && !root.more-open && !VideoEditState.reencode-all && !VideoEditState.strip-location: Rectangle {
-            height: 20px;
-            Text {
-                x: 0;
-                text: @tr("More options");
-                color: more-ta.has-hover ? Theme.text : Theme.text-muted;
-                font-size: Theme.font-small;
-                vertical-alignment: center;
-            }
-            more-ta := ClickArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => {
-                    root.more-open = true;
-                }
-            }
-        }
-        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.exact-ok && (root.more-open || VideoEditState.reencode-all): AdvancedRow {
-            title: @tr("Re-encode the whole video");
-            explain: @tr("Every frame is made again, not only the parts around the cuts. It takes longer, and the picture changes slightly.");
-            checked: VideoEditState.reencode-all;
-            toggled => {
-                VideoEditState.set-reencode-all(!VideoEditState.reencode-all);
-            }
-        }
-        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && (root.more-open || VideoEditState.strip-location): AdvancedRow {
-            title: @tr("Remove location info (GPS) from the result");
-            explain: @tr("Where the video was recorded is not written into the new file. The original keeps it.");
-            checked: VideoEditState.strip-location;
-            toggled => {
-                VideoEditState.set-strip-location(!VideoEditState.strip-location);
-            }
-        }
-        // ---- what went wrong last time ----
-        if VideoEditState.job == 4: VerticalLayout {
-            spacing: 2px;
-            Text {
-                text: VideoEditState.job-error == 1 ? @tr("There is not enough free space in the folder.")
-                    : VideoEditState.job-error == 2 ? @tr("The folder cannot be written to.")
-                    : VideoEditState.job-error == 3 ? @tr("There are too many parts. Up to {0} kept parts can be exported.", VideoEditState.max-parts)
-                    : VideoEditState.job-error == 4 ? @tr("Nothing is kept.")
-                    : VideoEditState.job-error == 5 ? @tr("ffmpeg was not found.")
-                    : VideoEditState.job-error == 6 ? @tr("A video placed over the picture is missing: {0}", VideoEditState.detail)
-                    : VideoEditState.job-error == 7 ? @tr("A sound file of the edit is missing: {0}. Put it back or delete its clip.", VideoEditState.detail)
-                    : VideoEditState.job-error == 8 ? @tr("{0} masks were made by a newer vuna and cannot be drawn here. Export with that version.", VideoEditState.detail)
-                    : @tr("The export failed. No file was made, and the original is unchanged.");
-                color: Theme.danger-text;
-                font-size: Theme.font-small;
-                width: root.width - 32px;
-                wrap: word-wrap;
-            }
-            if VideoEditState.detail != "" && VideoEditState.job-error == 0: Text {
-                text: VideoEditState.detail;
-                color: Theme.text-faint;
-                font-size: Theme.font-caption;
-                width: root.width - 32px;
-                wrap: word-wrap;
-                max-height: 48px;
-                overflow: elide;
-            }
-        }
-        if VideoEditState.job == 5: Text {
-            text: @tr("The export was stopped. No file was made.");
-            color: Theme.text-muted;
+        Text {
+            text: root.estimate(VideoEditState.precision);
+            color: Theme.text-faint;
             font-size: Theme.font-small;
         }
-
-        // ---- exporting ----
-        if VideoEditState.job == 1: VerticalLayout {
-            spacing: Theme.gap-s;
-            Rectangle {
-                height: 6px;
-                border-radius: 3px;
-                background: Theme.well;
-                clip: true;
-                Rectangle {
-                    x: 0;
-                    width: parent.width * clamp(VideoEditState.progress, 0, 1);
-                    border-radius: 3px;
-                    background: Theme.accent-ink;
-                    animate width { duration: Theme.quick; }
-                }
-            }
-            Text {
-                text: @tr("{0}%", round(clamp(VideoEditState.progress, 0, 1) * 100));
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-            }
+    }
+    if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision != 2 && MaskState.count > 0: Text {
+        text: @tr("The moments with a hidden part of the picture are made again too.");
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        width: root.width - 32px;
+        wrap: word-wrap;
+    }
+    if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision != 2 && OverlayState.count > 0: Text {
+        text: @tr("The moments with a video over the picture are made again too.");
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        width: root.width - 32px;
+        wrap: word-wrap;
+    }
+    if VideoEditState.job == 0 || VideoEditState.job >= 4: Text {
+        text: @tr("A copy is written as {0} next to the original. The original is never changed or overwritten.", VideoEditState.out-name);
+        color: Theme.text;
+        font-size: Theme.font-small;
+        width: root.width - 32px;
+        wrap: word-wrap;
+    }
+    // The one real tradeoff, kept out of the way.
+    if (VideoEditState.job == 0 || VideoEditState.job >= 4) && !root.more-open && !VideoEditState.reencode-all && !VideoEditState.strip-location: Rectangle {
+        height: 20px;
+        Text {
+            x: 0;
+            text: @tr("More options");
+            color: more-ta.has-hover ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
         }
-
-        // ---- done ----
-        if VideoEditState.job == 2 || VideoEditState.job == 3: VerticalLayout {
-            spacing: 2px;
-            Text {
-                text: VideoEditState.out-name;
-                color: Theme.text;
-                font-size: Theme.font-body;
-                overflow: elide;
-            }
-            if VideoEditState.job == 3: Text {
-                text: @tr("The check after exporting found something unusual. Play it once to make sure.");
-                color: Theme.star-ink;
-                font-size: Theme.font-small;
-                width: root.width - 32px;
-                wrap: word-wrap;
-            }
-            // Empty unless the check found something (job 3).
-            for p in VideoEditState.problems: Text {
-                text: root.problem-text(p);
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                width: root.width - 32px;
-                wrap: word-wrap;
-            }
-            if VideoEditState.job == 3 && VideoEditState.detail != "": Text {
-                text: VideoEditState.detail;
-                color: Theme.text-faint;
-                font-size: Theme.font-caption;
-                width: root.width - 32px;
-                wrap: word-wrap;
-            }
-        }
-
-        HorizontalLayout {
-            padding-top: Theme.gap-s;
-            spacing: Theme.gap-m;
-            alignment: end;
-            if VideoEditState.job == 2 || VideoEditState.job == 3: PillButton {
-                text: @tr("Show in folder");
-                pill-height: 32px;
-                pad: 28px;
-                clicked => {
-                    VideoEditState.reveal();
-                    root.focus-keys();
-                }
-            }
-            if VideoEditState.job == 2 || VideoEditState.job == 3: PillButton {
-                text: @tr("Open");
-                pill-height: 32px;
-                pad: 28px;
-                clicked => {
-                    VideoEditState.open-result();
-                    root.focus-keys();
-                }
-            }
-            if VideoEditState.job != 1: PillButton {
-                kind: PillKind.ghost;
-                text: VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Close") : @tr("Cancel");
-                pill-height: 32px;
-                pad: 28px;
-                clicked => {
-                    VideoEditState.close-sheet();
-                    root.focus-keys();
-                }
-            }
-            if VideoEditState.job == 1: PillButton {
-                text: @tr("Stop");
-                pill-height: 32px;
-                pad: 28px;
-                clicked => {
-                    VideoEditState.cancel();
-                    root.focus-keys();
-                }
-            }
-            if VideoEditState.job == 0 || VideoEditState.job >= 4: PillButton {
-                kind: PillKind.filled;
-                text: @tr("Export");
-                pill-height: 32px;
-                pad: 32px;
-                enabled: (VideoEditState.changed || MaskState.count > 0) && VideoEditState.ready;
-                dim-disabled: true;
-                clicked => {
-                    VideoEditState.export();
-                    root.focus-keys();
-                }
+        more-ta := ClickArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                root.more-open = true;
             }
         }
     }
+    if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.exact-ok && (root.more-open || VideoEditState.reencode-all): AdvancedRow {
+        title: @tr("Re-encode the whole video");
+        explain: @tr("Every frame is made again, not only the parts around the cuts. It takes longer, and the picture changes slightly.");
+        checked: VideoEditState.reencode-all;
+        toggled => {
+            VideoEditState.set-reencode-all(!VideoEditState.reencode-all);
+        }
+    }
+    if (VideoEditState.job == 0 || VideoEditState.job >= 4) && (root.more-open || VideoEditState.strip-location): AdvancedRow {
+        title: @tr("Remove location info (GPS) from the result");
+        explain: @tr("Where the video was recorded is not written into the new file. The original keeps it.");
+        checked: VideoEditState.strip-location;
+        toggled => {
+            VideoEditState.set-strip-location(!VideoEditState.strip-location);
+        }
+    }
+    // ---- what went wrong last time ----
+    if VideoEditState.job == 4: VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: VideoEditState.job-error == 1 ? @tr("There is not enough free space in the folder.")
+                : VideoEditState.job-error == 2 ? @tr("The folder cannot be written to.")
+                : VideoEditState.job-error == 3 ? @tr("There are too many parts. Up to {0} kept parts can be exported.", VideoEditState.max-parts)
+                : VideoEditState.job-error == 4 ? @tr("Nothing is kept.")
+                : VideoEditState.job-error == 5 ? @tr("ffmpeg was not found.")
+                : VideoEditState.job-error == 6 ? @tr("A video placed over the picture is missing: {0}", VideoEditState.detail)
+                : VideoEditState.job-error == 7 ? @tr("A sound file of the edit is missing: {0}. Put it back or delete its clip.", VideoEditState.detail)
+                : VideoEditState.job-error == 8 ? @tr("{0} masks were made by a newer vuna and cannot be drawn here. Export with that version.", VideoEditState.detail)
+                : @tr("The export failed. No file was made, and the original is unchanged.");
+            color: Theme.danger-text;
+            font-size: Theme.font-small;
+            width: root.width - 32px;
+            wrap: word-wrap;
+        }
+        if VideoEditState.detail != "" && VideoEditState.job-error == 0: Text {
+            text: VideoEditState.detail;
+            color: Theme.text-faint;
+            font-size: Theme.font-caption;
+            width: root.width - 32px;
+            wrap: word-wrap;
+            max-height: 48px;
+            overflow: elide;
+        }
+    }
+    if VideoEditState.job == 5: Text {
+        text: @tr("The export was stopped. No file was made.");
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+    }
+
+    // ---- exporting ----
+    if VideoEditState.job == 1: VerticalLayout {
+        spacing: Theme.gap-s;
+        Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.well;
+            clip: true;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(VideoEditState.progress, 0, 1);
+                border-radius: 3px;
+                background: Theme.accent-ink;
+                animate width { duration: Theme.quick; }
+            }
+        }
+        Text {
+            text: @tr("{0}%", round(clamp(VideoEditState.progress, 0, 1) * 100));
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+        }
+    }
+
+    // ---- done ----
+    if VideoEditState.job == 2 || VideoEditState.job == 3: VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: VideoEditState.out-name;
+            color: Theme.text;
+            font-size: Theme.font-body;
+            overflow: elide;
+        }
+        if VideoEditState.job == 3: Text {
+            text: @tr("The check after exporting found something unusual. Play it once to make sure.");
+            color: Theme.star-ink;
+            font-size: Theme.font-small;
+            width: root.width - 32px;
+            wrap: word-wrap;
+        }
+        // Empty unless the check found something (job 3).
+        for p in VideoEditState.problems: Text {
+            text: root.problem-text(p);
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            width: root.width - 32px;
+            wrap: word-wrap;
+        }
+        if VideoEditState.job == 3 && VideoEditState.detail != "": Text {
+            text: VideoEditState.detail;
+            color: Theme.text-faint;
+            font-size: Theme.font-caption;
+            width: root.width - 32px;
+            wrap: word-wrap;
+        }
+    }
+
+    HorizontalLayout {
+        padding-top: Theme.gap-s;
+        spacing: Theme.gap-m;
+        alignment: end;
+        if VideoEditState.job == 2 || VideoEditState.job == 3: PillButton {
+            text: @tr("Show in folder");
+            pill-height: 32px;
+            pad: 28px;
+            clicked => {
+                VideoEditState.reveal();
+                root.focus-keys();
+            }
+        }
+        if VideoEditState.job == 2 || VideoEditState.job == 3: PillButton {
+            text: @tr("Open");
+            pill-height: 32px;
+            pad: 28px;
+            clicked => {
+                VideoEditState.open-result();
+                root.focus-keys();
+            }
+        }
+        if VideoEditState.job != 1: PillButton {
+            kind: PillKind.ghost;
+            text: VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Close") : @tr("Cancel");
+            pill-height: 32px;
+            pad: 28px;
+            clicked => {
+                VideoEditState.close-sheet();
+                root.focus-keys();
+            }
+        }
+        if VideoEditState.job == 1: PillButton {
+            text: @tr("Stop");
+            pill-height: 32px;
+            pad: 28px;
+            clicked => {
+                VideoEditState.cancel();
+                root.focus-keys();
+            }
+        }
+        if VideoEditState.job == 0 || VideoEditState.job >= 4: PillButton {
+            kind: PillKind.filled;
+            text: @tr("Export");
+            pill-height: 32px;
+            pad: 32px;
+            enabled: (VideoEditState.changed || MaskState.count > 0) && VideoEditState.ready;
+            dim-disabled: true;
+            clicked => {
+                VideoEditState.export();
+                root.focus-keys();
+            }
+        }
+    }
+    
 }
 
 // Closing the tab or the window of a running export, or quitting, asks first. The focus starts

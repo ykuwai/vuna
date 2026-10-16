@@ -12,6 +12,7 @@ import { Tip } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { PopupSurface, CheckRow } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
+import { Inspector } from "videolanes.slint";
 import { TailChoice } from "videotail.slint";
 
 // A stretch of the timeline, seconds of the source.
@@ -1088,174 +1089,171 @@ component MicLevel inherits HorizontalLayout {
 }
 
 // The microphone to record from and the seconds played before the part.
-export component SoundSettings inherits PopupSurface {
+export component SoundSettings inherits Inspector {
     callback focus-keys;
+    pad: 12px;
+    gap: 6px;
     width: 300px;
-    height: col.preferred-height;
-    BlockArea { }
-    col := VerticalLayout {
-        padding: 12px;
-        spacing: 6px;
-        Text {
-            text: @tr("Microphone");
-            color: Theme.text;
-            font-size: Theme.font-label;
-            font-weight: 600;
+    Text {
+        text: @tr("Microphone");
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+    }
+    CheckRow {
+        text: @tr("The system's default");
+        selected: VideoSoundState.mic-name == "";
+        clicked => {
+            VideoSoundState.choose-mic(-1);
         }
-        CheckRow {
-            text: @tr("The system's default");
-            selected: VideoSoundState.mic-name == "";
-            clicked => {
-                VideoSoundState.choose-mic(-1);
+    }
+    for m[i] in VideoSoundState.mics: CheckRow {
+        text: m.name;
+        selected: m.chosen;
+        clicked => {
+            VideoSoundState.choose-mic(i);
+        }
+    }
+    MicLevel { }
+    // Kept for every video (video-edit.json), as are the lead-in and the end below.
+    CheckRow {
+        text: @tr("Hear the video while recording");
+        icon: VideoSoundState.hear-video ? Icons.volume-up : Icons.volume-off;
+        selected: VideoSoundState.hear-video;
+        clicked => {
+            VideoSoundState.set-hear-video(!VideoSoundState.hear-video);
+        }
+    }
+    // Which signal of a device with several inputs (an audio interface) is recorded.
+    Text {
+        text: @tr("Input channels");
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+    }
+    Text {
+        text: @tr("If your audio interface has several inputs, choose which signal is recorded.");
+        color: Theme.text-muted;
+        font-size: Theme.font-caption;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        for loud[i] in [false, true]: Rectangle {
+            property <bool> on: VideoSoundState.loudest == loud;
+            width: ch-text.preferred-width + 24px;
+            height: 28px;
+            border-radius: self.height / 2;
+            border-width: 1px;
+            border-color: self.on ? Theme.accent-fill : Theme.outline;
+            background: self.on ? Theme.accent-fill : ch-ta.has-hover ? Theme.hover-strong : transparent;
+            ch-text := Text {
+                text: loud ? @tr("Loudest one") : @tr("Mix all");
+                color: parent.on ? Theme.on-accent : Theme.text;
+                font-size: Theme.font-small;
             }
-        }
-        for m[i] in VideoSoundState.mics: CheckRow {
-            text: m.name;
-            selected: m.chosen;
-            clicked => {
-                VideoSoundState.choose-mic(i);
-            }
-        }
-        MicLevel { }
-        // Kept for every video (video-edit.json), as are the lead-in and the end below.
-        CheckRow {
-            text: @tr("Hear the video while recording");
-            icon: VideoSoundState.hear-video ? Icons.volume-up : Icons.volume-off;
-            selected: VideoSoundState.hear-video;
-            clicked => {
-                VideoSoundState.set-hear-video(!VideoSoundState.hear-video);
-            }
-        }
-        // Which signal of a device with several inputs (an audio interface) is recorded.
-        Text {
-            text: @tr("Input channels");
-            color: Theme.text;
-            font-size: Theme.font-label;
-            font-weight: 600;
-        }
-        Text {
-            text: @tr("If your audio interface has several inputs, choose which signal is recorded.");
-            color: Theme.text-muted;
-            font-size: Theme.font-caption;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            spacing: 4px;
-            alignment: start;
-            for loud[i] in [false, true]: Rectangle {
-                property <bool> on: VideoSoundState.loudest == loud;
-                width: ch-text.preferred-width + 24px;
-                height: 28px;
-                border-radius: self.height / 2;
-                border-width: 1px;
-                border-color: self.on ? Theme.accent-fill : Theme.outline;
-                background: self.on ? Theme.accent-fill : ch-ta.has-hover ? Theme.hover-strong : transparent;
-                ch-text := Text {
-                    text: loud ? @tr("Loudest one") : @tr("Mix all");
-                    color: parent.on ? Theme.on-accent : Theme.text;
-                    font-size: Theme.font-small;
-                }
-                ch-ta := ClickArea {
-                    accessible-role: button;
-                    accessible-label: ch-text.text;
-                    clicked => {
-                        VideoSoundState.set-loudest(loud);
-                    }
-                }
-                Tip {
-                    hover: ch-ta.has-hover;
-                    pressed: ch-ta.pressed;
-                    text: loud ? @tr("Only the input that is loudest at each moment, for one microphone on one of several inputs") : @tr("All inputs together, at their average level");
-                }
-            }
-        }
-        Text {
-            text: @tr("Lead-in");
-            color: Theme.text;
-            font-size: Theme.font-label;
-            font-weight: 600;
-        }
-        Text {
-            text: @tr("The video starts this long before the part, so you can come in on time.");
-            color: Theme.text-muted;
-            font-size: Theme.font-caption;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            spacing: 4px;
-            alignment: start;
-            for secs in [0, 1, 2, 3, 5]: Rectangle {
-                property <bool> on: abs(VideoSoundState.pre-roll - secs) < 0.01;
-                width: 44px;
-                height: 28px;
-                border-radius: self.height / 2;
-                border-width: 1px;
-                border-color: self.on ? Theme.accent-fill : Theme.outline;
-                background: self.on ? Theme.accent-fill : pre-ta.has-hover ? Theme.hover-strong : transparent;
-                Text {
-                    text: @tr("{0} s", secs);
-                    color: parent.on ? Theme.on-accent : Theme.text;
-                    font-size: Theme.font-small;
-                }
-                pre-ta := ClickArea {
-                    clicked => {
-                        VideoSoundState.set-pre-roll(secs);
-                    }
-                }
-            }
-        }
-        Text {
-            text: @tr("Timing correction");
-            color: Theme.text;
-            font-size: Theme.font-label;
-            font-weight: 600;
-        }
-        HorizontalLayout {
-            spacing: 4px;
-            alignment: start;
-            for step[i] in [-10, 0, 10]: Rectangle {
-                property <bool> middle: step == 0;
-                width: self.middle ? 72px : 32px;
-                height: 28px;
-                border-radius: self.height / 2;
-                border-width: self.middle ? 0px : 1px;
-                border-color: Theme.outline;
-                background: !self.middle && delay-ta.has-hover ? Theme.hover-strong : transparent;
-                Text {
-                    text: parent.middle ? @tr("{0} ms", VideoSoundState.delay-ms) : step < 0 ? "−" : "+";
-                    color: Theme.text;
-                    font-size: Theme.font-small;
-                }
-                delay-ta := ClickArea {
-                    enabled: !parent.middle;
-                    clicked => {
-                        VideoSoundState.set-delay-ms(VideoSoundState.delay-ms + step);
-                    }
-                }
-            }
-            Text {
-                text: @tr("If your voice comes later than the picture, raise it; if earlier, lower it.");
-                color: Theme.text-muted;
-                font-size: Theme.font-caption;
-                vertical-alignment: center;
-                wrap: word-wrap;
-                horizontal-stretch: 1;
-            }
-        }
-        TailChoice { }
-        HorizontalLayout {
-            alignment: end;
-            padding-top: 4px;
-            PillButton {
-                kind: PillKind.ghost;
-                text: @tr("Close");
-                pill-height: 28px;
-                pad: 24px;
+            ch-ta := ClickArea {
+                accessible-role: button;
+                accessible-label: ch-text.text;
                 clicked => {
-                    VideoSoundState.settings-open = false;
-                    root.focus-keys();
+                    VideoSoundState.set-loudest(loud);
+                }
+            }
+            Tip {
+                hover: ch-ta.has-hover;
+                pressed: ch-ta.pressed;
+                text: loud ? @tr("Only the input that is loudest at each moment, for one microphone on one of several inputs") : @tr("All inputs together, at their average level");
+            }
+        }
+    }
+    Text {
+        text: @tr("Lead-in");
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+    }
+    Text {
+        text: @tr("The video starts this long before the part, so you can come in on time.");
+        color: Theme.text-muted;
+        font-size: Theme.font-caption;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        for secs in [0, 1, 2, 3, 5]: Rectangle {
+            property <bool> on: abs(VideoSoundState.pre-roll - secs) < 0.01;
+            width: 44px;
+            height: 28px;
+            border-radius: self.height / 2;
+            border-width: 1px;
+            border-color: self.on ? Theme.accent-fill : Theme.outline;
+            background: self.on ? Theme.accent-fill : pre-ta.has-hover ? Theme.hover-strong : transparent;
+            Text {
+                text: @tr("{0} s", secs);
+                color: parent.on ? Theme.on-accent : Theme.text;
+                font-size: Theme.font-small;
+            }
+            pre-ta := ClickArea {
+                clicked => {
+                    VideoSoundState.set-pre-roll(secs);
                 }
             }
         }
     }
+    Text {
+        text: @tr("Timing correction");
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        for step[i] in [-10, 0, 10]: Rectangle {
+            property <bool> middle: step == 0;
+            width: self.middle ? 72px : 32px;
+            height: 28px;
+            border-radius: self.height / 2;
+            border-width: self.middle ? 0px : 1px;
+            border-color: Theme.outline;
+            background: !self.middle && delay-ta.has-hover ? Theme.hover-strong : transparent;
+            Text {
+                text: parent.middle ? @tr("{0} ms", VideoSoundState.delay-ms) : step < 0 ? "−" : "+";
+                color: Theme.text;
+                font-size: Theme.font-small;
+            }
+            delay-ta := ClickArea {
+                enabled: !parent.middle;
+                clicked => {
+                    VideoSoundState.set-delay-ms(VideoSoundState.delay-ms + step);
+                }
+            }
+        }
+        Text {
+            text: @tr("If your voice comes later than the picture, raise it; if earlier, lower it.");
+            color: Theme.text-muted;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+    TailChoice { }
+    HorizontalLayout {
+        alignment: end;
+        padding-top: 4px;
+        PillButton {
+            kind: PillKind.ghost;
+            text: @tr("Close");
+            pill-height: 28px;
+            pad: 24px;
+            clicked => {
+                VideoSoundState.settings-open = false;
+                root.focus-keys();
+            }
+        }
+    }
+    
 }
