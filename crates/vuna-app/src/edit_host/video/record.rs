@@ -5,7 +5,9 @@
 //! count-in of three beeps while the video waits at `range start - pre-roll`, the video started on
 //! cue so it reaches the range as the take starts, and the take stopped at the end of the range
 //! (plus a short tail kept in the file) or by the user. The finished WAV becomes a
-//! [`ClipKind::Recording`] clip, trimmed to the range.
+//! [`ClipKind::Recording`] clip, trimmed to the range. A range without an end (recording from
+//! the playhead "until Stop") runs until the user stops it, also past the end of the video: the
+//! player then waits on the last frame and [`Recording::timeline_at`] says where the take is.
 //!
 //! Nothing here touches the window or the player: [`Recording::pump`] says what the player must
 //! do, so the whole flow runs in tests on `vuna_record::fake::FakeBackend`.
@@ -83,7 +85,8 @@ enum Phase {
         take: Take,
         cue: PlaybackCue,
         played: Option<Instant>,
-        stop_at: Instant,
+        /// `None` for a range without an end: only the user stops it.
+        stop_at: Option<Instant>,
     },
     Over,
 }
@@ -298,9 +301,12 @@ impl Recording {
                     }
                     Ok(take) => {
                         let cue = take.timeline().cue(self.range.0, self.pre_roll);
-                        let length =
-                            Duration::from_secs_f64((self.range.1 - self.range.0).max(0.0));
-                        let stop_at = take.timeline().record_start + length + TAIL;
+                        let length = self.range.1 - self.range.0;
+                        let stop_at = (length.is_finite() && length < 1e7).then(|| {
+                            take.timeline().record_start
+                                + Duration::from_secs_f64(length.max(0.0))
+                                + TAIL
+                        });
                         steps.push(PlayerStep::Pause);
                         steps.push(PlayerStep::Seek(cue.media_pos));
                         if !self.hear_video {
@@ -326,7 +332,7 @@ impl Recording {
                     *played = Some(now);
                     steps.push(PlayerStep::Play);
                 }
-                if now >= *stop_at || take.state() == TakeState::Failed {
+                if stop_at.is_some_and(|at| now >= at) || take.state() == TakeState::Failed {
                     let (more, ended) = self.stop();
                     steps.extend(more);
                     return (steps, Some(ended));
@@ -338,6 +344,20 @@ impl Recording {
         // The permission was given.
         self.open();
         (steps, None)
+    }
+
+    /// Where the take is on the timeline at `now` (media seconds, as the user sees the video):
+    /// it goes on past the end of the video, where the player has stopped. `None` until the
+    /// video was started on cue.
+    pub fn timeline_at(&self, now: Instant) -> Option<f64> {
+        match &self.phase {
+            Phase::Running {
+                cue,
+                played: Some(p),
+                ..
+            } => Some(cue.media_time_at(now) - secs_between(cue.at, *p).max(0.0)),
+            _ => None,
+        }
     }
 
     /// Ends the take now (Esc, the stop button, the end of the range).
@@ -629,6 +649,50 @@ mod tests {
             1
         );
         assert_eq!(steps.last(), Some(&PlayerStep::Mute(false)));
+    }
+
+    #[test]
+    fn a_take_without_an_end_runs_until_stopped_and_past_the_end_of_the_video() {
+        let dir = tempfile::tempdir().unwrap();
+        // From 9.5 s of a 10 s video, until Stop.
+        let mut r = begin(
+            dir.path(),
+            (9.5, f64::INFINITY),
+            MicPermission::Granted,
+            FakeBackend::default(),
+        );
+        r.pre_roll = 0.0;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut last = None;
+        // Recording, then 1.2 s on: it never stops by itself.
+        let mut started = None;
+        loop {
+            let now = Instant::now();
+            let (_, ended) = r.pump(now);
+            assert!(ended.is_none(), "a take without an end stopped by itself");
+            if r.stage(now) == 2 {
+                let s = *started.get_or_insert(now);
+                if now.duration_since(s) > Duration::from_millis(1200) {
+                    break;
+                }
+            }
+            if let Some(t) = r.timeline_at(now) {
+                assert!(last.is_none_or(|l| t >= l), "the take's time goes forward");
+                last = Some(t);
+            }
+            assert!(now < deadline, "the take never started");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Past the end of the video now.
+        let at = r.timeline_at(Instant::now()).unwrap();
+        assert!(at > 10.5, "{at}");
+        let (_, ended) = r.stop();
+        let Ended::Clip { clip, .. } = ended else {
+            panic!("{ended:?}");
+        };
+        assert!(clip.at >= 9.4 && clip.at < 9.7, "{}", clip.at);
+        assert!(clip.end() > 10.5, "the clip runs past the end: {}", clip.end());
+        assert!(r.timeline_at(Instant::now()).is_none());
     }
 
     #[test]

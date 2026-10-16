@@ -21,6 +21,8 @@ use super::{Closing, EditKey, video_edit_available};
 
 /// Ending a take and writing the edit whenever the editor is left.
 mod leave;
+/// The time after the end of the video while a clip runs on.
+mod tail;
 /// Recording a take over the dragged range (`vuna-record`).
 mod record;
 /// The clips under the picture, the take's controls, hearing the edited sound.
@@ -178,6 +180,8 @@ struct Editor {
     sound: sound::Sound,
     /// Mosaic, blur or colour over parts of the picture (`masks.rs`).
     masks: masks::Masks,
+    /// The playhead after the end of the video (`tail.rs`).
+    tail: tail::Tail,
 }
 
 #[derive(Clone, PartialEq)]
@@ -362,6 +366,7 @@ impl Editor {
     ) -> Editor {
         let load = start_load(&path, ui);
         let mut e = Editor::with_load(tab, path, duration, edl, load);
+        tail::adopt_setting(&mut e.edl, loaded.as_ref(), tail::setting());
         e.wake = Some(ui.clone());
         e.state = loaded.as_ref().map_or(EditState::Editing, |sc| sc.state);
         e.masks = masks::Masks::from_list(
@@ -384,7 +389,7 @@ impl Editor {
         (load, load_cancel): (Arc<Mutex<Load>>, CancelFlag),
     ) -> Editor {
         let edl = edl.unwrap_or_else(|| EditList::new(duration.max(0.001)));
-        let full = (0.0, edl.duration());
+        let full = (0.0, edl.timeline_end());
         Editor {
             tab,
             path,
@@ -426,6 +431,7 @@ impl Editor {
             pushed: None,
             sound: sound::Sound::new(),
             masks: masks::Masks::default(),
+            tail: tail::Tail::default(),
         }
     }
 
@@ -442,8 +448,9 @@ impl Editor {
             Precision::Exact
         } else if self.smart_ok && matches!(self.plans[1], Some(Ok(_))) {
             Precision::Smart
-        } else if !self.masks.is_empty() && self.exact_ok {
-            // Masks are drawn by re-encoding: without smart pieces, everything is made again.
+        } else if (!self.masks.is_empty() || self.edl.tail() > 0.0) && self.exact_ok {
+            // Masks (and a picture after the end) are made by re-encoding: without smart
+            // pieces, everything is made again.
             Precision::Exact
         } else {
             Precision::Fast
@@ -540,12 +547,15 @@ impl Editor {
         self.previewing = true;
         self.preview_seek = None;
         self.preview_since = Some((Instant::now(), false));
-        let ranges = self.edl.kept_ranges();
+        // The playhead may be in the tail, where the player cannot be.
+        let position = self.tail.at.unwrap_or(position);
+        let ranges = self.edl.kept_ranges_with_tail();
         let at_end = ranges.last().is_none_or(|r| position >= r.1 - self.frame);
         let seek = if at_end {
             ranges.first().map(|r| r.0)
         } else {
-            self.edl.skip_target(position)
+            self.tail_preview_start(position)
+                .or_else(|| self.edl.skip_target(position))
         };
         (seek, (!self.preview_hold()).then_some(true))
     }
@@ -577,6 +587,7 @@ impl Editor {
         PlanOptions {
             precision,
             audio: sound::plan_audio(self),
+            tail_mode: self.edl.tail_mode(),
             ..PlanOptions::default()
         }
     }
@@ -686,7 +697,7 @@ impl Editor {
     }
 
     fn set_view(&mut self, start: f64, span: f64) {
-        let total = self.edl.duration();
+        let total = self.extent();
         let span = span.clamp(MIN_SPAN.min(total), total);
         let start = start.clamp(0.0, (total - span).max(0.0));
         self.view = (start, start + span);
@@ -696,7 +707,7 @@ impl Editor {
     fn follow(&mut self, position: f64) {
         let (a, b) = self.view;
         let span = b - a;
-        if span >= self.edl.duration() - 1e-6 {
+        if span >= self.extent() - 1e-6 {
             return;
         }
         if position > b || position < a {
@@ -1190,6 +1201,8 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
+        // Past the end of the video the editor keeps the playhead (`tail.rs`).
+        let position = e.tail_position(position, paused, Instant::now());
 
         // Previewing the result: removed parts are skipped, the end stops.
         let mut seek: Option<f64> = None;
@@ -1211,21 +1224,21 @@ impl App {
                 let fresh = e
                     .preview_seek
                     .is_none_or(|(t, at)| (t - target).abs() > 1e-3 || at.elapsed() > SKIP_RETRY);
-                if target >= e.edl.duration() - e.frame {
+                if target >= e.edl.timeline_end() - e.frame {
                     pause = true;
                     e.previewing = false;
                 } else if fresh {
                     seek = Some(target);
                     e.preview_seek = Some((target, Instant::now()));
                 }
-            } else if let Some(last) = e.edl.kept_ranges().last()
+            } else if let Some(last) = e.edl.kept_ranges_with_tail().last()
                 && position >= last.1 - e.frame * 0.5
             {
                 pause = true;
                 e.previewing = false;
             }
         }
-        if !paused {
+        if !paused || e.sound.recording() {
             e.follow(position);
         }
         let window_open = !state.get_open();
@@ -1239,6 +1252,7 @@ impl App {
         if pause {
             self.apply(PlayerCommand::Pause);
         }
+        self.tail_sync(position);
         self.masks_sync();
         self.want_strip_frames();
     }
@@ -1338,6 +1352,12 @@ impl App {
         if e.sound.recording() {
             return;
         }
+        if t > e.edl.duration() && mode == 0 && self.video_edit_tail_pick(t) {
+            return;
+        }
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
         let t = t.clamp(0.0, e.edl.duration());
         e.masks.deselect();
         let i = e.edl.segment_at(t);
@@ -1401,8 +1421,11 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
-        let t = t.clamp(0.0, e.edl.duration());
-        self.tab().scrub(t);
+        let end = e.edl.duration();
+        if t > end && self.video_edit_tail_pick(t) {
+            return;
+        }
+        self.tab().scrub(t.clamp(0.0, end));
     }
 
     fn video_edit_zoom(&mut self, factor: f64, anchor: f64) {
@@ -1736,7 +1759,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     e.pushed = Some(now);
 
     let total = e.edl.duration();
-    st.set_duration(total as f32);
+    st.set_duration(e.extent() as f32);
     st.set_ready(e.index.is_some());
     st.set_state(e.load_state());
     let detail = match &*e.load.locked() {
@@ -1783,7 +1806,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_can_redo(e.edl.can_redo() || e.masks.can_redo());
     st.set_modified(e.edl.is_modified());
     st.set_changed(e.edl.has_changes());
-    st.set_kept_length(Clock(e.edl.kept_duration()).to_string().into());
+    st.set_kept_length(Clock(e.edl.output_duration()).to_string().into());
     // What the sheet says is what the plan of the chosen precision will really give.
     let precision = e.effective();
     let planned = match precision {
@@ -2128,6 +2151,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     }));
     sound::wire(ui, app);
     masks::wire(ui, app);
+    tail::wire(ui, app);
     page::wire(ui, app);
     close_ask::wire(ui, app);
     let a = app.clone();

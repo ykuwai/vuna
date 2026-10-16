@@ -780,8 +780,11 @@ impl App {
         if e.sound.record.is_some() || e.exporting() || e.index.is_none() {
             return;
         }
-        // No range dragged: from the playhead until Stop (or the end of the video).
-        let range = e.range.unwrap_or((position, e.edl.duration()));
+        // No range dragged: from the playhead until Stop, also past the end of the video (the
+        // editor's tail, `tail.rs`).
+        let range = e
+            .range
+            .unwrap_or((position.min(e.edl.duration()), f64::INFINITY));
         if range.1 - range.0 < 0.2 {
             return;
         }
