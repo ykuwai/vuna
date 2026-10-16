@@ -569,11 +569,8 @@ impl App {
             .as_ref()
             .and_then(|i| picture_of(i))
             .map_or(720.0, |(p, _)| f64::from(p.display_size().1));
+        e.let_go(super::Chosen::Mask);
         e.masks.add(position, e.edl.duration(), height);
-        e.overlays.deselect();
-        e.select_clip(None);
-        e.selected.clear();
-        e.range = None;
         e.masks_changed();
         self.video_edit_sync();
     }
@@ -586,14 +583,10 @@ impl App {
         };
         // The playhead goes inside the mask, so its box shows over the video.
         let seek = (!m.active_at(position)).then_some(m.start);
+        e.let_go(super::Chosen::Mask);
         e.masks.selected = Some(id);
         e.masks.picking = false;
         e.masks.version += 1;
-        e.overlays.deselect();
-        e.select_clip(None);
-        e.selected.clear();
-        e.range = None;
-        e.pushed = None;
         if let Some(t) = seek {
             self.apply(vuna_core::PlayerCommand::Seek(
                 vuna_core::SeekTarget::Absolute(t),

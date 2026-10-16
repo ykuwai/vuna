@@ -117,12 +117,9 @@ impl Editor {
             self.previewing = false;
             self.pushed = None;
         }
-        // One thing is chosen at a time: Delete removes the range now, not a mask, an overlay
-        // or a clip chosen before.
+        // Delete removes the range now, not what was chosen before.
         if self.range.is_some() {
-            self.masks.deselect();
-            self.overlays.deselect();
-            self.select_clip(None);
+            self.let_go(Chosen::Range);
         }
     }
 
