@@ -1,7 +1,10 @@
 //! One playback session: an mpv instance driven by [`PlayerCommand`]s, publishing [`PlayerState`].
 
+mod composite;
 mod props;
 mod steps;
+
+pub use composite::Composite;
 
 use crate::Error;
 use libmpv2::events::{Event, PropertyData};
@@ -68,6 +71,8 @@ pub struct Player {
     mpv: Arc<Mpv>,
     shared: Arc<Shared>,
     events: Option<JoinHandle<()>>,
+    /// Applies the video editor's composites (`composite.rs`), started with the first one.
+    compositor: Mutex<Option<composite::Compositor>>,
 }
 
 struct Shared {
@@ -212,6 +217,7 @@ impl Player {
             mpv,
             shared,
             events: Some(events),
+            compositor: Mutex::new(None),
         })
     }
 
@@ -518,6 +524,26 @@ impl Player {
         let _ = self.command_async(&["set", "vf", filters]);
     }
 
+    /// Draws the picture from the main video and extra video tracks through a graph (mpv's
+    /// `lavfi-complex`), for the video editor's videos placed over the picture; `None` takes it
+    /// off and selects the main video again. Applied on a thread of its own, the latest call
+    /// winning. See `player/composite.rs`.
+    pub fn set_composite(&self, composite: Option<Composite>) {
+        let mut slot = self
+            .compositor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.is_none() {
+            if composite.is_none() {
+                return;
+            }
+            *slot = composite::Compositor::start(self.mpv.clone());
+        }
+        if let Some(c) = slot.as_ref() {
+            c.set(composite);
+        }
+    }
+
     /// Plays every file over and over (`loop-file`), for previews: they never run out.
     pub fn set_looping(&self, on: bool) {
         let _ = self.set_async("loop-file", if on { "inf" } else { "no" });
@@ -666,6 +692,16 @@ impl Player {
 
     fn load(&self, path: &str, how: &OpenOptions) {
         self.shared.end_hold.lock().unwrap().take();
+        // A composite belongs to the file it was made for (`lavfi-complex` would outlive it).
+        if let Some(c) = self
+            .compositor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            let _ = self.command_async(&["set", "lavfi-complex", ""]);
+            c.forget();
+        }
         {
             let mut load = self.shared.load();
             load.requested = Some(path.to_owned());
@@ -778,6 +814,13 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
+        // The composite thread stops first (it waits for mpv, which is about to quit).
+        drop(
+            self.compositor
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
         self.shared.shutdown.store(true, Ordering::SeqCst);
         // Wakes the event thread's wait_event.
         let _ = self.mpv.command("quit", &[]);
@@ -991,6 +1034,8 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
 
 #[cfg(test)]
 mod camcorder_tests;
+#[cfg(test)]
+mod composite_tests;
 
 #[cfg(test)]
 mod rotation_tests;
