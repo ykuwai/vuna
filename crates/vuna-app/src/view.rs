@@ -80,6 +80,10 @@ pub struct Cache {
     pub popup_key: RefCell<String>,
     /// Paths of the rows currently shown in the sidebar tree (index = row).
     pub tree_rows: RefCell<Vec<PathBuf>>,
+    /// The folders of the subfolder tiles as the window has them now (index = tile). A click
+    /// names a tile by its place in the window, which the page's own list may have changed
+    /// since (the totals came in and the tiles were put in Size order).
+    pub tile_paths: RefCell<Vec<PathBuf>>,
     /// Volumes of the rows currently shown in the sidebar's Devices section (index = row).
     pub device_rows: RefCell<Vec<vuna_volumes::VolumeId>>,
     /// Decoded Home thumbnails, so a sync doesn't reload PNGs.

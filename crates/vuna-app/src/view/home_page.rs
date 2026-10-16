@@ -226,6 +226,11 @@ pub(super) fn sync_history(app: &App) {
     let cards = build_cards(app, &home, &strings, loaded, &mut images, &mut photos);
     let (page_folders, playlist_tiles) =
         build_page_tiles(&home, &strings, loaded, library_photos, &mut images);
+    *app.view.tile_paths.borrow_mut() = if loaded {
+        home.page_folders.iter().map(|f| f.path.clone()).collect()
+    } else {
+        Vec::new()
+    };
     // The justified rows of the folder page: the cards to lay out (the ones folded away as "not
     // interested" are not in them), and where the photos' pictures go.
     let on_folder = loaded && matches!(app.page, Page::Folder(_));
@@ -444,6 +449,7 @@ fn patch_tiles(app: &App, home: &HomeData, strings: &Strings<'_>, photos: bool) 
     }
     let mut images = app.view.thumb_images.borrow_mut();
     let (tiles, _) = build_page_tiles(home, strings, true, photos, &mut images);
+    *app.view.tile_paths.borrow_mut() = home.page_folders.iter().map(|f| f.path.clone()).collect();
     for (row, tile) in tiles.into_iter().enumerate() {
         if vec.row_data(row).as_ref() != Some(&tile) {
             vec.set_row_data(row, tile);

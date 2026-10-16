@@ -474,7 +474,7 @@ impl App {
 
     /// A subfolder tile on the folder page.
     pub fn open_subfolder(&mut self, index: usize) {
-        let dir = self.with_home(|h| h.page_folders.get(index).map(|f| f.path.clone()));
+        let dir = self.view.tile_paths.borrow().get(index).cloned();
         if let Some(dir) = dir {
             self.show_page(crate::home::Page::Folder(dir));
         }

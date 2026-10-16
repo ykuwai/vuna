@@ -306,7 +306,7 @@ impl App {
             MenuKind::Tree => Target::Tree(self.view.tree_rows.borrow().get(first)?.clone()),
             // A subfolder tile on a folder page: the same actions as in the tree.
             MenuKind::Subfolder => {
-                Target::Tree(self.with_home(|h| h.page_folders.get(first).map(|f| f.path.clone()))?)
+                Target::Tree(self.view.tile_paths.borrow().get(first)?.clone())
             }
             MenuKind::VideoEdit => Target::VideoEdit(self.video_edit_listed(a)?),
             MenuKind::Playlist => Target::Playlist(self.playlist_at(first)?),
