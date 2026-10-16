@@ -1678,18 +1678,7 @@ export component EditPanel inherits Rectangle {
                 view-end: VideoEditState.view-end;
                 bars: MaskState.bars;
                 lanes: MaskState.lanes;
-                select(id) => {
-                    MaskState.select(id);
-                }
-                move-time(id, dt, lane) => {
-                    MaskState.move-time(id, dt, lane);
-                }
-                set-span(id, a, b) => {
-                    MaskState.set-span(id, a, b);
-                }
-                remove-key(id, i) => {
-                    MaskState.remove-key(id, i);
-                }
+                kind: 0;
             }
             if root.overlay-lanes > 0: LaneBars {
                 y: root.mask-lanes * strip.track-h - strip.scroll;
@@ -1701,18 +1690,7 @@ export component EditPanel inherits Rectangle {
                 bars: OverlayState.bars;
                 lanes: OverlayState.lanes;
                 fill: Theme.lane-overlay;
-                select(id) => {
-                    OverlayState.select(id);
-                }
-                move-time(id, dt, lane) => {
-                    OverlayState.move-time(id, dt, lane);
-                }
-                set-span(id, a, b) => {
-                    OverlayState.set-span(id, a, b);
-                }
-                remove-key(id, i) => {
-                    OverlayState.remove-key(id, i);
-                }
+                kind: 1;
                 context(id, x, y) => {
                     OverlayState.menu-x = x;
                     OverlayState.menu-y = y;

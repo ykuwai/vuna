@@ -8,7 +8,7 @@
 
 import { Theme, KeyFocus } from "theme.slint";
 import { Icons } from "icons.slint";
-import { LaneBar, PictureBox, PictureBoxes, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider } from "videolanes.slint";
+import { LaneBar, PictureBox, PictureBoxes, LaneState, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider } from "videolanes.slint";
 
 export global OverlayState {
     in property <[LaneBar]> bars;
@@ -35,16 +35,6 @@ export global OverlayState {
 
     // A video file at the playhead (a file dialog).
     callback add();
-    callback select(int);
-    // Moved along the strip by this many seconds (and to this lane, -1 the same), or given new
-    // ends.
-    callback move-time(int, float, int);
-    callback set-span(int, float, float);
-    // Dragged on the video to this rectangle (fractions of the picture) at the playhead.
-    callback moved(int, float, float, float, float);
-    // A double click on a motion point (the overlay, which point) removes it.
-    callback remove-key(int, int);
-    callback delete();
     callback set-opacity(float);
     callback set-radius(float);
     callback set-fit(int);
@@ -62,12 +52,7 @@ export component OverlayFrames inherits PictureBoxes {
     boxes: OverlayState.boxes;
     aspect: OverlayState.aspect;
     edge: Theme.lane-overlay-edge;
-    select(id) => {
-        OverlayState.select(id);
-    }
-    moved(id, x, y, w, h) => {
-        OverlayState.moved(id, x, y, w, h);
-    }
+    kind: 1;
 }
 
 // The chosen video's panel: where it goes, how its picture fills its rectangle, its sound,
@@ -144,7 +129,7 @@ export component OverlayInspector inherits Inspector {
             tip: @tr("Remove this video");
             clicked => {
                 OverlayState.menu-open = false;
-                OverlayState.delete();
+                LaneState.delete(1);
                 KeyFocus.focus();
             }
         }

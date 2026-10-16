@@ -322,7 +322,10 @@ impl Editor {
 
     /// The folder the video is in: relative paths of clips and overlays are taken against it.
     fn dir(&self) -> PathBuf {
-        self.path.parent().map(Path::to_path_buf).unwrap_or_default()
+        self.path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
     }
 
     /// Remembers the edit list next to the video (saved a moment later, once the changes stop).
@@ -974,6 +977,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     sound::wire(ui, app);
     tracks::wire(ui, app);
+    lanes::wire(ui, app);
     masks::wire(ui, app);
     overlays::wire(ui, app);
     tail::wire(ui, app);

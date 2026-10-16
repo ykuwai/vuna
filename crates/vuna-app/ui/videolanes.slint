@@ -49,6 +49,8 @@ export struct PictureBox {
 // it in time and up or down to another lane (above the top one is a new lane), by its ends to
 // change them; a right click asks for its panel at the pointer.
 export component LaneBars inherits Rectangle {
+    // Whose bars: the masks' (0) or the videos' over the picture (1), as `LaneState` says it.
+    in property <int> kind;
     in property <[LaneBar]> bars;
     in property <int> lanes;
     in property <float> view-start;
@@ -56,11 +58,6 @@ export component LaneBars inherits Rectangle {
     in property <length> lane-h: 16px;
     // The bars' colour.
     in property <color> fill: Theme.accent;
-    callback select(int);
-    // Moved by this many seconds and to this lane (-1: its own), or given new ends.
-    callback move-time(int, float, int);
-    callback set-span(int, float, float);
-    callback remove-key(int, int);
     // A right click: its panel at these window coordinates.
     callback context(int, length, length);
     property <float> span: max(0.001, root.view-end - root.view-start);
@@ -142,15 +139,15 @@ export component LaneBars inherits Rectangle {
                     bar-rect.dx = 0;
                     bar-rect.dy = 0;
                     if !bar.selected {
-                        root.select(bar.id);
+                        LaneState.select(root.kind, bar.id);
                     }
                     KeyFocus.focus();
                 }
                 if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
                     if bar-rect.mode == 1 && (abs(bar-rect.dx) > 2px || bar-rect.lane != bar.lane) {
-                        root.move-time(bar.id, abs(bar-rect.dx) > 2px ? root.secs(bar-rect.dx) : 0, bar-rect.lane != bar.lane ? bar-rect.lane : -1);
+                        LaneState.move-time(root.kind, bar.id, abs(bar-rect.dx) > 2px ? root.secs(bar-rect.dx) : 0, bar-rect.lane != bar.lane ? bar-rect.lane : -1);
                     } else if bar-rect.mode > 1 && abs(bar-rect.dx) > 2px {
-                        root.set-span(bar.id, bar-rect.s, bar-rect.e);
+                        LaneState.set-span(root.kind, bar.id, bar-rect.s, bar-rect.e);
                     }
                     bar-rect.end-drag();
                 }
@@ -160,7 +157,7 @@ export component LaneBars inherits Rectangle {
                 }
                 if ev.button == PointerEventButton.right && ev.kind == PointerEventKind.down {
                     if !bar.selected {
-                        root.select(bar.id);
+                        LaneState.select(root.kind, bar.id);
                     }
                     root.context(bar.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                     KeyFocus.focus();
@@ -192,7 +189,7 @@ export component LaneBars inherits Rectangle {
             }
             TouchArea {
                 double-clicked => {
-                    root.remove-key(bar.id, i);
+                    LaneState.remove-key(root.kind, bar.id, i);
                     KeyFocus.focus();
                 }
             }
@@ -204,6 +201,8 @@ export component LaneBars inherits Rectangle {
 // (Shift held when a corner is taken keeps the proportions). A change at another moment of one
 // that moves adds a motion point there.
 export component PictureBoxes inherits Rectangle {
+    // Whose boxes, as [`LaneBars`]'s `kind`.
+    in property <int> kind;
     in property <[PictureBox]> boxes;
     // Width over height of the picture as it is shown.
     in property <float> aspect: 1.7778;
@@ -211,9 +210,6 @@ export component PictureBoxes inherits Rectangle {
     in property <color> edge: Theme.accent;
     // Off while a click on the picture means something else (the masks' colour picker).
     in property <bool> enabled: true;
-    callback select(int);
-    // Dragged to this rectangle (fractions of the picture).
-    callback moved(int, float, float, float, float);
     // The picture inside the video's place: fitted, centred.
     out property <length> pw: min(root.width, root.height * root.aspect);
     out property <length> ph: root.pw / max(0.01, root.aspect);
@@ -262,7 +258,7 @@ export component PictureBoxes inherits Rectangle {
             self.dx = 0;
             self.dy = 0;
             if !b.selected {
-                root.select(b.id);
+                LaneState.select(root.kind, b.id);
             }
             KeyFocus.focus();
         }
@@ -274,7 +270,7 @@ export component PictureBoxes inherits Rectangle {
         }
         function finish(cancelled: bool) {
             if !cancelled && self.mode != 0 && (abs(self.dx) > 2px || abs(self.dy) > 2px) {
-                root.moved(b.id, min(self.left, self.right) / root.pw, min(self.top, self.bottom) / root.ph, abs(self.right - self.left) / root.pw, abs(self.bottom - self.top) / root.ph);
+                LaneState.moved(root.kind, b.id, min(self.left, self.right) / root.pw, min(self.top, self.bottom) / root.ph, abs(self.right - self.left) / root.pw, abs(self.bottom - self.top) / root.ph);
             }
             self.mode = 0;
             self.dx = 0;
@@ -389,6 +385,22 @@ export component Choice inherits RoundIconButton {
     icon-size: 18px;
     outlined: root.on;
     tint: root.on ? Theme.accent-ink : Theme.text-muted;
+}
+
+// What the window asks of a bar or a box of the masks (kind 0) or of the videos over the picture
+// (kind 1); edit_host/video/lanes.rs answers.
+export global LaneState {
+    callback select(int, int);
+    // Moved along the strip by this many seconds and to this lane (-1: its own), or given new
+    // ends.
+    callback move-time(int, int, float, int);
+    callback set-span(int, int, float, float);
+    // Dragged on the video to this rectangle (fractions of the picture) at the playhead.
+    callback moved(int, int, float, float, float, float);
+    // A double click on a motion point (the item, which point) removes it.
+    callback remove-key(int, int, int);
+    // The chosen one goes.
+    callback delete(int);
 }
 
 // One of a row of choices.

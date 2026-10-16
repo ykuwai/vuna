@@ -14,7 +14,7 @@
 //! **Colour picker.** It reads the frame at the playhead from the file with ffmpeg, upright as
 //! shown, on a worker thread: the player's own picture already has the masks on it.
 
-use super::lanes::{self, Kind, LaneUi, clear_lanes, picture_of, wire_lanes};
+use super::lanes::{self, Kind, LaneUi, clear_lanes, picture_of};
 use super::{App, Editor, find_tools};
 use crate::AppWindow;
 use crate::MaskState;
@@ -539,7 +539,6 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
 /// Connects the masks' callbacks of a window.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<MaskState>();
-    wire_lanes!(app, st, Kind::Mask);
     on!(app, st.on_add, |a| a.mask_add());
     on!(app, st.on_set_kind, |a, k| a
         .mask_change(move |m| m.kind = kind_for(k, m.kind)));
