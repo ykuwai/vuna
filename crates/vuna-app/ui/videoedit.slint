@@ -98,8 +98,7 @@ export global VideoEditState {
     in property <bool> cuts-move;
     // Why the whole video is made again when it was not asked for: 0 it was asked for (or it is
     // not), 1 its picture is not H.264 (`codec`), 2 interlaced, 3 Dolby Vision, 4 mirrored, 5 how
-    // its picture is stored, 6 this ffmpeg cannot copy it in pieces, 7 masks or videos over the
-    // picture on a video that cannot be copied in pieces.
+    // its picture is stored, 6 this ffmpeg cannot copy it in pieces.
     in property <int> reencode-why;
     in property <string> codec;
     // The advanced option to make the whole video again is on.

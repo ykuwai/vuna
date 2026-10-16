@@ -222,7 +222,6 @@ export component FolderToolbar inherits Rectangle {
     in property <int> base-sort;
     // The size of the thumbnails (a level, 0 the smallest) and the file names under photos.
     in property <int> thumb-level: 3;
-    in property <int> thumb-levels: 9;
     in property <bool> photo-names;
     // Whether the page lists the folders below too (D-132).
     in property <bool> include-subfolders;
@@ -324,7 +323,8 @@ export component FolderToolbar inherits Rectangle {
         ViewSwitch { }
         if root.sizable: ThumbSize {
             level: root.thumb-level;
-            levels: root.thumb-levels;
+            // The nine sizes of `photo::justified::SCALES`.
+            levels: 9;
             keys: root.kinds >= 2;
             picked(l) => {
                 root.set-thumb-level(l);
