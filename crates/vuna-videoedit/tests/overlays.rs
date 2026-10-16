@@ -1247,6 +1247,7 @@ fn every_overlay_chain_runs_in_ffmpeg() {
             height: hgt.parse().unwrap(),
             quarter_turns: turns,
             ten_bit: ten,
+            mirrored: false,
         };
         for clip in [&boxed, &moving, &stretched] {
             let s = overlay::Source {

@@ -313,3 +313,93 @@ fn other_codecs_and_exact_mode() {
     assert!(p.identity && p.masks.is_empty());
     assert_eq!(encoded_seconds(&p), 0.0);
 }
+
+/// No B frames, a keyframe every 60 frames, and the frame after each keyframe only 5 ms after
+/// it (a variable frame rate).
+fn vfr_index(frames: usize) -> MediaIndex {
+    let mut ix = index(frames, "h264");
+    ix.streams[0].has_b_frames = 0;
+    let mut pos = 48;
+    ix.packets[0] = (0..frames)
+        .map(|d| {
+            let pts = if d % GOP == 1 {
+                (d as i64 - 1) * FD + 150
+            } else {
+                d as i64 * FD
+            };
+            let p = Packet {
+                pts,
+                dts: pts,
+                duration: FD,
+                pos,
+                size: 3000,
+                key: d.is_multiple_of(GOP),
+            };
+            pos += 3000;
+            p
+        })
+        .collect();
+    ix.duration_secs = ix.media_secs(0, ix.presentation_end(0).unwrap());
+    ix
+}
+
+/// The source times of every frame the plan copies.
+fn copied_times(ix: &MediaIndex, p: &ExportPlan) -> Vec<f64> {
+    let mut out = Vec::new();
+    for piece in &p.video_pieces {
+        if let VideoPiece::Copy(r) = piece {
+            out.extend(
+                ix.packets[0][r.first..r.end]
+                    .iter()
+                    .filter(|k| r.pts_floor.is_none_or(|fl| k.pts >= fl))
+                    .map(|k| VTB.secs(k.pts)),
+            );
+        }
+    }
+    out
+}
+
+#[test]
+fn a_masked_frame_is_never_copied_with_a_variable_frame_rate() {
+    let ix = vfr_index(300);
+    let o = PlanOptions::default();
+    // The mask starts on the keyframe at frame 120 (4.004 s), whose next frame is 5 ms later:
+    // the clean end "at" the keyframe would copy the keyframe's frame.
+    let start = secs(120);
+    let p = plan_with_masks(&ix, &[(0.0, 100.0)], &o, &[mask(start, start + 1.0)]).unwrap();
+    for t in copied_times(&ix, &p) {
+        assert!(
+            t < start - MASK_SLACK || t >= start + 1.0 - MASK_SLACK,
+            "the frame at {t} is copied unmasked: {:?}",
+            p.video_pieces
+        );
+    }
+    // Only the keyframe's own GOP is made again, from the keyframe.
+    assert_eq!(encodes(&p)[0].0, start, "{:?}", p.video_pieces);
+    assert_contiguous(&p);
+}
+
+#[test]
+fn copying_resumes_only_after_the_last_masked_frame() {
+    let ix = index(600, "h264");
+    let o = PlanOptions::default();
+    // The mask ends 0.7 ms after the keyframe at frame 180: that frame is still masked (it is
+    // before `end - MASK_SLACK`), so copying may not start again there.
+    let key = secs(180);
+    let p = plan_with_masks(&ix, &[(0.0, 100.0)], &o, &[mask(5.0, key + 0.0007)]).unwrap();
+    for t in copied_times(&ix, &p) {
+        assert!(
+            t < 5.0 - MASK_SLACK || t >= key + 0.0007 - MASK_SLACK,
+            "the frame at {t} is copied unmasked: {:?}",
+            p.video_pieces
+        );
+    }
+    assert_eq!(frames_out(&ix, &p), (0..600).collect::<Vec<_>>());
+    // Ending right on the keyframe, the keyframe is not masked and copying starts there.
+    let p = plan_with_masks(&ix, &[(0.0, 100.0)], &o, &[mask(5.0, key)]).unwrap();
+    assert!(
+        (encodes(&p)[0].1 - key).abs() < 1e-9,
+        "{:?}",
+        p.video_pieces
+    );
+}

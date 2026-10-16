@@ -51,8 +51,8 @@ pub use audio::{
     TrackKind, db_to_percent, percent_to_db,
 };
 pub use backend::{
-    Backend, CancelFlag, ExportError, ExportRequest, ExportResult, Progress, Stage, VerifyProblem,
-    VerifyReport,
+    Backend, CancelFlag, ExportError, ExportOptions, ExportRequest, ExportResult, Progress, Stage,
+    VerifyProblem, VerifyReport,
 };
 pub use edl::{EditList, Segment};
 pub use ffmpeg::{Ffmpeg, RgbFrame};

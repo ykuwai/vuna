@@ -51,6 +51,10 @@ pub struct StreamInfo {
     pub color_range: Option<String>,
     /// Display matrix rotation in degrees as ffprobe reports it (counter clockwise).
     pub rotation: Option<f64>,
+    /// The display matrix mirrors the picture (its determinant is negative): ffprobe's
+    /// `rotation` is then that of the matrix read as if it did not (see `mask::Picture`).
+    #[serde(default)]
+    pub mirrored: bool,
     /// A Dolby Vision configuration record is present.
     pub dolby_vision: bool,
     pub sample_rate: Option<u32>,
@@ -350,6 +354,9 @@ fn parse_stream(s: &Value, pos: usize) -> StreamInfo {
             if let Some(r) = sd.get("rotation").and_then(num) {
                 info.rotation = Some(r);
             }
+            if let Some(m) = sd.get("displaymatrix").and_then(Value::as_str) {
+                info.mirrored = matrix_mirrors(m);
+            }
             if sd
                 .get("side_data_type")
                 .and_then(Value::as_str)
@@ -360,6 +367,17 @@ fn parse_stream(s: &Value, pos: usize) -> StreamInfo {
         }
     }
     info
+}
+
+/// Whether ffprobe's printed display matrix (nine numbers, each row after an `0000000N:`
+/// label) mirrors the picture: the determinant of its upper left 2x2 part is negative.
+fn matrix_mirrors(text: &str) -> bool {
+    let v: Vec<f64> = text
+        .split_whitespace()
+        .filter(|t| !t.ends_with(':'))
+        .filter_map(|t| t.parse::<f64>().ok())
+        .collect();
+    v.len() >= 5 && v[0] * v[4] - v[1] * v[3] < 0.0
 }
 
 fn parse_packets(streams: &[StreamInfo], text: &str) -> Vec<Vec<Packet>> {
@@ -472,6 +490,7 @@ stream_index=9|pts=1|dts=1|duration=1|size=1|pos=1|flags=K
         assert_eq!(v.has_b_frames, 2);
         assert_eq!(v.avg_frame_rate, Some((30000, 1001)));
         assert_eq!(v.rotation, Some(-90.0));
+        assert!(!v.mirrored);
         assert!(!v.dolby_vision);
         assert!(v.default && !v.attached_pic);
         assert_eq!(v.title.as_deref(), Some("Main"));
@@ -545,5 +564,14 @@ stream_index=9|pts=1|dts=1|duration=1|size=1|pos=1|flags=K
         assert_eq!(ix.start_secs, 0.0);
         assert_eq!(ix.frame_duration(), None);
         assert!(ix.keyframes().is_empty());
+    }
+
+    #[test]
+    fn a_mirroring_display_matrix_is_noticed() {
+        let hflip = "\n00000000:       -65536           0           0\n00000001:            0       65536           0\n00000002:            0           0  1073741824\n";
+        let turned = "\n00000000:            0       65536           0\n00000001:       -65536           0           0\n00000002:            0           0  1073741824\n";
+        assert!(matrix_mirrors(hflip));
+        assert!(!matrix_mirrors(turned));
+        assert!(!matrix_mirrors(""));
     }
 }

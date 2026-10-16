@@ -794,6 +794,9 @@ fn check_smart(index: &MediaIndex, v: usize) -> Result<(), PlanError> {
     if s.has_b_frames > 2 {
         return no(format!("the video reorders {} frames", s.has_b_frames));
     }
+    if s.mirrored {
+        return no("the video is mirrored by its display matrix".into());
+    }
     Ok(())
 }
 

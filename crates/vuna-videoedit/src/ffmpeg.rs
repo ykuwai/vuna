@@ -37,7 +37,7 @@ pub use run::{command, run_capture, run_ffmpeg, run_stream};
 pub use verify::verify;
 
 use crate::backend::{
-    Backend, CancelFlag, ExportError, ExportRequest, ExportResult, Progress, Stage,
+    Backend, CancelFlag, ExportError, ExportOptions, ExportRequest, ExportResult, Progress, Stage,
 };
 use crate::index::{Chapter, MediaIndex};
 use crate::leftovers::TempLedger;
@@ -249,6 +249,16 @@ impl Backend for Ffmpeg {
         progress: &mut dyn FnMut(Progress),
         cancel: &CancelFlag,
     ) -> Result<ExportResult, ExportError> {
+        self.export_with(request, &ExportOptions::default(), progress, cancel)
+    }
+
+    fn export_with(
+        &self,
+        request: &ExportRequest,
+        options: &ExportOptions,
+        progress: &mut dyn FnMut(Progress),
+        cancel: &CancelFlag,
+    ) -> Result<ExportResult, ExportError> {
         let started = Instant::now();
         let plan = &request.plan;
         let index = &*request.index;
@@ -346,8 +356,15 @@ impl Backend for Ffmpeg {
             fraction: 0.0,
         });
         match plan.precision {
+            Precision::Fast if !plan.masks.is_empty() || !plan.overlays.is_empty() => {
+                // A copy draws nothing: masks and overlays come with a smart or exact plan
+                // (`plan_with_masks`); never export a fast plan that has them.
+                return Err(ExportError::Unsupported(
+                    "masks and videos over the picture need a smart or exact export".into(),
+                ));
+            }
             Precision::Fast => {
-                let args = command::fast_args(
+                let mut args = command::fast_args(
                     plan,
                     index,
                     &request.source,
@@ -355,6 +372,7 @@ impl Backend for Ffmpeg {
                     &container,
                     chapters.as_deref(),
                 );
+                command::output_options(&mut args, options);
                 self.run(args, cancel, &mut |secs| {
                     progress(Progress {
                         stage: Stage::Copy,
@@ -363,7 +381,7 @@ impl Backend for Ffmpeg {
                 })?;
             }
             Precision::Exact => {
-                let args = command::exact_args(
+                let mut args = command::exact_args(
                     plan,
                     index,
                     &self.caps,
@@ -373,6 +391,7 @@ impl Backend for Ffmpeg {
                     chapters.as_deref(),
                 )
                 .map_err(ExportError::Unsupported)?;
+                command::output_options(&mut args, options);
                 self.run(args, cancel, &mut |secs| {
                     progress(Progress {
                         stage: Stage::Encode { piece: 1, of: 1 },
@@ -389,6 +408,7 @@ impl Backend for Ffmpeg {
                         dir: &dir,
                         out: &tmp,
                         chapters: chapters.as_deref(),
+                        options,
                     },
                     &mut files,
                     progress,

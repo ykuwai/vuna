@@ -454,6 +454,7 @@ mod tests {
             height: 360,
             quarter_turns: 0,
             ten_bit: false,
+            mirrored: false,
         }
     }
 

@@ -88,6 +88,7 @@ fn vf_of(m: &Mask) -> String {
         height: H as u32,
         quarter_turns: 0,
         ten_bit: false,
+        mirrored: false,
     };
     let chain = filter_chain(std::slice::from_ref(m), &pic, 0.0, None).expect("a chain");
     format!("@vunamasks:lavfi=graph=%{}%{chain}", chain.len())

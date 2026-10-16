@@ -261,6 +261,34 @@ pub(super) fn map_streams(
     }
 }
 
+/// The container tags that say where a video was recorded.
+const LOCATION_TAGS: &[&str] = &[
+    "location",
+    "location-eng",
+    "com.apple.quicktime.location.ISO6709",
+    "com.apple.quicktime.location.accuracy.horizontal",
+    "com.apple.quicktime.location.name",
+    "com.apple.quicktime.location.body",
+    "com.apple.quicktime.location.note",
+    "com.apple.quicktime.location.role",
+    "com.apple.quicktime.location.date",
+];
+
+/// Puts the output options of `options` in an argument list that ends with the output file
+/// (`-metadata key=` with nothing after `=` leaves the tag out).
+pub(super) fn output_options(args: &mut Vec<OsString>, options: &crate::backend::ExportOptions) {
+    if !options.strip_location {
+        return;
+    }
+    let at = args.len().saturating_sub(1);
+    let mut more: Vec<OsString> = Vec::new();
+    for tag in LOCATION_TAGS {
+        more.push("-metadata".into());
+        more.push(format!("{tag}=").into());
+    }
+    args.splice(at..at, more);
+}
+
 /// Container options and the output file.
 pub(super) fn finish(args: &mut Vec<OsString>, container: &Container, out: &Path) {
     if container.mp4_like {
@@ -487,7 +515,7 @@ fn exact_graph(
     video: usize,
     first_clip: usize,
     overlays: &ExactOverlays<'_>,
-) -> String {
+) -> Result<String, String> {
     let n = plan.kept.len();
     let audio = exact_audio(plan);
     let offset = index.start_secs;
@@ -509,14 +537,15 @@ fn exact_graph(
     }
     // Masks are drawn on the whole video first. ffmpeg has turned the frames upright, and with
     // `-copyts` their time is the source's own: media seconds plus the start.
-    let masked = crate::mask::labelled_chain(
+    let masked = crate::mask::try_labelled_chain(
         &plan.masks,
         &crate::mask::Picture::displayed(&index.streams[video]),
         -offset,
         None,
         &format!("[0:{video}]"),
         "[vmask]",
-    );
+    )
+    .map_err(|e| e.to_string())?;
     let video_input = match masked {
         Some(chain) => {
             g.push_str(&chain);
@@ -627,7 +656,7 @@ fn exact_graph(
             g.push_str(&format!(";[a{k}body][a{k}t{n}]concat=n=2:v=0:a=1[a{k}]"));
         }
     }
-    g
+    Ok(g)
 }
 
 /// The sound streams of an exact export in output order: the source's container indexes, the
@@ -679,7 +708,7 @@ pub(super) fn exact_args(
         &mut args,
         &[
             "-filter_complex",
-            &exact_graph(plan, index, video, first_clip, &overlays),
+            &exact_graph(plan, index, video, first_clip, &overlays)?,
         ],
     );
     push(&mut args, &["-map", "[v]"]);
