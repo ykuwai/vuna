@@ -258,7 +258,10 @@ fn the_floor_is_only_a_small_safety_whatever_the_box() {
     let (w, h) = (640, 360);
     // Blocks of at least 2 px and a blur of at least half a pixel, on any box.
     for (bw, bh) in [(w, h), (40, 40), (3840, 2160)] {
-        assert_eq!(strength_floor(&MaskKind::Mosaic { block: 0.0 }, bw, bh), 2.0);
+        assert_eq!(
+            strength_floor(&MaskKind::Mosaic { block: 0.0 }, bw, bh),
+            2.0
+        );
         assert_eq!(strength_floor(&MaskKind::Blur { sigma: 0.0 }, bw, bh), 0.5);
     }
     assert!(MaskKind::Mosaic { block: 1.0 }.is_weak(w, h));

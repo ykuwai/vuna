@@ -6,131 +6,39 @@
 //! read back from the export, the bottom left quarter is white and the bottom right black, so a
 //! picture turned the wrong way shows.
 
+mod common;
+
+use common::*;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Arc;
 use vuna_videoedit::mask::{MaskKey, Rect};
 use vuna_videoedit::overlay::{self, OverlayClip, preview_graph, preview_tracks};
 use vuna_videoedit::{
-    AudioClip, AudioTimeline, Backend, CancelFlag, ClipKind, ClipMode, ExportError, ExportPlan,
-    ExportRequest, ExportResult, Ffmpeg, Fit, Mask, MaskKind, MaskShape, MediaIndex, OverlayMedia,
-    Picture, PlanOptions, Precision, StreamKind, VideoPiece, plan_with_masks,
+    AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, ExportError, ExportPlan, Ffmpeg, Fit,
+    Mask, MaskKind, MaskShape, OverlayMedia, Picture, PlanOptions, Precision, VideoPiece,
 };
 
-const FPS: f64 = 30.0;
-const RATE: u32 = 48_000;
 /// Unchanged: below what re-encoding alone does.
 const SAME: f64 = 4.0;
 
-fn tools() -> Option<Ffmpeg> {
-    match Ffmpeg::locate(None) {
-        Ok(ff) if ff.caps.libx264 && ff.caps.aac => Some(ff),
-        Ok(_) => {
-            eprintln!("skipped: no libx264 or aac encoder");
-            None
-        }
-        Err(e) => {
-            eprintln!("skipped: {e}");
-            None
-        }
-    }
-}
-
-fn s(p: &Path) -> &str {
-    p.to_str().unwrap()
-}
-
-fn ffmpeg(ff: &Ffmpeg, args: &[&str]) {
-    let out = Command::new(&ff.ffmpeg)
-        .args(["-hide_banner", "-nostdin", "-v", "error", "-y"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "ffmpeg {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-fn ffmpeg_out(ff: &Ffmpeg, args: &[&str]) -> Vec<u8> {
-    let out = Command::new(&ff.ffmpeg)
-        .args(["-hide_banner", "-nostdin", "-v", "error"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "ffmpeg {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out.stdout
-}
-
-/// Fine waves that move every frame (the masks' test pattern).
-const PATTERN: &str = "nullsrc=s=160x90:r=30:d=20,\
-    geq=lum='128+90*sin(X*1.3+N*0.2)*sin(Y*1.1+N*0.05)':cb='128+40*sin(X*0.2)':cr=128,\
-    scale=640:360:flags=bicubic";
-
-/// The main video: 640x360 30 fps, 20 s, a keyframe every 2 s with two B frames, AAC (a 440 Hz
-/// tone, or silence); `rotation` a display rotation (counter clockwise degrees) or 0.
+/// The main video: 640x360 30 fps ([`PATTERN`]), 20 s ([`X264`]), AAC (a 440 Hz tone, or
+/// silence); `rotation` a display rotation (counter clockwise degrees) or 0.
 fn main_clip(ff: &Ffmpeg, dir: &Path, rotation: i32, silent: bool) -> PathBuf {
-    let base = dir.join("base.mp4");
     let sound = if silent {
         "anullsrc=r=48000:cl=stereo:d=20"
     } else {
         "sine=f=440:r=48000:d=20"
     };
-    ffmpeg(
+    let base = encode(
         ff,
-        &[
-            "-f",
-            "lavfi",
-            "-i",
-            PATTERN,
-            "-f",
-            "lavfi",
-            "-i",
-            sound,
-            "-t",
-            "20",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-g",
-            "60",
-            "-keyint_min",
-            "60",
-            "-sc_threshold",
-            "0",
-            "-bf",
-            "2",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            s(&base),
-        ],
+        &dir.join("base.mp4"),
+        &["-f", "lavfi", "-i", PATTERN, "-f", "lavfi", "-i", sound],
+        &["-t", "20", "-c:a", "aac"],
     );
     if rotation == 0 {
         return base;
     }
-    let out = dir.join("main.mp4");
-    ffmpeg(
-        ff,
-        &[
-            "-display_rotation",
-            &rotation.to_string(),
-            "-i",
-            s(&base),
-            "-c",
-            "copy",
-            s(&out),
-        ],
-    );
-    out
+    rotated(ff, &base, rotation, &dir.join("main.mp4"))
 }
 
 /// The overlay's picture: which frame it is in the top half, white and black below.
@@ -207,48 +115,20 @@ fn placed(ff: &Ffmpeg, file: &Path, at: f64, src: (f64, f64), rect: Rect) -> Ove
     o
 }
 
-struct Case {
-    plan: ExportPlan,
-    result: ExportResult,
-    index: MediaIndex,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn try_export(
-    ff: &Ffmpeg,
-    src: &Path,
-    out: &Path,
-    keep: &[(f64, f64)],
+fn options(
     precision: Precision,
-    masks: &[Mask],
     overlays: &[OverlayClip],
     audio: Option<AudioTimeline>,
-) -> Result<Case, ExportError> {
-    let index = Arc::new(ff.probe(src, &CancelFlag::new()).unwrap());
-    let options = PlanOptions {
+) -> PlanOptions {
+    PlanOptions {
         precision,
         overlays: overlays.to_vec(),
         audio,
         ..PlanOptions::default()
-    };
-    let plan = plan_with_masks(&index, keep, &options, masks).unwrap();
-    let request = ExportRequest {
-        source: src.to_path_buf(),
-        index,
-        plan: plan.clone(),
-        dest_dir: Some(out.to_path_buf()),
-        temps: Default::default(),
-    };
-    let result = ff.export(&request, &mut |_| {}, &CancelFlag::new())?;
-    let index = ff.probe(&result.path, &CancelFlag::new()).unwrap();
-    Ok(Case {
-        plan,
-        result,
-        index,
-    })
+    }
 }
 
-fn export(
+fn export_over(
     ff: &Ffmpeg,
     src: &Path,
     out: &Path,
@@ -257,73 +137,14 @@ fn export(
     masks: &[Mask],
     overlays: &[OverlayClip],
 ) -> Case {
-    try_export(ff, src, out, keep, precision, masks, overlays, None).unwrap()
-}
-
-/// Gray frames `n` (frame numbers) of the main video, upright as shown: width, height, frames.
-fn gray_frames(ff: &Ffmpeg, path: &Path, n: &[usize]) -> (usize, usize, Vec<Vec<u8>>) {
-    let select = n
-        .iter()
-        .map(|k| format!("eq(n\\,{k})"))
-        .collect::<Vec<_>>()
-        .join("+");
-    let raw = ffmpeg_out(
+    export(
         ff,
-        &[
-            "-i",
-            s(path),
-            "-map",
-            "0:v:0",
-            "-vf",
-            &format!("select='{select}',format=gray"),
-            "-fps_mode",
-            "passthrough",
-            "-f",
-            "rawvideo",
-            "-",
-        ],
-    );
-    let index = ff.probe(path, &CancelFlag::new()).unwrap();
-    let pic = Picture::coded(&index.streams[index.main_video().unwrap()]);
-    let (w, h) = pic.display_size();
-    let (w, h) = (w as usize, h as usize);
-    assert_eq!(raw.len(), w * h * n.len(), "frames {n:?}");
-    (w, h, raw.chunks(w * h).map(<[u8]>::to_vec).collect())
-}
-
-fn pixels(w: usize, h: usize, r: Rect) -> (usize, usize, usize, usize) {
-    let x0 = (r.x * w as f64) as usize;
-    let y0 = (r.y * h as f64) as usize;
-    let x1 = (((r.x + r.w) * w as f64) as usize).min(w);
-    let y1 = (((r.y + r.h) * h as f64) as usize).min(h);
-    (x0, y0, x1, y1)
-}
-
-/// Mean absolute difference of two gray frames over a region (fractions of the picture).
-fn diff(w: usize, h: usize, a: &[u8], b: &[u8], r: Rect) -> f64 {
-    let (x0, y0, x1, y1) = pixels(w, h, r);
-    let mut sum = 0u64;
-    let mut n = 0u64;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            sum += u64::from(a[y * w + x].abs_diff(b[y * w + x]));
-            n += 1;
-        }
-    }
-    sum as f64 / n.max(1) as f64
-}
-
-fn mean(w: usize, h: usize, a: &[u8], r: Rect) -> f64 {
-    let (x0, y0, x1, y1) = pixels(w, h, r);
-    let mut sum = 0u64;
-    let mut n = 0u64;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            sum += u64::from(a[y * w + x]);
-            n += 1;
-        }
-    }
-    sum as f64 / n.max(1) as f64
+        src,
+        out,
+        keep,
+        &options(precision, overlays, None),
+        masks,
+    )
 }
 
 /// Where an overlay of proportions `aspect`, contained in `rect`, shows on a `dw` x `dh`
@@ -371,59 +192,6 @@ fn assert_overlay(w: usize, h: usize, frame: &[u8], p: &(Rect, Rect, Rect), src:
     );
 }
 
-fn span(index: &MediaIndex, stream: usize) -> f64 {
-    let tb = index.streams[stream].time_base.unwrap();
-    let pk = &index.packets[stream];
-    let first = pk.iter().map(|p| p.pts).min().unwrap().max(0);
-    let end = pk.iter().map(|p| p.pts + p.duration).max().unwrap();
-    tb.secs(end - first)
-}
-
-fn assert_in_step(case: &Case) {
-    assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
-    let v = case.index.main_video().unwrap();
-    for a in (0..case.index.streams.len())
-        .filter(|&i| case.index.streams[i].kind == Some(StreamKind::Audio))
-    {
-        let d = (span(&case.index, a) - span(&case.index, v)).abs();
-        assert!(d < 0.05, "audio {d} s off");
-    }
-}
-
-fn decode_errors(ff: &Ffmpeg, path: &Path) -> String {
-    let out = Command::new(&ff.ffmpeg)
-        .args([
-            "-hide_banner",
-            "-v",
-            "error",
-            "-i",
-            s(path),
-            "-f",
-            "null",
-            "-",
-        ])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stderr)
-        .lines()
-        .filter(|l| !l.contains("non monotonically increasing dts"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Decoded frame hashes of the main video, one per frame.
-fn frame_hashes(ff: &Ffmpeg, path: &Path) -> Vec<String> {
-    let text = String::from_utf8(ffmpeg_out(
-        ff,
-        &["-i", s(path), "-map", "0:v:0", "-f", "framemd5", "-"],
-    ))
-    .unwrap();
-    text.lines()
-        .filter(|l| !l.starts_with('#'))
-        .map(|l| l.rsplit(',').next().unwrap().trim().to_string())
-        .collect()
-}
-
 fn encoded(plan: &ExportPlan) -> Vec<(f64, f64)> {
     plan.video_pieces
         .iter()
@@ -449,7 +217,7 @@ fn an_overlay_is_drawn_frame_for_frame_and_only_its_gops_are_made_again() {
     assert_eq!((o.media.width, o.media.height), (360, 640));
     assert!(o.media.has_audio);
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_over(
         &ff,
         &src,
         out.path(),
@@ -512,7 +280,7 @@ fn an_exact_export_draws_the_same() {
     let mut o = placed(&ff, &ov, 3.0, (2.0, 8.0), rect);
     o.fit = Fit::Stretch;
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_over(
         &ff,
         &src,
         out.path(),
@@ -556,7 +324,7 @@ fn a_still_stretch_of_a_screen_recording_holds_its_last_frame() {
     let out = tempfile::tempdir().unwrap();
     // 6 s to 8 s cut: the second part starts on the keyframe at 8 s, 3 s into the overlay's
     // still stretch, as a piece of its own.
-    let case = export(
+    let case = export_over(
         &ff,
         &src,
         out.path(),
@@ -608,7 +376,7 @@ fn turned_videos_are_shown_upright() {
     assert_eq!(o.media.display_size(), (360, 640));
     for precision in [Precision::Fast, Precision::Exact] {
         let out = tempfile::tempdir().unwrap();
-        let case = export(
+        let case = export_over(
             &ff,
             &src,
             out.path(),
@@ -674,7 +442,7 @@ fn two_overlays_stack_by_lane() {
     let inside_small = Rect::new(0.42, 0.33, 0.16, 0.14);
     let read = |list: &[OverlayClip]| {
         let out = tempfile::tempdir().unwrap();
-        let case = export(
+        let case = export_over(
             &ff,
             &src,
             out.path(),
@@ -726,17 +494,14 @@ fn an_overlay_a_mask_a_cut_and_a_take_together() {
         Rect::new(0.45, 0.4, 0.35, 0.3),
     );
     let out = tempfile::tempdir().unwrap();
-    let case = try_export(
+    let case = export(
         &ff,
         &src,
         out.path(),
         &[(0.0, 6.5), (9.3, 20.0)],
-        Precision::Smart,
+        &options(Precision::Smart, std::slice::from_ref(&o), Some(audio)),
         std::slice::from_ref(&black),
-        std::slice::from_ref(&o),
-        Some(audio),
-    )
-    .unwrap();
+    );
     assert_in_step(&case);
     assert_eq!(decode_errors(&ff, &case.result.path), "");
     assert!(case.plan.audio_mix.is_some());
@@ -796,7 +561,7 @@ fn an_overlay_past_the_end_plays_over_the_held_last_frame() {
     let o = placed(&ff, &ov, 17.0, (0.0, 6.0), rect);
     for precision in [Precision::Fast, Precision::Exact] {
         let out = tempfile::tempdir().unwrap();
-        let case = export(
+        let case = export_over(
             &ff,
             &src,
             out.path(),
@@ -887,17 +652,14 @@ fn the_overlays_sound_is_heard_with_its_picture() {
     assert!(overlay::has_sound(overlay::get(&list, id).unwrap(), &audio));
     for precision in [Precision::Fast, Precision::Exact] {
         let out = tempfile::tempdir().unwrap();
-        let case = try_export(
+        let case = export(
             &ff,
             &src,
             out.path(),
             &[(0.0, 100.0)],
-            precision,
+            &options(precision, &list, Some(audio.clone())),
             &[],
-            &list,
-            Some(audio.clone()),
-        )
-        .unwrap();
+        );
         assert_flash_and_beep(&ff, &case, precision);
     }
 }
@@ -962,12 +724,10 @@ fn a_missing_overlay_file_is_a_clear_error() {
     let err = try_export(
         &ff,
         &src,
-        out.path(),
+        Some(out.path()),
         &[(0.0, 100.0)],
-        Precision::Fast,
+        &options(Precision::Fast, std::slice::from_ref(&o), None),
         &[],
-        std::slice::from_ref(&o),
-        None,
     )
     .err()
     .expect("an error");
@@ -982,44 +742,12 @@ fn a_missing_overlay_file_is_a_clear_error() {
     );
 }
 
-/// One frame as mpv shows it, gray and upright, with the player's graph and overlay tracks.
-fn mpv_frame(ff: &Ffmpeg, src: &Path, extra: &[String], start: f64, dir: &Path) -> Vec<u8> {
-    let out = tempfile::tempdir_in(dir).unwrap();
-    let run = Command::new("mpv")
-        .args([
-            "--no-config",
-            "--really-quiet",
-            "--ao=null",
-            "--vo=image",
-            "--vo-image-format=png",
-            "--frames=1",
-            "--hr-seek=yes",
-        ])
-        .arg(format!("--start={start}"))
-        .arg(format!("--vo-image-outdir={}", out.path().display()))
-        .args(extra)
-        .arg(src)
-        .output()
-        .unwrap();
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    let png = out.path().join("00000001.png");
-    ffmpeg_out(
-        ff,
-        &["-i", s(&png), "-vf", "format=gray", "-f", "rawvideo", "-"],
-    )
-}
-
 /// The player draws what the export draws: the editor's overlay track (an EDL running ahead) and
 /// graph on a turned main video, with a mask under the overlay.
 #[test]
 fn the_players_graph_draws_what_the_export_draws() {
     let Some(ff) = tools() else { return };
-    if Command::new("mpv").arg("--version").output().is_err() {
-        eprintln!("skipped: no mpv");
+    if !has_mpv() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -1037,7 +765,7 @@ fn the_players_graph_draws_what_the_export_draws() {
         9.0,
         Rect::new(0.5, 0.4, 0.4, 0.3),
     );
-    let index = ff.probe(&src, &CancelFlag::new()).unwrap();
+    let index = index_of(&ff, &src);
     let pic = Picture::coded(&index.streams[index.main_video().unwrap()]);
     let tracks = preview_tracks(std::slice::from_ref(&o));
     let graph = preview_graph(
@@ -1053,7 +781,7 @@ fn the_players_graph_draws_what_the_export_draws() {
         format!("--lavfi-complex={graph}"),
     ];
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_over(
         &ff,
         &src,
         out.path(),
@@ -1101,7 +829,7 @@ fn a_moving_overlay_follows_its_keyframes() {
     let middle = o.rect_at(6.0);
     for precision in [Precision::Fast, Precision::Exact] {
         let out = tempfile::tempdir().unwrap();
-        let case = export(
+        let case = export_over(
             &ff,
             &src,
             out.path(),
@@ -1132,7 +860,7 @@ fn an_overlay_shorter_than_its_slot_goes_when_it_ends() {
     let o = placed(&ff, &ov, 1.0, (0.0, 18.0), rect);
     for precision in [Precision::Fast, Precision::Exact] {
         let out = tempfile::tempdir().unwrap();
-        let case = export(
+        let case = export_over(
             &ff,
             &src,
             out.path(),
@@ -1175,7 +903,7 @@ fn a_moving_rounded_mask_under_an_overlay() {
     m.insert_key(5.0, a0);
     m.insert_key(8.0, a1);
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_over(
         &ff,
         &src,
         out.path(),

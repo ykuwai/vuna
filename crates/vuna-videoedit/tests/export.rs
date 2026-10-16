@@ -1,6 +1,9 @@
 //! End to end exports with a real ffmpeg on synthetic clips made here with lavfi. A test skips
 //! itself (with a note on stderr) when ffmpeg or an encoder it needs is missing.
 
+mod common;
+
+use common::*;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,69 +11,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use vuna_videoedit::{
-    Backend, CancelFlag, ExportError, ExportPlan, ExportRequest, ExportResult, Ffmpeg, MediaIndex,
-    NO_TS, PlanOptions, Precision, StreamKind, VideoPiece, plan,
+    Backend, CancelFlag, ExportError, ExportRequest, Ffmpeg, MediaIndex, NO_TS, PlanOptions,
+    Precision, StreamKind, VideoPiece, plan,
 };
-
-fn tools() -> Option<Ffmpeg> {
-    match Ffmpeg::locate(None) {
-        Ok(ff) => Some(ff),
-        Err(e) => {
-            eprintln!("skipped: {e}");
-            None
-        }
-    }
-}
-
-/// Like [`tools`], and the encoders in `needs` must exist (`libx264`, `libx265`, `aac`).
-fn tools_with(needs: &[&str]) -> Option<Ffmpeg> {
-    let ff = tools()?;
-    for n in needs {
-        let ok = match *n {
-            "libx264" => ff.caps.libx264,
-            "libx265" => ff.caps.libx265,
-            "aac" => ff.caps.aac,
-            "libopus" => ff.caps.libopus,
-            _ => false,
-        };
-        if !ok {
-            eprintln!("skipped: no {n} encoder");
-            return None;
-        }
-    }
-    Some(ff)
-}
-
-fn s(p: &Path) -> &str {
-    p.to_str().unwrap()
-}
-
-/// Runs ffmpeg quietly and panics with its messages when it fails.
-fn ffmpeg(ff: &Ffmpeg, args: &[&str]) {
-    let out = Command::new(&ff.ffmpeg)
-        .args(["-hide_banner", "-nostdin", "-v", "error", "-y"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "ffmpeg {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-fn ffmpeg_text(ff: &Ffmpeg, args: &[&str]) -> (bool, String, String) {
-    let out = Command::new(&ff.ffmpeg)
-        .args(["-hide_banner", "-nostdin"])
-        .args(args)
-        .output()
-        .unwrap();
-    (
-        out.status.success(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
 
 const CHAPTERS: &str = ";FFMETADATA1\n\
 [CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=5000\ntitle=One\n\
@@ -86,8 +29,9 @@ fn long_gop(ff: &Ffmpeg, dir: &Path, secs: u32) -> PathBuf {
     let out = dir.join("clip.mp4");
     let video = format!("testsrc2=s=640x360:r=30:d={secs}");
     let audio = format!("sine=f=440:r=48000:d={secs}");
-    ffmpeg(
+    encode(
         ff,
+        &base,
         &[
             "-f",
             "lavfi",
@@ -107,50 +51,10 @@ fn long_gop(ff: &Ffmpeg, dir: &Path, secs: u32) -> PathBuf {
             "2",
             "-map_chapters",
             "2",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-g",
-            "60",
-            "-keyint_min",
-            "60",
-            "-sc_threshold",
-            "0",
-            "-bf",
-            "2",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            s(&base),
         ],
+        &["-c:a", "aac", "-b:a", "128k"],
     );
-    ffmpeg(
-        ff,
-        &[
-            "-display_rotation",
-            "90",
-            "-i",
-            s(&base),
-            "-c",
-            "copy",
-            s(&out),
-        ],
-    );
-    out
-}
-
-fn index_of(ff: &Ffmpeg, path: &Path) -> MediaIndex {
-    ff.probe(path, &CancelFlag::new()).unwrap()
-}
-
-struct Case {
-    plan: ExportPlan,
-    result: ExportResult,
-    index: MediaIndex,
+    rotated(ff, &base, 90, &out)
 }
 
 fn export_with(
@@ -161,54 +65,22 @@ fn export_with(
     precision: Precision,
     tweak: impl FnOnce(&mut PlanOptions),
 ) -> Result<Case, ExportError> {
-    let index = Arc::new(index_of(ff, src));
     let mut options = PlanOptions {
         precision,
         ..PlanOptions::default()
     };
     tweak(&mut options);
-    let plan = plan(&index, keep, &options).unwrap();
-    let request = ExportRequest {
-        source: src.to_path_buf(),
-        index,
-        plan: plan.clone(),
-        dest_dir: dest.map(Path::to_path_buf),
-        temps: Default::default(),
-    };
-    let mut fractions: Vec<f64> = Vec::new();
-    let result = ff.export(
-        &request,
-        &mut |p| fractions.push(p.fraction),
-        &CancelFlag::new(),
-    )?;
-    assert!(
-        fractions.windows(2).all(|w| w[0] <= w[1]),
-        "progress went backwards: {fractions:?}"
-    );
-    assert_eq!(fractions.last(), Some(&1.0));
-    let index = index_of(ff, &result.path);
-    Ok(Case {
-        plan,
-        result,
-        index,
-    })
+    try_export(ff, src, dest, keep, &options, &[])
 }
 
-fn export(ff: &Ffmpeg, src: &Path, dest: &Path, keep: &[(f64, f64)], precision: Precision) -> Case {
+fn export_cut(
+    ff: &Ffmpeg,
+    src: &Path,
+    dest: &Path,
+    keep: &[(f64, f64)],
+    precision: Precision,
+) -> Case {
     export_with(ff, src, Some(dest), keep, precision, |_| {}).unwrap()
-}
-
-/// What ffmpeg says when it decodes the whole file (nothing, for a clean file).
-fn decode_errors(ff: &Ffmpeg, path: &Path) -> String {
-    let (_, _, err) = ffmpeg_text(ff, &["-v", "error", "-i", s(path), "-f", "null", "-"]);
-    // Newer ffmpeg versions make the null muxer complain about dts that step back by a frame in
-    // a file with B-frames; that is about the muxer it is given, not about the file's pictures.
-    err.lines()
-        .filter(|l| !l.contains("non monotonically increasing dts to muxer"))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .trim()
-        .to_string()
 }
 
 /// The display rotation of the main video of `path`, as ffprobe reports it (signed).
@@ -219,22 +91,6 @@ fn rotation_of(ff: &Ffmpeg, path: &Path) -> Option<f64> {
 
 fn video_of(index: &MediaIndex) -> usize {
     index.main_video().expect("a video stream")
-}
-
-fn kind_streams(index: &MediaIndex, kind: StreamKind) -> Vec<usize> {
-    (0..index.streams.len())
-        .filter(|&i| index.streams[i].kind == Some(kind))
-        .collect()
-}
-
-/// Presentation span of a stream in seconds.
-fn span(index: &MediaIndex, stream: usize) -> f64 {
-    let tb = index.streams[stream].time_base.unwrap();
-    let pk = &index.packets[stream];
-    // Encoder priming before time 0 is not part of the programme.
-    let first = pk.iter().map(|p| p.pts).min().unwrap().max(0);
-    let end = pk.iter().map(|p| p.pts + p.duration).max().unwrap();
-    tb.secs(end - first)
 }
 
 fn assert_clean_output(ff: &Ffmpeg, case: &Case) {
@@ -264,7 +120,7 @@ fn assert_clean_output(ff: &Ffmpeg, case: &Case) {
 
 fn assert_av_in_step(case: &Case) {
     let v = video_of(&case.index);
-    for a in kind_streams(&case.index, StreamKind::Audio) {
+    for a in streams_of(&case.index, StreamKind::Audio) {
         let d = (span(&case.index, a) - span(&case.index, v)).abs();
         let packet = case.index.streams[a]
             .time_base
@@ -301,7 +157,7 @@ fn fast_cut_of_the_middle() {
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
     // Remove 7 s to 13 s. The second part starts on the keyframe at 12 s.
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -355,7 +211,7 @@ fn two_separate_parts(precision: Precision, tolerance: f64) {
     let src = long_gop(&ff, dir.path(), 20);
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -447,7 +303,7 @@ fn exact_cut_of_the_middle() {
     let src = long_gop(&ff, dir.path(), 20);
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -478,7 +334,7 @@ fn smart_cut_of_the_middle() {
         return;
     }
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -523,7 +379,7 @@ fn decoded_frames(ff: &Ffmpeg, path: &Path) -> usize {
 
 fn smart_case(ff: &Ffmpeg, src: &Path, keep: &[(f64, f64)], expect_encodes: usize) {
     let out = tempfile::tempdir().unwrap();
-    let case = export(ff, src, out.path(), keep, Precision::Smart);
+    let case = export_cut(ff, src, out.path(), keep, Precision::Smart);
     let encodes = case
         .plan
         .video_pieces
@@ -627,7 +483,7 @@ fn rotated_video_keeps_one_orientation_in_every_mode() {
         if ff.supports(precision, &index).is_err() {
             continue;
         }
-        let case = export(&ff, &src, out.path(), &keep, precision);
+        let case = export_cut(&ff, &src, out.path(), &keep, precision);
         if precision == Precision::Smart {
             assert!(
                 case.plan
@@ -645,11 +501,9 @@ fn rotated_video_keeps_one_orientation_in_every_mode() {
 
 /// Packet lines (`dts pts duration size hash`) of one stream in copy mode.
 fn packet_lines(ff: &Ffmpeg, path: &Path, map: &str) -> Vec<String> {
-    let (ok, text, err) = ffmpeg_text(
+    let text = ffmpeg_out(
         ff,
         &[
-            "-v",
-            "error",
             "-i",
             s(path),
             "-map",
@@ -661,8 +515,8 @@ fn packet_lines(ff: &Ffmpeg, path: &Path, map: &str) -> Vec<String> {
             "-",
         ],
     );
-    assert!(ok, "{err}");
-    text.lines()
+    String::from_utf8_lossy(&text)
+        .lines()
         .filter(|l| !l.starts_with('#'))
         .map(|l| {
             let f: Vec<&str> = l.split(',').map(str::trim).collect();
@@ -680,7 +534,7 @@ fn identity_equals_a_plain_copy() {
     let src = long_gop(&ff, dir.path(), 10);
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export(&ff, &src, out.path(), &[(0.0, 100.0)], Precision::Fast);
+    let case = export_cut(&ff, &src, out.path(), &[(0.0, 100.0)], Precision::Fast);
     assert!(case.plan.identity);
     let plain = out.path().join("plain.mp4");
     ffmpeg(
@@ -716,7 +570,7 @@ fn trimming_only_the_end_keeps_the_start_bit_for_bit() {
     let src = long_gop(&ff, dir.path(), 20);
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export(&ff, &src, out.path(), &[(0.0, 9.0)], Precision::Fast);
+    let case = export_cut(&ff, &src, out.path(), &[(0.0, 9.0)], Precision::Fast);
     assert_clean_output(&ff, &case);
     source_unchanged(&src, &before);
     let plain = packet_lines(&ff, &src, "0:v:0");
@@ -792,7 +646,7 @@ fn mkv_with_two_audio_tracks_and_subtitles() {
     );
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -800,29 +654,29 @@ fn mkv_with_two_audio_tracks_and_subtitles() {
         Precision::Fast,
     );
     assert_eq!(case.result.path.extension().unwrap(), "mkv");
-    assert_eq!(kind_streams(&case.index, StreamKind::Audio).len(), 2);
-    let subs = kind_streams(&case.index, StreamKind::Subtitle);
+    assert_eq!(streams_of(&case.index, StreamKind::Audio).len(), 2);
+    let subs = streams_of(&case.index, StreamKind::Subtitle);
     assert_eq!(subs.len(), 1);
     // Events starting inside the kept parts survive, the others do not.
     let n = case.index.packets[subs[0]].len();
     assert!((6..=8).contains(&n), "{n} subtitle events");
     assert_clean_output(&ff, &case);
-    for a in kind_streams(&case.index, StreamKind::Audio) {
+    for a in streams_of(&case.index, StreamKind::Audio) {
         let v = video_of(&case.index);
         assert!((span(&case.index, a) - span(&case.index, v)).abs() < 0.07);
     }
     source_unchanged(&src, &before);
 
     // Exact mode keeps both audio tracks and the subtitles too.
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
         &[(0.0, 5.0), (11.0, 20.0)],
         Precision::Exact,
     );
-    assert_eq!(kind_streams(&case.index, StreamKind::Audio).len(), 2);
-    assert_eq!(kind_streams(&case.index, StreamKind::Subtitle).len(), 1);
+    assert_eq!(streams_of(&case.index, StreamKind::Audio).len(), 2);
+    assert_eq!(streams_of(&case.index, StreamKind::Subtitle).len(), 1);
     assert_clean_output(&ff, &case);
 }
 
@@ -865,7 +719,7 @@ fn mpeg_ts_with_ac3() {
     );
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -876,11 +730,11 @@ fn mpeg_ts_with_ac3() {
     assert_clean_output(&ff, &case);
     let v = video_of(&case.index);
     assert!((span(&case.index, v) - 13.0).abs() <= 2.0);
-    let a = kind_streams(&case.index, StreamKind::Audio)[0];
+    let a = streams_of(&case.index, StreamKind::Audio)[0];
     assert!((span(&case.index, a) - span(&case.index, v)).abs() < 0.07);
 
     // Exact mode on a source whose time starts at 1.4 s: the cut is still where it was asked.
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -891,13 +745,13 @@ fn mpeg_ts_with_ac3() {
     assert_clean_output(&ff, &case);
     // The new AAC track carries its priming and padding (a frame each) inside the file.
     let v = video_of(&case.index);
-    let a = kind_streams(&case.index, StreamKind::Audio)[0];
+    let a = streams_of(&case.index, StreamKind::Audio)[0];
     assert!((span(&case.index, a) - span(&case.index, v)).abs() < 0.05);
     let frames = decoded_frames(&ff, &case.result.path);
     assert!(frames.abs_diff(13 * 30) <= 1, "{frames} frames");
 
     // Smart mode on the same file: a re-encoded head and tail, the rest copied.
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -954,7 +808,7 @@ fn m2ts_keeps_its_packet_size_and_extension() {
     assert_eq!(fs::metadata(&src).unwrap().len() % 192, 0);
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -1002,7 +856,7 @@ fn program_streams_are_written_as_mkv() {
     );
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -1057,7 +911,7 @@ fn webm_stays_webm_when_it_can() {
     );
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -1066,7 +920,7 @@ fn webm_stays_webm_when_it_can() {
     );
     assert_eq!(case.result.path.extension().unwrap(), "webm");
     assert_clean_output(&ff, &case);
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -1148,7 +1002,7 @@ fn hevc_open_gop_inner_cut_decodes_cleanly() {
     );
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -1161,7 +1015,7 @@ fn hevc_open_gop_inner_cut_decodes_cleanly() {
     assert_eq!(case.index.streams[v].codec, "hevc");
 
     // Exact mode encodes 10 bit HEVC again, with the hvc1 tag.
-    let case = export(
+    let case = export_cut(
         &ff,
         &src,
         out.path(),
@@ -1326,11 +1180,11 @@ fn variable_frame_rate_cuts_cleanly() {
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
     for precision in [Precision::Fast, Precision::Smart, Precision::Exact] {
-        let case = export(&ff, &src, out.path(), &[(0.0, 5.0), (9.3, 20.0)], precision);
+        let case = export_cut(&ff, &src, out.path(), &[(0.0, 5.0), (9.3, 20.0)], precision);
         assert_clean_output(&ff, &case);
         // Uneven frame lengths: audio and video end within a packet and a frame of each other.
         let v = video_of(&case.index);
-        for a in kind_streams(&case.index, StreamKind::Audio) {
+        for a in streams_of(&case.index, StreamKind::Audio) {
             let d = span(&case.index, a) - span(&case.index, v);
             assert!(d.abs() < 0.06, "{precision:?}: audio is {d} s off");
         }
