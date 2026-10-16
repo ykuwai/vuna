@@ -10,7 +10,7 @@
 
 `info.svg` is drawn by hand in the same style (a ring, a stem and a dot), not taken from the package.
 
-The video editor's icons are drawn by hand in the same style and licence: `cut.svg` (scissors), `trim-start.svg` and `trim-end.svg` (a bracket with an arrow), `keyframe-prev.svg` and `keyframe-next.svg` (a chevron and a diamond), `hatch.svg` (the stripes over a removed part), `keep-only.svg` (a filled block between two outlined ones) and `invert.svg` (the same with filled and outlined swapped). `redo.svg` is `undo.svg` mirrored with a transform.
+The video editor's icons are drawn by hand in the same style and licence: `cut.svg` (scissors), `trim-start.svg` and `trim-end.svg` (a bracket with an arrow), `hatch.svg` (the stripes over a removed part), `keep-only.svg` (a filled block between two outlined ones) and `invert.svg` (the same with filled and outlined swapped). `redo.svg` is `undo.svg` mirrored with a transform.
 
 The photo editor's icons are drawn by hand in the same style and licence: `crop.svg` (two corners), `rotate-left.svg` and `rotate-right.svg` (an arc with an arrow), `flip.svg` and `flip-vertical.svg` (a triangle and its mirror image across a dashed line), `compare.svg` (a frame half filled), `auto-fix.svg` (a wand and sparks), `swap-aspect.svg` (a tall and a wide frame), `reset.svg` (a circle back to its start).
 
@@ -38,7 +38,7 @@ The video editor's masks are drawn by hand in the same style and licence: `mask-
 
 `sound-add.svg` (drawn here from the Material Symbols note glyph and a plus, same licence) is the video editor's "add a sound file" button.
 
-The video editor's videos placed over the picture are drawn by hand in the same style and licence: `video-add.svg` (a frame with a small filled picture in its corner and a plus, the "add a video over the picture" button), `place-full.svg`, `place-left.svg`, `place-right.svg`, `place-bottom-right.svg`, `place-bottom-left.svg`, `place-top-right.svg` and `place-top-left.svg` (a frame with the place filled), `fit-contain.svg` (a narrow block inside a frame), `fit-cover.svg` (a block running past the frame), `fit-stretch.svg` (a two-headed arrow across a frame) and `motion.svg` (two diamonds joined by dots, moving with keyframes).
+The video editor's videos placed over the picture are drawn by hand in the same style and licence: `video-add.svg` (a frame with a small filled picture in its corner and a plus, the "add a video over the picture" button), `place-full.svg`, `place-left.svg`, `place-right.svg`, `place-bottom-right.svg`, `place-bottom-left.svg`, `place-top-right.svg` and `place-top-left.svg` (a frame with the place filled), `fit-contain.svg` (a narrow block inside a frame), `fit-cover.svg` (a block running past the frame), `fit-stretch.svg` (a two-headed arrow across a frame) and `motion.svg` (two diamonds joined by dots, moving along motion points).
 
 `settings-voice.svg` (the microphone settings button of the video editor) is the Material Symbols `mic_gear` glyph (filled), same licence.
 
