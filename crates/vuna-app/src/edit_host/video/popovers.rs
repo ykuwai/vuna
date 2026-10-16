@@ -104,12 +104,33 @@ impl Editor {
 }
 
 impl App {
-    /// On every sync of the editor in front: a panel that has just opened closes the others.
-    pub(super) fn popovers_sync(&mut self) {
+    /// Whether the window has the microphone settings and a track's menu open.
+    fn window_popovers(&self) -> (bool, bool) {
         let ui = self.ui();
         let sound = ui.global::<VideoSoundState>();
-        let overlays = ui.global::<OverlayState>();
-        let (mic, menu) = (sound.get_settings_open(), sound.get_track_menu() != -2);
+        (sound.get_settings_open(), sound.get_track_menu() != -2)
+    }
+
+    /// Closes panel `p`: the editor's part and the window's.
+    fn close_popover(&mut self, p: Popover) {
+        let ui = self.ui();
+        match p {
+            Popover::MicSettings => {
+                ui.global::<VideoSoundState>().set_settings_open(false);
+                self.mic_test(false);
+            }
+            Popover::TrackMenu => ui.global::<VideoSoundState>().set_track_menu(-2),
+            Popover::OverlayInspector => ui.global::<OverlayState>().set_menu_open(false),
+            Popover::Export | Popover::Volume | Popover::MaskInspector => {}
+        }
+        if let Some(e) = self.front_editor_mut() {
+            e.close_popover(p);
+        }
+    }
+
+    /// On every sync of the editor in front: a panel that has just opened closes the others.
+    pub(super) fn popovers_sync(&mut self) {
+        let (mic, menu) = self.window_popovers();
         let Some(e) = self.front_editor_mut() else {
             return;
         };
@@ -117,19 +138,33 @@ impl App {
         // A volume button opens its slider on hover only while no other panel is open (a click
         // opens it all the same, and closes the others).
         let others = e.popovers_seen.iter().any(|p| *p != Popover::Volume);
-        if closed.contains(&Popover::MicSettings) {
-            sound.set_settings_open(false);
-            self.mic_test(false);
+        for p in closed {
+            // The editor's part is closed already.
+            if matches!(p, Popover::MicSettings | Popover::TrackMenu | Popover::OverlayInspector) {
+                self.close_popover(p);
+            }
         }
-        if closed.contains(&Popover::TrackMenu) {
-            sound.set_track_menu(-2);
-        }
-        if closed.contains(&Popover::OverlayInspector) {
-            overlays.set_menu_open(false);
-        }
+        let ui = self.ui();
+        let sound = ui.global::<VideoSoundState>();
         if sound.get_panel_open() != others {
             sound.set_panel_open(others);
         }
+    }
+
+    /// Esc: the open panel closes (the export sheet as the editor's own, see `video_edit_escape`).
+    /// `true` when one was open.
+    pub(super) fn escape_popover(&mut self) -> bool {
+        let (mic, menu) = self.window_popovers();
+        let Some(e) = self.front_editor() else {
+            return false;
+        };
+        let open = e.open_popovers(mic, menu);
+        let Some(p) = open.into_iter().rev().find(|p| *p != Popover::Export) else {
+            return false;
+        };
+        self.close_popover(p);
+        self.video_edit_sync();
+        true
     }
 }
 
