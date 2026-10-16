@@ -55,6 +55,13 @@ export struct SidebarFolder {
     has-children: bool,
 }
 
+// A row of the sidebar's pages under Home (sidebar_layout.rs): a page, or the "More" row.
+export struct SidebarSlot {
+    id: int,             // the page, -1 for the "More" row
+    more: bool,          // listed under "More"
+    pos: int,            // its place in its own list
+}
+
 // A removable volume in the sidebar's Devices section (D-085).
 export struct SidebarDevice {
     name: string,        // the volume's label, or the text for an unnamed one

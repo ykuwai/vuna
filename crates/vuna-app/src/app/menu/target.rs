@@ -92,6 +92,8 @@ pub enum Target {
     Selection(Vec<(PathBuf, crate::selection::Kind)>),
     /// The empty part of a folder page, or its new folder button: the folder on show.
     FolderPage(PathBuf),
+    /// A page of the sidebar under Home, or (None) its "More" row.
+    SidebarNav(Option<crate::sidebar_layout::NavId>),
 }
 
 /// What the text typed into the menu is for.
@@ -330,6 +332,7 @@ impl App {
                 self.with_home(|h| h.playlists.iter().map(|p| p.id).collect()),
             ),
             MenuKind::CreatePlaylist => Target::CreatePlaylist,
+            MenuKind::SidebarNav => self.sidebar_nav_target(a)?,
             MenuKind::RailFolders => Target::RailFolders(self.saved_dirs()),
             MenuKind::Device => Target::Device(self.device_at(first)?.id),
             MenuKind::RailDevices => {
@@ -378,6 +381,7 @@ impl App {
             | Target::RailPlaylists(_)
             | Target::RailDevices(_)
             | Target::Selection(_)
+            | Target::SidebarNav(_)
             | Target::CreatePlaylist => None,
         }
     }
@@ -593,6 +597,7 @@ impl App {
             Target::HomeFolder(_) => {
                 let Some(dir) = path else { return Vec::new() };
                 let mut items = vec![
+            Target::SidebarNav(id) => self.sidebar_nav_items(*id),
                     item(MenuAction::OpenFolder),
                     item(MenuAction::OpenFolderNewTab),
                 ];

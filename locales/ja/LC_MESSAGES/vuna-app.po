@@ -2130,6 +2130,18 @@ msgid "New tab"
 msgstr "新しいタブ"
 
 msgctxt "ContextMenu"
+msgid "Move to More"
+msgstr "「その他」に移動"
+
+msgctxt "ContextMenu"
+msgid "Move to the sidebar"
+msgstr "サイドバーに移動"
+
+msgctxt "ContextMenu"
+msgid "Reset the sidebar layout"
+msgstr "サイドバーの配置を初期状態に戻す"
+
+msgctxt "ContextMenu"
 msgid "Show tabs on the left"
 msgstr "タブを左に表示"
 

@@ -7,7 +7,7 @@ import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, NavTouch, RoundIconButton } from "buttons.slint";
 import { VideoDrag } from "preview.slint";
 import { VideoEditsState } from "videoeditsstate.slint";
-import { SidebarDevice, SidebarFolder } from "types.slint";
+import { SidebarDevice, SidebarFolder, SidebarSlot } from "types.slint";
 import { Scrollbar } from "scrollbar.slint";
 
 export struct SidebarPlaylist {
@@ -36,6 +36,17 @@ component NavItem inherits Rectangle {
     in property <bool> quiet;
     // A small mark at the right end of the row (the open or closed state of "More").
     in property <image> trailing;
+    // A row the user can drag to another place in the sidebar (see AppSidebar.nav-slots).
+    in property <bool> draggable;
+    // It is the one being carried: left dimmed where it was.
+    in property <bool> lifted;
+    // Where a carried row would land relative to this one: 0 not here, 1 above it, 2 below it.
+    in property <int> hint;
+    callback drag(length, length);          // the pointer, window coordinates, while carried
+    callback drop;                          // let go
+    callback drag-cancel;                   // the press was taken away
+    property <bool> dragging;
+    property <bool> dropped;
     height: 40px;
     // Folded away (the rail's buttons without anything to list): a button of no height still
     // draws a sliver of its icon.
@@ -45,6 +56,7 @@ component NavItem inherits Rectangle {
     background: root.drop-target ? Theme.accent-ink.transparentize(80%) : root.active ? Theme.selected : ta.has-hover ? Theme.hover-soft : transparent;
     border-width: root.drop-target ? 1.5px : 0px;
     border-color: Theme.accent-ink;
+    opacity: root.lifted ? 0.4 : 1;
     // The icon sits at the same x expanded or as a rail (centered in the rail's 52 px), so
     // collapsing only slides the edge over the text: nothing jumps sideways.
     HorizontalLayout {
@@ -75,9 +87,40 @@ component NavItem inherits Rectangle {
         y: (parent.height - self.height) / 2;
         colorize: Theme.text-muted;
     }
-    ta := NavTouch { }
+    ta := NavTouch {
+        swallow: root.dragging || root.dropped;
+        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+        moved => {
+            if self.pressed && root.draggable {
+                if root.dragging || abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px {
+                    root.dragging = true;
+                    root.drag(self.at-x, self.at-y);
+                }
+            }
+        }
+        pointer(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.dropped = false;
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.dragging {
+                root.dragging = false;
+                root.dropped = true;
+                root.drop();
+            }
+            if e.kind == PointerEventKind.cancel && root.dragging {
+                root.dragging = false;
+                root.drag-cancel();
+            }
+        }
+    }
+    // The line a carried row lands on.
+    if root.hint != 0: Rectangle {
+        y: root.hint == 1 ? 0px : parent.height - self.height;
+        height: 3px;
+        background: Theme.accent-ink;
+    }
     Tip {
-        hover: ta.has-hover && root.height > 20px && !root.quiet;
+        hover: ta.has-hover && root.height > 20px && !root.quiet && !root.dragging;
         pressed: ta.pressed;
         text: root.tip != "" ? root.tip : root.collapsed ? root.text : "";
         key: root.tip-key;
@@ -354,8 +397,54 @@ export component AppSidebar inherits Rectangle {
     // The less used pages (Mix lists, History, Duplicates) sit under "More"; it opens by itself while one
     // of them is the page showing.
     in-out property <bool> more-open;
+    // The pages under Home (see sidebar_layout.rs): the main list, the "More" row (id -1) and
+    // the pages under it, each with its place in its own list; and, by page id, whether the
+    // page is under "More".
+    in property <[SidebarSlot]> nav-slots;
+    in property <[bool]> nav-in-more;
+    // A page was dropped: its id, whether into "More", and the insertion point in that list.
+    callback nav-move(int, bool, int);
+    // The right-click menu of a page (id), or of the "More" row (-1).
+    callback nav-menu(int, length, length);
+    // The page carried (-1 none) with the pointer, window coordinates; and the row it would
+    // land beside, below it or not, and the list and place that means.
+    property <int> drag-id: -1;
+    property <length> drag-x;
+    property <length> drag-y;
+    property <int> drop-row: -1;
+    property <bool> drop-after;
+    property <bool> drop-more;
+    property <int> drop-index;
+    property <image> no-icon;
+    pure function icon-of(id: int) -> image {
+        return id == 0 ? Icons.library : id == 1 ? Icons.photos : id == 2 ? Icons.star : id == 3 ? Icons.edit-video
+            : id == 4 ? Icons.shuffle : id == 5 ? Icons.history : Icons.duplicates-fill;
+    }
+    pure function icon-off-of(id: int) -> image {
+        return id == 0 ? Icons.library-outline : id == 1 ? Icons.photos-outline : id == 2 ? Icons.star-outline
+            : id == 6 ? Icons.duplicates : root.no-icon;
+    }
+    pure function text-of(id: int) -> string {
+        return id == 0 ? @tr("Library") : id == 1 ? @tr("Photos") : id == 2 ? @tr("Favorites") : id == 3 ? @tr("Video editing")
+            : id == 4 ? @tr("Mix lists") : id == 5 ? @tr("History") : @tr("Duplicates");
+    }
+    // The page number `nav` and `open-new` take.
+    pure function nav-of(id: int) -> int {
+        return id == 0 ? 5 : id == 1 ? 9 : id == 2 ? 3 : id == 3 ? 13 : id == 4 ? 10 : id == 5 ? 1 : 7;
+    }
+    pure function active-of(id: int) -> bool {
+        return id == 0 ? root.page == 5 && !root.library-photos
+            : id == 1 ? root.page == 5 && root.library-photos
+            : id == 2 ? root.page == 3 || root.page == 9 || root.page == 10
+            : id == 3 ? root.page == 12
+            : id == 4 ? root.page == 8
+            : id == 5 ? root.page == 1 : root.page == 7;
+    }
     // One of the pages under "More" is the page showing.
-    property <bool> more-page: root.page == 1 || root.page == 7 || root.page == 8;
+    property <bool> more-page: (root.nav-in-more[0] && root.active-of(0)) || (root.nav-in-more[1] && root.active-of(1))
+        || (root.nav-in-more[2] && root.active-of(2)) || (root.nav-in-more[3] && root.active-of(3))
+        || (root.nav-in-more[4] && root.active-of(4)) || (root.nav-in-more[5] && root.active-of(5))
+        || (root.nav-in-more[6] && root.active-of(6));
     property <bool> more-shown: root.more-open;
     // Going to one of them opens "More" so the page is seen in its list; "More" can still be
     // closed afterwards, and then it carries the highlight for the page it hides.
@@ -465,111 +554,69 @@ export component AppSidebar inherits Rectangle {
                             root.open-new(0, 0);
                         }
                     }
-                    NavItem {
-                        icon: Icons.library;
-                        icon-off: Icons.library-outline;
-                        text: @tr("Library");
-                        active: root.page == 5 && !root.library-photos;
-                        collapsed: root.rail;
-                        clicked => {
-                            root.nav(5);
+                    // The pages under Home, then the "More" row and the pages folded under it. The
+                    // user decides which page sits in which list and in what order (sidebar_layout.rs);
+                    // a row can be dragged to another place, and the line shows where it lands.
+                    for e[i] in root.nav-slots: NavItem {
+                        property <int> zone: root.drag-id < 0 || self.height < 10px ? 0
+                            : root.drag-x >= self.absolute-position.x && root.drag-x < self.absolute-position.x + self.width
+                                && root.drag-y >= self.absolute-position.y && root.drag-y < self.absolute-position.y + self.height
+                            ? (e.id == -1 || root.drag-y < self.absolute-position.y + self.height / 2 ? 1 : 2) : 0;
+                        changed zone => {
+                            if self.zone != 0 {
+                                root.drop-row = i;
+                                root.drop-after = self.zone == 2;
+                                // The "More" row takes the page into More: first when it is open,
+                                // the end when it is folded.
+                                root.drop-more = e.id == -1 || e.more;
+                                root.drop-index = e.id == -1 ? (root.more-shown ? 0 : 1000) : e.pos + (self.zone == 2 ? 1 : 0);
+                            } else if root.drop-row == i {
+                                root.drop-row = -1;
+                            }
                         }
-                        open-new => {
-                            root.open-new(0, 5);
-                        }
-                    }
-                    NavItem {
-                        icon: Icons.photos;
-                        icon-off: Icons.photos-outline;
-                        text: @tr("Photos");
-                        active: root.page == 5 && root.library-photos;
-                        collapsed: root.rail;
-                        clicked => {
-                            root.nav(9);
-                        }
-                        open-new => {
-                            root.open-new(0, 9);
-                        }
-                    }
-                    NavItem {
-                        icon: Icons.star;
-                        icon-off: Icons.star-outline;
-                        text: @tr("Favorites");
-                        active: root.page == 3 || root.page == 9 || root.page == 10;
-                        collapsed: root.rail;
-                        clicked => {
-                            root.nav(3);
-                        }
-                        open-new => {
-                            root.open-new(0, 3);
-                        }
-                    }
-                    // The videos with an edit in progress (shown while editing is allowed).
-                    NavItem {
-                        height: VideoEditsState.available && (VideoEditsState.has-edits || root.page == 12) ? 40px : 0px;
-                        icon: Icons.edit-video;
-                        text: @tr("Video editing");
-                        active: root.page == 12;
-                        collapsed: root.rail;
-                        clicked => {
-                            root.nav(13);
-                        }
-                        open-new => {
-                            root.open-new(0, 13);
-                        }
-                    }
-                    // The pages that are used less sit under "More".
-                    NavItem {
-                        icon: Icons.more-horizontal;
-                        text: @tr("More");
-                        active: root.more-page && !root.more-shown;
-                        trailing: root.more-shown ? Icons.expand-less : Icons.expand-more;
-                        collapsed: root.rail;
-                        clicked => {
-                            root.more-open = !root.more-open;
-                        }
-                    }
-                    NavItem {
-                        height: root.more-shown ? 40px : 0px;
+                        height: e.id == 3 && !(VideoEditsState.available && (VideoEditsState.has-edits || root.page == 12)) ? 0px
+                            : e.more && !root.more-shown ? 0px : 40px;
                         animate height { duration: Theme.hover; easing: Ease.standard; }
-                        icon: Icons.shuffle;
-                        text: @tr("Mix lists");
-                        active: root.page == 8;
+                        icon: e.id == -1 ? Icons.more-horizontal : root.icon-of(e.id);
+                        icon-off: e.id == -1 ? root.no-icon : root.icon-off-of(e.id);
+                        text: e.id == -1 ? @tr("More") : root.text-of(e.id);
+                        active: e.id == -1 ? root.more-page && !root.more-shown : root.active-of(e.id);
+                        trailing: e.id == -1 ? (root.more-shown ? Icons.expand-less : Icons.expand-more) : root.no-icon;
                         collapsed: root.rail;
+                        draggable: e.id >= 0;
+                        lifted: root.drag-id == e.id && e.id >= 0;
+                        hint: e.id >= 0 && root.drop-row == i ? (root.drop-after ? 2 : 1) : 0;
+                        drop-target: e.id == -1 && root.drop-row == i;
                         clicked => {
-                            root.nav(10);
+                            if e.id == -1 {
+                                root.more-open = !root.more-open;
+                            } else {
+                                root.nav(root.nav-of(e.id));
+                            }
                         }
                         open-new => {
-                            root.open-new(0, 10);
+                            if e.id >= 0 {
+                                root.open-new(0, root.nav-of(e.id));
+                            }
                         }
-                    }
-                    NavItem {
-                        height: root.more-shown ? 40px : 0px;
-                        animate height { duration: Theme.hover; easing: Ease.standard; }
-                        icon: Icons.history;
-                        text: @tr("History");
-                        active: root.page == 1;
-                        collapsed: root.rail;
-                        clicked => {
-                            root.nav(1);
+                        menu(x, y) => {
+                            root.nav-menu(e.id, x, y);
                         }
-                        open-new => {
-                            root.open-new(0, 1);
+                        drag(x, y) => {
+                            root.drag-id = e.id;
+                            root.drag-x = x;
+                            root.drag-y = y;
                         }
-                    }
-                    NavItem {
-                        height: root.more-shown ? 40px : 0px;
-                        animate height { duration: Theme.hover; easing: Ease.standard; }
-                        icon: Icons.duplicates-fill;
-                        icon-off: Icons.duplicates;
-                        text: @tr("Duplicates");
-                        active: root.page == 7;
-                        collapsed: root.rail;
-                        clicked => {
-                            root.nav(7);
+                        drop => {
+                            if root.drop-row >= 0 {
+                                root.nav-move(e.id, root.drop-more, root.drop-index);
+                            }
+                            root.drag-id = -1;
+                            root.drop-row = -1;
                         }
-                        open-new => {
-                            root.open-new(0, 7);
+                        drag-cancel => {
+                            root.drag-id = -1;
+                            root.drop-row = -1;
                         }
                     }
                     Rectangle {
@@ -887,6 +934,37 @@ export component AppSidebar inherits Rectangle {
                 content-height: side-flick.content-height;
                 content-y <=> side-flick.content-y;
             }
+        }
+    }
+
+    // The page being carried, under the pointer.
+    if root.drag-id >= 0: Rectangle {
+        x: root.drag-x - root.absolute-position.x - 26px;
+        y: root.drag-y - root.absolute-position.y - 20px;
+        width: root.rail ? 52px : min(root.width - 24px, 200px);
+        height: 40px;
+        border-radius: Theme.radius-card;
+        background: Theme.selected;
+        border-width: 1px;
+        border-color: Theme.accent-ink;
+        opacity: 0.92;
+        Icon {
+            x: 15px;
+            y: (parent.height - 22px) / 2;
+            source: root.icon-of(root.drag-id);
+            size: 22px;
+            colorize: Theme.accent-ink;
+        }
+        if !root.rail: Text {
+            x: 51px;
+            width: parent.width - self.x - 8px;
+            height: parent.height;
+            text: root.text-of(root.drag-id);
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
         }
     }
 
