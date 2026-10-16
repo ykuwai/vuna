@@ -31,14 +31,6 @@ export struct EditThumb {
     image: image,
 }
 
-// A cut that lands elsewhere than where it was put (when cuts can only land on keyframes): asked for at
-// `from`, really at `at`. `extra`: more is kept than asked for, else a little less.
-export struct EditMark {
-    from: float,
-    at: float,
-    extra: bool,
-}
-
 // Something the check after exporting found. `kind`: 0 the length differs (a is the length, b
 // the planned one), 1 the sound starts a seconds late, 2 a seconds early, 3 time stamps out of
 // order, 4 a break around a, 5 no picture, 6 sound missing, 7 subtitles missing, 8 the file
@@ -59,14 +51,12 @@ export global VideoEditState {
     in property <float> view-start;
     in property <float> view-end: 1;
     in property <[EditSegment]> segments;
-    in property <[float]> keyframes;
     in property <[EditThumb]> thumbs;
     // The audio waveform under the strip (`wave-bars` below). `wave-id` tells which editor's it is.
     in-out property <int> wave-id;
     // The waveform as bars across the strip's view, each 0 to 1 high.
     in property <[float]> wave-bars;
     in property <float> wave-buckets;
-    in property <[EditMark]> marks;
     // The range dragged on the strip, in seconds; below 0 when there is none.
     in property <float> range-start: -1;
     in property <float> range-end: -1;
@@ -92,7 +82,7 @@ export global VideoEditState {
     in property <bool> playing;
     in property <bool> range-playing;
     in property <string> kept-length;
-    // The length the export will really have (cuts at keyframes move it a little).
+    // The length the export will really have.
     in property <string> result-length;
     in property <string> full-length;
     // 0 reading the file, 1 ready, 2 the file could not be read, 3 no ffmpeg, 4 ffmpeg too old.
@@ -103,9 +93,19 @@ export global VideoEditState {
 
     // The export sheet.
     in property <bool> sheet-open;
-    // How the export is made, chosen by itself: 0 copy with cuts at keyframes, 1 copy with only
-    // the moments around the cuts made again, 2 everything made again (advanced option).
+    // How the export is made, chosen by itself: 0 the picture copied as it is (nothing needs
+    // making again, or this ffmpeg cannot: `cuts-move`), 1 only the moments around the cuts made
+    // again, 2 everything made again (the advanced option, or a video that cannot be copied in
+    // pieces: `reencode-why`).
     in property <int> precision;
+    // Copied although a cut needs making again (this ffmpeg cannot): the cuts move a little.
+    in property <bool> cuts-move;
+    // Why the whole video is made again when it was not asked for: 0 it was asked for (or it is
+    // not), 1 its picture is not H.264 (`codec`), 2 interlaced, 3 Dolby Vision, 4 mirrored, 5 how
+    // its picture is stored, 6 this ffmpeg cannot copy it in pieces, 7 masks or videos over the
+    // picture on a video that cannot be copied in pieces.
+    in property <int> reencode-why;
+    in property <string> codec;
     // The advanced option to make the whole video again is on.
     in property <bool> reencode-all;
     // Leave the location tags (GPS) out of the result.
@@ -115,8 +115,6 @@ export global VideoEditState {
     // Estimates per precision, MB and seconds.
     in property <[float]> est-mb: [0, 0, 0];
     in property <[float]> est-secs: [0, 0, 0];
-    // Removed parts too short to cut at keyframes (they stay in fast mode).
-    in property <int> merged;
     in property <string> out-name;
     // 0 idle, 1 exporting, 2 done, 3 done with a warning, 4 failed, 5 cancelled.
     in property <int> job;
@@ -147,8 +145,6 @@ export global VideoEditState {
     callback invert();
     callback start-here();
     callback end-here();
-    callback prev-keyframe();
-    callback next-keyframe();
     // One frame back or on.
     callback prev-frame();
     callback next-frame();
@@ -447,10 +443,17 @@ component ExportSheet inherits PopupSurface {
         if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
             spacing: 2px;
             Text {
-                text: VideoEditState.precision == 0 && !VideoEditState.modified ? @tr("The picture is copied as it is. Only the sound is made again.")
-                    : VideoEditState.precision == 1 ? @tr("The picture is copied as it is. Only the moments around cuts that miss a keyframe are made again.")
-                    : VideoEditState.precision == 2 ? @tr("The whole video is made again. It takes longer, and the picture changes slightly.")
-                    : @tr("The picture is copied as it is. The cuts move a little, to the nearest keyframes.");
+                text: VideoEditState.precision == 0 && VideoEditState.cuts-move ? @tr("The picture is copied as it is. This ffmpeg cannot make parts of it again, so the cuts may move a little.")
+                    : VideoEditState.precision == 0 && !VideoEditState.modified ? @tr("The picture is copied as it is. Only the sound is made again.")
+                    : VideoEditState.precision == 0 ? @tr("The picture is copied as it is.")
+                    : VideoEditState.precision == 1 ? @tr("Only the parts around the cuts are made again, the rest is copied.")
+                    : VideoEditState.reencode-why == 1 ? @tr("The whole video is made again because its picture is {0}, not H.264. It takes longer.", VideoEditState.codec)
+                    : VideoEditState.reencode-why == 2 ? @tr("The whole video is made again because it is interlaced. It takes longer.")
+                    : VideoEditState.reencode-why == 3 ? @tr("The whole video is made again because it has Dolby Vision. It takes longer.")
+                    : VideoEditState.reencode-why == 4 ? @tr("The whole video is made again because it is shown mirrored. It takes longer.")
+                    : VideoEditState.reencode-why == 5 ? @tr("The whole video is made again because of how its picture is stored. It takes longer.")
+                    : VideoEditState.reencode-why == 6 ? @tr("The whole video is made again because this ffmpeg cannot make parts of it. It takes longer.")
+                    : @tr("The whole video is made again. It takes longer, and the picture changes slightly.");
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
                 width: root.width - 32px;
@@ -483,13 +486,6 @@ component ExportSheet inherits PopupSurface {
             width: root.width - 32px;
             wrap: word-wrap;
         }
-        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision == 0 && VideoEditState.merged > 0: Text {
-            text: @tr("{0} of the unused parts are shorter than the distance between keyframes and stay in.", VideoEditState.merged);
-            color: Theme.star-ink;
-            font-size: Theme.font-small;
-            width: root.width - 32px;
-            wrap: word-wrap;
-        }
         if VideoEditState.job == 0 || VideoEditState.job >= 4: Text {
             text: @tr("A copy is written as {0} next to the original. The original is never changed or overwritten.", VideoEditState.out-name);
             color: Theme.text;
@@ -515,8 +511,8 @@ component ExportSheet inherits PopupSurface {
             }
         }
         if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.exact-ok && (root.more-open || VideoEditState.reencode-all): AdvancedRow {
-            title: @tr("Make the whole video again");
-            explain: @tr("Cuts land exactly where you put them, even in a video that cannot be copied. It takes longer, and the picture changes slightly.");
+            title: @tr("Re-encode the whole video");
+            explain: @tr("Every frame is made again, not only the parts around the cuts. It takes longer, and the picture changes slightly.");
             checked: VideoEditState.reencode-all;
             toggled => {
                 VideoEditState.set-reencode-all(!VideoEditState.reencode-all);
@@ -848,7 +844,7 @@ component RangeHandle inherits TouchArea {
     }
 }
 
-// The strip: frames, the parts, keyframe ticks, cut marks and the playhead.
+// The strip: frames, the parts and the playhead.
 component EditStrip inherits Rectangle {
     callback focus-keys;
     // The right-click menu, at these window coordinates.
@@ -976,21 +972,6 @@ component EditStrip inherits Rectangle {
         height: root.picture-h;
     }
 
-    // Where a cut really lands, when it is not where it was put.
-    for m in VideoEditState.marks: Rectangle {
-        x: root.x-of(min(m.from, m.at));
-        width: max(2px, abs(root.x-of(m.at) - root.x-of(m.from)));
-        y: 0;
-        height: root.height;
-        background: m.extra ? Theme.star-ink.transparentize(78%) : Theme.danger-text.transparentize(80%);
-        Rectangle {
-            x: m.at < m.from ? 0 : parent.width - 2px;
-            width: 2px;
-            background: m.extra ? Theme.star-ink : Theme.danger-text;
-            opacity: 0.8;
-        }
-    }
-
     // The boundaries between parts.
     for seg[i] in VideoEditState.segments: Rectangle {
         visible: i > 0 || seg.start > 0.0001;
@@ -1000,16 +981,6 @@ component EditStrip inherits Rectangle {
         height: root.height;
         background: Theme.over-fg;
         opacity: 0.85;
-    }
-
-    // Keyframes: short ticks along the top edge.
-    for k in VideoEditState.keyframes: Rectangle {
-        x: root.x-of(k);
-        width: 1px;
-        y: 0;
-        height: 7px;
-        background: Theme.over-fg;
-        opacity: 0.45;
     }
 
     // The chosen part.
@@ -1526,16 +1497,6 @@ export component EditPanel inherits Rectangle {
             width: 10px;
             ToolDivider { }
         }
-        if root.width >= 700px: Tool {
-            icon: Icons.keyframe-prev;
-            tip: @tr("Previous cut point (keyframe): a fast export cuts exactly here");
-            key: KeyHints.edit-key-prev;
-            enabled: VideoEditState.ready;
-            clicked => {
-                VideoEditState.prev-keyframe();
-                root.focus-keys();
-            }
-        }
         if root.width >= 760px: Tool {
             icon: Icons.chevron-left;
             tip: @tr("Previous frame");
@@ -1553,16 +1514,6 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 VideoEditState.next-frame();
-                root.focus-keys();
-            }
-        }
-        if root.width >= 700px: Tool {
-            icon: Icons.keyframe-next;
-            tip: @tr("Next cut point (keyframe): a fast export cuts exactly here");
-            key: KeyHints.edit-key-next;
-            enabled: VideoEditState.ready;
-            clicked => {
-                VideoEditState.next-keyframe();
                 root.focus-keys();
             }
         }

@@ -488,7 +488,7 @@ export component OverlayInspector inherits PopupSurface {
             }
             Choice {
                 icon: Icons.motion;
-                tip: OverlayState.motion ? @tr("Moves with keyframes: moving it at another moment adds one. Click to keep it still.") : @tr("Keep it still. Click to make it move: moving it at another moment then adds a keyframe.");
+                tip: OverlayState.motion ? @tr("Moves along its motion points: moving it at another moment adds one. Click to keep it still.") : @tr("Keep it still. Click to make it move: moving it at another moment then adds a motion point.");
                 on: OverlayState.motion;
                 clicked => {
                     OverlayState.set-motion(!OverlayState.motion);

@@ -501,8 +501,6 @@ fn perform(app: &mut App, action: Action) {
         A::EditInvert => app.video_edit_key(EditKey::Invert),
         A::EditStartHere => app.video_edit_key(EditKey::StartHere),
         A::EditEndHere => app.video_edit_key(EditKey::EndHere),
-        A::EditKeyframePrev => app.video_edit_key(EditKey::KeyframePrev),
-        A::EditKeyframeNext => app.video_edit_key(EditKey::KeyframeNext),
         A::EditUndo => app.video_edit_key(EditKey::Undo),
         A::EditRedo => app.video_edit_key(EditKey::Redo),
         A::EditPreview => app.video_edit_key(EditKey::Preview),
