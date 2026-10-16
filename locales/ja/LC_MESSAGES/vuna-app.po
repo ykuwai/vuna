@@ -5820,6 +5820,10 @@ msgid "Add a sound file at the playhead"
 msgstr "再生位置に音声ファイルを追加"
 
 msgctxt "FolderList"
+msgid "Contents"
+msgstr "内容"
+
+msgctxt "FolderList"
 msgid "Length"
 msgstr "長さ"
 

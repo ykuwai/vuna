@@ -659,16 +659,25 @@ component FolderRow inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    // How many it holds, in the column where the files have their date.
-    Text {
+    // How many it holds, in the column where the files have their date: the files, and the
+    // folders under them on a line of their own (one line was cut off).
+    VerticalLayout {
         x: FolderTools.x-pic + root.pic-w + 12px + FolderTools.col-name + FolderTools.col-gap;
         width: FolderTools.col-date;
         height: parent.height;
-        text: root.tile.detail != "" ? root.tile.badge + " · " + root.tile.detail : root.tile.badge;
-        color: Theme.text-muted;
-        font-size: Theme.font-label;
-        vertical-alignment: center;
-        overflow: elide;
+        alignment: center;
+        Text {
+            text: root.tile.badge != "" ? root.tile.badge : root.tile.detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            overflow: elide;
+        }
+        if root.tile.badge != "" && root.tile.detail != "": Text {
+            text: root.tile.detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            overflow: elide;
+        }
     }
     // What the videos inside add up to, under the Size and Length headings.
     Text {
@@ -726,6 +735,21 @@ export component FolderList inherits VerticalLayout {
                 }
                 resized(w) => {
                     FolderTools.col-name = w;
+                }
+                ended => {
+                    FolderTools.columns-changed();
+                }
+            }
+            // Over what each folder holds (the files' Date column when there are files).
+            ColumnHead {
+                x: FolderTools.col-name + FolderTools.col-gap;
+                width: FolderTools.col-date;
+                height: parent.height;
+                text: @tr("Contents");
+                min-w: 80px;
+                sortable: false;
+                resized(w) => {
+                    FolderTools.col-date = w;
                 }
                 ended => {
                     FolderTools.columns-changed();
