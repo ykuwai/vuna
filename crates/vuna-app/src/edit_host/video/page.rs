@@ -126,6 +126,11 @@ fn put_rows(state: &VideoEditsState<'_>, rows: Vec<VideoEditRow>, same_videos: b
 /// Fills the "Video editing" page with the videos that have an edit (the store, not a search of
 /// any folder). Waiting saves are written first so the page is up to date.
 pub(in crate::edit_host) fn sync_page(app: &App) {
+    // A page under a playing video is not looked at: nothing is written or rebuilt for it, and
+    // the rows are made when the page is shown again.
+    if !app.showing_home {
+        return;
+    }
     let ui = app.ui();
     let state = ui.global::<VideoEditsState>();
     let listed = match edit_store() {

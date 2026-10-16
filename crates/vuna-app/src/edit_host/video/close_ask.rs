@@ -98,6 +98,12 @@ impl App {
         let st = ui.global::<EditKeepState>();
         // "Keep the edit" has the focus: Enter alone never throws cuts away.
         st.set_focus(0);
+        let name = self.slot().editor.as_ref().and_then(|e| e.path.file_name());
+        st.set_name(
+            name.map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+                .into(),
+        );
         st.set_open(true);
         true
     }
