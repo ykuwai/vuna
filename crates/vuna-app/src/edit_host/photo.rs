@@ -281,7 +281,7 @@ fn run_worker(worker: Arc<Worker>, path: PathBuf, ui: slint::Weak<AppWindow>) {
             max_pixels: crate::viewer::load::MAX_PICTURE_PIXELS,
             ..vuna_image::DecodeOptions::default()
         };
-        std::panic::catch_unwind(|| vuna_image::decode(&path, &options))
+        crate::crashlog::caught(|| vuna_image::decode(&path, &options))
             .ok()
             .and_then(Result::ok)
     };
