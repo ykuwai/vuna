@@ -21,6 +21,16 @@ pub struct Segment {
     pub kept: bool,
 }
 
+impl Segment {
+    fn kept(start: f64, end: f64) -> Segment {
+        Segment {
+            start,
+            end,
+            kept: true,
+        }
+    }
+}
+
 /// What one undo step brings back: the cuts, the sound and the videos over the picture together,
 /// so a single history covers them (an overlay moved with its sound is one step).
 #[derive(Clone, Debug, PartialEq)]
@@ -56,13 +66,13 @@ pub struct EditList {
 impl EditList {
     /// One kept segment over the whole file.
     pub fn new(duration: f64) -> EditList {
+        EditList::holding(duration, vec![Segment::kept(0.0, duration)])
+    }
+
+    fn holding(duration: f64, segments: Vec<Segment>) -> EditList {
         EditList {
             duration,
-            segments: vec![Segment {
-                start: 0.0,
-                end: duration,
-                kept: true,
-            }],
+            segments,
             audio: AudioTimeline::default(),
             overlays: Vec::new(),
             tail_mode: TailMode::Hold,
@@ -88,16 +98,7 @@ impl EditList {
             && segments
                 .windows(2)
                 .all(|w| (w[0].end - w[1].start).abs() < EPS);
-        sane.then(|| EditList {
-            duration,
-            segments,
-            audio: AudioTimeline::default(),
-            overlays: Vec::new(),
-            tail_mode: TailMode::Hold,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            pushes: 0,
-        })
+        sane.then(|| EditList::holding(duration, segments))
     }
 
     /// This list with `audio` as its sound (no undo step; for lists read back from a file).
@@ -264,11 +265,15 @@ impl EditList {
 
     /// Remembers the current state as one undo step and forgets the redo steps.
     fn checkpoint(&mut self) {
+        let now = self.snapshot();
+        self.push_undo(now);
+    }
+
+    fn push_undo(&mut self, step: Snapshot) {
         if self.undo.len() >= UNDO_DEPTH {
             self.undo.remove(0);
         }
-        let now = self.snapshot();
-        self.undo.push(now);
+        self.undo.push(step);
         self.redo.clear();
         self.pushes += 1;
     }
@@ -282,10 +287,14 @@ impl EditList {
             .find(|&j| j < self.segments.len() && (self.segments[j].start - t).abs() < MIN_SEGMENT)
     }
 
+    /// Whether `t` is inside `(0, duration)`, away from both ends.
+    fn inside(&self, t: f64) -> bool {
+        t > MIN_SEGMENT && t < self.duration - MIN_SEGMENT
+    }
+
     /// Splits without recording an undo step.
     fn split_raw(&mut self, t: f64) -> Option<usize> {
-        if !(t > MIN_SEGMENT && t < self.duration - MIN_SEGMENT) || self.boundary_near(t).is_some()
-        {
+        if !self.inside(t) || self.boundary_near(t).is_some() {
             return None;
         }
         let i = self.segment_at(t);
@@ -306,8 +315,7 @@ impl EditList {
     /// segment that now starts at `t`, or `None` when `t` is outside `(0, duration)` or within
     /// [`MIN_SEGMENT`] of an existing boundary (nothing changes, no undo step).
     pub fn split(&mut self, t: f64) -> Option<usize> {
-        if !(t > MIN_SEGMENT && t < self.duration - MIN_SEGMENT) || self.boundary_near(t).is_some()
-        {
+        if !self.inside(t) || self.boundary_near(t).is_some() {
             return None;
         }
         self.checkpoint();
@@ -340,7 +348,7 @@ impl EditList {
     /// The index of the segment that starts at `t` after splitting there (or at the boundary
     /// already within tolerance). `None` when `t` is outside the usable range.
     fn boundary_at(&mut self, t: f64) -> Option<usize> {
-        if !(t > MIN_SEGMENT && t < self.duration - MIN_SEGMENT) {
+        if !self.inside(t) {
             return None;
         }
         match self.boundary_near(t) {
@@ -354,12 +362,7 @@ impl EditList {
         let before = self.snapshot();
         let ok = edit(self);
         if ok && self.snapshot() != before {
-            if self.undo.len() >= UNDO_DEPTH {
-                self.undo.remove(0);
-            }
-            self.undo.push(before);
-            self.redo.clear();
-            self.pushes += 1;
+            self.push_undo(before);
             true
         } else {
             self.restore(before);
@@ -417,40 +420,7 @@ impl EditList {
     /// step. Returns the segments that now make up the range, or `None` when nothing changed
     /// (a range shorter than [`MIN_SEGMENT`], or one that was kept already).
     pub fn keep_range(&mut self, from: f64, to: f64, add: bool) -> Option<std::ops::Range<usize>> {
-        let (from, to) = (from.max(0.0), to.min(self.duration));
-        if to - from < MIN_SEGMENT {
-            return None;
-        }
-        let mut found = None;
-        let changed = self.one_step(|e| {
-            let before = e.kept_ranges();
-            let first = if from <= MIN_SEGMENT {
-                Some(0)
-            } else {
-                e.boundary_at(from)
-            };
-            let end = if to >= e.duration - MIN_SEGMENT {
-                Some(e.segments.len())
-            } else {
-                e.boundary_at(to)
-            };
-            let (Some(first), Some(end)) = (first, end) else {
-                return false;
-            };
-            if first >= end {
-                return false;
-            }
-            if !add {
-                e.segments.iter_mut().for_each(|s| s.kept = false);
-            }
-            e.segments[first..end]
-                .iter_mut()
-                .for_each(|s| s.kept = true);
-            found = Some(first..end);
-            // Splitting inside a part that was kept already is no change.
-            e.kept_ranges() != before
-        });
-        changed.then_some(found).flatten()
+        self.mark_range(from, to, true, !add)
     }
 
     /// Removes the range `[from, to)` (the segments are split at its ends), as one undo step.
@@ -458,6 +428,17 @@ impl EditList {
     /// `None` when nothing changed (a range shorter than [`MIN_SEGMENT`], or one that was
     /// removed already).
     pub fn remove_range(&mut self, from: f64, to: f64) -> Option<std::ops::Range<usize>> {
+        self.mark_range(from, to, false, false)
+    }
+
+    /// Marks `[from, to)` kept or removed (the others removed first when `only`), as one step.
+    fn mark_range(
+        &mut self,
+        from: f64,
+        to: f64,
+        kept: bool,
+        only: bool,
+    ) -> Option<std::ops::Range<usize>> {
         let (from, to) = (from.max(0.0), to.min(self.duration));
         if to - from < MIN_SEGMENT {
             return None;
@@ -481,26 +462,17 @@ impl EditList {
             if first >= end {
                 return false;
             }
+            if only {
+                e.segments.iter_mut().for_each(|s| s.kept = !kept);
+            }
             e.segments[first..end]
                 .iter_mut()
-                .for_each(|s| s.kept = false);
+                .for_each(|s| s.kept = kept);
             found = Some(first..end);
-            // Splitting inside a part that was removed already is no change.
+            // Splitting inside a part that was so already is no change.
             e.kept_ranges() != before
         });
         changed.then_some(found).flatten()
-    }
-
-    /// Removes the boundary between segment `i` and `i + 1`; the merged segment takes the state
-    /// of segment `i`.
-    pub fn merge_with_next(&mut self, i: usize) -> bool {
-        if i + 1 >= self.segments.len() {
-            return false;
-        }
-        self.checkpoint();
-        self.segments[i].end = self.segments[i + 1].end;
-        self.segments.remove(i + 1);
-        true
     }
 
     /// Back to one kept segment, as one undo step (the sound stays as it is).
@@ -509,11 +481,7 @@ impl EditList {
             return false;
         }
         self.checkpoint();
-        self.segments = vec![Segment {
-            start: 0.0,
-            end: self.duration,
-            kept: true,
-        }];
+        self.segments = vec![Segment::kept(0.0, self.duration)];
         true
     }
 
@@ -625,27 +593,6 @@ impl EditList {
                 .find(|s| s.kept)
                 .map_or(self.duration, |s| s.start),
         )
-    }
-
-    /// Where source time `t` lands in the output (removed parts squeezed out). A time inside a
-    /// removed segment maps to the output position of the next kept part; a time in the tail
-    /// lands after all of them.
-    pub fn output_time(&self, t: f64) -> f64 {
-        if t >= self.duration {
-            return self.kept_duration() + (t - self.duration).clamp(0.0, self.tail());
-        }
-        let i = self.segment_at(t);
-        let before: f64 = self.segments[..i]
-            .iter()
-            .filter(|s| s.kept)
-            .map(|s| s.end - s.start)
-            .sum();
-        let s = &self.segments[i];
-        if s.kept {
-            before + (t - s.start).max(0.0)
-        } else {
-            before
-        }
     }
 }
 
@@ -815,16 +762,10 @@ mod tests {
     }
 
     #[test]
-    fn merge_and_reset() {
+    fn reset() {
         let mut e = EditList::new(100.0);
         e.split(50.0);
         e.set_kept(1, false);
-        assert!(e.merge_with_next(0));
-        assert_eq!(e.segments().len(), 1);
-        assert!(e.segments()[0].kept);
-        assert!(!e.merge_with_next(0));
-        e.undo();
-        assert_eq!(e.segments().len(), 2);
         assert!(e.reset());
         assert_eq!(e.segments().len(), 1);
         assert!(!e.reset());
@@ -879,7 +820,7 @@ mod tests {
     }
 
     #[test]
-    fn skip_and_output_time() {
+    fn playing_skips_removed_parts() {
         let mut e = EditList::new(100.0);
         e.split(20.0);
         e.split(40.0);
@@ -891,12 +832,6 @@ mod tests {
         assert_eq!(e.skip_target(39.9), Some(40.0));
         assert_eq!(e.skip_target(70.0), Some(100.0));
         assert_eq!(e.skip_target(150.0), Some(100.0));
-        assert_eq!(e.output_time(10.0), 10.0);
-        assert_eq!(e.output_time(30.0), 20.0);
-        assert_eq!(e.output_time(45.0), 25.0);
-        assert_eq!(e.output_time(70.0), 40.0);
-        assert_eq!(e.output_time(100.0), 40.0);
-        assert_eq!(e.output_time(0.0), 0.0);
     }
 
     #[test]
@@ -957,9 +892,6 @@ mod tests {
         e.split(90.0);
         e.set_kept(1, false);
         assert_eq!(e.kept_ranges_with_tail(), vec![(0.0, 90.0), (100.0, 105.0)]);
-        assert!((e.output_time(102.0) - 92.0).abs() < 1e-9);
-        assert!((e.output_time(500.0) - 95.0).abs() < 1e-9);
-        assert_eq!(e.output_time(95.0), 90.0);
         // Playing the result goes from the removed end into the tail, and on through it.
         assert_eq!(e.skip_target(95.0), Some(100.0));
         assert_eq!(e.skip_target(101.0), None);
@@ -972,6 +904,5 @@ mod tests {
         // Muting the clip takes the tail away.
         e.edit_audio(|a| a.set_muted(id, true));
         assert_eq!(e.tail(), 0.0);
-        assert_eq!(e.output_time(500.0), 100.0);
     }
 }

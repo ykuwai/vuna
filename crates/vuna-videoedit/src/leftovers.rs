@@ -189,23 +189,24 @@ fn judge(
     }
 }
 
-/// Whether the name of `path` is that of a temporary file made by process `pid`:
-/// `.NAME.vuna-tmp-PID-N` (see `vuna_edit::create_temp_file`).
+/// Whether the name of `path` is that of a temporary file made by process `pid`.
 fn is_temp_name_of(path: &Path, pid: u32) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    let Some((head, tail)) = name.rsplit_once(".vuna-tmp-") else {
-        return false;
-    };
-    let Some((p, n)) = tail.split_once('-') else {
-        return false;
-    };
-    head.len() > 1
-        && head.starts_with('.')
-        && p == pid.to_string()
-        && !n.is_empty()
-        && n.bytes().all(|b| b.is_ascii_digit())
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(temp_name)
+        .is_some_and(|(_, p)| p == pid)
+}
+
+/// `(NAME, PID)` of the name of a temporary file, `.NAME.vuna-tmp-PID-N` (see
+/// `vuna_edit::create_temp_file`).
+pub(crate) fn temp_name(name: &str) -> Option<(&str, u32)> {
+    let (head, tail) = name.rsplit_once(".vuna-tmp-")?;
+    let base = head.strip_prefix('.').filter(|b| !b.is_empty())?;
+    let (pid, n) = tail.split_once('-')?;
+    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((base, pid.parse().ok()?))
 }
 
 /// This process: its id and a number for this run of it.

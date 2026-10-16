@@ -183,6 +183,16 @@ impl AudioClip {
         crate::portable_path::resolve(&self.file, video_dir)
     }
 
+    fn placed(&mut self) -> crate::span::Placed<'_> {
+        crate::span::Placed {
+            at: &mut self.at,
+            source_in: &mut self.source_in,
+            source_out: &mut self.source_out,
+            file_len: self.file_secs,
+            min_len: MIN_PIECE * 10.0,
+        }
+    }
+
     fn sane(&self) -> bool {
         [
             self.source_in,
@@ -454,42 +464,13 @@ impl AudioTimeline {
     /// used part of the file starts later or earlier. Stays inside the file and leaves at least
     /// [`MIN_PIECE`] * 10.
     pub fn trim_start(&mut self, id: u64, t: f64) -> bool {
-        let Some(c) = self.clip_mut(id) else {
-            return false;
-        };
-        let min_len = MIN_PIECE * 10.0;
-        // How far the edge moves on the timeline, as far as the file and the other edge allow.
-        let lo = (-c.source_in).max(-c.at);
-        let hi = c.len() - min_len;
-        if hi < lo {
-            return false;
-        }
-        let by = (t - c.at).clamp(lo, hi);
-        if !by.is_finite() || by.abs() < 1e-9 {
-            return false;
-        }
-        c.at += by;
-        c.source_in += by;
-        true
+        self.clip_mut(id).is_some_and(|c| c.placed().trim_start(t))
     }
 
     /// Moves the clip's end edge to `t` on the timeline (inside the file when its length is
     /// known).
     pub fn trim_end(&mut self, id: u64, t: f64) -> bool {
-        let Some(c) = self.clip_mut(id) else {
-            return false;
-        };
-        let min_len = MIN_PIECE * 10.0;
-        let mut out = c.source_in + (t - c.at);
-        if c.file_secs > 0.0 {
-            out = out.min(c.file_secs);
-        }
-        out = out.max(c.source_in + min_len);
-        if !out.is_finite() || (out - c.source_out).abs() < 1e-9 {
-            return false;
-        }
-        c.source_out = out;
-        true
+        self.clip_mut(id).is_some_and(|c| c.placed().trim_end(t))
     }
 
     pub fn set_muted(&mut self, id: u64, muted: bool) -> bool {
