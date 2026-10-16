@@ -12,7 +12,6 @@ use crate::codes::{DropMode, Section, idx};
 use crate::folder::is_video_file;
 use crate::home::Page;
 use slint::ComponentHandle;
-use slint::winit_030::WinitWindowAccessor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -118,15 +117,7 @@ impl App {
         if ui.get_playlist_count() == 0 {
             return false;
         }
-        let scale = f64::from(ui.window().scale_factor());
-        let Some((x, y)) = ui
-            .window()
-            .with_winit_window(|w: &slint::winit_030::winit::window::Window| {
-                crate::pointer::in_window(w)
-            })
-            .flatten()
-            .map(|(x, y)| (x / scale, y / scale))
-        else {
+        let Some((x, y)) = crate::pointer::in_points(&ui) else {
             return false;
         };
         // The sidebar lies between the tab column (D-092) and the page.

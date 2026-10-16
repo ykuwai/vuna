@@ -177,6 +177,20 @@ impl Editor {
         }
     }
 
+    /// What reads the length of a sound file to place at a time, on a worker, and hands it to
+    /// `pick_up_sound`.
+    fn sound_reader(
+        &self,
+        weak: slint::Weak<AppWindow>,
+    ) -> impl FnOnce(PathBuf, f64) + Send + 'static {
+        let (slot, cancel) = (self.sound.imports.clone(), self.sound.cancel.clone());
+        move |file, at| {
+            let secs = find_tools().ok().and_then(|t| t.audio_secs(&file, &cancel));
+            slot.locked().push((file, at, secs));
+            crate::app::notify::tick(&weak);
+        }
+    }
+
     /// The press ends: one undo step for the whole drag (none when it ended where it began).
     pub(in crate::edit_host::video) fn release_clip(&mut self) {
         {
@@ -215,17 +229,8 @@ impl App {
             return false;
         }
         let ui = self.ui();
-        let st = ui.global::<VideoSoundState>();
-        let scale = f64::from(ui.window().scale_factor());
-        use slint::winit_030::WinitWindowAccessor;
-        let pointer_x = ui
-            .window()
-            .with_winit_window(|w: &slint::winit_030::winit::window::Window| {
-                crate::pointer::in_window(w)
-            })
-            .flatten()
-            .map(|(x, _)| x / scale);
-        let left = f64::from(st.get_strip_left());
+        let pointer_x = crate::pointer::in_points(&ui).map(|(x, _)| x);
+        let left = f64::from(ui.global::<VideoSoundState>().get_strip_left());
         let position = self.state().position;
         let weak = self.ui.clone();
         let Some(e) = self.front_editor_mut() else {
@@ -239,17 +244,9 @@ impl App {
             position,
             e.edl.duration(),
         );
-        let (slot, cancel, file) = (
-            e.sound.imports.clone(),
-            e.sound.cancel.clone(),
-            path.to_path_buf(),
-        );
         e.sound.importing += 1;
-        crate::spawn::named("vuna-edit-import", move || {
-            let secs = find_tools().ok().and_then(|t| t.audio_secs(&file, &cancel));
-            slot.locked().push((file, at, secs));
-            crate::app::notify::tick(&weak);
-        });
+        let (read, file) = (e.sound_reader(weak), path.to_path_buf());
+        crate::spawn::named("vuna-edit-import", move || read(file, at));
         true
     }
 
@@ -265,13 +262,10 @@ impl App {
             return;
         };
         let at = position.clamp(0.0, e.edl.duration());
-        let (slot, cancel) = (e.sound.imports.clone(), e.sound.cancel.clone());
+        let read = e.sound_reader(weak);
         crate::spawn::named("vuna-edit-add-sound", move || {
             if let Some(file) = pollster::block_on(future) {
-                let file = file.path().to_path_buf();
-                let secs = find_tools().ok().and_then(|t| t.audio_secs(&file, &cancel));
-                slot.locked().push((file, at, secs));
-                crate::app::notify::tick(&weak);
+                read(file.path().to_path_buf(), at);
             }
         });
     }
