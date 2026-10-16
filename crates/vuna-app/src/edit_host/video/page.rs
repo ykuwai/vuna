@@ -648,16 +648,16 @@ impl Editor {
     pub(super) fn start_over(&mut self) {
         self.edl = EditList::new(self.edl.duration());
         tail::adopt_setting(&mut self.edl, None, tail::setting());
-        self.view = (0.0, self.edl.duration());
+        self.strip.view = (0.0, self.edl.duration());
         self.loaded = None;
         self.state = EditState::Editing;
         self.touched = false;
-        self.selected.clear();
-        self.anchor = None;
-        self.range = None;
-        self.range_play = None;
-        self.mark_in = None;
-        self.previewing = false;
+        self.parts.selected.clear();
+        self.parts.anchor = None;
+        self.parts.range = None;
+        self.parts.range_play = None;
+        self.parts.mark_in = None;
+        self.preview.on = false;
         // The masks and the overlays went with the list; nothing of them stays chosen. The
         // filter on the player is taken off by the next sync, which sees no masks where the old
         // filter is still applied.

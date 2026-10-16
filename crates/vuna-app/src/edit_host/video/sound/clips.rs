@@ -234,8 +234,8 @@ impl App {
         let at = drop_time(
             pointer_x,
             left,
-            e.strip_px,
-            e.view,
+            e.strip.px,
+            e.strip.view,
             position,
             e.edl.duration(),
         );

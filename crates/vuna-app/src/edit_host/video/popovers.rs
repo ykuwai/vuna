@@ -53,7 +53,7 @@ impl Editor {
     /// The panels of this editor that are open now; the window's own state is passed in.
     fn open_popovers(&self, mic_settings: bool, track_menu: bool) -> Vec<Popover> {
         let mut open = Vec::new();
-        if self.sheet_open {
+        if self.export.sheet_open {
             open.push(Popover::Export);
         }
         if mic_settings {
@@ -77,7 +77,7 @@ impl Editor {
     /// Closes what the editor holds of panel `p` (the window's own parts are the caller's).
     fn close_popover(&mut self, p: Popover) {
         match p {
-            Popover::Export => self.sheet_open = false,
+            Popover::Export => self.export.sheet_open = false,
             Popover::Volume => {
                 self.end_drags();
                 self.sound.volume = None;
@@ -222,12 +222,12 @@ mod tests {
     #[test]
     fn the_editor_closes_its_own_panels_and_keeps_the_new_one() {
         let mut e = super::super::testing::editor();
-        e.sheet_open = true;
+        e.export.sheet_open = true;
         assert!(e.settle_popovers(false, false).is_empty());
         // The volume slider opens: the sheet goes.
         e.sound.volume = Some(super::super::sound::VolumeOf::Original);
         assert_eq!(e.settle_popovers(false, false), vec![P::Export]);
-        assert!(!e.sheet_open);
+        assert!(!e.export.sheet_open);
         // A mask is chosen: the slider goes.
         e.add_mask(2.0);
         assert_eq!(e.settle_popovers(false, false), vec![P::Volume]);
@@ -236,11 +236,11 @@ mod tests {
         assert_eq!(e.settle_popovers(true, false), vec![P::MaskInspector]);
         assert!(e.chosen(super::super::lanes::Kind::Mask).is_none());
         // The export sheet by its key: the window is told to close the settings.
-        e.sheet_open = true;
+        e.export.sheet_open = true;
         assert_eq!(e.settle_popovers(true, false), vec![P::MicSettings]);
-        assert!(e.sheet_open);
+        assert!(e.export.sheet_open);
         // Still open at the next look, nothing else: nothing changes.
         assert!(e.settle_popovers(false, false).is_empty());
-        assert!(e.sheet_open);
+        assert!(e.export.sheet_open);
     }
 }

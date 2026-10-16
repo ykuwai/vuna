@@ -63,6 +63,52 @@ impl Job {
     }
 }
 
+/// An editor's export: how it is made, its plans, its sheet and its job.
+pub(super) struct Export {
+    /// How the export is made is chosen by itself (see [`Editor::effective`]). Only the
+    /// advanced choice to make the whole video again is the user's.
+    pub(super) reencode_all: bool,
+    /// The advanced choice to leave the location tags (GPS) out of the result.
+    pub(super) strip_location: bool,
+    pub(super) smart_ok: bool,
+    pub(super) exact_ok: bool,
+    /// Why the video cannot be made again in pieces (`VideoEditState.reencode-why`, 0 when it
+    /// can), and its picture's codec, for the sheet's plain words.
+    pub(super) smart_why: i32,
+    pub(super) codec: String,
+    /// Plans for the estimates, made when the edit list or the index changes, and the
+    /// editor's version they are of.
+    pub(super) plans: [Option<Result<ExportPlan, PlanError>>; 3],
+    pub(super) plans_for: u64,
+    pub(super) sheet_open: bool,
+    pub(super) job: Job,
+    /// [`Editor::edits`] when the running export started: it is marked as the edit's only when
+    /// nothing changed while it ran (the file it made does not have those changes).
+    pub(super) for_edits: u64,
+    /// The name the export will get, looked for once (it asks the folder about each name it
+    /// tries) until an export starts or ends.
+    pub(super) out_name: Option<String>,
+}
+
+impl Default for Export {
+    fn default() -> Export {
+        Export {
+            reencode_all: false,
+            strip_location: false,
+            smart_ok: false,
+            exact_ok: false,
+            smart_why: 0,
+            codec: String::new(),
+            plans: [None, None, None],
+            plans_for: u64::MAX,
+            sheet_open: false,
+            job: Job::Idle,
+            for_edits: 0,
+            out_name: None,
+        }
+    }
+}
+
 /// Where the plan of `precision` is kept (`Editor::plans`), also its number for the sheet.
 fn slot_of(precision: Precision) -> usize {
     match precision {
@@ -76,24 +122,28 @@ fn slot_of(precision: Precision) -> usize {
 /// `detail` is the index's problem, said while no export ran.
 pub(super) fn push_sheet(e: &mut Editor, st: &VideoEditState<'_>, detail: String) {
     let precision = e.effective();
-    st.set_sheet_open(e.sheet_open);
+    st.set_sheet_open(e.export.sheet_open);
     st.set_precision(slot_of(precision) as i32);
     // Copied although a cut needs making again: this ffmpeg cannot (the cuts move a little).
     st.set_cuts_move(precision == Precision::Fast && e.edl.is_modified() && !e.copy_is_exact());
     // Made again whole without being asked: why, in plain words.
-    st.set_reencode_why(if precision == Precision::Exact && !e.reencode_all {
-        if e.smart_why == 0 { 5 } else { e.smart_why }
+    st.set_reencode_why(if precision == Precision::Exact && !e.export.reencode_all {
+        if e.export.smart_why == 0 {
+            5
+        } else {
+            e.export.smart_why
+        }
     } else {
         0
     });
-    st.set_codec(e.codec.clone().into());
-    st.set_exact_ok(e.exact_ok);
-    st.set_reencode_all(e.reencode_all && e.exact_ok);
-    st.set_strip_location(e.strip_location);
+    st.set_codec(e.export.codec.clone().into());
+    st.set_exact_ok(e.export.exact_ok);
+    st.set_reencode_all(e.export.reencode_all && e.export.exact_ok);
+    st.set_strip_location(e.export.strip_location);
     let mut mb = [0f32; 3];
     let mut secs = [0f32; 3];
     if let Some(index) = &e.index {
-        for (i, p) in e.plans.iter().enumerate() {
+        for (i, p) in e.export.plans.iter().enumerate() {
             if let Some(Ok(p)) = p {
                 mb[i] = (p.estimated_bytes as f64 / 1_048_576.0) as f32;
                 secs[i] = vuna_videoedit::plan::estimate_seconds(p, index) as f32;
@@ -103,22 +153,22 @@ pub(super) fn push_sheet(e: &mut Editor, st: &VideoEditState<'_>, detail: String
     st.set_est_mb(ModelRc::new(VecModel::from(mb.to_vec())));
     st.set_est_secs(ModelRc::new(VecModel::from(secs.to_vec())));
     st.set_max_parts(PlanOptions::default().max_ranges as i32);
-    let out_name = match &e.job {
+    let out_name = match &e.export.job {
         Job::Done(r) => r
             .path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
         _ => {
-            if e.out_name.is_none() {
-                e.out_name = Some(output_name(e));
+            if e.export.out_name.is_none() {
+                e.export.out_name = Some(output_name(e));
             }
-            e.out_name.clone().unwrap_or_default()
+            e.export.out_name.clone().unwrap_or_default()
         }
     };
     st.set_out_name(out_name.into());
-    let (job, (job_error, job_detail)) = (e.job.state(), e.job.error());
-    let problems = match &e.job {
+    let (job, (job_error, job_detail)) = (e.export.job.state(), e.export.job.error());
+    let problems = match &e.export.job {
         Job::Done(r) => problem_rows(&r.report.problems),
         _ => Vec::new(),
     };
@@ -184,19 +234,19 @@ pub(super) fn breadth(closing: Closing) -> u8 {
 
 /// Moves a finished export's result into the editor. `true` when something changed.
 pub(super) fn poll_job(e: &mut Editor) -> bool {
-    let Job::Running(job) = &mut e.job else {
+    let Job::Running(job) = &mut e.export.job else {
         return false;
     };
     let Some(result) = job.take_result() else {
         return false;
     };
     // The next export looks for a free name again (this one took one).
-    e.out_name = None;
-    e.job = match result {
+    e.export.out_name = None;
+    e.export.job = match result {
         Ok(r) => {
             // Changed while it ran: the file is of the edit as it was, and the edit stays one
             // being worked on.
-            if e.edits == e.export_for {
+            if e.edits == e.export.for_edits {
                 e.remember_export(&r.path);
             }
             Job::Done(r)
@@ -204,7 +254,7 @@ pub(super) fn poll_job(e: &mut Editor) -> bool {
         Err(ExportError::Cancelled) => Job::Cancelled,
         Err(err) => Job::Failed(err),
     };
-    e.sheet_open = true;
+    e.export.sheet_open = true;
     true
 }
 
@@ -318,7 +368,7 @@ pub(super) fn error_detail(err: &ExportError) -> String {
 
 impl Editor {
     pub(super) fn exporting(&self) -> bool {
-        matches!(self.job, Job::Running(_))
+        matches!(self.export.job, Job::Running(_))
     }
 
     /// How the export is made, without asking anyone. The cuts are always where the user put
@@ -329,13 +379,13 @@ impl Editor {
     /// move is only the last resort, for an ffmpeg that cannot make the picture at all. Making the
     /// whole video again is also the advanced option.
     pub(super) fn effective(&self) -> Precision {
-        if self.reencode_all && self.exact_ok {
+        if self.export.reencode_all && self.export.exact_ok {
             Precision::Exact
         } else if self.copy_is_exact() {
             Precision::Fast
-        } else if self.smart_ok && self.plan(Precision::Smart).is_some() {
+        } else if self.export.smart_ok && self.plan(Precision::Smart).is_some() {
             Precision::Smart
-        } else if self.exact_ok {
+        } else if self.export.exact_ok {
             Precision::Exact
         } else {
             Precision::Fast
@@ -351,7 +401,7 @@ impl Editor {
         self.edl.masks().is_empty()
             && self.edl.overlays().is_empty()
             && self.edl.tail() <= 0.0
-            && self.plans_for == self.version
+            && self.export.plans_for == self.version
             && self.plan(Precision::Fast).is_some_and(|p| {
                 p.warnings.is_empty()
                     && p.kept.iter().all(|k| {
@@ -377,22 +427,25 @@ impl Editor {
         let Some(index) = self.index.clone() else {
             return;
         };
-        if self.plans_for == self.version {
+        if self.export.plans_for == self.version {
             return;
         }
         let keep = self.edl.kept_ranges();
-                let options =
+        let options =
             [Precision::Fast, Precision::Smart, Precision::Exact].map(|p| self.options(p));
         let planned = |i: usize| plan_with_masks(&index, &keep, &options[i], self.edl.masks());
-        self.plans[0] = Some(planned(0));
-        self.plans[1] = self.smart_ok.then(|| planned(1));
-        self.plans[2] = self.exact_ok.then(|| planned(2));
-        self.plans_for = self.version;
+        self.export.plans[0] = Some(planned(0));
+        self.export.plans[1] = self.export.smart_ok.then(|| planned(1));
+        self.export.plans[2] = self.export.exact_ok.then(|| planned(2));
+        self.export.plans_for = self.version;
     }
 
     /// The plan of `precision`, when it could be made.
     pub(super) fn plan(&self, precision: Precision) -> Option<&ExportPlan> {
-        self.plans[slot_of(precision)].as_ref()?.as_ref().ok()
+        self.export.plans[slot_of(precision)]
+            .as_ref()?
+            .as_ref()
+            .ok()
     }
 }
 
@@ -404,12 +457,12 @@ impl App {
         if e.exporting() {
             return;
         }
-        e.sheet_open = open;
+        e.export.sheet_open = open;
         if !open {
-            e.job = Job::Idle;
+            e.export.job = Job::Idle;
         } else {
             // A file may have come or gone since: the name is looked for again.
-            e.out_name = None;
+            e.export.out_name = None;
         }
         e.pushed.forget();
         self.video_edit_sync();
@@ -420,7 +473,7 @@ impl App {
         if let Some(e) = self.front_editor_mut()
             && !e.exporting()
         {
-            e.strip_location = on;
+            e.export.strip_location = on;
             e.pushed.forget();
         }
         self.video_edit_sync();
@@ -431,9 +484,9 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
-        if on != e.reencode_all && !e.exporting() {
-            e.reencode_all = on && e.exact_ok;
-            e.job = Job::Idle;
+        if on != e.export.reencode_all && !e.exporting() {
+            e.export.reencode_all = on && e.export.exact_ok;
+            e.export.job = Job::Idle;
         }
         self.video_edit_sync();
     }
@@ -450,7 +503,7 @@ impl App {
         let tools = match find_tools() {
             Ok(t) => t,
             Err(_) => {
-                e.job = Job::Failed(ExportError::ToolMissing);
+                e.export.job = Job::Failed(ExportError::ToolMissing);
                 self.video_edit_sync();
                 return;
             }
@@ -462,8 +515,8 @@ impl App {
             .as_ref()
             .map_or(0, |sc| vuna_videoedit::mask::undrawable(&sc.extra));
         if undrawable > 0 {
-            e.job = Job::UndrawableMasks(undrawable);
-            e.sheet_open = true;
+            e.export.job = Job::UndrawableMasks(undrawable);
+            e.export.sheet_open = true;
             self.video_edit_sync();
             return;
         }
@@ -471,12 +524,12 @@ impl App {
         if sound::plan_audio(e).is_some()
             && let Some(name) = e.first_missing_clip()
         {
-            e.job = Job::MissingClip(name);
-            e.sheet_open = true;
+            e.export.job = Job::MissingClip(name);
+            e.export.sheet_open = true;
             self.video_edit_sync();
             return;
         }
-        e.previewing = false;
+        e.preview.on = false;
         let keep = e.edl.kept_ranges();
         // The plans of this very version decide how it is made (a stale one could copy with a
         // cut moved, or make the whole video again for nothing).
@@ -485,7 +538,7 @@ impl App {
         let planned = match plan_with_masks(&index, &keep, &options, e.edl.masks()) {
             Ok(p) => p,
             Err(err) => {
-                e.job = Job::Failed(ExportError::Plan(err));
+                e.export.job = Job::Failed(ExportError::Plan(err));
                 self.video_edit_sync();
                 return;
             }
@@ -505,13 +558,13 @@ impl App {
             crate::app::notify::tick(&weak);
         };
         let options = vuna_videoedit::ExportOptions {
-            strip_location: e.strip_location,
+            strip_location: e.export.strip_location,
         };
         match ExportJob::start_with(tools, request, options, wake) {
             Ok(job) => {
-                e.job = Job::Running(job);
-                e.export_for = e.edits;
-                e.sheet_open = true;
+                e.export.job = Job::Running(job);
+                e.export.for_edits = e.edits;
+                e.export.sheet_open = true;
             }
             Err(err) => tracing::warn!("thread vuna-edit-export not started: {err}"),
         }
@@ -520,14 +573,14 @@ impl App {
 
     pub(super) fn video_edit_cancel(&mut self) {
         if let Some(e) = self.slot().editor.as_ref()
-            && let Job::Running(job) = &e.job
+            && let Job::Running(job) = &e.export.job
         {
             job.cancel();
         }
     }
 
     pub(super) fn video_edit_result(&self) -> Option<PathBuf> {
-        match &self.front_editor()?.job {
+        match &self.front_editor()?.export.job {
             Job::Done(r) => Some(r.path.clone()),
             _ => None,
         }
@@ -742,8 +795,8 @@ mod tests {
             dest_dir: None,
             temps: TempLedger::default(),
         };
-        e.job = Job::Running(ExportJob::start(backend, request, || {}).unwrap());
-        e.export_for = e.edits;
+        e.export.job = Job::Running(ExportJob::start(backend, request, || {}).unwrap());
+        e.export.for_edits = e.edits;
         (finish, saw_cancel)
     }
 
@@ -775,9 +828,9 @@ mod tests {
         assert!(!poll_job(&mut e));
         *finish.locked() = Some(Ok(result()));
         poll_until_over(&mut e);
-        assert!(matches!(e.job, Job::Done(_)));
+        assert!(matches!(e.export.job, Job::Done(_)));
         assert!(!e.exporting());
-        assert!(e.sheet_open);
+        assert!(e.export.sheet_open);
         assert!(!poll_job(&mut e));
     }
 
@@ -786,14 +839,17 @@ mod tests {
         let (mut e, finish, _) = exporting(1);
         *finish.locked() = Some(Err(ExportError::NoFreeName(PathBuf::from("/videos"))));
         poll_until_over(&mut e);
-        assert!(matches!(e.job, Job::Failed(ExportError::NoFreeName(_))));
+        assert!(matches!(
+            e.export.job,
+            Job::Failed(ExportError::NoFreeName(_))
+        ));
 
         let (mut e, _, saw_cancel) = exporting(1);
-        if let Job::Running(job) = &e.job {
+        if let Job::Running(job) = &e.export.job {
             job.cancel();
         }
         poll_until_over(&mut e);
-        assert!(matches!(e.job, Job::Cancelled));
+        assert!(matches!(e.export.job, Job::Cancelled));
         assert!(saw_cancel.load(Ordering::Relaxed));
     }
 
@@ -962,34 +1018,34 @@ mod tests {
         // Nothing is known yet and nothing can be made again: a copy is all there is.
         assert_eq!(e.effective(), Precision::Fast);
         // A copy that lands where the cuts are (on keyframes, or only the sound changed): copy.
-        e.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 20.0))])));
-        e.plans_for = e.version;
-        e.exact_ok = true;
-        e.smart_ok = true;
-        e.plans[1] = Some(Ok(plan_of(Precision::Smart, &[((0.0, 20.0), (0.0, 20.0))])));
+        e.export.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 20.0))])));
+        e.export.plans_for = e.version;
+        e.export.exact_ok = true;
+        e.export.smart_ok = true;
+        e.export.plans[1] = Some(Ok(plan_of(Precision::Smart, &[((0.0, 20.0), (0.0, 20.0))])));
         assert!(e.copy_is_exact());
         assert_eq!(e.effective(), Precision::Fast);
         // A cut a copy would move: only the moments around it are made again.
-        e.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 21.5))])));
-        e.plans_for = e.version;
+        e.export.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 21.5))])));
+        e.export.plans_for = e.version;
         assert!(!e.copy_is_exact());
         assert_eq!(e.effective(), Precision::Smart);
         // A video that cannot be made again in pieces: made again whole, never moved cuts.
-        e.smart_ok = false;
+        e.export.smart_ok = false;
         assert_eq!(e.effective(), Precision::Exact);
         // Only an ffmpeg that cannot make the picture at all copies with the cuts moved.
-        e.exact_ok = false;
+        e.export.exact_ok = false;
         assert_eq!(e.effective(), Precision::Fast);
         // A mask needs making again even where the copy would be exact.
-        e.exact_ok = true;
-        e.smart_ok = true;
-        e.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 20.0))])));
-        e.plans_for = e.version;
+        e.export.exact_ok = true;
+        e.export.smart_ok = true;
+        e.export.plans[0] = Some(Ok(plan_of(Precision::Fast, &[((0.0, 20.0), (0.0, 20.0))])));
+        e.export.plans_for = e.version;
         e.add_mask(2.0);
         assert!(!e.copy_is_exact());
         assert_eq!(e.effective(), Precision::Smart);
         // The advanced option: everything made again.
-        e.reencode_all = true;
+        e.export.reencode_all = true;
         assert_eq!(e.effective(), Precision::Exact);
     }
 
@@ -1034,7 +1090,7 @@ mod tests {
         e.changed();
         *finish.locked() = Some(Ok(result()));
         poll_until_over(&mut e);
-        assert!(matches!(e.job, Job::Done(_)));
+        assert!(matches!(e.export.job, Job::Done(_)));
         assert_eq!(e.state, EditState::Editing);
         assert!(e.unsettled());
         drop(e);

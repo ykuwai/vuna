@@ -323,7 +323,12 @@ pub fn write(extra: &mut Map<String, Value>, masks: &[Mask]) {
         .iter()
         .filter_map(|m| match m.extra.get(STAND_IN_KEY) {
             Some(original) => match stand_in(original) {
-                Some(s) if Mask { lane: m.lane, ..s.clone() } == *m => {
+                Some(s)
+                    if Mask {
+                        lane: m.lane,
+                        ..s.clone()
+                    } == *m =>
+                {
                     let mut item = original.clone();
                     if let Some(o) = item.as_object_mut().filter(|_| s.lane != m.lane) {
                         o.insert("lane".into(), Value::from(m.lane));

@@ -536,7 +536,7 @@ impl App {
                 attach = Some(Some(file));
                 if e.sound.preview.waiting {
                     e.sound.preview.waiting = false;
-                    e.preview_since = Some((Instant::now(), false));
+                    e.preview.since = Some((Instant::now(), false));
                     play = previewing_paused;
                     e.sound.stamp += 1;
                 }
@@ -555,12 +555,12 @@ impl App {
             PreviewSound::Idle
                 if was_waiting
                     && !e.sound.preview.waiting
-                    && e.previewing
+                    && e.preview.on
                     && e.sound.preview.attached.is_none() =>
             {
                 // The sound it waited for cannot be made: the result plays with the video's
                 // own sound rather than not at all.
-                e.preview_since = Some((Instant::now(), false));
+                e.preview.since = Some((Instant::now(), false));
                 play = previewing_paused;
             }
             PreviewSound::Idle => {}
@@ -700,7 +700,7 @@ mod tests {
         });
         // No clip is chosen: the sound of the result does not depend on it.
         e.sound.selected = None;
-        e.previewing = true;
+        e.preview.on = true;
         e
     }
 
@@ -726,7 +726,7 @@ mod tests {
         assert_eq!(e.preview_sound(), PreviewSound::Swap(newer.clone()));
         // The preview ends: the video's own track comes back.
         e.sound.preview.attached = Some((Some(1), newer.clone()));
-        e.previewing = false;
+        e.preview.on = false;
         assert_eq!(e.preview_sound(), PreviewSound::Detach(Some(1), newer));
         assert!(e.sound.preview.attached.is_none());
     }
@@ -739,7 +739,7 @@ mod tests {
         assert_eq!(e.preview_sound(), PreviewSound::Idle);
         assert!(e.preview_waiting());
         // Stopping the preview gives the wait up.
-        e.previewing = false;
+        e.preview.on = false;
         e.preview_sound();
         assert!(!e.preview_waiting());
     }
@@ -1018,7 +1018,7 @@ mod tests {
     /// second at 20..23 s on it too: free there) and a third track with one at 11..13 s.
     fn editor_with_tracks() -> (Editor, Vec<u64>, Vec<u64>) {
         let mut e = editor_with_a_take();
-        e.previewing = false;
+        e.preview.on = false;
         let mut ids = vec![e.edl.audio().clips[0].id];
         e.edl.edit_audio(|a| {
             ids.push(a.place(

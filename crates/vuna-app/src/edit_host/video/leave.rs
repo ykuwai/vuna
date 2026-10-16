@@ -38,8 +38,8 @@ impl Editor {
         // drag ends where it is, as one undo step.
         self.end_drags();
         // The preview and the range playing are over: nothing skips parts behind the user's back.
-        self.previewing = false;
-        self.range_play = None;
+        self.preview.on = false;
+        self.parts.range_play = None;
         // A microphone test is not left running where nothing shows or stops it.
         self.sound.leave();
         if let Some(store) = self.store {

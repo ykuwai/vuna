@@ -228,10 +228,11 @@ impl App {
         // The microphone test lets the microphone go before the take opens it.
         e.sound.mic.stop();
         // A range that was playing is over: the take has the player (and its own sound).
-        e.range_play = None;
+        e.parts.range_play = None;
         // No range dragged: from the playhead until Stop, also past the end of the video (the
         // editor's tail, `tail.rs`).
         let range = e
+            .parts
             .range
             .unwrap_or((position.min(e.edl.duration()), f64::INFINITY));
         if range.1 - range.0 < 0.2 {
@@ -259,7 +260,7 @@ impl App {
             record::system_starter(),
             wake.clone(),
         );
-        e.previewing = false;
+        e.preview.on = false;
         match begun {
             Err(err) => {
                 e.sound.say(message_for(&err), err.to_string());

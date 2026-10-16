@@ -266,7 +266,7 @@ impl Editor {
     pub(in crate::edit_host::video) fn preview_sound(&mut self) -> PreviewSound {
         // The result plays, or only the dragged range (to hear a take over it): the edited
         // sound. Shift+Space alone plays the video's own.
-        let wanted = self.previewing || self.range_play.is_some();
+        let wanted = self.preview.on || self.parts.range_play.is_some();
         if !(wanted && plan_audio(self).is_some()) {
             return match self.sound.preview.attached.take() {
                 Some((aid, file)) => {
@@ -296,7 +296,7 @@ impl Editor {
                 // A render that cannot start yet (a clip is being dragged) is waited for too;
                 // only a sound that cannot be made at all plays the original. A range that
                 // plays does not wait: the sound comes in once it is made.
-                let wait = self.previewing && self.render_coming();
+                let wait = self.preview.on && self.render_coming();
                 if self.sound.preview.waiting != wait {
                     self.sound.preview.waiting = wait;
                     self.sound.stamp += 1;

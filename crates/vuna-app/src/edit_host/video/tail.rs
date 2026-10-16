@@ -105,18 +105,18 @@ impl Editor {
             }
         }
         if self.tail.at.is_some()
-            && (!paused || player < video_end - WAIT_BEFORE_END - 0.5 || self.previewing)
+            && (!paused || player < video_end - WAIT_BEFORE_END - 0.5 || self.preview.on)
         {
             self.tail.at = None;
         }
         // The view shows the whole timeline: it grows with the tail.
         let end = self.extent();
-        let (a, b) = self.view;
+        let (a, b) = self.strip.view;
         if (end - self.tail.fitted).abs() > 1e-9 {
             if a <= 1e-9 && b >= self.tail.fitted - 1e-6 {
-                self.view = (0.0, end);
+                self.strip.view = (0.0, end);
             } else if b > end {
-                self.view = ((a - (b - end)).max(0.0), end);
+                self.strip.view = ((a - (b - end)).max(0.0), end);
             }
             self.tail.fitted = end;
             self.pushed.forget();
@@ -147,8 +147,8 @@ impl App {
             return false;
         }
         e.tail.at = Some(t.min(e.edl.timeline_end()));
-        e.previewing = false;
-        e.range = None;
+        e.preview.on = false;
+        e.parts.range = None;
         e.pushed.forget();
         let wait = (video_end - WAIT_BEFORE_END).max(0.0);
         if !paused {
@@ -268,22 +268,22 @@ mod tests {
         use vuna_videoedit::{AudioClip, ClipKind};
         let mut e = super::super::testing::editor_on("/v/clip.mp4", 10.0);
         e.tail.fitted = 10.0;
-        assert_eq!(e.view, (0.0, 10.0));
+        assert_eq!(e.strip.view, (0.0, 10.0));
         e.edl.edit_audio(|a| {
             a.add(AudioClip::new("t.wav", 4.0, 8.0, ClipKind::Recording));
             true
         });
         let shown = e.tail_position(10.0, true, Instant::now());
         assert_eq!(shown, 10.0);
-        assert!((e.view.1 - 12.0).abs() < 1e-9, "{:?}", e.view);
+        assert!((e.strip.view.1 - 12.0).abs() < 1e-9, "{:?}", e.strip.view);
         // Zoomed in somewhere else: the view stays.
-        e.view = (2.0, 4.0);
+        e.strip.view = (2.0, 4.0);
         e.edl.edit_audio(|a| {
             a.add(AudioClip::new("u.wav", 2.0, 11.0, ClipKind::Recording));
             true
         });
         e.tail_position(3.0, true, Instant::now());
-        assert_eq!(e.view, (2.0, 4.0));
+        assert_eq!(e.strip.view, (2.0, 4.0));
         // A place picked in the tail is kept while the player waits, and left when it plays.
         e.tail.at = Some(12.5);
         assert_eq!(e.tail_position(9.85, true, Instant::now()), 12.5);

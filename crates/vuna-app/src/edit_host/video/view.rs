@@ -3,6 +3,45 @@
 
 use super::*;
 
+/// The strip under the picture: the stretch of the timeline in view, its size, its frames and
+/// its waveform.
+pub(super) struct Strip {
+    pub(super) view: (f64, f64),
+    pub(super) px: f64,
+    /// The height, in steps of 24 px so dragging the band does not remake the frames at every
+    /// pixel.
+    pub(super) h: f64,
+    /// Width over height of the picture, for the size of the frames: the player's until a frame
+    /// is made, then the frame's (which is turned as the video is shown).
+    pub(super) aspect: f64,
+    pub(super) aspect_from_frame: bool,
+    pub(super) thumbs: Option<ChapterThumbs>,
+    /// The width (device pixels) the frames are made at, and the set made at the size before,
+    /// which keeps standing in for frames the new size has not made yet.
+    pub(super) thumbs_width: u32,
+    pub(super) thumbs_prev: Option<ChapterThumbs>,
+    /// The waveform: read on a worker thread of its own once the index says there is audio,
+    /// stopped when the editor goes. Nothing is shown (and nothing said) when there is no audio
+    /// or no ffmpeg.
+    pub(super) wave: Wave,
+}
+
+impl Strip {
+    pub(super) fn new(view: (f64, f64)) -> Strip {
+        Strip {
+            view,
+            px: 800.0,
+            h: 64.0,
+            aspect: 16.0 / 9.0,
+            aspect_from_frame: false,
+            thumbs: None,
+            thumbs_width: 0,
+            thumbs_prev: None,
+            wave: Wave::default(),
+        }
+    }
+}
+
 /// The shortest stretch the strip zooms in to, seconds.
 pub(super) const MIN_SPAN: f64 = 2.0;
 
@@ -69,17 +108,17 @@ pub(super) fn nice_step(raw: f64) -> f64 {
 
 /// The strip's frames: every tile of the view, with its picture once made.
 pub(super) fn push_frames(e: &mut Editor, ui: &AppWindow) {
-    let Some(thumbs) = e.thumbs.as_ref() else {
+    let Some(thumbs) = e.strip.thumbs.as_ref() else {
         return;
     };
-    let tiles = e.tiles(e.aspect);
+    let tiles = e.tiles(e.strip.aspect);
     let times: Vec<f64> = tiles.iter().map(|t| t.2).collect();
     let mut images = thumbs.images_for(&times);
     // Frames of the size before stand in for the ones not made yet; once every tile has its
     // own, the old set goes.
-    if let Some(prev) = e.thumbs_prev.as_ref() {
+    if let Some(prev) = e.strip.thumbs_prev.as_ref() {
         if images.iter().all(Option::is_some) {
-            e.thumbs_prev = None;
+            e.strip.thumbs_prev = None;
         } else {
             for (image, old) in images.iter_mut().zip(prev.images_for(&times)) {
                 if image.is_none() {
@@ -89,12 +128,12 @@ pub(super) fn push_frames(e: &mut Editor, ui: &AppWindow) {
         }
     }
     // The first frame tells the real shape (a phone video turned upright is narrow).
-    if !e.aspect_from_frame
+    if !e.strip.aspect_from_frame
         && let Some(size) = images.iter().flatten().map(slint::Image::size).next()
         && size.height > 0
     {
-        e.aspect = f64::from(size.width) / f64::from(size.height);
-        e.aspect_from_frame = true;
+        e.strip.aspect = f64::from(size.width) / f64::from(size.height);
+        e.strip.aspect_from_frame = true;
         return;
     }
     let model: Vec<EditThumb> = tiles
@@ -125,22 +164,22 @@ pub(super) fn push_frames(e: &mut Editor, ui: &AppWindow) {
 /// The waveform as bars over the strip's view: made again when the view, the strip's width or
 /// the editor in front changes.
 pub(super) fn push_wave(e: &mut Editor, ui: &AppWindow) {
-    e.wave.pick_up();
+    e.strip.wave.pick_up();
     let st = ui.global::<VideoEditState>();
     let key = (
-        e.wave.id,
-        e.view.0.to_bits(),
-        e.view.1.to_bits(),
-        e.strip_px as u64,
+        e.strip.wave.id,
+        e.strip.view.0.to_bits(),
+        e.strip.view.1.to_bits(),
+        e.strip.px as u64,
     );
-    if !e.wave.pushed.changed(key) {
+    if !e.strip.wave.pushed.changed(key) {
         return;
     }
-    let bars = match &e.wave.peaks {
+    let bars = match &e.strip.wave.peaks {
         Some(p) => {
             // A bar every 2 px: the finer the peaks (a hundred a second), the more of them show.
-            let n = ((e.strip_px / 2.0) as usize).clamp(50, 1600);
-            p.bars(e.view.0, e.view.1, n)
+            let n = ((e.strip.px / 2.0) as usize).clamp(50, 1600);
+            p.bars(e.strip.view.0, e.strip.view.1, n)
         }
         None => Vec::new(),
     };
@@ -153,12 +192,12 @@ impl Editor {
         let total = self.extent();
         let span = span.clamp(MIN_SPAN.min(total), total);
         let start = start.clamp(0.0, (total - span).max(0.0));
-        self.view = (start, start + span);
+        self.strip.view = (start, start + span);
     }
 
     /// Keeps the playhead inside the view while playing (a page at a time).
     pub(super) fn follow(&mut self, position: f64) {
-        let (a, b) = self.view;
+        let (a, b) = self.strip.view;
         let span = b - a;
         if span >= self.extent() - 1e-6 {
             return;
@@ -170,16 +209,16 @@ impl Editor {
 
     /// How wide a frame is shown, points.
     pub(super) fn tile_width(&self, aspect: f64) -> f64 {
-        (self.strip_h * aspect).clamp(48.0, 480.0)
+        (self.strip.h * aspect).clamp(48.0, 480.0)
     }
 
     /// The strip's frame times: a grid of steps that stays put while scrolling, so frames are
     /// reused. Each tile is `(start, end, time of its frame)`.
     pub(super) fn tiles(&self, aspect: f64) -> Vec<(f64, f64, f64)> {
-        let (a, b) = self.view;
+        let (a, b) = self.strip.view;
         let span = (b - a).max(1e-3);
         let tile_px = self.tile_width(aspect);
-        let count = (self.strip_px / tile_px).ceil().max(1.0);
+        let count = (self.strip.px / tile_px).ceil().max(1.0);
         let step = nice_step(span / count);
         let first = (a / step).floor() as i64;
         let last = (b / step).ceil() as i64;
@@ -216,29 +255,29 @@ impl App {
         if e.index.is_none() {
             return;
         }
-        if !e.aspect_from_frame {
-            e.aspect = aspect;
+        if !e.strip.aspect_from_frame {
+            e.strip.aspect = aspect;
         }
         // Frames are made at the size they are shown at, in device pixels (twice the points on
         // a Retina screen), in a few steps: a band that is dragged taller makes a new set only
         // when it crosses a step, and the set before stands in until the new frames are in.
-        let width = frame_width(e.tile_width(e.aspect) * scale);
-        if e.thumbs.is_some() && e.thumbs_width != width {
-            e.thumbs_prev = e.thumbs.take();
+        let width = frame_width(e.tile_width(e.strip.aspect) * scale);
+        if e.strip.thumbs.is_some() && e.strip.thumbs_width != width {
+            e.strip.thumbs_prev = e.strip.thumbs.take();
         }
-        if e.thumbs.is_none() {
+        if e.strip.thumbs.is_none() {
             let Some(media) = media else { return };
-            e.thumbs_width = width;
-            e.thumbs = Some(ChapterThumbs::sized(media, &e.path, width, move || {
+            e.strip.thumbs_width = width;
+            e.strip.thumbs = Some(ChapterThumbs::sized(media, &e.path, width, move || {
                 crate::app::notify::tick(&weak)
             }));
         }
-        let tiles = e.tiles(e.aspect);
-        let Some(thumbs) = e.thumbs.as_ref() else {
+        let tiles = e.tiles(e.strip.aspect);
+        let Some(thumbs) = e.strip.thumbs.as_ref() else {
             return;
         };
         // The middle of the view first.
-        let mid = (e.view.0 + e.view.1) / 2.0;
+        let mid = (e.strip.view.0 + e.strip.view.1) / 2.0;
         let mut order: Vec<f64> = tiles.iter().map(|t| t.2).collect();
         order.sort_by(|a, b| (a - mid).abs().total_cmp(&(b - mid).abs()));
         thumbs.want(&order);
@@ -249,7 +288,7 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
-        let span = e.view.1 - e.view.0;
+        let span = e.strip.view.1 - e.strip.view.0;
         e.set_view(t, span);
         self.video_edit_sync();
     }
@@ -269,7 +308,7 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
-        let (a, b) = e.view;
+        let (a, b) = e.strip.view;
         let span = b - a;
         let at = a + span * anchor.clamp(0.0, 1.0);
         let new_span = span * factor;
@@ -283,8 +322,8 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
-        let (a, b) = e.view;
-        let anchor = zoom_anchor(e.view, position);
+        let (a, b) = e.strip.view;
+        let anchor = zoom_anchor(e.strip.view, position);
         let at = a + (b - a) * anchor;
         let span = zoom_span(level, e.extent());
         e.set_view(at - span * anchor, span);
@@ -295,8 +334,8 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
-        let span = e.view.1 - e.view.0;
-        e.set_view(e.view.0 + span * fraction, span);
+        let span = e.strip.view.1 - e.strip.view.0;
+        e.set_view(e.strip.view.0 + span * fraction, span);
         self.video_edit_sync();
     }
 
@@ -305,9 +344,9 @@ impl App {
             return;
         };
         let height = ((height / 24.0).round() * 24.0).max(48.0);
-        if (e.strip_px - px).abs() >= 1.0 || e.strip_h != height {
-            e.strip_px = px.max(1.0);
-            e.strip_h = height;
+        if (e.strip.px - px).abs() >= 1.0 || e.strip.h != height {
+            e.strip.px = px.max(1.0);
+            e.strip.h = height;
             self.video_edit_sync();
         }
     }

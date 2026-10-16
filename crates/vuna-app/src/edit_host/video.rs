@@ -125,6 +125,9 @@ pub(crate) struct Slot {
     ask: close_ask::KeepAsk,
 }
 
+/// The editor of one video. Each part of it keeps its own state: the export (`job.rs`), the
+/// strip (`view.rs`), what is chosen of the timeline (`range.rs`), the preview of the result,
+/// the sound (`sound.rs`), the masks and the overlays (`lanes.rs`), the tail (`tail.rs`).
 struct Editor {
     tab: TabId,
     path: PathBuf,
@@ -133,59 +136,11 @@ struct Editor {
     load_cancel: CancelFlag,
     index: Option<Arc<MediaIndex>>,
     frame: f64,
-    /// How the export is made is chosen by itself (see [`Editor::effective`]). Only the
-    /// advanced choice to make the whole video again is the user's.
-    reencode_all: bool,
-    /// The advanced choice to leave the location tags (GPS) out of the result.
-    strip_location: bool,
-    smart_ok: bool,
-    exact_ok: bool,
-    /// Why the video cannot be made again in pieces (`VideoEditState.reencode-why`, 0 when it
-    /// can), and its picture's codec, for the sheet's plain words.
-    smart_why: i32,
-    codec: String,
-    /// Plans for the estimates, made when the edit list or the index changes.
-    plans: [Option<Result<ExportPlan, PlanError>>; 3],
-    plans_for: u64,
-    /// The chosen segments (sorted), and the one a Shift click extends from.
-    selected: Vec<usize>,
-    anchor: Option<usize>,
-    /// The in-point set with I, waiting for O.
-    mark_in: Option<f64>,
-    /// The range dragged on the strip (start before end): Delete removes it, the tools act on it.
-    range: Option<(f64, f64)>,
-    /// Only the range is playing (see [`RangePlay`]).
-    range_play: Option<RangePlay>,
-    /// The edge of the range being dragged (1 the start, 2 the end); `None` while a new range
-    /// is dragged.
-    range_edge: Option<i32>,
-    view: (f64, f64),
-    strip_px: f64,
-    /// The strip's height, in steps of 24 px so dragging the band does not remake the frames at
-    /// every pixel.
-    strip_h: f64,
-    /// Width over height of the picture, for the size of the strip's frames: the player's
-    /// until a frame is made, then the frame's (which is turned as the video is shown).
-    aspect: f64,
-    aspect_from_frame: bool,
-    previewing: bool,
-    /// The last seek a preview made, so a pending one is not sent again at once.
-    preview_seek: Option<(f64, Instant)>,
-    /// When the preview started, and whether the player was seen playing since: a pause after
-    /// that ends the preview, the pause before the player starts does not.
-    preview_since: Option<(Instant, bool)>,
-    sheet_open: bool,
-    job: Job,
-    thumbs: Option<ChapterThumbs>,
-    /// The width (device pixels) the strip's frames are made at, and the set made at the size
-    /// before, which keeps standing in for frames the new size has not made yet.
-    thumbs_width: u32,
-    thumbs_prev: Option<ChapterThumbs>,
-    /// The waveform behind the strip: read on a worker thread of its own once the index says
-    /// there is audio, stopped when the editor goes. Nothing is shown (and nothing said) when
-    /// there is no audio or no ffmpeg.
-    wave: Wave,
-    /// Wakes the window when the waveform is ready (none in tests).
+    export: Export,
+    strip: Strip,
+    parts: Parts,
+    preview: Preview,
+    /// Wakes the window when a worker has news (none in tests).
     wake: Option<slint::Weak<AppWindow>>,
     /// Bumped on every change of the edit list.
     version: u64,
@@ -197,28 +152,29 @@ struct Editor {
     /// The edit was changed in this editor (what is only opened and looked at is not asked
     /// about when it closes).
     touched: bool,
+    /// Bumped on every change that is remembered (see [`Export::for_edits`]).
+    edits: u64,
     /// The floating panels open at the last sync (`popovers::settle`).
     popovers_seen: Vec<popovers::Popover>,
-    /// Bumped on every change that is remembered, and its value when the running export
-    /// started: an export is marked as the edit's only when nothing changed while it ran (the
-    /// file it made does not have those changes).
-    edits: u64,
-    export_for: u64,
     /// What the window last got, so an unchanged state is not pushed again.
     pushed: Last<Pushed>,
     /// The name a saved edit that did not fit the video was set aside as, for the window to say.
     set_aside: Option<String>,
-    /// The name the export will get, looked for once (it asks the folder about each name it
-    /// tries) until an export starts or ends.
-    out_name: Option<String>,
-    /// The clips, the take being recorded, the rendered mix (see `sound`).
     sound: sound::Sound,
-    /// Mosaic, blur or colour over parts of the picture (`masks.rs`).
     masks: masks::Masks,
-    /// Videos placed over the picture: what is chosen, what is being read (`overlays.rs`).
     overlays: overlays::Overlays,
-    /// The playhead after the end of the video (`tail.rs`).
     tail: tail::Tail,
+}
+
+/// Playing the result: removed parts are skipped.
+#[derive(Default)]
+struct Preview {
+    on: bool,
+    /// The last seek it made, so a pending one is not sent again at once.
+    seek: Option<(f64, Instant)>,
+    /// When it started, and whether the player was seen playing since: a pause after that ends
+    /// the preview, the pause before the player starts does not.
+    since: Option<(Instant, bool)>,
 }
 
 /// What the window last got of something: pushing again only what changed is the one pattern
@@ -335,55 +291,28 @@ impl Editor {
         (load, load_cancel): (Arc<Mutex<Load>>, CancelFlag),
     ) -> Editor {
         let edl = edl.unwrap_or_else(|| EditList::new(duration.max(0.001)));
-        let full = (0.0, edl.timeline_end());
         Editor {
             tab,
             path,
-            edl,
             load,
             load_cancel,
             index: None,
             frame: 1.0 / 30.0,
-            reencode_all: false,
-            strip_location: false,
-            smart_ok: false,
-            exact_ok: false,
-            smart_why: 0,
-            codec: String::new(),
-            plans: [None, None, None],
-            plans_for: u64::MAX,
-            selected: Vec::new(),
-            anchor: None,
-            mark_in: None,
-            range: None,
-            range_play: None,
-            range_edge: None,
-            view: full,
-            strip_px: 800.0,
-            strip_h: 64.0,
-            aspect: 16.0 / 9.0,
-            aspect_from_frame: false,
-            previewing: false,
-            preview_seek: None,
-            preview_since: None,
-            sheet_open: false,
-            job: Job::Idle,
-            thumbs: None,
-            thumbs_width: 0,
-            thumbs_prev: None,
-            wave: Wave::default(),
+            export: Export::default(),
+            strip: Strip::new((0.0, edl.timeline_end())),
+            parts: Parts::default(),
+            preview: Preview::default(),
+            edl,
             wake: None,
             version: 0,
             store: None,
             loaded: None,
             state: EditState::Editing,
             touched: false,
-            popovers_seen: Vec::new(),
             edits: 0,
-            export_for: 0,
+            popovers_seen: Vec::new(),
             pushed: Last::default(),
             set_aside: None,
-            out_name: None,
             sound: sound::Sound::new(),
             masks: masks::Masks::default(),
             overlays: overlays::Overlays::default(),
@@ -449,9 +378,9 @@ impl Editor {
     /// playhead is past its end or inside a removed part at the end. Returns where to seek and
     /// whether to play (not yet while the edited sound is being made).
     fn start_preview(&mut self, position: f64) -> (Option<f64>, Option<bool>) {
-        self.previewing = true;
-        self.preview_seek = None;
-        self.preview_since = Some((Instant::now(), false));
+        self.preview.on = true;
+        self.preview.seek = None;
+        self.preview.since = Some((Instant::now(), false));
         // Asked again: a sound that could not be made, or a clip file that was missing, is
         // tried once more (the file may be back).
         self.sound_retry();
@@ -471,36 +400,37 @@ impl Editor {
     /// Follows the preview of the result on every sync: the seek over a removed part, and
     /// `true` to pause at the end. It ends when the player is paused by something else.
     fn preview_tick(&mut self, position: f64, paused: bool) -> (Option<f64>, bool) {
-        if !self.previewing {
+        if !self.preview.on {
             return (None, false);
         }
-        let (since, seen_playing) = self.preview_since.unwrap_or((Instant::now(), true));
+        let (since, seen_playing) = self.preview.since.unwrap_or((Instant::now(), true));
         if !paused && !seen_playing {
-            self.preview_since = Some((since, true));
+            self.preview.since = Some((since, true));
         }
         if paused {
             // Paused by the user once playing (or never started): the preview is over.
             // Waiting for its sound to be made is not a pause.
             if !self.preview_waiting() && (seen_playing || since.elapsed() > Duration::from_secs(2))
             {
-                self.previewing = false;
+                self.preview.on = false;
             }
         } else if let Some(target) = self.edl.skip_target(position) {
             if target >= self.edl.timeline_end() - self.frame {
-                self.previewing = false;
+                self.preview.on = false;
                 return (None, true);
             }
             let fresh = self
-                .preview_seek
+                .preview
+                .seek
                 .is_none_or(|(t, at)| (t - target).abs() > 1e-3 || at.elapsed() > SKIP_RETRY);
             if fresh {
-                self.preview_seek = Some((target, Instant::now()));
+                self.preview.seek = Some((target, Instant::now()));
                 return (Some(target), false);
             }
         } else if let Some(last) = self.edl.kept_ranges_with_tail().last()
             && position >= last.1 - self.frame * 0.5
         {
-            self.previewing = false;
+            self.preview.on = false;
             return (None, true);
         }
         (None, false)
@@ -541,11 +471,11 @@ impl Editor {
         self.version += 1;
         self.masks.ui.touch();
         self.overlays.ui.touch();
-        self.range = None;
+        self.parts.range = None;
         let n = self.edl.segments().len();
-        self.selected.retain(|&i| i < n);
-        if self.anchor.is_some_and(|i| i >= n) {
-            self.anchor = None;
+        self.parts.selected.retain(|&i| i < n);
+        if self.parts.anchor.is_some_and(|i| i >= n) {
+            self.parts.anchor = None;
         }
     }
 }
@@ -833,7 +763,7 @@ impl App {
         if let Some(e) = gone {
             if finished {
                 // It ended out of sight: a word about it, since its sheet cannot show.
-                match &e.job {
+                match &e.export.job {
                     Job::Done(_) => self.say(Note::ExportDone),
                     Job::Failed(_) => self.say(Note::ExportFailed),
                     _ => {}
@@ -880,7 +810,7 @@ impl App {
         // Playing only the dragged range: it pauses at the range's end.
         if e.range_play_tick(position, paused) {
             pause = true;
-            seek = seek.or(e.range.map(|r| r.1));
+            seek = seek.or(e.parts.range.map(|r| r.1));
         }
         if !paused || e.sound.recording() {
             e.follow(position);
@@ -925,27 +855,27 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     if st.get_save_error() != save_error.as_str() {
         st.set_save_error(save_error.into());
     }
-    st.set_previewing(e.previewing);
-    if let Job::Running(job) = &e.job {
+    st.set_previewing(e.preview.on);
+    if let Job::Running(job) = &e.export.job {
         st.set_progress(job.fraction() as f32);
     }
     let now = Pushed {
         version: e.version,
-        view: (e.view.0.to_bits(), e.view.1.to_bits()),
-        strip_px: e.strip_px as u64,
-        strip_h: e.strip_h as u64,
-        selected: e.selected.clone(),
-        mark_in: e.mark_in.map(f64::to_bits),
-        range: e.range.map(|(a, b)| (a.to_bits(), b.to_bits())),
+        view: (e.strip.view.0.to_bits(), e.strip.view.1.to_bits()),
+        strip_px: e.strip.px as u64,
+        strip_h: e.strip.h as u64,
+        selected: e.parts.selected.clone(),
+        mark_in: e.parts.mark_in.map(f64::to_bits),
+        range: e.parts.range.map(|(a, b)| (a.to_bits(), b.to_bits())),
         load_state: e.load_state(),
         precision: e.effective(),
-        plans_for: e.plans_for,
-        sheet_open: e.sheet_open,
-        job: e.job.state(),
+        plans_for: e.export.plans_for,
+        sheet_open: e.export.sheet_open,
+        job: e.export.job.state(),
         sound: sound::generation(e),
     };
     // The toggle's side follows the playhead while no part is chosen, so it is set on every sync.
-    st.set_selected_kept(targets_kept(&e.edl, &e.selected, position));
+    st.set_selected_kept(targets_kept(&e.edl, &e.parts.selected, position));
     let same = !e.pushed.changed(now) && !force;
     // Frames arrive on their own: the strip's are looked at on every sync while the editor
     // shows (cheap, `ChapterThumbs` keeps the images it made).
@@ -964,7 +894,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         Load::Failed(why) | Load::OldTool(why) => why.clone(),
         _ => String::new(),
     };
-    let (a, b) = e.view;
+    let (a, b) = e.strip.view;
     st.set_view_start(a as f32);
     st.set_view_end(b as f32);
     st.set_zoom_level(zoom_level(b - a, e.extent()) as f32);
@@ -981,14 +911,14 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
             start: s.start as f32,
             end: s.end as f32,
             kept: s.kept,
-            selected: e.selected.contains(&i),
+            selected: e.parts.selected.contains(&i),
         })
         .collect();
     st.set_segments(ModelRc::new(VecModel::from(segments)));
-    st.set_mark_in(e.mark_in.map_or(-1.0, |t| t as f32));
-    st.set_range_start(e.range.map_or(-1.0, |r| r.0 as f32));
-    st.set_range_end(e.range.map_or(-1.0, |r| r.1 as f32));
-    st.set_mark_in_text(e.mark_in.map(fine_clock).unwrap_or_default().into());
+    st.set_mark_in(e.parts.mark_in.map_or(-1.0, |t| t as f32));
+    st.set_range_start(e.parts.range.map_or(-1.0, |r| r.0 as f32));
+    st.set_range_end(e.parts.range.map_or(-1.0, |r| r.1 as f32));
+    st.set_mark_in_text(e.parts.mark_in.map(fine_clock).unwrap_or_default().into());
     st.set_can_undo(e.edl.can_undo());
     st.set_can_redo(e.edl.can_redo());
     st.set_modified(e.edl.is_modified());
@@ -1185,10 +1115,10 @@ mod tests {
         e.select_clip(Some(clip));
         e.sound.armed = Some(1);
         e.sound.volume = Some(sound::VolumeOf::Clip(clip));
-        e.previewing = true;
-        e.range = Some((1.0, 2.0));
+        e.preview.on = true;
+        e.parts.range = Some((1.0, 2.0));
         let _ = e.range_play_press(1.5, true);
-        assert!(e.range_play.is_some());
+        assert!(e.parts.range_play.is_some());
         e.tail.at = Some(61.0);
 
         e.start_over();
@@ -1197,7 +1127,7 @@ mod tests {
         assert_eq!(e.sound.selected, None);
         assert_eq!(e.sound.armed, None);
         assert_eq!(e.sound.volume, None);
-        assert!(!e.previewing && e.range.is_none() && e.range_play.is_none());
+        assert!(!e.preview.on && e.parts.range.is_none() && e.parts.range_play.is_none());
         assert_eq!(e.tail.at, None);
         assert!(!e.touched && !e.unsettled());
         // The filter still on the player is known, so the next sync takes it off.

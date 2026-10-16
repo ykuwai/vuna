@@ -218,8 +218,9 @@ fn apply_to<T: Placed>(l: &mut Layers, id: u64, op: Op, at: At) -> bool {
             moved || raised
         }
         Op::Span(start, end) => T::trim(l, id, start, end, at.frame * 2.0, at.duration),
-        Op::Moved(r) => lane::get_mut(T::list(l), id)
-            .is_some_and(|o| o.place(at.position, r, at.frame * 0.5)),
+        Op::Moved(r) => {
+            lane::get_mut(T::list(l), id).is_some_and(|o| o.place(at.position, r, at.frame * 0.5))
+        }
         Op::RemoveKey(i) => {
             lane::get_mut(T::list(l), id).is_some_and(|o| keyframe::remove(o.keyframes(), i))
         }
