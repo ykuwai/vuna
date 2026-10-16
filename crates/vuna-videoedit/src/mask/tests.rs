@@ -583,3 +583,38 @@ fn a_malformed_lane_is_lane_0_and_the_mask_still_draws() {
     let m: Mask = serde_json::from_str(huge).unwrap();
     assert_eq!(m.lane, u32::MAX);
 }
+
+/// Stand-ins for items with no id get ids of their own (so overlapping ones are spread over
+/// lanes and can be told apart), and the ids are not written into the items.
+#[test]
+fn stand_ins_without_an_id_get_ids_of_their_own_not_written() {
+    let text = r#"{"duration": 10.0, "segments": [{"start": 0.0, "end": 10.0, "kept": true}],
+        "masks": {"version": 1, "items": [
+          {"id": 4, "kind": {"type": "blur", "sigma": 4}, "start": 6, "end": 8,
+           "keyframes": [{"t": 6, "x": 0, "y": 0, "w": 0.5, "h": 0.5}]},
+          {"kind": {"type": "swirl"}, "start": 0, "end": 5,
+           "keyframes": [{"t": 0, "x": 0, "y": 0, "w": 0.5, "h": 0.5}]},
+          {"kind": {"type": "swirl"}, "start": 1, "end": 4,
+           "keyframes": [{"t": 1, "x": 0.2, "y": 0, "w": 0.5, "h": 0.5}]}
+        ]}}"#;
+    let mut sc: Sidecar = serde_json::from_str(text).unwrap();
+    let got = read(&sc.extra);
+    let mut ids: Vec<u64> = got.iter().map(|m| m.id).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec![4, 5, 6]);
+    assert_eq!(read(&sc.extra), got, "the same ids on every read");
+    let swirls: Vec<&Mask> = got.iter().filter(|m| m.id != 4).collect();
+    assert_ne!(swirls[0].lane, swirls[1].lane, "overlapping stand-ins spread over lanes");
+    write(&mut sc.extra, &got);
+    let items = serde_json::to_value(&sc).unwrap()["masks"]["items"].clone();
+    let items = items.as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    let swirls: Vec<&Value> = items
+        .iter()
+        .filter(|v| v["kind"]["type"] == "swirl")
+        .collect();
+    assert_eq!(swirls.len(), 2);
+    assert!(swirls.iter().all(|v| v.get("id").is_none()), "{swirls:?}");
+    let place = |l: &[Mask]| l.iter().map(|m| (m.id, m.lane)).collect::<Vec<_>>();
+    assert_eq!(place(&read(&sc.extra)), place(&got));
+}

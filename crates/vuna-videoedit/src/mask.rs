@@ -264,6 +264,13 @@ pub fn read(extra: &Map<String, Value>) -> Vec<Mask> {
             m
         })
         .collect();
+    // Stand-ins for items with no id of their own get one each (in the order of the file, past
+    // every id there), so they are told apart; it is not written into the item.
+    let mut next = crate::fresh_id(out.iter().map(|m| m.id));
+    for m in out.iter_mut().filter(|m| no_own_id(m)) {
+        m.id = next;
+        next = next.saturating_add(1);
+    }
     crate::lane::spread(&mut out);
     sort(&mut out);
     out
@@ -299,6 +306,13 @@ fn stand_in(item: &Value) -> Option<Mask> {
     Some(m)
 }
 
+/// A stand-in for an item that has no id of its own.
+fn no_own_id(m: &Mask) -> bool {
+    m.extra
+        .get(STAND_IN_KEY)
+        .is_some_and(|item| item.get("id").and_then(Value::as_u64).is_none())
+}
+
 /// Neither readable nor placeable by this build.
 fn unplaceable(item: &Value) -> bool {
     Mask::parse(item).is_none() && stand_in(item).is_none()
@@ -330,6 +344,8 @@ pub fn write(extra: &mut Map<String, Value>, masks: &[Mask]) {
                 Some(s)
                     if Mask {
                         lane: m.lane,
+                        // An id given on reading ([`read`]) is not part of the item.
+                        id: if no_own_id(m) { m.id } else { s.id },
                         ..s.clone()
                     } == *m =>
                 {
