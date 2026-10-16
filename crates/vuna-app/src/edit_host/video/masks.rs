@@ -1,6 +1,7 @@
 //! The video editor's masks: a mosaic, a blur or a colour over a region of the picture for a
-//! stretch of time, moving with keyframes (`vuna_videoedit::mask`). They are part of the edit:
-//! remembered in the sidecar under their own key, undone with the cuts, and drawn by the export.
+//! stretch of time, moving along its motion points (`vuna_videoedit::mask`). They are part of the
+//! edit: remembered in the sidecar under their own key, undone with the cuts, and drawn by the
+//! export.
 //!
 //! **Preview.** The player of the editor's tab draws them itself: its `vf` gets the same ffmpeg
 //! filter chain the export uses (`lavfi`), on the frames as decoded (mpv turns the picture after
