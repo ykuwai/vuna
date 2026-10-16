@@ -45,6 +45,7 @@ import { PhotoExportSheet, PhotoExportState } from "photoexport.slint";
 import { ScrollKeys } from "scrollkeys.slint";
 import { EditPanel, ExportStopConfirm, VideoEditState, EditSegment, EditThumb, EditMark } from "videoedit.slint";
 import { MaskOverlay, MaskState } from "masks.slint";
+import { EditKeepConfirm, EditKeepState } from "videoeditkeep.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
 // come from the system's fonts as before. SIL Open Font License, see assets/fonts.
 import "../../../assets/fonts/Inter-Regular.ttf";
@@ -68,7 +69,8 @@ export { PhotoInfoState, InfoRow } from "photoinfo.slint";
 export { SlideshowState } from "slideshow.slint";
 export { VideoEditState, EditSegment, EditThumb, EditMark, ExportProblem } from "videoedit.slint";
 export { MaskState, MaskBar, MaskBox } from "masks.slint";
-export { VideoEditsState, VideoEditRow } from "videoedits.slint";
+export { VideoEditsState, VideoEditRow } from "videoeditsstate.slint";
+export { EditKeepState } from "videoeditkeep.slint";
 export { PhotoEditState } from "photoedit.slint";
 export { PhotoExportState } from "photoexport.slint";
 export { PipState } from "pip.slint";
@@ -1694,6 +1696,11 @@ export component AppWindow inherits Window {
 
     // ---- closing while an export runs: over every page and tab ----
     if VideoEditState.stop-confirm-open: ExportStopConfirm {
+        width: root.width;
+        height: root.height;
+    }
+    // ---- closing an edit that is not exported asks whether to keep it ----
+    if EditKeepState.open: EditKeepConfirm {
         width: root.width;
         height: root.height;
     }

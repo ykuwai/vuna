@@ -1,0 +1,44 @@
+// What the "Video editing" page and the sidebar share with Rust: the rows and the page's state.
+// Kept apart from the page itself (videoedits.slint) so the sidebar can read it without pulling
+// the page's widgets in.
+
+export struct VideoEditRow {
+    name: string,
+    folder: string,
+    kept: string,         // what is kept of the whole: 1:20
+    whole: string,        // the whole video: 3:45
+    fraction: float,      // kept over whole, 0..1
+    when: string,         // the moment it was last changed: 2026-10-10 14:03
+    state: int,           // 0 being edited, 1 exported, 2 archived
+    missing: bool,        // the video is not where it was
+    thumb: image,
+    has-thumb: bool,
+}
+
+export global VideoEditsState {
+    // Every row in the order shown: the edits that are not archived first (`active-count` of
+    // them), then the archived ones.
+    in property <[VideoEditRow]> rows;
+    in property <int> active-count;
+    // Editing can be used in this build (the sidebar shows the entry only then).
+    in property <bool> available;
+    // Something is on the list or about to be: the sidebar shows its entry only then.
+    in property <bool> has-edits;
+    // The order, as the index SortNames knows it by.
+    in property <int> sort;
+    // The archived edits are shown. Remembered; archiving a row also opens the section, for this
+    // visit only, so the row is seen to land there.
+    in-out property <bool> archive-open;
+    // The row waiting for "discard the edit?" (-1 none).
+    in-out property <int> confirm: -1;
+    // The row that was just archived or brought back (-1 none): lit for a moment.
+    in property <int> flash: -1;
+    callback open(int);
+    callback archive(int);        // archives, or brings an archived one back
+    callback forget(int);
+    callback discard(int);
+    callback menu(int, length, length);
+    callback set-sort(int);
+    // The section was opened or closed by the user.
+    callback archive-toggled(bool);
+}
