@@ -53,7 +53,8 @@ fn piece_chain(g: &mut String, mix: &AudioMix, p: &Piece) {
             // starts a little after the picture where it is: the gap is filled with silence.
             let _ = write!(
                 g,
-                "atrim=start={s:.6}:end={e:.6},asetpts=PTS-{s:.6}/TB,aresample=async=1:min_hard_comp=0.001:first_pts=0,",
+                "atrim=start={s:.6}:end={e:.6},{},",
+                crate::graph::audio_from(s),
                 e = s + len,
             );
         }

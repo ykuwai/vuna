@@ -233,10 +233,7 @@ fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Result<Vec<Piec
                 )
                 .map_err(mask_error)?;
                 let window = window_of(index, &frames, &keys, gop, i0, i1);
-                let cut = format!(
-                    "trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS",
-                    window.from, window.to
-                );
+                let cut = crate::graph::trim(false, window.from, window.to);
                 let base = match &masks {
                     Some(chain) => format!("{cut},{chain}"),
                     None => cut,
