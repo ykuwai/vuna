@@ -595,6 +595,54 @@ impl Editor {
     }
 }
 
+/// What the editor says in the window's note line (the words are `Strings`').
+pub(super) enum Note {
+    /// An export runs for another video: no other editor opens meanwhile.
+    ExportBusyOpen,
+    /// The same, for an edit of the Video editing page.
+    ExportBusyEdit,
+    /// Another window has this video's editor open.
+    OpenElsewhere,
+    /// A video opened from the page did not start playing in time for its editor.
+    WaitGaveUp,
+    ExportDone,
+    ExportFailed,
+    /// A saved edit that cannot be read (why).
+    Unreadable(String),
+    /// A saved edit that could not be used was kept under this name.
+    SetAside(String),
+    /// The player refused the masks' filter: the preview shows none.
+    MasksNotShown,
+    Archived,
+    Unarchived,
+}
+
+impl App {
+    /// Says `note` in the window (a problem as an error).
+    pub(super) fn say(&mut self, note: Note) {
+        let ui = self.ui();
+        let s = ui.global::<crate::Strings>();
+        let (text, error) = match note {
+            Note::ExportBusyOpen => (s.get_export_busy_open(), false),
+            Note::ExportBusyEdit => (s.get_export_busy_edit(), false),
+            Note::OpenElsewhere => (s.get_edit_open_elsewhere(), false),
+            Note::WaitGaveUp => (s.get_edit_wait_gave_up(), false),
+            Note::ExportDone => (s.get_export_done(), false),
+            Note::ExportFailed => (s.get_export_failed(), true),
+            Note::Unreadable(why) => (s.invoke_edit_unreadable(why.into()), true),
+            Note::SetAside(name) => (s.invoke_edit_set_aside(name.into()), true),
+            Note::MasksNotShown => (s.get_masks_not_shown(), true),
+            Note::Archived => (s.get_edit_archived(), false),
+            Note::Unarchived => (s.get_edit_unarchived(), false),
+        };
+        if error {
+            self.note_error(text);
+        } else {
+            self.note(text);
+        }
+    }
+}
+
 impl Drop for Editor {
     /// The index read stops; a running export stops when `job` goes right after (ffmpeg is
     /// killed and the unfinished file removed).
@@ -706,14 +754,12 @@ impl App {
         }
         // An editor still exporting for another video keeps running and is not replaced.
         if self.slot().editor.as_ref().is_some_and(Editor::exporting) {
-            let ui = self.ui();
-            self.note(ui.global::<crate::Strings>().get_export_busy_open());
+            self.say(Note::ExportBusyOpen);
             return;
         }
         // One editor per video: two windows would write over each other's edit.
         if self.edited_elsewhere(&path) {
-            let ui = self.ui();
-            self.note(ui.global::<crate::Strings>().get_edit_open_elsewhere());
+            self.say(Note::OpenElsewhere);
             return;
         }
         self.stash_editor();
@@ -731,29 +777,23 @@ impl App {
             Adopt::Use(sc) => sc.map(|sc| *sc),
             Adopt::Refuse(why) => {
                 tracing::warn!("edit of {} not opened: {why}", path.display());
-                let ui = self.ui();
-                self.note_error(
-                    ui.global::<crate::Strings>()
-                        .invoke_edit_unreadable(why.into()),
-                );
+                self.say(Note::Unreadable(why));
                 return;
             }
             Adopt::SetAside(why) => {
                 tracing::warn!("edit of {} set aside: {why}", path.display());
-                let ui = self.ui();
-                let strings = ui.global::<crate::Strings>();
                 match sidecar::quarantine(&path) {
                     Ok(kept) => {
                         let name = kept
                             .file_name()
                             .map(|n| n.to_string_lossy().into_owned())
                             .unwrap_or_default();
-                        self.note_error(strings.invoke_edit_set_aside(name.into()));
+                        self.say(Note::SetAside(name));
                     }
                     Err(e) => {
                         // Not set aside: not opened either, so nothing writes over it.
                         tracing::warn!("edit of {} not set aside: {e}", path.display());
-                        self.note_error(strings.invoke_edit_unreadable(why.into()));
+                        self.say(Note::Unreadable(why));
                         return;
                     }
                 }
@@ -838,10 +878,9 @@ impl App {
         if let Some(e) = gone {
             if finished {
                 // It ended out of sight: a word about it, since its sheet cannot show.
-                let strings = ui.global::<crate::Strings>();
                 match &e.job {
-                    Job::Done(_) => self.note(strings.get_export_done()),
-                    Job::Failed(_) => self.note_error(strings.get_export_failed()),
+                    Job::Done(_) => self.say(Note::ExportDone),
+                    Job::Failed(_) => self.say(Note::ExportFailed),
                     _ => {}
                 }
             }
@@ -867,10 +906,7 @@ impl App {
         // A change made without telling the editor still gets its place in the order of steps.
         e.note_edl_steps();
         if let Some(name) = e.set_aside.take() {
-            let text = ui
-                .global::<crate::Strings>()
-                .invoke_edit_set_aside(name.into());
-            self.note_error(text);
+            self.say(Note::SetAside(name));
         }
         let Some(e) = self.front_editor_mut() else {
             return;
