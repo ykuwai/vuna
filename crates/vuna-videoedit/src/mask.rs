@@ -683,6 +683,14 @@ fn enable(start: f64, end: f64, offset: f64) -> String {
     )
 }
 
+/// The window (for `within` of [`try_labelled_chain`]) that selects exactly the masks the
+/// filters draw on a frame at media time `t`: those with `start - MASK_SLACK <= t < end -
+/// MASK_SLACK`.
+pub fn frame_window(t: f64) -> (f64, f64) {
+    let at = t + MASK_SLACK;
+    (at, at + 1e-9)
+}
+
 /// The weakest a mosaic block or a blur is drawn on a box of `w` x `h` pixels: a block of at
 /// least a sixteenth of the box's shorter side (8 pixels or more), a blur of at least a
 /// twentyfourth of it (4 pixels or more). Weaker settings can leave text readable; they are
@@ -712,8 +720,11 @@ impl MaskKind {
     }
 }
 
-fn effect(kind: &MaskKind, b: PixelBox) -> String {
-    let floor = strength_floor(kind, b.w, b.h);
+/// `size`: the mask's own size in pixels (its largest keyframe), which the strength floor is
+/// relative to: the same in every chain the mask is drawn by (the box `b` of a moving mask
+/// holds all its places, and a piece of an export holds fewer of them than the preview).
+fn effect(kind: &MaskKind, b: PixelBox, size: (u32, u32)) -> String {
+    let floor = strength_floor(kind, size.0, size.1);
     match *kind {
         MaskKind::Mosaic { block } => {
             let block = block.max(floor);
@@ -735,6 +746,17 @@ fn effect(kind: &MaskKind, b: PixelBox) -> String {
     }
 }
 
+/// The mask's own size on the frames of `pic`, pixels: its largest keyframe's width and height.
+fn mask_size(m: &Mask, pic: &Picture) -> (u32, u32) {
+    m.keyframes.iter().fold((0, 0), |(w, h), k| {
+        let r = pic.to_frame(k.rect().clamped());
+        (
+            w.max((r.w * f64::from(pic.width)).round() as u32),
+            h.max((r.h * f64::from(pic.height)).round() as u32),
+        )
+    })
+}
+
 /// Whether a mask is drawn by a single `drawbox` on the frames (a still solid rectangle) and
 /// needs no copy of them.
 fn drawbox_only(m: &Mask) -> bool {
@@ -752,6 +774,7 @@ fn drawbox_only(m: &Mask) -> bool {
 /// frames it gets: a chain of masks each splitting and overlaying the previous one's output
 /// makes libavfilter's frame requests double with every mask (14 masks took a minute before a
 /// frame came out, 30 never finished).
+#[allow(clippy::too_many_arguments)]
 fn mask_filters(
     m: &Mask,
     i: usize,
@@ -760,6 +783,7 @@ fn mask_filters(
     input: &str,
     src: &str,
     output: &str,
+    size: (u32, u32),
 ) -> Option<String> {
     let (fw, fh) = (pic.width, pic.height);
     if fw < 2 || fh < 2 || !m.is_valid() {
@@ -809,7 +833,7 @@ fn mask_filters(
     } else {
         format!("crop={}:{}:{}:{}", b.w, b.h, b.x, b.y)
     };
-    let fx = effect(&m.kind, b);
+    let fx = effect(&m.kind, b, size);
     let overlay_format = if pic.ten_bit { "yuv420p10" } else { "yuv420" };
     if still {
         return Some(format!(
@@ -956,19 +980,26 @@ fn chain(
     output: &str,
     strict: bool,
 ) -> Result<Option<String>, MaskError> {
-    let chosen: Vec<Mask> = masks
+    let mut chosen: Vec<(Mask, (u32, u32))> = masks
         .iter()
         .filter(|m| m.is_valid())
         .filter(|m| within.is_none_or(|(a, b)| m.start < b && m.end > a))
-        .map(|m| match within {
-            // Only the keyframes around the window: shorter expressions, a smaller box.
-            Some((a, b)) => Mask {
-                keyframes: keys_within(&m.keyframes, a.max(m.start), b.min(m.end)),
-                ..m.clone()
-            },
-            None => m.clone(),
+        .map(|m| {
+            let size = mask_size(m, pic);
+            let m = match within {
+                // Only the keyframes around the window: shorter expressions, a smaller box.
+                Some((a, b)) => Mask {
+                    keyframes: keys_within(&m.keyframes, a.max(m.start), b.min(m.end)),
+                    ..m.clone()
+                },
+                None => m.clone(),
+            };
+            (m, size)
         })
         .collect();
+    // Solid colours last: every other mask makes its effect from the input frames (one copy
+    // each, see `mask_filters`), so where it overlaps a colour, the colour must stay on top.
+    chosen.sort_by_key(|(m, _)| matches!(m.kind, MaskKind::Solid { .. }));
     if chosen.is_empty() {
         return Ok(None);
     }
@@ -976,16 +1007,16 @@ fn chain(
         return Err(MaskError::UnknownSize);
     }
     if strict
-        && let Some(m) = chosen
+        && let Some((m, _)) = chosen
             .iter()
-            .find(|m| mask_filters(m, 0, pic, offset, "", "", "").is_none())
+            .find(|(m, size)| mask_filters(m, 0, pic, offset, "", "", "", *size).is_none())
     {
         return Err(MaskError::Undrawable { id: m.id });
     }
     // Masks that draw nothing (lenient: no size) are left out.
-    let chosen: Vec<&Mask> = chosen
+    let chosen: Vec<&(Mask, (u32, u32))> = chosen
         .iter()
-        .filter(|m| mask_filters(m, 0, pic, offset, "", "", "").is_some())
+        .filter(|(m, size)| mask_filters(m, 0, pic, offset, "", "", "", *size).is_some())
         .collect();
     if chosen.is_empty() {
         return Ok(None);
@@ -993,7 +1024,7 @@ fn chain(
     let mut parts: Vec<String> = Vec::new();
     let n = chosen.len();
     // One copy of the input frames per mask that makes its effect from them, and the main line.
-    let copies = chosen.iter().filter(|m| !drawbox_only(m)).count();
+    let copies = chosen.iter().filter(|(m, _)| !drawbox_only(m)).count();
     let mut main = input.to_string();
     if copies > 0 {
         let mut split = format!("{input}split={}[mmain]", copies + 1);
@@ -1004,7 +1035,7 @@ fn chain(
         main = "[mmain]".to_string();
     }
     let mut copy = 0;
-    for (i, m) in chosen.iter().enumerate() {
+    for (i, (m, size)) in chosen.iter().enumerate() {
         let to = if i + 1 == n {
             output.to_string()
         } else {
@@ -1016,7 +1047,7 @@ fn chain(
             copy += 1;
             format!("[ms{}]", copy - 1)
         };
-        if let Some(f) = mask_filters(m, i, pic, offset, &main, &src, &to) {
+        if let Some(f) = mask_filters(m, i, pic, offset, &main, &src, &to, *size) {
             parts.push(f);
         }
         main = to;

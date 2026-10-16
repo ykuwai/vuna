@@ -509,3 +509,113 @@ fn covered_ranges_merge() {
     );
     assert_eq!(covered(&[c, a, b]), vec![(1.0, 4.0), (6.0, 7.0)]);
 }
+
+#[test]
+fn a_held_frame_gets_exactly_the_masks_the_body_draws_on_it() {
+    let pic = Picture {
+        width: 640,
+        height: 360,
+        quarter_turns: 0,
+        ten_bit: false,
+        mirrored: false,
+    };
+    let r = Rect::new(0.1, 0.1, 0.2, 0.2);
+    let held = 9.4667;
+    // Starts 0.3 ms after the frame: `enable` draws it there (the slack), so the tail must too.
+    let late = Mask::new(1, MaskKind::Blur { sigma: 30.0 }, held + 0.0003, 12.0, r);
+    let w = Some(frame_window(held));
+    assert!(
+        try_labelled_chain(std::slice::from_ref(&late), &pic, held, w, "", "")
+            .unwrap()
+            .is_some()
+    );
+    // Ends 0.3 ms after it: not drawn on it, nor in the tail.
+    let ended = Mask::new(2, MaskKind::Blur { sigma: 30.0 }, 1.0, held + 0.0003, r);
+    assert!(
+        try_labelled_chain(&[ended], &pic, held, w, "", "")
+            .unwrap()
+            .is_none()
+    );
+    // Starting a millisecond later: not drawn.
+    let later = Mask::new(3, MaskKind::Blur { sigma: 30.0 }, held + 0.001, 12.0, r);
+    assert!(
+        try_labelled_chain(&[later], &pic, held, w, "", "")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_moving_mask_is_as_strong_in_every_chain() {
+    let pic = Picture {
+        width: 1920,
+        height: 1080,
+        quarter_turns: 0,
+        ten_bit: false,
+        mirrored: false,
+    };
+    // 48 x 54 px, moving across the whole picture.
+    let mut m = Mask::new(
+        1,
+        MaskKind::Mosaic { block: 4.0 },
+        0.0,
+        10.0,
+        Rect::new(0.0, 0.0, 0.025, 0.05),
+    );
+    m.insert_key(5.0, Rect::new(0.5, 0.5, 0.025, 0.05));
+    m.insert_key(10.0, Rect::new(0.975, 0.95, 0.025, 0.05));
+    let block = |g: &str| {
+        // The box over the mosaic's tiles: "crop=W:..." then "scale=nw:nh:flags=area".
+        let w: f64 = g
+            .split("crop=")
+            .nth(1)
+            .unwrap()
+            .split(':')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let nw: f64 = g
+            .split("scale=")
+            .nth(1)
+            .unwrap()
+            .split(':')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        w / nw
+    };
+    let whole = filter_chain(std::slice::from_ref(&m), &pic, 0.0, None).unwrap();
+    let piece = filter_chain(std::slice::from_ref(&m), &pic, 0.0, Some((6.0, 7.0))).unwrap();
+    // The floor of a 48 px mask: 8 px blocks, whatever the box it moves in.
+    assert!((block(&whole) - 8.0).abs() < 0.5, "{}", block(&whole));
+    assert!((block(&piece) - 8.0).abs() < 0.5, "{}", block(&piece));
+}
+
+#[test]
+fn a_colour_stays_on_top_of_a_mosaic_it_overlaps() {
+    let pic = Picture {
+        width: 640,
+        height: 360,
+        quarter_turns: 0,
+        ten_bit: false,
+        mirrored: false,
+    };
+    let r = Rect::new(0.1, 0.1, 0.4, 0.4);
+    let solid = Mask::new(
+        1,
+        MaskKind::Solid {
+            rgba: [0, 0, 0, 255],
+        },
+        0.0,
+        5.0,
+        r,
+    );
+    let mosaic = Mask::new(2, MaskKind::Mosaic { block: 16.0 }, 0.0, 5.0, r);
+    for list in [[solid.clone(), mosaic.clone()], [mosaic, solid]] {
+        let g = filter_chain(&list, &pic, 0.0, None).unwrap();
+        let (m, d) = (g.find("overlay=").unwrap(), g.find("drawbox=x=").unwrap());
+        assert!(d > m, "the colour is drawn last: {g}");
+    }
+}

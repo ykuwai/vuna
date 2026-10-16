@@ -325,11 +325,13 @@ fn pieces_of(index: &MediaIndex, v: usize, plan: &ExportPlan) -> Result<Vec<Piec
                     continue;
                 };
                 let first = frames.times[k];
+                // Exactly the masks the filters would draw on that frame in the body (a mask
+                // starting up to `MASK_SLACK` after it included).
                 let masks = crate::mask::try_labelled_chain(
                     &plan.masks,
                     &pic,
                     first,
-                    Some((first - EPS, first + EPS)),
+                    Some(crate::mask::frame_window(first)),
                     "",
                     "",
                 )
