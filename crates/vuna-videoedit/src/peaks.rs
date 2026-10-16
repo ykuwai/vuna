@@ -78,8 +78,8 @@ impl PeakBuilder {
             self.push_samples(&[i16::from_le_bytes([lo, hi])]);
             bytes = rest;
         }
-        let pairs = bytes.chunks_exact(2);
-        if let [lo] = pairs.remainder() {
+        let (pairs, rest) = bytes.as_chunks::<2>();
+        if let [lo] = rest {
             self.carry = Some(*lo);
         }
         let mut block = [0i16; 512];
