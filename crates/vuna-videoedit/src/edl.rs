@@ -66,6 +66,17 @@ pub struct EditList {
     tail_mode: TailMode,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
+    /// What the last [`EditList::checkpoint`] put aside, while nothing else has happened since.
+    held: Option<Held>,
+}
+
+/// The redo steps a checkpoint set aside (and the oldest undo step it pushed out), given back
+/// when the checkpoint is dropped as unchanged: a click or a drag that ends where it started
+/// after Undo does not throw Redo away.
+#[derive(Clone, Debug, PartialEq)]
+struct Held {
+    redo: Vec<Snapshot>,
+    evicted: Option<Snapshot>,
 }
 
 impl EditList {
@@ -82,6 +93,7 @@ impl EditList {
             tail_mode: TailMode::Hold,
             undo: Vec::new(),
             redo: Vec::new(),
+            held: None,
         }
     }
 
@@ -228,17 +240,28 @@ impl EditList {
     }
 
     /// Remembers the state now as one undo step and forgets the redo steps, for a change made
-    /// in pieces (a drag).
+    /// in pieces (a drag). The redo steps are only set aside: dropping the step as unchanged
+    /// ([`EditList::drop_checkpoint_if_unchanged`]) brings them back.
     pub fn checkpoint(&mut self) {
         let now = self.snapshot();
-        self.push_undo(now);
+        let redo = std::mem::take(&mut self.redo);
+        let evicted = self.push_undo(now);
+        self.held = Some(Held { redo, evicted });
     }
 
     /// Drops the last undo step when the change it was taken for came to nothing (a drag that
-    /// ended where it started). `true` when the step was dropped.
+    /// ended where it started), and gives back what the checkpoint set aside when nothing else
+    /// happened since. `true` when the step was dropped.
     pub fn drop_checkpoint_if_unchanged(&mut self) -> bool {
+        let held = self.held.take();
         if self.undo.last().is_some_and(|s| *s == self.snapshot()) {
             self.undo.pop();
+            if let Some(h) = held {
+                if let Some(old) = h.evicted {
+                    self.undo.insert(0, old);
+                }
+                self.redo = h.redo;
+            }
             return true;
         }
         false
@@ -266,12 +289,19 @@ impl EditList {
         &self.segments
     }
 
-    fn push_undo(&mut self, step: Snapshot) {
-        if self.undo.len() >= UNDO_DEPTH {
-            self.undo.remove(0);
-        }
+    /// The state now as one undo step, for a change made right after.
+    fn step(&mut self) {
+        let now = self.snapshot();
+        self.push_undo(now);
+    }
+
+    /// Pushes an undo step and forgets the redo steps. The oldest step when it had to make room.
+    fn push_undo(&mut self, step: Snapshot) -> Option<Snapshot> {
+        let evicted = (self.undo.len() >= UNDO_DEPTH).then(|| self.undo.remove(0));
         self.undo.push(step);
         self.redo.clear();
+        self.held = None;
+        evicted
     }
 
     /// The boundary (a segment start) within [`MIN_SEGMENT`] of `t`, as a segment index.
@@ -314,7 +344,7 @@ impl EditList {
         if !self.inside(t) || self.boundary_near(t).is_some() {
             return None;
         }
-        self.checkpoint();
+        self.step();
         self.split_raw(t)
     }
 
@@ -322,7 +352,7 @@ impl EditList {
     pub fn set_kept(&mut self, i: usize, kept: bool) -> bool {
         match self.segments.get(i) {
             Some(s) if s.kept != kept => {
-                self.checkpoint();
+                self.step();
                 self.segments[i].kept = kept;
                 true
             }
@@ -477,12 +507,13 @@ impl EditList {
         if self.segments.len() == 1 && self.segments[0].kept {
             return false;
         }
-        self.checkpoint();
+        self.step();
         self.segments = vec![Segment::kept(0.0, self.duration)];
         true
     }
 
     pub fn undo(&mut self) -> bool {
+        self.held = None;
         match self.undo.pop() {
             Some(prev) => {
                 let now = self.restore(prev);
@@ -494,6 +525,7 @@ impl EditList {
     }
 
     pub fn redo(&mut self) -> bool {
+        self.held = None;
         match self.redo.pop() {
             Some(next) => {
                 let now = self.restore(next);
@@ -787,6 +819,74 @@ mod tests {
         // A failed change does not.
         assert_eq!(e.split(999.999), None);
         assert!(e.can_redo());
+    }
+
+    /// A checkpoint for a click or a drag that changed nothing, after Undo, is dropped and gives
+    /// Redo back; one that changed something forgets Redo as any change does.
+    #[test]
+    fn a_checkpoint_dropped_as_unchanged_keeps_redo() {
+        use crate::mask::{Mask, MaskKind, Rect};
+        let mut e = EditList::new(100.0);
+        assert!(e.split(20.0).is_some());
+        assert!(e.split(40.0).is_some());
+        assert!(e.undo());
+        e.checkpoint();
+        assert!(!e.can_redo(), "set aside while the drag runs");
+        assert!(e.drop_checkpoint_if_unchanged());
+        assert!(e.can_redo());
+        assert_eq!(e.undo_steps(), 1);
+        assert!(e.redo());
+        assert_eq!(e.segments().len(), 3);
+
+        // The mask strength slider dragged and back to where it started.
+        let m = Mask::new(1, MaskKind::Mosaic { block: 16.0 }, 0.0, 5.0, Rect::FULL);
+        assert!(e.edit(|l| {
+            l.masks.push(m.clone());
+            true
+        }));
+        assert!(e.edit(|l| {
+            l.masks[0].kind = MaskKind::Mosaic { block: 24.0 };
+            true
+        }));
+        assert!(e.undo());
+        e.checkpoint();
+        for block in [20.0, 30.0, 16.0] {
+            e.untracked().masks[0].kind = MaskKind::Mosaic { block };
+        }
+        assert!(e.drop_checkpoint_if_unchanged());
+        assert!(e.redo());
+        assert_eq!(e.masks()[0].kind, MaskKind::Mosaic { block: 24.0 });
+
+        // A drag that changed something keeps its step and Redo is gone.
+        assert!(e.undo());
+        e.checkpoint();
+        e.untracked().masks[0].kind = MaskKind::Mosaic { block: 40.0 };
+        assert!(!e.drop_checkpoint_if_unchanged());
+        assert!(!e.can_redo());
+        assert!(e.undo());
+        assert_eq!(e.masks()[0].kind, MaskKind::Mosaic { block: 16.0 });
+
+        // Something else in between (here an Undo) and the set-aside steps are not given back.
+        let mut e = EditList::new(100.0);
+        e.split(20.0);
+        e.split(40.0);
+        e.undo();
+        e.checkpoint();
+        e.undo();
+        assert!(!e.drop_checkpoint_if_unchanged());
+        assert!(e.can_redo());
+
+        // A full history: the oldest step pushed out by the checkpoint comes back too.
+        let mut e = EditList::new(1000.0);
+        for i in 1..=UNDO_DEPTH {
+            e.split(i as f64 * 2.0);
+        }
+        assert_eq!(e.undo_steps(), UNDO_DEPTH);
+        e.checkpoint();
+        assert!(e.drop_checkpoint_if_unchanged());
+        assert_eq!(e.undo_steps(), UNDO_DEPTH);
+        while e.undo() {}
+        assert_eq!(e.segments().len(), 1);
     }
 
     #[test]
