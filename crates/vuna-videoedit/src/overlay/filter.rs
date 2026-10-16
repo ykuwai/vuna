@@ -22,7 +22,8 @@
 //! Overlays are drawn lowest lane first ([`super::drawing_order`]).
 
 use super::{Fit, OverlayClip};
-use crate::mask::{Mask, Picture, Rect, labelled_chain as mask_chain, num, piecewise};
+use crate::graph::{self, num, piecewise};
+use crate::mask::{Mask, Picture, Rect, labelled_chain as mask_chain};
 use std::fmt::Write as _;
 
 /// How far ahead of the main video the player's overlay tracks run, seconds. mpv drops the
@@ -82,16 +83,6 @@ fn fitted(fit: Fit, aspect: f64, sw: f64, sh: f64) -> (f64, f64) {
     }
 }
 
-/// The `enable` expression for `[from, to)` media seconds on a clock that is media seconds minus
-/// `offset` (a hair of slack at the start: a frame's time comes rounded from its ticks).
-fn enable(from: f64, to: f64, offset: f64) -> String {
-    format!(
-        "gte(t,{})*lt(t,{})",
-        num(from - offset - 0.0005),
-        num(to - offset - 0.0005)
-    )
-}
-
 /// The branch and the overlay of one source: from `base` to `out` (labels with brackets).
 fn draw_one(
     s: &Source<'_>,
@@ -123,12 +114,7 @@ fn draw_one(
     };
     let aspect = cw / ch;
     let net = (4 + o.media.quarter_turns() - pic.quarter_turns % 4) % 4;
-    let ten = pic.ten_bit;
-    let (opaque_fmt, alpha_fmt, overlay_fmt) = if ten {
-        ("yuv420p10le", "yuva420p10le", "yuv420p10")
-    } else {
-        ("yuv420p", "yuva420p", "yuv420")
-    };
+    let (opaque_fmt, alpha_fmt, overlay_fmt) = graph::formats(pic.ten_bit);
     let keys: Vec<(f64, (f64, f64, f64, f64))> = o
         .keys()
         .iter()
@@ -279,7 +265,7 @@ fn draw_one(
     let _ = write!(
         g,
         "{lab_o};{base}{lab_o}overlay=x={x}:y={y}:eof_action=pass:format={overlay_fmt}:enable='{}'{out}",
-        enable(from, to, offset)
+        graph::enable(from, to, offset)
     );
     Some(g)
 }
@@ -320,24 +306,6 @@ pub fn labelled_chain(
         from = to;
     }
     (!parts.is_empty()).then(|| parts.join(";"))
-}
-
-/// The media time ranges the overlays cover, sorted and merged.
-pub fn covered(list: &[OverlayClip]) -> Vec<(f64, f64)> {
-    let mut v: Vec<(f64, f64)> = list
-        .iter()
-        .filter(|o| o.is_valid())
-        .map(|o| (o.at, o.end()))
-        .collect();
-    v.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut out: Vec<(f64, f64)> = Vec::new();
-    for (a, b) in v {
-        match out.last_mut() {
-            Some(last) if a <= last.1 => last.1 = last.1.max(b),
-            _ => out.push((a, b)),
-        }
-    }
-    out
 }
 
 // ---- the editor's player ----

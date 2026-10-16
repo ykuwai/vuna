@@ -180,11 +180,7 @@ impl AudioClip {
 
     /// The file's path, a relative one taken against `video_dir`.
     pub fn resolved(&self, video_dir: &Path) -> PathBuf {
-        if self.file.is_absolute() {
-            self.file.clone()
-        } else {
-            video_dir.join(&self.file)
-        }
+        crate::portable_path::resolve(&self.file, video_dir)
     }
 
     fn sane(&self) -> bool {
@@ -264,31 +260,9 @@ impl Piece {
     }
 }
 
-/// `spans` minus the union of `holes`; both lists of `(from, to)`, any order.
+/// `spans` minus `holes`, pieces shorter than [`MIN_PIECE`] left out.
 fn subtract(spans: &[(f64, f64)], holes: &[(f64, f64)]) -> Vec<(f64, f64)> {
-    let mut holes: Vec<(f64, f64)> = holes.iter().copied().filter(|h| h.1 > h.0).collect();
-    holes.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut out = Vec::new();
-    for &(a, b) in spans {
-        let mut start = a;
-        for &(h0, h1) in &holes {
-            if h1 <= start || h0 >= b {
-                continue;
-            }
-            if h0 > start {
-                out.push((start, h0.min(b)));
-            }
-            start = start.max(h1);
-            if start >= b {
-                break;
-            }
-        }
-        if start < b {
-            out.push((start, b));
-        }
-    }
-    out.retain(|(a, b)| b - a >= MIN_PIECE);
-    out
+    crate::span::subtract(spans, holes, MIN_PIECE)
 }
 
 fn clamp_gain(db: f64) -> f64 {
@@ -699,24 +673,6 @@ mod tests {
         assert!(!quiet.changes_sound());
         quiet.set_original_gain(2.0);
         assert!(quiet.changes_sound());
-    }
-
-    #[test]
-    fn subtraction_cuts_holes_out_of_spans() {
-        assert_eq!(subtract(&[(0.0, 10.0)], &[]), vec![(0.0, 10.0)]);
-        assert_eq!(
-            subtract(&[(0.0, 10.0)], &[(6.0, 8.0), (2.0, 3.0)]),
-            vec![(0.0, 2.0), (3.0, 6.0), (8.0, 10.0)]
-        );
-        // Overlapping holes, holes over the ends, a hole that covers everything.
-        assert_eq!(
-            subtract(
-                &[(0.0, 10.0)],
-                &[(2.0, 5.0), (4.0, 6.0), (-1.0, 1.0), (9.0, 12.0)]
-            ),
-            vec![(1.0, 2.0), (6.0, 9.0)]
-        );
-        assert!(subtract(&[(3.0, 4.0)], &[(0.0, 10.0)]).is_empty());
     }
 
     #[test]

@@ -25,7 +25,7 @@ use super::{
     check_smart, plan_impl, range_bytes,
 };
 use crate::index::MediaIndex;
-use crate::mask::{MASK_SLACK, Mask, covered};
+use crate::mask::{MASK_SLACK, Mask};
 use crate::overlay::OverlayClip;
 
 /// [`super::plan`] with masks drawn on the picture (and the tail after the end of the video
@@ -101,22 +101,17 @@ fn masks_only(
 /// The time ranges to make again: the masks' and the overlays' (within the video), sorted and
 /// merged.
 fn windows(masks: &[Mask], overlays: &[OverlayClip], video_end: f64) -> Vec<(f64, f64)> {
-    let mut v = covered(masks);
-    v.extend(
-        crate::overlay::covered(overlays)
-            .into_iter()
-            .map(|(a, b)| (a.max(0.0), b.min(video_end)))
-            .filter(|(a, b)| b > a),
-    );
-    v.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut out: Vec<(f64, f64)> = Vec::new();
-    for (a, b) in v {
-        match out.last_mut() {
-            Some(last) if a <= last.1 => last.1 = last.1.max(b),
-            _ => out.push((a, b)),
-        }
-    }
-    out
+    let spans = masks
+        .iter()
+        .map(|m| (m.start, m.end))
+        .chain(
+            overlays
+                .iter()
+                .map(|o| (o.at.max(0.0), o.end().min(video_end))),
+        )
+        .filter(|(a, b)| b > a)
+        .collect();
+    crate::span::merge(spans, 0.0)
 }
 
 /// Splits one copied range around the mask windows it overlaps.

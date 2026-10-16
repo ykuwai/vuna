@@ -474,19 +474,12 @@ fn range_bytes(pk: &[Packet], r: &PacketRange) -> u64 {
 
 /// Sorted, clamped, merged and non-trivial kept ranges.
 fn normalize(keep: &[(f64, f64)], duration: f64) -> Vec<(f64, f64)> {
-    let mut v: Vec<(f64, f64)> = keep
+    let v: Vec<(f64, f64)> = keep
         .iter()
         .map(|&(a, b)| (a.max(0.0), b.min(duration)))
         .filter(|(a, b)| a.is_finite() && b.is_finite() && b > a)
         .collect();
-    v.sort_by(|x, y| x.0.total_cmp(&y.0));
-    let mut out: Vec<(f64, f64)> = Vec::new();
-    for (a, b) in v {
-        match out.last_mut() {
-            Some(last) if a < last.1 + 1e-6 => last.1 = last.1.max(b),
-            _ => out.push((a, b)),
-        }
-    }
+    let mut out = crate::span::merge(v, 1e-6);
     out.retain(|(a, b)| b - a >= 0.001);
     out
 }

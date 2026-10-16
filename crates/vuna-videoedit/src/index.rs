@@ -67,6 +67,15 @@ pub struct StreamInfo {
     pub attached_pic: bool,
 }
 
+impl StreamInfo {
+    /// 10 bit samples (`yuv420p10le` and the like).
+    pub fn is_ten_bit(&self) -> bool {
+        self.pix_fmt
+            .as_deref()
+            .is_some_and(|p| p.contains("10le") || p.contains("10be"))
+    }
+}
+
 /// One compressed packet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Packet {
