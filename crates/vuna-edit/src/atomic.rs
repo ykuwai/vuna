@@ -17,28 +17,10 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 /// first reserved with an exclusive create and the temporary file is renamed over that empty
 /// reservation; there another process can see an empty file for an instant.
 pub fn write_new_file_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let name = dest
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?
-        .to_string_lossy();
-
-    let (tmp, mut file) = create_temp_file(dir, &name)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(e) = written {
+    let tmp = write_temp(dest, bytes)?;
+    publish_new_file(&tmp, dest).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
-
-    if let Err(e) = publish_new_file(&tmp, dest) {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
-    Ok(())
+    })
 }
 
 /// Writes `bytes` as the file `dest`, replacing it if it exists, in one step: the bytes go to a
@@ -47,24 +29,37 @@ pub fn write_new_file_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
 /// app's own small files (a sidecar, an index); a user's picture or video is never replaced this
 /// way (see [`write_new_file_atomic`]).
 pub fn replace_file_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = dest
-        .parent()
+    let tmp = write_temp(dest, bytes)?;
+    rename_over(&tmp, dest).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })?;
+    sync_dir(dir_of(dest));
+    Ok(())
+}
+
+/// The folder `dest` is in (the current one for a bare name).
+fn dir_of(dest: &Path) -> &Path {
+    dest.parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .unwrap_or(Path::new("."))
+}
+
+/// `bytes` in a new temporary file next to `dest`, flushed to disk; nothing is left on an error.
+fn write_temp(dest: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     let name = dest
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?
         .to_string_lossy();
-    let (tmp, mut file) = create_temp_file(dir, &name)?;
+    let (tmp, mut file) = create_temp_file(dir_of(dest), &name)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    let done = written.and_then(|()| rename_over(&tmp, dest));
-    if let Err(e) = done {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
+    match written {
+        Ok(()) => Ok(tmp),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
+        }
     }
-    sync_dir(dir);
-    Ok(())
 }
 
 /// Renames `tmp` over `dest`. On Windows a file another program holds open for a moment (the
@@ -100,11 +95,7 @@ pub fn publish_new_file(tmp: &Path, dest: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
         Err(_) => reserve_and_rename(tmp, dest)?,
     }
-    let dir = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    sync_dir(dir);
+    sync_dir(dir_of(dest));
     Ok(())
 }
 
