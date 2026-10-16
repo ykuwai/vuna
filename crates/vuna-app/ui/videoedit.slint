@@ -10,7 +10,7 @@ import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
 import { BlockArea } from "blocker.slint";
-import { SoundLanes, RecordTools, RecordBar, SoundMessage, SoundSettings, VideoSoundState } from "videosound.slint";
+import { SoundLanes, RecordTools, RecordBar, SoundMessage, SoundSettings, VolumePopover, VideoSoundState } from "videosound.slint";
 import { MaskState, MaskLane, MaskInspector } from "masks.slint";
 
 // A part of the timeline, in seconds of the source.
@@ -986,7 +986,12 @@ component EditStrip inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         pointer-event(e) => {
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+            // A right click on the original sound's lane: its volume (the menu is for the parts).
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && root.lane > 0 && VideoSoundState.has-original && self.mouse-y >= root.picture-h && self.mouse-y < root.picture-h + root.lane {
+                VideoSoundState.volume-x = self.absolute-position.x + self.mouse-x;
+                VideoSoundState.open-volume(-1);
+                root.focus-keys();
+            } else if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 VideoEditState.pick(root.t-of(self.mouse-x), 3);
                 root.focus-keys();
                 root.menu-request(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -1209,7 +1214,7 @@ export component EditPanel inherits Rectangle {
         }
         Tool {
             icon: VideoEditState.previewing ? Icons.pause : Icons.play;
-            tip: VideoEditState.previewing ? @tr("Stop playing the result") : @tr("Play the result, skipping the unused parts");
+            tip: VideoEditState.previewing ? @tr("Stop playing the result") : @tr("Play the result, skipping the unused parts. {0} does the same, {1} plays the original.", KeyHints.play-pause, KeyHints.edit-play-original);
             key: KeyHints.edit-preview;
             enabled: VideoEditState.ready && VideoEditState.changed;
             clicked => {
@@ -1369,6 +1374,14 @@ export component EditPanel inherits Rectangle {
         y: strip.y + strip.height + 7px;
         width: strip.width;
         height: 18px;
+    }
+
+    if VideoSoundState.volume-target != -2: VolumePopover {
+        x: clamp(VideoSoundState.volume-x - root.absolute-position.x - self.width / 2, 12px, parent.width - self.width - 12px);
+        y: -self.height - 8px;
+        focus-keys => {
+            root.focus-keys();
+        }
     }
 
     if VideoSoundState.settings-open: SoundSettings {

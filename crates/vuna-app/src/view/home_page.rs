@@ -191,6 +191,7 @@ pub(super) fn sync_history(app: &App) {
             .patch_since(app.view.home_applied.get())
             .map(<[usize]>::to_vec)
         && patch_cards(app, &home, &strings, &rows)
+        && (!home.patch.tiles || patch_tiles(app, &home, &strings, library_photos))
     {
         app.view.home_applied.set(home.version);
         let relayout = home.patch.relayout;
@@ -427,6 +428,28 @@ fn card_with(images: &mut ImageCache, e: &VideoEntry, detail: String, picture: b
         path: e.path.to_string_lossy().as_ref().into(),
         ..RecentItem::default()
     }
+}
+
+/// Writes the subfolder tiles again, in place, row by row where they differ (their totals came
+/// in). `false` when the window's tiles are not the page's.
+fn patch_tiles(app: &App, home: &HomeData, strings: &Strings<'_>, photos: bool) -> bool {
+    use slint::Model;
+    let ui = app.ui();
+    let model = ui.get_page_folders();
+    let Some(vec) = model.as_any().downcast_ref::<VecModel<crate::FolderTile>>() else {
+        return false;
+    };
+    if vec.row_count() != home.page_folders.len() {
+        return false;
+    }
+    let mut images = app.view.thumb_images.borrow_mut();
+    let (tiles, _) = build_page_tiles(home, strings, true, photos, &mut images);
+    for (row, tile) in tiles.into_iter().enumerate() {
+        if vec.row_data(row).as_ref() != Some(&tile) {
+            vec.set_row_data(row, tile);
+        }
+    }
+    true
 }
 
 /// Writes the cards of `rows` of the page's list again, in place. `false` when the window's list
@@ -717,7 +740,10 @@ fn build_page_tiles(
                 (_, Some(own), 0) => (own, String::new()),
                 (_, Some(own), n) => (own, count_text(n, &folders_unit)),
             };
+            let (length, size) = totals_text(f.totals.as_ref());
             crate::FolderTile {
+                length: length.into(),
+                size: size.into(),
                 name: f.name.as_str().into(),
                 badge: badge.into(),
                 detail: detail.into(),
@@ -745,6 +771,24 @@ fn build_page_tiles(
         })
         .collect();
     (page_folders, tiles)
+}
+
+/// What a folder's videos add up to as text: their length ("2:41:05", with a "+" when some
+/// have no known length yet) and their size on disk ("3.4 GB"). Empty until known, and for a
+/// folder without videos.
+pub(crate) fn totals_text(totals: Option<&crate::folder::media_tree::Totals>) -> (String, String) {
+    match totals {
+        Some(t) if t.videos > 0 => {
+            let length = if t.seconds >= 1.0 {
+                let plus = if t.unknown > 0 { "+" } else { "" };
+                format!("{}{plus}", vuna_core::Clock(t.seconds))
+            } else {
+                String::new()
+            };
+            (length, crate::dupes::format_size(t.bytes))
+        }
+        _ => (String::new(), String::new()),
+    }
 }
 
 /// A playlist's tile, and the one of a mix list suggestion: the name, how many videos, and the
@@ -1056,4 +1100,33 @@ pub(super) fn sync_tree(app: &App) {
         AppWindow::set_saved_folders,
         rows,
     );
+}
+
+#[cfg(test)]
+mod totals_text_tests {
+    use super::totals_text;
+    use crate::folder::media_tree::Totals;
+
+    #[test]
+    fn a_folders_totals_read_as_a_length_and_a_size() {
+        let t = |videos, bytes, seconds, unknown| Totals {
+            videos,
+            bytes,
+            seconds,
+            unknown,
+        };
+        assert_eq!(totals_text(None), (String::new(), String::new()));
+        assert_eq!(
+            totals_text(Some(&t(9, 3_400_000_000, 9665.0, 0))),
+            ("2:41:05".to_string(), "3.4 GB".to_string())
+        );
+        // Some lengths not known yet: the length is a lower bound.
+        assert_eq!(totals_text(Some(&t(2, 5_000, 90.0, 1))).0, "1:30+");
+        // Nothing known of the lengths: the size alone.
+        assert_eq!(
+            totals_text(Some(&t(1, 2_000_000, 0.0, 1))),
+            (String::new(), "2.0 MB".to_string())
+        );
+        assert_eq!(totals_text(Some(&t(0, 0, 0.0, 0))), (String::new(), String::new()));
+    }
 }

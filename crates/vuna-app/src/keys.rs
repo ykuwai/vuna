@@ -501,6 +501,7 @@ fn perform(app: &mut App, action: Action) {
         A::EditUndo => app.video_edit_key(EditKey::Undo),
         A::EditRedo => app.video_edit_key(EditKey::Redo),
         A::EditPreview => app.video_edit_key(EditKey::Preview),
+        A::EditPlayOriginal => app.video_edit_key(EditKey::PlayOriginal),
         A::CopyPath => app.copy_current_path(),
         A::ThemeToggle => app.toggle_theme(),
         A::ReopenTab => app.reopen_closed_tab(),

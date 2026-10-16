@@ -40,6 +40,11 @@ impl App {
     /// `k` / Space: play or pause, with the bezel icon.
     pub fn toggle_pause_with_bezel(&mut self) {
         self.flash_pause_toggle();
+        // The video editor plays the result: the removed parts skipped, the edited sound.
+        if self.video_editing() {
+            self.video_edit_key(crate::edit_host::EditKey::PlayResult);
+            return;
+        }
         self.video_apply(PlayerCommand::TogglePause);
     }
 

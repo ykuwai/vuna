@@ -161,6 +161,28 @@ impl App {
                 keeps_list
             };
             notify::tick(&ui);
+            // The totals of the subfolder tiles (length, size on disk) are worked out on a
+            // thread of their own: the walk of a big folder is not waited for.
+            if let crate::home::Page::Folder(dir) = &page
+                && !flat
+            {
+                let todo = crate::folder::totals::todo(&slot.locked());
+                if !todo.is_empty() {
+                    let (lib, slot, ui, dir, latest) =
+                        (lib.clone(), slot.clone(), ui.clone(), dir.clone(), latest.clone());
+                    crate::spawn::named("vuna-folder-totals", move || {
+                        crate::folder::totals::run(
+                            &lib,
+                            &slot,
+                            &dir,
+                            todo,
+                            &latest,
+                            &|| notify::tick(&ui),
+                            sort,
+                        );
+                    });
+                }
+            }
             // The page is up; the suggestions follow, as they take a look at every known name.
             // Home reads its few, the mix list page all of them.
             if match &page {
@@ -854,6 +876,16 @@ fn carry_home_lists(new: &mut crate::home::HomeData, old: &crate::home::HomeData
         new.mixes = old.mixes.clone();
         new.mixes_ready = old.mixes_ready;
         new.folders = old.folders.clone();
+    }
+    // A folder page read again shows the totals it had until the new ones are in.
+    if new.page == old.page {
+        for f in new.page_folders.iter_mut().filter(|f| f.totals.is_none()) {
+            f.totals = old
+                .page_folders
+                .iter()
+                .find(|o| o.path == f.path)
+                .and_then(|o| o.totals);
+        }
     }
 }
 

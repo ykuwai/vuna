@@ -123,9 +123,33 @@ struct Seen {
     photos: usize,
 }
 
+/// What the videos in the whole subtree of a folder add up to (see [`Scanner::totals_below`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Totals {
+    /// Videos found, the same ones the census counts.
+    pub videos: usize,
+    /// Their size on disk.
+    pub bytes: u64,
+    /// The length of those whose length is known, in seconds.
+    pub seconds: f64,
+    /// Videos whose length is not known (yet), left out of `seconds`.
+    pub unknown: usize,
+}
+
+struct CachedTotals {
+    modified: SystemTime,
+    at: Instant,
+    totals: Totals,
+}
+
+/// Directory entries one totals walk reads at most (far more than a census: it runs on a thread
+/// of its own, in no hurry).
+const TOTALS_ENTRIES: usize = 400_000;
+
 pub struct Scanner {
     limits: Limits,
     cache: Mutex<HashMap<PathBuf, Cached>>,
+    totals: Mutex<HashMap<PathBuf, CachedTotals>>,
     /// Searches that went to the disk.
     searches: AtomicUsize,
 }
@@ -256,6 +280,7 @@ impl Scanner {
         Scanner {
             limits,
             cache: Mutex::default(),
+            totals: Mutex::default(),
             searches: AtomicUsize::new(0),
         }
     }
@@ -263,6 +288,10 @@ impl Scanner {
     /// Forgets every answer (a setting changed).
     pub fn forget_all(&self) {
         self.cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.totals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     /// Forgets the answers for `dir` and everything below it (files came or went there).
@@ -271,6 +300,89 @@ impl Scanner {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|d, _| !d.starts_with(dir));
+        self.totals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|d, _| !d.starts_with(dir));
+    }
+
+    /// The totals of `dir` if a fresh answer is kept (no disk is touched but the folder's own
+    /// modified time).
+    pub fn cached_totals(&self, dir: &Path) -> Option<Totals> {
+        let modified = std::fs::metadata(dir).and_then(|m| m.modified()).ok()?;
+        let cache = self.totals.lock().unwrap_or_else(|e| e.into_inner());
+        let c = cache.get(dir)?;
+        (c.modified == modified && c.at.elapsed() < self.limits.ttl).then_some(c.totals)
+    }
+
+    /// How many videos lie in `dir` and below it, their size on disk and their length: the same
+    /// walk as the census (depth, no symlinked folders, no dot or system folders), without its
+    /// time bound, as it runs on a worker. `length` gives a video's length when it is known;
+    /// `cancel` ends the walk (the page moved on), which gives `None`, as does a folder that is
+    /// too big for the walk. A complete answer is cached like the census.
+    pub fn totals_below(
+        &self,
+        dir: &Path,
+        length: &mut dyn FnMut(&Path) -> Option<f64>,
+        cancel: &dyn Fn() -> bool,
+    ) -> Option<Totals> {
+        if !scan_allowed(dir) {
+            return None;
+        }
+        if let Some(hit) = self.cached_totals(dir) {
+            return Some(hit);
+        }
+        let modified = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
+        let mut totals = Totals::default();
+        let mut queue = VecDeque::from([(dir.to_path_buf(), 0usize)]);
+        let mut read = 0usize;
+        while let Some((at, depth)) = queue.pop_front() {
+            if cancel() {
+                return None;
+            }
+            let Ok(entries) = std::fs::read_dir(&at) else {
+                continue;
+            };
+            for entry in entries.filter_map(|e| e.ok()) {
+                read += 1;
+                if read > TOTALS_ENTRIES {
+                    return None;
+                }
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_file() {
+                    let path = entry.path();
+                    if MediaKind::of(&path) == Some(MediaKind::Video) {
+                        totals.videos += 1;
+                        totals.bytes += entry.metadata().map_or(0, |m| m.len());
+                        match length(&path).filter(|l| l.is_finite() && *l > 0.0) {
+                            Some(l) => totals.seconds += l,
+                            None => totals.unknown += 1,
+                        }
+                    }
+                } else if kind.is_dir() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with('.') || is_system_folder(&name) {
+                        continue;
+                    }
+                    if depth < self.limits.depth {
+                        queue.push_back((entry.path(), depth + 1));
+                    }
+                }
+            }
+        }
+        if let Some(modified) = modified {
+            self.totals.lock().unwrap_or_else(|e| e.into_inner()).insert(
+                dir.to_path_buf(),
+                CachedTotals {
+                    modified,
+                    at: Instant::now(),
+                    totals,
+                },
+            );
+        }
+        Some(totals)
     }
 
     /// Whether a file of one of `kinds` lies in `dir` or below it, within the limits and before
@@ -949,6 +1061,62 @@ mod tests {
         assert_eq!(s.media_below(r, V, far()), Media::No);
         s.forget_all();
         assert_eq!(s.media_below(r, V, far()), Media::Yes);
+    }
+
+    #[test]
+    fn totals_add_up_the_videos_of_nested_folders_and_follow_the_cache_rules() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        fs::create_dir_all(r.join("show/s1/deep")).unwrap();
+        fs::write(r.join("show/a.mp4"), vec![0u8; 100]).unwrap();
+        fs::write(r.join("show/s1/b.mkv"), vec![0u8; 250]).unwrap();
+        fs::write(r.join("show/s1/deep/c.mp4"), vec![0u8; 1000]).unwrap();
+        fs::write(r.join("show/s1/photo.jpg"), vec![0u8; 5000]).unwrap();
+        fs::write(r.join("show/notes.txt"), b"hello").unwrap();
+        fs::create_dir_all(r.join("show/.hidden")).unwrap();
+        fs::write(r.join("show/.hidden/z.mp4"), vec![0u8; 77]).unwrap();
+        let show = r.join("show");
+        let lens = |p: &Path| match p.file_name().unwrap().to_str().unwrap() {
+            "a.mp4" => Some(60.0),
+            "b.mkv" => Some(3600.0),
+            _ => None,
+        };
+        let never = || false;
+        let s = Scanner::new(Limits::default());
+        let t = s.totals_below(&show, &mut |p| lens(p), &never).unwrap();
+        assert_eq!(t.videos, 3);
+        assert_eq!(t.bytes, 1350);
+        assert_eq!(t.seconds, 3660.0);
+        assert_eq!(t.unknown, 1);
+        // The count agrees with the census.
+        assert_eq!(s.census_below(&show, far()).videos, t.videos);
+        // A sub-subfolder alone.
+        let deep = s
+            .totals_below(&show.join("s1"), &mut |p| lens(p), &never)
+            .unwrap();
+        assert_eq!((deep.videos, deep.bytes), (2, 1250));
+        // Kept: a new video deep down is not seen until the answer is forgotten...
+        assert_eq!(s.cached_totals(&show), Some(t));
+        fs::write(r.join("show/s1/deep/d.mp4"), vec![0u8; 10]).unwrap();
+        let again = s.totals_below(&show, &mut |p| lens(p), &never).unwrap();
+        assert_eq!(again.videos, 3);
+        // ... and forgetting below the page's folder drops it.
+        s.forget_under(&show);
+        assert_eq!(s.cached_totals(&show), None);
+        let fresh = s.totals_below(&show, &mut |p| lens(p), &never).unwrap();
+        assert_eq!((fresh.videos, fresh.bytes), (4, 1360));
+        s.forget_all();
+        assert_eq!(s.cached_totals(&show), None);
+        // A walk that is cancelled gives nothing and keeps nothing.
+        assert_eq!(s.totals_below(&show, &mut |p| lens(p), &|| true), None);
+        assert_eq!(s.cached_totals(&show), None);
+        // Expired answers are asked again.
+        let short = Scanner::new(Limits {
+            ttl: Duration::ZERO,
+            ..Limits::default()
+        });
+        short.totals_below(&show, &mut |p| lens(p), &never).unwrap();
+        assert_eq!(short.cached_totals(&show), None);
     }
 
     #[test]

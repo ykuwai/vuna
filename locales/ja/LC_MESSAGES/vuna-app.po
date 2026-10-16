@@ -5878,3 +5878,15 @@ msgstr "再生位置から声を録音"
 msgctxt "EditPanel"
 msgid "Add a sound file at the playhead"
 msgstr "再生位置に音声ファイルを追加"
+
+msgctxt "FolderList"
+msgid "Length"
+msgstr "長さ"
+
+msgctxt "FolderList"
+msgid "Name"
+msgstr "名前"
+
+msgctxt "FolderList"
+msgid "Size"
+msgstr "サイズ"

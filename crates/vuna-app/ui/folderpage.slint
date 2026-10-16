@@ -151,6 +151,8 @@ export component FolderPage inherits VerticalLayout {
         if FolderTools.list-view && root.page-folders.length > 0: FolderList {
             tiles: root.page-folders;
             thumb-level: root.thumb-level;
+            sort-index: root.folder-base-sort;
+            header: root.page-videos.length - root.page-hidden == 0;
             opacity: root.view-opacity;
             open(i) => {
                 root.open-subfolder(i);
@@ -165,6 +167,7 @@ export component FolderPage inherits VerticalLayout {
         if !FolderTools.list-view && root.page-folders.length > 0: FolderGrid {
             opacity: root.view-opacity;
             tiles: root.page-folders;
+            thumb-level: root.thumb-level;
             open(i) => {
                 root.open-subfolder(i);
             }
@@ -183,6 +186,7 @@ export component FolderPage inherits VerticalLayout {
             kinds: root.folder-kinds;
             present: root.folder-present;
             count: root.page-videos.length - root.page-hidden;
+            folders: root.page-folders.length;
             sort: root.folder-sort;
             base-sort: root.folder-base-sort;
             thumb-level: root.thumb-level;

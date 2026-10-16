@@ -161,6 +161,9 @@ export component FolderToolbar inherits Rectangle {
     // How many cards are listed, and the order (an index into home::FolderSort::ALL): `sort` is
     // what is in effect, `base-sort` the named order, which Shuffle replaces while it is on.
     in property <int> count;
+    // The subfolder tiles listed above the videos: the size of the tiles and the order of
+    // the tiles (by what is inside them) mean something for them as for the cards.
+    in property <int> folders;
     in property <int> sort;
     in property <int> base-sort;
     // The size of the thumbnails (a level, 0 the smallest) and the file names under photos.
@@ -178,8 +181,9 @@ export component FolderToolbar inherits Rectangle {
     callback set-thumb-level(int);
 
     property <bool> both: root.present == 3;
-    property <bool> sortable: root.count > 1;
-    property <bool> sizable: root.count > 0;
+    property <bool> shufflable: root.count > 1;
+    property <bool> sortable: root.count > 1 || root.folders > 1;
+    property <bool> sizable: root.count > 0 || root.folders > 0;
     // The toggle is for a folder that holds photos, on whichever chip: a toggle that came and went
     // with the chip would move the other groups of the row about.
     property <bool> names-shown: root.present >= 2;
@@ -261,7 +265,7 @@ export component FolderToolbar inherits Rectangle {
                 }
             }
         }
-        if root.sortable: Chip {
+        if root.shufflable: Chip {
             focusable: true;
             icon: Icons.shuffle;
             text: root.compact ? "" : SortNames.label(5);

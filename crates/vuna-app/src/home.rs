@@ -456,6 +456,9 @@ pub struct SubfolderEntry {
     /// Videos and photos in the whole subtree, when the census finished within its bounds (so
     /// a folder whose files are all deeper still says what it holds). `None` while unknown.
     pub below: Option<(usize, usize)>,
+    /// How many bytes and seconds the videos of the whole subtree add up to. `None` until a
+    /// worker has walked it (see `folder::totals`).
+    pub totals: Option<media_tree::Totals>,
     /// Whether `videos` and `cover` were read. A folder page on a removable volume reads only
     /// the first [`DEVICE_TILE_LIMIT`] subfolders, so a slow drive with hundreds of folders
     /// stays quick (D-085); the others are listed by name.
@@ -583,6 +586,8 @@ pub struct Patch {
     /// Some of the cards are laid out differently now (a photo's size became known): the rows
     /// of the page are laid out again, which is far cheaper than building every card again.
     pub relayout: bool,
+    /// The subfolder tiles changed in place (their totals came in).
+    pub tiles: bool,
 }
 
 /// Where [`HomeData::replace_entry`] and [`HomeData::set_length`] changed something.
@@ -916,6 +921,7 @@ impl HomeData {
                                 folders: chain.folders,
                                 cover: None,
                                 below: None,
+                                totals: None,
                                 path: chain.deepest,
                                 counted: false,
                             };
@@ -946,6 +952,7 @@ impl HomeData {
                             folders: chain.folders,
                             cover,
                             below: census.complete.then_some((census.videos, census.photos)),
+                            totals: media_tree::shared().cached_totals(&chain.deepest),
                             path: chain.deepest,
                             counted: true,
                         }
@@ -996,6 +1003,7 @@ impl HomeData {
             version: 0,
             patch: Patch::default(),
         };
+        data.order_folders(sort);
         crate::dupes::annotate(data.all_entries_mut());
         // A folder page lists the copies inside it once (D-069).
         if let Page::Folder(_) = page
@@ -1116,8 +1124,52 @@ impl HomeData {
         self.bump_patch(rows, true);
     }
 
+    /// Gives the tile of `path` its totals. True when the tile is on the page and they differ.
+    pub fn set_totals(&mut self, path: &Path, totals: media_tree::Totals) -> bool {
+        match self.page_folders.iter_mut().find(|f| f.path == path) {
+            Some(f) if f.totals != Some(totals) => {
+                f.totals = Some(totals);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The totals of subfolder tiles came in: the window may rewrite just the tiles.
+    pub fn bump_tiles(&mut self) {
+        self.bump_patch(Vec::new(), false);
+        self.patch.tiles = true;
+    }
+
+    /// Puts the subfolder tiles in the order of a Size or Length sort, by what their videos add
+    /// up to (those not known yet last, ties by name as before); any other order keeps them
+    /// by name. The sort is stable.
+    pub fn order_folders(&mut self, sort: FolderSort) {
+        let (key, dir) = sort.parts();
+        let by = |f: &SubfolderEntry| -> Option<f64> {
+            let t = f.totals?;
+            match key {
+                SortKey::Size => Some(t.bytes as f64),
+                SortKey::Length => Some(t.seconds),
+                _ => None,
+            }
+        };
+        if !matches!(key, SortKey::Size | SortKey::Length) {
+            return;
+        }
+        self.page_folders.sort_by(|a, b| match (by(a), by(b)) {
+            (Some(x), Some(y)) => match dir {
+                SortDir::Descending => y.total_cmp(&x),
+                SortDir::Ascending => x.total_cmp(&y),
+            },
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        });
+    }
+
     fn bump_patch(&mut self, rows: Vec<usize>, relayout: bool) {
-        if self.patch.expected == self.version && !self.patch.rows.is_empty() {
+        if self.patch.expected == self.version && (!self.patch.rows.is_empty() || self.patch.tiles) {
             self.patch.rows.extend(rows);
             self.patch.relayout |= relayout;
         } else {
@@ -1126,6 +1178,7 @@ impl HomeData {
                 expected: self.version,
                 rows,
                 relayout,
+                tiles: false,
             };
         }
         self.version += 1;
@@ -1195,7 +1248,7 @@ impl HomeData {
         (self.patch.base == applied
             && self.patch.expected == self.version
             && self.version != applied
-            && !self.patch.rows.is_empty())
+            && (!self.patch.rows.is_empty() || self.patch.tiles))
         .then_some(self.patch.rows.as_slice())
     }
 
@@ -1564,6 +1617,7 @@ fn photo_folder_tiles(
             folders: chain.folders,
             cover,
             below: None,
+            totals: None,
             // Without a count there is nothing to say yet.
             counted: count > 0,
             path: chain.deepest,
