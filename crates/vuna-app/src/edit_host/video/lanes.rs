@@ -364,36 +364,34 @@ impl App {
     }
 }
 
-/// Connects the callbacks a kind's global shares with the other (`MaskState`, `OverlayState`).
-macro_rules! wire_lanes {
-    ($app:expr, $st:ident, $kind:expr) => {{
-        use super::lanes::Op;
-        let kind = $kind;
-        on!($app, $st.on_select, |a, id| a.lane_select(kind, id as u64));
-        on!($app, $st.on_move_time, |a, id, dt, lane| {
-            a.lane_change(kind, id as u64, Op::MoveTime(f64::from(dt), lane))
-        });
-        on!($app, $st.on_set_span, |a, id, start, end| {
-            a.lane_change(kind, id as u64, Op::Span(f64::from(start), f64::from(end)))
-        });
-        on!($app, $st.on_moved, |a, id, x, y, w, h| {
-            let r = vuna_videoedit::mask::Rect::new(
-                f64::from(x),
-                f64::from(y),
-                f64::from(w),
-                f64::from(h),
-            );
-            a.lane_change(kind, id as u64, Op::Moved(r))
-        });
-        on!($app, $st.on_remove_key, |a, id, i| {
-            a.lane_change(kind, id as u64, Op::RemoveKey(i.max(0) as usize))
-        });
-        on!($app, $st.on_delete, |a| {
-            a.lane_delete(kind);
-        });
-    }};
+/// Connects `LaneState`, what the window asks of a bar or a box of either kind.
+pub(super) fn wire(ui: &crate::AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
+    use slint::ComponentHandle;
+    let st = ui.global::<crate::LaneState>();
+    let kind = |k: i32| if k == 0 { Kind::Mask } else { Kind::Overlay };
+    on!(app, st.on_select, |a, k, id| a
+        .lane_select(kind(k), id as u64));
+    on!(app, st.on_move_time, |a, k, id, dt, lane| {
+        a.lane_change(kind(k), id as u64, Op::MoveTime(f64::from(dt), lane))
+    });
+    on!(app, st.on_set_span, |a, k, id, start, end| {
+        a.lane_change(
+            kind(k),
+            id as u64,
+            Op::Span(f64::from(start), f64::from(end)),
+        )
+    });
+    on!(app, st.on_moved, |a, k, id, x, y, w, h| {
+        let r = Rect::new(f64::from(x), f64::from(y), f64::from(w), f64::from(h));
+        a.lane_change(kind(k), id as u64, Op::Moved(r))
+    });
+    on!(app, st.on_remove_key, |a, k, id, i| {
+        a.lane_change(kind(k), id as u64, Op::RemoveKey(i.max(0) as usize))
+    });
+    on!(app, st.on_delete, |a, k| {
+        a.lane_delete(kind(k));
+    });
 }
-pub(super) use wire_lanes;
 
 /// Empties a kind's global (`MaskState`, `OverlayState`): another tab, the editor closed.
 macro_rules! clear_lanes {

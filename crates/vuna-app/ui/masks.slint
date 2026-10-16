@@ -8,7 +8,7 @@
 
 import { Theme, KeyFocus } from "theme.slint";
 import { Icons } from "icons.slint";
-import { LaneBar, PictureBox, PictureBoxes, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider } from "videolanes.slint";
+import { LaneBar, PictureBox, PictureBoxes, LaneState, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider } from "videolanes.slint";
 
 export global MaskState {
     in property <[LaneBar]> bars;
@@ -37,16 +37,6 @@ export global MaskState {
 
     // A mask at the playhead.
     callback add();
-    callback select(int);
-    // Moved along the strip by this many seconds and to this lane (-1: its own), or given new
-    // ends.
-    callback move-time(int, float, int);
-    callback set-span(int, float, float);
-    // Dragged on the video to this rectangle (fractions of the picture) at the playhead.
-    callback moved(int, float, float, float, float);
-    // A double click on a motion point (the mask, which point) removes it.
-    callback remove-key(int, int);
-    callback delete();
     callback set-kind(int);
     callback set-shape(int);
     // The strength slider: `false` while it is dragged (the preview follows), `true` when let
@@ -66,12 +56,7 @@ export component MaskOverlay inherits Rectangle {
         boxes: MaskState.boxes;
         aspect: MaskState.aspect;
         enabled: !MaskState.picking;
-        select(id) => {
-            MaskState.select(id);
-        }
-        moved(id, x, y, w, h) => {
-            MaskState.moved(id, x, y, w, h);
-        }
+        kind: 0;
     }
     if MaskState.picking: TouchArea {
         x: boxes.px;
@@ -132,7 +117,7 @@ export component MaskInspector inherits Inspector {
             icon: Icons.delete;
             tip: @tr("Remove this mask");
             clicked => {
-                MaskState.delete();
+                LaneState.delete(0);
                 KeyFocus.focus();
             }
         }

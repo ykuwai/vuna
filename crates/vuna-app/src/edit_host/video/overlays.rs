@@ -20,7 +20,7 @@
 //! playhead is read with ffmpeg and shown in its rectangle (a still picture, also while the
 //! result plays through the tail).
 
-use super::lanes::{self, Kind, LaneUi, clear_lanes, picture_of, wire_lanes};
+use super::lanes::{self, Kind, LaneUi, clear_lanes, picture_of};
 use super::{App, Editor, find_tools};
 use crate::AppWindow;
 use crate::OverlayState;
@@ -597,7 +597,6 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
 /// Connects the overlays' callbacks of a window.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<OverlayState>();
-    wire_lanes!(app, st, Kind::Overlay);
     on!(app, st.on_add, |a| a.video_edit_add_overlay());
     on!(app, st.on_set_opacity, |a, v| a.ov_change(
         move |o, _, _| {
