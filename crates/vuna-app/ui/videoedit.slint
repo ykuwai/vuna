@@ -277,7 +277,7 @@ component AdvancedRow inherits Rectangle {
         y: 12px;
         width: 18px;
         height: 18px;
-        border-radius: 4px;
+        border-radius: Theme.radius-tiny;
         border-width: root.checked ? 0px : 1.5px;
         border-color: Theme.outline-strong;
         background: root.checked ? Theme.accent-fill : transparent;
@@ -341,7 +341,7 @@ component Note inherits Text {
 // The sheet over the band's right end: how the export is made and why, then its progress and result.
 component ExportSheet inherits Inspector {
     callback focus-keys;
-    pad: 16px;
+    pad: Theme.gap-xl;
     gap: Theme.gap-m;
     width: 384px;
 
@@ -685,7 +685,7 @@ export component ExportStopConfirm inherits ModalSheet {
         }
         HorizontalLayout {
             alignment: end;
-            padding-top: 6px;
+            padding-top: Theme.gap-s;
             spacing: Theme.gap-l;
             PillButton {
                 font-weight: 500;

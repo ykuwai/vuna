@@ -25,7 +25,7 @@ component HeadButton inherits Rectangle {
     callback clicked(bool);
     width: 20px;
     height: 20px;
-    border-radius: 4px;
+    border-radius: Theme.radius-tiny;
     background: root.on ? root.on-color : ta.has-hover ? Theme.hover-strong : Theme.well;
     if root.letter != "": Text {
         text: root.letter;
@@ -88,8 +88,8 @@ component TrackHead inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: 4px;
-        padding-right: 4px;
+        padding-left: Theme.gap-xs;
+        padding-right: Theme.gap-xs;
         spacing: 3px;
         alignment: stretch;
         // The track for the next take.
@@ -296,8 +296,8 @@ export component TrackHeads inherits Rectangle {
                 background: Theme.divider;
             }
             HorizontalLayout {
-                padding-left: 6px;
-                padding-right: 4px;
+                padding-left: Theme.gap-s;
+                padding-right: Theme.gap-xs;
                 spacing: 5px;
                 Icon {
                     y: (parent.height - 14px) / 2;
@@ -329,11 +329,11 @@ export component TrackHeads inherits Rectangle {
             height: 22px;
             x: 4px;
             width: add-row.preferred-width + 12px;
-            border-radius: 4px;
+            border-radius: Theme.radius-tiny;
             background: add-ta.has-hover ? Theme.hover-strong : transparent;
             add-row := HorizontalLayout {
-                padding-left: 4px;
-                spacing: 4px;
+                padding-left: Theme.gap-xs;
+                spacing: Theme.gap-xs;
                 Icon {
                     y: (parent.height - 14px) / 2;
                     source: Icons.add;
@@ -367,7 +367,7 @@ export component TrackHeads inherits Rectangle {
             x: 20px;
             width: parent.width - 24px;
             height: 24px;
-            border-radius: 4px;
+            border-radius: Theme.radius-tiny;
             border-width: 1.5px;
             border-color: Theme.accent-ink;
             background: Theme.field;
@@ -425,7 +425,7 @@ component MenuItem inherits Rectangle {
     opacity: root.enabled ? 1 : 0.45;
     HorizontalLayout {
         padding-left: 10px;
-        padding-right: 12px;
+        padding-right: Theme.gap-l;
         spacing: 10px;
         Icon {
             y: (parent.height - 16px) / 2;
@@ -450,7 +450,7 @@ component MenuItem inherits Rectangle {
 // The menu of the track `VideoSoundState.track-menu` (at row `track-menu-row`).
 export component TrackMenu inherits Inspector {
     callback focus-keys;
-    pad: 6px;
+    pad: Theme.gap-s;
     gap: 0px;
     property <EditTrack> track: VideoSoundState.tracks[VideoSoundState.track-menu-row];
     property <int> row-index: VideoSoundState.track-menu-row;

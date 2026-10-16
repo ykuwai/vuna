@@ -102,7 +102,7 @@ export component LaneBars inherits Rectangle {
         width: max(8px, abs(root.x-of(self.e) - root.x-of(self.s)));
         y: max(0px, (root.lanes - 1 - self.lane) * root.lane-h) + 1px;
         height: root.lane-h - 2px;
-        border-radius: 4px;
+        border-radius: Theme.radius-tiny;
         background: bar.selected ? root.fill : root.fill.transparentize(40%);
         border-width: bar.missing ? 2px : 1px;
         border-color: bar.missing ? Theme.danger-text : bar.selected ? Theme.over-fg : transparent;
@@ -347,8 +347,8 @@ export component PictureBoxes inherits Rectangle {
 // A floating panel of the editor (an item's tools, the export sheet, the microphone's settings,
 // a track's menu): a surface that keeps clicks from the video, its rows in a column.
 export component Inspector inherits PopupSurface {
-    in property <length> pad: 8px;
-    in property <length> gap: 6px;
+    in property <length> pad: Theme.gap-m;
+    in property <length> gap: Theme.gap-s;
     width: 300px;
     height: col.preferred-height;
     drop-shadow-offset-y: 6px;

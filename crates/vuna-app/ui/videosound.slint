@@ -426,7 +426,7 @@ component ClipBox inherits Rectangle {
     property <length> press-x;
     property <int> edge;
     property <bool> wide: self.width >= 30px;
-    border-radius: 4px;
+    border-radius: Theme.radius-tiny;
     clip: true;
     background: (root.item.recording ? Theme.accent : Theme.lane-sound).transparentize(!root.item.heard ? 82% : 45%);
     border-width: root.item.selected || root.item.missing ? 2px : 1px;
@@ -518,9 +518,9 @@ component ClipTools inherits Rectangle {
     BlockArea { }
     row := HorizontalLayout {
         alignment: center;
-        spacing: 4px;
-        padding-left: 4px;
-        padding-right: 4px;
+        spacing: Theme.gap-xs;
+        padding-left: Theme.gap-xs;
+        padding-right: Theme.gap-xs;
         VolumeButton {
             y: (parent.height - self.height) / 2;
             width: 64px;
@@ -705,7 +705,7 @@ export component RecordChip inherits Rectangle {
     row := HorizontalLayout {
         padding-left: 10px;
         padding-right: 2px;
-        spacing: 8px;
+        spacing: Theme.gap-m;
         alignment: start;
         Rectangle {
             width: 10px;
@@ -726,7 +726,7 @@ export component RecordChip inherits Rectangle {
         }
         // 3 · 2 · 1: the beep just heard is lit, the ones to come are faint.
         if !root.recording: HorizontalLayout {
-            spacing: 4px;
+            spacing: Theme.gap-xs;
             for n in [3, 2, 1]: Text {
                 property <bool> heard: VideoSoundState.rec-stage == 2 && VideoSoundState.rec-count < n;
                 property <bool> now: VideoSoundState.rec-stage == 2 && VideoSoundState.rec-count == n - 1;
@@ -1002,7 +1002,7 @@ export component SoundMessage inherits Rectangle {
     property <int> shown: VideoSoundState.preparing ? 9 : VideoSoundState.message != 0 ? VideoSoundState.message : VideoSoundState.recovered != "" ? 16 : 0;
     visible: self.shown != 0;
     HorizontalLayout {
-        spacing: 6px;
+        spacing: Theme.gap-s;
         Text {
             horizontal-stretch: 1;
             text: root.text-of(root.shown);
@@ -1015,7 +1015,7 @@ export component SoundMessage inherits Rectangle {
             kind: PillKind.ghost;
             text: @tr("Add");
             pill-height: 22px;
-            pad: 12px;
+            pad: Theme.gap-l;
             clicked => {
                 VideoSoundState.add-recovered();
             }
@@ -1063,9 +1063,9 @@ component MicLevel inherits HorizontalLayout {
         }
         return @tr("Speak: the bar shows {0}.", VideoSoundState.mic-device);
     }
-    spacing: 8px;
+    spacing: Theme.gap-m;
     padding-top: 2px;
-    padding-bottom: 4px;
+    padding-bottom: Theme.gap-xs;
     RoundIconButton {
         y: (parent.height - self.height) / 2;
         size: 30px;
@@ -1079,7 +1079,7 @@ component MicLevel inherits HorizontalLayout {
         }
     }
     VerticalLayout {
-        spacing: 4px;
+        spacing: Theme.gap-xs;
         alignment: center;
         LevelBar {
             height: 8px;
@@ -1100,8 +1100,8 @@ component MicLevel inherits HorizontalLayout {
 // The microphone to record from and the seconds played before the part.
 export component SoundSettings inherits Inspector {
     callback focus-keys;
-    pad: 12px;
-    gap: 6px;
+    pad: Theme.gap-l;
+    gap: Theme.gap-s;
     width: 300px;
     Text {
         text: @tr("Microphone");
@@ -1147,7 +1147,7 @@ export component SoundSettings inherits Inspector {
         wrap: word-wrap;
     }
     HorizontalLayout {
-        spacing: 4px;
+        spacing: Theme.gap-xs;
         alignment: start;
         for loud[i] in [false, true]: Rectangle {
             property <bool> on: VideoSoundState.loudest == loud;
@@ -1189,7 +1189,7 @@ export component SoundSettings inherits Inspector {
         wrap: word-wrap;
     }
     HorizontalLayout {
-        spacing: 4px;
+        spacing: Theme.gap-xs;
         alignment: start;
         for secs in [0, 1, 2, 3, 5]: Rectangle {
             property <bool> on: abs(VideoSoundState.pre-roll - secs) < 0.01;
@@ -1218,7 +1218,7 @@ export component SoundSettings inherits Inspector {
         font-weight: 600;
     }
     HorizontalLayout {
-        spacing: 4px;
+        spacing: Theme.gap-xs;
         alignment: start;
         for step[i] in [-10, 0, 10]: Rectangle {
             property <bool> middle: step == 0;
@@ -1252,7 +1252,7 @@ export component SoundSettings inherits Inspector {
     TailChoice { }
     HorizontalLayout {
         alignment: end;
-        padding-top: 4px;
+        padding-top: Theme.gap-xs;
         PillButton {
             kind: PillKind.ghost;
             text: @tr("Close");
