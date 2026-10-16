@@ -302,10 +302,10 @@ impl Recording {
         self.phase = Phase::Opening(slot.clone());
         if let Some(dir) = self.dest.parent() {
             if let Err(e) = std::fs::create_dir_all(dir) {
-                *slot.locked() = Some(Err(RecordError::Io {
-                    context: format!("cannot create {}", dir.display()),
-                    source: Arc::new(e),
-                }));
+                *slot.locked() = Some(Err(RecordError::io(
+                    format!("cannot create {}", dir.display()),
+                    e,
+                )));
                 return;
             }
             // The video's own folder (`.<video>.vuna-edit`) is hidden in Explorer too.

@@ -133,7 +133,6 @@ pub enum ExportError {
     OverlayMissing(PathBuf),
 }
 
-/// An export engine.
 /// Choices for one export beyond its plan.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExportOptions {
@@ -143,6 +142,7 @@ pub struct ExportOptions {
     pub strip_location: bool,
 }
 
+/// An export engine.
 pub trait Backend: Send + Sync {
     /// A short name for logs.
     fn name(&self) -> &str;

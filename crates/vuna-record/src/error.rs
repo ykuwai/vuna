@@ -39,7 +39,7 @@ pub enum RecordError {
 }
 
 impl RecordError {
-    pub(crate) fn io(context: impl Into<String>, e: io::Error) -> RecordError {
+    pub fn io(context: impl Into<String>, e: io::Error) -> RecordError {
         RecordError::Io {
             context: context.into(),
             source: Arc::new(e),

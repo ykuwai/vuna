@@ -36,7 +36,6 @@ pub(in crate::edit_host::video) fn volume_of(e: &Editor, target: VolumeOf) -> f6
     }
 }
 
-/// Sets the volume of `target` without an undo step.
 /// Whether the popover's sound is muted (its own switch, not a solo elsewhere).
 pub(in crate::edit_host::video) fn muted_of(e: &Editor, target: VolumeOf) -> bool {
     let a = e.edl.audio();
@@ -65,6 +64,7 @@ pub(in crate::edit_host::video) fn toggle_mute(a: &mut AudioTimeline, target: Vo
     }
 }
 
+/// Sets the volume of `target` (the caller decides about the undo step).
 pub(in crate::edit_host::video) fn set_volume(
     a: &mut AudioTimeline,
     target: VolumeOf,

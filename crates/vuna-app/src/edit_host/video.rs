@@ -231,7 +231,7 @@ fn profile() -> Option<vuna_library::profile::Profile> {
     vuna_library::profile::profile()
 }
 
-/// Where the editor's own settings live: only the ffmpeg path so far.
+/// Where the editor's own settings live (`settings.rs`).
 fn settings_file() -> Option<PathBuf> {
     profile().map(|p| p.config.join("video-edit.json"))
 }
