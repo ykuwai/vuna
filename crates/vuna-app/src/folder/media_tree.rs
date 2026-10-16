@@ -373,14 +373,17 @@ impl Scanner {
             }
         }
         if let Some(modified) = modified {
-            self.totals.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                dir.to_path_buf(),
-                CachedTotals {
-                    modified,
-                    at: Instant::now(),
-                    totals,
-                },
-            );
+            self.totals
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    dir.to_path_buf(),
+                    CachedTotals {
+                        modified,
+                        at: Instant::now(),
+                        totals,
+                    },
+                );
         }
         Some(totals)
     }

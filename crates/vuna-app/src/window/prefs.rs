@@ -161,12 +161,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         ui.set_sidebar_width(sidebar_width::clamp(w));
     }
     ui.set_sidebar_fit(sidebar_width::fit(None, ui.get_sidebar_width()).code());
-    let p = prefs.clone();
-    ui.on_sidebar_resized(move |w| {
-        prefs::update(&p, |p| p.sidebar_width = Some(w));
-    });
-    if let Some(w) = prefs.borrow().panel_width {
-        ui.set_panel_size(w.clamp(280.0, 640.0));
     crate::sidebar_layout::apply(
         ui,
         &prefs
@@ -176,6 +170,12 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
             .map(crate::sidebar_layout::Layout::from_stored)
             .unwrap_or_default(),
     );
+    let p = prefs.clone();
+    ui.on_sidebar_resized(move |w| {
+        prefs::update(&p, |p| p.sidebar_width = Some(w));
+    });
+    if let Some(w) = prefs.borrow().panel_width {
+        ui.set_panel_size(w.clamp(280.0, 640.0));
     }
     let p = prefs.clone();
     ui.on_panel_resized(move |w| {
