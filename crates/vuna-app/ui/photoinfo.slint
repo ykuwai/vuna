@@ -8,7 +8,7 @@
 // fixed in `viewer/info.rs`). Where the photo was taken stays under the list, apart from it, with
 // the only button that sends it anywhere.
 
-import { Theme, Ease } from "theme.slint";
+import { Theme, Ease, KeyFocus } from "theme.slint";
 import { Icons } from "icons.slint";
 import { RoundIconButton } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
@@ -138,7 +138,6 @@ component Note inherits Rectangle {
 }
 
 export component PhotoInfoPanel inherits Rectangle {
-    callback focus-keys;
 
     pure function label(field: int) -> string {
         return field == 1 ? @tr("Format")
@@ -233,7 +232,7 @@ export component PhotoInfoPanel inherits Rectangle {
                 key: KeyHints.photo-info;
                 clicked => {
                     PhotoInfoState.toggle();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
         }
@@ -267,7 +266,7 @@ export component PhotoInfoPanel inherits Rectangle {
                 enabled: PhotoInfoState.ready;
                 clicked => {
                     PhotoInfoState.reveal();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
         }

@@ -2,7 +2,7 @@
 // their translucent round plates (D-050, D-064).
 
 import { AutoplaySwitch, IconButton, VolumeControl } from "controls.slint";
-import { Ease, Theme } from "theme.slint";
+import { Ease, Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { SeekBar, Segment } from "seekbar.slint";
 import { Tip, KeyHints } from "tip.slint";
@@ -66,7 +66,6 @@ export component ControlBar inherits Rectangle {
     out property <bool> hovered: controls-ta.has-hover || seek.active || volume.hovered;
     out property <bool> scrubbing: seek.scrubbing;
     // Keys go back to the player after a click on a control.
-    callback focus-keys;
     callback video-clicked;
     callback toggle-pause;
     callback prev-video;
@@ -181,7 +180,7 @@ export component ControlBar inherits Rectangle {
     // Tracks "pointer is over the controls" and behaves like the video for clicks.
     controls-ta := TouchArea {
         clicked => {
-            root.focus-keys();
+            KeyFocus.focus();
             root.video-clicked();
         }
     }
@@ -214,7 +213,7 @@ export component ControlBar inherits Rectangle {
         }
         jump-favorite(i) => {
             root.jump-favorite(i);
-            root.focus-keys();
+            KeyFocus.focus();
         }
         favorite-menu(i, x, y) => {
             root.favorite-menu(i, x, y);
@@ -224,7 +223,7 @@ export component ControlBar inherits Rectangle {
         }
         commit(p) => {
             root.commit-seek(p);
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
 
@@ -257,15 +256,15 @@ export component ControlBar inherits Rectangle {
             next-key: KeyHints.next-video;
             prev => {
                 root.prev-video();
-                root.focus-keys();
+                KeyFocus.focus();
             }
             center => {
                 root.toggle-pause();
-                root.focus-keys();
+                KeyFocus.focus();
             }
             next => {
                 root.next-video();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         // Volume: a pill whose slider opens inside it on hover.
@@ -286,7 +285,7 @@ export component ControlBar inherits Rectangle {
                 muted: root.muted;
                 toggle-mute => {
                     root.toggle-mute();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
         }
@@ -342,7 +341,7 @@ export component ControlBar inherits Rectangle {
                             mouse-cursor: MouseCursor.pointer;
                             clicked => {
                                 root.open-list(1);
-                                root.focus-keys();
+                                KeyFocus.focus();
                             }
                         }
                         Tip {
@@ -375,7 +374,7 @@ export component ControlBar inherits Rectangle {
                     on: root.autoplay;
                     clicked => {
                         root.toggle-autoplay();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if root.upnext-shown: IconButton {
@@ -389,7 +388,7 @@ export component ControlBar inherits Rectangle {
                     active: root.panel-open && root.panel-tab == 0;
                     clicked => {
                         root.toggle-list(0);
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if root.chapters-shown: IconButton {
@@ -399,7 +398,7 @@ export component ControlBar inherits Rectangle {
                     label: root.panel-open && root.panel-tab == 1 ? @tr("Close the chapter list") : @tr("Show the chapter list");
                     clicked => {
                         root.toggle-list(1);
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if root.subs-shown: IconButton {
@@ -410,7 +409,7 @@ export component ControlBar inherits Rectangle {
                     key: KeyHints.subtitles;
                     clicked => {
                         root.toggle-subtitles();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                     // Accent underline when subtitles are on (YouTube's red bar).
                     Rectangle {
@@ -431,7 +430,7 @@ export component ControlBar inherits Rectangle {
                     key: KeyHints.photo-slideshow;
                     clicked => {
                         root.stop-slideshow();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 IconButton {
@@ -442,7 +441,7 @@ export component ControlBar inherits Rectangle {
                     clicked => {
                         root.settings-page = 0;
                         root.settings-open = !root.settings-open;
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if root.cast-shown: IconButton {
@@ -462,7 +461,7 @@ export component ControlBar inherits Rectangle {
                             root.settings-page = 4;
                             root.settings-open = true;
                         }
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if root.pip-shown: IconButton {
@@ -473,7 +472,7 @@ export component ControlBar inherits Rectangle {
                     key: KeyHints.pip;
                     clicked => {
                         PipState.toggle();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 IconButton {
@@ -484,7 +483,7 @@ export component ControlBar inherits Rectangle {
                     key: KeyHints.fullscreen;
                     clicked => {
                         root.toggle-fullscreen();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
             }
@@ -510,7 +509,7 @@ export component ControlBar inherits Rectangle {
         next-key: "";
         center => {
             root.toggle-pause();
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
 }

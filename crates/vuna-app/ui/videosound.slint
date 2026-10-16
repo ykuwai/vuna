@@ -6,7 +6,7 @@
 // the end). The input level is shown nowhere else. The track headers beside the lanes are in
 // videotracks.slint.
 
-import { Theme } from "theme.slint";
+import { Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
@@ -277,7 +277,6 @@ export component VolumeButton inherits Rectangle {
     in property <string> tip;
     // A pill (the clip's tools) instead of a small square.
     in property <bool> round;
-    callback focus-keys;
     property <int> code: root.kind == 0 ? -1 : root.kind == 2 ? -1000 - root.target : root.target;
     property <bool> mine: VideoSoundState.volume-code() == root.code;
     // Its popover, above the middle of the button.
@@ -330,7 +329,7 @@ export component VolumeButton inherits Rectangle {
             } else {
                 root.open(true);
             }
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
     Tip {
@@ -384,7 +383,6 @@ export component ModeSwitch inherits Rectangle {
 // What goes beside the dragged range's tools: record this part, how the take goes in, and the
 // settings.
 export component RecordTools inherits HorizontalLayout {
-    callback focus-keys;
     spacing: 2px;
     alignment: center;
     RoundIconButton {
@@ -397,7 +395,7 @@ export component RecordTools inherits HorizontalLayout {
         clicked => {
             VideoSoundState.settings-open = false;
             VideoSoundState.record();
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
     ModeSwitch {
@@ -405,7 +403,7 @@ export component RecordTools inherits HorizontalLayout {
         replace: VideoSoundState.take-replace;
         changed-to(on) => {
             VideoSoundState.set-take-replace(on);
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
 }
@@ -421,7 +419,6 @@ component ClipBox inherits Rectangle {
     // is over while the clip is dragged.
     in property <length> rows-top;
     in property <length> track-h;
-    callback focus-keys;
     property <length> grab: min(8px, self.width / 4);
     property <length> press-x;
     property <int> edge;
@@ -452,7 +449,7 @@ component ClipBox inherits Rectangle {
                 root.press-x = self.absolute-position.x + self.mouse-x;
                 root.edge = self.mouse-x < root.grab ? 1 : self.mouse-x > root.width - root.grab ? 2 : 0;
                 VideoSoundState.clip-press(root.item.id, root.edge, 0);
-                root.focus-keys();
+                KeyFocus.focus();
             }
             // Let go, or taken away (the window lost the pointer, the clips were remade under
             // it): the drag ends either way, so it never stays half done.
@@ -462,7 +459,7 @@ component ClipBox inherits Rectangle {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 // Its volume, next to the pointer.
                 VideoSoundState.show-volume-at(1, root.item.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y - 6px, true);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         moved => {
@@ -508,7 +505,6 @@ component ClipBox inherits Rectangle {
 // The chosen clip's tools, over it: its volume (the mute is in the volume's popover), replace or
 // layer, remove.
 component ClipTools inherits Rectangle {
-    callback focus-keys;
     height: 36px;
     width: row.preferred-width + 8px;
     border-radius: self.height / 2;
@@ -531,16 +527,13 @@ component ClipTools inherits Rectangle {
             db: VideoSoundState.clip-db;
             muted: VideoSoundState.clip-muted;
             tip: @tr("Volume of this sound");
-            focus-keys => {
-                root.focus-keys();
-            }
         }
         ModeSwitch {
             y: (parent.height - self.height) / 2;
             replace: VideoSoundState.clip-replace;
             changed-to(on) => {
                 VideoSoundState.clip-set-replace(on);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         RoundIconButton {
@@ -552,7 +545,7 @@ component ClipTools inherits Rectangle {
             tip: @tr("Remove this sound");
             clicked => {
                 VideoSoundState.clip-delete();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -577,7 +570,6 @@ export component SoundLanes inherits Rectangle {
     // same scrolled window (drawn by masks.slint and overlays.slint).
     in property <length> visual-h;
     property <length> audio-top: root.visual-h - root.scroll;
-    callback focus-keys;
     function x-of(t: float) -> length {
         return (t - root.view-start) / max(0.001, root.span) * root.width;
     }
@@ -624,9 +616,6 @@ export component SoundLanes inherits Rectangle {
             view-start: root.view-start;
             rows-top: lanes.absolute-position.y + root.audio-top;
             track-h: root.track-h;
-            focus-keys => {
-                root.focus-keys();
-            }
         }
         for t[i] in VideoSoundState.tracks: Rectangle {
             visible: !t.heard;
@@ -642,9 +631,6 @@ export component SoundLanes inherits Rectangle {
         visible: c.selected && VideoSoundState.rec-stage == 0 && self.top >= root.tracks-y - 2px && self.top < root.tracks-y + root.tracks-h - 8px;
         x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
         y: max(2px, self.top - self.height - 6px);
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 }
 
@@ -693,7 +679,6 @@ export component LevelBar inherits Rectangle {
 // count-in): first a quiet "get ready" with 3 · 2 · 1 (the beep heard lit), then a red dot, the
 // time and the level; and whether the video is heard meanwhile.
 export component RecordChip inherits Rectangle {
-    callback focus-keys;
     property <bool> recording: VideoSoundState.rec-stage == 3;
     height: 30px;
     width: row.preferred-width;
@@ -765,7 +750,7 @@ export component RecordChip inherits Rectangle {
             tip: VideoSoundState.rec-hear ? @tr("Mute the video while recording") : @tr("Hear the video while recording");
             clicked => {
                 VideoSoundState.set-hear-video(!VideoSoundState.rec-hear);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -776,7 +761,6 @@ export component RecordChip inherits Rectangle {
 // It stays while the pointer is on it or on its button, and goes a moment after. A double click
 // on the slider, or a click on the readout, puts it back to 100%.
 export component VolumePopover inherits PopupSurface {
-    callback focus-keys;
     property <bool> dragging;
     // The percent while dragging, else the model's.
     property <float> drag;
@@ -838,7 +822,7 @@ export component VolumePopover inherits PopupSurface {
             clicked => {
                 root.dragging = false;
                 VideoSoundState.volume-reset();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Tip {
@@ -898,7 +882,7 @@ export component VolumePopover inherits PopupSurface {
                 if ((ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up) || ev.kind == PointerEventKind.cancel) && root.dragging {
                     root.dragging = false;
                     VideoSoundState.volume-end();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
             moved => {
@@ -910,7 +894,7 @@ export component VolumePopover inherits PopupSurface {
             double-clicked => {
                 root.dragging = false;
                 VideoSoundState.volume-reset();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -932,7 +916,7 @@ export component VolumePopover inherits PopupSurface {
             accessible-label: mute-tip.text;
             clicked => {
                 VideoSoundState.volume-mute();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         mute-tip := Tip {
@@ -1099,7 +1083,6 @@ component MicLevel inherits HorizontalLayout {
 
 // The microphone to record from and the seconds played before the part.
 export component SoundSettings inherits Inspector {
-    callback focus-keys;
     pad: Theme.gap-l;
     gap: Theme.gap-s;
     width: 300px;
@@ -1260,7 +1243,7 @@ export component SoundSettings inherits Inspector {
             pad: 24px;
             clicked => {
                 VideoSoundState.settings-open = false;
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }

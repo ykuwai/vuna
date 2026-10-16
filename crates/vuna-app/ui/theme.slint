@@ -343,3 +343,9 @@ export global Ease {
     // start than `standard`, so the motion reads as a slide rather than a jump).
     out property <easing> tab: cubic-bezier(0, 0, 0.58, 1);
 }
+
+// Gives the keyboard back to the window's key handler after a click on a control, from wherever
+// the control is (the app wires it to `AppWindow.focus-keys`).
+export global KeyFocus {
+    callback focus();
+}

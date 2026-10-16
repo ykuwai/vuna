@@ -1,7 +1,7 @@
 // The player window. Video is drawn underneath by mpv (see vuna-player's VideoRenderer);
 // everything here is an overlay.
 
-import { Theme, Ease, WindowResize } from "theme.slint";
+import { Theme, Ease, WindowResize, KeyFocus } from "theme.slint";
 import { Icons } from "icons.slint";
 import { ClickArea } from "buttons.slint";
 import { Segment } from "seekbar.slint";
@@ -55,7 +55,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFocus, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarSlot, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, MarkEdit, CommitRules, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState }
+export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFocus, TabCard, Theme, KeyFocus, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarSlot, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, MarkEdit, CommitRules, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState }
 import { Features } from "features.slint";
 export { Features } from "features.slint";
 export { VideoView, VideoActions } from "videoview.slint";
@@ -761,9 +761,6 @@ export component AppWindow inherits Window {
         ambient-frame: root.ambient-frame;
         ambient-aspect: root.ambient-aspect;
         ambient-active: root.ambient-mode && !root.fullscreen;
-        focus-keys => {
-            keys.focus();
-        }
     }
 
     // ---- the photo viewer: over the video's place, under the controls of the window ----
@@ -783,9 +780,6 @@ export component AppWindow inherits Window {
         }
         video-clicked => {
             root.video-clicked();
-        }
-        focus-keys => {
-            keys.focus();
         }
     }
 
@@ -1021,9 +1015,6 @@ export component AppWindow inherits Window {
         fullscreen: root.fullscreen;
         panel-open: root.panel-open;
         panel-tab: root.panel-tab;
-        focus-keys => {
-            keys.focus();
-        }
         video-clicked => {
             root.video-clicked();
         }
@@ -1057,9 +1048,6 @@ export component AppWindow inherits Window {
         y: root.top-inset;
         width: root.video-shown-width;
         height: root.height - root.top-inset - root.edit-inset;
-        focus-keys => {
-            keys.focus();
-        }
     }
 
     // ---- the video editor's videos over the picture (overlays.slint), over the masks ----
@@ -1068,9 +1056,6 @@ export component AppWindow inherits Window {
         y: root.top-inset;
         width: root.video-shown-width;
         height: root.height - root.top-inset - root.edit-inset;
-        focus-keys => {
-            keys.focus();
-        }
     }
 
     // ---- the video editor's band (phase E4) ----
@@ -1079,9 +1064,6 @@ export component AppWindow inherits Window {
         width: root.video-shown-width;
         y: root.height - root.edit-inset;
         height: root.edit-inset;
-        focus-keys => {
-            keys.focus();
-        }
         resize(h) => {
             root.edit-band = clamp(h, 150px, root.edit-band-most);
         }
@@ -1556,9 +1538,6 @@ export component AppWindow inherits Window {
         video-clicked => {
             root.video-clicked();
         }
-        focus-keys => {
-            keys.focus();
-        }
     }
 
     // ---- picture in picture: the edges to resize by, the strip to move by, the buttons out ----
@@ -1674,9 +1653,6 @@ export component AppWindow inherits Window {
 
     // ---- a photo saved at another size (サイズを変更して保存) ----
     PhotoExportSheet {
-        focus-keys => {
-            keys.focus();
-        }
     }
 
     // ---- keyboard shortcuts (?) ----

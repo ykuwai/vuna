@@ -4,7 +4,7 @@
 // panel (`Inspector`, `Choice`, `PanelSlider`). masks.slint and overlays.slint give them their
 // state and callbacks.
 
-import { Theme } from "theme.slint";
+import { Theme, KeyFocus } from "theme.slint";
 import { PopupSurface } from "menuparts.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip } from "tip.slint";
@@ -63,7 +63,6 @@ export component LaneBars inherits Rectangle {
     callback remove-key(int, int);
     // A right click: its panel at these window coordinates.
     callback context(int, length, length);
-    callback focus-keys;
     property <float> span: max(0.001, root.view-end - root.view-start);
     function x-of(t: float) -> length {
         return (t - root.view-start) / root.span * root.width;
@@ -145,7 +144,7 @@ export component LaneBars inherits Rectangle {
                     if !bar.selected {
                         root.select(bar.id);
                     }
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
                 if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
                     if bar-rect.mode == 1 && (abs(bar-rect.dx) > 2px || bar-rect.lane != bar.lane) {
@@ -164,7 +163,7 @@ export component LaneBars inherits Rectangle {
                         root.select(bar.id);
                     }
                     root.context(bar.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
             moved => {
@@ -194,7 +193,7 @@ export component LaneBars inherits Rectangle {
             TouchArea {
                 double-clicked => {
                     root.remove-key(bar.id, i);
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
         }
@@ -215,7 +214,6 @@ export component PictureBoxes inherits Rectangle {
     callback select(int);
     // Dragged to this rectangle (fractions of the picture).
     callback moved(int, float, float, float, float);
-    callback focus-keys;
     // The picture inside the video's place: fitted, centred.
     out property <length> pw: min(root.width, root.height * root.aspect);
     out property <length> ph: root.pw / max(0.01, root.aspect);
@@ -266,7 +264,7 @@ export component PictureBoxes inherits Rectangle {
             if !b.selected {
                 root.select(b.id);
             }
-            root.focus-keys();
+            KeyFocus.focus();
         }
         function follow(x: length, y: length) {
             if self.mode != 0 {
