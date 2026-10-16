@@ -77,7 +77,11 @@ impl Editor {
     /// Closes what the editor holds of panel `p` (the window's own parts are the caller's).
     fn close_popover(&mut self, p: Popover) {
         match p {
-            Popover::Export => self.export.sheet_open = false,
+            Popover::Export => {
+                if !self.exporting() {
+                    self.export.sheet_open = false;
+                }
+            }
             Popover::Volume => {
                 self.end_drags();
                 self.sound.volume = None;
@@ -92,9 +96,13 @@ impl Editor {
 
     /// One look at the panels: the one just opened stays, the others close. The window's own
     /// switches to turn off are returned (the microphone settings, the track menu).
-    fn settle_popovers(&mut self, mic_settings: bool, track_menu: bool) -> Vec<Popover> {
+    pub(super) fn settle_popovers(&mut self, mic_settings: bool, track_menu: bool) -> Vec<Popover> {
         let open = self.open_popovers(mic_settings, track_menu);
-        let (_, close) = settle(&self.popovers_seen, &open);
+        let (_, mut close) = settle(&self.popovers_seen, &open);
+        // The export sheet holds the only Stop of a running export: another panel opens over it.
+        if self.exporting() {
+            close.retain(|p| *p != Popover::Export);
+        }
         for p in &close {
             self.close_popover(*p);
         }
