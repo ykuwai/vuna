@@ -299,3 +299,126 @@ fn a_take_can_move_to_another_thread() {
     send::<Take>();
     send::<TakeSummary>();
 }
+
+#[test]
+fn a_device_error_during_the_count_in_is_returned() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Recorder::new(FakeBackend {
+        input: FakeInput {
+            fail_after: Some((2, RecordError::DeviceUnavailable)),
+            ..FakeInput::default()
+        },
+        ..FakeBackend::default()
+    });
+    let take = rec.start(request(dir.path())).unwrap();
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(take.state(), TakeState::Failed);
+    assert!(matches!(take.stop(), Err(RecordError::DeviceUnavailable)));
+    assert!(names(dir.path()).is_empty());
+}
+
+#[test]
+fn a_microphone_that_stops_without_a_word_fails_the_take() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Recorder::new(FakeBackend {
+        input: FakeInput {
+            // About 0.45 s: into the take, then nothing.
+            stop_after: Some(45),
+            ..FakeInput::default()
+        },
+        ..FakeBackend::default()
+    });
+    let take = rec.start(request(dir.path())).unwrap();
+    let deadline = Instant::now() + STALL + Duration::from_secs(2);
+    while take.state() != TakeState::Failed {
+        assert!(Instant::now() < deadline, "the stall was not noticed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let summary = take.stop().unwrap();
+    assert!(matches!(
+        summary.device_error,
+        Some(RecordError::DeviceUnavailable)
+    ));
+    assert!(summary.path.exists(), "what came before is kept");
+}
+
+#[test]
+fn frames_the_device_lost_become_silence_in_their_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Recorder::new(FakeBackend {
+        input: FakeInput {
+            // 100 ms lost about 0.2 s into the take.
+            gap: Some((60, 10)),
+            ..FakeInput::default()
+        },
+        ..FakeBackend::default()
+    });
+    let take = rec.start(request(dir.path())).unwrap();
+    sleep_until(take.timeline().record_start + Duration::from_millis(600));
+    let s = take.stop().unwrap();
+    assert!(
+        (4000..=5600).contains(&s.gap_frames),
+        "about 4800 frames of silence: {}",
+        s.gap_frames
+    );
+    assert!(s.dropped_frames >= s.gap_frames);
+    // The file is as long as the time that passed.
+    let (_, samples) = read_mono16(&std::fs::read(&s.path).unwrap()).unwrap();
+    assert_eq!(samples.len() as u64, s.frames);
+}
+
+#[test]
+fn a_taken_name_gets_the_next_one_and_the_output_closes_after_the_beeps() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Recorder::new(FakeBackend::default());
+    let take = rec.start(request(dir.path())).unwrap();
+    assert!(take.timeline().output_latency.is_some());
+    sleep_until(take.timeline().record_start + Duration::from_millis(100));
+    assert_eq!(take.state(), TakeState::Recording);
+    // Someone made the name meanwhile.
+    std::fs::write(dir.path().join("take.wav"), b"mine").unwrap();
+    let s = take.stop().unwrap();
+    assert_eq!(s.path, dir.path().join("take-2.wav"));
+    assert_eq!(std::fs::read(dir.path().join("take.wav")).unwrap(), b"mine");
+}
+
+#[test]
+fn the_meter_reads_what_goes_into_the_file() {
+    use crate::level::LevelMeter;
+    use crate::ring::{marker_ring, sample_ring};
+    let (sp, _sc) = sample_ring(64);
+    let (mp, _mc) = marker_ring(4);
+    let level = std::sync::Arc::new(LevelMeter::new());
+    let epoch = Instant::now();
+    // A microphone on input 1, nothing on input 2.
+    let block = [0.5f32, 0.0, -0.5, 0.0];
+    let mut s = crate::rt::InputSink::new(sp, mp, level.clone(), epoch, Downmix::Average);
+    s.prepare(2, 48_000);
+    s.push(&block, epoch, None, |x| x);
+    assert_eq!(level.take_peak(), 0.25, "the average, as the file has it");
+    let (sp, mut sc) = sample_ring(64);
+    let (mp, _mc) = marker_ring(4);
+    let mut s = crate::rt::InputSink::new(sp, mp, level.clone(), epoch, Downmix::Loudest);
+    s.prepare(2, 48_000);
+    s.push(&[0.0f32, 0.5, 0.0, -0.5], epoch, None, |x| x);
+    assert_eq!(level.take_peak(), 0.5);
+    let mut out = Vec::new();
+    sc.pop_into(10, &mut out);
+    assert_eq!(out, [0.5, -0.5], "the loudest input");
+}
+
+#[test]
+fn a_take_left_by_a_crash_is_recovered() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(".take-1.wav.vuna-tmp-1-0");
+    {
+        let f = std::fs::File::create(&p).unwrap();
+        let mut w = crate::wav::WavWriter::new(f, FILE_RATE).unwrap();
+        w.write(&[0.1; 4800]).unwrap();
+    }
+    assert_eq!(recover(&p).unwrap(), Duration::from_millis(100));
+    assert_eq!(
+        read_mono16(&std::fs::read(&p).unwrap()).unwrap().1.len(),
+        4800
+    );
+}

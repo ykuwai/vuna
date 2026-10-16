@@ -99,6 +99,35 @@ fn header(rate: u32, data_bytes: u32) -> [u8; 44] {
     h
 }
 
+/// Mends a file [`WavWriter`] was writing when it stopped short (a write error, a crash): the
+/// sizes in its header are set from the samples on disk (a last half sample is cut off, and
+/// nothing past [`MAX_DATA_BYTES`] is counted). Returns the samples it holds. A file that does
+/// not start with this writer's header is an error and is left as it was.
+pub fn repair(path: &std::path::Path) -> io::Result<u64> {
+    use std::io::Read;
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)?;
+    let mut h = [0u8; 44];
+    f.read_exact(&mut h)?;
+    if &h[0..4] != b"RIFF" || &h[8..16] != b"WAVEfmt " || &h[36..40] != b"data" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a recording of this writer",
+        ));
+    }
+    let len = f.metadata()?.len();
+    let data = (len.saturating_sub(HEADER_LEN) & !1).min(MAX_DATA_BYTES & !1);
+    f.set_len(HEADER_LEN + data)?;
+    f.seek(SeekFrom::Start(4))?;
+    f.write_all(&((36 + data) as u32).to_le_bytes())?;
+    f.seek(SeekFrom::Start(40))?;
+    f.write_all(&(data as u32).to_le_bytes())?;
+    f.sync_all()?;
+    Ok(data / 2)
+}
+
 /// Reads back what [`WavWriter`] wrote: (sample rate, samples). For tests and checks; it accepts
 /// only this writer's exact layout.
 pub fn read_mono16(bytes: &[u8]) -> Option<(u32, Vec<i16>)> {
@@ -179,5 +208,30 @@ mod tests {
         assert_eq!(to_i16(1.0 / 32767.0 * 0.49), 0);
         assert_eq!(to_i16(1.0 / 32767.0 * 0.51), 1);
         assert_eq!(to_i16(-1.0 / 32767.0 * 0.51), -1);
+    }
+
+    #[test]
+    fn a_file_cut_short_is_mended() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("t.wav");
+        {
+            let f = std::fs::File::create(&p).unwrap();
+            let mut w = WavWriter::new(f, 48_000).unwrap();
+            w.write(&[0.25; 100]).unwrap();
+            // Not finished: sizes 0, as after a crash.
+        }
+        // And half a sample more.
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&p)
+            .unwrap()
+            .write_all(&[1])
+            .unwrap();
+        assert_eq!(repair(&p).unwrap(), 100);
+        let (rate, s) = read_mono16(&std::fs::read(&p).unwrap()).unwrap();
+        assert_eq!((rate, s.len()), (48_000, 100));
+        std::fs::write(&p, b"something else").unwrap();
+        assert!(repair(&p).is_err());
     }
 }

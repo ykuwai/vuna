@@ -137,8 +137,9 @@ impl<B: AudioBackend> Recorder<B> {
             }
         };
         let audible = origin.is_some();
-        let timeline =
+        let mut timeline =
             Timeline::from_origin(&req.count_in, origin.unwrap_or_else(Instant::now), audible);
+        timeline.output_latency = clock.output_latency();
 
         let core = TakeCore::new(
             BufWriter::with_capacity(1 << 16, file),
@@ -155,7 +156,10 @@ impl<B: AudioBackend> Recorder<B> {
 
         Ok(Take {
             input: Some(input.stream),
-            output,
+            output: std::sync::Mutex::new(output),
+            clock,
+            watch: std::sync::Mutex::new((0, Instant::now())),
+            opened: Instant::now(),
             output_error,
             writer: Some(writer),
             flags,
@@ -171,7 +175,13 @@ impl<B: AudioBackend> Recorder<B> {
 }
 
 /// What the writer thread returns.
-type WriterResult = io::Result<(BufWriter<File>, CoreStats)>;
+type WriterResult = writer::WriterEnd<BufWriter<File>>;
+
+/// No new frame from the microphone for this long while it is open: it stopped (the take fails
+/// as with an unplugged device).
+pub const STALL: Duration = Duration::from_secs(1);
+/// The first frames may take this long (a Bluetooth microphone starts slowly).
+pub const FIRST_FRAMES: Duration = Duration::from_secs(4);
 
 /// Removes the temporary file unless it was published.
 struct TempFile(Option<PathBuf>);
@@ -198,7 +208,12 @@ pub enum TakeState {
 /// A take in progress. Dropping it without [`Take::stop`] cancels it (no file is left).
 pub struct Take {
     input: Option<Box<dyn RunningStream>>,
-    output: Option<Box<dyn RunningStream>>,
+    /// The count-in's output, closed once the last beep has played.
+    output: std::sync::Mutex<Option<Box<dyn RunningStream>>>,
+    clock: Arc<OutputClock>,
+    /// The microphone's frame count when it last moved, and when.
+    watch: std::sync::Mutex<(u64, Instant)>,
+    opened: Instant,
     output_error: Option<RecordError>,
     writer: Option<JoinHandle<WriterResult>>,
     flags: Arc<WriterFlags>,
@@ -238,8 +253,30 @@ pub struct TakeSummary {
     pub max_peak: f32,
     /// Only exact digital zeros arrived: likely a refused permission or a muted input.
     pub silent: bool,
-    /// The input stream reported a fatal error (unplugged); the file holds what came before.
+    /// The input stream reported a fatal error (unplugged) or stopped delivering; the file
+    /// holds what came before.
     pub device_error: Option<RecordError>,
+    /// Writing stopped early (the disk is full, the 4 GiB a WAV file holds were reached): the
+    /// file holds what was written before, and is published all the same.
+    pub warning: Option<RecordError>,
+    /// Frames of silence put in where the device delivered nothing for a while (see
+    /// [`CoreStats::gap_frames`]), part of `dropped_frames`.
+    pub gap_frames: u64,
+}
+
+impl TakeSummary {
+    /// How far the device's clock ran from the system's over the take (positive: the file is
+    /// longer than the time that passed), when it was measured. Nominal rate against measured
+    /// rate, times the take's length.
+    pub fn clock_drift(&self) -> Option<Duration> {
+        let measured = self.measured_device_rate?;
+        let nominal = f64::from(self.device_rate);
+        if measured <= 0.0 || nominal <= 0.0 {
+            return None;
+        }
+        let secs = self.duration.as_secs_f64() * (nominal / measured - 1.0).abs();
+        Some(Duration::from_secs_f64(secs))
+    }
 }
 
 impl Take {
@@ -271,8 +308,17 @@ impl Take {
     }
 
     pub fn state(&self) -> TakeState {
+        // The count-in's output is closed once its last beep has played.
+        if self.clock.beeps_done() {
+            let mut out = self
+                .output
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            out.take();
+        }
         if self.flags.failed.load(Ordering::Acquire)
             || self.input.as_ref().is_some_and(|s| s.error().is_some())
+            || self.stalled()
         {
             TakeState::Failed
         } else if self.flags.started.load(Ordering::Acquire) {
@@ -282,22 +328,77 @@ impl Take {
         }
     }
 
+    /// Whether the microphone stopped delivering frames while open (no error reported): nothing
+    /// new for [`STALL`] (the first frames get [`FIRST_FRAMES`]).
+    fn stalled(&self) -> bool {
+        if self.input.is_none() {
+            return false;
+        }
+        let frames = self.level.frames();
+        let mut w = self
+            .watch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = Instant::now();
+        if frames != w.0 {
+            *w = (frames, now);
+            return false;
+        }
+        let limit = if frames == 0 { FIRST_FRAMES } else { STALL };
+        let since = if frames == 0 { self.opened } else { w.1 };
+        now.duration_since(since) >= limit
+    }
+
     /// Stops the take and publishes the file. Stopped during the count-in, it leaves no file
-    /// and returns [`RecordError::StoppedBeforeStart`].
+    /// and returns [`RecordError::StoppedBeforeStart`], or the microphone's error when it
+    /// failed then. A write error after the start (the disk full ...) keeps what was written:
+    /// the file is published and the summary's `warning` says why it is short. When the file
+    /// cannot be published, it stays under its temporary name, which the error gives.
     pub fn stop(mut self) -> Result<TakeSummary, RecordError> {
-        let (result, device_error) = self.shut_down();
-        let (out, stats) = result.map_err(|e| RecordError::io("cannot write the recording", e))?;
+        let stalled = self.stalled();
+        let (end, device_error) = self.shut_down();
+        let device_error = device_error.or(stalled.then_some(RecordError::DeviceUnavailable));
+        let stats = end.stats;
         let Some(start) = stats.start else {
+            if let Some(e) = device_error {
+                return Err(e);
+            }
+            if let Some(e) = end.error {
+                return Err(RecordError::io("cannot write the recording", e));
+            }
             return Err(RecordError::StoppedBeforeStart);
         };
-        let file = out
-            .into_inner()
-            .map_err(|e| RecordError::io("cannot write the recording", e.into_error()))?;
-        file.sync_all()
-            .map_err(|e| RecordError::io("cannot write the recording", e))?;
-        drop(file);
-        let tmp = self.tmp.0.as_deref().expect("kept until published");
-        publish(tmp, &self.dest)?;
+        let tmp = self.tmp.0.clone().expect("kept until published");
+        let mut frames = stats.frames;
+        let warning = match (end.out, end.error) {
+            (Some(out), None) => {
+                let file = out
+                    .into_inner()
+                    .map_err(|e| RecordError::io("cannot write the recording", e.into_error()))?;
+                file.sync_all()
+                    .map_err(|e| RecordError::io("cannot write the recording", e))?;
+                None
+            }
+            (_, error) => {
+                // The writer's buffer went to disk as far as it could: what is there is the take.
+                frames = crate::wav::repair(&tmp)
+                    .map_err(|e| RecordError::io("cannot mend the recording", e))?;
+                let e = error.unwrap_or_else(|| io::Error::other("the recording was cut short"));
+                tracing::warn!("take kept up to a write error: {e}");
+                Some(RecordError::io("the recording stopped early", e))
+            }
+        };
+        let path = match publish_free(&tmp, &self.dest) {
+            Ok(p) => p,
+            Err(e) => {
+                // Kept under its temporary name, which the error says.
+                self.tmp.0 = None;
+                return Err(RecordError::io(
+                    format!("the recording is kept as {}", tmp.display()),
+                    io::Error::other(e.to_string()),
+                ));
+            }
+        };
         self.tmp.0 = None;
         let start_at = if start.ns >= 0 {
             self.epoch + Duration::from_nanos(start.ns as u64)
@@ -305,13 +406,13 @@ impl Take {
             self.epoch - Duration::from_nanos(start.ns.unsigned_abs())
         };
         Ok(TakeSummary {
-            path: self.dest.clone(),
+            path,
             start: start_at,
             input_latency: Duration::from_nanos(start.latency_ns),
             latency_estimated: start.latency_estimated,
             sample_rate: FILE_RATE,
-            frames: stats.frames,
-            duration: Duration::from_secs_f64(stats.frames as f64 / f64::from(FILE_RATE)),
+            frames,
+            duration: Duration::from_secs_f64(frames as f64 / f64::from(FILE_RATE)),
             device_rate: self.format.sample_rate,
             measured_device_rate: stats.measured_rate,
             dropped_frames: stats.dropped_frames,
@@ -319,6 +420,8 @@ impl Take {
             max_peak: self.level.max_peak(),
             silent: self.level.input_seems_silent(),
             device_error,
+            warning,
+            gap_frames: stats.gap_frames,
         })
     }
 
@@ -332,12 +435,20 @@ impl Take {
     fn shut_down(&mut self) -> (WriterResult, Option<RecordError>) {
         let device_error = self.input.as_ref().and_then(|s| s.error());
         self.input = None;
-        self.output = None;
+        self.output
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         self.flags.stop.store(true, Ordering::Release);
+        let failed = |why: &str| writer::WriterEnd::<BufWriter<File>> {
+            out: None,
+            stats: CoreStats::default(),
+            error: Some(io::Error::other(why.to_string())),
+        };
         let result = match self.writer.take().map(JoinHandle::join) {
             Some(Ok(r)) => r,
-            Some(Err(_)) => Err(io::Error::other("the writer thread panicked")),
-            None => Err(io::Error::other("the take was already stopped")),
+            Some(Err(_)) => failed("the writer thread panicked"),
+            None => failed("the take was already stopped"),
         };
         (result, device_error)
     }
@@ -352,12 +463,42 @@ impl Drop for Take {
     }
 }
 
-fn publish(tmp: &Path, dest: &Path) -> Result<(), RecordError> {
-    vuna_edit::publish_new_file(tmp, dest).map_err(|e| {
-        if e.kind() == io::ErrorKind::AlreadyExists {
-            RecordError::AlreadyExists(dest.to_path_buf())
+/// Publishes `tmp` as `dest`, or, when that name was taken meanwhile, as `<stem>-2.wav`,
+/// `-3` ... Returns the name it got.
+fn publish_free(tmp: &Path, dest: &Path) -> io::Result<PathBuf> {
+    let stem = dest
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "take".into());
+    let ext = dest
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "wav".into());
+    for n in 1..1000 {
+        let name = if n == 1 {
+            dest.to_path_buf()
         } else {
-            RecordError::io(format!("cannot create {}", dest.display()), e)
+            dest.with_file_name(format!("{stem}-{n}.{ext}"))
+        };
+        match vuna_edit::publish_new_file(tmp, &name) {
+            Ok(()) => return Ok(name),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
         }
-    })
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!("no free name next to {}", dest.display()),
+    ))
+}
+
+/// Mends a take a vuna that stopped (crashed) left under its temporary name: the sizes in its
+/// header are set from what is on disk. Returns its length. The app then publishes it (its
+/// temporary name is `.<name>.vuna-tmp-<pid>-<n>`; `vuna_videoedit::sidecar::recover_takes`
+/// finds and publishes those of a video).
+pub fn recover(path: &Path) -> io::Result<Duration> {
+    let frames = crate::wav::repair(path)?;
+    Ok(Duration::from_secs_f64(
+        frames as f64 / f64::from(FILE_RATE),
+    ))
 }

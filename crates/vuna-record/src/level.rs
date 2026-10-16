@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// A sample at or above this (absolute, full scale 1.0) counts as clipped.
-pub const CLIP_LEVEL: f32 = 0.999;
+pub const CLIP_LEVEL: f32 = 0.99;
 
 /// How long an input of exact digital zeros must last before [`LevelMeter::input_seems_silent`]
 /// says so. A real microphone always has some noise; exact zeros for this long usually mean the

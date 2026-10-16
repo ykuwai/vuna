@@ -24,6 +24,13 @@ pub struct FakeInput {
     pub latency: Option<Duration>,
     pub tone_hz: f32,
     pub amplitude: f32,
+    /// After this many blocks the device delivers nothing more (and says nothing): a stall.
+    pub stop_after: Option<u64>,
+    /// After this many blocks the device reports this error (and delivers nothing more).
+    pub fail_after: Option<(u64, RecordError)>,
+    /// From block `.0` on, the device lost `.1` blocks' worth of frames once: the following
+    /// blocks are stamped that much later (their sound is the signal from then on).
+    pub gap: Option<(u64, u64)>,
 }
 
 impl Default for FakeInput {
@@ -35,6 +42,9 @@ impl Default for FakeInput {
             latency: Some(Duration::from_millis(5)),
             tone_hz: 440.0,
             amplitude: 0.5,
+            stop_after: None,
+            fail_after: None,
+            gap: None,
         }
     }
 }
@@ -103,11 +113,13 @@ struct FakeStream {
     thread: Option<JoinHandle<()>>,
     /// Counted down when the stream goes.
     count: Option<Arc<AtomicUsize>>,
+    /// The error the device reported, if it did.
+    error: Arc<Mutex<Option<RecordError>>>,
 }
 
 impl RunningStream for FakeStream {
     fn error(&self) -> Option<RecordError> {
-        None
+        self.error.lock().ok().and_then(|e| e.clone())
     }
 }
 
@@ -145,6 +157,7 @@ fn paced(period: Duration, mut block: impl FnMut(u64, Instant) + Send + 'static)
         stop,
         thread: Some(thread),
         count: None,
+        error: Arc::default(),
     }
 }
 
@@ -167,13 +180,32 @@ impl AudioBackend for FakeBackend {
         let period = Duration::from_secs_f64(input.block as f64 / f64::from(input.rate));
         let ch = usize::from(input.channels);
         let mut data = vec![0f32; input.block * ch];
+        let error: Arc<Mutex<Option<RecordError>>> = Arc::default();
+        let reported = error.clone();
         let mut stream = paced(period, move |k, now| {
+            if input.stop_after.is_some_and(|n| k >= n) {
+                return;
+            }
+            if let Some((n, e)) = &input.fail_after
+                && k >= *n
+            {
+                if let Ok(mut slot) = reported.lock() {
+                    slot.get_or_insert_with(|| e.clone());
+                }
+                return;
+            }
+            // Lost frames: this block and the next ones are that much later.
+            let (k, now) = match input.gap {
+                Some((at, lost)) if k >= at => (k + lost, now + period * lost as u32),
+                _ => (k, now),
+            };
             let first = k * input.block as u64;
             for (i, frame) in data.chunks_mut(ch).enumerate() {
                 frame.fill(input.sample(first + i as u64));
             }
             sink.push(&data, now, input.latency, |s| s);
         });
+        stream.error = error;
         self.open_inputs.fetch_add(1, Ordering::SeqCst);
         stream.count = Some(self.open_inputs.clone());
         Ok(OpenedInput {
