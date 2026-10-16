@@ -418,16 +418,11 @@ impl AudioTimeline {
         t
     }
 
-    /// A new clip id.
-    pub fn next_id(&self) -> u64 {
-        self.clips.iter().map(|c| c.id).max().map_or(1, |m| m + 1)
-    }
-
     /// Adds `clip` on top of the others with a fresh id, which is returned. A clip whose track
     /// the timeline does not have goes on the first track (made when there is none); see
     /// [`AudioTimeline::place`] for choosing a free one.
     pub fn add(&mut self, mut clip: AudioClip) -> u64 {
-        clip.id = self.next_id();
+        clip.id = crate::fresh_id(self.clips.iter().map(|c| c.id));
         if self.track(clip.track).is_none() {
             clip.track = self.first_track(kind_of(&clip));
         }

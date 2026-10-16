@@ -227,7 +227,7 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Reads the ledger, changes it and writes it back, one thread of this process at a time. An
-/// unreadable ledger counts as empty. Writes go through a new file and a rename.
+/// unreadable ledger counts as empty. Written atomically.
 fn update(file: &Path, change: impl FnOnce(&mut Book)) {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = lock(&TURN);
@@ -259,14 +259,8 @@ fn write(file: &Path, book: &Book) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
-    let text = serde_json::to_string_pretty(book).map_err(io::Error::other)?;
-    let mut name = file.as_os_str().to_owned();
-    name.push(format!(".new-{}", std::process::id()));
-    let new = PathBuf::from(name);
-    fs::write(&new, text)?;
-    fs::rename(&new, file).inspect_err(|_| {
-        let _ = fs::remove_file(&new);
-    })
+    let text = serde_json::to_vec_pretty(book).map_err(io::Error::other)?;
+    vuna_edit::replace_file_atomic(file, &text)
 }
 
 /// Whether process `pid` runs. When in doubt, yes: nothing of a running process is removed.
