@@ -77,7 +77,9 @@ fn new_mask(list: &[Mask], t: f64, duration: f64, picture_height: f64) -> Mask {
     let t = finite(t, 0.0);
     let len = NEW_LENGTH.min(duration);
     let start = t.clamp(0.0, (duration - len).max(0.0));
-    let block = (finite(picture_height, 720.0) / 30.0).round().clamp(8.0, 64.0);
+    let block = (finite(picture_height, 720.0) / 30.0)
+        .round()
+        .clamp(8.0, 64.0);
     let mut m = Mask::new(
         lane::next_id(list),
         MaskKind::Mosaic { block },
@@ -347,7 +349,9 @@ impl App {
     }
 
     fn mask_pick(&mut self) {
-        let Some(e) = self.picture_editor() else { return };
+        let Some(e) = self.picture_editor() else {
+            return;
+        };
         e.masks.picking = !e.masks.picking && e.chosen(Kind::Mask).is_some();
         e.masks.ui.touch();
         self.video_edit_sync();
@@ -358,7 +362,9 @@ impl App {
     fn mask_picked(&mut self, x: f64, y: f64) {
         let position = self.state().position;
         let weak = self.ui.clone();
-        let Some(e) = self.picture_editor() else { return };
+        let Some(e) = self.picture_editor() else {
+            return;
+        };
         e.masks.picking = false;
         e.masks.ui.touch();
         let Some(for_mask) = e.chosen(Kind::Mask) else {
@@ -707,7 +713,9 @@ mod tests {
         let b = e.add_mask(30.0); // lane 0, later
         let op = |e: &mut Editor, op: Op| {
             let at = e.at(0.0);
-            e.edit_layers(Kind::Mask, |l| super::super::lanes::apply(Kind::Mask, l, b, op, at))
+            e.edit_layers(Kind::Mask, |l| {
+                super::super::lanes::apply(Kind::Mask, l, b, op, at)
+            })
         };
         // Moved in time over a, on the same lane: it goes up.
         assert!(op(&mut e, Op::MoveTime(-27.0, -1)));
@@ -750,7 +758,8 @@ mod tests {
         let index = video_index();
         let mut e = ready();
         e.add_mask(2.0);
-        let kind = |e: &mut Editor, code: i32| e.change_chosen_mask(|k| k.kind = kind_for(code, k.kind));
+        let kind =
+            |e: &mut Editor, code: i32| e.change_chosen_mask(|k| k.kind = kind_for(code, k.kind));
         kind(&mut e, 2);
         e.change_chosen_mask(|k| set_colour(k, [200, 30, 40]));
         let solid = player_filter(e.edl.masks(), &index);
@@ -951,7 +960,16 @@ mod tests {
         e.edl.set_kept(1, false);
         e.changed();
         e.store.unwrap().flush();
-        assert_eq!(sidecar::read(&video).unwrap().unwrap().edit_list().unwrap().masks().len(), 2);
+        assert_eq!(
+            sidecar::read(&video)
+                .unwrap()
+                .unwrap()
+                .edit_list()
+                .unwrap()
+                .masks()
+                .len(),
+            2
+        );
         while e.undo_step() {}
         e.store.unwrap().flush();
         assert!(sidecar::read(&video).unwrap().is_none());
@@ -961,12 +979,12 @@ mod tests {
     fn masks_without_smart_pieces_make_the_whole_video_again() {
         let dir = tempfile::tempdir().unwrap();
         let (mut e, _) = remembering(dir.path());
-        e.exact_ok = true;
+        e.export.exact_ok = true;
         // No plan yet: a copy is not known to be exact, so the whole video is made again.
         assert_eq!(e.effective(), vuna_videoedit::Precision::Exact);
         e.add_mask(3.0);
         assert_eq!(e.effective(), vuna_videoedit::Precision::Exact);
-        e.exact_ok = false;
+        e.export.exact_ok = false;
         assert_eq!(e.effective(), vuna_videoedit::Precision::Fast);
     }
 }

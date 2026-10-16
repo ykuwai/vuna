@@ -27,11 +27,11 @@ impl Editor {
     /// Lets go of everything chosen but `keep`.
     pub(super) fn let_go(&mut self, keep: Chosen) {
         if keep != Chosen::Parts {
-            self.selected.clear();
-            self.anchor = None;
+            self.parts.selected.clear();
+            self.parts.anchor = None;
         }
         if keep != Chosen::Range {
-            self.range = None;
+            self.parts.range = None;
         }
         if keep != Chosen::Clip {
             self.select_clip(None);
@@ -46,16 +46,16 @@ impl Editor {
     }
 
     pub(super) fn select(&mut self, indices: Vec<usize>) {
-        self.anchor = indices.first().copied();
-        self.selected = indices;
+        self.parts.anchor = indices.first().copied();
+        self.parts.selected = indices;
     }
 
     /// The segments the tools act on: the chosen ones, else the one under the playhead.
     pub(super) fn targets(&self, position: f64) -> Vec<usize> {
-        if self.selected.is_empty() {
+        if self.parts.selected.is_empty() {
             vec![self.edl.segment_at(position)]
         } else {
-            self.selected.clone()
+            self.parts.selected.clone()
         }
     }
 }
@@ -86,11 +86,11 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return false;
         };
-        if e.sheet_open {
+        if e.export.sheet_open {
             if !e.exporting() {
-                e.sheet_open = false;
-                if !matches!(e.job, Job::Running(_)) {
-                    e.job = Job::Idle;
+                e.export.sheet_open = false;
+                if !matches!(e.export.job, Job::Running(_)) {
+                    e.export.job = Job::Idle;
                 }
                 e.pushed.forget();
                 self.video_edit_sync();
@@ -108,7 +108,9 @@ impl App {
     pub fn video_edit_key(&mut self, key: EditKey) {
         let position = self.state().position;
         let paused = self.state().paused;
-        if key == EditKey::Remove && (self.lane_delete(lanes::Kind::Mask) || self.lane_delete(lanes::Kind::Overlay)) {
+        if key == EditKey::Remove
+            && (self.lane_delete(lanes::Kind::Mask) || self.lane_delete(lanes::Kind::Overlay))
+        {
             return;
         }
         let Some(e) = self.front_editor_mut() else {
@@ -122,7 +124,7 @@ impl App {
             return;
         }
         // Space (and the play button) while only the range plays or is held: its own pause.
-        if key == EditKey::PlayResult && e.range_play.is_some() && !e.sound.recording() {
+        if key == EditKey::PlayResult && e.parts.range_play.is_some() && !e.sound.recording() {
             let (seek, play) = e.range_play_press(position, paused);
             self.range_player(seek, play, paused);
             return;
@@ -156,7 +158,7 @@ impl App {
             EditKey::Remove if e.sound.selected.is_some() => {
                 e.delete_selected_clip();
             }
-            EditKey::Remove if e.range.is_some() => {
+            EditKey::Remove if e.parts.range.is_some() => {
                 e.remove_dragged_range();
             }
             EditKey::Remove => {
@@ -178,7 +180,7 @@ impl App {
                 e.select(all);
                 e.pushed.forget();
             }
-            EditKey::KeepOnly if e.range.is_some() => {
+            EditKey::KeepOnly if e.parts.range.is_some() => {
                 e.keep_dragged_range();
             }
             EditKey::KeepOnly => {
@@ -197,7 +199,7 @@ impl App {
             EditKey::EndHere => e.keep_range_to(position),
             // A frame step pauses the player (mpv's own frame stepping), so a preview ends.
             EditKey::FramePrev | EditKey::FrameNext => {
-                e.previewing = false;
+                e.preview.on = false;
                 step = Some(key == EditKey::FrameNext);
             }
             // The last change of the cuts or of the masks, whichever came last.
@@ -208,8 +210,8 @@ impl App {
                 e.redo_step();
             }
             EditKey::Preview => {
-                if e.previewing {
-                    e.previewing = false;
+                if e.preview.on {
+                    e.preview.on = false;
                     play = Some(false);
                 } else if e.edl.has_changes() {
                     (seek, play) = e.start_preview(position);
@@ -217,11 +219,11 @@ impl App {
             }
             // Space: plays or pauses the result. With nothing changed the result is the video.
             EditKey::PlayResult => {
-                if e.previewing && paused && e.preview_waiting() {
+                if e.preview.on && paused && e.preview_waiting() {
                     // Waiting for the edited sound: Space gives the wait up.
-                    e.previewing = false;
+                    e.preview.on = false;
                 } else if !paused {
-                    e.previewing = false;
+                    e.preview.on = false;
                     play = Some(false);
                 } else if e.edl.has_changes() {
                     (seek, play) = e.start_preview(position);
@@ -232,8 +234,8 @@ impl App {
             // Shift+Space: the video as it was. While the result plays this goes on with the
             // original from the same place.
             EditKey::PlayOriginal => {
-                if e.previewing {
-                    e.previewing = false;
+                if e.preview.on {
+                    e.preview.on = false;
                     play = Some(true);
                 } else {
                     play = Some(paused);
@@ -273,40 +275,43 @@ impl App {
         let t = t.clamp(0.0, e.edl.duration());
         let i = e.edl.segment_at(t);
         // A right click inside the range keeps it (its menu acts on it).
-        let range = e.range.filter(|(a, b)| mode == 3 && t >= *a && t <= *b);
+        let range = e
+            .parts
+            .range
+            .filter(|(a, b)| mode == 3 && t >= *a && t <= *b);
         e.let_go(Chosen::Parts);
-        e.range = range;
+        e.parts.range = range;
         e.sound.volume = None;
         // Going to a place while the result plays goes on playing the result from there.
-        let keep_previewing = e.previewing && (mode == 0 || mode == 3);
+        let keep_previewing = e.preview.on && (mode == 0 || mode == 3);
         match mode {
             1 => {
-                match e.selected.binary_search(&i) {
+                match e.parts.selected.binary_search(&i) {
                     Ok(at) => {
-                        e.selected.remove(at);
+                        e.parts.selected.remove(at);
                     }
-                    Err(at) => e.selected.insert(at, i),
+                    Err(at) => e.parts.selected.insert(at, i),
                 }
-                e.anchor = Some(i);
+                e.parts.anchor = Some(i);
             }
             2 => {
-                let from = e.anchor.unwrap_or(i);
-                e.selected = (from.min(i)..=from.max(i)).collect();
-                e.anchor = Some(from);
+                let from = e.parts.anchor.unwrap_or(i);
+                e.parts.selected = (from.min(i)..=from.max(i)).collect();
+                e.parts.anchor = Some(from);
             }
             // A right click: the part under the pointer, unless it is already among the chosen.
             3 => {
-                if !e.selected.contains(&i) {
+                if !e.parts.selected.contains(&i) {
                     e.select(vec![i]);
                 }
             }
             _ => e.select(vec![i]),
         }
-        e.previewing = keep_previewing;
+        e.preview.on = keep_previewing;
         if keep_previewing {
             // The playing check starts over: the seek is no pause.
-            e.preview_seek = None;
-            e.preview_since = Some((Instant::now(), true));
+            e.preview.seek = None;
+            e.preview.since = Some((Instant::now(), true));
         }
         e.pushed.forget();
         if mode == 0 || mode == 3 {
@@ -329,13 +334,13 @@ mod tests {
         assert_eq!(e.targets(30.0), vec![1]);
         e.select(vec![0, 2]);
         assert_eq!(e.targets(30.0), vec![0, 2]);
-        assert_eq!(e.anchor, Some(0));
+        assert_eq!(e.parts.anchor, Some(0));
         // A change that leaves fewer segments drops the choice that no longer exists.
-        e.selected = vec![1, 7];
-        e.anchor = Some(7);
+        e.parts.selected = vec![1, 7];
+        e.parts.anchor = Some(7);
         e.changed();
-        assert_eq!(e.selected, vec![1]);
-        assert_eq!(e.anchor, None);
+        assert_eq!(e.parts.selected, vec![1]);
+        assert_eq!(e.parts.anchor, None);
     }
 
     #[test]
@@ -359,7 +364,7 @@ mod tests {
         let mut e = editor();
         e.edl.split(20.0);
         e.edl.split(40.0);
-        assert!(e.selected.is_empty());
+        assert!(e.parts.selected.is_empty());
         let chosen = e.targets(30.0);
         assert!(e.edl.set_kept_many(&chosen, false));
         assert_eq!(
@@ -367,8 +372,8 @@ mod tests {
             [true, false, true]
         );
         // The switch now reads "do not use" at 30 s and "use" elsewhere.
-        assert!(!targets_kept(&e.edl, &e.selected, 30.0));
-        assert!(targets_kept(&e.edl, &e.selected, 5.0));
+        assert!(!targets_kept(&e.edl, &e.parts.selected, 30.0));
+        assert!(targets_kept(&e.edl, &e.parts.selected, 5.0));
         let chosen = e.targets(30.0);
         assert!(e.edl.set_kept_many(&chosen, true));
         assert!(e.edl.segments().iter().all(|s| s.kept));
@@ -401,16 +406,20 @@ mod tests {
         e.add_mask(2.0);
         assert!(e.chosen(super::super::lanes::Kind::Mask).is_some());
         e.select_clip(Some(clip));
-        assert_eq!(e.chosen(super::super::lanes::Kind::Mask), None, "the mask is no longer chosen");
+        assert_eq!(
+            e.chosen(super::super::lanes::Kind::Mask),
+            None,
+            "the mask is no longer chosen"
+        );
         assert_eq!(e.sound.selected, Some(clip));
         // Then a range is dragged: the range is what Delete removes.
         e.add_mask(30.0);
         e.set_range(10.0, 20.0);
         assert_eq!(e.sound.selected, None);
         assert_eq!(e.chosen(super::super::lanes::Kind::Mask), None);
-        assert!(e.range.is_some());
+        assert!(e.parts.range.is_some());
         // A clip clicked takes the range away again.
         e.select_clip(Some(clip));
-        assert_eq!(e.range, None);
+        assert_eq!(e.parts.range, None);
     }
 }

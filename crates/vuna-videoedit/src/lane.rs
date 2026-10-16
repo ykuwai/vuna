@@ -108,7 +108,11 @@ mod tests {
     fn the_lowest_free_lane_and_the_count() {
         let list = vec![Bar(1, 0, 0.0, 10.0), Bar(2, 1, 5.0, 15.0)];
         assert_eq!(free_lane(&list, (2.0, 6.0), 0, None), 2);
-        assert_eq!(free_lane(&list, (10.0, 12.0), 0, None), 0, "touching is free");
+        assert_eq!(
+            free_lane(&list, (10.0, 12.0), 0, None),
+            0,
+            "touching is free"
+        );
         assert_eq!(free_lane(&list, (2.0, 6.0), 0, Some(1)), 0);
         assert_eq!(free_lane(&list, (20.0, 30.0), 3, None), 3);
         assert_eq!(lane_count(&list), 2);

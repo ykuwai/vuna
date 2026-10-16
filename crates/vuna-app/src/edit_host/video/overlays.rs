@@ -283,9 +283,9 @@ impl App {
         let Some(e) = self.picture_editor() else {
             return false;
         };
-        let (a, b) = e.view;
+        let (a, b) = e.strip.view;
         let at = match pointer_x {
-            Some(x) if x >= left && x <= left + e.strip_px => a + (x - left) / e.strip_px * (b - a),
+            Some(x) if x >= left && x <= left + e.strip.px => a + (x - left) / e.strip.px * (b - a),
             _ => position,
         };
         let (slot, cancel, file) = (
@@ -331,7 +331,10 @@ impl App {
         let Some(e) = self.picture_editor() else {
             return;
         };
-        let Some(o) = e.chosen(Kind::Overlay).and_then(|id| lane::get(e.edl.overlays(), id)) else {
+        let Some(o) = e
+            .chosen(Kind::Overlay)
+            .and_then(|id| lane::get(e.edl.overlays(), id))
+        else {
             return;
         };
         let (id, to) = (o.id, (i64::from(o.lane) + i64::from(by)).max(0) as i32);
@@ -613,12 +616,14 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<OverlayState>();
     wire_lanes!(app, st, Kind::Overlay);
     on!(app, st.on_add, |a| a.video_edit_add_overlay());
-    on!(app, st.on_set_opacity, |a, v| a.ov_change(move |o, _, _| {
-        let v = f64::from(v).clamp(0.0, 1.0);
-        let changed = (o.opacity - v).abs() > 1e-6;
-        o.opacity = v;
-        changed
-    }));
+    on!(app, st.on_set_opacity, |a, v| a.ov_change(
+        move |o, _, _| {
+            let v = f64::from(v).clamp(0.0, 1.0);
+            let changed = (o.opacity - v).abs() > 1e-6;
+            o.opacity = v;
+            changed
+        }
+    ));
     on!(app, st.on_set_radius, |a, v| a.ov_change(move |o, _, _| {
         let v = f64::from(v).clamp(0.0, 1.0) * MAX_RADIUS;
         let changed = (o.radius - v).abs() > 1e-6;
@@ -629,9 +634,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         let fit = FITS.get(code.max(0) as usize).copied().unwrap_or_default();
         std::mem::replace(&mut o.fit, fit) != fit
     }));
-    on!(app, st.on_set_motion, |a, on| a.ov_change(move |o, _, _| {
-        std::mem::replace(&mut o.motion, on) != on
-    }));
+    on!(app, st.on_set_motion, |a, on| a.ov_change(
+        move |o, _, _| { std::mem::replace(&mut o.motion, on) != on }
+    ));
     on!(app, st.on_set_sound, |a, on| a.ov_set_sound(on));
     on!(app, st.on_preset, |a, code| a.ov_preset(code));
     on!(app, st.on_raise, |a, by| a.ov_raise(by));

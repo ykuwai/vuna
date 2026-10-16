@@ -136,7 +136,7 @@ fn take(video: &Path, range: (f64, f64), mode: ClipMode) -> Ended {
 
 /// Plays the result as Space does until the edited sound is attached; its file.
 fn attached_mix(e: &mut Editor) -> PathBuf {
-    e.previewing = true;
+    e.preview.on = true;
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         e.pick_up_sound();
@@ -207,7 +207,7 @@ fn a_replacing_take_is_what_the_preview_plays_over_its_range() {
     // A second take over 4 .. 5 s: the mix is made again with both.
     let ended = take(&src, (4.0, 5.0), ClipMode::Replace);
     finish_take(&mut e, ended);
-    e.previewing = false;
+    e.preview.on = false;
     let _ = e.preview_sound();
     let second = attached_mix(&mut e);
     assert_ne!(second, mix);

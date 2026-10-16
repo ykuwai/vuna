@@ -11,12 +11,12 @@ mod common;
 use common::*;
 use std::fs;
 use std::path::{Path, PathBuf};
-use vuna_videoedit::mask::{MaskKey, Rect};
 use vuna_videoedit::lane;
+use vuna_videoedit::mask::{MaskKey, Rect};
 use vuna_videoedit::overlay::{self, OverlayClip, preview_graph, preview_tracks};
 use vuna_videoedit::{
-    AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, ExportError, ExportPlan, Ffmpeg, Fit, Layers,
-    Mask, MaskKind, MaskShape, OverlayMedia, Picture, PlanOptions, Precision, VideoPiece,
+    AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, ExportError, ExportPlan, Ffmpeg, Fit,
+    Layers, Mask, MaskKind, MaskShape, OverlayMedia, Picture, PlanOptions, Precision, VideoPiece,
 };
 
 /// Unchanged: below what re-encoding alone does.

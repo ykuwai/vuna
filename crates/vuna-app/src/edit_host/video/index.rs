@@ -236,16 +236,16 @@ impl Editor {
             && index.duration_secs > 0.0
         {
             self.edl = EditList::new(index.duration_secs);
-            self.view = (0.0, index.duration_secs);
+            self.strip.view = (0.0, index.duration_secs);
         }
         if let Ok(tools) = find_tools() {
             let smart = tools.supports(Precision::Smart, &index);
-            self.smart_ok = smart.is_ok();
-            self.exact_ok = tools.supports(Precision::Exact, &index).is_ok();
+            self.export.smart_ok = smart.is_ok();
+            self.export.exact_ok = tools.supports(Precision::Exact, &index).is_ok();
             if let Some(v) = index.main_video() {
                 let info = &index.streams[v];
-                self.codec = info.codec.to_uppercase();
-                self.smart_why = reencode_reason(info, smart.err().as_deref());
+                self.export.codec = info.codec.to_uppercase();
+                self.export.smart_why = reencode_reason(info, smart.err().as_deref());
             }
         }
         let has_audio = index
@@ -253,7 +253,7 @@ impl Editor {
             .iter()
             .any(|s| s.kind == Some(StreamKind::Audio));
         if has_audio && let Some(wake) = self.wake.clone() {
-            self.wave.start(&self.path, index.clone(), wake);
+            self.strip.wave.start(&self.path, index.clone(), wake);
         }
         self.index = Some(index);
         self.version += 1;
