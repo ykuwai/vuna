@@ -199,17 +199,26 @@ impl Masks {
         self.push_step(Step::Masks);
     }
 
+    /// A new change of either list: nothing is left to redo, of either.
     fn push_step(&mut self, step: Step) {
         self.steps.push(step);
         if self.steps.len() > UNDO_DEPTH * 2 {
             self.steps.remove(0);
         }
         self.redo_steps.clear();
+        self.redo.clear();
     }
 
     /// The cuts changed (a new change, not an undo).
     pub(super) fn note_cuts(&mut self) {
         self.push_step(Step::Cuts);
+    }
+
+    /// The cuts' last step was dropped again (a drag that changed nothing): its place goes.
+    pub(super) fn unnote_cuts(&mut self) {
+        if let Some(i) = self.steps.iter().rposition(|s| *s == Step::Cuts) {
+            self.steps.remove(i);
+        }
     }
 
     pub(super) fn can_undo(&self) -> bool {
@@ -237,21 +246,28 @@ impl Masks {
         }
     }
 
-    /// Which list Redo brings back now. For the masks, it is done here.
-    pub(super) fn take_redo(&mut self) -> Step {
-        match self.redo_steps.pop() {
-            Some(Step::Masks) if !self.redo.is_empty() => {
+    /// Which list Redo brings back now (for the masks, it is done here); `None` when nothing
+    /// was undone since the last change (the cuts' own redo steps are stale then too).
+    pub(super) fn take_redo(&mut self) -> Option<Step> {
+        match self.redo_steps.pop()? {
+            Step::Masks if !self.redo.is_empty() => {
                 let again = self.redo.pop().unwrap_or_default();
                 self.undo.push(std::mem::replace(&mut self.list, again));
                 self.steps.push(Step::Masks);
                 self.after_restore();
-                Step::Masks
+                Some(Step::Masks)
             }
-            Some(_) | None => {
+            Step::Masks => None,
+            Step::Cuts => {
                 self.steps.push(Step::Cuts);
-                Step::Cuts
+                Some(Step::Cuts)
             }
         }
+    }
+
+    /// Whether Redo has something to bring back, of either list.
+    pub(super) fn can_redo_any(&self) -> bool {
+        !self.redo_steps.is_empty()
     }
 
     fn after_restore(&mut self) {
@@ -964,16 +980,16 @@ mod tests {
         assert!(m.list.is_empty());
         assert_eq!(m.selected(), None);
         // Redo brings them back in order.
-        assert_eq!(m.take_redo(), Step::Masks);
+        assert_eq!(m.take_redo(), Some(Step::Masks));
         assert_eq!(m.list.len(), 1);
-        assert_eq!(m.take_redo(), Step::Cuts);
-        assert_eq!(m.take_redo(), Step::Masks);
+        assert_eq!(m.take_redo(), Some(Step::Cuts));
+        assert_eq!(m.take_redo(), Some(Step::Masks));
         assert_eq!(m.list[0].start, 5.0);
-        // A new change ends the redo.
+        // A new change ends the redo, of both lists.
         assert_eq!(m.take_undo(), Step::Masks);
         m.note_cuts();
-        assert!(!m.can_redo() || m.redo_steps.is_empty());
-        assert_eq!(m.take_redo(), Step::Cuts);
+        assert!(!m.can_redo() && !m.can_redo_any());
+        assert_eq!(m.take_redo(), None);
     }
 
     #[test]
@@ -1339,9 +1355,9 @@ mod tests {
         assert_eq!(e.masks.take_undo(), Step::Cuts);
         assert!(e.edl.undo());
         assert!(!e.edl.is_modified());
-        assert_eq!(e.masks.take_redo(), Step::Cuts);
+        assert_eq!(e.masks.take_redo(), Some(Step::Cuts));
         assert!(e.edl.redo());
-        assert_eq!(e.masks.take_redo(), Step::Masks);
+        assert_eq!(e.masks.take_redo(), Some(Step::Masks));
         assert_eq!(e.masks.list().len(), 1);
     }
 
