@@ -344,15 +344,18 @@ export component PictureBoxes inherits Rectangle {
     }
 }
 
-// The chosen item's panel: a surface that keeps clicks from the video, its rows in a column.
+// A floating panel of the editor (an item's tools, the export sheet, the microphone's settings,
+// a track's menu): a surface that keeps clicks from the video, its rows in a column.
 export component Inspector inherits PopupSurface {
+    in property <length> pad: 8px;
+    in property <length> gap: 6px;
     width: 300px;
     height: col.preferred-height;
     drop-shadow-offset-y: 6px;
     BlockArea { }
     col := VerticalLayout {
-        padding: 8px;
-        spacing: 6px;
+        padding: root.pad;
+        spacing: root.gap;
         @children
     }
 }

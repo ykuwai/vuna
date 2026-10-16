@@ -11,8 +11,7 @@ import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 import { ClickArea } from "buttons.slint";
-import { PopupSurface } from "menuparts.slint";
-import { BlockArea } from "blocker.slint";
+import { Inspector } from "videolanes.slint";
 import { VideoSoundState, EditTrack, VolumeButton } from "videosound.slint";
 
 // A small square button with an icon or a letter, lit when on.
@@ -451,84 +450,81 @@ component MenuItem inherits Rectangle {
 }
 
 // The menu of the track `VideoSoundState.track-menu` (at row `track-menu-row`).
-export component TrackMenu inherits PopupSurface {
+export component TrackMenu inherits Inspector {
     callback focus-keys;
+    pad: 6px;
+    gap: 0px;
     property <EditTrack> track: VideoSoundState.tracks[VideoSoundState.track-menu-row];
     property <int> row-index: VideoSoundState.track-menu-row;
     property <int> rows: VideoSoundState.tracks.length;
     // Delete was clicked once on a track with clips: the second click deletes.
     property <bool> confirm;
     width: 250px;
-    height: col.preferred-height;
-    BlockArea { }
-    col := VerticalLayout {
-        padding: 6px;
-        spacing: 0px;
-        MenuItem {
-            icon: Icons.edit;
-            text: @tr("Rename");
-            clicked => {
-                VideoSoundState.rename-text = root.track.name != "" ? root.track.name : VideoSoundState.track-name(root.track);
-                VideoSoundState.renaming-row = root.row-index;
-                VideoSoundState.renaming = root.track.id;
-                VideoSoundState.track-menu = -2;
-            }
+    MenuItem {
+        icon: Icons.edit;
+        text: @tr("Rename");
+        clicked => {
+            VideoSoundState.rename-text = root.track.name != "" ? root.track.name : VideoSoundState.track-name(root.track);
+            VideoSoundState.renaming-row = root.row-index;
+            VideoSoundState.renaming = root.track.id;
+            VideoSoundState.track-menu = -2;
         }
-        MenuItem {
-            icon: Icons.add;
-            text: @tr("Add a track above");
-            clicked => {
-                VideoSoundState.track-add(root.row-index);
+    }
+    MenuItem {
+        icon: Icons.add;
+        text: @tr("Add a track above");
+        clicked => {
+            VideoSoundState.track-add(root.row-index);
+            VideoSoundState.track-menu = -2;
+            root.focus-keys();
+        }
+    }
+    MenuItem {
+        icon: Icons.add;
+        text: @tr("Add a track below");
+        clicked => {
+            VideoSoundState.track-add(root.row-index + 1);
+            VideoSoundState.track-menu = -2;
+            root.focus-keys();
+        }
+    }
+    MenuItem {
+        icon: Icons.move-up;
+        text: @tr("Move up");
+        enabled: root.row-index > 0;
+        clicked => {
+            VideoSoundState.track-move(root.track.id, -1);
+            VideoSoundState.track-menu = -2;
+            root.focus-keys();
+        }
+    }
+    MenuItem {
+        icon: Icons.move-down;
+        text: @tr("Move down");
+        enabled: root.row-index < root.rows - 1;
+        clicked => {
+            VideoSoundState.track-move(root.track.id, 1);
+            VideoSoundState.track-menu = -2;
+            root.focus-keys();
+        }
+    }
+    Rectangle {
+        height: 1px;
+        background: Theme.divider;
+    }
+    MenuItem {
+        icon: Icons.delete;
+        danger: true;
+        text: root.confirm ? @tr("Delete it with its {0} sound" | "Delete it with its {0} sounds" % root.track.clips, root.track.clips) : @tr("Delete the track");
+        clicked => {
+            if root.track.clips > 0 && !root.confirm {
+                root.confirm = true;
+            } else {
+                VideoSoundState.track-delete(root.track.id);
                 VideoSoundState.track-menu = -2;
                 root.focus-keys();
-            }
-        }
-        MenuItem {
-            icon: Icons.add;
-            text: @tr("Add a track below");
-            clicked => {
-                VideoSoundState.track-add(root.row-index + 1);
-                VideoSoundState.track-menu = -2;
-                root.focus-keys();
-            }
-        }
-        MenuItem {
-            icon: Icons.move-up;
-            text: @tr("Move up");
-            enabled: root.row-index > 0;
-            clicked => {
-                VideoSoundState.track-move(root.track.id, -1);
-                VideoSoundState.track-menu = -2;
-                root.focus-keys();
-            }
-        }
-        MenuItem {
-            icon: Icons.move-down;
-            text: @tr("Move down");
-            enabled: root.row-index < root.rows - 1;
-            clicked => {
-                VideoSoundState.track-move(root.track.id, 1);
-                VideoSoundState.track-menu = -2;
-                root.focus-keys();
-            }
-        }
-        Rectangle {
-            height: 1px;
-            background: Theme.divider;
-        }
-        MenuItem {
-            icon: Icons.delete;
-            danger: true;
-            text: root.confirm ? @tr("Delete it with its {0} sound" | "Delete it with its {0} sounds" % root.track.clips, root.track.clips) : @tr("Delete the track");
-            clicked => {
-                if root.track.clips > 0 && !root.confirm {
-                    root.confirm = true;
-                } else {
-                    VideoSoundState.track-delete(root.track.id);
-                    VideoSoundState.track-menu = -2;
-                    root.focus-keys();
-                }
             }
         }
     }
+    
 }
