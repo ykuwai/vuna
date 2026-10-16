@@ -131,18 +131,18 @@ pub(super) fn ordered_streams(plan: &ExportPlan) -> Vec<&StreamPlan> {
     v
 }
 
-/// The input options shared by every mode: the source, then the chapter file when there is one,
-/// then the clip files of the sound's mix (`clips`, from input 1 or 2 on), then `more` (inputs
-/// with their own options: the videos placed over the picture).
-fn inputs(
+/// The inputs of every mode from input number `first` on: the source, then the chapter file when
+/// there is one, then the clip files of the sound's mix, then `more` (inputs with their own
+/// options: the videos placed over the picture); the chapters and the metadata taken from them.
+pub(super) fn inputs(
     args: &mut Vec<OsString>,
+    first: usize,
     source: &Path,
     seek_to: Option<f64>,
     chapters: Option<&Path>,
     clips: &[PathBuf],
     more: &[OsString],
 ) {
-    push(args, &["-copyts"]);
     if let Some(ss) = seek_to {
         push(args, &["-ss", &format!("{ss:.3}")]);
     }
@@ -157,12 +157,12 @@ fn inputs(
         args.push(c.into());
     }
     args.extend(more.iter().cloned());
-    if chapters.is_some() {
-        push(args, &["-map_chapters", "1"]);
-    } else {
-        push(args, &["-map_chapters", "-1"]);
-    }
-    push(args, &["-map_metadata", "0"]);
+    let map_chapters = match chapters {
+        Some(_) => (first + 1).to_string(),
+        None => "-1".into(),
+    };
+    push(args, &["-map_chapters", &map_chapters]);
+    push(args, &["-map_metadata", &first.to_string()]);
 }
 
 /// The sound's mix as a `-filter_complex` graph with its output labelled `[aout]`, cut and
@@ -213,39 +213,43 @@ fn audio_encoder(args: &mut Vec<OsString>, i: &str, container: &Container) {
     push(args, &[&format!("-c:{i}"), codec, &format!("-b:{i}"), rate]);
 }
 
-/// Maps the plan's copied streams of input `input` and the mixed sound (`[aout]`, first among
-/// the sound streams), with `-c` and `-bsf` per output stream; `first` is the number of output
-/// streams mapped before these. For plans with a mix.
+/// Maps the plan's copied streams of input `input` with `-c copy` and their bitstream filters,
+/// and, when `mixed`, the sound made again (`[aout]`, first among the sound streams); `first` is
+/// the number of output streams mapped before these.
 pub(super) fn map_streams(
     args: &mut Vec<OsString>,
     plan: &ExportPlan,
     index: &MediaIndex,
-    input: usize,
-    first: usize,
+    (input, first): (usize, usize),
     container: &Container,
+    mixed: bool,
 ) {
     let mut i = first;
-    let mut mixed = false;
+    let mut mix_due = mixed;
+    let map_mix = |args: &mut Vec<OsString>, i: &mut usize| {
+        push(args, &["-map", "[aout]"]);
+        audio_encoder(args, &i.to_string(), container);
+        *i += 1;
+    };
     for sp in ordered_streams(plan) {
-        if !mixed && sp.kind != StreamKind::Video {
-            push(args, &["-map", "[aout]"]);
-            audio_encoder(args, &i.to_string(), container);
-            mixed = true;
-            i += 1;
+        if mix_due && sp.kind != StreamKind::Video {
+            map_mix(args, &mut i);
+            mix_due = false;
         }
         push(args, &["-map", &format!("{input}:{}", sp.stream)]);
         push(args, &[&format!("-c:{i}"), "copy"]);
-        if !plan.identity {
-            let chain = bsf_chain(index, sp);
-            if !chain.is_empty() {
-                push(args, &[&format!("-bsf:{i}"), &chain]);
-            }
+        let chain = if plan.identity {
+            String::new()
+        } else {
+            bsf_chain(index, sp)
+        };
+        if !chain.is_empty() {
+            push(args, &[&format!("-bsf:{i}"), &chain]);
         }
         i += 1;
     }
-    if !mixed {
-        push(args, &["-map", "[aout]"]);
-        audio_encoder(args, &i.to_string(), container);
+    if mix_due {
+        map_mix(args, &mut i);
     }
 }
 
@@ -303,28 +307,12 @@ pub fn fast_args(
     let first_clip = 1 + usize::from(chapters.is_some());
     let mixed = mix_filter(plan, 0, first_clip);
     let clips = mixed.as_ref().map_or(&[][..], |m| m.1.as_slice());
-    inputs(&mut args, source, plan.seek_to, chapters, clips, &[]);
-    match &mixed {
-        Some((graph, _)) => {
-            push(&mut args, &["-filter_complex", graph]);
-            map_streams(&mut args, plan, index, 0, 0, container);
-        }
-        None => {
-            let streams = ordered_streams(plan);
-            for sp in &streams {
-                push(&mut args, &["-map", &format!("0:{}", sp.stream)]);
-            }
-            push(&mut args, &["-c", "copy"]);
-            if !plan.identity {
-                for (i, sp) in streams.iter().enumerate() {
-                    let chain = bsf_chain(index, sp);
-                    if !chain.is_empty() {
-                        push(&mut args, &[&format!("-bsf:{i}"), &chain]);
-                    }
-                }
-            }
-        }
+    push(&mut args, &["-copyts"]);
+    inputs(&mut args, 0, source, plan.seek_to, chapters, clips, &[]);
+    if let Some((graph, _)) = &mixed {
+        push(&mut args, &["-filter_complex", graph]);
     }
+    map_streams(&mut args, plan, index, (0, 0), container, mixed.is_some());
     finish(&mut args, container, out);
     args
 }
@@ -670,7 +658,8 @@ pub(super) fn exact_args(
     let first_clip = 1 + usize::from(chapters.is_some());
     let clips = mix_filter(plan, 0, first_clip).map_or_else(Vec::new, |m| m.1);
     let overlays = exact_overlays(plan, index, video, first_clip + clips.len());
-    inputs(&mut args, source, None, chapters, &clips, &overlays.args);
+    push(&mut args, &["-copyts"]);
+    inputs(&mut args, 0, source, None, chapters, &clips, &overlays.args);
     push(
         &mut args,
         &[
