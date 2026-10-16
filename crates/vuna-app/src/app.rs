@@ -571,7 +571,7 @@ impl App {
     }
 
     /// The player with this id, in the strip or in the overlay.
-    #[allow(dead_code)]
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub fn video_by_id(&self, id: TabId) -> Option<&Tab> {
         self.tabs
             .iter()

@@ -604,7 +604,7 @@ impl App {
         let steps = r.cancel();
         let tab = e.tab;
         super::sound::finish_take(e, super::record::Ended::Nothing);
-        if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+        if let Some(t) = self.video_by_id(tab) {
             for step in steps {
                 match step {
                     super::record::PlayerStep::Mute(m) => {

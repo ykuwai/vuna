@@ -430,7 +430,7 @@ impl App {
         };
         let applied = e.masks.applied.clone().unwrap_or_default();
         if wanted != applied {
-            if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+            if let Some(t) = self.video_by_id(tab) {
                 t.set_video_filter(&wanted);
             }
             if let Some(e) = self.front_editor_mut() {
@@ -446,7 +446,7 @@ impl App {
             if e.masks.refused.is_some() {
                 return None;
             }
-            let t = self.tabs.iter().find(|t| t.id == tab)?;
+            let t = self.video_by_id(tab)?;
             t.video_filter_refused(applied)
                 .map(|why| (applied.clone(), why))
         });
@@ -472,7 +472,7 @@ impl App {
         else {
             return;
         };
-        if applied && let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+        if applied && let Some(t) = self.video_by_id(tab) {
             t.set_video_filter("");
         }
         if let Some(e) = self.slot_mut().editor.as_mut() {

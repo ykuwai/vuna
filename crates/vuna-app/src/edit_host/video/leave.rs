@@ -77,7 +77,7 @@ impl App {
         let tab = e.tab;
         let steps = e.settle();
         self.release_editor_player();
-        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else {
+        let Some(t) = self.video_by_id(tab) else {
             return;
         };
         // The take's pause (the tab may be behind another now) and its mute put back: the
@@ -102,7 +102,7 @@ impl App {
         let (tab, path) = (e.tab, e.path.clone());
         let restore = e.take_preview_track();
         let (masks_on, overlays_on) = (e.masks_applied(), e.overlays_applied());
-        let t = self.tabs.iter().find(|t| t.id == tab);
+        let t = self.video_by_id(tab);
         let same_file = t.is_some_and(|t| t.path.as_deref() == Some(path.as_path()));
         if let (Some(restore), Some(t)) = (restore, t) {
             t.play_external_audio(None, if same_file { restore } else { None });
