@@ -150,7 +150,7 @@ pub struct OverlayClip {
     /// Where `source_in` is shown on the main video's timeline, media seconds.
     pub at: f64,
     /// The lane it is on (0 the lowest, drawn first).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lane::tolerant")]
     pub lane: u32,
     /// Where it is (rectangles in display coordinates of the main picture), sorted by time, at
     /// least one. Only the first counts when `motion` is off.

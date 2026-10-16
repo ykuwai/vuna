@@ -110,7 +110,11 @@ pub struct Mask {
     pub end: f64,
     /// The lane it is on ([`crate::lane`]); 0, the lowest, is not written (as in files from
     /// before lanes).
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(
+        default,
+        skip_serializing_if = "is_zero",
+        deserialize_with = "crate::lane::tolerant"
+    )]
     pub lane: u32,
     /// Sorted by time, at least one.
     pub keyframes: Vec<MaskKey>,
@@ -272,7 +276,7 @@ struct Placement {
     id: u64,
     start: f64,
     end: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lane::tolerant")]
     lane: u32,
     keyframes: Vec<MaskKey>,
 }

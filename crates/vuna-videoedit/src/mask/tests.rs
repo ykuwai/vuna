@@ -554,3 +554,32 @@ fn a_stand_in_keeps_its_item_when_it_changes_lane() {
     assert_eq!(items[2]["kind"]["type"], "swirl");
     assert_eq!(items[2]["lane"], 4);
 }
+
+/// A lane that is not a non-negative integer (a float, a negative number, null, one too big for
+/// a lane) reads as lane 0 rather than making the mask undrawable and the export refused; that
+/// goes for a mask this build knows and for the place of one it stands in for.
+#[test]
+fn a_malformed_lane_is_lane_0_and_the_mask_still_draws() {
+    for bad in ["2.0", "-1", "null", "1e20"] {
+        let text = format!(
+            r#"{{"duration": 10.0, "segments": [{{"start": 0.0, "end": 10.0, "kept": true}}],
+            "masks": {{"version": 1, "items": [
+              {{"id": 1, "kind": {{"type": "blur", "sigma": 4}}, "start": 0, "end": 2,
+               "lane": {bad}, "keyframes": [{{"t": 0, "x": 0, "y": 0, "w": 0.5, "h": 0.5}}]}},
+              {{"id": 2, "kind": {{"type": "swirl"}}, "start": 4, "end": 5, "lane": {bad},
+               "keyframes": [{{"t": 4, "x": 0, "y": 0, "w": 0.5, "h": 0.5}}]}}
+            ]}}}}"#
+        );
+        let sc: Sidecar = serde_json::from_str(&text).unwrap();
+        let got = read(&sc.extra);
+        assert_eq!(got.len(), 2, "{bad}");
+        assert_eq!(undrawable(&sc.extra), 0, "{bad}");
+        assert!(!got[0].extra.contains_key(STAND_IN_KEY), "{bad}");
+        assert!(got[1].extra.contains_key(STAND_IN_KEY), "{bad}");
+        assert_eq!((got[0].lane, got[1].lane), (0, 0), "{bad}");
+    }
+    let huge = r#"{"id": 1, "kind": {"type": "blur", "sigma": 4}, "start": 0, "end": 2,
+        "lane": 99999999999, "keyframes": [{"t": 0, "x": 0, "y": 0, "w": 0.5, "h": 0.5}]}"#;
+    let m: Mask = serde_json::from_str(huge).unwrap();
+    assert_eq!(m.lane, u32::MAX);
+}

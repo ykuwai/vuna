@@ -6,7 +6,23 @@
 //! The sound's clips sit on tracks with ids of their own instead (`audio/track.rs`): a track is
 //! heard or not and has a name, a lane is only a height.
 
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
+
 use crate::span::overlaps;
+
+/// A lane as read from a file: anything that is not a non-negative integer (`2.0`, `-1`, `null`,
+/// text) is lane 0, and one past `u32::MAX` is the highest lane, so a bad lane never makes an
+/// item unreadable.
+pub(crate) fn tolerant<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Number(n) => match n.as_u64() {
+            Some(v) => u32::try_from(v).unwrap_or(u32::MAX),
+            None => 0,
+        },
+        _ => 0,
+    })
+}
 
 /// An item with an id, a time span and a lane.
 pub trait OnLane {
@@ -37,14 +53,17 @@ pub fn free_lane<T: OnLane>(list: &[T], span: (f64, f64), from: u32, except: Opt
         .iter()
         .any(|o| Some(o.id()) != except && o.lane() == lane && overlaps(o.span(), span))
     {
-        lane += 1;
+        lane = lane.saturating_add(1);
+        if lane == u32::MAX {
+            break;
+        }
     }
     lane
 }
 
 /// How many lanes the items use (the highest lane plus one; 0 with none).
 pub fn lane_count<T: OnLane>(list: &[T]) -> u32 {
-    list.iter().map(|o| o.lane() + 1).max().unwrap_or(0)
+    list.iter().map(|o| o.lane().saturating_add(1)).max().unwrap_or(0)
 }
 
 /// Item `id` goes up to the next free lane when it overlaps another on its own. `true` when it
@@ -70,7 +89,7 @@ pub fn spread<T: OnLane>(list: &mut [T]) {
     for (k, &i) in order.iter().enumerate() {
         let o = &list[i];
         let (span, from, id) = (o.span(), o.lane(), o.id());
-        let lane = (from..)
+        let lane = (from..=u32::MAX)
             .find(|&lane| {
                 !order[..k].iter().any(|&j| {
                     let p = &list[j];
@@ -135,5 +154,39 @@ mod tests {
         ];
         spread(&mut old);
         assert_eq!(old.iter().map(|b| b.1).collect::<Vec<_>>(), vec![0, 1, 0]);
+    }
+
+    /// The highest lane neither overflows nor panics: the count saturates, a busy top lane is
+    /// shared rather than wrapped to 0.
+    #[test]
+    fn the_highest_lane_does_not_overflow() {
+        let top = u32::MAX;
+        let mut list = vec![Bar(1, top, 0.0, 10.0), Bar(2, top, 5.0, 15.0)];
+        assert_eq!(lane_count(&list), u32::MAX);
+        assert_eq!(free_lane(&list, (2.0, 6.0), top, None), top);
+        assert_eq!(free_lane(&list, (2.0, 6.0), top - 1, None), top - 1);
+        assert!(!settle(&mut list, 2));
+        spread(&mut list);
+        assert_eq!(list.iter().map(|b| b.1).collect::<Vec<_>>(), vec![top, top]);
+        let mut list = vec![Bar(1, top - 1, 0.0, 10.0), Bar(2, top - 1, 5.0, 15.0)];
+        spread(&mut list);
+        assert_eq!(list[1].1, top);
+    }
+
+    #[test]
+    fn a_malformed_lane_reads_as_lane_0() {
+        #[derive(Deserialize)]
+        struct L {
+            #[serde(default, deserialize_with = "tolerant")]
+            lane: u32,
+        }
+        let read = |j: &str| serde_json::from_str::<L>(j).unwrap().lane;
+        assert_eq!(read(r#"{"lane": 2}"#), 2);
+        assert_eq!(read(r#"{}"#), 0);
+        for bad in ["2.0", "-1", "null", "\"3\"", "[1]", "true"] {
+            assert_eq!(read(&format!(r#"{{"lane": {bad}}}"#)), 0, "{bad}");
+        }
+        assert_eq!(read(r#"{"lane": 1e20}"#), 0, "a float, however large");
+        assert_eq!(read(r#"{"lane": 99999999999}"#), u32::MAX);
     }
 }
