@@ -139,7 +139,7 @@ fn a_sound_past_the_end_adds_whole_frames_of_held_picture() {
     // 2 s of sound after the end, rounded up to whole frames.
     assert_eq!(frames, (2.0 / FRAME).ceil() as usize);
     assert!((secs - frames as f64 * FRAME).abs() < 1e-9);
-    assert!(secs >= 2.0 - 1e-9 && secs < 2.0 + FRAME);
+    assert!((2.0 - 1e-9..2.0 + FRAME).contains(&secs));
     assert!((out_start - end).abs() < 1e-6);
     assert!((p.duration - (end + secs)).abs() < 1e-6);
     // The sound runs on to the tail's end: one more cut, the original stopping at the source's
