@@ -34,6 +34,7 @@ mod track;
 use track::kind_of;
 pub use track::{Track, TrackKind};
 
+use crate::change;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -275,6 +276,12 @@ fn subtract(spans: &[(f64, f64)], holes: &[(f64, f64)]) -> Vec<(f64, f64)> {
     crate::span::subtract(spans, holes, MIN_PIECE)
 }
 
+/// [`change`] for a gain (dB), kept within [`GAIN_RANGE`] and compared to a hair.
+fn change_gain(slot: &mut f64, db: f64) -> bool {
+    let db = clamp_gain(db);
+    (*slot - db).abs() > 1e-9 && change(slot, db)
+}
+
 fn clamp_gain(db: f64) -> f64 {
     if db.is_finite() {
         db.clamp(GAIN_RANGE.0, GAIN_RANGE.1)
@@ -474,53 +481,27 @@ impl AudioTimeline {
     }
 
     pub fn set_muted(&mut self, id: u64, muted: bool) -> bool {
-        match self.clip_mut(id) {
-            Some(c) if c.muted != muted => {
-                c.muted = muted;
-                true
-            }
-            _ => false,
-        }
+        self.clip_mut(id)
+            .is_some_and(|c| change(&mut c.muted, muted))
     }
 
     pub fn set_mode(&mut self, id: u64, mode: ClipMode) -> bool {
-        match self.clip_mut(id) {
-            Some(c) if c.mode != mode => {
-                c.mode = mode;
-                true
-            }
-            _ => false,
-        }
+        self.clip_mut(id).is_some_and(|c| change(&mut c.mode, mode))
     }
 
     /// A clip's volume, dB (kept within [`GAIN_RANGE`]).
     pub fn set_gain(&mut self, id: u64, db: f64) -> bool {
-        let db = clamp_gain(db);
-        match self.clip_mut(id) {
-            Some(c) if (c.gain_db - db).abs() > 1e-9 => {
-                c.gain_db = db;
-                true
-            }
-            _ => false,
-        }
+        self.clip_mut(id)
+            .is_some_and(|c| change_gain(&mut c.gain_db, db))
     }
 
     /// The original sound's volume, dB.
     pub fn set_original_gain(&mut self, db: f64) -> bool {
-        let db = clamp_gain(db);
-        if (self.original.gain_db - db).abs() <= 1e-9 {
-            return false;
-        }
-        self.original.gain_db = db;
-        true
+        change_gain(&mut self.original.gain_db, db)
     }
 
     pub fn set_original_muted(&mut self, muted: bool) -> bool {
-        if self.original.muted == muted {
-            return false;
-        }
-        self.original.muted = muted;
-        true
+        change(&mut self.original.muted, muted)
     }
 
     /// The stretches that are heard, the Original first, then clip by clip, over
