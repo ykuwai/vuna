@@ -484,45 +484,18 @@ fn join_args(
     }
     a.push("-i".into());
     a.push(list.into());
-    if let Some(ss) = plan.seek_to {
-        push(&mut a, &["-ss", &format!("{ss:.3}")]);
-    }
-    a.push("-i".into());
-    a.push(job.request.source.clone().into());
-    if let Some(ch) = job.chapters {
-        push(&mut a, &["-f", "ffmetadata", "-i"]);
-        a.push(ch.into());
-    }
-    // The sound made again reads the source (input 1) and the clips after the chapters.
+    // Everything but the picture from the source (input 1), the sound made again from it and
+    // the clips after the chapters.
     let first_clip = 2 + usize::from(job.chapters.is_some());
     let mixed = command::mix_filter(plan, 1, first_clip);
-    for c in mixed.iter().flat_map(|m| &m.1) {
-        a.push("-i".into());
-        a.push(c.into());
-    }
-    if job.chapters.is_some() {
-        push(&mut a, &["-map_chapters", "2"]);
-    } else {
-        push(&mut a, &["-map_chapters", "-1"]);
-    }
-    push(&mut a, &["-map_metadata", "1", "-map", "0:v:0"]);
+    let clips = mixed.as_ref().map_or(&[][..], |m| m.1.as_slice());
+    let source = &job.request.source;
+    command::inputs(&mut a, 1, source, plan.seek_to, job.chapters, clips, &[]);
+    push(&mut a, &["-map", "0:v:0", "-c:0", "copy"]);
     if let Some((graph, _)) = &mixed {
-        push(&mut a, &["-filter_complex", graph, "-c:0", "copy"]);
-        command::map_streams(&mut a, plan, index, 1, 1, job.container);
-        command::finish(&mut a, job.container, job.out);
-        return a;
+        push(&mut a, &["-filter_complex", graph]);
     }
-    let streams = command::ordered_streams(plan);
-    for sp in &streams {
-        push(&mut a, &["-map", &format!("1:{}", sp.stream)]);
-    }
-    push(&mut a, &["-c", "copy"]);
-    for (i, sp) in streams.iter().enumerate() {
-        let chain = command::bsf_chain(index, sp);
-        if !chain.is_empty() {
-            push(&mut a, &[&format!("-bsf:{}", i + 1), &chain]);
-        }
-    }
+    command::map_streams(&mut a, plan, index, (1, 1), job.container, mixed.is_some());
     command::finish(&mut a, job.container, job.out);
     a
 }

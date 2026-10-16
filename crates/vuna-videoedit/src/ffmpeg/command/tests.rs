@@ -262,10 +262,10 @@ fn fast_command_line() {
     assert_eq!(
         line,
         "-copyts -ss 1.500 -i /in/a.mp4 -f ffmetadata -i /tmp/ch.txt -map_chapters 1 \
-         -map_metadata 0 -map 0:0 -map 0:2 -map 0:3 -c copy \
-         -bsf:0 noise=drop=not(gte(pos\\,1500)),setts=pts=PTS-50:dts=DTS-50 \
-         -bsf:1 noise=drop=not(gte(n\\,2)*lt(n\\,9)),setts=pts=PTS-20:dts=DTS-20 \
-         -bsf:2 noise=drop=not(gte(pts\\,0)*lt(pts\\,100)) \
+         -map_metadata 0 \
+         -map 0:0 -c:0 copy -bsf:0 noise=drop=not(gte(pos\\,1500)),setts=pts=PTS-50:dts=DTS-50 \
+         -map 0:2 -c:1 copy -bsf:1 noise=drop=not(gte(n\\,2)*lt(n\\,9)),setts=pts=PTS-20:dts=DTS-20 \
+         -map 0:3 -c:2 copy -bsf:2 noise=drop=not(gte(pts\\,0)*lt(pts\\,100)) \
          -movflags +faststart+use_metadata_tags -f mp4 -y /out/.a.tmp"
     );
     // No chapters: the source's are not copied, and m2ts mode is set for .mts.
