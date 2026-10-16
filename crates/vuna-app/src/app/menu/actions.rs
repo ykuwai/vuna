@@ -285,7 +285,14 @@ impl App {
                         .front_session()
                         .and_then(|s| s.list.iter().position(|f| *f == p));
                     match at {
-                        Some(i) => self.photo_panel_pick(i),
+                        Some(i) => {
+                            // "Continue from" / "Play from the beginning": the video starts
+                            // there when the viewer gets to it (after this menu call returns).
+                            if let Some(start) = self.start_override_for(&crate::folder::canonical(&p)) {
+                                self.carry_overlay_start(&p, start);
+                            }
+                            self.photo_panel_pick(i)
+                        }
                         None => self.open(&p),
                     }
                 }

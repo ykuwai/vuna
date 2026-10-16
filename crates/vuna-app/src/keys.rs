@@ -292,6 +292,7 @@ fn ctx_from(f: Front) -> Ctx {
 
 /// Runs a player command on the video in front, wherever it plays.
 fn apply_in_front(app: &App, cmd: PlayerCommand) {
+    app.playback_moved(&cmd);
     if let Some(tab) = app.front_video() {
         tab.apply(cmd);
     }
