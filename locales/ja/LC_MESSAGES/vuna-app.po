@@ -3101,7 +3101,7 @@ msgctxt "FolderToolbar"
 msgid "Sort"
 msgstr "並べ替え"
 
-msgctxt "FolderToolbar"
+msgctxt "SortChip"
 msgid "Change the order"
 msgstr "並べ替え"
 
@@ -3109,15 +3109,15 @@ msgctxt "FolderToolbar"
 msgid "Show the folder in a random order"
 msgstr "順番をランダムにする"
 
-msgctxt "FolderToolbar"
+msgctxt "ThumbSize"
 msgid "Smaller thumbnails"
 msgstr "サムネイルを小さくする"
 
-msgctxt "FolderToolbar"
+msgctxt "ThumbSize"
 msgid "Larger thumbnails"
 msgstr "サムネイルを大きくする"
 
-msgctxt "FolderToolbar"
+msgctxt "ThumbSize"
 msgid "Thumbnail size"
 msgstr "サムネイルの大きさ"
 
@@ -5670,22 +5670,6 @@ msgstr "編集中"
 msgctxt "EditText"
 msgid "Exported"
 msgstr "書き出し済み"
-
-msgctxt "EditToolbar"
-msgid "Change the order"
-msgstr "並べ替え"
-
-msgctxt "EditToolbar"
-msgid "Larger thumbnails"
-msgstr "サムネイルを大きくする"
-
-msgctxt "EditToolbar"
-msgid "Smaller thumbnails"
-msgstr "サムネイルを小さくする"
-
-msgctxt "EditToolbar"
-msgid "Thumbnail size"
-msgstr "サムネイルの大きさ"
 
 msgctxt "SortNames"
 msgid "State, editing first"

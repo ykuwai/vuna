@@ -13,11 +13,10 @@
 
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Chip, NavTouch, RoundIconButton } from "buttons.slint";
-import { FilterState } from "filterstate.slint";
+import { NavTouch, RoundIconButton } from "buttons.slint";
 import { VideoThumb } from "thumb.slint";
 import { FolderTools, ViewSwitch } from "detaillist.slint";
-import { SizeSlider } from "listtoolbar.slint";
+import { SortChip, ThumbSize } from "listtoolbar.slint";
 import { SortNames } from "sorts.slint";
 import { VideoEditRow, VideoEditsState } from "videoeditsstate.slint";
 
@@ -576,25 +575,10 @@ component EditToolbar inherits Rectangle {
     // The pieces are placed by hand, not in a layout, so that how wide they are never feeds
     // back into how wide the page is.
     height: 32px;
-    if root.count > 1: Chip {
+    if root.count > 1: SortChip {
         x: 0;
-        focusable: true;
-        icon: Icons.sort;
         text: root.width < 330px ? "" : SortNames.order-label(VideoEditsState.sort);
         trailing-icon: SortNames.ascending(VideoEditsState.sort) ? Icons.move-up : Icons.move-down;
-        selected: FilterState.folder-sort-open;
-        tip: @tr("Change the order");
-        clicked => {
-            FilterState.anchor-x = self.absolute-position.x;
-            FilterState.anchor-y = self.absolute-position.y;
-            FilterState.anchor-h = self.height;
-            FilterState.open = false;
-            FilterState.sort-open = false;
-            FilterState.folder-sort-open = !FilterState.folder-sort-open;
-            if !FilterState.folder-sort-open {
-                FilterState.closed();
-            }
-        }
     }
     tools := HorizontalLayout {
         x: root.width - self.width;
@@ -603,28 +587,11 @@ component EditToolbar inherits Rectangle {
         height: 32px;
         spacing: Theme.gap-s;
         ViewSwitch { }
-        if root.width > 520px: RoundIconButton {
-            icon: Icons.zoom-out;
-            tip: @tr("Smaller thumbnails");
-            enabled: root.thumb-level > 0;
-            clicked => {
-                root.set-thumb-level(root.thumb-level - 1);
-            }
-        }
-        if root.width > 520px: SizeSlider {
+        if root.width > 520px: ThumbSize {
             level: root.thumb-level;
             levels: 9;
-            label: @tr("Thumbnail size");
             picked(l) => {
                 root.set-thumb-level(l);
-            }
-        }
-        if root.width > 520px: RoundIconButton {
-            icon: Icons.zoom-in;
-            tip: @tr("Larger thumbnails");
-            enabled: root.thumb-level < 8;
-            clicked => {
-                root.set-thumb-level(root.thumb-level + 1);
             }
         }
     }

@@ -1326,7 +1326,7 @@ msgctxt "FolderPage"
 msgid "Videos and photos"
 msgstr ""
 
-msgctxt "FolderToolbar"
+msgctxt "SortChip"
 msgid "Change the order"
 msgstr ""
 
@@ -1334,7 +1334,7 @@ msgctxt "FolderToolbar"
 msgid "Include subfolders"
 msgstr ""
 
-msgctxt "FolderToolbar"
+msgctxt "ThumbSize"
 msgid "Larger thumbnails"
 msgstr ""
 
@@ -1346,7 +1346,7 @@ msgctxt "FolderToolbar"
 msgid "Show the folder in a random order"
 msgstr ""
 
-msgctxt "FolderToolbar"
+msgctxt "ThumbSize"
 msgid "Smaller thumbnails"
 msgstr ""
 
@@ -1354,7 +1354,7 @@ msgctxt "FolderToolbar"
 msgid "Sort"
 msgstr ""
 
-msgctxt "FolderToolbar"
+msgctxt "ThumbSize"
 msgid "Thumbnail size"
 msgstr ""
 
