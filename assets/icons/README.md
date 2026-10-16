@@ -38,4 +38,4 @@ The video editor's masks are drawn by hand in the same style and licence: `mask-
 
 `sound-add.svg` (drawn here from the Material Symbols note glyph and a plus, same licence) is the video editor's "add a sound file" button.
 
-`settings-voice.svg` (the microphone settings button of the video editor) is drawn here from the Material Symbols `mic` glyph and a small gear, in the manner of the `settings_voice` symbol, same licence.
+`settings-voice.svg` (the microphone settings button of the video editor) is the Material Symbols `settings_voice` glyph (filled), same licence.
