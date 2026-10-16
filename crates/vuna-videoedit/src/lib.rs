@@ -13,6 +13,7 @@
 //! | Audio peaks for the strip's waveform | [`PeakBuilder`], [`Ffmpeg::waveform`] |
 //! | An edit remembered next to its video, and the list of edited videos | [`sidecar`], [`EditStore`] |
 //! | Mosaic, blur or colour over moving parts of the picture, and their filters | [`mask`], [`plan_with_masks`] |
+//! | A sound that runs on after the end of the video, the picture meanwhile | [`tail`], [`TailMode`] |
 //!
 //! Times. The UI and the edit list speak *media seconds*: 0 is the start of the file as mpv's
 //! `time-pos` shows it, which is the container's `start_time` (an MPEG-TS file often starts at
@@ -40,6 +41,7 @@ pub mod peaks;
 pub mod plan;
 pub mod sidecar;
 pub mod store;
+pub mod tail;
 pub mod time;
 
 pub use audio::{AudioClip, AudioTimeline, ClipKind, ClipMode, Layer, OriginalAudio, Piece};
@@ -60,4 +62,5 @@ pub use plan::{
 };
 pub use sidecar::{EditState, Sidecar};
 pub use store::{EditStore, IndexEntry, Listed};
+pub use tail::TailMode;
 pub use time::TimeBase;

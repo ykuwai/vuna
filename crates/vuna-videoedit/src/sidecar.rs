@@ -8,6 +8,7 @@
 
 use crate::audio::AudioTimeline;
 use crate::edl::{EditList, Segment};
+use crate::tail::TailMode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::io;
@@ -55,6 +56,10 @@ pub struct Sidecar {
     /// sound is untouched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<AudioTimeline>,
+    /// What the picture shows after the end of the video while a clip runs on (`"hold"`, the
+    /// default, or `"black"`). Absent in files from before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<TailMode>,
     /// Fields written by a newer vuna, kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -136,6 +141,7 @@ impl Sidecar {
             segments: edl.segments().to_vec(),
             exported: None,
             audio: audio_of(edl),
+            tail: Some(edl.tail_mode()),
             extra: Map::new(),
         }
     }
@@ -151,6 +157,7 @@ impl Sidecar {
             segments: edl.segments().to_vec(),
             exported: self.exported.clone(),
             audio: audio_of(edl),
+            tail: Some(edl.tail_mode()),
             extra: self.extra.clone(),
         }
     }
@@ -158,8 +165,10 @@ impl Sidecar {
     /// The edit list with its sound, or `None` when the segments are not a valid cover of the
     /// duration.
     pub fn edit_list(&self) -> Option<EditList> {
-        EditList::from_segments(self.duration, self.segments.clone())
-            .map(|e| e.with_audio(self.audio.clone().unwrap_or_default()))
+        EditList::from_segments(self.duration, self.segments.clone()).map(|e| {
+            e.with_audio(self.audio.clone().unwrap_or_default())
+                .with_tail_mode(self.tail.unwrap_or_default())
+        })
     }
 
     /// The length of the kept parts, seconds.
@@ -376,6 +385,22 @@ mod tests {
         let plain = Sidecar::new(&cut(), EditState::Editing);
         let text = serde_json::to_string(&plain).unwrap();
         assert!(!text.contains("audio"), "{text}");
+    }
+
+    #[test]
+    fn the_picture_after_the_end_is_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        let e = cut().with_tail_mode(TailMode::Black);
+        write(&video, &Sidecar::new(&e, EditState::Editing)).unwrap();
+        let back = read(&video).unwrap().unwrap();
+        assert_eq!(back.tail, Some(TailMode::Black));
+        assert_eq!(back.edit_list().unwrap().tail_mode(), TailMode::Black);
+        // A file from before has none, and reads as the default.
+        let text = r#"{"duration": 5.0, "segments": [{"start": 0.0, "end": 5.0, "kept": true}]}"#;
+        let old: Sidecar = serde_json::from_str(text).unwrap();
+        assert_eq!(old.tail, None);
+        assert_eq!(old.edit_list().unwrap().tail_mode(), TailMode::Hold);
     }
 
     #[test]

@@ -62,10 +62,15 @@
 //! range, the whole range is one `Encode`. The end is handled like fast mode, and if the clean end
 //! is more than half a frame from `b`, an `Encode` of `[clean end, b)` follows. Audio is planned
 //! against the exact requested ranges.
+//!
+//! **Tail** (`plan/tail.rs`). When a clip of the sound is heard past the end of the video, the
+//! output gets that much more picture after its last frame: the last frame held or black
+//! ([`TailMode`]), whole frames ([`VideoPiece::Tail`]), and the mix runs on through it.
 
 use crate::audio::AudioTimeline;
 use crate::index::{Chapter, MediaIndex, NO_TS, Packet, StreamKind};
 use crate::mask::Mask;
+use crate::tail::TailMode;
 use crate::time::TimeBase;
 use serde::{Deserialize, Serialize};
 
@@ -108,6 +113,9 @@ pub struct PlanOptions {
     /// rebuilt from it ([`ExportPlan::audio_mix`]) while the picture is planned as always.
     #[serde(default)]
     pub audio: Option<AudioTimeline>,
+    /// The picture after the end of the video, when a clip of `audio` runs on past it.
+    #[serde(default)]
+    pub tail_mode: TailMode,
 }
 
 impl Default for PlanOptions {
@@ -120,6 +128,7 @@ impl Default for PlanOptions {
             chapters: true,
             max_ranges: 40,
             audio: None,
+            tail_mode: TailMode::Hold,
         }
     }
 }
@@ -176,8 +185,12 @@ pub struct AudioMix {
     /// source has no sound (the mix is a new track).
     pub stream: Option<usize>,
     pub timeline: AudioTimeline,
-    /// The timeline's length: the source's, media seconds.
+    /// The timeline's length: the source's, media seconds (longer with a tail: to its end).
     pub duration: f64,
+    /// Where the original sound stops on the timeline (the source's length) when `duration`
+    /// runs on past it; `None`: at `duration`.
+    #[serde(default)]
+    pub original_end: Option<f64>,
     /// The mix's sample rate and channel layout: the source sound's where sane.
     pub rate: u32,
     pub layout: String,
@@ -214,20 +227,23 @@ fn mix_format(index: &MediaIndex, stream: Option<usize>) -> (u32, String) {
     (rate, layout)
 }
 
-/// A mix of the whole timeline, uncut, for hearing the result while editing.
+/// A mix of the whole timeline, uncut, for hearing the result while editing. It runs on to the
+/// end of the last clip when that is past the end of the video (the tail).
 pub fn preview_mix(index: &MediaIndex, timeline: &AudioTimeline) -> AudioMix {
     let pos = audio_positions(index, &PlanOptions::default())
         .first()
         .copied();
     let (rate, layout) = mix_format(index, pos);
+    let duration = index.duration_secs.max(crate::tail::sound_end(timeline));
     AudioMix {
         stream: pos.map(|p| index.streams[p].index),
         timeline: timeline.clone(),
-        duration: index.duration_secs,
+        duration,
+        original_end: (duration > index.duration_secs).then_some(index.duration_secs),
         rate,
         layout,
         start_secs: index.start_secs,
-        cuts: vec![(0.0, index.duration_secs)],
+        cuts: vec![(0.0, duration)],
     }
 }
 
@@ -253,6 +269,17 @@ pub enum VideoPiece {
         start: f64,
         end: f64,
         out_start: f64,
+    },
+    /// After the end of the picture while the sound runs on: the frame shown last before `at`
+    /// (media seconds) held, or black (`black`), `frames` frames (`secs` long) placed at
+    /// `out_start` seconds of the output. Always the last piece. In exact mode it is the only
+    /// piece, telling the backend to pad the picture.
+    Tail {
+        at: f64,
+        frames: usize,
+        secs: f64,
+        out_start: f64,
+        black: bool,
     },
 }
 
@@ -321,7 +348,7 @@ pub fn plan(
     keep: &[(f64, f64)],
     options: &PlanOptions,
 ) -> Result<ExportPlan, PlanError> {
-    plan_impl(index, keep, options, true)
+    plan_with_masks(index, keep, options, &[])
 }
 
 /// A rough export time in seconds, for the UI: fast mode reads the selected bytes at an assumed
@@ -338,6 +365,7 @@ pub fn estimate_seconds(plan: &ExportPlan, index: &MediaIndex) -> f64 {
             .iter()
             .map(|p| match p {
                 VideoPiece::Encode { start, end, .. } => (end - start).max(0.0),
+                VideoPiece::Tail { secs, .. } => *secs,
                 VideoPiece::Copy(_) => 0.0,
             })
             .sum(),
@@ -1124,6 +1152,7 @@ fn plan_impl(
                     bytes += total_bytes(&index.packets[v]) / index.duration_secs.max(1e-3)
                         * (end - start).max(0.0);
                 }
+                VideoPiece::Tail { .. } => {}
             }
         }
     }
@@ -1162,6 +1191,7 @@ fn plan_impl(
             let m = match piece {
                 VideoPiece::Copy(r) => note(&index.packets[v], r.first).map(media),
                 VideoPiece::Encode { start, .. } => Some(*start),
+                VideoPiece::Tail { .. } => None,
             };
             if let Some(m) = m {
                 earliest = Some(earliest.map_or(m, |e: f64| e.min(m)));
@@ -1186,6 +1216,7 @@ fn plan_impl(
             stream: mixed_pos.map(|p| index.streams[p].index),
             timeline: t.clone(),
             duration: index.duration_secs,
+            original_end: None,
             rate,
             layout,
             start_secs: index.start_secs,
@@ -1224,6 +1255,7 @@ fn identity_ranges(index: &MediaIndex, pos: usize) -> Vec<PacketRange> {
 
 mod masks;
 pub use masks::{encoded_seconds, plan_with_masks};
+mod tail;
 
 #[cfg(test)]
 mod tests;

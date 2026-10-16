@@ -684,6 +684,7 @@ fn smart_plan() {
         .map(|pc| match pc {
             VideoPiece::Encode { start, end, .. } => end - start,
             VideoPiece::Copy(r) => VTB.secs(r.src_end - r.src_start),
+            VideoPiece::Tail { secs, .. } => *secs,
         })
         .sum();
     assert!((total - 6.5).abs() < 0.02, "{total}");
@@ -698,6 +699,9 @@ fn smart_plan() {
                 out_start,
             } => (*out_start, end - start),
             VideoPiece::Copy(r) => (VTB.secs(r.out_start), VTB.secs(r.src_end - r.src_start)),
+            VideoPiece::Tail {
+                out_start, secs, ..
+            } => (*out_start, *secs),
         };
         assert!((o - at).abs() < 1e-3, "{o} vs {at}");
         at += len;

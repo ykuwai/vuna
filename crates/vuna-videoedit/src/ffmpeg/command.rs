@@ -4,7 +4,7 @@ use super::locate::Caps;
 use super::mix::{self, MixInputs};
 use crate::index::{MediaIndex, NO_TS, StreamInfo, StreamKind};
 use crate::naming::{self, Container};
-use crate::plan::{ExportPlan, PacketRange, Selector, StreamPlan};
+use crate::plan::{ExportPlan, PacketRange, Selector, StreamPlan, VideoPiece};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -480,9 +480,32 @@ fn exact_graph(plan: &ExportPlan, index: &MediaIndex, video: usize, first_clip: 
             g.push_str(&format!("[a{k}t{i}]"));
         }
     }
-    g.push_str(&format!("concat=n={n}:v=1:a={}[v]", audio.len()));
+    // A tail: the joined picture is padded, the mixed sound gets its last cut (`a<k>t<n>`).
+    let tail = plan.video_pieces.iter().find_map(|p| match p {
+        VideoPiece::Tail { frames, black, .. } => Some((*frames, *black)),
+        _ => None,
+    });
+    let mixed = audio.iter().position(Option::is_none);
+    let tailed = |k: usize| tail.is_some() && plan.audio_mix.is_some() && mixed == Some(k);
+    let vname = if tail.is_some() { "vbody" } else { "v" };
+    g.push_str(&format!("concat=n={n}:v=1:a={}[{vname}]", audio.len()));
     for k in 0..audio.len() {
-        g.push_str(&format!("[a{k}]"));
+        if tailed(k) {
+            g.push_str(&format!("[a{k}body]"));
+        } else {
+            g.push_str(&format!("[a{k}]"));
+        }
+    }
+    if let Some((frames, black)) = tail {
+        let pad = if black {
+            "stop_mode=add:color=black"
+        } else {
+            "stop_mode=clone"
+        };
+        g.push_str(&format!(";[vbody]tpad={pad}:stop={frames}[v]"));
+        for k in (0..audio.len()).filter(|&k| tailed(k)) {
+            g.push_str(&format!(";[a{k}body][a{k}t{n}]concat=n=2:v=0:a=1[a{k}]"));
+        }
     }
     g
 }
