@@ -1,10 +1,11 @@
 //! Running the chosen menu row: what each action does to the app.
 
 use super::target::{
-    field, file_stem, heading, item, move_target, playlist_choices, window_choices,
+    after_line, field, file_stem, heading, item, move_target, playlist_choices, window_choices,
 };
 use super::{Input, MenuAction, Target};
 use crate::app::App;
+use crate::edit_host::EditRowAction;
 use crate::app::rename_edit::{Route, route};
 use crate::codes::{PanelList, Section, idx};
 use crate::home::Page;
@@ -115,6 +116,31 @@ impl App {
                 if let Some(at) = self.mix_position(key) {
                     self.play_mix(at);
                 }
+            }
+            // The rows of the Video editing page.
+            (MenuAction::OpenEdit, Target::VideoEdit(p)) => {
+                self.video_edit_row_do(EditRowAction::Open, p);
+            }
+            (MenuAction::ArchiveEdit | MenuAction::UnarchiveEdit, Target::VideoEdit(p)) => {
+                self.video_edit_row_do(EditRowAction::Archive, p);
+            }
+            (MenuAction::ForgetEdit, Target::VideoEdit(p)) => {
+                self.video_edit_row_do(EditRowAction::Forget, p);
+            }
+            // Throwing the cuts away asks once, with "Cancel" first so that the click that
+            // asked cannot answer it.
+            (MenuAction::DiscardEdit, Target::VideoEdit(_)) => {
+                self.reopen_menu(
+                    target,
+                    vec![
+                        heading(MenuAction::AskDiscardEdit),
+                        item(MenuAction::Cancel),
+                        after_line(MenuAction::DiscardEditConfirm),
+                    ],
+                );
+            }
+            (MenuAction::DiscardEditConfirm, Target::VideoEdit(p)) => {
+                self.video_edit_row_do(EditRowAction::Discard, p);
             }
             (MenuAction::CopyPath, _) => {
                 if let Some(p) = path {
