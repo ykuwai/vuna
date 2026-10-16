@@ -150,6 +150,27 @@ fn read_frame(
 }
 
 impl Editor {
+    /// What reads a file to place at a time, on a worker: it notes one more file being read,
+    /// and the reader hands its media (an empty path: nothing chosen) to `pick_up_overlays`.
+    fn overlay_reader(
+        &mut self,
+        weak: slint::Weak<AppWindow>,
+    ) -> impl FnOnce(PathBuf, f64) + Send + 'static {
+        let (slot, cancel) = (self.overlays.adding.clone(), self.overlays.cancel.clone());
+        self.overlays.reading += 1;
+        move |file, at| {
+            let media = if file.as_os_str().is_empty() {
+                Err(String::new())
+            } else {
+                find_tools()
+                    .map_err(|_| "no ffmpeg".to_string())
+                    .and_then(|t| t.overlay_media(&file, &cancel).map_err(|e| e.to_string()))
+            };
+            slot.locked().push((file, at, media));
+            crate::app::notify::tick(&weak);
+        }
+    }
+
     /// Takes in what the workers read: files to place.
     pub(super) fn pick_up_overlays(&mut self) {
         let arrived: Vec<(PathBuf, f64, Result<OverlayMedia, String>)> =
@@ -210,22 +231,13 @@ impl App {
         let Some(e) = self.picture_editor() else {
             return;
         };
-        let at = position;
-        let (slot, cancel) = (e.overlays.adding.clone(), e.overlays.cancel.clone());
-        e.overlays.reading += 1;
+        let read = e.overlay_reader(weak);
         crate::spawn::named("vuna-edit-add-overlay", move || {
-            let read = pollster::block_on(future).map(|f| f.path().to_path_buf());
-            match read {
-                Some(file) => {
-                    let media = find_tools()
-                        .map_err(|_| "no ffmpeg".to_string())
-                        .and_then(|t| t.overlay_media(&file, &cancel).map_err(|e| e.to_string()));
-                    slot.locked().push((file, at, media));
-                }
+            match pollster::block_on(future) {
+                Some(file) => read(file.path().to_path_buf(), position),
                 // Cancelled: nothing arrives, the count goes back down on the next pick-up.
-                None => slot.locked().push((PathBuf::new(), at, Err(String::new()))),
+                None => read(PathBuf::new(), position),
             }
-            crate::app::notify::tick(&weak);
         });
     }
 
@@ -237,15 +249,8 @@ impl App {
         if inset <= 0.0 {
             return false;
         }
-        let scale = f64::from(ui.window().scale_factor());
-        let height = f64::from(ui.window().size().height) / scale;
-        use slint::winit_030::WinitWindowAccessor;
-        ui.window()
-            .with_winit_window(|w: &slint::winit_030::winit::window::Window| {
-                crate::pointer::in_window(w)
-            })
-            .flatten()
-            .is_some_and(|(_, y)| y / scale >= height - inset)
+        let height = f64::from(ui.window().size().height) / f64::from(ui.window().scale_factor());
+        crate::pointer::in_points(&ui).is_some_and(|(_, y)| y >= height - inset)
     }
 
     /// Whether a video being dragged over the window would be placed over the picture: the
@@ -262,40 +267,23 @@ impl App {
             return false;
         }
         let ui = self.ui();
-        let sound = ui.global::<crate::VideoSoundState>();
-        let scale = f64::from(ui.window().scale_factor());
-        use slint::winit_030::WinitWindowAccessor;
-        let pointer_x = ui
-            .window()
-            .with_winit_window(|w: &slint::winit_030::winit::window::Window| {
-                crate::pointer::in_window(w)
-            })
-            .flatten()
-            .map(|(x, _)| x / scale);
-        let left = f64::from(sound.get_strip_left());
+        let pointer_x = crate::pointer::in_points(&ui).map(|(x, _)| x);
+        let left = f64::from(ui.global::<crate::VideoSoundState>().get_strip_left());
         let position = self.state().position;
         let weak = self.ui.clone();
         let Some(e) = self.picture_editor() else {
             return false;
         };
-        let (a, b) = e.strip.view;
-        let at = match pointer_x {
-            Some(x) if x >= left && x <= left + e.strip.px => a + (x - left) / e.strip.px * (b - a),
-            _ => position,
-        };
-        let (slot, cancel, file) = (
-            e.overlays.adding.clone(),
-            e.overlays.cancel.clone(),
-            path.to_path_buf(),
+        let at = super::sound::drop_time(
+            pointer_x,
+            left,
+            e.strip.px,
+            e.strip.view,
+            position,
+            e.edl.duration(),
         );
-        e.overlays.reading += 1;
-        crate::spawn::named("vuna-edit-drop-overlay", move || {
-            let media = find_tools()
-                .map_err(|_| "no ffmpeg".to_string())
-                .and_then(|t| t.overlay_media(&file, &cancel).map_err(|e| e.to_string()));
-            slot.locked().push((file, at, media));
-            crate::app::notify::tick(&weak);
-        });
+        let (read, file) = (e.overlay_reader(weak), path.to_path_buf());
+        crate::spawn::named("vuna-edit-drop-overlay", move || read(file, at));
         true
     }
 

@@ -11,6 +11,17 @@ pub fn in_window(window: &winit::window::Window) -> Option<(f64, f64)> {
     query(window)
 }
 
+/// The pointer in `ui`'s window, in logical points (as Slint's coordinates).
+pub fn in_points(ui: &crate::AppWindow) -> Option<(f64, f64)> {
+    use slint::ComponentHandle;
+    use slint::winit_030::WinitWindowAccessor;
+    let scale = f64::from(ui.window().scale_factor());
+    ui.window()
+        .with_winit_window(|w: &winit::window::Window| in_window(w))
+        .flatten()
+        .map(|(x, y)| (x / scale, y / scale))
+}
+
 /// The pointer on the whole screen, in physical pixels from the screen's top left corner (the
 /// same space as a window's `inner_position`). `window` says which display system to ask: it
 /// must be one of our own windows.
