@@ -188,3 +188,157 @@ pub(crate) fn around(keys: &[MaskKey], a: f64, b: f64) -> Vec<MaskKey> {
     let last = keys.partition_point(|k| k.t < b).min(keys.len() - 1);
     keys[first..=last.max(first)].to_vec()
 }
+
+/// The most keyframes a mask's or an overlay's filter is made from ([`simplified`]); the file
+/// keeps every one.
+pub const MAX_FILTER_KEYS: usize = 400;
+
+/// The edges of a rectangle (left, top, right, bottom): a moving rectangle's edges move in
+/// straight lines too.
+fn edges(r: Rect) -> [f64; 4] {
+    [r.x, r.y, r.x + r.w, r.y + r.h]
+}
+
+/// How far, edge by edge, `keys[i]` is from where the line from `keys[a]` to `keys[b]` puts it.
+fn off_line(keys: &[MaskKey], a: usize, i: usize, b: usize) -> f64 {
+    let (ka, kb) = (&keys[a], &keys[b]);
+    let span = kb.t - ka.t;
+    let f = if span > 0.0 {
+        ((keys[i].t - ka.t) / span).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let (ea, eb, ei) = (
+        edges(ka.rect().clamped()),
+        edges(kb.rect().clamped()),
+        edges(keys[i].rect().clamped()),
+    );
+    (0..4)
+        .map(|c| (ea[c] + (eb[c] - ea[c]) * f - ei[c]).abs())
+        .fold(0.0, f64::max)
+}
+
+/// `keys` (sorted by time) with at most `max` keyframes (at least two), for a filter: the ones
+/// the line through their neighbours already passes through are left out (nothing moves), and
+/// while there are still too many, the one whose leaving out moves the rectangle least. With the
+/// largest distance any edge moved anywhere along the path (0 when only the first kind went).
+pub fn simplified(keys: &[MaskKey], max: usize) -> (Vec<MaskKey>, f64) {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    const SAME: f64 = 1e-9;
+    let n = keys.len();
+    if n <= 2 {
+        return (keys.to_vec(), 0.0);
+    }
+    let max = max.max(2);
+    // A list linked both ways over the kept ones, and a heap of costs (stale ones skipped).
+    let mut prev: Vec<usize> = (0..n).map(|i| i.saturating_sub(1)).collect();
+    let mut next: Vec<usize> = (0..n).map(|i| (i + 1).min(n - 1)).collect();
+    let mut gone = vec![false; n];
+    let mut stamp = vec![0u32; n];
+    let key = |c: f64| Reverse(c.max(0.0).to_bits());
+    let mut heap: BinaryHeap<(Reverse<u64>, u32, usize)> = (1..n - 1)
+        .map(|i| (key(off_line(keys, i - 1, i, i + 1)), 0, i))
+        .collect();
+    let mut left = n;
+    while let Some((Reverse(bits), s, i)) = heap.pop() {
+        if gone[i] || s != stamp[i] {
+            continue;
+        }
+        if f64::from_bits(bits) > SAME && left <= max {
+            break;
+        }
+        gone[i] = true;
+        left -= 1;
+        let (a, b) = (prev[i], next[i]);
+        next[a] = b;
+        prev[b] = a;
+        for j in [a, b] {
+            if j != 0 && j != n - 1 {
+                stamp[j] += 1;
+                heap.push((key(off_line(keys, prev[j], j, next[j])), stamp[j], j));
+            }
+        }
+    }
+    let out: Vec<MaskKey> = (0..n).filter(|&i| !gone[i]).map(|i| keys[i]).collect();
+    // The paths are straight between the kept keyframes, so they are furthest apart at a
+    // keyframe left out.
+    let err = (0..n)
+        .filter(|&i| gone[i])
+        .map(|i| {
+            let a = (0..i).rev().find(|&j| !gone[j]).unwrap_or(0);
+            let b = (i + 1..n).find(|&j| !gone[j]).unwrap_or(n - 1);
+            off_line(keys, a, i, b)
+        })
+        .fold(0.0, f64::max);
+    (out, if err > SAME { err } else { 0.0 })
+}
+
+/// `keys` with every rectangle grown by `by` on each side (inside the picture): covers every
+/// rectangle within `by` of it, edge by edge.
+pub fn grown(keys: &[MaskKey], by: f64) -> Vec<MaskKey> {
+    if by <= 0.0 {
+        return keys.to_vec();
+    }
+    keys.iter()
+        .map(|k| {
+            let r = k.rect().clamped();
+            let (x0, y0) = ((r.x - by).max(0.0), (r.y - by).max(0.0));
+            let (x1, y1) = ((r.x + r.w + by).min(1.0), (r.y + r.h + by).min(1.0));
+            MaskKey::at(k.t, Rect::new(x0, y0, x1 - x0, y1 - y0))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(n: usize, f: impl Fn(f64) -> Rect) -> Vec<MaskKey> {
+        (0..n)
+            .map(|i| {
+                let t = i as f64 * 0.1;
+                MaskKey::at(t, f(t).clamped())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn keyframes_on_a_straight_line_are_left_out_without_a_change() {
+        let keys = path(1000, |t| Rect::new(0.001 * t, 0.2, 0.1 + 0.001 * t, 0.2));
+        let (out, err) = simplified(&keys, MAX_FILTER_KEYS);
+        assert_eq!(out.len(), 2);
+        assert_eq!(err, 0.0);
+        for t in [0.0, 13.37, 50.0, 99.9, 120.0] {
+            let (a, b) = (rect_at(&keys, t), rect_at(&out, t));
+            assert!(edges(a).iter().zip(edges(b)).all(|(p, q)| (p - q).abs() < 1e-9));
+        }
+        // A few corners stay.
+        let zig = path(9, |t| Rect::new(if (t * 10.0).round() as i64 % 4 == 0 { 0.1 } else { 0.3 }, 0.2, 0.2, 0.2));
+        let (out, err) = simplified(&zig, MAX_FILTER_KEYS);
+        assert_eq!(err, 0.0);
+        assert!(out.len() < zig.len() && out.len() >= 5, "{}", out.len());
+        assert_eq!(simplified(&zig[..2], 1).0.len(), 2);
+    }
+
+    #[test]
+    fn a_long_winding_path_is_cut_to_the_cap_and_the_error_is_measured() {
+        let keys = path(5000, |t| {
+            Rect::new(0.4 + 0.3 * (t * 0.05).sin(), 0.4 + 0.3 * (t * 0.09).cos(), 0.15, 0.1)
+        });
+        let (out, err) = simplified(&keys, MAX_FILTER_KEYS);
+        assert!(out.len() <= MAX_FILTER_KEYS, "{}", out.len());
+        assert_eq!(out.first(), keys.first());
+        assert_eq!(out.last(), keys.last());
+        assert!(err > 0.0 && err < 0.01, "{err}");
+        // Grown by the error, the simplified path covers the original everywhere.
+        let wide = grown(&out, err);
+        for i in 0..keys.len() * 3 {
+            let t = i as f64 * 0.1 / 3.0;
+            let (a, b) = (rect_at(&keys, t), rect_at(&wide, t));
+            let tol = 1e-9;
+            assert!(b.x <= a.x + tol && b.y <= a.y + tol, "{t}");
+            assert!(b.x + b.w >= a.x + a.w - tol && b.y + b.h >= a.y + a.h - tol, "{t}");
+        }
+    }
+}

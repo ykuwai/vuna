@@ -23,6 +23,7 @@
 
 use super::{Fit, OverlayClip};
 use crate::graph::{self, num, piecewise};
+use crate::keyframe;
 use crate::mask::{Mask, Picture, Rect, labelled_chain as mask_chain};
 use std::fmt::Write as _;
 
@@ -118,8 +119,9 @@ fn draw_one(
     let aspect = cw / ch;
     let net = (4 + o.media.quarter_turns() - pic.quarter_turns % 4) % 4;
     let (_, _, overlay_fmt) = graph::formats(pic.ten_bit);
-    let keys: Vec<(f64, Slot)> = o
-        .keys()
+    // At most so many keyframes (a few hundred are plenty for a filter).
+    let (capped, _) = keyframe::simplified(o.keys(), keyframe::MAX_FILTER_KEYS);
+    let keys: Vec<(f64, Slot)> = capped
         .iter()
         .map(|k| (k.t, slot(pic, k.rect())))
         .collect();
@@ -517,6 +519,48 @@ mod tests {
         let g = labelled_chain(&[s], &pic(), 2.0, None, "[0:v]", "[out]", "x").unwrap();
         assert!(g.contains(":eval=frame"), "{g}");
         assert!(g.contains("st(0,t+2);"), "{g}");
+    }
+
+    /// An overlay moved along 150 or 1000 keyframes: at most [`keyframe::MAX_FILTER_KEYS`] go
+    /// into its filters, and ffmpeg takes the graph.
+    #[test]
+    fn an_overlay_with_many_keyframes_is_a_graph_ffmpeg_takes() {
+        for n in [150usize, 1000] {
+            let mut o = clip(Fit::Contain);
+            o.motion = true;
+            o.keyframes = (0..n)
+                .map(|k| {
+                    let t = 5.0 + 5.0 * k as f64 / (n - 1) as f64;
+                    MaskKey::at(t, Rect::new(0.3 + 0.2 * (t * 2.0).sin(), 0.1, 0.3, 0.6))
+                })
+                .collect();
+            let s = Source {
+                clip: &o,
+                input: "[1:v]".into(),
+                shift: 0.0,
+            };
+            let g = labelled_chain(&[s], &pic(), 0.0, None, "[0:v]", "[out]", "x").unwrap();
+            // Each moving value has one `lte` per stretch boundary of the tree; the x of the
+            // overlay holds two of them (its place and its width).
+            let x = g.split("overlay=x='").nth(1).unwrap().split("':y=").next().unwrap();
+            let stretches = x.matches("lte(ld(0),").count() / 2 + 1;
+            assert!(stretches < keyframe::MAX_FILTER_KEYS, "{n}: {stretches}");
+            assert!(stretches > 20, "{n}: still a curve");
+            let Ok(ff) = crate::Ffmpeg::locate(None) else {
+                eprintln!("skipped: no ffmpeg");
+                continue;
+            };
+            let out = std::process::Command::new(&ff.ffmpeg)
+                .args(["-hide_banner", "-nostdin", "-v", "error"])
+                .args(["-f", "lavfi", "-i", "color=c=black:s=640x360:r=10:d=11"])
+                .args(["-f", "lavfi", "-i", "color=c=white:s=360x640:r=10:d=11"])
+                .arg("-filter_complex")
+                .arg(&g)
+                .args(["-map", "[out]", "-f", "null", "-"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{n}: {}", String::from_utf8_lossy(&out.stderr));
+        }
     }
 
     #[test]
