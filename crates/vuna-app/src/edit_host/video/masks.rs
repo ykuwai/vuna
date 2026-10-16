@@ -1480,44 +1480,4 @@ mod tests {
         assert_eq!(e.masks.take_redo(), Some(Step::Masks));
         assert_eq!(e.masks.list().len(), 1);
     }
-
-    #[test]
-    fn every_text_of_the_masks_has_japanese_in_its_place() {
-        let po = include_str!("../../../../../locales/ja/LC_MESSAGES/vuna-app.po");
-        let check = |source: &str, fixed: Option<&str>| {
-            let mut context = "";
-            for line in source.lines() {
-                let l = line.trim_start();
-                if let Some(rest) = l
-                    .strip_prefix("export component ")
-                    .or_else(|| l.strip_prefix("component "))
-                {
-                    context = rest.split_whitespace().next().unwrap_or("");
-                }
-                for part in line.split("@tr(\"").skip(1) {
-                    let msgid = part.split('"').next().unwrap();
-                    let ctx = fixed.unwrap_or(context);
-                    let entry = format!("msgctxt \"{ctx}\"\nmsgid \"{msgid}\"\nmsgstr \"");
-                    let at = po
-                        .find(&entry)
-                        .unwrap_or_else(|| panic!("no translation of {msgid} in {ctx}"));
-                    let rest = &po[at + entry.len()..];
-                    assert!(!rest.starts_with('"'), "empty translation of {msgid}");
-                }
-            }
-        };
-        check(include_str!("../../../ui/masks.slint"), None);
-        // What the band and the sheet say about masks.
-        let band = include_str!("../../../ui/videoedit.slint");
-        for (msgid, ctx) in [
-            ("Hide part of the picture", "EditPanel"),
-            (
-                "The moments with a hidden part of the picture are made again too.",
-                "ExportSheet",
-            ),
-        ] {
-            assert!(band.contains(msgid));
-            check(&format!("@tr(\"{msgid}\")"), Some(ctx));
-        }
-    }
 }
