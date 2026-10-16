@@ -191,6 +191,13 @@ export global VideoSoundState {
         return t.name != "" ? t.name : t.voice ? @tr("Voice {0}", t.number) : @tr("Audio {0}", t.number);
     }
 
+    // Track `t` (at `row`) gets its name edited, starting from the one it shows.
+    public function start-rename(t: EditTrack, row: int) {
+        root.rename-text = root.track-name(t);
+        root.renaming-row = row;
+        root.renaming = t.id;
+    }
+
     // A press on a clip: its id, the part pressed (0 the clip, 1 its start edge, 2 its end
     // edge). Then the pointer moved by this many seconds from the press, and it was let go.
     // The drag also says which track's lane the pointer is over (0 the first clip track, past
