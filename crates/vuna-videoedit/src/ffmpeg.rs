@@ -289,6 +289,9 @@ impl Backend for Ffmpeg {
                 }
             }
         }
+        if let Some(o) = plan.overlays.iter().find(|o| !o.file.is_file()) {
+            return Err(ExportError::OverlayMissing(o.file.clone()));
+        }
         let dir = request
             .dest_dir
             .clone()

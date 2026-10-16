@@ -1,4 +1,8 @@
-//! Plans with masks: only the stretches of video the masks touch are made again.
+//! Plans with masks and overlays: only the stretches of video they touch are made again.
+//!
+//! Overlays (videos placed over the picture, [`PlanOptions::overlays`]) follow the same rules
+//! as masks: their time ranges (up to the end of the video; what lies after it is the tail's)
+//! are the windows to make again, and they are drawn after the masks.
 //!
 //! The rules, on top of the plan without masks (each has a unit test in `tests.rs`):
 //! - **Exact.** Nothing changes but `masks`: the backend draws them on the whole video.
@@ -22,6 +26,7 @@ use super::{
 };
 use crate::index::MediaIndex;
 use crate::mask::{Mask, covered};
+use crate::overlay::OverlayClip;
 
 /// [`super::plan`] with masks drawn on the picture (and the tail after the end of the video
 /// when the sound runs on, `tail.rs`).
@@ -42,7 +47,13 @@ fn masks_only(
     masks: &[Mask],
 ) -> Result<ExportPlan, PlanError> {
     let masks: Vec<Mask> = masks.iter().filter(|m| m.is_valid()).cloned().collect();
-    if masks.is_empty() {
+    let overlays: Vec<OverlayClip> = options
+        .overlays
+        .iter()
+        .filter(|o| o.is_valid())
+        .cloned()
+        .collect();
+    if masks.is_empty() && overlays.is_empty() {
         return plan_impl(index, keep, options, true);
     }
     let v = index.main_video().ok_or(PlanError::NoVideo)?;
@@ -51,6 +62,7 @@ fn masks_only(
     }
     let mut p = plan_impl(index, keep, options, false)?;
     p.masks = masks;
+    p.overlays = overlays;
     if p.precision == Precision::Exact {
         return Ok(p);
     }
@@ -70,7 +82,7 @@ fn masks_only(
     } else {
         std::mem::take(&mut p.video_pieces)
     };
-    let windows = covered(&p.masks);
+    let windows = windows(&p.masks, &p.overlays, index.duration_secs);
     let media = |t: i64| index.media_secs(v, t);
     let ticks = |s: f64| index.source_ticks(v, s);
     let mut out: Vec<VideoPiece> = Vec::new();
@@ -84,6 +96,27 @@ fn masks_only(
     p.precision = Precision::Smart;
     p.estimated_bytes = estimate(index, v, &p);
     Ok(p)
+}
+
+/// The time ranges to make again: the masks' and the overlays' (within the video), sorted and
+/// merged.
+fn windows(masks: &[Mask], overlays: &[OverlayClip], video_end: f64) -> Vec<(f64, f64)> {
+    let mut v = covered(masks);
+    v.extend(
+        crate::overlay::covered(overlays)
+            .into_iter()
+            .map(|(a, b)| (a.max(0.0), b.min(video_end)))
+            .filter(|(a, b)| b > a),
+    );
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for (a, b) in v {
+        match out.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
 }
 
 /// Splits one copied range around the mask windows it overlaps.

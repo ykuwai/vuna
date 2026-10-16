@@ -63,6 +63,7 @@ fn plan(precision: Precision, duration: f64, audio: usize) -> ExportPlan {
         identity: false,
         audio_mix: None,
         masks: Vec::new(),
+        overlays: Vec::new(),
     }
 }
 

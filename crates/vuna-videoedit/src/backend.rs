@@ -128,6 +128,9 @@ pub enum ExportError {
     Ffmpeg { status: Option<i32>, log: String },
     #[error("no free file name next to {0}")]
     NoFreeName(PathBuf),
+    /// A video placed over the picture is not where the edit says.
+    #[error("the video placed over the picture is missing: {0}")]
+    OverlayMissing(PathBuf),
 }
 
 /// An export engine.

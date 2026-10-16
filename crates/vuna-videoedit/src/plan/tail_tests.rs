@@ -109,6 +109,7 @@ fn tail_of(p: &ExportPlan) -> (f64, usize, f64, f64, bool) {
             secs,
             out_start,
             black,
+            ..
         }) => (*at, *frames, *secs, *out_start, *black),
         other => panic!("no tail: {other:?}"),
     }
@@ -282,6 +283,7 @@ fn the_span_rounds_up_to_frames() {
         identity: false,
         audio_mix: None,
         masks: Vec::new(),
+        overlays: Vec::new(),
     };
     let s = span(&p, 10.0, 11.01, 0.1).unwrap();
     assert_eq!((s.start, s.frames), (10.0, 11));

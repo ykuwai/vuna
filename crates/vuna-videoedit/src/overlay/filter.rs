@@ -32,6 +32,9 @@ use std::fmt::Write as _;
 /// than this shows the video under the overlay after a seek, until the overlay's next frame.
 pub const PREVIEW_LEAD: f64 = 4.0;
 
+/// How much earlier than its moment an overlay's frame is placed, seconds.
+const EARLY: f64 = 0.001;
+
 /// One overlay as a graph gets it.
 #[derive(Clone, Debug)]
 pub struct Source<'a> {
@@ -156,7 +159,9 @@ fn draw_one(
     };
     let (bw, bh) = (even(bw), even(bh));
     let mut g = String::new();
-    let c = s.shift + o.at - o.source_in - offset;
+    // A millisecond early: the main frames' times come rounded from their ticks (a padded tail's
+    // are a hair short of the frame), and the overlay's frame for a moment must not miss it.
+    let c = s.shift + o.at - o.source_in - offset - EARLY;
     let (lab_c, lab_a, lab_o) = (
         format!("[{tag}c]"),
         format!("[{tag}a]"),
@@ -461,8 +466,11 @@ mod tests {
             shift: 0.0,
         };
         let g = labelled_chain(&[s], &pic(), 0.0, None, "[0:v]", "[out]", "x").unwrap();
-        // Source second 1 shows at 5: frames move by +4 s.
-        assert!(g.starts_with("[1:v]setpts=PTS+(4)/TB,trim=end=12,"), "{g}");
+        // Source second 1 shows at 5: frames move by +4 s (a millisecond early).
+        assert!(
+            g.starts_with("[1:v]setpts=PTS+(3.999)/TB,trim=end=12,"),
+            "{g}"
+        );
         // The slot is 192x288 px; the 9:16 picture fills its height: 162x288, centred.
         assert!(g.contains("scale=162:288"), "{g}");
         assert!(g.contains("overlay=x=335:y=36:eof_action=pass"), "{g}");
@@ -572,10 +580,7 @@ mod tests {
         assert_eq!(t[0].shift, -8.0);
         let g = preview_graph(&[], std::slice::from_ref(&o), &t, &pic());
         // The track's frames come 4 s early, and are moved back by as much.
-        assert!(
-            g.starts_with("[main]null") || g.contains("[ext0]setpts=PTS+(-4)/TB"),
-            "{g}"
-        );
+        assert!(g.contains("[ext0]setpts=PTS+(-4.001)/TB"), "{g}");
         assert!(g.ends_with("[vo]"), "{g}");
         // Nothing at all: the main video passes.
         assert_eq!(preview_graph(&[], &[], &[], &pic()), "[main]null[vo]");

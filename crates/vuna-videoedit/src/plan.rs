@@ -63,13 +63,19 @@
 //! is more than half a frame from `b`, an `Encode` of `[clean end, b)` follows. Audio is planned
 //! against the exact requested ranges.
 //!
-//! **Tail** (`plan/tail.rs`). When a clip of the sound is heard past the end of the video, the
-//! output gets that much more picture after its last frame: the last frame held or black
-//! ([`TailMode`]), whole frames ([`VideoPiece::Tail`]), and the mix runs on through it.
+//! **Overlays** (`plan/masks.rs`). Videos placed over the picture are drawn exactly as masks are:
+//! only the GOPs their time ranges touch are made again (smart pieces, the rest copied), or the
+//! whole video in exact mode.
+//!
+//! **Tail** (`plan/tail.rs`). When a clip of the sound is heard, or an overlay is shown, past the
+//! end of the video, the output gets that much more picture after its last frame: the last frame
+//! held or black ([`TailMode`]), whole frames ([`VideoPiece::Tail`]), with the overlays drawn
+//! over it, and the mix runs on through it.
 
 use crate::audio::AudioTimeline;
 use crate::index::{Chapter, MediaIndex, NO_TS, Packet, StreamKind};
 use crate::mask::Mask;
+use crate::overlay::OverlayClip;
 use crate::tail::TailMode;
 use crate::time::TimeBase;
 use serde::{Deserialize, Serialize};
@@ -113,9 +119,14 @@ pub struct PlanOptions {
     /// rebuilt from it ([`ExportPlan::audio_mix`]) while the picture is planned as always.
     #[serde(default)]
     pub audio: Option<AudioTimeline>,
-    /// The picture after the end of the video, when a clip of `audio` runs on past it.
+    /// The picture after the end of the video, when a clip of `audio` or an overlay runs on
+    /// past it.
     #[serde(default)]
     pub tail_mode: TailMode,
+    /// Videos placed over the picture, with their files as absolute paths
+    /// ([`crate::overlay::resolved`]): their stretches are made again with them drawn.
+    #[serde(default)]
+    pub overlays: Vec<OverlayClip>,
 }
 
 impl Default for PlanOptions {
@@ -129,6 +140,7 @@ impl Default for PlanOptions {
             max_ranges: 40,
             audio: None,
             tail_mode: TailMode::Hold,
+            overlays: Vec::new(),
         }
     }
 }
@@ -270,9 +282,11 @@ pub enum VideoPiece {
         end: f64,
         out_start: f64,
     },
-    /// After the end of the picture while the sound runs on: the frame shown last before `at`
-    /// (media seconds) held, or black (`black`), `frames` frames (`secs` long) placed at
-    /// `out_start` seconds of the output. Always the last piece. In exact mode it is the only
+    /// After the end of the picture while the sound or an overlay runs on: the frame shown last
+    /// before `at` (media seconds) held, or black (`black`), `frames` frames (`secs` long) placed
+    /// at `out_start` seconds of the output. Its first frame is at `start` on the timeline
+    /// (media seconds; the end of the video, or `at` when the kept part reaches it), where the
+    /// overlays shown over it are placed. Always the last piece. In exact mode it is the only
     /// piece, telling the backend to pad the picture.
     Tail {
         at: f64,
@@ -280,6 +294,8 @@ pub enum VideoPiece {
         secs: f64,
         out_start: f64,
         black: bool,
+        #[serde(default)]
+        start: f64,
     },
 }
 
@@ -339,6 +355,9 @@ pub struct ExportPlan {
     /// everything in exact mode.
     #[serde(default)]
     pub masks: Vec<Mask>,
+    /// Drawn over the picture after the masks, like them (and over the tail).
+    #[serde(default)]
+    pub overlays: Vec<OverlayClip>,
 }
 
 /// Plans an export of `keep` (media seconds, sorted, not overlapping; adjacent ranges are merged
@@ -1237,6 +1256,7 @@ fn plan_impl(
         identity,
         audio_mix,
         masks: Vec::new(),
+        overlays: Vec::new(),
     })
 }
 

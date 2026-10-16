@@ -215,6 +215,7 @@ mod tests {
                 identity: false,
                 audio_mix: None,
                 masks: Vec::new(),
+                overlays: Vec::new(),
             },
             dest_dir: None,
             temps: ledger,
