@@ -240,6 +240,13 @@ export component TrackHeads inherits Rectangle {
     in property <length> track-h: 40px;
     in property <length> scroll;
     in property <length> max-scroll;
+    // The rows of the masks and of the videos over the picture, at the top of the scrolled
+    // tracks (before the sound's), named here.
+    in property <int> mask-rows;
+    in property <int> overlay-rows;
+    property <length> visual-h: (root.mask-rows + root.overlay-rows) * root.track-h;
+    // Where the first sound track starts in the scrolled window.
+    property <length> audio-top: root.visual-h - root.scroll;
     callback focus-keys;
     border-radius: Theme.radius-small;
     background: Theme.well-soft;
@@ -280,8 +287,38 @@ export component TrackHeads inherits Rectangle {
                 reject
             }
         }
+        // The masks' rows (the highest lane on top, as the lanes draw them), then the videos'.
+        for j in root.mask-rows + root.overlay-rows: vrow := Rectangle {
+            property <bool> mask: j < root.mask-rows;
+            property <int> n: self.mask ? root.mask-rows - j : root.overlay-rows - (j - root.mask-rows);
+            y: j * root.track-h - root.scroll;
+            height: root.track-h;
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Theme.divider;
+            }
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 4px;
+                spacing: 5px;
+                Icon {
+                    y: (parent.height - 14px) / 2;
+                    source: vrow.mask ? Icons.mask-mosaic : Icons.video-add;
+                    size: 14px;
+                    colorize: Theme.text-muted;
+                }
+                Text {
+                    text: vrow.mask ? @tr("Mask {0}", vrow.n) : @tr("Overlay {0}", vrow.n);
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
         for t[i] in VideoSoundState.tracks: TrackHead {
-            y: i * root.track-h - root.scroll;
+            y: i * root.track-h + root.audio-top;
             height: root.track-h;
             track: t;
             row-index: i;
@@ -291,7 +328,7 @@ export component TrackHeads inherits Rectangle {
         }
         // A new empty track under the last one.
         Rectangle {
-            y: VideoSoundState.tracks.length * root.track-h - root.scroll + 2px;
+            y: VideoSoundState.tracks.length * root.track-h + root.audio-top + 2px;
             height: 22px;
             x: 4px;
             width: add-row.preferred-width + 12px;
@@ -329,7 +366,7 @@ export component TrackHeads inherits Rectangle {
         }
         // The name being edited, over its row.
         if VideoSoundState.renaming >= 0: Rectangle {
-            y: VideoSoundState.renaming-row * root.track-h - root.scroll + (root.track-h - self.height) / 2;
+            y: VideoSoundState.renaming-row * root.track-h + root.audio-top + (root.track-h - self.height) / 2;
             x: 20px;
             width: parent.width - 24px;
             height: 24px;

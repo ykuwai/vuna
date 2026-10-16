@@ -6341,3 +6341,11 @@ msgstr "録音する部分の少し前から動画を流し、タイミングを
 msgctxt "SoundSettings"
 msgid "Timing correction"
 msgstr "タイミングの補正"
+
+msgctxt "TrackHeads"
+msgid "Mask {0}"
+msgstr "マスク {0}"
+
+msgctxt "TrackHeads"
+msgid "Overlay {0}"
+msgstr "重ねる動画 {0}"

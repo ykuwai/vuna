@@ -566,6 +566,10 @@ export component SoundLanes inherits Rectangle {
     in property <length> tracks-h;
     in property <length> track-h: 40px;
     in property <length> scroll;
+    // The rows of the masks and the videos over the picture above the sound's tracks, in the
+    // same scrolled window (drawn by masks.slint and overlays.slint).
+    in property <length> visual-h;
+    property <length> audio-top: root.visual-h - root.scroll;
     callback focus-keys;
     function x-of(t: float) -> length {
         return (t - root.view-start) / max(0.001, root.span) * root.width;
@@ -592,7 +596,7 @@ export component SoundLanes inherits Rectangle {
         clip: true;
         background: Theme.video.darker(45%);
         for t[i] in VideoSoundState.tracks: Rectangle {
-            y: i * root.track-h - root.scroll;
+            y: i * root.track-h + root.audio-top;
             height: root.track-h;
             background: t.armed ? #e5484d.transparentize(88%) : mod(i, 2) == 1 ? #ffffff08 : transparent;
             Rectangle {
@@ -607,11 +611,11 @@ export component SoundLanes inherits Rectangle {
             item: c;
             x: root.x-of(c.start);
             width: max(4px, root.x-of(c.end) - root.x-of(c.start));
-            y: c.row * root.track-h - root.scroll + 2px;
+            y: c.row * root.track-h + root.audio-top + 2px;
             height: root.track-h - 4px;
             secs-per-px: root.span / max(1, root.width / 1px);
             view-start: root.view-start;
-            rows-top: lanes.absolute-position.y - root.scroll;
+            rows-top: lanes.absolute-position.y + root.audio-top;
             track-h: root.track-h;
             focus-keys => {
                 root.focus-keys();
@@ -619,7 +623,7 @@ export component SoundLanes inherits Rectangle {
         }
         for t[i] in VideoSoundState.tracks: Rectangle {
             visible: !t.heard;
-            y: i * root.track-h - root.scroll;
+            y: i * root.track-h + root.audio-top;
             height: root.track-h;
             background: #00000070;
         }
@@ -627,7 +631,7 @@ export component SoundLanes inherits Rectangle {
     // Over the chosen clip, above its lane.
     for c in VideoSoundState.clips: ClipTools {
         property <length> mid: (root.x-of(c.start) + root.x-of(c.end)) / 2;
-        property <length> top: root.tracks-y + c.row * root.track-h - root.scroll;
+        property <length> top: root.tracks-y + c.row * root.track-h + root.audio-top;
         visible: c.selected && VideoSoundState.rec-stage == 0 && self.top >= root.tracks-y - 2px && self.top < root.tracks-y + root.tracks-h - 8px;
         x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
         y: max(2px, self.top - self.height - 6px);
