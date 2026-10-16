@@ -227,3 +227,29 @@ fn every_style_on_every_shape_is_drawn_and_switching_styles_works() {
     assert!(wait_until(|| player.video_filter_status().ok()));
     assert_eq!(mpv.get_property::<String>("hwdec").unwrap(), "videotoolbox");
 }
+
+/// A filter set on the caller's thread and cleared through the worker (or the other way
+/// round) lets go of copy-back decoding either way.
+#[test]
+fn clearing_either_way_lets_go_of_copy_back_decoding() {
+    let player = crate::test_support::headless(true);
+    let mpv = player.mpv();
+    mpv.set_property("hwdec", "videotoolbox").expect("hwdec");
+    let filter = "@vunamasks:lavfi=graph=null";
+    let hwdec = || mpv.get_property::<String>("hwdec").unwrap();
+
+    player.try_set_video_filter(filter).expect("vf");
+    assert_eq!(hwdec(), "auto-copy");
+    player.set_video_filter("");
+    assert!(wait_until(|| player.video_filter_status().ok()));
+    assert_eq!(hwdec(), "videotoolbox", "set here, cleared through the worker");
+    assert_eq!(mpv.get_property::<String>("vf").unwrap_or_default(), "");
+
+    player.set_video_filter(filter);
+    assert!(wait_until(|| player.video_filter_status().ok()));
+    assert_eq!(hwdec(), "auto-copy");
+    player.try_set_video_filter("").expect("vf cleared");
+    assert!(wait_until(|| player.video_filter_status().ok()));
+    assert!(wait_until(|| hwdec() == "videotoolbox"), "set through the worker, cleared here");
+    assert_eq!(mpv.get_property::<String>("vf").unwrap_or_default(), "");
+}

@@ -22,6 +22,8 @@ use super::hwhold::Holder;
 use super::latest::Latest;
 use libmpv2::Mpv;
 use serde::Deserialize;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long an added track may take to appear.
@@ -44,30 +46,47 @@ enum Want {
 }
 
 /// The thread that applies composites, started with the first one.
-pub(super) struct Compositor(Latest<Want>);
+pub(super) struct Compositor {
+    latest: Latest<Want>,
+    /// A [`Want::Forget`] not done yet. Kept apart from the latest-wins slot, so a composite
+    /// set right after a load (which takes the forget's place there) is applied after the
+    /// forget, never with the old file's track ids.
+    forget: Arc<AtomicBool>,
+}
 
 impl Compositor {
-    pub(super) fn start(mut holder: Holder) -> Option<Compositor> {
+    /// `settled` says whether the last file asked for has loaded (or failed): until then the
+    /// track list may still be the old file's.
+    pub(super) fn start(
+        mut holder: Holder,
+        settled: Box<dyn Fn() -> bool + Send>,
+    ) -> Option<Compositor> {
         let mut applied = Applied::default();
-        let latest = Latest::start("mpv-composite", move |want, newer| match want {
-            Want::Set(Some(c)) => apply(&mut holder, &mut applied, &c, newer),
-            Want::Set(None) => clear(&mut holder, &mut applied),
-            Want::Forget => {
+        let forget = Arc::new(AtomicBool::new(false));
+        let pending = forget.clone();
+        let latest = Latest::start("mpv-composite", move |want, newer| {
+            if pending.swap(false, Ordering::SeqCst) {
                 // The tracks went with the old file; only the global settings come back.
                 let _ = holder.mpv().set_property("lavfi-complex", "");
                 holder.set(false);
                 applied = Applied::default();
             }
+            match want {
+                Want::Set(Some(c)) => apply(&mut holder, &mut applied, &c, &*settled, newer),
+                Want::Set(None) => clear(&mut holder, &mut applied),
+                Want::Forget => {}
+            }
         })?;
-        Some(Compositor(latest))
+        Some(Compositor { latest, forget })
     }
 
     pub(super) fn set(&self, c: Option<Composite>) {
-        self.0.send(Want::Set(c));
+        self.latest.send(Want::Set(c));
     }
 
     pub(super) fn forget(&self) {
-        self.0.send(Want::Forget);
+        self.forget.store(true, Ordering::SeqCst);
+        self.latest.send(Want::Forget);
     }
 }
 
@@ -123,12 +142,18 @@ pub(super) fn labelled(graph: &str, main: i64, ids: &[i64]) -> String {
     g
 }
 
-fn apply(holder: &mut Holder, applied: &mut Applied, c: &Composite, newer: &dyn Fn() -> bool) {
+fn apply(
+    holder: &mut Holder,
+    applied: &mut Applied,
+    c: &Composite,
+    settled: &dyn Fn() -> bool,
+    newer: &dyn Fn() -> bool,
+) {
     let mpv = holder.mpv();
-    // The main video: known once the file is loaded.
+    // The main video: known once the file is loaded (a file still loading has the old one's).
     let deadline = Instant::now() + TRACK_WAIT;
     let main = loop {
-        if let Some(m) = applied.main.or_else(|| main_track(mpv)) {
+        if let Some(m) = applied.main.or_else(|| settled().then(|| main_track(mpv)).flatten()) {
             break m;
         }
         if newer() || Instant::now() > deadline {
