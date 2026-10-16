@@ -459,6 +459,11 @@ pub struct SubfolderEntry {
     /// How many bytes and seconds the videos of the whole subtree add up to. `None` until a
     /// worker has walked it (see `folder::totals`).
     pub totals: Option<media_tree::Totals>,
+    /// When the folder itself last changed, for the date orders (`None`: not looked at).
+    pub modified: Option<std::time::SystemTime>,
+    /// The tile's place in name order, as the folder listing gave the tiles: every order starts
+    /// from it (ties keep it), and A to Z / Z to A are it either way.
+    pub rank: usize,
     /// Whether `videos` and `cover` were read. A folder page on a removable volume reads only
     /// the first [`DEVICE_TILE_LIMIT`] subfolders, so a slow drive with hundreds of folders
     /// stays quick (D-085); the others are listed by name.
@@ -922,6 +927,8 @@ impl HomeData {
                                 cover: None,
                                 below: None,
                                 totals: None,
+                                modified: None,
+                                rank: n,
                                 path: chain.deepest,
                                 counted: false,
                             };
@@ -953,6 +960,8 @@ impl HomeData {
                             cover,
                             below: census.complete.then_some((census.videos, census.photos)),
                             totals: media_tree::shared().cached_totals(&chain.deepest),
+                            modified: folder_modified(&chain.deepest),
+                            rank: n,
                             path: chain.deepest,
                             counted: true,
                         }
@@ -1147,14 +1156,28 @@ impl HomeData {
     pub fn order_folders(&mut self, sort: FolderSort) {
         let (key, dir) = sort.parts();
         let by = |f: &SubfolderEntry| -> Option<f64> {
-            let t = f.totals?;
             match key {
-                SortKey::Size => Some(t.bytes as f64),
-                SortKey::Length => Some(t.seconds),
-                _ => None,
+                SortKey::Size => Some(f.totals?.bytes as f64),
+                SortKey::Length => Some(f.totals?.seconds),
+                // A folder has no date taken: its own date stands in.
+                SortKey::Date | SortKey::Taken => Some(
+                    f.modified?
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()?
+                        .as_secs_f64(),
+                ),
+                SortKey::Name | SortKey::Shuffle => None,
             }
         };
-        if !matches!(key, SortKey::Size | SortKey::Length) {
+        if key == SortKey::Shuffle {
+            return;
+        }
+        // Name order first: every other order starts from it (ties keep it).
+        self.page_folders.sort_by_key(|f| f.rank);
+        if key == SortKey::Name {
+            if dir == SortDir::Descending {
+                self.page_folders.reverse();
+            }
             return;
         }
         self.page_folders.sort_by(|a, b| match (by(a), by(b)) {
@@ -1619,6 +1642,8 @@ fn photo_folder_tiles(
             cover,
             below: None,
             totals: None,
+            modified: folder_modified(&chain.deepest),
+            rank: tiles.len(),
             // Without a count there is nothing to say yet.
             counted: count > 0,
             path: chain.deepest,
@@ -1958,6 +1983,11 @@ pub fn ensure_length(lib: &Library, e: &mut VideoEntry) -> bool {
 pub fn thumbnail_aspect(path: &Path) -> Option<f32> {
     let (w, h) = crate::png_cache::size(path)?;
     Some(w as f32 / h as f32)
+}
+
+/// When the folder `dir` itself last changed (a file added, removed or renamed in it).
+fn folder_modified(dir: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(dir).and_then(|m| m.modified()).ok()
 }
 
 #[cfg(test)]

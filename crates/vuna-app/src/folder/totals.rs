@@ -101,6 +101,8 @@ mod tests {
             cover: None,
             below: None,
             totals: None,
+            modified: None,
+            rank: 0,
             counted,
         }
     }
