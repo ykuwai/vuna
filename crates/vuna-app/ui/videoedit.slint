@@ -10,7 +10,8 @@ import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
 import { BlockArea } from "blocker.slint";
-import { SoundLanes, RecordTools, RecordBar, SoundMessage, SoundSettings, VolumePopover, VideoSoundState } from "videosound.slint";
+import { SoundLanes, RecordTools, RecordBar, SoundMessage, SoundSettings, VolumePopover, VideoSoundState, MicCheck } from "videosound.slint";
+import { TrackHeads, TrackMenu } from "videotracks.slint";
 import { MaskState, MaskLane, MaskInspector } from "masks.slint";
 import { TailRegion, VideoTailState } from "videotail.slint";
 
@@ -797,19 +798,29 @@ component EditStrip inherits Rectangle {
     // The right-click menu, at these window coordinates.
     callback menu-request(length, length);
     property <float> span: max(0.001, VideoEditState.view-end - VideoEditState.view-start);
-    // The sound has a track of its own under the picture's, and the clips (takes, dropped
-    // files) one under that.
+    // The sound has a track of its own under the picture's (the Original), and the clip tracks
+    // (takes, dropped files) one lane each under that. The picture, the ruler along its top and
+    // the Original stay where they are; the clip tracks scroll when they do not all fit
+    // (`VideoSoundState.lanes-scroll`, the wheel over them, the thin bar at the right).
     // The picture above and the sound under it are divided by a handle the user can drag
     // (`picture-pref`, 0 until dragged). Left alone the picture stops growing at 140 px and a
     // taller band gives its height to the sound.
     property <length> lane-min: VideoEditState.wave-buckets > 0 ? 28px : 0px;
-    property <length> clip-min: VideoEditState.ready ? 24px : 0px;
+    property <length> clip-min: VideoEditState.ready ? 32px : 0px;
     property <length> sound-min: root.lane-min + root.clip-min;
     property <length> picture-max: max(48px, root.height - root.sound-min);
-    property <length> picture-h: root.sound-min == 0px ? root.height : clamp(VideoEditState.picture-pref > 0px ? VideoEditState.picture-pref : min(140px, root.height - 76px), 48px, root.picture-max);
+    out property <length> picture-h: root.sound-min == 0px ? root.height : clamp(VideoEditState.picture-pref > 0px ? VideoEditState.picture-pref : min(140px, root.height - 76px), 48px, root.picture-max);
     property <length> sound-h: root.height - root.picture-h;
-    property <length> lane: root.lane-min == 0px ? 0px : (root.clip-min == 0px ? root.sound-h : clamp(root.sound-h * 0.5, root.lane-min, root.sound-h - root.clip-min));
-    property <length> clip-lane: root.sound-h - root.lane;
+    property <int> rows: VideoSoundState.tracks.length;
+    out property <length> lane: root.lane-min == 0px ? 0px : (root.clip-min == 0px ? root.sound-h : clamp(root.sound-h / (max(1, root.rows) + 1), root.lane-min, min(48px, root.sound-h - root.clip-min)));
+    // The clip tracks' window, a track's height (at least 32 px; tall when there are few), the
+    // room they need (a row for the + under the last), and the scroll kept within it.
+    out property <length> tracks-y: root.picture-h + root.lane;
+    out property <length> tracks-h: root.sound-h - root.lane;
+    out property <length> track-h: root.clip-min == 0px ? 0px : clamp((root.tracks-h - 26px) / max(1, root.rows), 32px, 64px);
+    property <length> content-h: root.rows * root.track-h + 26px;
+    out property <length> max-scroll: max(0px, root.content-h - root.tracks-h);
+    out property <length> scroll: clamp(VideoSoundState.lanes-scroll, 0px, root.max-scroll);
     // The divider being dragged: where the pointer and the picture's height were at the press.
     property <bool> splitting;
     property <length> split-from;
@@ -1037,6 +1048,11 @@ component EditStrip inherits Rectangle {
             }
         }
         scroll-event(e) => {
+            // Over the clip tracks, an up and down scroll moves them when they do not all fit.
+            if !(e.modifiers.control || e.modifiers.meta || e.modifiers.shift) && root.max-scroll > 0 && e.delta-y != 0 && abs(e.delta-y) >= abs(e.delta-x) && self.mouse-y >= root.tracks-y {
+                VideoSoundState.lanes-scroll = clamp(root.scroll - e.delta-y, 0, root.max-scroll);
+                return accept;
+            }
             if e.modifiers.control || e.modifiers.meta {
                 VideoEditState.zoom(e.delta-y > 0 ? 0.8 : 1.25, clamp(self.mouse-x / max(1px, root.width), 0, 1));
             } else {
@@ -1051,10 +1067,54 @@ component EditStrip inherits Rectangle {
         span: root.span;
         original-y: root.picture-h;
         original-h: root.lane;
-        clips-y: root.picture-h + root.lane;
-        clips-h: root.clip-lane;
+        tracks-y: root.tracks-y;
+        tracks-h: root.tracks-h;
+        track-h: root.track-h;
+        scroll: root.scroll;
         focus-keys => {
             root.focus-keys();
+        }
+    }
+
+    // The playhead over the clips too.
+    Rectangle {
+        x: root.x-of(VideoEditState.position) - 1px;
+        visible: VideoEditState.position >= VideoEditState.view-start && VideoEditState.position <= VideoEditState.view-end && root.tracks-h > 0;
+        width: 2px;
+        y: root.tracks-y;
+        height: root.tracks-h;
+        background: Theme.accent;
+        opacity: 0.85;
+    }
+
+    // The clip tracks' scroll bar, when they do not all fit: dragged, or the wheel over them.
+    if root.max-scroll > 0: Rectangle {
+        property <length> thumb: max(16px, root.tracks-h * root.tracks-h / max(1px, root.content-h));
+        property <length> drag-from;
+        property <length> scroll-from;
+        x: root.width - 6px;
+        width: 5px;
+        y: root.tracks-y;
+        height: root.tracks-h;
+        Rectangle {
+            y: (root.tracks-h - parent.thumb) * root.scroll / max(1px, root.max-scroll);
+            height: parent.thumb;
+            border-radius: 2.5px;
+            background: Theme.over-fg;
+            opacity: bar-ta.has-hover || bar-ta.pressed ? 0.7 : 0.4;
+        }
+        bar-ta := TouchArea {
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    parent.drag-from = self.absolute-position.y + self.mouse-y;
+                    parent.scroll-from = root.scroll;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    VideoSoundState.lanes-scroll = clamp(parent.scroll-from + (self.absolute-position.y + self.mouse-y - parent.drag-from) * root.max-scroll / max(1px, root.tracks-h - parent.thumb), 0, root.max-scroll);
+                }
+            }
         }
     }
 
@@ -1146,6 +1206,15 @@ export component EditPanel inherits Rectangle {
     callback reset-height;
     callback menu-request(length, length);
     background: Theme.surface;
+    // The track headers' column, left of the strip.
+    property <length> head-w: VideoEditState.state == 1 && VideoEditState.ready ? 188px : 0px;
+    // Closing the microphone settings ends the microphone test it started.
+    property <bool> settings-open: VideoSoundState.settings-open;
+    changed settings-open => {
+        if !self.settings-open && VideoSoundState.mic-stage != 0 {
+            VideoSoundState.mic-test(false);
+        }
+    }
 
     // Clicks on the band never reach the video.
     BlockArea { }
@@ -1245,6 +1314,11 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 VideoSoundState.add-sound();
+                root.focus-keys();
+            }
+        }
+        if VideoEditState.ready && VideoSoundState.rec-stage == 0: MicCheck {
+            focus-keys => {
                 root.focus-keys();
             }
         }
@@ -1379,10 +1453,27 @@ export component EditPanel inherits Rectangle {
         }
     }
 
-    strip := EditStrip {
+    if root.head-w > 0: TrackHeads {
         x: 12px;
+        y: strip.y;
+        width: root.head-w - 4px;
+        height: strip.height;
+        picture-h: strip.picture-h;
+        original-h: strip.lane;
+        tracks-y: strip.tracks-y;
+        tracks-h: strip.tracks-h;
+        track-h: strip.track-h;
+        scroll: strip.scroll;
+        max-scroll: strip.max-scroll;
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+
+    strip := EditStrip {
+        x: 12px + root.head-w;
         y: tools.y + tools.height + 8px;
-        width: parent.width - 24px;
+        width: parent.width - 24px - root.head-w;
         height: parent.height - self.y - 12px - 20px;
         visible: VideoEditState.state == 1;
         focus-keys => {
@@ -1443,6 +1534,24 @@ export component EditPanel inherits Rectangle {
     if VideoSoundState.volume-target != -2: VolumePopover {
         x: clamp(VideoSoundState.volume-x - root.absolute-position.x - self.width / 2, 12px, parent.width - self.width - 12px);
         y: -self.height - 8px;
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+
+    if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length: TouchArea {
+        // A click outside the menu closes it.
+        x: -root.absolute-position.x;
+        y: -root.absolute-position.y - 2000px;
+        width: 10000px;
+        height: 10000px;
+        clicked => {
+            VideoSoundState.track-menu = -2;
+        }
+    }
+    if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length: TrackMenu {
+        x: 12px + 24px;
+        y: max(-self.height - 8px, min(VideoSoundState.track-menu-y - root.absolute-position.y, root.height - self.height - 4px));
         focus-keys => {
             root.focus-keys();
         }

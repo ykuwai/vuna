@@ -5576,14 +5576,6 @@ msgctxt "ClipTools"
 msgid "Remove this sound"
 msgstr "この音を削除"
 
-msgctxt "SoundLanes"
-msgid "Turn the original sound on"
-msgstr "元の音を鳴らす"
-
-msgctxt "SoundLanes"
-msgid "Mute the original sound"
-msgstr "元の音を消す"
-
 msgctxt "RecordBar"
 msgid "Recording"
 msgstr "録音中"
@@ -5990,3 +5982,144 @@ msgstr "最後の画面のまま"
 msgctxt "TailChoice"
 msgid "Black"
 msgstr "黒い画面"
+
+msgctxt "MicCheck"
+msgid "Check the microphone level"
+msgstr "マイクの入力レベルを確かめる"
+
+msgctxt "MicCheck"
+msgid "Check the microphone level (nothing is recorded)"
+msgstr "マイクの入力レベルを確かめる（録音はされません）"
+
+msgctxt "MicCheck"
+msgid "Stop the microphone test"
+msgstr "マイクのテストをやめる"
+
+msgctxt "MicLevel"
+msgid "Check the level before recording."
+msgstr "録音の前に入力レベルを確かめられます。"
+
+msgctxt "MicLevel"
+msgid "No sound comes in. Is the microphone on and not muted?"
+msgstr "音が入ってきません。マイクがオンで、ミュートされていないか確かめてください。"
+
+msgctxt "MicLevel"
+msgid "Opening the microphone…"
+msgstr "マイクを準備しています…"
+
+msgctxt "MicLevel"
+msgid "Speak: the bar shows {0}."
+msgstr "話してみてください。バーが {0} の入力を示します。"
+
+msgctxt "MicLevel"
+msgid "Stop the test"
+msgstr "テストをやめる"
+
+msgctxt "MicLevel"
+msgid "Test the microphone"
+msgstr "マイクをテストする"
+
+msgctxt "MicLevel"
+msgid "The microphone could not be opened."
+msgstr "マイクを使えませんでした。"
+
+msgctxt "MicLevel"
+msgid "Too loud. Turn the input down or move back."
+msgstr "大きすぎます。入力を下げるか、マイクから少し離れてください。"
+
+msgctxt "MicLevel"
+msgid "Very quiet. Move closer or turn the input up."
+msgstr "とても小さい音です。マイクに近づくか、入力を上げてください。"
+
+msgctxt "MicLevel"
+msgid "vuna may not use the microphone."
+msgstr "vuna はマイクの使用を許可されていません。"
+
+msgctxt "TrackHead"
+msgid "Double click to rename"
+msgstr "ダブルクリックで名前を変更"
+
+msgctxt "TrackHead"
+msgid "Mute this track"
+msgstr "このトラックをミュート"
+
+msgctxt "TrackHead"
+msgid "New takes go onto this track. Click to let them go to a free track."
+msgstr "新しい録音はこのトラックに入ります。クリックすると空いているトラックに入るよう戻します。"
+
+msgctxt "TrackHead"
+msgid "Original"
+msgstr "元の音"
+
+msgctxt "TrackHead"
+msgid "Record new takes onto this track"
+msgstr "新しい録音をこのトラックに入れる"
+
+msgctxt "TrackHead"
+msgid "Solo off"
+msgstr "ソロを解除"
+
+msgctxt "TrackHead"
+msgid "Solo: hear only the soloed tracks (Alt-click: only this one)"
+msgstr "ソロ（ソロにしたトラックだけを聞く。Alt クリックでこのトラックだけ）"
+
+msgctxt "TrackHead"
+msgid "Track menu"
+msgstr "トラックのメニュー"
+
+msgctxt "TrackHead"
+msgid "Turn this track on"
+msgstr "このトラックを鳴らす"
+
+msgctxt "TrackHead"
+msgid "Volume of this track"
+msgstr "このトラックの音量"
+
+msgctxt "TrackHeads"
+msgid "Add a track"
+msgstr "トラックを追加"
+
+msgctxt "TrackHeads"
+msgid "Track"
+msgstr "トラック"
+
+msgctxt "TrackMenu"
+msgid "Add a track above"
+msgstr "上にトラックを追加"
+
+msgctxt "TrackMenu"
+msgid "Add a track below"
+msgstr "下にトラックを追加"
+
+msgctxt "TrackMenu"
+msgid "Delete the track"
+msgstr "トラックを削除"
+
+msgctxt "TrackMenu"
+msgid "Move down"
+msgstr "下へ移動"
+
+msgctxt "TrackMenu"
+msgid "Move up"
+msgstr "上へ移動"
+
+msgctxt "TrackMenu"
+msgid "Rename"
+msgstr "名前を変更"
+
+msgctxt "VideoSoundState"
+msgid "Audio {0}"
+msgstr "オーディオ {0}"
+
+msgctxt "VideoSoundState"
+msgid "Voice {0}"
+msgstr "ナレーション {0}"
+
+msgctxt "VolumePopover"
+msgid "Volume of this track"
+msgstr "このトラックの音量"
+
+msgctxt "TrackMenu"
+msgid "Delete it with its {0} sound"
+msgid_plural "Delete it with its {0} sounds"
+msgstr[0] "トラックと {0} 個の音をまとめて削除"

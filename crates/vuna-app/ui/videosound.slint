@@ -1,7 +1,9 @@
-// The video editor's sound (edit_host/video/sound.rs fills `VideoSoundState`): the lanes under
-// the picture (the original sound with its mute, the clips of recorded takes and dropped files),
-// the microphone beside a dragged range with its replace / layer switch, the red bar while a take
-// runs, and the small settings sheet (microphone, pre-roll).
+// The video editor's sound (edit_host/video/sound.rs and tracks.rs fill `VideoSoundState`): the
+// lanes under the picture (the Original track, then the clip tracks with recorded takes and
+// dropped files, scrolled when they do not fit), the microphone beside a dragged range with its
+// replace / layer switch, the red bar while a take runs, the input level meter, and the small
+// settings sheet (microphone with its level test, pre-roll). The track headers beside the lanes
+// are in videotracks.slint.
 
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -11,7 +13,33 @@ import { PopupSurface, CheckRow } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
 import { TailChoice } from "videotail.slint";
 
-// A clip on the sound lane, in seconds of the source.
+// A stretch of the timeline, seconds of the source.
+export struct ClipSpan {
+    start: float,
+    end: float,
+}
+
+// A clip track (the Original is not one of these).
+export struct EditTrack {
+    id: int,
+    // The name the user gave it; empty for the default one ("Voice 2", "Audio 1").
+    name: string,
+    // Made for a recorded take (else for a sound file, or by hand).
+    voice: bool,
+    // The number in the default name.
+    number: int,
+    muted: bool,
+    solo: bool,
+    // It is heard (not muted, and soloed when any track is).
+    heard: bool,
+    db: float,
+    // How many clips are on it.
+    clips: int,
+    // The next take goes to it.
+    armed: bool,
+}
+
+// A clip on a sound track, in seconds of the source.
 export struct EditClip {
     id: int,
     start: float,
@@ -26,6 +54,12 @@ export struct EditClip {
     bars: [float],
     // Its volume as a factor of the sound (1 at 0 dB): the bars are drawn this much higher.
     gain: float,
+    // The track's row, 0 for the first clip track.
+    row: int,
+    // It is heard (not muted, its track heard).
+    heard: bool,
+    // Where a later clip of its track is heard instead.
+    covered: [ClipSpan],
 }
 
 export struct MicDevice {
@@ -35,15 +69,37 @@ export struct MicDevice {
 
 export global VideoSoundState {
     in property <[EditClip]> clips;
+    in property <[EditTrack]> tracks;
     // The video has a sound of its own, and it is muted.
     in property <bool> has-original: true;
     in property <bool> original-muted;
+    in property <bool> original-solo;
+    // The Original is heard (not muted, and soloed when any track is).
+    in property <bool> original-heard: true;
+    // Some track is soloed.
+    in property <bool> any-solo;
+    // Where replacing clips silence the Original.
+    in property <[ClipSpan]> silenced;
+    // The track the next take goes to (-1: the first free one, or a new one).
+    in property <int> armed-track: -1;
+    // The lanes' vertical scroll (the strip keeps it within what there is to scroll).
+    in-out property <length> lanes-scroll;
+    // A track's menu is open (its id, -1 the Original; -2 none) at this window y.
+    in-out property <int> track-menu: -2;
+    in-out property <length> track-menu-y;
+    // The row of the track whose menu is open.
+    in-out property <int> track-menu-row;
+    // The track being renamed (-2 none), its row, and the text typed so far.
+    in-out property <int> renaming: -2;
+    in-out property <int> renaming-row;
+    in-out property <string> rename-text;
     // The sound differs from the original (the export makes it again).
     in property <bool> sound-changed;
-    // The volume popover: whose it is (-2 closed, -1 the original sound, else a clip's id), its
-    // volume in dB, and where it was asked for (window x). The chosen clip's volume, and the
-    // original's, show on their own too.
+    // The volume popover: whose it is (-2 closed, -1 the original sound, -3 the track
+    // `volume-track`, else a clip's id), its volume in dB, and where it was asked for (window x).
+    // The chosen clip's volume, and the original's, show on their own too.
     in property <int> volume-target: -2;
+    in property <int> volume-track: -1;
     in property <float> volume-db;
     in property <float> clip-db;
     in property <float> original-db;
@@ -58,8 +114,21 @@ export global VideoSoundState {
     in property <int> rec-stage;
     // Beeps still to come during the count-in.
     in property <int> rec-count;
-    // The microphone's level, 0 to 1.
+    // The microphone's level during a take, 0 to 1 on the meter's dB scale, its held peak, and
+    // whether it reached the red.
     in property <float> rec-level;
+    in property <float> rec-hold;
+    in property <bool> rec-clip;
+    // The microphone test before a take: 0 off, 1 opening, 2 measuring; the level as above; a
+    // word about it (0 none, 1 only silence, 2 very quiet, 3 too loud); the microphone's name;
+    // why it could not open (a `message` number, 0 none).
+    in property <int> mic-stage;
+    in property <float> mic-level;
+    in property <float> mic-hold;
+    in property <bool> mic-clip;
+    in property <int> mic-hint;
+    in property <string> mic-device;
+    in property <int> mic-failed;
     // The video's own sound plays during the take (this take; `hear-video` is the setting).
     in property <bool> rec-hear: true;
     in property <bool> hear-video: true;
@@ -86,10 +155,17 @@ export global VideoSoundState {
         return v > 0.04 ? @tr("+{0} dB", v) : @tr("{0} dB", v);
     }
 
+    // A track's name: the one given, else "Voice 2" or "Audio 1".
+    pure public function track-name(t: EditTrack) -> string {
+        return t.name != "" ? t.name : t.voice ? @tr("Voice {0}", t.number) : @tr("Audio {0}", t.number);
+    }
+
     // A press on a clip: its id, the part pressed (0 the clip, 1 its start edge, 2 its end
     // edge). Then the pointer moved by this many seconds from the press, and it was let go.
+    // The drag also says which track's lane the pointer is over (0 the first clip track, past
+    // the last one a new track; -1 none).
     callback clip-press(int, int, float);
-    callback clip-drag(float);
+    callback clip-drag(float, int);
     callback clip-release();
     callback clip-mute(int);
     // A right click on a clip's id, or -1 for the original sound: its volume popover.
@@ -115,6 +191,19 @@ export global VideoSoundState {
     // A row of `mics`, or -1 for the system's default microphone.
     callback choose-mic(int);
     callback dismiss-message();
+    // The microphone test on or off.
+    callback mic-test(bool);
+    // The tracks, by id (-1 the Original): mute, solo (with `true`: this one alone), the volume
+    // popover, a new name, delete with its clips, a new empty track at this row, move by this
+    // many rows, the track for the next take (the armed one again: back to automatic).
+    callback track-mute(int);
+    callback track-solo(int, bool);
+    callback track-volume(int);
+    callback track-rename(int, string);
+    callback track-delete(int);
+    callback track-add(int);
+    callback track-move(int, int);
+    callback track-arm(int);
 }
 
 // A small round speaker: on or off.
@@ -227,18 +316,25 @@ export component RecordTools inherits HorizontalLayout {
     }
 }
 
-// A clip: its waveform, a speaker, dragged to move and by its edges to trim.
+// A clip: its waveform, a speaker, dragged to move (also onto another track) and by its edges
+// to trim. Where a later clip of its track is heard instead it is shaded.
 component ClipBox inherits Rectangle {
     in property <EditClip> item;
     // Seconds per pixel of the strip.
     in property <float> secs-per-px;
+    in property <float> view-start;
+    // The first clip track's top in the window, and a track's height: which lane the pointer
+    // is over while the clip is dragged.
+    in property <length> rows-top;
+    in property <length> track-h;
     callback focus-keys;
     property <length> grab: min(8px, self.width / 4);
     property <length> press-x;
+    property <int> edge;
     property <bool> wide: self.width >= 30px;
     border-radius: 4px;
     clip: true;
-    background: (root.item.recording ? Theme.accent : #3f9a78).transparentize(root.item.muted ? 82% : 45%);
+    background: (root.item.recording ? Theme.accent : #3f9a78).transparentize(!root.item.heard ? 82% : 45%);
     border-width: root.item.selected ? 2px : 1px;
     border-color: root.item.selected ? Theme.over-fg : (root.item.recording ? Theme.accent : #3f9a78);
     for v[i] in root.item.bars: Rectangle {
@@ -247,14 +343,21 @@ component ClipBox inherits Rectangle {
         width: self.bar-w + 0.5px;
         height: max(1px, min(1.0, v * root.item.gain) * (root.height - 4px));
         y: root.height / 2 - self.height / 2;
-        background: Theme.over-fg.transparentize(root.item.muted ? 75% : 35%);
+        background: Theme.over-fg.transparentize(!root.item.heard ? 75% : 35%);
+    }
+    // Under a later clip of the same track: not heard there.
+    for c in root.item.covered: Rectangle {
+        x: (c.start - root.item.start) / max(0.000001, root.secs-per-px) * 1px;
+        width: max(1px, (c.end - c.start) / max(0.000001, root.secs-per-px) * 1px);
+        background: #000000a0;
     }
     ta := TouchArea {
         mouse-cursor: self.mouse-x < root.grab || self.mouse-x > root.width - root.grab ? MouseCursor.ew-resize : MouseCursor.move;
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.press-x = self.absolute-position.x + self.mouse-x;
-                VideoSoundState.clip-press(root.item.id, self.mouse-x < root.grab ? 1 : self.mouse-x > root.width - root.grab ? 2 : 0, 0);
+                root.edge = self.mouse-x < root.grab ? 1 : self.mouse-x > root.width - root.grab ? 2 : 0;
+                VideoSoundState.clip-press(root.item.id, root.edge, 0);
                 root.focus-keys();
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
@@ -268,7 +371,9 @@ component ClipBox inherits Rectangle {
         }
         moved => {
             if self.pressed {
-                VideoSoundState.clip-drag((self.absolute-position.x + self.mouse-x - root.press-x) / 1px * root.secs-per-px);
+                VideoSoundState.clip-drag(
+                    (self.absolute-position.x + self.mouse-x - root.press-x) / 1px * root.secs-per-px,
+                    root.edge == 0 ? max(0, floor((self.absolute-position.y + self.mouse-y - root.rows-top) / max(1px, root.track-h))) : -1);
             }
         }
     }
@@ -363,86 +468,130 @@ component ClipTools inherits Rectangle {
     }
 }
 
-// The lanes under the picture: the original sound (what replacing clips silence is darkened,
-// a speaker mutes it all) and the clips. Placed over the strip, which draws the original's
-// waveform itself.
+// The lanes under the picture: the Original's (where replacing clips silence it, darkened; all
+// of it when it is not heard), then one lane per clip track with its clips, scrolled by
+// `scroll` inside `tracks-y`..`tracks-y + tracks-h`. Placed over the strip, which draws the
+// original's waveform itself. The headers beside the lanes are videotracks.slint's.
 export component SoundLanes inherits Rectangle {
     in property <float> view-start;
     in property <float> span: 1;
-    // The original's lane and the clips' lane, from the strip's top.
+    // The Original's lane, from the strip's top.
     in property <length> original-y;
     in property <length> original-h;
-    in property <length> clips-y;
-    in property <length> clips-h;
+    // The clip tracks' window on the strip, a track's height, and how far they are scrolled.
+    in property <length> tracks-y;
+    in property <length> tracks-h;
+    in property <length> track-h: 40px;
+    in property <length> scroll;
     callback focus-keys;
     function x-of(t: float) -> length {
         return (t - root.view-start) / max(0.001, root.span) * root.width;
     }
 
-    // The clips' lane.
-    Rectangle {
-        y: root.clips-y;
-        height: root.clips-h;
-        background: Theme.video.darker(45%);
-        Rectangle {
-            height: 1px;
-            background: Theme.over-fg;
-            opacity: 0.2;
-        }
-    }
     // Under a replacing clip the original is silent.
-    for c in VideoSoundState.clips: Rectangle {
-        visible: c.replace && !c.muted && root.original-h > 0;
+    for c in VideoSoundState.silenced: Rectangle {
+        visible: root.original-h > 0;
         x: root.x-of(c.start);
         width: max(1px, root.x-of(c.end) - root.x-of(c.start));
         y: root.original-y;
         height: root.original-h;
         background: #000000b0;
     }
-    if VideoSoundState.original-muted && root.original-h > 0: Rectangle {
+    if !VideoSoundState.original-heard && root.original-h > 0: Rectangle {
         y: root.original-y;
         height: root.original-h;
         background: #000000a8;
     }
-    for c in VideoSoundState.clips: ClipBox {
-        item: c;
-        x: root.x-of(c.start);
-        width: max(4px, root.x-of(c.end) - root.x-of(c.start));
-        y: root.clips-y + 2px;
-        height: root.clips-h - 4px;
-        secs-per-px: root.span / max(1, root.width / 1px);
-        focus-keys => {
-            root.focus-keys();
+
+    lanes := Rectangle {
+        y: root.tracks-y;
+        height: root.tracks-h;
+        clip: true;
+        background: Theme.video.darker(45%);
+        for t[i] in VideoSoundState.tracks: Rectangle {
+            y: i * root.track-h - root.scroll;
+            height: root.track-h;
+            background: t.armed ? #e5484d.transparentize(88%) : mod(i, 2) == 1 ? #ffffff08 : transparent;
+            Rectangle {
+                height: 1px;
+                y: 0;
+                background: Theme.over-fg;
+                opacity: 0.18;
+            }
+            // A track that is not heard is dimmed with its clips (drawn over them below).
+        }
+        for c in VideoSoundState.clips: ClipBox {
+            item: c;
+            x: root.x-of(c.start);
+            width: max(4px, root.x-of(c.end) - root.x-of(c.start));
+            y: c.row * root.track-h - root.scroll + 2px;
+            height: root.track-h - 4px;
+            secs-per-px: root.span / max(1, root.width / 1px);
+            view-start: root.view-start;
+            rows-top: lanes.absolute-position.y - root.scroll;
+            track-h: root.track-h;
+            focus-keys => {
+                root.focus-keys();
+            }
+        }
+        for t[i] in VideoSoundState.tracks: Rectangle {
+            visible: !t.heard;
+            y: i * root.track-h - root.scroll;
+            height: root.track-h;
+            background: #00000070;
         }
     }
-    if root.original-h > 0 && VideoSoundState.has-original: Speaker {
-        x: 4px;
-        y: root.original-y + (root.original-h - self.height) / 2;
-        size: min(20px, root.original-h - 4px);
-        muted: VideoSoundState.original-muted;
-        tip: VideoSoundState.original-muted ? @tr("Turn the original sound on") : @tr("Mute the original sound");
-        clicked => {
-            VideoSoundState.original-mute();
-            root.focus-keys();
-        }
-    }
-    if root.original-h >= 18px && VideoSoundState.has-original && abs(VideoSoundState.original-db) > 0.04: Text {
-        x: 30px;
-        y: root.original-y + (root.original-h - self.height) / 2;
-        text: VideoSoundState.db-text(VideoSoundState.original-db);
-        color: Theme.over-fg;
-        font-size: Theme.font-caption;
-        font-weight: 600;
-    }
-    // Over the chosen clip, inside the strip.
+    // Over the chosen clip, above its lane.
     for c in VideoSoundState.clips: ClipTools {
         property <length> mid: (root.x-of(c.start) + root.x-of(c.end)) / 2;
-        visible: c.selected && VideoSoundState.rec-stage == 0;
+        property <length> top: root.tracks-y + c.row * root.track-h - root.scroll;
+        visible: c.selected && VideoSoundState.rec-stage == 0 && self.top >= root.tracks-y - 2px && self.top < root.tracks-y + root.tracks-h - 8px;
         x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
-        y: max(2px, root.clips-y - self.height - 6px);
+        y: max(2px, self.top - self.height - 6px);
         focus-keys => {
             root.focus-keys();
         }
+    }
+}
+
+// A level meter on a decibel scale (-60 to 0 dBFS): green, yellow from -12 dB, red from -3 dB,
+// with the held peak as a thin mark.
+export component LevelBar inherits Rectangle {
+    in property <float> level;
+    in property <float> hold;
+    in property <bool> clipping;
+    // Over the red recording bar (white track) or on the band (themed track).
+    in property <bool> over;
+    property <float> hot: 0.8;
+    property <float> top: 0.95;
+    height: 6px;
+    border-radius: self.height / 2;
+    background: root.over ? #ffffff40 : Theme.well;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.level, 0, 1);
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: root.width * root.hot;
+            background: #3fb950;
+        }
+        Rectangle {
+            x: root.width * root.hot;
+            width: root.width * (root.top - root.hot);
+            background: #f2c94c;
+        }
+        Rectangle {
+            x: root.width * root.top;
+            width: root.width * (1 - root.top);
+            background: #f85149;
+        }
+    }
+    if root.hold > 0.01: Rectangle {
+        x: min(root.width - 2px, root.width * clamp(root.hold, 0, 1));
+        width: 2px;
+        background: root.hold >= root.top || root.clipping ? #f85149 : root.hold >= root.hot ? #f2c94c : (root.over ? #ffffff : Theme.text);
     }
 }
 
@@ -476,22 +625,15 @@ export component RecordBar inherits Rectangle {
                 : VideoSoundState.rec-stage == 2 ? @tr("Get ready… {0}", VideoSoundState.rec-count)
                 : @tr("Opening the microphone…");
         }
-        // The level.
+        // The level, during the count-in too: check it before the take starts.
         Rectangle {
             horizontal-stretch: 1;
-            Rectangle {
+            LevelBar {
                 y: (parent.height - self.height) / 2;
-                height: 6px;
-                border-radius: 3px;
-                background: #ffffff40;
-                clip: true;
-                Rectangle {
-                    x: 0;
-                    width: parent.width * clamp(VideoSoundState.rec-level, 0, 1);
-                    border-radius: 3px;
-                    background: VideoSoundState.rec-level > 0.9 ? #ffd54f : #ffffff;
-                    animate width { duration: 60ms; }
-                }
+                over: true;
+                level: VideoSoundState.rec-level;
+                hold: VideoSoundState.rec-hold;
+                clipping: VideoSoundState.rec-clip;
             }
         }
         RoundIconButton {
@@ -544,7 +686,7 @@ export component VolumePopover inherits PopupSurface {
             spacing: 8px;
             Text {
                 horizontal-stretch: 1;
-                text: VideoSoundState.volume-target == -1 ? @tr("Volume of the original sound") : @tr("Volume of this sound");
+                text: VideoSoundState.volume-target == -1 ? @tr("Volume of the original sound") : VideoSoundState.volume-target == -3 ? @tr("Volume of this track") : @tr("Volume of this sound");
                 color: Theme.text;
                 font-size: Theme.font-label;
                 font-weight: 600;
@@ -708,6 +850,113 @@ export component SoundMessage inherits Rectangle {
     }
 }
 
+// The microphone test: a button to start and stop it, the meter, and a word on what it hears.
+// Nothing is recorded and nothing is played while it runs.
+component MicLevel inherits HorizontalLayout {
+    function says() -> string {
+        if VideoSoundState.mic-failed == 2 {
+            return @tr("vuna may not use the microphone.");
+        }
+        if VideoSoundState.mic-failed != 0 {
+            return @tr("The microphone could not be opened.");
+        }
+        if VideoSoundState.mic-stage == 0 {
+            return @tr("Check the level before recording.");
+        }
+        if VideoSoundState.mic-stage == 1 {
+            return @tr("Opening the microphone…");
+        }
+        if VideoSoundState.mic-hint == 1 {
+            return @tr("No sound comes in. Is the microphone on and not muted?");
+        }
+        if VideoSoundState.mic-hint == 2 {
+            return @tr("Very quiet. Move closer or turn the input up.");
+        }
+        if VideoSoundState.mic-hint == 3 {
+            return @tr("Too loud. Turn the input down or move back.");
+        }
+        return @tr("Speak: the bar shows {0}.", VideoSoundState.mic-device);
+    }
+    spacing: 8px;
+    padding-top: 2px;
+    padding-bottom: 4px;
+    RoundIconButton {
+        y: (parent.height - self.height) / 2;
+        size: 30px;
+        icon-size: 18px;
+        icon: VideoSoundState.mic-stage > 0 ? Icons.stop : Icons.mic;
+        tint: VideoSoundState.mic-stage > 0 ? Theme.danger-text : Theme.accent-ink;
+        outlined: true;
+        tip: VideoSoundState.mic-stage > 0 ? @tr("Stop the test") : @tr("Test the microphone");
+        clicked => {
+            VideoSoundState.mic-test(VideoSoundState.mic-stage == 0);
+        }
+    }
+    VerticalLayout {
+        spacing: 4px;
+        alignment: center;
+        LevelBar {
+            height: 8px;
+            level: VideoSoundState.mic-level;
+            hold: VideoSoundState.mic-hold;
+            clipping: VideoSoundState.mic-clip;
+            opacity: VideoSoundState.mic-stage == 2 ? 1 : 0.4;
+        }
+        Text {
+            text: root.says();
+            color: VideoSoundState.mic-failed != 0 || (VideoSoundState.mic-stage == 2 && VideoSoundState.mic-hint != 0) ? Theme.danger-text : Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// The microphone test from the band's tools: a small toggle with a level glyph, and the meter
+// beside it while the test runs.
+export component MicCheck inherits HorizontalLayout {
+    callback focus-keys;
+    spacing: 4px;
+    alignment: start;
+    Rectangle {
+        width: 28px;
+        height: 28px;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.height / 2;
+        background: VideoSoundState.mic-stage > 0 ? Theme.accent-fill.transparentize(70%) : check-ta.has-hover ? Theme.hover-strong : transparent;
+        for h[i] in [0.45, 0.8, 0.6]: Rectangle {
+            x: 8px + i * 4.5px;
+            width: 3px;
+            height: 14px * h;
+            y: (parent.height + 14px) / 2 - self.height;
+            border-radius: 1px;
+            background: VideoSoundState.mic-stage > 0 ? Theme.accent-ink : Theme.text-muted;
+        }
+        check-ta := ClickArea {
+            accessible-role: button;
+            accessible-label: VideoSoundState.mic-stage > 0 ? @tr("Stop the microphone test") : @tr("Check the microphone level");
+            clicked => {
+                VideoSoundState.mic-test(VideoSoundState.mic-stage == 0);
+                root.focus-keys();
+            }
+        }
+        Tip {
+            hover: check-ta.has-hover;
+            pressed: check-ta.pressed;
+            text: VideoSoundState.mic-stage > 0 ? @tr("Stop the microphone test") : @tr("Check the microphone level (nothing is recorded)");
+        }
+    }
+    if VideoSoundState.mic-stage > 0 || VideoSoundState.mic-failed != 0: Rectangle {
+        width: 64px;
+        LevelBar {
+            y: (parent.height - self.height) / 2;
+            level: VideoSoundState.mic-level;
+            hold: VideoSoundState.mic-hold;
+            clipping: VideoSoundState.mic-clip;
+            background: VideoSoundState.mic-failed != 0 || (VideoSoundState.mic-stage == 2 && VideoSoundState.mic-hint != 0) ? Theme.danger-text.transparentize(60%) : Theme.well;
+        }
+    }
+}
+
 // The microphone to record from and the seconds played before the part.
 export component SoundSettings inherits PopupSurface {
     callback focus-keys;
@@ -737,6 +986,7 @@ export component SoundSettings inherits PopupSurface {
                 VideoSoundState.choose-mic(i);
             }
         }
+        MicLevel { }
         Text {
             text: @tr("Played before the part");
             color: Theme.text;

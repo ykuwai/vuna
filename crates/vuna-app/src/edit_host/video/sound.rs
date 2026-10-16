@@ -12,11 +12,12 @@
 //! track (`audio-add ... select`) for as long as the preview runs; the video's own track comes
 //! back after.
 
+use super::mictest::{self, MicTest};
 use super::record::{self, Ended, PlayerStep, Recording};
 use super::{Editor, find_tools, settings_file};
 use crate::app::App;
 use crate::sync::MutexExt;
-use crate::{AppWindow, EditClip, MicDevice, VideoSoundState};
+use crate::{AppWindow, ClipSpan, EditClip, MicDevice, VideoSoundState};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -25,7 +26,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuna_core::{PlayerCommand, SeekTarget, TrackKind};
-use vuna_record::{DeviceChoice, InputDevice, RecordError};
+use vuna_record::{DeviceChoice, InputDevice, MeterDisplay, RecordError};
 use vuna_videoedit::{AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, Peaks};
 
 /// The pre-roll when none is set, seconds.
@@ -171,9 +172,11 @@ struct Preview {
 }
 
 /// A press on a clip, while its drag lasts.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Drag {
     id: u64,
+    /// Tracks made by dragging the clip below the last one (removed again if left empty).
+    made: Vec<u64>,
     /// 0 the whole clip, 1 its start edge, 2 its end edge.
     edge: i32,
     /// Where the pointer was pressed, timeline seconds.
@@ -192,13 +195,27 @@ pub(super) struct VolumeDrag {
     moved: bool,
 }
 
+/// Whose volume the popover shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VolumeOf {
+    Original,
+    Clip(u64),
+    Track(u64),
+}
+
 /// The sound of one editor.
 #[derive(Default)]
 pub(super) struct Sound {
     pub selected: Option<u64>,
     drag: Option<Drag>,
-    /// Whose volume the popover shows: -1 the original sound, else a clip's id.
-    pub volume: Option<i64>,
+    /// Whose volume the popover shows.
+    pub volume: Option<VolumeOf>,
+    /// The track the next take goes to (`None`: the first free one, or a new one).
+    pub armed: Option<u64>,
+    /// The microphone test before a take.
+    pub mic: MicTest,
+    /// The meter of a running take.
+    rec_meter: MeterDisplay,
     pub(super) volume_drag: Option<VolumeDrag>,
     peaks: HashMap<PathBuf, Arc<Mutex<PeakLoad>>>,
     /// Dropped files whose length is being read: (file, where, its length or none).
@@ -235,6 +252,7 @@ impl Drop for Sound {
         if let Some(mut r) = self.record.take() {
             let _ = r.stop();
         }
+        self.mic.stop();
     }
 }
 
@@ -263,7 +281,8 @@ fn video_dir(e: &Editor) -> PathBuf {
 /// The edit's sound with absolute file paths, for the planner, when it changes anything.
 pub(super) fn plan_audio(e: &Editor) -> Option<AudioTimeline> {
     let a = e.edl.audio();
-    a.changes_sound().then(|| a.resolved(&video_dir(e)))
+    a.changes_sound()
+        .then(|| a.sound_only().resolved(&video_dir(e)))
 }
 
 /// Where the preview's mix files go: the app's cache, never next to the video.
@@ -314,9 +333,10 @@ impl Editor {
                     // A dropped file (music, a sound) goes on top; the switch of the selected
                     // clip makes it replace.
                     clip.mode = ClipMode::Mix;
+                    // On the first track free where it lands, or a new one.
                     let mut id = 0;
                     self.edl.edit_audio(|a| {
-                        id = a.add(clip);
+                        id = a.place(clip, None);
                         true
                     });
                     self.sound.selected = Some(id);
@@ -532,23 +552,45 @@ fn round_volume(db: f64) -> f64 {
     if r.abs() < 0.25 { 0.0 } else { r }
 }
 
-/// The volume of a clip (its id) or of the original sound (-1), dB.
-fn volume_of(e: &Editor, target: i64) -> f64 {
+/// The volume of a clip, a track or the original sound, dB.
+fn volume_of(e: &Editor, target: VolumeOf) -> f64 {
     let a = e.edl.audio();
-    if target < 0 {
-        a.original.gain_db
-    } else {
-        a.clip(target as u64).map_or(0.0, |c| c.gain_db)
+    match target {
+        VolumeOf::Original => a.original.gain_db,
+        VolumeOf::Clip(id) => a.clip(id).map_or(0.0, |c| c.gain_db),
+        VolumeOf::Track(id) => a.track(id).map_or(0.0, |t| t.gain_db),
     }
+}
+
+/// Sets the volume of `target` without an undo step.
+fn set_volume(a: &mut AudioTimeline, target: VolumeOf, db: f64) -> bool {
+    match target {
+        VolumeOf::Original => a.set_original_gain(db),
+        VolumeOf::Clip(id) => a.set_gain(id, db),
+        VolumeOf::Track(id) => a.set_track_gain(id, db),
+    }
+}
+
+fn spans(v: &[(f64, f64)]) -> ModelRc<ClipSpan> {
+    let rows: Vec<ClipSpan> = v
+        .iter()
+        .map(|&(a, b)| ClipSpan {
+            start: a as f32,
+            end: b as f32,
+        })
+        .collect();
+    ModelRc::new(VecModel::from(rows))
 }
 
 /// The clips for the strip.
 fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
     let dir = video_dir(e);
-    let clips = e.edl.audio().clips.clone();
+    let audio = e.edl.audio().clone();
+    let clips = &audio.clips;
     clips
         .iter()
-        .map(|c| {
+        .enumerate()
+        .map(|(i, c)| {
             let file = c.resolved(&dir);
             let key = (file.clone(), c.source_in.to_bits(), c.source_out.to_bits());
             let outline = match e.sound.outlines.get(&key) {
@@ -579,6 +621,9 @@ fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
                 recording: c.kind == ClipKind::Recording,
                 bars: ModelRc::new(VecModel::from(bars)),
                 gain: 10f32.powf(c.gain_db as f32 / 20.0),
+                row: audio.track_index(c.track).map_or(0, |r| r as i32),
+                heard: audio.clip_heard(i),
+                covered: spans(&audio.covered(i)),
             }
         })
         .collect()
@@ -608,16 +653,23 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
                 _ => 3,
             });
             st.set_rec_count(r.beats_left(now) as i32);
-            st.set_rec_level(r.level());
+            e.sound.rec_meter.update(r.level(), now);
+            st.set_rec_level(e.sound.rec_meter.bar());
+            st.set_rec_hold(e.sound.rec_meter.hold());
+            st.set_rec_clip(e.sound.rec_meter.clipping(now));
             st.set_rec_hear(r.hear_video);
         }
         None => {
             if st.get_rec_stage() != 0 {
                 st.set_rec_stage(0);
                 st.set_rec_level(0.0);
+                st.set_rec_hold(0.0);
+                st.set_rec_clip(false);
             }
+            e.sound.rec_meter.reset();
         }
     }
+    mictest_push(&e.sound.mic, &st, now);
     st.set_preparing(e.sound.preview.waiting);
     if !models {
         return;
@@ -638,25 +690,34 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
     st.set_clip_muted(chosen.is_some_and(|c| c.muted));
     st.set_clip_db(chosen.map_or(0.0, |c| c.gain_db as f32));
     st.set_original_db(a.original.gain_db as f32);
-    // A popover for a clip that is gone (removed, undone away) closes.
-    if let Some(t) = e.sound.volume
-        && t >= 0
-        && a.clip(t as u64).is_none()
-    {
+    // A popover for a clip or track that is gone (removed, undone away) closes.
+    let gone = match e.sound.volume {
+        Some(VolumeOf::Clip(id)) => a.clip(id).is_none(),
+        Some(VolumeOf::Track(id)) => a.track(id).is_none(),
+        _ => false,
+    };
+    if gone {
         e.sound.volume = None;
         e.sound.volume_drag = None;
     }
+    if e.sound.armed.is_some_and(|id| a.track(id).is_none()) {
+        e.sound.armed = None;
+    }
+    st.set_volume_track(-1);
     match e.sound.volume {
-        Some(-1) => {
-            st.set_volume_target(-1);
-            st.set_volume_db(a.original.gain_db as f32);
-        }
-        Some(t) => {
-            st.set_volume_target(t as i32);
-            st.set_volume_db(a.clip(t as u64).map_or(0.0, |c| c.gain_db) as f32);
+        Some(VolumeOf::Original) => st.set_volume_target(-1),
+        Some(VolumeOf::Clip(id)) => st.set_volume_target(id as i32),
+        Some(VolumeOf::Track(id)) => {
+            st.set_volume_target(-3);
+            st.set_volume_track(id as i32);
         }
         None => st.set_volume_target(-2),
     }
+    if let Some(t) = e.sound.volume {
+        st.set_volume_db(volume_of(e, t) as f32);
+    }
+    let a = e.edl.audio();
+    super::tracks::push(a, e.sound.armed, ui);
     st.set_take_replace(e.sound.take_replace);
     let (m, detail) = e
         .sound
@@ -665,6 +726,17 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
         .unwrap_or((Message::None, String::new()));
     st.set_message(m as i32);
     st.set_message_detail(detail.into());
+}
+
+/// The microphone test's meter and words.
+fn mictest_push(m: &MicTest, st: &VideoSoundState, now: Instant) {
+    st.set_mic_stage(m.stage());
+    st.set_mic_level(m.bar());
+    st.set_mic_hold(m.hold());
+    st.set_mic_clip(m.clipping(now));
+    st.set_mic_hint(m.hint(now) as i32);
+    st.set_mic_device(m.device.clone().into());
+    st.set_mic_failed(m.failed.as_ref().map_or(0, |e| message_for(e) as i32));
 }
 
 /// `PlayerStep`s as player commands (`Mute` needs the state, so it is applied by the caller).
@@ -687,10 +759,21 @@ impl App {
             .iter()
             .find(|t| t.kind == TrackKind::Audio && t.selected && !t.external)
             .map(|t| t.id);
+        let weak = self.ui.clone();
         let Some(e) = self.front_editor_mut() else {
             return;
         };
         e.pick_up_sound();
+        // The microphone test.
+        if e.sound
+            .mic
+            .pump(Instant::now(), mictest::system_opener, waker(&weak))
+        {
+            e.sound.stamp += 1;
+        }
+        if e.sound.mic.is_on() {
+            ensure_ticker(&mut e.sound, &weak);
+        }
         // The take.
         let mut steps = Vec::new();
         let mut ended = None;
@@ -745,7 +828,7 @@ impl App {
             }
         }
         let recording = e.sound.recording();
-        if !recording {
+        if !recording && !e.sound.mic.is_on() {
             e.sound.ticker = None;
         }
         for step in &steps {
@@ -780,6 +863,8 @@ impl App {
         if e.sound.record.is_some() || e.exporting() || e.index.is_none() {
             return;
         }
+        // The microphone test lets the microphone go before the take opens it.
+        e.sound.mic.stop();
         // No range dragged: from the playhead until Stop, also past the end of the video (the
         // editor's tail, `tail.rs`).
         let range = e
@@ -828,14 +913,7 @@ impl App {
                 e.sound.record = Some(r);
                 e.sound.say(Message::None, String::new());
                 // The window looks at the take often while it runs.
-                let timer = slint::Timer::default();
-                let w = weak.clone();
-                timer.start(slint::TimerMode::Repeated, RECORD_TICK, move || {
-                    if let Some(ui) = w.upgrade() {
-                        ui.invoke_sync_tick();
-                    }
-                });
-                e.sound.ticker = Some(timer);
+                ensure_ticker(&mut e.sound, &weak);
             }
         }
         if !paused {
@@ -945,6 +1023,7 @@ impl App {
             };
             e.sound.drag = Some(Drag {
                 id: c.id,
+                made: Vec::new(),
                 edge,
                 from: t,
                 at: c.at,
@@ -958,24 +1037,61 @@ impl App {
         });
     }
 
-    fn clip_drag(&mut self, t: f64) {
+    /// The pointer moved by `t` seconds from the press, over the lane `row` (0 the first clip
+    /// track; -1 when the clip is not moved to another track, past the last one a new track).
+    fn clip_drag(&mut self, t: f64, row: i32) {
         self.with_sound(|e| {
-            let Some(mut d) = e.sound.drag else { return };
+            let Some(mut d) = e.sound.drag.clone() else {
+                return;
+            };
             let by = t - d.from;
+            let current = e.edl.audio().clip(d.id).map(|c| c.track);
+            let wanted = if d.edge == 0 && row >= 0 {
+                let rows = &e.edl.audio().tracks;
+                match rows.get(row as usize) {
+                    Some(tr) => Some(tr.id),
+                    // Below the last track: a new one (made once per drag).
+                    None => Some(0),
+                }
+            } else {
+                None
+            };
+            let to_track = wanted.filter(|w| Some(*w) != current);
             if !d.moved {
-                if by.abs() < 1e-6 {
+                if by.abs() < 1e-6 && to_track.is_none() {
                     return;
                 }
                 e.edl.checkpoint_audio();
                 d.moved = true;
-                e.sound.drag = Some(d);
             }
             let a = e.edl.audio_mut_untracked();
-            let changed = match d.edge {
+            let mut changed = match d.edge {
                 1 => a.trim_start(d.id, d.start + by),
                 2 => a.trim_end(d.id, d.end + by),
                 _ => a.move_clip(d.id, d.at + by),
             };
+            if let Some(mut track) = to_track {
+                if track == 0 {
+                    // Below the last track: one made during this drag, or a new one.
+                    let kind = match a.clip(d.id).map(|c| c.kind) {
+                        Some(ClipKind::Recording) => vuna_videoedit::TrackKind::Voice,
+                        _ => vuna_videoedit::TrackKind::Audio,
+                    };
+                    track = match d.made.last() {
+                        Some(&m) if Some(m) != current => m,
+                        Some(_) => 0,
+                        None => {
+                            let id = a.add_track(kind, usize::MAX);
+                            d.made.push(id);
+                            id
+                        }
+                    };
+                }
+                if track != 0 {
+                    changed |= a.set_clip_track(d.id, track);
+                }
+            }
+            e.sound.drag = Some(d);
             if changed {
                 e.version += 1;
                 e.sound.stamp += 1;
@@ -988,11 +1104,21 @@ impl App {
             if let Some(d) = e.sound.drag.take()
                 && d.moved
             {
+                // Tracks this drag made and left empty go again.
+                let a = e.edl.audio_mut_untracked();
+                for id in &d.made {
+                    if !a.clips.iter().any(|c| c.track == *id) {
+                        a.remove_track(*id);
+                    }
+                }
                 // One undo step for the drag (noted in the editor's order of steps), or none
                 // when it ended where it began.
                 if e.edl.drop_checkpoint_if_unchanged() {
                     e.version += 1;
                 } else {
+                    // The clip moved is the one heard where it now overlaps another of its
+                    // track.
+                    e.edl.audio_mut_untracked().raise_clip(d.id);
                     e.changed();
                 }
             }
@@ -1027,20 +1153,23 @@ impl App {
 
     /// A right click on a clip (its id) or the original sound (-1): the popover with its
     /// volume, or closed when it is the one showing.
-    fn open_volume(&mut self, target: i32) {
+    pub(super) fn open_volume_of(&mut self, target: VolumeOf) {
         self.with_sound(|e| {
             if e.sound.recording() {
                 return;
             }
-            let target = i64::from(target);
             if e.sound.volume == Some(target) && e.sound.volume_drag.is_none() {
                 e.sound.volume = None;
             } else {
-                if target >= 0 {
-                    if e.edl.audio().clip(target as u64).is_none() {
-                        return;
+                match target {
+                    VolumeOf::Clip(id) => {
+                        if e.edl.audio().clip(id).is_none() {
+                            return;
+                        }
+                        e.select_clip(Some(id));
                     }
-                    e.select_clip(Some(target as u64));
+                    VolumeOf::Track(id) if e.edl.audio().track(id).is_none() => return,
+                    _ => {}
                 }
                 e.sound.volume = Some(target);
             }
@@ -1080,12 +1209,7 @@ impl App {
                 drag.moved = true;
             }
             e.sound.volume_drag = Some(drag);
-            let a = e.edl.audio_mut_untracked();
-            let changed = if target < 0 {
-                a.set_original_gain(db)
-            } else {
-                a.set_gain(target as u64, db)
-            };
+            let changed = set_volume(e.edl.audio_mut_untracked(), target, db);
             if changed {
                 e.version += 1;
                 e.sound.stamp += 1;
@@ -1112,13 +1236,7 @@ impl App {
         self.with_sound(|e| {
             let Some(target) = e.sound.volume else { return };
             e.sound.volume_drag = None;
-            let done = e.edl.edit_audio(|a| {
-                if target < 0 {
-                    a.set_original_gain(0.0)
-                } else {
-                    a.set_gain(target as u64, 0.0)
-                }
-            });
+            let done = e.edl.edit_audio(|a| set_volume(a, target, 0.0));
             if done {
                 e.changed();
             }
@@ -1212,6 +1330,35 @@ impl App {
             .set_mics(ModelRc::new(VecModel::from(rows)));
     }
 
+    /// The microphone test on or off (the meter beside the microphone and in its settings).
+    pub(super) fn mic_test(&mut self, on: bool) {
+        let weak = self.ui.clone();
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        if !on {
+            e.sound.mic.stop();
+            e.sound.mic.failed = None;
+        } else if !e.sound.recording() {
+            let wake = waker(&weak);
+            e.sound.mic.start(
+                settings().mic,
+                vuna_record::microphone_permission(),
+                mictest::system_opener(),
+                wake.clone(),
+            );
+            if let Some(answer) = e.sound.mic.answer() {
+                vuna_record::request_microphone_access(move |granted| {
+                    *answer.locked() = Some(granted);
+                    wake();
+                });
+            }
+            ensure_ticker(&mut e.sound, &weak);
+        }
+        e.sound.stamp += 1;
+        self.video_edit_sync();
+    }
+
     fn choose_mic(&mut self, row: i32) {
         let device = self.front_editor().and_then(|e| {
             let list = e.sound.mics.locked().clone()?;
@@ -1223,7 +1370,32 @@ impl App {
         }
         push_settings(&self.ui());
         self.show_mics();
+        // The test follows the microphone chosen.
+        if self.front_editor().is_some_and(|e| e.sound.mic.is_on()) {
+            self.mic_test(true);
+        }
     }
+}
+
+/// Wakes the window from other threads.
+fn waker(weak: &slint::Weak<AppWindow>) -> Arc<dyn Fn() + Send + Sync> {
+    let w = weak.clone();
+    Arc::new(move || crate::app::notify::tick(&w))
+}
+
+/// The window looks at the sound often (a take runs, the microphone is tested).
+fn ensure_ticker(s: &mut Sound, weak: &slint::Weak<AppWindow>) {
+    if s.ticker.is_some() {
+        return;
+    }
+    let timer = slint::Timer::default();
+    let w = weak.clone();
+    timer.start(slint::TimerMode::Repeated, RECORD_TICK, move || {
+        if let Some(ui) = w.upgrade() {
+            ui.invoke_sync_tick();
+        }
+    });
+    s.ticker = Some(timer);
 }
 
 /// What a finished take leaves: a clip, or a word under the strip.
@@ -1232,9 +1404,10 @@ pub(super) fn finish_take(e: &mut Editor, ended: Ended) {
     e.sound.ticker = None;
     match ended {
         Ended::Clip { clip, warning } => {
-            let mut id = 0;
+            // On the armed track, else the first track free over it, else a new one.
+            let (mut id, armed) = (0, e.sound.armed);
             e.edl.edit_audio(|a| {
-                id = a.add(clip);
+                id = a.place(clip, armed);
                 true
             });
             e.changed();
@@ -1285,7 +1458,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     st.on_clip_press(move |id, edge, t| a.borrow_mut().clip_press(id, edge, f64::from(t)));
     let a = app.clone();
-    st.on_clip_drag(move |t| a.borrow_mut().clip_drag(f64::from(t)));
+    st.on_clip_drag(move |t, row| a.borrow_mut().clip_drag(f64::from(t), row));
     let a = app.clone();
     st.on_clip_release(move || a.borrow_mut().clip_release());
     let a = app.clone();
@@ -1301,7 +1474,13 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         app.video_edit_sync();
     });
     let a = app.clone();
-    st.on_open_volume(move |t| a.borrow_mut().open_volume(t));
+    st.on_open_volume(move |t| {
+        a.borrow_mut().open_volume_of(if t < 0 {
+            VolumeOf::Original
+        } else {
+            VolumeOf::Clip(t as u64)
+        })
+    });
     let a = app.clone();
     st.on_close_volume(move || a.borrow_mut().close_volume());
     let a = app.clone();
@@ -1333,9 +1512,15 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         let mut app = a.borrow_mut();
         app.show_mics();
         app.list_mics();
+        // The meter starts with the sheet when the microphone may be used without asking.
+        if vuna_record::microphone_permission() != vuna_record::MicPermission::NotDetermined {
+            app.mic_test(true);
+        }
     });
     let a = app.clone();
     st.on_mics_ready(move || a.borrow_mut().show_mics());
+    let a = app.clone();
+    st.on_mic_test(move |on| a.borrow_mut().mic_test(on));
     let a = app.clone();
     st.on_choose_mic(move |row| a.borrow_mut().choose_mic(row));
     let a = app.clone();

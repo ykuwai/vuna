@@ -1,0 +1,508 @@
+// The track headers beside the sound lanes (edit_host/video/tracks.rs fills `VideoSoundState`):
+// one row per track, lined up with its lane and scrolled with it. A row has the track for the
+// next take (the red dot; none chosen: the first free track, or a new one), the name (a double
+// click renames it), mute, solo (S: only the soloed tracks are heard) and the volume. A right
+// click, or the ⋮ button, opens its menu: rename, add a track above or below, move, delete. The
+// Original track has mute, solo and volume only. The + under the last row adds an empty track.
+
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+import { ClickArea } from "buttons.slint";
+import { PopupSurface } from "menuparts.slint";
+import { BlockArea } from "blocker.slint";
+import { VideoSoundState, EditTrack } from "videosound.slint";
+
+// A small square button with an icon or a letter, lit when on.
+component HeadButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> letter;
+    in property <bool> on;
+    in property <color> on-color: Theme.accent-fill;
+    in property <color> on-ink: Theme.on-accent;
+    in property <string> tip;
+    callback clicked(bool);
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    background: root.on ? root.on-color : ta.has-hover ? Theme.hover-strong : Theme.well;
+    if root.letter != "": Text {
+        text: root.letter;
+        color: root.on ? root.on-ink : Theme.text-muted;
+        font-size: Theme.font-caption;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.letter == "": Icon {
+        source: root.icon;
+        size: 14px;
+        colorize: root.on ? root.on-ink : Theme.text-muted;
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.tip;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.has-hover {
+                root.clicked(e.modifiers.alt || e.modifiers.meta || e.modifiers.control);
+            }
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.tip;
+    }
+}
+
+// One track's header.
+component TrackHead inherits Rectangle {
+    in property <EditTrack> track;
+    in property <int> row-index;
+    // The Original track (no arm, name, menu).
+    in property <bool> original;
+    callback focus-keys;
+    property <bool> compact: self.height < 30px;
+    background: root.track.armed ? #e5484d.transparentize(88%) : row-ta.has-hover ? Theme.well-hover : transparent;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.divider;
+    }
+    row-ta := TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && !root.original {
+                VideoSoundState.track-menu-y = self.absolute-position.y + self.mouse-y;
+                VideoSoundState.track-menu-row = root.row-index;
+                VideoSoundState.track-menu = root.track.id;
+                root.focus-keys();
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 3px;
+        alignment: stretch;
+        // The track for the next take.
+        Rectangle {
+            width: 16px;
+            visible: !root.original;
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                border-width: 1.5px;
+                border-color: root.track.armed ? #e5484d : arm-ta.has-hover ? #e5484d : Theme.text-faint;
+                background: root.track.armed ? #e5484d : transparent;
+            }
+            arm-ta := ClickArea {
+                accessible-role: button;
+                accessible-label: arm-tip.text;
+                clicked => {
+                    VideoSoundState.track-arm(root.track.id);
+                    root.focus-keys();
+                }
+            }
+            arm-tip := Tip {
+                hover: arm-ta.has-hover;
+                pressed: arm-ta.pressed;
+                text: root.track.armed ? @tr("New takes go onto this track. Click to let them go to a free track.") : @tr("Record new takes onto this track");
+            }
+        }
+        if root.original: Rectangle {
+            width: 16px;
+            Icon {
+                source: Icons.movie-outline;
+                size: 14px;
+                colorize: Theme.text-muted;
+            }
+        }
+        // The name.
+        Rectangle {
+            horizontal-stretch: 1;
+            name := Text {
+                x: 0;
+                width: parent.width;
+                text: root.original ? @tr("Original") : VideoSoundState.track-name(root.track);
+                color: root.track.heard ? Theme.text : Theme.text-muted;
+                font-size: Theme.font-small;
+                font-weight: root.original || root.track.name != "" ? 600 : 400;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            name-ta := TouchArea {
+                double-clicked => {
+                    if !root.original {
+                        VideoSoundState.rename-text = root.track.name != "" ? root.track.name : VideoSoundState.track-name(root.track);
+                        VideoSoundState.renaming-row = root.row-index;
+                        VideoSoundState.renaming = root.track.id;
+                    }
+                }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && !root.original {
+                        VideoSoundState.track-menu-y = self.absolute-position.y + self.mouse-y;
+                        VideoSoundState.track-menu-row = root.row-index;
+                        VideoSoundState.track-menu = root.track.id;
+                        root.focus-keys();
+                    }
+                }
+            }
+            Tip {
+                hover: name-ta.has-hover && !root.original;
+                pressed: name-ta.pressed;
+                text: @tr("Double click to rename");
+            }
+        }
+        HeadButton {
+            y: (parent.height - self.height) / 2;
+            icon: root.track.muted ? Icons.volume-off : Icons.volume-up;
+            on: root.track.muted;
+            on-color: Theme.danger-text;
+            on-ink: #ffffff;
+            tip: root.track.muted ? @tr("Turn this track on") : @tr("Mute this track");
+            clicked => {
+                VideoSoundState.track-mute(root.track.id);
+                root.focus-keys();
+            }
+        }
+        HeadButton {
+            y: (parent.height - self.height) / 2;
+            letter: "S";
+            on: root.track.solo;
+            on-color: #f2c94c;
+            on-ink: #1a1a1a;
+            tip: root.track.solo ? @tr("Solo off") : @tr("Solo: hear only the soloed tracks (Alt-click: only this one)");
+            clicked(only) => {
+                VideoSoundState.track-solo(root.track.id, only);
+                root.focus-keys();
+            }
+        }
+        // The volume: opens the slider.
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 40px;
+            height: 20px;
+            border-radius: 4px;
+            background: db-ta.has-hover ? Theme.hover-strong : Theme.well;
+            Text {
+                text: VideoSoundState.db-text(root.track.db);
+                color: abs(root.track.db) > 0.04 ? Theme.accent-ink : Theme.text-muted;
+                font-size: Theme.font-caption;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            db-ta := ClickArea {
+                accessible-role: button;
+                accessible-label: @tr("Volume of this track");
+                clicked => {
+                    VideoSoundState.volume-x = self.absolute-position.x + self.width / 2;
+                    VideoSoundState.track-volume(root.track.id);
+                    root.focus-keys();
+                }
+            }
+            Tip {
+                hover: db-ta.has-hover;
+                pressed: db-ta.pressed;
+                text: @tr("Volume of this track");
+            }
+        }
+        if !root.original: Rectangle {
+            width: 16px;
+            Icon {
+                source: Icons.more;
+                size: 14px;
+                colorize: more-ta.has-hover ? Theme.text : Theme.text-muted;
+            }
+            more-ta := ClickArea {
+                accessible-role: button;
+                accessible-label: @tr("Track menu");
+                clicked => {
+                    VideoSoundState.track-menu-y = self.absolute-position.y + self.height;
+                    VideoSoundState.track-menu-row = root.row-index;
+                    VideoSoundState.track-menu = VideoSoundState.track-menu == root.track.id ? -2 : root.track.id;
+                    root.focus-keys();
+                }
+            }
+        }
+        if root.original: Rectangle {
+            width: 16px;
+        }
+    }
+}
+
+// The column of headers, lined up with the strip's lanes (`EditStrip`'s geometry).
+export component TrackHeads inherits Rectangle {
+    // The strip's picture height, the Original's lane, the clip tracks' window, a track's
+    // height, the scroll and how far it can go.
+    in property <length> picture-h;
+    in property <length> original-h;
+    in property <length> tracks-y;
+    in property <length> tracks-h;
+    in property <length> track-h: 40px;
+    in property <length> scroll;
+    in property <length> max-scroll;
+    callback focus-keys;
+    border-radius: Theme.radius-small;
+    background: Theme.well-soft;
+    clip: true;
+
+    // The picture's row: what is above the sound.
+    Rectangle {
+        height: root.picture-h;
+        Icon {
+            source: Icons.movie;
+            size: 16px;
+            colorize: Theme.text-faint;
+        }
+    }
+    if root.original-h > 0: TrackHead {
+        y: root.picture-h;
+        height: root.original-h;
+        original: true;
+        row-index: -1;
+        track: {
+            id: -1,
+            name: "",
+            voice: false,
+            number: 0,
+            muted: VideoSoundState.original-muted,
+            solo: VideoSoundState.original-solo,
+            heard: VideoSoundState.original-heard,
+            db: VideoSoundState.original-db,
+            clips: 0,
+            armed: false,
+        };
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+    view := Rectangle {
+        y: root.tracks-y;
+        height: root.tracks-h;
+        clip: true;
+        // The wheel scrolls the tracks.
+        TouchArea {
+            scroll-event(e) => {
+                if root.max-scroll > 0 && e.delta-y != 0 {
+                    VideoSoundState.lanes-scroll = clamp(root.scroll - e.delta-y, 0, root.max-scroll);
+                    return accept;
+                }
+                reject
+            }
+        }
+        for t[i] in VideoSoundState.tracks: TrackHead {
+            y: i * root.track-h - root.scroll;
+            height: root.track-h;
+            track: t;
+            row-index: i;
+            focus-keys => {
+                root.focus-keys();
+            }
+        }
+        // A new empty track under the last one.
+        Rectangle {
+            y: VideoSoundState.tracks.length * root.track-h - root.scroll + 2px;
+            height: 22px;
+            x: 4px;
+            width: add-row.preferred-width + 12px;
+            border-radius: 4px;
+            background: add-ta.has-hover ? Theme.hover-strong : transparent;
+            add-row := HorizontalLayout {
+                padding-left: 4px;
+                spacing: 4px;
+                Icon {
+                    y: (parent.height - 14px) / 2;
+                    source: Icons.add;
+                    size: 14px;
+                    colorize: Theme.text-muted;
+                }
+                Text {
+                    text: @tr("Track");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                }
+            }
+            add-ta := ClickArea {
+                accessible-role: button;
+                accessible-label: @tr("Add a track");
+                clicked => {
+                    VideoSoundState.track-add(VideoSoundState.tracks.length);
+                    root.focus-keys();
+                }
+            }
+            Tip {
+                hover: add-ta.has-hover;
+                pressed: add-ta.pressed;
+                text: @tr("Add a track");
+            }
+        }
+        // The name being edited, over its row.
+        if VideoSoundState.renaming >= 0: Rectangle {
+            y: VideoSoundState.renaming-row * root.track-h - root.scroll + (root.track-h - self.height) / 2;
+            x: 20px;
+            width: parent.width - 24px;
+            height: 24px;
+            border-radius: 4px;
+            border-width: 1.5px;
+            border-color: Theme.accent-ink;
+            background: Theme.field;
+            input := TextInput {
+                x: 6px;
+                width: parent.width - 12px;
+                text <=> VideoSoundState.rename-text;
+                color: Theme.text;
+                font-size: Theme.font-small;
+                single-line: true;
+                vertical-alignment: center;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.text;
+                init => {
+                    self.focus();
+                    self.select-all();
+                }
+                accepted => {
+                    if VideoSoundState.renaming >= 0 {
+                        VideoSoundState.track-rename(VideoSoundState.renaming, self.text);
+                    }
+                    VideoSoundState.renaming = -2;
+                    root.focus-keys();
+                }
+                key-pressed(e) => {
+                    if e.text == Key.Escape {
+                        VideoSoundState.renaming = -2;
+                        root.focus-keys();
+                        return accept;
+                    }
+                    reject
+                }
+                changed has-focus => {
+                    // Clicking elsewhere keeps what was typed.
+                    if !self.has-focus && VideoSoundState.renaming >= 0 {
+                        VideoSoundState.track-rename(VideoSoundState.renaming, self.text);
+                        VideoSoundState.renaming = -2;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A row of the track menu.
+component MenuItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked <=> ta.clicked;
+    height: 32px;
+    border-radius: Theme.radius-small;
+    background: ta.has-hover && root.enabled ? Theme.hover-fill : transparent;
+    opacity: root.enabled ? 1 : 0.45;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 10px;
+        Icon {
+            y: (parent.height - 16px) / 2;
+            source: root.icon;
+            size: 16px;
+            colorize: root.danger ? Theme.danger-text : Theme.text-muted;
+        }
+        Text {
+            text: root.text;
+            color: root.danger ? Theme.danger-text : Theme.text;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+        }
+    }
+    ta := ClickArea {
+        enabled: root.enabled;
+        accessible-role: button;
+        accessible-label: root.text;
+    }
+}
+
+// The menu of the track `VideoSoundState.track-menu` (at row `track-menu-row`).
+export component TrackMenu inherits PopupSurface {
+    callback focus-keys;
+    property <EditTrack> track: VideoSoundState.tracks[VideoSoundState.track-menu-row];
+    property <int> row-index: VideoSoundState.track-menu-row;
+    property <int> rows: VideoSoundState.tracks.length;
+    // Delete was clicked once on a track with clips: the second click deletes.
+    property <bool> confirm;
+    width: 250px;
+    height: col.preferred-height;
+    BlockArea { }
+    col := VerticalLayout {
+        padding: 6px;
+        spacing: 0px;
+        MenuItem {
+            icon: Icons.edit;
+            text: @tr("Rename");
+            clicked => {
+                VideoSoundState.rename-text = root.track.name != "" ? root.track.name : VideoSoundState.track-name(root.track);
+                VideoSoundState.renaming-row = root.row-index;
+                VideoSoundState.renaming = root.track.id;
+                VideoSoundState.track-menu = -2;
+            }
+        }
+        MenuItem {
+            icon: Icons.add;
+            text: @tr("Add a track above");
+            clicked => {
+                VideoSoundState.track-add(root.row-index);
+                VideoSoundState.track-menu = -2;
+                root.focus-keys();
+            }
+        }
+        MenuItem {
+            icon: Icons.add;
+            text: @tr("Add a track below");
+            clicked => {
+                VideoSoundState.track-add(root.row-index + 1);
+                VideoSoundState.track-menu = -2;
+                root.focus-keys();
+            }
+        }
+        MenuItem {
+            icon: Icons.move-up;
+            text: @tr("Move up");
+            enabled: root.row-index > 0;
+            clicked => {
+                VideoSoundState.track-move(root.track.id, -1);
+                VideoSoundState.track-menu = -2;
+                root.focus-keys();
+            }
+        }
+        MenuItem {
+            icon: Icons.move-down;
+            text: @tr("Move down");
+            enabled: root.row-index < root.rows - 1;
+            clicked => {
+                VideoSoundState.track-move(root.track.id, 1);
+                VideoSoundState.track-menu = -2;
+                root.focus-keys();
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+        MenuItem {
+            icon: Icons.delete;
+            danger: true;
+            text: root.confirm ? @tr("Delete it with its {0} sound" | "Delete it with its {0} sounds" % root.track.clips, root.track.clips) : @tr("Delete the track");
+            clicked => {
+                if root.track.clips > 0 && !root.confirm {
+                    root.confirm = true;
+                } else {
+                    VideoSoundState.track-delete(root.track.id);
+                    VideoSoundState.track-menu = -2;
+                    root.focus-keys();
+                }
+            }
+        }
+    }
+}

@@ -21,12 +21,16 @@ use super::{Closing, EditKey, video_edit_available};
 
 /// Ending a take and writing the edit whenever the editor is left.
 mod leave;
-/// The time after the end of the video while a clip runs on.
-mod tail;
+/// Checking the microphone's level before a take.
+mod mictest;
 /// Recording a take over the dragged range (`vuna-record`).
 mod record;
 /// The clips under the picture, the take's controls, hearing the edited sound.
 mod sound;
+/// The time after the end of the video while a clip runs on.
+mod tail;
+/// The sound tracks: their header column and menu.
+mod tracks;
 use crate::app::App;
 use crate::chapter_thumbs::ChapterThumbs;
 use crate::sync::MutexExt;
@@ -974,8 +978,17 @@ impl App {
                 self.video_edit_sync();
                 return true;
             }
+            if sound.get_track_menu() != -2 {
+                sound.set_track_menu(-2);
+                return true;
+            }
             if sound.get_settings_open() {
                 sound.set_settings_open(false);
+                self.mic_test(false);
+                return true;
+            }
+            if sound.get_mic_stage() != 0 {
+                self.mic_test(false);
                 return true;
             }
         }
@@ -2150,6 +2163,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         }
     }));
     sound::wire(ui, app);
+    tracks::wire(ui, app);
     masks::wire(ui, app);
     tail::wire(ui, app);
     page::wire(ui, app);
