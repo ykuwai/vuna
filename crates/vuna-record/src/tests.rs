@@ -75,7 +75,6 @@ fn a_take_at_44_1_khz_stereo_becomes_48_khz_mono_from_the_record_start() {
         "start returns before the first beep"
     );
     assert_eq!(take.state(), TakeState::CountingIn);
-    assert_eq!(take.input_format().sample_rate, 44_100);
 
     sleep_until(tl.record_start + Duration::from_millis(400));
     assert_eq!(take.state(), TakeState::Recording);

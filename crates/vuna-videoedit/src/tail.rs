@@ -53,11 +53,6 @@ pub fn sound_end(audio: &AudioTimeline) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// How long the sound runs on past `video_end` (0 when it does not).
-pub fn tail_secs(audio: &AudioTimeline, video_end: f64) -> f64 {
-    (sound_end(audio) - video_end).max(0.0)
-}
-
 /// Where the last thing on the timeline ends: a clip that is heard or an overlay.
 pub fn timeline_end(audio: &AudioTimeline, overlays: &[OverlayClip]) -> f64 {
     sound_end(audio).max(crate::overlay::picture_end(overlays))
@@ -76,22 +71,22 @@ mod tests {
     #[test]
     fn the_tail_is_what_a_heard_clip_runs_past_the_end() {
         let mut a = AudioTimeline::default();
-        assert_eq!(tail_secs(&a, 10.0), 0.0);
+        assert_eq!(tail_secs_with(&a, &[], 10.0), 0.0);
         a.add(AudioClip::new("a.wav", 3.0, 5.0, ClipKind::Recording));
-        assert_eq!(tail_secs(&a, 10.0), 0.0);
+        assert_eq!(tail_secs_with(&a, &[], 10.0), 0.0);
         let id = a.add(AudioClip::new("b.wav", 4.0, 8.5, ClipKind::Recording));
-        assert!((tail_secs(&a, 10.0) - 2.5).abs() < 1e-9);
+        assert!((tail_secs_with(&a, &[], 10.0) - 2.5).abs() < 1e-9);
         assert!((sound_end(&a) - 12.5).abs() < 1e-9);
         // A muted clip makes no tail, nor a clip on a muted track or under another's solo.
         a.set_muted(id, true);
-        assert_eq!(tail_secs(&a, 10.0), 0.0);
+        assert_eq!(tail_secs_with(&a, &[], 10.0), 0.0);
         a.set_muted(id, false);
         let track = a.clip(id).unwrap().track;
         a.set_track_muted(track, true);
-        assert_eq!(tail_secs(&a, 10.0), 0.0);
+        assert_eq!(tail_secs_with(&a, &[], 10.0), 0.0);
         a.set_track_muted(track, false);
         a.set_original_solo(true);
-        assert_eq!(tail_secs(&a, 10.0), 0.0);
+        assert_eq!(tail_secs_with(&a, &[], 10.0), 0.0);
     }
 
     #[test]

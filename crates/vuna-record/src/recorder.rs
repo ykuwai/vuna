@@ -276,21 +276,6 @@ pub struct TakeSummary {
     pub gap_frames: u64,
 }
 
-impl TakeSummary {
-    /// How far the device's clock ran from the system's over the take (positive: the file is
-    /// longer than the time that passed), when it was measured. Nominal rate against measured
-    /// rate, times the take's length.
-    pub fn clock_drift(&self) -> Option<Duration> {
-        let measured = self.measured_device_rate?;
-        let nominal = f64::from(self.device_rate);
-        if measured <= 0.0 || nominal <= 0.0 {
-            return None;
-        }
-        let secs = self.duration.as_secs_f64() * (nominal / measured - 1.0).abs();
-        Some(Duration::from_secs_f64(secs))
-    }
-}
-
 impl Take {
     pub fn timeline(&self) -> &Timeline {
         &self.timeline
@@ -303,10 +288,6 @@ impl Take {
 
     pub fn device(&self) -> &InputDevice {
         &self.device
-    }
-
-    pub fn input_format(&self) -> &InputFormat {
-        &self.format
     }
 
     /// Why the count-in is silent, when it is.

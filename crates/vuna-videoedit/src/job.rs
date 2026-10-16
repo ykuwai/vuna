@@ -111,7 +111,8 @@ impl ExportJob {
     }
 
     /// The temporary files the export has now.
-    pub fn temp_files(&self) -> Vec<std::path::PathBuf> {
+    #[cfg(test)]
+    fn temp_files(&self) -> Vec<std::path::PathBuf> {
         self.ledger.live()
     }
 
