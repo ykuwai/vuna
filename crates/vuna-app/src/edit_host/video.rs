@@ -899,6 +899,15 @@ fn zoom_span(level: f64, total: f64) -> f64 {
     total * (least / total).powf(level.clamp(0.0, 1.0))
 }
 
+/// How far the zoom buttons move the slider: a view 1.5 times wider or narrower.
+fn zoom_step(total: f64) -> f64 {
+    let least = MIN_SPAN.min(total);
+    if total.is_nan() || total <= least {
+        return 1.0;
+    }
+    (1.5f64.ln() / (total / least).ln()).min(1.0)
+}
+
 /// Where in the view a zoom keeps its moment: the playhead's place when it is in view, else
 /// the middle.
 fn zoom_anchor(view: (f64, f64), position: f64) -> f64 {
@@ -2004,6 +2013,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_view_start(a as f32);
     st.set_view_end(b as f32);
     st.set_zoom_level(zoom_level(b - a, e.extent()) as f32);
+    st.set_zoom_step(zoom_step(e.extent()) as f32);
 
     // Only what is in view.
     let segments: Vec<EditSegment> = e
@@ -2484,6 +2494,11 @@ mod tests {
         assert_eq!(zoom_level(1.0, 1.5), 0.0);
         assert_eq!(zoom_span(0.7, 1.5), 1.5);
         // The playhead keeps its place in the view; out of view, the middle does.
+        // A button's step is a view 1.5 times as wide.
+        let f = zoom_level(60.0, total);
+        let wider = zoom_span(f - zoom_step(total), total);
+        assert!((wider / 60.0 - 1.5).abs() < 1e-9);
+        assert_eq!(zoom_step(1.0), 1.0);
         assert!((zoom_anchor((10.0, 20.0), 12.5) - 0.25).abs() < 1e-12);
         assert_eq!(zoom_anchor((10.0, 20.0), 30.0), 0.5);
     }
