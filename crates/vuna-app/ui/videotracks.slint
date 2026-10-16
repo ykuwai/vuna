@@ -7,7 +7,7 @@
 // above or below, move, delete. The Original track has mute, solo and volume only. The + under
 // the last row adds an empty track. The column's width is the user's (the strip's handle).
 
-import { Theme } from "theme.slint";
+import { Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 import { ClickArea } from "buttons.slint";
@@ -62,7 +62,6 @@ component TrackHead inherits Rectangle {
     in property <int> row-index;
     // The Original track (no arm, name, menu).
     in property <bool> original;
-    callback focus-keys;
     property <bool> compact: self.height < 30px;
     // Too narrow for the ⋮ button (the right click opens the menu all the same).
     property <bool> narrow: self.width < 190px;
@@ -72,7 +71,7 @@ component TrackHead inherits Rectangle {
         VideoSoundState.track-menu-row = root.row-index;
         VideoSoundState.track-menu = root.track.id;
         VideoSoundState.panel-opened();
-        root.focus-keys();
+        KeyFocus.focus();
     }
     background: root.track.armed ? Theme.rec.transparentize(88%) : row-ta.has-hover ? Theme.well-hover : transparent;
     Rectangle {
@@ -109,7 +108,7 @@ component TrackHead inherits Rectangle {
                 accessible-label: arm-tip.text;
                 clicked => {
                     VideoSoundState.track-arm(root.track.id);
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
             arm-tip := Tip {
@@ -168,7 +167,7 @@ component TrackHead inherits Rectangle {
             tip: root.track.muted ? @tr("Turn this track on") : @tr("Mute this track");
             clicked => {
                 VideoSoundState.track-mute(root.track.id);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         HeadButton {
@@ -184,7 +183,7 @@ component TrackHead inherits Rectangle {
                 : @tr("Solo: hear only the soloed tracks (Ctrl-click: only this one)");
             clicked(only) => {
                 VideoSoundState.track-solo(root.track.id, only);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         // The volume in percent: the pointer on it opens the slider.
@@ -197,9 +196,6 @@ component TrackHead inherits Rectangle {
             db: root.track.db;
             muted: root.track.muted;
             tip: root.original ? @tr("Volume of the original sound") : @tr("Volume of this track");
-            focus-keys => {
-                root.focus-keys();
-            }
         }
         if !root.original && !root.narrow: Rectangle {
             width: 16px;
@@ -244,7 +240,6 @@ export component TrackHeads inherits Rectangle {
     property <length> visual-h: (root.mask-rows + root.overlay-rows) * root.track-h;
     // Where the first sound track starts in the scrolled window.
     property <length> audio-top: root.visual-h - root.scroll;
-    callback focus-keys;
     border-radius: Theme.radius-small;
     background: Theme.well-soft;
     clip: true;
@@ -266,9 +261,6 @@ export component TrackHeads inherits Rectangle {
             clips: 0,
             armed: false,
         };
-        focus-keys => {
-            root.focus-keys();
-        }
     }
     view := Rectangle {
         y: root.tracks-y;
@@ -319,9 +311,6 @@ export component TrackHeads inherits Rectangle {
             height: root.track-h;
             track: t;
             row-index: i;
-            focus-keys => {
-                root.focus-keys();
-            }
         }
         // A new empty track under the last one.
         Rectangle {
@@ -352,7 +341,7 @@ export component TrackHeads inherits Rectangle {
                 accessible-label: @tr("Add a track");
                 clicked => {
                     VideoSoundState.track-add(VideoSoundState.tracks.length);
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
             Tip {
@@ -390,12 +379,12 @@ export component TrackHeads inherits Rectangle {
                         VideoSoundState.track-rename(VideoSoundState.renaming, self.text);
                     }
                     VideoSoundState.renaming = -2;
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
                 key-pressed(e) => {
                     if e.text == Key.Escape {
                         VideoSoundState.renaming = -2;
-                        root.focus-keys();
+                        KeyFocus.focus();
                         return accept;
                     }
                     reject
@@ -449,7 +438,6 @@ component MenuItem inherits Rectangle {
 
 // The menu of the track `VideoSoundState.track-menu` (at row `track-menu-row`).
 export component TrackMenu inherits Inspector {
-    callback focus-keys;
     pad: Theme.gap-s;
     gap: 0px;
     property <EditTrack> track: VideoSoundState.tracks[VideoSoundState.track-menu-row];
@@ -472,7 +460,7 @@ export component TrackMenu inherits Inspector {
         clicked => {
             VideoSoundState.track-add(root.row-index);
             VideoSoundState.track-menu = -2;
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
     MenuItem {
@@ -481,7 +469,7 @@ export component TrackMenu inherits Inspector {
         clicked => {
             VideoSoundState.track-add(root.row-index + 1);
             VideoSoundState.track-menu = -2;
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
     MenuItem {
@@ -491,7 +479,7 @@ export component TrackMenu inherits Inspector {
         clicked => {
             VideoSoundState.track-move(root.track.id, -1);
             VideoSoundState.track-menu = -2;
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
     MenuItem {
@@ -501,7 +489,7 @@ export component TrackMenu inherits Inspector {
         clicked => {
             VideoSoundState.track-move(root.track.id, 1);
             VideoSoundState.track-menu = -2;
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
     Rectangle {
@@ -518,7 +506,7 @@ export component TrackMenu inherits Inspector {
             } else {
                 VideoSoundState.track-delete(root.track.id);
                 VideoSoundState.track-menu = -2;
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }

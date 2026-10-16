@@ -24,6 +24,13 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(80);
 
 /// UI callbacks.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    // A click on a control anywhere gives the keyboard back to the player.
+    let weak = ui.as_weak();
+    ui.global::<crate::KeyFocus>().on_focus(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.invoke_focus_keys();
+        }
+    });
     app::selection::wire(ui, app);
     app::folder_tools::wire(ui, app);
     // A tip sits below its button: with a big mouse pointer it needs more room to be read.

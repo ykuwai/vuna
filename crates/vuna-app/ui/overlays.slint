@@ -6,7 +6,7 @@
 // Rust fills `OverlayState` (edit_host/video/overlays.rs) and answers its callbacks; the player
 // itself draws the videos over the picture, as the export will.
 
-import { Theme } from "theme.slint";
+import { Theme, KeyFocus } from "theme.slint";
 import { Icons } from "icons.slint";
 import { LaneBar, PictureBox, PictureBoxes, Inspector, ChoiceRow, Choice, ChoiceDivider, PanelSlider } from "videolanes.slint";
 
@@ -73,7 +73,6 @@ export component OverlayFrames inherits PictureBoxes {
 // The chosen video's panel: where it goes, how its picture fills its rectangle, its sound,
 // whether it moves, which goes over which, its opacity and its corners.
 export component OverlayInspector inherits Inspector {
-    callback focus-keys;
     width: 330px;
     ChoiceRow {
         Choice {
@@ -81,7 +80,7 @@ export component OverlayInspector inherits Inspector {
             tip: @tr("The whole picture");
             clicked => {
                 OverlayState.preset(0);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -89,7 +88,7 @@ export component OverlayInspector inherits Inspector {
             tip: @tr("The left half");
             clicked => {
                 OverlayState.preset(1);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -97,7 +96,7 @@ export component OverlayInspector inherits Inspector {
             tip: @tr("The right half");
             clicked => {
                 OverlayState.preset(2);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -105,7 +104,7 @@ export component OverlayInspector inherits Inspector {
             tip: @tr("Bottom right");
             clicked => {
                 OverlayState.preset(3);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -113,7 +112,7 @@ export component OverlayInspector inherits Inspector {
             tip: @tr("Bottom left");
             clicked => {
                 OverlayState.preset(4);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -121,7 +120,7 @@ export component OverlayInspector inherits Inspector {
             tip: @tr("Top right");
             clicked => {
                 OverlayState.preset(5);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -129,7 +128,7 @@ export component OverlayInspector inherits Inspector {
             tip: @tr("Top left");
             clicked => {
                 OverlayState.preset(6);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -140,7 +139,7 @@ export component OverlayInspector inherits Inspector {
             on: OverlayState.fit == 0;
             clicked => {
                 OverlayState.set-fit(0);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -149,7 +148,7 @@ export component OverlayInspector inherits Inspector {
             on: OverlayState.fit == 1;
             clicked => {
                 OverlayState.set-fit(1);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -158,7 +157,7 @@ export component OverlayInspector inherits Inspector {
             on: OverlayState.fit == 2;
             clicked => {
                 OverlayState.set-fit(2);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         ChoiceDivider { }
@@ -168,7 +167,7 @@ export component OverlayInspector inherits Inspector {
             on: OverlayState.sound;
             clicked => {
                 OverlayState.set-sound(!OverlayState.sound);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -177,7 +176,7 @@ export component OverlayInspector inherits Inspector {
             on: OverlayState.motion;
             clicked => {
                 OverlayState.set-motion(!OverlayState.motion);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         ChoiceDivider { }
@@ -186,7 +185,7 @@ export component OverlayInspector inherits Inspector {
             tip: @tr("Bring forward");
             clicked => {
                 OverlayState.raise(1);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -194,7 +193,7 @@ export component OverlayInspector inherits Inspector {
             tip: @tr("Send backward");
             clicked => {
                 OverlayState.raise(-1);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         ChoiceDivider { }
@@ -204,7 +203,7 @@ export component OverlayInspector inherits Inspector {
             clicked => {
                 OverlayState.menu-open = false;
                 OverlayState.delete();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -214,7 +213,7 @@ export component OverlayInspector inherits Inspector {
         value: OverlayState.opacity;
         changed(v) => {
             OverlayState.set-opacity(v);
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
     PanelSlider {
@@ -223,7 +222,7 @@ export component OverlayInspector inherits Inspector {
         value: OverlayState.radius;
         changed(v) => {
             OverlayState.set-radius(v);
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
 }

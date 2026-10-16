@@ -3,7 +3,7 @@
 // `VideoEditState` (edit_host/video.rs) and answers its callbacks. Removing a part only marks it
 // in the plan; the file itself is never changed.
 
-import { Theme } from "theme.slint";
+import { Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
@@ -198,7 +198,6 @@ component ZoomSlider inherits Rectangle {
     in property <float> value;
     in property <string> label;
     callback picked(float);
-    callback focus-keys;
     property <length> inset: 8px;
     property <length> span: root.width - 2 * root.inset;
     width: 96px;
@@ -241,7 +240,7 @@ component ZoomSlider inherits Rectangle {
                 root.pick-at(self.mouse-x);
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         moved => {
@@ -340,7 +339,6 @@ component Note inherits Text {
 
 // The sheet over the band's right end: how the export is made and why, then its progress and result.
 component ExportSheet inherits Inspector {
-    callback focus-keys;
     pad: Theme.gap-xl;
     gap: Theme.gap-m;
     width: 384px;
@@ -596,7 +594,7 @@ component ExportSheet inherits Inspector {
             pad: 28px;
             clicked => {
                 VideoEditState.reveal();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         if root.done: PillButton {
@@ -605,7 +603,7 @@ component ExportSheet inherits Inspector {
             pad: 28px;
             clicked => {
                 VideoEditState.open-result();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         if VideoEditState.job != 1: PillButton {
@@ -615,7 +613,7 @@ component ExportSheet inherits Inspector {
             pad: 28px;
             clicked => {
                 VideoEditState.close-sheet();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         if VideoEditState.job == 1: PillButton {
@@ -624,7 +622,7 @@ component ExportSheet inherits Inspector {
             pad: 28px;
             clicked => {
                 VideoEditState.cancel();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         if root.asking: PillButton {
@@ -636,7 +634,7 @@ component ExportSheet inherits Inspector {
             dim-disabled: true;
             clicked => {
                 VideoEditState.export();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -712,7 +710,6 @@ export component ExportStopConfirm inherits ModalSheet {
 
 // Shown in the band instead of the strip while the file is read or when it cannot be used.
 component BandMessage inherits Rectangle {
-    callback focus-keys;
     property <bool> tool-problem: VideoEditState.state == 3 || VideoEditState.state == 4;
     VerticalLayout {
         x: 16px;
@@ -761,7 +758,7 @@ component BandMessage inherits Rectangle {
                     selection-foreground-color: Theme.selection-text;
                     accepted => {
                         VideoEditState.set-ffmpeg-path(self.text);
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if path-input.text == "": Text {
@@ -786,7 +783,7 @@ component BandMessage inherits Rectangle {
                 pad: 24px;
                 clicked => {
                     VideoEditState.set-ffmpeg-path(path-input.text);
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
         }
@@ -846,7 +843,6 @@ component ScrollBar inherits Rectangle {
     // -1 a page back, 1 a page on.
     callback paged(int);
     callback wheel(length);
-    callback focus-keys;
     property <length> long: root.vertical ? root.height : root.width;
     property <length> thumb: min(root.long, max(root.min-thumb, root.shown * root.long));
     property <length> thumb-at: (root.long - root.thumb) * clamp(root.position, 0, 1);
@@ -879,7 +875,7 @@ component ScrollBar inherits Rectangle {
     ta := TouchArea {
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                root.focus-keys();
+                KeyFocus.focus();
                 root.grabbed = root.at() >= root.thumb-at && root.at() <= root.thumb-at + root.thumb;
                 root.grab = root.at() - root.thumb-at;
                 if !root.grabbed {
@@ -914,7 +910,6 @@ component DismissArea inherits TouchArea {
 
 // The strip: frames, the parts and the playhead.
 component EditStrip inherits Rectangle {
-    callback focus-keys;
     // The right-click menu, at these window coordinates.
     callback menu-request(length, length);
     property <float> span: max(0.001, VideoEditState.view-end - VideoEditState.view-start);
@@ -1147,10 +1142,10 @@ component EditStrip inherits Rectangle {
             // A right click on the original sound's lane: its volume (the menu is for the parts).
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && root.lane > 0 && VideoSoundState.has-original && self.mouse-y >= root.picture-h && self.mouse-y < root.picture-h + root.lane {
                 VideoSoundState.show-volume-at(0, -1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y - 6px, true);
-                root.focus-keys();
+                KeyFocus.focus();
             } else if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 VideoEditState.pick(root.t-of(self.mouse-x), 3);
-                root.focus-keys();
+                KeyFocus.focus();
                 root.menu-request(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag == 2 {
@@ -1165,7 +1160,7 @@ component EditStrip inherits Rectangle {
                 root.drag = root.choosing ? 0 : self.mouse-y < 16px ? 1 : 2;
                 root.drag-from = root.t-of(self.mouse-x);
                 VideoEditState.pick(root.t-of(self.mouse-x), e.modifiers.shift ? 2 : root.choosing ? 1 : 0);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         moved => {
@@ -1200,9 +1195,6 @@ component EditStrip inherits Rectangle {
         track-h: root.track-h;
         visual-h: root.visual-h;
         scroll: root.scroll;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 
     // The playhead over the clips too.
@@ -1227,7 +1219,7 @@ component EditStrip inherits Rectangle {
         }
         released => {
             VideoEditState.range-done();
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
     if VideoEditState.range-start >= 0: DragHandle {
@@ -1240,7 +1232,7 @@ component EditStrip inherits Rectangle {
         }
         released => {
             VideoEditState.range-done();
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
 
@@ -1263,9 +1255,6 @@ component EditStrip inherits Rectangle {
         wheel(dy) => {
             VideoSoundState.lanes-scroll = clamp(root.scroll - dy, 0, root.max-scroll);
         }
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 
     // The handle between the picture and the sound: drag to give either more height, double
@@ -1287,7 +1276,7 @@ component EditStrip inherits Rectangle {
             }
             released => {
                 VideoEditState.split-saved(VideoEditState.picture-pref);
-                root.focus-keys();
+                KeyFocus.focus();
             }
             reset => {
                 VideoEditState.picture-pref = 0px;
@@ -1321,7 +1310,7 @@ component EditStrip inherits Rectangle {
                 tip: VideoEditState.range-playing ? @tr("Pause") : @tr("Play only this part");
                 clicked => {
                     VideoEditState.play-range();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
             Tool {
@@ -1330,16 +1319,13 @@ component EditStrip inherits Rectangle {
                 key: KeyHints.edit-remove;
                 clicked => {
                     VideoEditState.toggle-selected();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
             ToolDivider {
                 y: (parent.height - self.height) / 2;
             }
             RecordTools {
-                focus-keys => {
-                    root.focus-keys();
-                }
             }
         }
     }
@@ -1347,7 +1333,6 @@ component EditStrip inherits Rectangle {
 
 // The band under the video.
 export component EditPanel inherits Rectangle {
-    callback focus-keys;
     // The band's height is dragged by its top edge: the height wanted, when dragging ends, and a
     // double click puts it back.
     callback resize(length);
@@ -1391,7 +1376,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.can-undo;
             clicked => {
                 VideoEditState.undo();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Tool {
@@ -1401,7 +1386,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.can-redo;
             clicked => {
                 VideoEditState.redo();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Rectangle {
@@ -1415,7 +1400,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 VideoEditState.split();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         // With no part chosen it acts on the one under the playhead.
@@ -1426,7 +1411,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 VideoEditState.toggle-selected();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         // A mask over part of the picture, from the playhead (masks.slint).
@@ -1436,7 +1421,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 MaskState.add();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Rectangle {
@@ -1461,7 +1446,7 @@ export component EditPanel inherits Rectangle {
                     VideoSoundState.settings-open = false;
                     VideoSoundState.record();
                 }
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         // The microphone's settings, beside it.
@@ -1477,7 +1462,7 @@ export component EditPanel inherits Rectangle {
                 if VideoSoundState.settings-open {
                     VideoSoundState.open-settings();
                 }
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Tool {
@@ -1486,7 +1471,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 VideoSoundState.add-sound();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         // A video over the picture from the playhead (overlays.slint).
@@ -1496,7 +1481,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 OverlayState.add();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Rectangle {
@@ -1510,7 +1495,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 VideoEditState.prev-frame();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         if root.width >= 760px: Tool {
@@ -1520,7 +1505,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 VideoEditState.next-frame();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         if root.width >= 700px: Rectangle {
@@ -1534,7 +1519,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready && VideoEditState.changed;
             clicked => {
                 VideoEditState.preview();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Text {
@@ -1556,7 +1541,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.zoom-level > 0.001;
             clicked => {
                 VideoEditState.zoom-to(VideoEditState.zoom-level - VideoEditState.zoom-step);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         if root.width >= 920px: ZoomSlider {
@@ -1565,9 +1550,6 @@ export component EditPanel inherits Rectangle {
             picked(v) => {
                 VideoEditState.zoom-to(v);
             }
-            focus-keys => {
-                root.focus-keys();
-            }
         }
         if root.width >= 920px: Tool {
             icon: Icons.zoom-in;
@@ -1575,7 +1557,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.zoom-level < 0.999;
             clicked => {
                 VideoEditState.zoom-to(VideoEditState.zoom-level + VideoEditState.zoom-step);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Rectangle {
@@ -1592,7 +1574,7 @@ export component EditPanel inherits Rectangle {
             dim-disabled: true;
             clicked => {
                 VideoEditState.open-sheet();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Rectangle {
@@ -1604,7 +1586,7 @@ export component EditPanel inherits Rectangle {
             key: KeyHints.edit;
             clicked => {
                 VideoEditState.close();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -1650,9 +1632,6 @@ export component EditPanel inherits Rectangle {
         max-scroll: strip.max-scroll;
         mask-rows: root.mask-lanes;
         overlay-rows: root.overlay-lanes;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 
     strip := EditStrip {
@@ -1662,9 +1641,6 @@ export component EditPanel inherits Rectangle {
         height: parent.height - self.y - 12px - 20px;
         visible: VideoEditState.state == 1;
         visual-rows: root.lane-rows;
-        focus-keys => {
-            root.focus-keys();
-        }
         menu-request(x, y) => {
             root.menu-request(x, y);
         }
@@ -1714,9 +1690,6 @@ export component EditPanel inherits Rectangle {
                 remove-key(id, i) => {
                     MaskState.remove-key(id, i);
                 }
-                focus-keys => {
-                    root.focus-keys();
-                }
             }
             if root.overlay-lanes > 0: LaneBars {
                 y: root.mask-lanes * strip.track-h - strip.scroll;
@@ -1745,27 +1718,18 @@ export component EditPanel inherits Rectangle {
                     OverlayState.menu-y = y;
                     OverlayState.menu-open = true;
                 }
-                focus-keys => {
-                    root.focus-keys();
-                }
             }
         }
     }
     if MaskState.has-selected && !VideoEditState.sheet-open: MaskInspector {
         x: 12px;
         y: -self.height - 8px;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 
     // The chosen video's panel (above the band, or at the pointer after a right click on its bar).
     if OverlayState.has-selected && !VideoEditState.sheet-open && !OverlayState.menu-open: OverlayInspector {
         x: 12px;
         y: -self.height - 8px;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
     if OverlayState.has-selected && OverlayState.menu-open: DismissArea {
         x: -root.absolute-position.x;
@@ -1777,9 +1741,6 @@ export component EditPanel inherits Rectangle {
     if OverlayState.has-selected && OverlayState.menu-open: OverlayInspector {
         x: clamp(OverlayState.menu-x - root.absolute-position.x - 16px, 4px, root.width - self.width - 4px);
         y: max(4px - root.absolute-position.y, OverlayState.menu-y - root.absolute-position.y - self.height - 6px);
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 
     // The bar under the strip: where the view is when zoomed in.
@@ -1801,9 +1762,6 @@ export component EditPanel inherits Rectangle {
         }
         wheel(d) => {
             VideoEditState.scroll(-d / max(1px, strip.width) * 0.5);
-        }
-        focus-keys => {
-            root.focus-keys();
         }
     }
 
@@ -1829,7 +1787,7 @@ export component EditPanel inherits Rectangle {
             }
             released => {
                 VideoEditState.head-saved(VideoEditState.head-pref);
-                root.focus-keys();
+                KeyFocus.focus();
             }
             reset => {
                 VideoEditState.head-pref = 0px;
@@ -1843,9 +1801,6 @@ export component EditPanel inherits Rectangle {
     if VideoSoundState.rec-stage != 0: RecordChip {
         x: min(tools.x + mic.x + mic.width + 4px, root.width - self.width - 8px);
         y: tools.y + (tools.height - self.height) / 2;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 
     // An edit that cannot be written says so for as long as that lasts.
@@ -1872,9 +1827,6 @@ export component EditPanel inherits Rectangle {
     if VideoSoundState.volume-target != -2: VolumePopover {
         x: clamp(VideoSoundState.volume-x - root.absolute-position.x - self.width / 2, 4px, parent.width - self.width - 4px);
         y: max(4px - root.absolute-position.y, VideoSoundState.volume-y - root.absolute-position.y - self.height - 3px);
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 
     if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length: DismissArea {
@@ -1887,18 +1839,12 @@ export component EditPanel inherits Rectangle {
     if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length: TrackMenu {
         x: 12px + 24px;
         y: max(-self.height - 8px, min(VideoSoundState.track-menu-y - root.absolute-position.y, root.height - self.height - 4px));
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 
     // Above the microphone's buttons, which open it.
     if VideoSoundState.settings-open: SoundSettings {
         x: clamp(tools.x + mic.x - 12px, 4px, parent.width - self.width - 4px);
         y: -self.height - 8px;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 
     // What I and O do, and what is pending.
@@ -1919,16 +1865,10 @@ export component EditPanel inherits Rectangle {
         y: strip.y;
         width: strip.width;
         height: strip.height;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 
     if VideoEditState.sheet-open: ExportSheet {
         x: parent.width - self.width - 12px;
         y: -self.height - 8px;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 }

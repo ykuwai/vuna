@@ -6,6 +6,7 @@
 // What the player says (Rust, `view::publish_video`) goes into `VideoView`; what the user does
 // goes out through `VideoActions` (Rust, `window/videoactions.rs`).
 
+import { KeyFocus } from "theme.slint";
 import { ControlBar } from "controlbar.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
 import { Segment } from "seekbar.slint";
@@ -132,7 +133,6 @@ export component VideoStage inherits Rectangle {
     in property <bool> ambient-active;
     // A card with a button to close the tab, as opposed to a layer that has none to close.
     in property <bool> can-close: true;
-    callback focus-keys;
 
     if root.drawn: Image {
         x: 0;
@@ -172,7 +172,7 @@ export component VideoStage inherits Rectangle {
         can-close: root.can-close;
         reveal => {
             VideoActions.reveal-failed();
-            root.focus-keys();
+            KeyFocus.focus();
         }
         close-tab => {
             VideoActions.close-failed();
@@ -206,7 +206,6 @@ export component VideoControls inherits Rectangle {
     out property <bool> scrubbing: bar.scrubbing;
     out property <float> bar-opacity: bar.opacity;
     // Keys go back to the player after a click on a control.
-    callback focus-keys;
     // A click on the bar's own ground: the host decides what it does to the video.
     callback video-clicked;
     callback toggle-list(int);
@@ -247,9 +246,6 @@ export component VideoControls inherits Rectangle {
         panel-tab: root.panel-tab;
         settings-open <=> VideoView.settings-open;
         settings-page <=> VideoView.settings-page;
-        focus-keys => {
-            root.focus-keys();
-        }
         video-clicked => {
             root.video-clicked();
         }
@@ -329,11 +325,11 @@ export component VideoControls inherits Rectangle {
         loop-file: VideoView.loop-file;
         toggle-loop => {
             VideoActions.toggle-loop();
-            root.focus-keys();
+            KeyFocus.focus();
         }
         pick(page, index) => {
             VideoActions.settings-pick(page, index);
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
 }

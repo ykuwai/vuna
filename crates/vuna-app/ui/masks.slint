@@ -6,7 +6,7 @@
 // Rust fills `MaskState` (edit_host/video/masks.rs) and answers its callbacks; the player itself
 // draws the masks over the video, as the export will.
 
-import { Theme } from "theme.slint";
+import { Theme, KeyFocus } from "theme.slint";
 import { Icons } from "icons.slint";
 import { LaneBar, PictureBox, PictureBoxes, Inspector, ChoiceRow, Choice, ChoiceDivider, PanelSlider } from "videolanes.slint";
 
@@ -62,7 +62,6 @@ export global MaskState {
 // The masks' boxes over the video, and the colour picker: while it is on, a click on the picture
 // picks the colour there.
 export component MaskOverlay inherits Rectangle {
-    callback focus-keys;
     boxes := PictureBoxes {
         boxes: MaskState.boxes;
         aspect: MaskState.aspect;
@@ -73,9 +72,6 @@ export component MaskOverlay inherits Rectangle {
         moved(id, x, y, w, h) => {
             MaskState.moved(id, x, y, w, h);
         }
-        focus-keys => {
-            root.focus-keys();
-        }
     }
     if MaskState.picking: TouchArea {
         x: boxes.px;
@@ -85,7 +81,7 @@ export component MaskOverlay inherits Rectangle {
         mouse-cursor: MouseCursor.crosshair;
         clicked => {
             MaskState.picked(self.mouse-x / boxes.pw, self.mouse-y / boxes.ph);
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
     if MaskState.picking: Rectangle {
@@ -107,7 +103,6 @@ export component MaskOverlay inherits Rectangle {
 
 // The chosen mask's panel, above the band: its style, its shape, how strong it is or its colour.
 export component MaskInspector inherits Inspector {
-    callback focus-keys;
     ChoiceRow {
         Choice {
             icon: Icons.mask-mosaic;
@@ -115,7 +110,7 @@ export component MaskInspector inherits Inspector {
             on: MaskState.kind == 0;
             clicked => {
                 MaskState.set-kind(0);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -124,7 +119,7 @@ export component MaskInspector inherits Inspector {
             on: MaskState.kind == 1;
             clicked => {
                 MaskState.set-kind(1);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -133,7 +128,7 @@ export component MaskInspector inherits Inspector {
             on: MaskState.kind == 2;
             clicked => {
                 MaskState.set-kind(2);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         ChoiceDivider { }
@@ -143,7 +138,7 @@ export component MaskInspector inherits Inspector {
             on: MaskState.shape == 0;
             clicked => {
                 MaskState.set-shape(0);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -152,7 +147,7 @@ export component MaskInspector inherits Inspector {
             on: MaskState.shape == 1;
             clicked => {
                 MaskState.set-shape(1);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Choice {
@@ -161,7 +156,7 @@ export component MaskInspector inherits Inspector {
             on: MaskState.shape == 2;
             clicked => {
                 MaskState.set-shape(2);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         ChoiceDivider { }
@@ -170,7 +165,7 @@ export component MaskInspector inherits Inspector {
             tip: @tr("Remove this mask");
             clicked => {
                 MaskState.delete();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -184,7 +179,7 @@ export component MaskInspector inherits Inspector {
         }
         changed(v) => {
             MaskState.set-strength(v, true);
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
     if MaskState.kind == 2: HorizontalLayout {
@@ -224,7 +219,7 @@ export component MaskInspector inherits Inspector {
                 accessible-label: @tr("Colour, as #RRGGBB or R, G, B");
                 accepted => {
                     MaskState.set-hex(self.text);
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
         }
@@ -235,7 +230,7 @@ export component MaskInspector inherits Inspector {
         value: MaskState.opacity;
         changed(v) => {
             MaskState.set-opacity(v);
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
     if MaskState.mirrored: Text {
