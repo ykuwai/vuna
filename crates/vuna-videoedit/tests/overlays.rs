@@ -906,7 +906,7 @@ fn assert_flash_and_beep(ff: &Ffmpeg, case: &Case, precision: Precision) {
     assert_in_step(case);
     // The flash: the first frame whose rectangle is bright.
     let frames: Vec<usize> = (170..190).collect();
-    let (w, h, b) = gray_frames(&ff, &case.result.path, &frames);
+    let (w, h, b) = gray_frames(ff, &case.result.path, &frames);
     let inner = Rect::new(0.65, 0.65, 0.2, 0.2);
     let lit = frames
         .iter()
@@ -917,7 +917,7 @@ fn assert_flash_and_beep(ff: &Ffmpeg, case: &Case, precision: Precision) {
     let seen = lit as f64 / FPS;
     // The beep: the first loud sample.
     let pcm = ffmpeg_out(
-        &ff,
+        ff,
         &[
             "-i",
             s(&case.result.path),
