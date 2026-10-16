@@ -829,6 +829,125 @@ component RangeHandle inherits TouchArea {
     }
 }
 
+// A handle dragged to set a length: the length at the press plus how far the pointer went
+// (`sign` -1 when dragging up or left makes it longer). Let go to keep it, a double click for the
+// default.
+component DragHandle inherits TouchArea {
+    in property <bool> horizontal;
+    in property <length> value;
+    in property <float> sign: 1;
+    callback dragged(length);
+    callback released;
+    callback reset;
+    property <length> from-value;
+    property <length> from;
+    property <bool> active;
+    function at() -> length {
+        return root.horizontal ? root.absolute-position.x + root.mouse-x : root.absolute-position.y + root.mouse-y;
+    }
+    mouse-cursor: root.horizontal ? MouseCursor.ew-resize : MouseCursor.ns-resize;
+    pointer-event(e) => {
+        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            root.active = true;
+            root.from-value = root.value;
+            root.from = root.at();
+        }
+        if root.active && ((e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel) {
+            root.active = false;
+            root.released();
+        }
+    }
+    moved => {
+        if self.pressed && root.active {
+            root.dragged(root.from-value + root.sign * (root.at() - root.from));
+        }
+    }
+    double-clicked => {
+        root.active = false;
+        root.reset();
+    }
+}
+
+// A scroll bar, 6 px thick at rest and 12 px under the pointer, in a 14 px strip to take hold
+// of: the thumb is dragged, a click beside it pages, the wheel over it scrolls.
+component ScrollBar inherits Rectangle {
+    in property <bool> vertical;
+    // How much of the whole is shown, and where it is (0 to 1 of what can scroll).
+    in property <float> shown;
+    in property <float> position;
+    in property <length> min-thumb: 24px;
+    // Over the picture (light on dark), else on the band.
+    in property <bool> over;
+    callback scrolled(float);
+    // -1 a page back, 1 a page on.
+    callback paged(int);
+    callback wheel(length);
+    callback focus-keys;
+    property <length> long: root.vertical ? root.height : root.width;
+    property <length> thumb: min(root.long, max(root.min-thumb, root.shown * root.long));
+    property <length> thumb-at: (root.long - root.thumb) * clamp(root.position, 0, 1);
+    property <length> thick: ta.has-hover || ta.pressed ? 12px : 6px;
+    property <length> grab;
+    property <bool> grabbed;
+    function at() -> length {
+        return root.vertical ? ta.mouse-y : ta.mouse-x;
+    }
+    Rectangle {
+        x: root.vertical ? root.width - self.width - 1px : 0;
+        y: root.vertical ? 0 : (root.height - self.height) / 2;
+        width: root.vertical ? root.thick : root.width;
+        height: root.vertical ? root.height : root.thick;
+        border-radius: root.thick / 2;
+        background: root.over ? Theme.over-field : Theme.well;
+        opacity: root.over && root.thick < 12px ? 0 : 1;
+        animate width, height { duration: 90ms; }
+    }
+    Rectangle {
+        x: root.vertical ? root.width - self.width - 1px : root.thumb-at;
+        y: root.vertical ? root.thumb-at : (root.height - self.height) / 2;
+        width: root.vertical ? root.thick : root.thumb;
+        height: root.vertical ? root.thumb : root.thick;
+        border-radius: root.thick / 2;
+        background: root.over ? Theme.over-fg : root.thick > 6px ? Theme.text-faint : Theme.scroll-thumb;
+        opacity: !root.over ? 1 : root.thick > 6px ? 0.85 : 0.45;
+        animate width, height { duration: 90ms; }
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.focus-keys();
+                root.grabbed = root.at() >= root.thumb-at && root.at() <= root.thumb-at + root.thumb;
+                root.grab = root.at() - root.thumb-at;
+                if !root.grabbed {
+                    root.paged(root.at() < root.thumb-at ? -1 : 1);
+                }
+            }
+            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                root.grabbed = false;
+            }
+        }
+        moved => {
+            if self.pressed && root.grabbed {
+                root.scrolled((root.at() - root.grab) / max(1px, root.long - root.thumb));
+            }
+        }
+        scroll-event(e) => {
+            if root.vertical && e.delta-y == 0 {
+                return reject;
+            }
+            root.wheel(root.vertical || e.delta-x == 0 ? e.delta-y : e.delta-x);
+            accept
+        }
+    }
+}
+
+// Over the whole window (placed at its corner) while a panel opened at the pointer is up: a click
+// beside the panel closes it.
+component DismissArea inherits TouchArea {
+    width: 10000px;
+    height: 10000px;
+}
+
 // The strip: frames, the parts and the playhead.
 component EditStrip inherits Rectangle {
     callback focus-keys;
@@ -863,10 +982,6 @@ component EditStrip inherits Rectangle {
     property <length> content-h: root.rows * root.track-h + 26px;
     out property <length> max-scroll: max(0px, root.content-h - root.tracks-h);
     out property <length> scroll: clamp(VideoSoundState.lanes-scroll, 0px, root.max-scroll);
-    // The divider being dragged: where the pointer and the picture's height were at the press.
-    property <bool> splitting;
-    property <length> split-from;
-    property <length> split-h;
     function x-of(t: float) -> length {
         return (t - VideoEditState.view-start) / root.span * root.width;
     }
@@ -1170,68 +1285,27 @@ component EditStrip inherits Rectangle {
         }
     }
 
-    // The clip tracks' scroll bar, when they do not all fit: 6 px thick at rest and 12 px under
-    // the pointer, with a 14 px strip to take hold of. The thumb is dragged, a click on the
-    // rest of the bar pages, and the wheel over the tracks scrolls too.
-    if root.max-scroll > 0: Rectangle {
-        property <length> thumb: max(24px, root.tracks-h * root.tracks-h / max(1px, root.content-h));
-        property <length> thumb-y: (root.tracks-h - self.thumb) * root.scroll / max(1px, root.max-scroll);
-        property <length> drag-from;
-        property <length> scroll-from;
-        property <bool> grabbed;
-        property <bool> big: bar-ta.has-hover || bar-ta.pressed;
+    // The clip tracks' scroll bar, when they do not all fit.
+    if root.max-scroll > 0: ScrollBar {
+        vertical: true;
+        over: true;
         x: root.width - 14px;
         width: 14px;
         y: root.tracks-y;
         height: root.tracks-h;
-        Rectangle {
-            x: parent.width - self.width - 1px;
-            width: parent.big ? 12px : 6px;
-            background: Theme.over-field;
-            border-radius: self.width / 2;
-            opacity: parent.big ? 1 : 0;
-            animate width { duration: 90ms; }
+        shown: root.tracks-h / max(1px, root.content-h);
+        position: root.scroll / max(1px, root.max-scroll);
+        scrolled(f) => {
+            VideoSoundState.lanes-scroll = clamp(f * root.max-scroll, 0, root.max-scroll);
         }
-        Rectangle {
-            x: parent.width - self.width - 1px;
-            y: parent.thumb-y;
-            width: parent.big ? 12px : 6px;
-            height: parent.thumb;
-            border-radius: self.width / 2;
-            background: Theme.over-fg;
-            opacity: parent.big ? 0.85 : 0.45;
-            animate width { duration: 90ms; }
+        paged(d) => {
+            VideoSoundState.lanes-scroll = clamp(root.scroll + d * root.tracks-h * 0.9, 0, root.max-scroll);
         }
-        bar-ta := TouchArea {
-            mouse-cursor: MouseCursor.default;
-            pointer-event(e) => {
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    root.focus-keys();
-                    if self.mouse-y >= parent.thumb-y && self.mouse-y <= parent.thumb-y + parent.thumb {
-                        parent.grabbed = true;
-                        parent.drag-from = self.absolute-position.y + self.mouse-y;
-                        parent.scroll-from = root.scroll;
-                    } else {
-                        parent.grabbed = false;
-                        VideoSoundState.lanes-scroll = clamp(root.scroll + (self.mouse-y < parent.thumb-y ? -1 : 1) * root.tracks-h * 0.9, 0, root.max-scroll);
-                    }
-                }
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
-                    parent.grabbed = false;
-                }
-            }
-            moved => {
-                if self.pressed && parent.grabbed {
-                    VideoSoundState.lanes-scroll = clamp(parent.scroll-from + (self.absolute-position.y + self.mouse-y - parent.drag-from) * root.max-scroll / max(1px, root.tracks-h - parent.thumb), 0, root.max-scroll);
-                }
-            }
-            scroll-event(e) => {
-                if e.delta-y != 0 {
-                    VideoSoundState.lanes-scroll = clamp(root.scroll - e.delta-y, 0, root.max-scroll);
-                    return accept;
-                }
-                reject
-            }
+        wheel(dy) => {
+            VideoSoundState.lanes-scroll = clamp(root.scroll - dy, 0, root.max-scroll);
+        }
+        focus-keys => {
+            root.focus-keys();
         }
     }
 
@@ -1245,29 +1319,18 @@ component EditStrip inherits Rectangle {
             height: 3px;
             border-radius: 1.5px;
             background: Theme.over-fg;
-            opacity: split-ta.has-hover || root.splitting ? 0.9 : 0.35;
+            opacity: split.has-hover || split.pressed ? 0.9 : 0.35;
         }
-        split-ta := TouchArea {
-            mouse-cursor: MouseCursor.ns-resize;
-            pointer-event(e) => {
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    root.splitting = true;
-                    root.split-from = self.absolute-position.y + self.mouse-y;
-                    root.split-h = root.picture-h;
-                    root.focus-keys();
-                }
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.splitting {
-                    root.splitting = false;
-                    VideoEditState.split-saved(VideoEditState.picture-pref);
-                }
+        split := DragHandle {
+            value: root.picture-h;
+            dragged(h) => {
+                VideoEditState.picture-pref = clamp(h, 48px, root.picture-max);
             }
-            moved => {
-                if self.pressed && root.splitting {
-                    VideoEditState.picture-pref = clamp(root.split-h + (self.absolute-position.y + self.mouse-y - root.split-from), 48px, root.picture-max);
-                }
+            released => {
+                VideoEditState.split-saved(VideoEditState.picture-pref);
+                root.focus-keys();
             }
-            double-clicked => {
-                root.splitting = false;
+            reset => {
                 VideoEditState.picture-pref = 0px;
                 VideoEditState.split-saved(0px);
             }
@@ -1588,11 +1651,9 @@ export component EditPanel inherits Rectangle {
     }
 
     // The top edge, a handle for the height. A small grip says so without taking room.
-    handle := Rectangle {
+    Rectangle {
         y: 0;
         height: 8px;
-        property <length> start-height;
-        property <length> start-y;
         Rectangle {
             width: 36px;
             height: 3px;
@@ -1601,23 +1662,16 @@ export component EditPanel inherits Rectangle {
             background: grip.has-hover || grip.pressed ? Theme.accent-ink : Theme.text-faint;
             opacity: grip.has-hover || grip.pressed ? 1 : 0.5;
         }
-        grip := TouchArea {
-            mouse-cursor: MouseCursor.ns-resize;
-            pointer-event(e) => {
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    handle.start-height = root.height;
-                    handle.start-y = self.absolute-position.y + self.mouse-y;
-                }
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
-                    root.resized();
-                }
+        grip := DragHandle {
+            value: root.height;
+            sign: -1;
+            dragged(h) => {
+                root.resize(h);
             }
-            moved => {
-                if self.pressed {
-                    root.resize(handle.start-height + handle.start-y - (self.absolute-position.y + self.mouse-y));
-                }
+            released => {
+                root.resized();
             }
-            double-clicked => {
+            reset => {
                 root.reset-height();
             }
         }
@@ -1754,12 +1808,9 @@ export component EditPanel inherits Rectangle {
             root.focus-keys();
         }
     }
-    if OverlayState.has-selected && OverlayState.menu-open: TouchArea {
-        // A click outside the panel closes it.
+    if OverlayState.has-selected && OverlayState.menu-open: DismissArea {
         x: -root.absolute-position.x;
-        y: -root.absolute-position.y - 2000px;
-        width: 10000px;
-        height: 10000px;
+        y: -root.absolute-position.y;
         clicked => {
             OverlayState.menu-open = false;
         }
@@ -1772,70 +1823,34 @@ export component EditPanel inherits Rectangle {
         }
     }
 
-    // The bar under the strip: where the view is when zoomed in. 6 px thick at rest and 12 px
-    // under the pointer, in a 14 px strip. The thumb is dragged, a click beside it pages.
-    if VideoEditState.state == 1 && VideoEditState.view-end - VideoEditState.view-start < VideoEditState.duration - 0.001: Rectangle {
+    // The bar under the strip: where the view is when zoomed in.
+    if VideoEditState.state == 1 && VideoEditState.view-end - VideoEditState.view-start < VideoEditState.duration - 0.001: ScrollBar {
         property <float> total: max(0.001, VideoEditState.duration);
         property <float> span: VideoEditState.view-end - VideoEditState.view-start;
-        property <length> thumb-w: min(self.width, max(28px, self.span / self.total * self.width));
-        property <length> thumb-x: VideoEditState.view-start / max(0.001, self.total - self.span) * (self.width - self.thumb-w);
-        property <length> grab;
-        property <bool> grabbed;
-        property <bool> big: hbar-ta.has-hover || hbar-ta.pressed;
         x: strip.x;
         width: strip.width;
         y: strip.y + strip.height + 2px;
         height: 14px;
-        Rectangle {
-            y: (parent.height - self.height) / 2;
-            height: parent.big ? 12px : 6px;
-            border-radius: self.height / 2;
-            background: Theme.well;
-            animate height { duration: 90ms; }
+        min-thumb: 28px;
+        shown: self.span / self.total;
+        position: VideoEditState.view-start / max(0.001, self.total - self.span);
+        scrolled(f) => {
+            VideoEditState.view-to(f * (self.total - self.span));
         }
-        Rectangle {
-            x: parent.thumb-x;
-            y: (parent.height - self.height) / 2;
-            width: parent.thumb-w;
-            height: parent.big ? 12px : 6px;
-            border-radius: self.height / 2;
-            background: parent.big ? Theme.text-faint : Theme.scroll-thumb;
-            animate height { duration: 90ms; }
+        paged(d) => {
+            VideoEditState.scroll(d * 0.9);
         }
-        hbar-ta := TouchArea {
-            pointer-event(e) => {
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    root.focus-keys();
-                    if self.mouse-x >= parent.thumb-x && self.mouse-x <= parent.thumb-x + parent.thumb-w {
-                        parent.grabbed = true;
-                        parent.grab = self.mouse-x - parent.thumb-x;
-                    } else {
-                        parent.grabbed = false;
-                        VideoEditState.scroll(self.mouse-x < parent.thumb-x ? -0.9 : 0.9);
-                    }
-                }
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
-                    parent.grabbed = false;
-                }
-            }
-            moved => {
-                if self.pressed && parent.grabbed {
-                    VideoEditState.view-to((self.mouse-x - parent.grab) / max(1px, parent.width - parent.thumb-w) * (parent.total - parent.span));
-                }
-            }
-            scroll-event(e) => {
-                VideoEditState.scroll((e.delta-x != 0 ? -e.delta-x : -e.delta-y) / max(1px, strip.width) * 0.5);
-                accept
-            }
+        wheel(d) => {
+            VideoEditState.scroll(-d / max(1px, strip.width) * 0.5);
+        }
+        focus-keys => {
+            root.focus-keys();
         }
     }
 
     // The border between the headers and the strip: dragged to make the column wider or
     // narrower, a double click for the usual width.
     if root.head-w > 0: Rectangle {
-        property <length> start-w;
-        property <length> start-x;
-        property <bool> active: col-ta.has-hover || col-ta.pressed;
         x: 12px + root.head-w - 9px;
         width: 10px;
         y: strip.y;
@@ -1845,26 +1860,19 @@ export component EditPanel inherits Rectangle {
             width: 2px;
             border-radius: 1px;
             background: Theme.accent-ink;
-            opacity: parent.active ? 0.9 : 0;
+            opacity: col.has-hover || col.pressed ? 0.9 : 0;
         }
-        col-ta := TouchArea {
-            mouse-cursor: MouseCursor.ew-resize;
-            pointer-event(e) => {
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    parent.start-w = root.head-col;
-                    parent.start-x = self.absolute-position.x + self.mouse-x;
-                    root.focus-keys();
-                }
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
-                    VideoEditState.head-saved(VideoEditState.head-pref);
-                }
+        col := DragHandle {
+            horizontal: true;
+            value: root.head-col;
+            dragged(w) => {
+                VideoEditState.head-pref = clamp(w, 150px, 320px);
             }
-            moved => {
-                if self.pressed {
-                    VideoEditState.head-pref = clamp(parent.start-w + (self.absolute-position.x + self.mouse-x - parent.start-x), 150px, 320px);
-                }
+            released => {
+                VideoEditState.head-saved(VideoEditState.head-pref);
+                root.focus-keys();
             }
-            double-clicked => {
+            reset => {
                 VideoEditState.head-pref = 0px;
                 VideoEditState.head-saved(0px);
             }
@@ -1910,12 +1918,9 @@ export component EditPanel inherits Rectangle {
         }
     }
 
-    if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length: TouchArea {
-        // A click outside the menu closes it.
+    if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length: DismissArea {
         x: -root.absolute-position.x;
-        y: -root.absolute-position.y - 2000px;
-        width: 10000px;
-        height: 10000px;
+        y: -root.absolute-position.y;
         clicked => {
             VideoSoundState.track-menu = -2;
         }
