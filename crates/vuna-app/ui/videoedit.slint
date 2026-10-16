@@ -325,84 +325,6 @@ component AdvancedRow inherits Rectangle {
     }
 }
 
-// One side of the used / unused switch.
-component PartSide inherits Rectangle {
-    in property <string> text;
-    in property <image> icon;
-    in property <bool> on;
-    in property <bool> enabled: true;
-    // The fill when this side is the chosen one.
-    in property <color> fill;
-    in property <color> ink;
-    callback clicked <=> ta.clicked;
-    width: row.preferred-width + 24px;
-    border-radius: self.height / 2;
-    background: root.on ? root.fill : root.enabled && ta.has-hover ? Theme.hover-strong : transparent;
-    row := HorizontalLayout {
-        alignment: center;
-        spacing: 5px;
-        Icon {
-            source: root.icon;
-            size: 16px;
-            y: (parent.height - 16px) / 2;
-            colorize: root.on ? root.ink : Theme.text-muted;
-        }
-        Text {
-            text: root.text;
-            color: root.on ? root.ink : Theme.text-muted;
-            font-size: Theme.font-label;
-            font-weight: root.on ? 600 : 400;
-            vertical-alignment: center;
-        }
-    }
-    ta := ClickArea {
-        enabled: root.enabled;
-        accessible-role: button;
-        accessible-label: root.text;
-    }
-}
-
-// Whether the chosen part ends up in the copy. The used side is the accent, as the kept parts of
-// the strip are; the unused side is dark, as the dimmed parts of the strip are.
-component PartToggle inherits Rectangle {
-    in property <bool> enabled: true;
-    in property <bool> used: true;
-    callback use-part;
-    callback skip-part;
-    height: 30px;
-    width: row.preferred-width + 4px;
-    border-radius: self.height / 2;
-    border-width: 1px;
-    border-color: Theme.outline;
-    opacity: root.enabled ? 1 : 0.45;
-    row := HorizontalLayout {
-        padding: 2px;
-        spacing: 2px;
-        PartSide {
-            text: @tr("Use");
-            icon: Icons.check;
-            on: root.used && root.enabled;
-            enabled: root.enabled;
-            fill: Theme.accent-fill;
-            ink: Theme.on-accent;
-            clicked => {
-                root.use-part();
-            }
-        }
-        PartSide {
-            text: @tr("Do not use");
-            icon: Icons.close;
-            on: !root.used && root.enabled;
-            enabled: root.enabled;
-            fill: Theme.chip-selected;
-            ink: Theme.chip-selected-text;
-            clicked => {
-                root.skip-part();
-            }
-        }
-    }
-}
-
 // A label on a part of the strip, on a small dark or accent plate so it reads over any picture.
 component PartLabel inherits Rectangle {
     in property <string> text;
@@ -602,6 +524,7 @@ component ExportSheet inherits PopupSurface {
                     : VideoEditState.job-error == 4 ? @tr("Nothing is kept.")
                     : VideoEditState.job-error == 5 ? @tr("ffmpeg was not found.")
                     : VideoEditState.job-error == 6 ? @tr("A video placed over the picture is missing: {0}", VideoEditState.detail)
+                    : VideoEditState.job-error == 7 ? @tr("A sound file of the edit is missing: {0}. Put it back or delete its clip.", VideoEditState.detail)
                     : @tr("The export failed. No file was made, and the original is unchanged.");
                 color: Theme.danger-text;
                 font-size: Theme.font-small;

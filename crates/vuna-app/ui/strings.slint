@@ -14,6 +14,17 @@ export global Strings {
     out property <string> export-failed: @tr("The export failed");
     // A tab whose video is being exported stays in its window until the export is over.
     out property <string> export-busy-move: @tr("A tab cannot be moved while its video is exported");
+    // The edit of a video that is being exported is not archived, forgotten or discarded until
+    // the export is over.
+    out property <string> export-busy-edit: @tr("This edit cannot be changed while its video is exported");
+    // Another video is opened while the editor exports: it opens beside, the editor stays.
+    out property <string> export-busy-open: @tr("Another video is being exported. Edit this one when that export is over");
+    // The same video has its editor open in another window.
+    out property <string> edit-open-elsewhere: @tr("This video is being edited in another window");
+    // A video opened from the Video editing page did not start in time for its editor.
+    out property <string> edit-wait-gave-up: @tr("The video took too long to open. Press E to edit it");
+    // The player could not draw the masks (its video filter was refused).
+    out property <string> masks-not-shown: @tr("The preview cannot show the masks on this video. The export still draws them");
     out property <string> video-files: @tr("Videos");
     out property <string> all-files: @tr("All files");
     out property <string> normal-speed: @tr("Normal");

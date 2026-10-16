@@ -105,6 +105,9 @@ pub(super) enum Step {
     Masks,
 }
 
+/// A colour the picker read on its worker, and the mask it was picked for.
+type Picked = Arc<Mutex<Option<(u64, [u8; 3])>>>;
+
 #[derive(Default)]
 pub(super) struct Masks {
     list: Vec<Mask>,
@@ -117,10 +120,13 @@ pub(super) struct Masks {
     redo_steps: Vec<Step>,
     /// The colour picker waits for a click on the picture.
     picking: bool,
-    /// The colour the picker read, from its worker.
-    picked: Arc<Mutex<Option<[u8; 3]>>>,
-    /// The filter last handed to the player of the editor's tab.
-    applied: Option<String>,
+    /// The colour the picker read, from its worker, and the mask it was picked for.
+    picked: Picked,
+    /// The filter last handed to the player of the editor's tab. It stays noted when the
+    /// player refuses it (it is not handed again at every sync); `refused` then says so.
+    pub(super) applied: Option<String>,
+    /// The filter the player refused, once the user was told.
+    refused: Option<String>,
     /// Bumped on every change, and what the window got last.
     version: u64,
     pushed: Option<u64>,
@@ -149,6 +155,18 @@ impl Masks {
 
     pub(super) fn list(&self) -> &[Mask] {
         &self.list
+    }
+
+    /// No masks and no undo steps (the edit was thrown away). What is on the player stays
+    /// noted, so the next sync takes it off.
+    pub(super) fn reset(&mut self) {
+        let applied = self.applied.take();
+        let version = self.version;
+        *self = Masks {
+            applied,
+            version: version + 1,
+            ..Masks::default()
+        };
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -247,6 +265,19 @@ impl Masks {
     /// A new mask at `t`, lasting [`NEW_LENGTH`] (less at the end), a mosaic in the middle of the
     /// picture. It is chosen.
     pub(super) fn add(&mut self, t: f64, duration: f64, picture_height: f64) -> u64 {
+        // A playhead or a length that is not a number (a player not ready) would make a mask
+        // that cannot be drawn, or panic in `clamp`: the start of the video stands in.
+        let duration = if duration.is_finite() {
+            duration.max(0.0)
+        } else {
+            0.0
+        };
+        let t = if t.is_finite() { t } else { 0.0 };
+        let picture_height = if picture_height.is_finite() {
+            picture_height
+        } else {
+            720.0
+        };
         self.snapshot();
         let id = self.list.iter().map(|m| m.id).max().unwrap_or(0) + 1;
         let len = NEW_LENGTH.min(duration);
@@ -351,6 +382,13 @@ pub(super) fn parse_colour(text: &str) -> Option<[u8; 3]> {
     }
 }
 
+/// A solid mask's colour (its opacity stays); other kinds have none.
+fn set_colour(m: &mut Mask, rgb: [u8; 3]) {
+    if let MaskKind::Solid { rgba } = &mut m.kind {
+        rgba[..3].copy_from_slice(&rgb);
+    }
+}
+
 fn hex_of(rgb: [u8; 3]) -> String {
     format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
 }
@@ -379,7 +417,12 @@ fn picture_of(index: &MediaIndex) -> Option<(Picture, f64)> {
     (w > 0 && h > 0).then(|| (pic, f64::from(w) / f64::from(h)))
 }
 
-/// What the player's `vf` is set to for these masks: empty for none.
+/// What the player's `vf` is set to for these masks: empty for none. mpv (0.41) gives its
+/// filters the playback time as `t`, rebased to 0 at the start of the file, also for MPEG-TS
+/// and M2TS that start a second or more in (checked on real files with `rebase-start-time` at
+/// its default, see `mpv_draws_a_transport_streams_masks_at_their_time`): the chain is timed
+/// in media seconds with no offset. (The export's own chain is timed from the file's start,
+/// where ffmpeg's `t` is the file's timestamps.)
 pub(super) fn player_filter(masks: &[Mask], index: &MediaIndex) -> String {
     let Some((pic, _)) = picture_of(index) else {
         return String::new();
@@ -392,6 +435,11 @@ pub(super) fn player_filter(masks: &[Mask], index: &MediaIndex) -> String {
 }
 
 impl Editor {
+    /// Whether a mask filter is on the player of the editor's tab.
+    pub(super) fn masks_applied(&self) -> bool {
+        self.masks.applied.is_some()
+    }
+
     /// After a change of the masks: remembered, planned and shown again.
     pub(super) fn masks_changed(&mut self) {
         self.version += 1;
@@ -415,6 +463,7 @@ impl App {
             .map_or(720.0, |(p, _)| f64::from(p.display_size().1));
         e.masks.add(position, e.edl.duration(), height);
         e.overlays.deselect();
+        e.select_clip(None);
         e.selected.clear();
         e.range = None;
         e.masks_changed();
@@ -433,6 +482,7 @@ impl App {
         e.masks.picking = false;
         e.masks.version += 1;
         e.overlays.deselect();
+        e.select_clip(None);
         e.selected.clear();
         e.range = None;
         e.pushed = None;
@@ -545,11 +595,7 @@ impl App {
     }
 
     fn mask_set_colour(&mut self, rgb: [u8; 3]) {
-        self.mask_selected_change(move |m, _, _| {
-            if let MaskKind::Solid { rgba } = &mut m.kind {
-                rgba[..3].copy_from_slice(&rgb);
-            }
-        });
+        self.mask_selected_change(move |m, _, _| set_colour(m, rgb));
     }
 
     fn mask_pick(&mut self) {
@@ -567,13 +613,16 @@ impl App {
         let Some(e) = self.mask_editor() else { return };
         e.masks.picking = false;
         e.masks.version += 1;
+        let Some(for_mask) = e.masks.selected() else {
+            return;
+        };
         let (path, out) = (e.path.clone(), e.masks.picked.clone());
         crate::spawn::named("vuna-mask-colour", move || {
             let Ok(tools) = find_tools() else { return };
             match tools.frame_at(&path, position, &CancelFlag::new()) {
                 Ok(frame) => {
                     if let Some(rgb) = frame.sample(x, y, 1) {
-                        *out.locked() = Some(rgb);
+                        *out.locked() = Some((for_mask, rgb));
                         crate::app::notify::tick(&weak);
                     }
                 }
@@ -592,8 +641,9 @@ impl App {
         let picked = self
             .front_editor()
             .and_then(|e| e.masks.picked.locked().take());
-        if let Some(rgb) = picked {
-            self.mask_set_colour(rgb);
+        // The colour goes to the mask it was picked for, whichever is chosen now.
+        if let Some((id, rgb)) = picked {
+            self.mask_change(id, move |m, _, _| set_colour(m, rgb));
             return;
         }
         let composite = self
@@ -629,6 +679,24 @@ impl App {
             if let Some(e) = self.front_editor_mut() {
                 e.masks.applied = (!wanted.is_empty()).then_some(wanted);
             }
+        }
+        // The player may refuse the filter (hardware decoding it cannot copy back, a filter
+        // its ffmpeg lacks): the user is told once that the preview shows no masks.
+        let refused = self.front_editor().and_then(|e| {
+            let applied = e.masks.applied.as_ref()?;
+            if e.masks.refused.as_ref() == Some(applied) {
+                return None;
+            }
+            let t = self.tabs.iter().find(|t| t.id == tab)?;
+            t.video_filter_refused(applied).map(|why| (applied.clone(), why))
+        });
+        if let Some((filter, why)) = refused {
+            tracing::warn!("the player refused the masks' filter: {why}");
+            if let Some(e) = self.front_editor_mut() {
+                e.masks.refused = Some(filter);
+            }
+            let text = ui.global::<crate::Strings>().get_masks_not_shown();
+            self.note_error(text);
         }
         if let Some(e) = self.front_editor_mut() {
             push_window(e, &ui, position);
@@ -956,8 +1024,8 @@ mod tests {
             ..Default::default()
         });
         // The preview's chain and the export's for the time they share both draw the two.
-        // Each mask drawn has its own labels, `[m0a]` for the first and `[m1a]` for the second.
-        let both = |chain: String| chain.contains("[m0a]") && chain.contains("[m1a]");
+        // Each mask drawn takes its own copy of the frames, `[ms0]` and `[ms1]`.
+        let both = |chain: String| chain.contains("[ms0]") && chain.contains("[ms1]");
         assert!(both(mask::filter_chain(&m.list, &pic, 0.0, None).unwrap()));
         assert!(both(
             mask::filter_chain(&m.list, &pic, 0.0, Some((3.0, 7.0))).unwrap()
@@ -1002,6 +1070,117 @@ mod tests {
         // Shown upright: 720 wide, 1280 high.
         let (_, aspect) = picture_of(&index).unwrap();
         assert!((aspect - 720.0 / 1280.0).abs() < 1e-9);
+    }
+
+    /// A transport stream starts at 1.4 s, but mpv's filter time is the playback time: the
+    /// player's chain is the same whatever the file's start (shifting it by the start would
+    /// draw the masks 1.4 s late in the preview).
+    #[test]
+    fn the_players_masks_are_timed_in_playback_time_whatever_the_files_start() {
+        let mut index = MediaIndex {
+            streams: vec![vuna_videoedit::StreamInfo {
+                index: 0,
+                kind: Some(vuna_videoedit::StreamKind::Video),
+                codec: "h264".into(),
+                time_base: vuna_videoedit::TimeBase::new(1, 90000),
+                width: Some(1280),
+                height: Some(720),
+                ..Default::default()
+            }],
+            packets: vec![Vec::new()],
+            ..Default::default()
+        };
+        let m = masks();
+        let pic = Picture::coded(&index.streams[0]);
+        let from_zero = player_filter(&m.list, &index);
+        index.start_secs = 1.4;
+        let chain = mask::filter_chain(&m.list, &pic, 0.0, None).unwrap();
+        assert_eq!(
+            player_filter(&m.list, &index),
+            format!("@vunamasks:lavfi=graph=%{}%{chain}", chain.len())
+        );
+        assert_eq!(player_filter(&m.list, &index), from_zero);
+    }
+
+    /// The same in mpv itself, on a real transport stream (skipped without ffmpeg and mpv): a
+    /// black mask over the whole picture from 2 to 3 s covers the frame at 2.5 s and not the one
+    /// at 1 s.
+    #[test]
+    fn mpv_draws_a_transport_streams_masks_at_their_time() {
+        use std::process::Command;
+        use vuna_videoedit::{Backend, Ffmpeg};
+        let Ok(ff) = Ffmpeg::locate(None) else {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        };
+        if !ff.caps.libx264 || Command::new("mpv").arg("--version").output().is_err() {
+            eprintln!("skipped: no libx264 or no mpv");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("clip.ts");
+        let made = Command::new(&ff.ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc2=s=320x180:r=25:d=5")
+            .args(["-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p", "-f", "mpegts"])
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let index = ff.probe(&src, &CancelFlag::new()).unwrap();
+        assert!(index.start_secs > 0.5, "a TS starts late: {}", index.start_secs);
+        let black = Mask::new(
+            1,
+            MaskKind::Solid {
+                rgba: [0, 0, 0, 255],
+            },
+            2.0,
+            3.0,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        let vf = player_filter(&[black], &index);
+        assert!(!vf.is_empty());
+        // The mean brightness of the frame mpv shows at `start` (playback time) with `vf`.
+        // mpv cannot seek a transport stream to a frame (it lands on a keyframe), so it plays
+        // from the start and every frame is written: frame `n` (from 1) is at `(n - 1) / 25` s.
+        // The mean brightness of the frames at 1 s and 2.5 s.
+        let means = |vf: &str| -> (f64, f64) {
+            let out = tempfile::tempdir_in(dir.path()).unwrap();
+            let run = Command::new("mpv")
+                .args([
+                    "--no-config",
+                    "--really-quiet",
+                    "--ao=null",
+                    "--vo=image",
+                    "--vo-image-format=png",
+                    "--frames=70",
+                ])
+                .arg(format!("--vo-image-outdir={}", out.path().display()))
+                .arg(format!("--vf={vf}"))
+                .arg(&src)
+                .output()
+                .unwrap();
+            assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+            let mean = |n: u32| {
+                let gray = Command::new(&ff.ffmpeg)
+                    .args(["-v", "error", "-i"])
+                    .arg(out.path().join(format!("{n:08}.png")))
+                    .args(["-vf", "format=gray", "-f", "rawvideo", "-"])
+                    .output()
+                    .unwrap();
+                assert!(gray.status.success());
+                let px = &gray.stdout;
+                px.iter().map(|&v| f64::from(v)).sum::<f64>() / px.len().max(1) as f64
+            };
+            (mean(26), mean(63))
+        };
+        let (before, inside) = means(&vf);
+        let (plain_before, plain_inside) = means("");
+        assert!(inside < 20.0, "masked at 2.5 s: {inside} (plain {plain_inside})");
+        assert!(
+            (before - plain_before).abs() < 4.0,
+            "not masked at 1 s: {before} vs {plain_before}"
+        );
     }
 
     /// An editor on a real (temporary) video whose edit is remembered in `dir`.

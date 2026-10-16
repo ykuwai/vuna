@@ -29,10 +29,36 @@ use vuna_videoedit::{AudioClip, ClipKind, ClipMode};
 use crate::sync::MutexExt;
 
 /// How much later than mpv's clock the user sees and hears the video once it plays: the time
-/// from the Play command to the first frame on screen and the audio output's buffer.
-/// TODO: measure it from mpv (`audio-device` latency is not exposed as a property); a fixed
-/// estimate for now.
-pub(super) const PLAYER_DELAY: f64 = 0.05;
+/// from the Play command to the first frame on screen and the audio output's buffer. A fixed
+/// estimate per system (CoreAudio's output is short; WASAPI shared mode and PulseAudio or
+/// PipeWire usually buffer more), to which the user's own "Audio delay for recording" is added
+/// (see [`player_delay`]).
+pub(super) const PLAYER_DELAY: f64 = if cfg!(target_os = "macos") {
+    0.05
+} else {
+    0.10
+};
+
+/// The user's adjustment can move the delay this far either way, milliseconds.
+pub(super) const DELAY_OFFSET_RANGE: (f64, f64) = (-300.0, 500.0);
+
+/// The delay a take is placed with: the output's latency when the player can tell it, else the
+/// system's estimate, plus the user's offset (`offset_ms`, from the microphone settings).
+///
+/// HOOK (measured latency): once `vuna-record` / `vuna-player` expose the output latency they
+/// measure, pass it as `measured` (seconds) and it replaces [`PLAYER_DELAY`]; the user's offset
+/// still applies on top.
+pub(super) fn player_delay(measured: Option<f64>, offset_ms: f64) -> f64 {
+    let base = measured
+        .filter(|m| m.is_finite() && *m >= 0.0)
+        .unwrap_or(PLAYER_DELAY);
+    let offset = if offset_ms.is_finite() {
+        offset_ms.clamp(DELAY_OFFSET_RANGE.0, DELAY_OFFSET_RANGE.1)
+    } else {
+        0.0
+    };
+    (base + offset / 1000.0).max(0.0)
+}
 /// The take keeps running this long after the range, so its end edge can be dragged out a
 /// little.
 pub(super) const TAIL: Duration = Duration::from_millis(250);
@@ -103,6 +129,11 @@ pub(super) struct Recording {
     pub hear_video: bool,
     /// Whether the player was muted before, to put back.
     pub was_muted: bool,
+    /// The take muted the player (its "hear the video" is off): every way the take ends puts
+    /// `was_muted` back, also a take stopped or failed before it started.
+    muted: bool,
+    /// How much later than mpv's clock the user sees and hears the video (see [`PLAYER_DELAY`]).
+    pub player_delay: f64,
     pub count_in: CountIn,
     device: DeviceChoice,
     starter: Starter,
@@ -147,9 +178,14 @@ fn secs_between(a: Instant, b: Instant) -> f64 {
 }
 
 /// Where the take's first sample belongs on the timeline (see the module's notes).
-pub(super) fn placed_at(cue: &PlaybackCue, start: Instant, played: Option<Instant>) -> f64 {
+pub(super) fn placed_at(
+    cue: &PlaybackCue,
+    start: Instant,
+    played: Option<Instant>,
+    player_delay: f64,
+) -> f64 {
     let late = played.map_or(0.0, |p| secs_between(cue.at, p));
-    cue.media_time_at(start) - late - PLAYER_DELAY
+    cue.media_time_at(start) - late - player_delay
 }
 
 /// The clip of a take whose first sample belongs at `at`, trimmed to `range` (the file keeps
@@ -201,6 +237,8 @@ impl Recording {
             pre_roll,
             hear_video: true,
             was_muted: false,
+            muted: false,
+            player_delay: PLAYER_DELAY,
             count_in: CountIn::default()
                 .lead_for_pre_roll(Duration::from_secs_f64(pre_roll), MIN_LEAD),
             device,
@@ -286,6 +324,7 @@ impl Recording {
                 Some(true) => {}
                 Some(false) => {
                     self.phase = Phase::Over;
+                    steps.extend(self.unmute());
                     return (steps, Some(Ended::Failed(RecordError::PermissionDenied)));
                 }
                 None => return (steps, None),
@@ -297,6 +336,7 @@ impl Recording {
                 match result {
                     Err(e) => {
                         self.phase = Phase::Over;
+                        steps.extend(self.unmute());
                         return (steps, Some(Ended::Failed(e)));
                     }
                     Ok(take) => {
@@ -309,7 +349,8 @@ impl Recording {
                         });
                         steps.push(PlayerStep::Pause);
                         steps.push(PlayerStep::Seek(cue.media_pos));
-                        if !self.hear_video {
+                        if !self.hear_video && !self.muted {
+                            self.muted = true;
                             steps.push(PlayerStep::Mute(true));
                         }
                         self.phase = Phase::Running {
@@ -369,24 +410,12 @@ impl Recording {
         else {
             // Nothing was recorded yet; a microphone still opening is closed when it arrives.
             if let Phase::Opening(slot) = phase {
-                let wake = self.wake.clone();
-                crate::spawn::named("vuna-record-cancel", move || {
-                    // Wait for the worker, then let the take go (dropping it removes its file).
-                    for _ in 0..200 {
-                        if slot.locked().take().is_some() {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(25));
-                    }
-                    wake();
-                });
+                self.let_go_when_opened(slot);
             }
-            return (Vec::new(), Ended::Nothing);
+            return (self.unmute(), Ended::Nothing);
         };
         let mut steps = vec![PlayerStep::Pause];
-        if !self.hear_video {
-            steps.push(PlayerStep::Mute(self.was_muted));
-        }
+        steps.extend(self.unmute());
         let ended = match take.stop() {
             Err(RecordError::StoppedBeforeStart) => Ended::Nothing,
             Err(e) => Ended::Failed(e),
@@ -395,7 +424,7 @@ impl Recording {
                 Ended::Silent
             }
             Ok(summary) => {
-                let at = placed_at(&cue, summary.start, played);
+                let at = placed_at(&cue, summary.start, played, self.player_delay);
                 tracing::info!(
                     "take {}: {:.3} s from {:.3} s (input latency {:?}{}, played {:+.3} s after the cue)",
                     summary.path.display(),
@@ -425,6 +454,77 @@ impl Recording {
             }
         };
         (steps, ended)
+    }
+
+    /// Throws the take away (the edit is being discarded): nothing is written or published, the
+    /// file being recorded is removed, and the player gets back what the take changed.
+    pub fn cancel(&mut self) -> Vec<PlayerStep> {
+        let phase = std::mem::replace(&mut self.phase, Phase::Over);
+        let mut steps = Vec::new();
+        match phase {
+            Phase::Running { take, .. } => {
+                steps.push(PlayerStep::Pause);
+                take.cancel();
+            }
+            Phase::Opening(slot) => self.let_go_when_opened(slot),
+            Phase::Asking(_) | Phase::Over => {}
+        }
+        steps.extend(self.unmute());
+        steps
+    }
+
+    /// "Hear the video" switched during the take: the mute the player gets now, if any (the
+    /// player's own mute `muted_now` is what comes back after).
+    pub fn set_hear_video(&mut self, on: bool, muted_now: bool) -> Option<bool> {
+        if self.hear_video == on {
+            return None;
+        }
+        self.hear_video = on;
+        if on {
+            if self.muted {
+                self.muted = false;
+                return Some(self.was_muted);
+            }
+            None
+        } else {
+            if !self.muted {
+                self.was_muted = muted_now;
+                self.muted = true;
+            }
+            Some(true)
+        }
+    }
+
+    /// The player's own mute while the take has muted it (`None` when the take has not).
+    pub fn muted_for_take(&self) -> Option<bool> {
+        self.muted.then_some(self.was_muted)
+    }
+
+    /// The player's mute as it was, when the take muted it.
+    fn unmute(&mut self) -> Vec<PlayerStep> {
+        if std::mem::take(&mut self.muted) {
+            vec![PlayerStep::Mute(self.was_muted)]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// A microphone still opening is closed when it arrives (dropping the take removes its file).
+    fn let_go_when_opened(&self, slot: Arc<Mutex<Option<Result<Take, RecordError>>>>) {
+        let wake = self.wake.clone();
+        crate::spawn::named("vuna-record-cancel", move || {
+            // Wait for the worker, then let the take go.
+            for _ in 0..200 {
+                if let Some(result) = slot.locked().take() {
+                    if let Ok(take) = result {
+                        take.cancel();
+                    }
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            wake();
+        });
     }
 }
 
@@ -652,6 +752,105 @@ mod tests {
     }
 
     #[test]
+    fn the_video_muted_for_a_take_comes_back_however_the_take_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        // Muted while asking for the permission, then refused.
+        let mut r = begin(
+            dir.path(),
+            (1.0, 2.0),
+            MicPermission::NotDetermined,
+            FakeBackend::default(),
+        );
+        assert_eq!(r.set_hear_video(false, false), Some(true));
+        *r.answer().unwrap().locked() = Some(false);
+        let (steps, ended) = run(&mut r);
+        assert!(matches!(ended, Ended::Failed(_)));
+        assert_eq!(steps, vec![PlayerStep::Mute(false)]);
+
+        // Muted while the microphone opens, then stopped before the take started.
+        let mut r = begin(
+            dir.path(),
+            (1.0, 2.0),
+            MicPermission::Granted,
+            FakeBackend::default(),
+        );
+        assert_eq!(r.set_hear_video(false, true), Some(true));
+        let (steps, ended) = r.stop();
+        assert!(matches!(ended, Ended::Nothing));
+        assert_eq!(steps, vec![PlayerStep::Mute(true)], "back to muted");
+
+        // The microphone cannot be opened.
+        let mut r = begin(
+            dir.path(),
+            (1.0, 2.0),
+            MicPermission::Granted,
+            FakeBackend {
+                devices: Vec::new(),
+                ..FakeBackend::default()
+            },
+        );
+        r.set_hear_video(false, false);
+        let (steps, _) = run(&mut r);
+        assert_eq!(steps, vec![PlayerStep::Mute(false)]);
+
+        // Switched off and on again: nothing is left muted, and nothing more is done after.
+        let mut r = begin(
+            dir.path(),
+            (1.0, 2.0),
+            MicPermission::Granted,
+            FakeBackend::default(),
+        );
+        assert_eq!(r.set_hear_video(false, false), Some(true));
+        assert_eq!(r.set_hear_video(false, false), None);
+        assert_eq!(r.set_hear_video(true, true), Some(false));
+        assert_eq!(r.stop().0, vec![]);
+    }
+
+    #[test]
+    fn a_cancelled_take_leaves_no_file_and_gives_the_sound_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = begin(
+            dir.path(),
+            (5.0, 60.0),
+            MicPermission::Granted,
+            FakeBackend::default(),
+        );
+        r.hear_video = false;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut all = Vec::new();
+        while r.stage(Instant::now()) < 2 {
+            all.extend(r.pump(Instant::now()).0);
+            assert!(Instant::now() < deadline, "the take never started");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(all.contains(&PlayerStep::Mute(true)));
+        std::thread::sleep(Duration::from_millis(100));
+        let steps = r.cancel();
+        assert_eq!(steps, vec![PlayerStep::Pause, PlayerStep::Mute(false)]);
+        assert!(!r.dest.exists(), "nothing was published");
+        let takes = vuna_videoedit::sidecar::takes_dir(&dir.path().join("clip.mp4"));
+        let left: Vec<_> = std::fs::read_dir(&takes)
+            .map(|d| d.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "{left:?}");
+        // Over: pumping or stopping again does nothing.
+        assert!(r.pump(Instant::now()).1.is_none());
+        assert!(matches!(r.stop().1, Ended::Nothing));
+    }
+
+    #[test]
+    fn the_delay_a_take_is_placed_with_is_the_systems_plus_the_users() {
+        assert_eq!(player_delay(None, 0.0), PLAYER_DELAY);
+        assert!((player_delay(None, 120.0) - (PLAYER_DELAY + 0.12)).abs() < 1e-12);
+        // A measured latency replaces the estimate; the offset still counts.
+        assert!((player_delay(Some(0.2), 50.0) - 0.25).abs() < 1e-12);
+        // Never below nothing, never past the range, never NaN.
+        assert_eq!(player_delay(Some(0.0), -300.0), 0.0);
+        assert!((player_delay(None, 9999.0) - (PLAYER_DELAY + 0.5)).abs() < 1e-12);
+        assert_eq!(player_delay(Some(f64::NAN), f64::NAN), PLAYER_DELAY);
+    }
+
+    #[test]
     fn a_take_without_an_end_runs_until_stopped_and_past_the_end_of_the_video() {
         let dir = tempfile::tempdir().unwrap();
         // From 9.5 s of a 10 s video, until Stop.
@@ -704,10 +903,15 @@ mod tests {
         };
         let start = origin + Duration::from_secs(3);
         // On time: the take's first sample is 2 s after the cue.
-        let on_time = placed_at(&cue, start, Some(cue.at));
+        let on_time = placed_at(&cue, start, Some(cue.at), PLAYER_DELAY);
         assert!((on_time - (10.0 - PLAYER_DELAY)).abs() < 1e-9);
         // Play went out 20 ms late: the video was 20 ms behind when the take started.
-        let late = placed_at(&cue, start, Some(cue.at + Duration::from_millis(20)));
+        let late = placed_at(
+            &cue,
+            start,
+            Some(cue.at + Duration::from_millis(20)),
+            PLAYER_DELAY,
+        );
         assert!((late - (10.0 - 0.02 - PLAYER_DELAY)).abs() < 1e-9);
     }
 

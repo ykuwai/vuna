@@ -50,6 +50,10 @@ pub(super) enum Message {
     NoSound = 8,
     /// A file meant to go over the picture has none.
     NoPicture = 10,
+    /// The edited sound could not be made: the result plays with the video's own sound.
+    MixFailed = 11,
+    /// A clip's file is not where the edit says (the detail is its name).
+    ClipMissing = 12,
 }
 
 fn message_for(e: &RecordError) -> Message {
@@ -71,6 +75,8 @@ pub(super) struct SoundSettings {
     pub hear_video: bool,
     /// A take replaces the original sound where it is (else it is layered on top).
     pub take_replace: bool,
+    /// The user's "Audio delay for recording", milliseconds added to the player's delay.
+    pub delay_ms: f64,
 }
 
 impl Default for SoundSettings {
@@ -80,6 +86,7 @@ impl Default for SoundSettings {
             pre_roll: DEFAULT_PRE_ROLL,
             hear_video: true,
             take_replace: true,
+            delay_ms: 0.0,
         }
     }
 }
@@ -131,6 +138,13 @@ pub(super) fn settings_from(all: &serde_json::Map<String, serde_json::Value>) ->
     if let Some(r) = all.get("take_replace").and_then(|v| v.as_bool()) {
         s.take_replace = r;
     }
+    if let Some(d) = all.get("audio_delay_ms").and_then(|v| v.as_f64())
+        && d.is_finite()
+    {
+        s.delay_ms = d
+            .round()
+            .clamp(record::DELAY_OFFSET_RANGE.0, record::DELAY_OFFSET_RANGE.1);
+    }
     s
 }
 
@@ -158,12 +172,10 @@ pub(super) enum PreviewSound {
     Detach(Option<i64>, PathBuf),
 }
 
+/// What a render left: its file, or why there is none (ffmpeg's last words).
+type Rendered = Arc<Mutex<Option<Result<PathBuf, String>>>>;
 /// A render in progress: its timeline, its stop flag, and where its file lands.
-type Rendering = (
-    AudioTimeline,
-    CancelFlag,
-    Arc<Mutex<Option<Option<PathBuf>>>>,
-);
+type Rendering = (AudioTimeline, CancelFlag, Rendered);
 /// Dropped files whose length is being read: (file, where, its length or none).
 type Imports = Arc<Mutex<Vec<(PathBuf, f64, Option<f64>)>>>;
 
@@ -179,6 +191,9 @@ struct Preview {
     attached: Option<(Option<i64>, PathBuf)>,
     /// The preview waits for its sound before it plays.
     waiting: bool,
+    /// The timeline whose render failed: it is not made again (that would start ffmpeg on
+    /// every sync), and the preview plays the video's own sound, until the sound changes.
+    failed: Option<AudioTimeline>,
 }
 
 /// A press on a clip, while its drag lasts.
@@ -247,6 +262,9 @@ pub(super) struct Sound {
     outlines: HashMap<(PathBuf, u64, u64), Vec<f32>>,
     /// Microphones listed for the settings, filled by a worker.
     mics: Arc<Mutex<Option<Vec<InputDevice>>>>,
+    /// The clip files that are not there, and the edit version they were looked for at.
+    missing: Vec<PathBuf>,
+    missing_for: Option<u64>,
 }
 
 impl Drop for Sound {
@@ -256,11 +274,15 @@ impl Drop for Sound {
             c.cancel();
         }
         if let Some((_, p)) = self.preview.ready.take() {
-            let _ = std::fs::remove_file(p);
+            super::preview_files::remove(p);
         }
-        // A take still running is cancelled with its file.
+        if let Some((_, p)) = self.preview.attached.take() {
+            super::preview_files::remove(p);
+        }
+        // A take still running here was not settled (the edit is being thrown away): it is
+        // cancelled with its file, never published.
         if let Some(mut r) = self.record.take() {
-            let _ = r.stop();
+            let _ = r.cancel();
         }
         self.mic.stop();
     }
@@ -286,10 +308,46 @@ impl Sound {
         self.record.is_some()
     }
 
+    /// The edit was thrown away: nothing stays chosen, armed or dragged, no popover is open and
+    /// nothing is said about the old edit.
+    pub fn forget_edit(&mut self) {
+        self.selected = None;
+        self.volume = None;
+        self.volume_drag = None;
+        self.drag = None;
+        self.armed = None;
+        self.message = None;
+        self.preview.failed = None;
+        self.missing_for = None;
+        self.stamp += 1;
+    }
+
     pub(super) fn say(&mut self, m: Message, detail: String) {
         self.message = (m != Message::None).then_some((m, detail));
         self.stamp += 1;
     }
+}
+
+/// Where on the timeline a file dropped at `pointer_x` (window points) goes: under the pointer
+/// when it is over the strip (`left`, `strip_px` wide, showing `view`), else at the playhead.
+/// Never NaN (a strip not laid out yet has no width), always within `[0, duration]`.
+pub(super) fn drop_time(
+    pointer_x: Option<f64>,
+    left: f64,
+    strip_px: f64,
+    view: (f64, f64),
+    position: f64,
+    duration: f64,
+) -> f64 {
+    let (a, b) = view;
+    let t = match pointer_x {
+        Some(x) if strip_px > 0.0 && x >= left && x <= left + strip_px => {
+            a + (x - left) / strip_px * (b - a)
+        }
+        _ => position,
+    };
+    let t = if t.is_finite() { t } else { 0.0 };
+    t.clamp(0.0, duration.max(0.0))
 }
 
 /// The folder the video is in (relative take paths are taken against it).
@@ -306,7 +364,7 @@ pub(super) fn plan_audio(e: &Editor) -> Option<AudioTimeline> {
 }
 
 /// Where the preview's mix files go: the app's cache, never next to the video.
-fn preview_dir() -> PathBuf {
+pub(super) fn preview_dir() -> PathBuf {
     vuna_library::profile::profile()
         .map(|p| p.cache.join("video-edit-preview"))
         .unwrap_or_else(|| std::env::temp_dir().join("vuna-video-edit-preview"))
@@ -343,8 +401,13 @@ impl Editor {
 
     /// Takes in what the workers made: dropped files, peaks, rendered mixes.
     pub(super) fn pick_up_sound(&mut self) {
-        let arrived: Vec<(PathBuf, f64, Option<f64>)> =
-            std::mem::take(&mut *self.sound.imports.locked());
+        // A clip or a volume being dragged keeps its rows: dropped files go in after.
+        let dragging = self.sound.drag.is_some() || self.sound.volume_drag.is_some();
+        let arrived: Vec<(PathBuf, f64, Option<f64>)> = if dragging {
+            Vec::new()
+        } else {
+            std::mem::take(&mut *self.sound.imports.locked())
+        };
         for (file, at, secs) in arrived {
             self.sound.importing = self.sound.importing.saturating_sub(1);
             match secs {
@@ -380,19 +443,77 @@ impl Editor {
             .and_then(|(_, _, slot)| slot.locked().take());
         if let Some(result) = finished {
             let (timeline, _, _) = self.sound.preview.rendering.take().expect("rendering");
-            if let Some(path) = result
-                && let Some((_, old)) = self.sound.preview.ready.replace((timeline, path))
-                && self.sound.preview.attached.is_none()
-            {
-                let _ = std::fs::remove_file(old);
-            }
-            self.sound.stamp += 1;
+            self.rendered(timeline, result);
         }
         self.want_peaks();
     }
 
+    /// What a render left: the newest mix (the one before goes, unless it is the one playing),
+    /// or a failure that is remembered for this sound and said under the strip.
+    pub(super) fn rendered(&mut self, timeline: AudioTimeline, result: Result<PathBuf, String>) {
+        match result {
+            Ok(path) => {
+                self.sound.preview.failed = None;
+                if let Some((_, old)) = self.sound.preview.ready.replace((timeline, path))
+                    && self
+                        .sound
+                        .preview
+                        .attached
+                        .as_ref()
+                        .is_none_or(|(_, playing)| *playing != old)
+                {
+                    super::preview_files::remove(old);
+                }
+            }
+            Err(why) => {
+                self.sound.preview.failed = Some(timeline);
+                // The preview does not wait for a sound that will not come.
+                self.sound.preview.waiting = false;
+                self.sound.say(Message::MixFailed, why);
+            }
+        }
+        self.sound.stamp += 1;
+    }
+
+    /// The clip files that are not there (looked at again when the edit changes, never on
+    /// every sync).
+    pub(super) fn missing_clips(&mut self) -> &[PathBuf] {
+        if self.sound.missing_for != Some(self.version) {
+            let dir = video_dir(self);
+            let mut missing: Vec<PathBuf> = Vec::new();
+            for c in &self.edl.audio().clips {
+                let file = c.resolved(&dir);
+                if !missing.contains(&file) && !file.is_file() {
+                    missing.push(file);
+                }
+            }
+            self.sound.missing = missing;
+            self.sound.missing_for = Some(self.version);
+        }
+        &self.sound.missing
+    }
+
+    /// The sound is asked for again (the result is played): a render that failed, or a clip
+    /// file that was missing, is tried once more.
+    pub(super) fn sound_retry(&mut self) {
+        self.sound.preview.failed = None;
+        self.sound.missing_for = None;
+    }
+
+    /// Looks for the clip files again now (before an export or a render that would need them).
+    /// The first missing one, by name, when one is.
+    pub(super) fn first_missing_clip(&mut self) -> Option<String> {
+        self.sound.missing_for = None;
+        self.missing_clips().first().map(|p| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| p.display().to_string())
+        })
+    }
+
     /// Starts rendering the mix of the current sound when it changes the sound and no file of
-    /// it exists or is being made. Not while a clip is dragged or a take runs.
+    /// it exists or is being made. Not while a clip is dragged or a take runs, not again for a
+    /// sound whose render failed, and not when a clip's file is missing (that is said instead).
     pub(super) fn want_preview_mix(&mut self) {
         if self.sound.drag.is_some()
             || self.sound.volume_drag.is_some()
@@ -406,6 +527,20 @@ impl Editor {
         let Some(timeline) = plan_audio(self) else {
             return;
         };
+        if self.sound.preview.failed.as_ref() == Some(&timeline) {
+            return;
+        }
+        if let Some(name) = self
+            .missing_clips()
+            .first()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+        {
+            self.sound.preview.failed = Some(timeline);
+            self.sound.preview.waiting = false;
+            self.sound.say(Message::ClipMissing, name);
+            return;
+        }
         if self
             .sound
             .preview
@@ -428,7 +563,7 @@ impl Editor {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let out = preview_dir().join(format!("mix-{}-{n}.wav", std::process::id()));
-        let slot: Arc<Mutex<Option<Option<PathBuf>>>> = Arc::default();
+        let slot: Rendered = Arc::default();
         let cancel = CancelFlag::new();
         self.sound.preview.rendering = Some((timeline.clone(), cancel.clone(), slot.clone()));
         let (source, wake) = (self.path.clone(), self.wake.clone());
@@ -437,13 +572,22 @@ impl Editor {
             let _ = std::fs::create_dir_all(out.parent().unwrap_or(Path::new(".")));
             let mix = vuna_videoedit::plan::preview_mix_to(&index, &timeline, end);
             let made = match tools.render_mix(&source, &mix, &out, &cancel, &mut |_| {}) {
-                Ok(()) => Some(out),
+                // Made, but no longer wanted (the sound changed, the editor went): nobody
+                // reads this slot any more, so the file goes now.
+                Ok(()) if cancel.is_cancelled() => {
+                    super::preview_files::remove(out);
+                    return;
+                }
+                Ok(()) => Ok(out),
                 Err(e) => {
                     if !cancel.is_cancelled() {
                         tracing::warn!("the edited sound was not rendered: {e}");
                     }
                     let _ = std::fs::remove_file(&out);
-                    None
+                    if cancel.is_cancelled() {
+                        return;
+                    }
+                    Err(super::error_detail(&e))
                 }
             };
             *slot.locked() = Some(made);
@@ -472,8 +616,8 @@ impl Editor {
         }
         self.want_preview_mix();
         // Also when the render cannot start this moment: the sync starts it, and the result
-        // does not play the original meanwhile.
-        let wait = self.sound.preview.rendering.is_some() || self.can_render();
+        // does not play the original meanwhile. A sound that cannot be made is not waited for.
+        let wait = self.render_coming();
         if wait {
             self.sound.preview.waiting = true;
             self.sound.stamp += 1;
@@ -492,6 +636,9 @@ impl Editor {
             self.sound.stamp += 1;
         }
         if id.is_some() {
+            // One thing is chosen at a time (Delete removes it): not a mask, an overlay, a
+            // part or a range besides.
+            self.masks.deselect();
             self.overlays.deselect();
             self.selected.clear();
             self.anchor = None;
@@ -501,15 +648,58 @@ impl Editor {
     }
 
     /// The editor is going or its preview stops: the player gets its own sound back. Returns
-    /// the track to select again when the mix was playing.
+    /// the track to select again when the mix was playing. A mix that was playing and is no
+    /// longer the newest goes (once the player has let it go).
     pub(super) fn take_preview_track(&mut self) -> Option<Option<i64>> {
         self.sound.preview.waiting = false;
-        self.sound.preview.attached.take().map(|(aid, _)| aid)
+        let (aid, file) = self.sound.preview.attached.take()?;
+        if self
+            .sound
+            .preview
+            .ready
+            .as_ref()
+            .is_none_or(|(_, p)| *p != file)
+        {
+            super::preview_files::remove(file);
+        }
+        Some(aid)
+    }
+
+    /// Ends a clip drag or a volume drag where it is (its release did not come: the editor was
+    /// left, the pointer was taken away), as the release would.
+    pub(super) fn end_drags(&mut self) {
+        if self.sound.drag.is_some() {
+            self.release_clip();
+            self.sound.stamp += 1;
+        }
+        if let Some(d) = self.sound.volume_drag.take() {
+            if d.moved {
+                if self.edl.drop_checkpoint_if_unchanged() {
+                    self.version += 1;
+                } else {
+                    self.changed();
+                }
+            }
+            self.sound.stamp += 1;
+        }
+    }
+
+    /// A clip or a volume is being dragged.
+    pub(super) fn dragging(&self) -> bool {
+        self.sound.drag.is_some() || self.sound.volume_drag.is_some()
     }
 
     /// Whether the edited sound can be made at all (the video is read and ffmpeg is there).
     fn can_render(&self) -> bool {
         self.index.is_some() && find_tools().is_ok()
+    }
+
+    /// Whether the mix of the current sound is being made or will be: not when its render
+    /// failed (or a clip's file is missing), so the preview never waits forever.
+    fn render_coming(&self) -> bool {
+        let failed = self.sound.preview.failed.is_some()
+            && self.sound.preview.failed.as_ref() == plan_audio(self).as_ref();
+        !failed && (self.sound.preview.rendering.is_some() || self.can_render())
     }
 
     /// What the player's sound should be doing while the result plays, from the editor's state
@@ -545,7 +735,7 @@ impl Editor {
                 self.want_preview_mix();
                 // A render that cannot start yet (a clip is being dragged) is waited for too;
                 // only a sound that cannot be made at all plays the original.
-                let wait = self.sound.preview.rendering.is_some() || self.can_render();
+                let wait = self.render_coming();
                 if self.sound.preview.waiting != wait {
                     self.sound.preview.waiting = wait;
                     self.sound.stamp += 1;
@@ -744,8 +934,21 @@ fn set_clip_rows(st: &VideoSoundState, rows: Vec<EditClip>) {
 /// The clips for the strip.
 fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
     let dir = video_dir(e);
+    let missing = e.missing_clips().to_vec();
     let audio = e.edl.audio().clone();
     let clips = &audio.clips;
+    // Outlines of trims no clip has any more go (a trim drag makes one at every step).
+    let wanted: std::collections::HashSet<(PathBuf, u64, u64)> = clips
+        .iter()
+        .map(|c| {
+            (
+                c.resolved(&dir),
+                c.source_in.to_bits(),
+                c.source_out.to_bits(),
+            )
+        })
+        .collect();
+    e.sound.outlines.retain(|k, _| wanted.contains(k));
     clips
         .iter()
         .enumerate()
@@ -770,6 +973,9 @@ fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
                 }
             };
             let bars = outline.unwrap_or_default();
+            // The bars are as loud as the clip is heard: its own volume and its track's.
+            let track_db = audio.track(c.track).map_or(0.0, |t| t.gain_db);
+            let missing = missing.contains(&file);
             EditClip {
                 id: c.id as i32,
                 start: c.at as f32,
@@ -779,10 +985,11 @@ fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
                 selected: e.sound.selected == Some(c.id),
                 recording: c.kind == ClipKind::Recording,
                 bars: ModelRc::new(VecModel::from(bars)),
-                gain: 10f32.powf(c.gain_db as f32 / 20.0),
+                gain: 10f32.powf((c.gain_db + track_db) as f32 / 20.0),
                 row: audio.track_index(c.track).map_or(0, |r| r as i32),
                 heard: audio.clip_heard(i),
                 covered: spans(&audio.covered(i)),
+                missing,
             }
         })
         .collect()
@@ -919,9 +1126,12 @@ impl App {
             .find(|t| t.kind == TrackKind::Audio && t.selected && !t.external)
             .map(|t| t.id);
         let weak = self.ui.clone();
+        // Mix files the player held a moment ago may go now.
+        super::preview_files::retry();
         let Some(e) = self.front_editor_mut() else {
             return;
         };
+        let was_waiting = e.sound.preview.waiting;
         e.pick_up_sound();
         // The microphone test.
         if e.sound
@@ -950,7 +1160,6 @@ impl App {
         let mut play = false;
         let mut stale: Option<PathBuf> = None;
         match e.preview_sound() {
-            PreviewSound::Idle => {}
             PreviewSound::Attach(file) => {
                 e.sound.preview.attached = Some((restore_aid, file.clone()));
                 attach = Some(Some(file));
@@ -972,6 +1181,18 @@ impl App {
                 e.sound.preview.attached = Some((original, file.clone()));
                 attach = Some(Some(file));
             }
+            PreviewSound::Idle
+                if was_waiting
+                    && !e.sound.preview.waiting
+                    && e.previewing
+                    && e.sound.preview.attached.is_none() =>
+            {
+                // The sound it waited for cannot be made: the result plays with the video's
+                // own sound rather than not at all.
+                e.preview_since = Some((Instant::now(), false));
+                play = previewing_paused;
+            }
+            PreviewSound::Idle => {}
             PreviewSound::Detach(original, file) => {
                 attach = Some(None);
                 restore = original;
@@ -1003,7 +1224,8 @@ impl App {
             self.tab().play_external_audio(file.as_deref(), restore);
         }
         if let Some(old) = stale {
-            let _ = std::fs::remove_file(old);
+            // Removed once the player has let it go (at once where that is allowed).
+            super::preview_files::remove(old);
         }
         if play {
             self.apply(PlayerCommand::Play);
@@ -1062,6 +1284,9 @@ impl App {
             Ok(mut r) => {
                 r.hear_video = settings.hear_video;
                 r.was_muted = muted;
+                // HOOK (measured latency): pass the player's measured output latency here
+                // once it is exposed; the system's estimate stands in until then.
+                r.player_delay = record::player_delay(None, settings.delay_ms);
                 if let Some(answer) = r.answer() {
                     let wake = wake.clone();
                     vuna_record::request_microphone_access(move |granted| {
@@ -1124,12 +1349,7 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return false;
         };
-        let (a, b) = e.view;
-        let at = match pointer_x {
-            Some(x) if x >= left && x <= left + e.strip_px => a + (x - left) / e.strip_px * (b - a),
-            _ => position,
-        }
-        .clamp(0.0, e.edl.duration());
+        let at = drop_time(pointer_x, left, e.strip_px, e.view, position, e.edl.duration());
         let (slot, cancel, file) = (
             e.sound.imports.clone(),
             e.sound.cancel.clone(),
@@ -1282,15 +1502,7 @@ impl App {
 
     fn volume_end(&mut self) {
         self.with_sound(|e| {
-            if let Some(d) = e.sound.volume_drag.take()
-                && d.moved
-            {
-                if e.edl.drop_checkpoint_if_unchanged() {
-                    e.version += 1;
-                } else {
-                    e.changed();
-                }
-            }
+            e.end_drags();
             e.sound.stamp += 1;
         });
     }
@@ -1332,14 +1544,10 @@ impl App {
         let mut mute: Option<bool> = None;
         if let Some(e) = self.front_editor_mut()
             && let Some(r) = e.sound.record.as_mut()
-            && r.hear_video != on
         {
-            r.hear_video = on;
-            // While the take runs the video's sound follows at once.
-            mute = Some(if on { r.was_muted } else { true });
-            if !on {
-                r.was_muted = muted_before;
-            }
+            // While the take runs the video's sound follows at once (and comes back however
+            // the take ends).
+            mute = r.set_hear_video(on, muted_before);
         }
         if let Some(m) = mute {
             self.apply(PlayerCommand::SetMute(m));
@@ -1350,6 +1558,20 @@ impl App {
 
     fn set_pre_roll(&mut self, secs: f64) {
         write_setting("pre_roll", serde_json::json!(secs.clamp(0.0, 10.0)));
+        push_settings(&self.ui());
+    }
+
+    /// "Audio delay for recording": kept for every video, used by the next takes.
+    fn set_delay_ms(&mut self, ms: i32) {
+        let ms = f64::from(ms).clamp(record::DELAY_OFFSET_RANGE.0, record::DELAY_OFFSET_RANGE.1);
+        write_setting(
+            "audio_delay_ms",
+            if ms == 0.0 {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!(ms)
+            },
+        );
         push_settings(&self.ui());
     }
 
@@ -1494,6 +1716,7 @@ fn push_settings(ui: &AppWindow) {
     let s = settings();
     let st = ui.global::<VideoSoundState>();
     st.set_pre_roll(s.pre_roll as f32);
+    st.set_delay_ms(s.delay_ms as i32);
     st.set_hear_video(s.hear_video);
     // The strip's divider between the picture and the sound.
     let split = read_settings()
@@ -1581,6 +1804,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     st.on_set_pre_roll(move |secs| a.borrow_mut().set_pre_roll(f64::from(secs)));
     let a = app.clone();
+    st.on_set_delay_ms(move |ms| a.borrow_mut().set_delay_ms(ms));
+    let a = app.clone();
     st.on_open_settings(move || {
         let mut app = a.borrow_mut();
         app.show_mics();
@@ -1631,6 +1856,14 @@ mod tests {
         let s = settings_from(&odd);
         assert_eq!(s.pre_roll, 10.0);
         assert_eq!(s.mic, DeviceChoice::Default);
+        // The delay for recording: whole milliseconds within its range, none when unset.
+        assert_eq!(s.delay_ms, 0.0);
+        let delay: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(r#"{"audio_delay_ms": 120.4}"#).unwrap();
+        assert_eq!(settings_from(&delay).delay_ms, 120.0);
+        let far: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(r#"{"audio_delay_ms": -9000}"#).unwrap();
+        assert_eq!(settings_from(&far).delay_ms, record::DELAY_OFFSET_RANGE.0);
     }
 
     #[test]
@@ -1704,6 +1937,136 @@ mod tests {
         e.previewing = false;
         e.preview_sound();
         assert!(!e.preview_waiting());
+    }
+
+    #[test]
+    fn a_sound_that_could_not_be_made_is_not_made_again_nor_waited_for() {
+        let mut e = editor_with_a_take();
+        e.index = Some(Arc::new(vuna_videoedit::MediaIndex::default()));
+        let timeline = plan_audio(&e).unwrap();
+        // The take's file counts as there (this test is about a render that fails).
+        e.sound.missing_for = Some(e.version);
+        // It was being made while the result waited.
+        e.sound.preview.rendering = Some((timeline.clone(), CancelFlag::new(), Arc::default()));
+        assert_eq!(e.preview_sound(), PreviewSound::Idle);
+        assert!(e.preview_waiting());
+        let (_, _, slot) = e.sound.preview.rendering.as_ref().unwrap();
+        *slot.locked() = Some(Err("amix: option not found".into()));
+        e.pick_up_sound();
+        assert!(e.sound.preview.rendering.is_none());
+        assert!(!e.preview_waiting(), "the preview plays the video's own sound");
+        assert_eq!(
+            e.sound.message.as_ref().map(|m| m.0),
+            Some(Message::MixFailed)
+        );
+        // Not started again on the next syncs (it would fail again, for ever).
+        for _ in 0..3 {
+            assert_eq!(e.preview_sound(), PreviewSound::Idle);
+            assert!(e.sound.preview.rendering.is_none());
+            assert!(!e.preview_waiting());
+        }
+        assert!(!e.preview_hold(), "a new preview does not wait for it either");
+        // Asked again (the result played again): tried once more.
+        e.sound_retry();
+        assert!(e.sound.preview.failed.is_none());
+    }
+
+    #[test]
+    fn a_missing_clip_file_is_said_and_marked_and_nothing_is_rendered() {
+        let mut e = editor_with_a_take();
+        e.index = Some(Arc::new(vuna_videoedit::MediaIndex::default()));
+        assert_eq!(e.first_missing_clip().as_deref(), Some("take.wav"));
+        e.want_preview_mix();
+        assert!(e.sound.preview.rendering.is_none(), "ffmpeg is not asked");
+        assert_eq!(
+            e.sound.message.clone(),
+            Some((Message::ClipMissing, "take.wav".to_string()))
+        );
+        assert!(!e.render_coming());
+        let rows = clip_rows(&mut e);
+        assert!(rows[0].missing);
+        // A file that is there is not missing.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("here.wav"), b"RIFF").unwrap();
+        let load = (
+            Arc::new(Mutex::new(super::super::Load::Reading)),
+            CancelFlag::new(),
+        );
+        let mut f = Editor::with_load(1, dir.path().join("v.mp4"), 60.0, None, load);
+        f.edl.edit_audio(|a| {
+            a.add(AudioClip::new("here.wav", 5.0, 10.0, ClipKind::Imported));
+            true
+        });
+        assert_eq!(f.first_missing_clip(), None);
+        assert!(!clip_rows(&mut f)[0].missing);
+    }
+
+    #[test]
+    fn a_newer_mix_removes_the_one_before_unless_it_plays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = editor_with_a_take();
+        let timeline = plan_audio(&e).unwrap();
+        let file = |n: &str| {
+            let p = dir.path().join(n);
+            std::fs::write(&p, b"RIFF").unwrap();
+            p
+        };
+        let (a, b, c) = (file("mix-1-1.wav"), file("mix-1-2.wav"), file("mix-1-3.wav"));
+        e.rendered(timeline.clone(), Ok(a.clone()));
+        e.rendered(timeline.clone(), Ok(b.clone()));
+        assert!(!a.exists(), "replaced and not playing: removed");
+        e.sound.preview.attached = Some((None, b.clone()));
+        e.rendered(timeline, Ok(c.clone()));
+        assert!(b.exists(), "the one playing stays until it is taken out");
+        assert!(c.exists());
+    }
+
+    #[test]
+    fn a_file_dropped_on_a_strip_with_no_width_goes_to_the_playhead() {
+        assert_eq!(drop_time(Some(10.0), 10.0, 0.0, (0.0, 60.0), 7.0, 60.0), 7.0);
+        assert_eq!(drop_time(Some(110.0), 10.0, 200.0, (0.0, 60.0), 7.0, 60.0), 30.0);
+        assert_eq!(drop_time(None, 10.0, 200.0, (0.0, 60.0), f64::NAN, 60.0), 0.0);
+        assert_eq!(drop_time(Some(500.0), 10.0, 200.0, (0.0, 60.0), 99.0, 60.0), 60.0);
+    }
+
+    #[test]
+    fn clip_bars_are_as_loud_as_the_clip_is_heard_and_old_outlines_go() {
+        let mut e = editor_with_a_take();
+        let (clip, track) = {
+            let c = &e.edl.audio().clips[0];
+            (c.id, c.track)
+        };
+        e.edl.edit_audio(|a| a.set_gain(clip, -6.0) | a.set_track_gain(track, 6.0));
+        let rows = clip_rows(&mut e);
+        assert!((rows[0].gain - 1.0).abs() < 1e-3, "{}", rows[0].gain);
+        // An outline of a trim no clip has any more goes.
+        e.sound
+            .outlines
+            .insert((PathBuf::from("/old.wav"), 0, 1), vec![0.5]);
+        clip_rows(&mut e);
+        assert!(e.sound.outlines.is_empty());
+    }
+
+    #[test]
+    fn leaving_the_editor_ends_a_drag_in_one_undo_step() {
+        let (mut e, ids, _) = editor_with_tracks();
+        let steps = e.edl.undo_steps();
+        e.press_clip(ids[1], 0, 0.0);
+        e.drag_clip(1.5, -1);
+        assert!(e.dragging());
+        // The editor is left before the release comes.
+        e.end_drags();
+        assert!(!e.dragging());
+        assert_eq!(e.edl.undo_steps(), steps + 1);
+        assert!((e.edl.audio().clip(ids[1]).unwrap().at - 21.5).abs() < 1e-9);
+        // A volume drag the same way.
+        e.sound.volume = Some(VolumeOf::Original);
+        e.sound.volume_drag = Some(VolumeDrag { moved: true });
+        e.edl.checkpoint_audio();
+        e.edl.audio_mut_untracked().set_original_gain(-3.0);
+        e.end_drags();
+        assert!(e.sound.volume_drag.is_none());
+        assert_eq!(e.edl.undo_steps(), steps + 2);
     }
 
     #[test]

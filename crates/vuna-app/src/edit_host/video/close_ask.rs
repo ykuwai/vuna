@@ -44,7 +44,7 @@ impl KeepAsk {
     /// so is the moment it opened.
     fn open_for(&mut self, closing: Closing) {
         self.pending = Some(match self.pending {
-            Some((old, at)) if breadth(old) >= breadth(closing) => (old, at),
+            Some((old, at)) if keep_breadth(old) >= keep_breadth(closing) => (old, at),
             Some((_, at)) => (closing, at),
             None => (closing, Instant::now()),
         });
@@ -52,6 +52,26 @@ impl KeepAsk {
 
     pub(super) fn is_open(&self) -> bool {
         self.pending.is_some()
+    }
+}
+
+/// How much a closing takes with it, for this question: closing the editor's tab takes the
+/// editor with it, so it is wider than closing the editor alone.
+fn keep_breadth(closing: Closing) -> u8 {
+    match closing {
+        Closing::Editor => 0,
+        Closing::Tab(_) => 1,
+        Closing::Window => 2,
+        Closing::Quit => 3,
+    }
+}
+
+/// Whether `closing`, asked while the question is open, waits for it too: only what takes the
+/// editor with it does. Another tab of the window closes as usual.
+fn waits_for_keep(closing: Closing, editor_tab: Option<TabId>) -> bool {
+    match closing {
+        Closing::Tab(id) => editor_tab == Some(id),
+        _ => true,
     }
 }
 
@@ -85,8 +105,13 @@ impl App {
     /// Before `closing` goes (the export question was not needed): when the edit is worth
     /// keeping, the sheet opens and `true` says to wait for its answer.
     pub(super) fn ask_keep(&mut self, closing: Closing) -> bool {
-        // Asked again while open (the system's close, say): the question stays, widened.
+        // Asked again while open (the system's close, say): the question stays, widened. A
+        // close that does not take the editor with it (another tab) is not held by it.
         if self.slot().ask.is_open() {
+            let editor_tab = self.slot().editor.as_ref().map(|e| e.tab);
+            if !waits_for_keep(closing, editor_tab) {
+                return false;
+            }
             self.slot_mut().ask.open_for(closing);
             return true;
         }
@@ -158,10 +183,11 @@ impl App {
                 self.video_edit_stop();
                 crate::windows::request_close(self.window);
             }
-            // Not from inside this window's callback (see `windows::quit_now`).
+            // Not from inside this window's callback (see `windows::quit`). Quitting goes on
+            // the usual way: another window that exports or has an edit to keep asks too.
             Closing::Quit => {
                 self.video_edit_stop();
-                let _ = slint::invoke_from_event_loop(crate::windows::quit_now);
+                let _ = slint::invoke_from_event_loop(crate::windows::quit);
             }
         }
     }
@@ -337,6 +363,21 @@ mod tests {
         drop(e);
         // Nothing waits to bring the edit back when the editor goes.
         assert!(sidecar::read(&video).unwrap().is_none());
+    }
+
+    #[test]
+    fn closing_another_tab_is_not_held_by_the_question() {
+        assert!(!waits_for_keep(Closing::Tab(4), Some(3)));
+        assert!(waits_for_keep(Closing::Tab(3), Some(3)));
+        assert!(waits_for_keep(Closing::Window, Some(3)));
+        assert!(waits_for_keep(Closing::Quit, None));
+        // Closing the editor's tab while "close the editor" is asked: the tab is what waits.
+        let mut ask = KeepAsk::default();
+        ask.open_for(Closing::Editor);
+        ask.open_for(Closing::Tab(3));
+        assert_eq!(ask.pending.map(|p| p.0), Some(Closing::Tab(3)));
+        ask.open_for(Closing::Editor);
+        assert_eq!(ask.pending.map(|p| p.0), Some(Closing::Tab(3)));
     }
 
     #[test]

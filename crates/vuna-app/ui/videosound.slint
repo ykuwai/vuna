@@ -61,6 +61,8 @@ export struct EditClip {
     heard: bool,
     // Where a later clip of its track is heard instead.
     covered: [ClipSpan],
+    // Its file is not there (moved, deleted): drawn struck through, and not heard.
+    missing: bool,
 }
 
 export struct MicDevice {
@@ -145,6 +147,9 @@ export global VideoSoundState {
     in property <bool> hear-video: true;
     // Seconds of video played before the part, as context.
     in property <float> pre-roll: 2;
+    // The user's adjustment of where takes are placed, milliseconds added to the player's own
+    // delay (positive: the take lands earlier, for a video that is heard late).
+    in property <int> delay-ms: 0;
     // The chosen microphone's name; empty for the system's default one.
     in property <string> mic-name;
     in property <[MicDevice]> mics;
@@ -210,6 +215,7 @@ export global VideoSoundState {
     callback set-take-replace(bool);
     callback set-hear-video(bool);
     callback set-pre-roll(float);
+    callback set-delay-ms(int);
     callback open-settings();
     callback mics-ready();
     // A row of `mics`, or -1 for the system's default microphone.
@@ -426,8 +432,8 @@ component ClipBox inherits Rectangle {
     border-radius: 4px;
     clip: true;
     background: (root.item.recording ? Theme.accent : #3f9a78).transparentize(!root.item.heard ? 82% : 45%);
-    border-width: root.item.selected ? 2px : 1px;
-    border-color: root.item.selected ? Theme.over-fg : (root.item.recording ? Theme.accent : #3f9a78);
+    border-width: root.item.selected || root.item.missing ? 2px : 1px;
+    border-color: root.item.missing ? Theme.danger-text : root.item.selected ? Theme.over-fg : (root.item.recording ? Theme.accent : #3f9a78);
     for v[i] in root.item.bars: Rectangle {
         property <length> bar-w: root.width / max(1, root.item.bars.length);
         x: i * self.bar-w;
@@ -451,7 +457,9 @@ component ClipBox inherits Rectangle {
                 VideoSoundState.clip-press(root.item.id, root.edge, 0);
                 root.focus-keys();
             }
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+            // Let go, or taken away (the window lost the pointer, the clips were remade under
+            // it): the drag ends either way, so it never stays half done.
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel {
                 VideoSoundState.clip-release();
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
@@ -882,7 +890,7 @@ export component VolumePopover inherits PopupSurface {
                     VideoSoundState.volume-begin();
                     VideoSoundState.volume-set(root.drag);
                 }
-                if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up && root.dragging {
+                if ((ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up) || ev.kind == PointerEventKind.cancel) && root.dragging {
                     root.dragging = false;
                     VideoSoundState.volume-end();
                     root.focus-keys();
@@ -938,6 +946,12 @@ export component SoundMessage inherits Rectangle {
         }
         if m == 10 {
             return @tr("{0} has no picture that can be placed over the video.", VideoSoundState.message-detail);
+        }
+        if m == 11 {
+            return @tr("The edited sound could not be made. The result plays with the video's own sound.");
+        }
+        if m == 12 {
+            return @tr("{0} is missing. Put it back or delete its clip.", VideoSoundState.message-detail);
         }
         return @tr("The recording failed.");
     }
@@ -1096,6 +1110,44 @@ export component SoundSettings inherits PopupSurface {
                         VideoSoundState.set-pre-roll(secs);
                     }
                 }
+            }
+        }
+        Text {
+            text: @tr("Audio delay for recording");
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            for step[i] in [-10, 0, 10]: Rectangle {
+                property <bool> middle: step == 0;
+                width: self.middle ? 72px : 32px;
+                height: 28px;
+                border-radius: self.height / 2;
+                border-width: self.middle ? 0px : 1px;
+                border-color: Theme.outline;
+                background: !self.middle && delay-ta.has-hover ? Theme.hover-strong : transparent;
+                Text {
+                    text: parent.middle ? @tr("{0} ms", VideoSoundState.delay-ms) : step < 0 ? "−" : "+";
+                    color: Theme.text;
+                    font-size: Theme.font-small;
+                }
+                delay-ta := ClickArea {
+                    enabled: !parent.middle;
+                    clicked => {
+                        VideoSoundState.set-delay-ms(VideoSoundState.delay-ms + step);
+                    }
+                }
+            }
+            Text {
+                text: @tr("Raise it when takes land late, lower it when they land early.");
+                color: Theme.text-muted;
+                font-size: Theme.font-caption;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
             }
         }
         TailChoice { }

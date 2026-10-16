@@ -56,6 +56,11 @@ impl App {
         // The library records canonical paths: the file as the listing spells it (a symlinked
         // folder, a relative path) may not be the one it knows.
         let old_real = crate::folder::canonical(old);
+        // The video editor: an export of the file waits, an editor on it writes its edit and
+        // closes (it moves with the file below, and opens again after).
+        let reopen_editor = self
+            .video_edit_before_rename(old, &old_real)
+            .map_err(RenameError::Io)?;
         let reopen = cfg!(windows);
         // The video playing over a page lets go of the file too; the sequence plays it again
         // under its new name, from where it was left.
@@ -83,6 +88,8 @@ impl App {
             }
         }
         if let Err(e) = std::fs::rename(old, &new) {
+            // The editor closed for the rename opens again on the file as it is.
+            self.video_edit_after_rename(old, &old_real, old, reopen_editor);
             // Put the stopped tabs back where they were.
             for &(i, position, paused) in &resume {
                 self.tabs[i].apply(PlayerCommand::Open {
@@ -123,6 +130,8 @@ impl App {
             }
         }
         self.follow_rename(old, &new);
+        // The edit (its sidecar, its takes, its row on the Video editing page) follows.
+        self.video_edit_after_rename(old, &old_real, &new, reopen_editor);
         // Re-list the folder and refresh Home.
         *self.folder.locked() = None;
         self.refresh_history();

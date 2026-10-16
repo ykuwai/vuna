@@ -156,6 +156,8 @@ pub fn wire_video_edit(_ui: &AppWindow, _app: &std::rc::Rc<std::cell::RefCell<cr
 #[cfg(feature = "edit")]
 pub fn clean_export_leftovers(saved: Vec<std::path::PathBuf>) {
     video::clean_leftovers(move |p| crate::volumes::auto_scan_allowed(p, &saved));
+    // The preview's mix files of earlier runs, in the app's own cache.
+    video::sweep_preview_mixes();
 }
 
 #[cfg(not(feature = "edit"))]
@@ -193,7 +195,28 @@ impl crate::app::App {
     pub fn video_edit_holds(&self, _id: vuna_core::TabId) -> bool {
         false
     }
+    pub fn video_edit_recording(&self) -> bool {
+        false
+    }
+    pub fn video_edit_true_mute(&self, _id: vuna_core::TabId) -> Option<bool> {
+        None
+    }
     pub fn video_edit_stop(&mut self) {}
+    pub fn video_edit_before_rename(
+        &mut self,
+        _old: &std::path::Path,
+        _old_real: &std::path::Path,
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
+    pub fn video_edit_after_rename(
+        &mut self,
+        _old: &std::path::Path,
+        _old_real: &std::path::Path,
+        _new: &std::path::Path,
+        _reopen: bool,
+    ) {
+    }
     pub fn video_edit_listed(&self, _row: i32) -> Option<std::path::PathBuf> {
         None
     }

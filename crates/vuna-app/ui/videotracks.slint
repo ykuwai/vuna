@@ -177,7 +177,11 @@ component TrackHead inherits Rectangle {
             on: root.track.solo;
             on-color: #f2c94c;
             on-ink: #1a1a1a;
-            tip: root.track.solo ? @tr("Solo off") : @tr("Solo: hear only the soloed tracks (Alt-click: only this one)");
+            // Option on a Mac; elsewhere Ctrl, since Alt and a click moves the window on many
+            // Linux desktops (all three work everywhere).
+            tip: root.track.solo ? @tr("Solo off")
+                : VideoSoundState.platform == 0 ? @tr("Solo: hear only the soloed tracks (Option-click: only this one)")
+                : @tr("Solo: hear only the soloed tracks (Ctrl-click: only this one)");
             clicked(only) => {
                 VideoSoundState.track-solo(root.track.id, only);
                 root.focus-keys();
