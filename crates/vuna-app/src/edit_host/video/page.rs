@@ -341,6 +341,18 @@ impl App {
         self.listed_edit(row)
     }
 
+    /// Whether the video of the edit of `path` was not there when the page's list was read (no
+    /// disk is touched: a right click on a dead network drive must not wait for it).
+    pub(crate) fn video_edit_missing(&self, path: &Path) -> bool {
+        self.slot()
+            .page
+            .listing
+            .locked()
+            .list
+            .as_ref()
+            .is_some_and(|list| list.iter().any(|l| l.entry.path == path && !l.exists))
+    }
+
     /// Whether the edit of `path` is archived (from the list the page shows; the store is read
     /// only when the page has none yet).
     pub(crate) fn video_edit_archived(&self, path: &Path) -> bool {

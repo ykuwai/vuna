@@ -230,6 +230,9 @@ impl crate::app::App {
     pub fn video_edit_archived(&self, _path: &std::path::Path) -> bool {
         false
     }
+    pub fn video_edit_missing(&self, _path: &std::path::Path) -> bool {
+        false
+    }
     pub fn video_edit_row_do(&mut self, _action: EditRowAction, _path: &std::path::Path) {}
     pub fn video_edit_confirm_key(&mut self, _text: &str) -> bool {
         false
