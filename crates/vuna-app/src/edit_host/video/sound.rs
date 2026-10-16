@@ -713,6 +713,23 @@ fn spans(v: &[(f64, f64)]) -> ModelRc<ClipSpan> {
     ModelRc::new(VecModel::from(rows))
 }
 
+/// Hands the window the clips. The same clips (as when a volume changes) are updated where they
+/// are, so the tools over the chosen one (and the pointer on them) are not made again.
+fn set_clip_rows(st: &VideoSoundState, rows: Vec<EditClip>) {
+    use slint::Model;
+    let model = st.get_clips();
+    if let Some(vec) = model.as_any().downcast_ref::<VecModel<EditClip>>()
+        && vec.row_count() == rows.len()
+        && vec.iter().zip(&rows).all(|(old, new)| old.id == new.id)
+    {
+        for (i, row) in rows.into_iter().enumerate() {
+            vec.set_row_data(i, row);
+        }
+        return;
+    }
+    st.set_clips(ModelRc::new(VecModel::from(rows)));
+}
+
 /// The clips for the strip.
 fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
     let dir = video_dir(e);
@@ -806,7 +823,7 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
         return;
     }
     let rows = clip_rows(e);
-    st.set_clips(ModelRc::new(VecModel::from(rows)));
+    set_clip_rows(&st, rows);
     let a = e.edl.audio();
     st.set_original_muted(a.original.muted);
     st.set_sound_changed(a.changes_sound());
