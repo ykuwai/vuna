@@ -225,6 +225,7 @@ impl Masks {
         !self.undo.is_empty()
     }
 
+    #[cfg(test)]
     pub(super) fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }

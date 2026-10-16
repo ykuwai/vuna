@@ -159,9 +159,10 @@ component TrackHead inherits Rectangle {
                 text: @tr("{0} (double click to rename)", VideoSoundState.track-name(root.track));
             }
         }
+        // Mute, as a letter beside S (the speaker is the volume's).
         HeadButton {
             y: (parent.height - self.height) / 2;
-            icon: root.track.muted ? Icons.volume-off : Icons.volume-up;
+            letter: "M";
             on: root.track.muted;
             on-color: Theme.danger-text;
             on-ink: #ffffff;
@@ -190,11 +191,12 @@ component TrackHead inherits Rectangle {
         // The volume in percent: the pointer on it opens the slider.
         VolumeButton {
             y: (parent.height - self.height) / 2;
-            width: 38px;
+            width: 50px;
             height: 20px;
             kind: root.original ? 0 : 2;
             target: root.original ? -1 : root.track.id;
             db: root.track.db;
+            muted: root.track.muted;
             tip: root.original ? @tr("Volume of the original sound") : @tr("Volume of this track");
             focus-keys => {
                 root.focus-keys();
