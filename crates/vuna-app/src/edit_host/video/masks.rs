@@ -817,6 +817,86 @@ mod tests {
         assert!((aspect - 720.0 / 1280.0).abs() < 1e-9);
     }
 
+    /// An editor on a real (temporary) video whose edit is remembered in `dir`.
+    fn remembering(dir: &std::path::Path) -> (Editor, std::path::PathBuf) {
+        use super::super::{EDITS_FILE, Load};
+        let video = dir.join("clip.mp4");
+        std::fs::write(&video, b"video").unwrap();
+        let store: &'static vuna_videoedit::EditStore =
+            Box::leak(Box::new(vuna_videoedit::EditStore::with_debounce(
+                dir.join("data").join(EDITS_FILE),
+                std::time::Duration::from_secs(3600),
+            )));
+        let load = (Arc::new(Mutex::new(Load::Reading)), CancelFlag::new());
+        let mut e = Editor::with_load(1, video.clone(), 60.0, None, load);
+        e.store = Some(store);
+        (e, video)
+    }
+
+    #[test]
+    fn masks_alone_are_an_edit_that_is_remembered_and_found_again() {
+        use vuna_videoedit::sidecar;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        e.masks.add(3.0, 60.0, 720.0);
+        e.masks_changed();
+        e.store.unwrap().flush();
+        let sc = sidecar::read(&video)
+            .unwrap()
+            .expect("kept with no cut at all");
+        assert_eq!(mask::read(&sc), e.masks.list().to_vec());
+        // The next editor reads them back (as Editor::new does).
+        let back = Masks::from_list(mask::read(&sc));
+        assert_eq!(back.list(), e.masks.list());
+        // A cut later keeps them; taking the mask away again forgets the edit.
+        e.edl.split(20.0);
+        e.edl.set_kept(1, false);
+        e.changed();
+        e.store.unwrap().flush();
+        assert_eq!(
+            mask::read(&sidecar::read(&video).unwrap().unwrap()).len(),
+            1
+        );
+        while e.edl.undo() {}
+        e.refreshed();
+        assert!(e.masks.delete_selected());
+        e.masks_changed();
+        e.store.unwrap().flush();
+        assert!(sidecar::read(&video).unwrap().is_none());
+    }
+
+    #[test]
+    fn masks_without_smart_pieces_make_the_whole_video_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, _) = remembering(dir.path());
+        e.exact_ok = true;
+        assert_eq!(e.effective(), vuna_videoedit::Precision::Fast);
+        e.masks.add(3.0, 60.0, 720.0);
+        assert_eq!(e.effective(), vuna_videoedit::Precision::Exact);
+        e.exact_ok = false;
+        assert_eq!(e.effective(), vuna_videoedit::Precision::Fast);
+    }
+
+    #[test]
+    fn undo_in_the_editor_takes_the_mask_then_the_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, _) = remembering(dir.path());
+        e.edl.split(20.0);
+        e.changed();
+        e.masks.add(3.0, 60.0, 720.0);
+        e.masks_changed();
+        // As the Undo key does it.
+        assert_eq!(e.masks.take_undo(), Step::Masks);
+        assert!(e.masks.is_empty());
+        assert_eq!(e.masks.take_undo(), Step::Cuts);
+        assert!(e.edl.undo());
+        assert!(!e.edl.is_modified());
+        assert_eq!(e.masks.take_redo(), Step::Cuts);
+        assert!(e.edl.redo());
+        assert_eq!(e.masks.take_redo(), Step::Masks);
+        assert_eq!(e.masks.list().len(), 1);
+    }
+
     #[test]
     fn every_text_of_the_masks_has_japanese_in_its_place() {
         let po = include_str!("../../../../../locales/ja/LC_MESSAGES/vuna-app.po");
