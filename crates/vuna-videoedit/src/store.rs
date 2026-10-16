@@ -226,6 +226,21 @@ impl EditStore {
         }
     }
 
+    /// Puts `video` back on the list after [`EditStore::forget`] (its "undo"), from its sidecar
+    /// as it is (nothing is written next to the video). `false` when it has no sidecar any more.
+    pub fn relist(&self, video: &Path) -> bool {
+        let _io = lock(&self.shared.io);
+        let mut g = lock(&self.shared.inner);
+        match sidecar::read(video) {
+            Ok(Some(sc)) => {
+                upsert(&mut g.file, IndexEntry::of(video, &sc));
+                self.shared.write_index(&g.file);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Takes `video` off the list and deletes its sidecar: the edit is gone. The video is not
     /// touched.
     pub fn discard(&self, video: &Path) -> io::Result<()> {
@@ -569,16 +584,26 @@ mod tests {
         s.set_state(&a, EditState::Editing);
         assert_eq!(s.list().len(), 2);
 
-        // Forgetting keeps the cuts next to the video.
+        // Forgetting keeps the cuts next to the video, and "undo" puts the row back as it was.
+        let before = sidecar::read(&b).unwrap().unwrap();
         s.forget(&b);
         assert!(!s.contains(&b));
         assert!(sidecar::read(&b).unwrap().is_some());
+        assert!(s.relist(&b));
+        assert!(s.contains(&b));
+        let back = s.list().into_iter().find(|l| l.entry.path == b).unwrap();
+        assert_eq!(back.entry.state, EditState::Exported);
+        assert_eq!(sidecar::read(&b).unwrap().unwrap(), before, "nothing written");
+        s.forget(&b);
 
         // Discarding deletes them, and never the video.
         s.discard(&a).unwrap();
         assert!(!s.contains(&a));
         assert!(sidecar::read(&a).unwrap().is_none());
         assert!(a.is_file() && b.is_file());
+        // A discarded edit cannot be put back on the list.
+        assert!(!s.relist(&a));
+        assert!(!s.contains(&a));
         assert!(s.list().is_empty());
     }
 

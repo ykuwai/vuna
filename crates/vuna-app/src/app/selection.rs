@@ -84,6 +84,9 @@ pub struct State {
     undo: RefCell<Option<vuna_library::RemovedHistory>>,
     /// What the last move to the trash took, and when, while "undo" is on offer.
     trashed: RefCell<Option<(Vec<PathBuf>, i64)>>,
+    /// A video taken off the Video editing page, while "undo" is on offer (its edit stays saved
+    /// next to it; undo puts its row back).
+    forgotten: RefCell<Option<PathBuf>>,
 }
 
 /// The pages whose cards can be picked.
@@ -137,6 +140,7 @@ pub(crate) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         let app = a.borrow();
         *app.selection.undo.borrow_mut() = None;
         *app.selection.trashed.borrow_mut() = None;
+        *app.selection.forgotten.borrow_mut() = None;
     });
 }
 
@@ -974,6 +978,7 @@ impl App {
     /// (`HistoryUndo`); the files are put back from the trash if it is pressed.
     fn offer_put_back(&self, text: slint::SharedString, sent: Vec<PathBuf>, at: i64) {
         *self.selection.undo.borrow_mut() = None;
+        *self.selection.forgotten.borrow_mut() = None;
         *self.selection.trashed.borrow_mut() = Some((sent, at));
         let ui = self.ui();
         let g = ui.global::<HistoryUndo>();
@@ -1006,6 +1011,11 @@ impl App {
 
     /// "Undo" on the note: whatever the note was about comes back.
     fn undo_last_removal(&mut self) {
+        let forgotten = self.selection.forgotten.borrow_mut().take();
+        if let Some(path) = forgotten {
+            self.video_edits_unforget(&path);
+            return;
+        }
         let trashed = self.selection.trashed.borrow_mut().take();
         let Some((paths, at)) = trashed else {
             self.undo_history_removal();
@@ -1021,9 +1031,23 @@ impl App {
         });
     }
 
+    /// A video taken off the Video editing page: the note says its edit stays saved, with
+    /// "undo" for a few seconds, which puts the row back.
+    pub(crate) fn offer_unforget(&self, path: PathBuf) {
+        *self.selection.undo.borrow_mut() = None;
+        *self.selection.trashed.borrow_mut() = None;
+        *self.selection.forgotten.borrow_mut() = Some(path);
+        let ui = self.ui();
+        let g = ui.global::<HistoryUndo>();
+        g.set_text(ui.global::<Strings>().get_edit_forgotten());
+        g.set_hold(8000);
+        g.set_serial(g.get_serial().wrapping_add(1));
+    }
+
     /// Keeps what a removal took out and shows the note with "undo" (`HistoryUndo`).
     pub(super) fn offer_undo(&self, removed: vuna_library::RemovedHistory) {
         *self.selection.trashed.borrow_mut() = None;
+        *self.selection.forgotten.borrow_mut() = None;
         let ui = self.ui();
         let text = ui
             .global::<Strings>()
