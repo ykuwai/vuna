@@ -71,6 +71,7 @@ export component EditKeepConfirm inherits ConfirmSheet {
         PillButton {
             kind: PillKind.filled;
             font-weight: 500;
+            focused: EditKeepState.focus == 0;
             text: EditKeepState.save-error != "" ? @tr("Keep anyway") : @tr("Keep the edit");
             clicked => {
                 EditKeepState.keep();

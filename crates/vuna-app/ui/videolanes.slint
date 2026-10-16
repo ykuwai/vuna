@@ -225,10 +225,17 @@ export component PictureBoxes inherits Rectangle {
         property <length> ay;
         property <length> dx;
         property <length> dy;
-        property <length> left0: b.x * root.pw;
-        property <length> top0: b.y * root.ph;
-        property <length> right0: (b.x + b.w) * root.pw;
-        property <length> bottom0: (b.y + b.h) * root.ph;
+        // The box taken at the press, its id and place: choosing it puts the chosen box last
+        // (drawn on top), so this row may show another box before the drag ends.
+        property <int> id0;
+        property <length> cap-left;
+        property <length> cap-top;
+        property <length> cap-right;
+        property <length> cap-bottom;
+        property <length> left0: self.mode != 0 ? self.cap-left : b.x * root.pw;
+        property <length> top0: self.mode != 0 ? self.cap-top : b.y * root.ph;
+        property <length> right0: self.mode != 0 ? self.cap-right : (b.x + b.w) * root.pw;
+        property <length> bottom0: self.mode != 0 ? self.cap-bottom : (b.y + b.h) * root.ph;
         property <length> w0: max(1px, self.right0 - self.left0);
         property <length> h0: max(1px, self.bottom0 - self.top0);
         property <bool> corner: self.mode >= 2 && self.mode <= 5;
@@ -251,6 +258,11 @@ export component PictureBoxes inherits Rectangle {
         height: max(6px, abs(self.bottom - self.top));
 
         function start(m: int, x: length, y: length, shift: bool) {
+            self.id0 = b.id;
+            self.cap-left = b.x * root.pw;
+            self.cap-top = b.y * root.ph;
+            self.cap-right = (b.x + b.w) * root.pw;
+            self.cap-bottom = (b.y + b.h) * root.ph;
             self.mode = m;
             self.keep = shift;
             self.ax = x;
@@ -270,7 +282,7 @@ export component PictureBoxes inherits Rectangle {
         }
         function finish(cancelled: bool) {
             if !cancelled && self.mode != 0 && (abs(self.dx) > 2px || abs(self.dy) > 2px) {
-                LaneState.moved(root.kind, b.id, min(self.left, self.right) / root.pw, min(self.top, self.bottom) / root.ph, abs(self.right - self.left) / root.pw, abs(self.bottom - self.top) / root.ph);
+                LaneState.moved(root.kind, self.id0, min(self.left, self.right) / root.pw, min(self.top, self.bottom) / root.ph, abs(self.right - self.left) / root.pw, abs(self.bottom - self.top) / root.ph);
             }
             self.mode = 0;
             self.dx = 0;
