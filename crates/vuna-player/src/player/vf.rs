@@ -10,10 +10,10 @@
 //! without masks rather than masks that no longer match the edit) and the error is kept for
 //! [`VideoFilterStatus`].
 
-use super::hwhold::{self, SharedHold};
-use libmpv2::Mpv;
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::JoinHandle;
+use super::hwhold::Holder;
+use super::latest::Latest;
+use crate::lock;
+use std::sync::{Arc, Mutex};
 
 /// How the last requested video filter went.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -35,142 +35,63 @@ impl VideoFilterStatus {
     }
 }
 
-#[derive(Default)]
-struct Queue {
-    want: Option<String>,
-    stop: bool,
-}
-
-type Shared = Arc<(Mutex<Queue>, Condvar)>;
-
 pub(super) struct VfWorker {
-    queue: Shared,
+    latest: Latest<String>,
     status: Arc<Mutex<VideoFilterStatus>>,
-    worker: Option<JoinHandle<()>>,
-}
-
-fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl VfWorker {
-    pub(super) fn start(mpv: Arc<Mpv>, hold: SharedHold) -> Option<VfWorker> {
-        let queue: Shared = Arc::default();
+    pub(super) fn start(mut holder: Holder) -> Option<VfWorker> {
         let status: Arc<Mutex<VideoFilterStatus>> = Arc::default();
-        let (q, s) = (queue.clone(), status.clone());
-        let worker = std::thread::Builder::new()
-            .name("mpv-vf".into())
-            .spawn(move || run(&mpv, &q, &s, &hold))
-            .map_err(|e| tracing::warn!("video filter thread not started: {e}"))
-            .ok()?;
-        Some(VfWorker {
-            queue,
-            status,
-            worker: Some(worker),
-        })
+        let s = status.clone();
+        let latest = Latest::start("mpv-vf", move |filters: String, _| {
+            let result = apply(&mut holder, &filters);
+            let mut st = lock(&s);
+            let newer = st.wanted != filters;
+            match result {
+                Ok(()) => st.applied = filters,
+                Err(ref e) => {
+                    tracing::warn!("video filter not set ({e}): {filters}");
+                    st.applied.clear();
+                }
+            }
+            if !newer {
+                st.error = result.err();
+                st.pending = false;
+            }
+        })?;
+        Some(VfWorker { latest, status })
     }
 
     pub(super) fn set(&self, filters: &str) {
         {
-            let mut st = locked(&self.status);
+            let mut st = lock(&self.status);
             st.wanted = filters.to_owned();
             st.pending = true;
         }
-        let (lock, cv) = &*self.queue;
-        locked(lock).want = Some(filters.to_owned());
-        cv.notify_all();
+        self.latest.send(filters.to_owned());
     }
 
     pub(super) fn status(&self) -> VideoFilterStatus {
-        locked(&self.status).clone()
-    }
-}
-
-impl Drop for VfWorker {
-    fn drop(&mut self) {
-        {
-            let (lock, cv) = &*self.queue;
-            locked(lock).stop = true;
-            cv.notify_all();
-        }
-        if let Some(w) = self.worker.take() {
-            let _ = w.join();
-        }
+        lock(&self.status).clone()
     }
 }
 
 /// Sets `vf` to `filters` now (waits for mpv), holding copy-back decoding while a filter is set.
-/// `holding` says whether this caller holds it already and is updated.
-pub(super) fn apply(
-    mpv: &Mpv,
-    hold: &SharedHold,
-    holding: &mut bool,
-    filters: &str,
-) -> Result<(), String> {
-    if filters.is_empty() {
-        let r = mpv.set_property("vf", "").map_err(|e| e.to_string());
-        if *holding {
-            hwhold::release(mpv, hold);
-            *holding = false;
-        }
-        return r;
+/// A filter mpv refuses leaves none: nothing stale stays on the picture.
+pub(super) fn apply(holder: &mut Holder, filters: &str) -> Result<(), String> {
+    if !filters.is_empty() {
+        holder.set(true);
     }
-    if !*holding {
-        hwhold::hold(mpv, hold);
-        *holding = true;
+    let result = holder
+        .mpv()
+        .set_property("vf", filters)
+        .map_err(|e| e.to_string());
+    if result.is_err() && !filters.is_empty() {
+        let _ = holder.mpv().set_property("vf", "");
     }
-    match mpv.set_property("vf", filters) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            // Nothing stale stays on the picture.
-            let _ = mpv.set_property("vf", "");
-            hwhold::release(mpv, hold);
-            *holding = false;
-            Err(e.to_string())
-        }
+    if filters.is_empty() || result.is_err() {
+        holder.set(false);
     }
-}
-
-fn run(mpv: &Mpv, queue: &Shared, status: &Mutex<VideoFilterStatus>, hold: &SharedHold) {
-    let mut holding = false;
-    loop {
-        let want = {
-            let (lock, cv) = &**queue;
-            let mut q = locked(lock);
-            while q.want.is_none() && !q.stop {
-                q = cv
-                    .wait(q)
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-            }
-            if q.stop {
-                break;
-            }
-            q.want.take()
-        };
-        let Some(filters) = want else { continue };
-        let result = apply(mpv, hold, &mut holding, &filters);
-        let mut st = locked(status);
-        let newer = st.wanted != filters;
-        match result {
-            Ok(()) => {
-                st.applied = filters;
-                if !newer {
-                    st.error = None;
-                }
-            }
-            Err(e) => {
-                tracing::warn!("video filter not set ({e}): {filters}");
-                st.applied.clear();
-                if !newer {
-                    st.error = Some(e);
-                }
-            }
-        }
-        if !newer {
-            st.pending = false;
-        }
-    }
-    if holding {
-        hwhold::release(mpv, hold);
-    }
+    result
 }

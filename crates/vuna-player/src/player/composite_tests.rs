@@ -3,26 +3,10 @@
 //! made here with the ffmpeg on `PATH`; the test skips itself without one.
 
 use super::*;
+use crate::test_support::{ffmpeg, grab, headless, open_paused};
 use std::path::Path;
-use std::process::Command;
-use std::sync::mpsc;
+
 use std::time::{Duration, Instant};
-
-fn ffmpeg(args: &[&str]) -> bool {
-    Command::new("ffmpeg")
-        .args(["-hide_banner", "-nostdin", "-v", "error", "-y"])
-        .args(args)
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
-fn grab(player: &Player) -> Option<crate::Frame> {
-    let (tx, rx) = mpsc::channel();
-    player.grab_frame(move |f| {
-        let _ = tx.send(f);
-    });
-    rx.recv_timeout(Duration::from_secs(10)).ok()?.ok()
-}
 
 /// The colour around `(x, y)` (fractions of the picture).
 fn colour(f: &crate::Frame, x: f64, y: f64) -> [u8; 3] {
@@ -40,7 +24,7 @@ fn near(a: [u8; 3], b: [u8; 3]) -> bool {
 fn until(player: &Player, what: &str, ok: impl Fn(&crate::Frame) -> bool) -> crate::Frame {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        if let Some(f) = grab(player)
+        if let Some(f) = grab(player, true)
             && ok(&f)
         {
             return f;
@@ -81,20 +65,9 @@ fn an_extra_track_is_drawn_over_the_main_video_and_taken_off_again() {
         eprintln!("skipped: no ffmpeg to make the clips");
         return;
     }
-    let player = Player::new(|| {}).expect("create player");
+    let player = headless(true);
     let mpv = player.mpv();
-    mpv.set_property("vo", "null").expect("vo=null");
-    mpv.set_property("ao", "null").expect("ao=null");
-    mpv.set_property("hwdec", "no").expect("hwdec=no");
-    player.renderer_attached();
-    player.open_with(
-        &main,
-        OpenOptions {
-            start: Some(4.0),
-            paused: true,
-            ..OpenOptions::default()
-        },
-    );
+    open_paused(&player, &main, Some(4.0));
     let red = [255, 0, 0];
     let blue_rgb = [0, 0, 255];
     until(&player, "the red video", |f| near(colour(f, 0.5, 0.5), red));

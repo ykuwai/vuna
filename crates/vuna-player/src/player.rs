@@ -2,6 +2,7 @@
 
 mod composite;
 mod hwhold;
+mod latest;
 mod props;
 mod steps;
 mod vf;
@@ -9,7 +10,7 @@ mod vf;
 pub use composite::Composite;
 pub use vf::VideoFilterStatus;
 
-use crate::Error;
+use crate::{Error, lock};
 use libmpv2::events::{Event, PropertyData};
 use libmpv2::{Format, Mpv};
 use props::{apply_property, lang_matches};
@@ -80,8 +81,8 @@ pub struct Player {
     vf: Mutex<Option<vf::VfWorker>>,
     /// Copy-back hardware decoding while a composite or a video filter is set (`hwhold.rs`).
     hwdec_hold: hwhold::SharedHold,
-    /// [`Player::try_set_video_filter`] holds copy-back decoding.
-    vf_sync_holding: Mutex<bool>,
+    /// The hold of filters set by [`Player::try_set_video_filter`].
+    vf_sync_hold: Mutex<hwhold::Holder>,
 }
 
 struct Shared {
@@ -155,7 +156,7 @@ impl Player {
     }
 
     /// As [`Player::new`]; `deinterlace` false never deinterlaces (tests compare the two).
-    fn with_deinterlace(
+    pub(crate) fn with_deinterlace(
         on_change: impl Fn() + Send + Sync + 'static,
         deinterlace: bool,
     ) -> Result<Self, Error> {
@@ -221,15 +222,16 @@ impl Player {
                 .spawn(move || event_loop(&client, shared, deinterlace))
                 .map_err(|e| Error::Other(e.to_string()))?
         };
+        let hwdec_hold = hwhold::SharedHold::default();
         Ok(Player {
             commands: events_client,
+            vf_sync_hold: Mutex::new(hwhold::Holder::new(mpv.clone(), hwdec_hold.clone())),
             mpv,
             shared,
             events: Some(events),
             compositor: Mutex::new(None),
             vf: Mutex::new(None),
-            hwdec_hold: hwhold::SharedHold::default(),
-            vf_sync_holding: Mutex::new(false),
+            hwdec_hold,
         })
     }
 
@@ -260,7 +262,7 @@ impl Player {
     /// Called by the renderer once mpv can draw. Starts a waiting `Open`.
     pub(crate) fn renderer_attached(&self) {
         self.shared.renderer_attached.store(true, Ordering::SeqCst);
-        if let Some((path, options)) = self.shared.pending_open.lock().unwrap().take() {
+        if let Some((path, options)) = lock(&self.shared.pending_open).take() {
             self.load(&path, &options);
         }
     }
@@ -280,12 +282,12 @@ impl Player {
                 Ok(())
             }
             PlayerCommand::Play => {
-                self.shared.end_hold.lock().unwrap().take();
+                lock(&self.shared.end_hold).take();
                 self.set_flag_async("pause", false)
             }
             PlayerCommand::Pause => self.set_flag_async("pause", true),
             PlayerCommand::TogglePause => {
-                self.shared.end_hold.lock().unwrap().take();
+                lock(&self.shared.end_hold).take();
                 // Like YouTube: play from the start again when the video has ended.
                 if self.shared.state().eof {
                     let _ = self.command_async(&["seek", "0", "absolute"]);
@@ -297,12 +299,7 @@ impl Player {
             PlayerCommand::Stop => self.command_async(&["stop"]),
             PlayerCommand::Seek(target) => self.seek(target),
             PlayerCommand::FrameStep { forward } => {
-                let next = self
-                    .shared
-                    .steps
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .press(forward, Instant::now());
+                let next = lock(&self.shared.steps).press(forward, Instant::now());
                 match next {
                     Some(step) => issue_step(&self.commands, &self.shared, step),
                     None => {
@@ -371,12 +368,12 @@ impl Player {
     /// pointer is (one exact seek) until [`Player::scrub_end`], and plays on then if it was
     /// playing before. A video waiting at its end counts as playing if it was before the hold.
     pub fn scrub_begin(&self, seconds: f64) {
-        let held = self.shared.end_hold.lock().unwrap().take();
+        let held = lock(&self.shared.end_hold).take();
         let resume = {
             let st = self.shared.state();
             scrub_resume_decision(st.paused, st.eof, held.map(|h| h.was_playing))
         };
-        *self.shared.scrub_resume.lock().unwrap() = Some(resume);
+        *lock(&self.shared.scrub_resume) = Some(resume);
         let _ = self.set_flag_async("pause", true);
         if let Err(e) = self.seek(SeekTarget::Absolute(seconds)) {
             tracing::warn!("mpv command failed: {e}");
@@ -388,7 +385,7 @@ impl Player {
     /// seek ran into the end, which holds it (the hold remembers to play on when sought back).
     /// Without a press before it, it does nothing.
     pub fn scrub_end(&self, exact: Option<f64>) {
-        let Some(resume) = *self.shared.scrub_resume.lock().unwrap() else {
+        let Some(resume) = *lock(&self.shared.scrub_resume) else {
             return;
         };
         // Still marked as a gesture while seeking, so a hold made here remembers `resume`.
@@ -397,8 +394,8 @@ impl Player {
         {
             tracing::warn!("mpv command failed: {e}");
         }
-        self.shared.scrub_resume.lock().unwrap().take();
-        if resume && self.shared.end_hold.lock().unwrap().is_none() {
+        lock(&self.shared.scrub_resume).take();
+        if resume && lock(&self.shared.end_hold).is_none() {
             let _ = self.set_flag_async("pause", false);
         }
         (self.shared.on_change)();
@@ -406,7 +403,7 @@ impl Player {
 
     /// The video is held paused by a seek bar press that will play it on when let go.
     pub fn scrubbing_while_playing(&self) -> bool {
-        *self.shared.scrub_resume.lock().unwrap() == Some(true)
+        *lock(&self.shared.scrub_resume) == Some(true)
     }
 
     /// A seek by the user, a key or an assistant. One that would reach the end stops just before
@@ -422,9 +419,9 @@ impl Player {
         match landing {
             Landing::Nowhere => Ok(()),
             Landing::Seek(t) => {
-                let held = self.shared.end_hold.lock().unwrap().take();
+                let held = lock(&self.shared.end_hold).take();
                 let result = self.command_async(&["seek", &format!("{t:.3}"), "absolute+exact"]);
-                let dragging = self.shared.scrub_resume.lock().unwrap().is_some();
+                let dragging = lock(&self.shared.scrub_resume).is_some();
                 if !dragging && held.is_some_and(|h| h.was_playing) {
                     let _ = self.set_flag_async("pause", false);
                 }
@@ -432,7 +429,7 @@ impl Player {
             }
             Landing::End(t) => {
                 let new_hold = {
-                    let mut hold = self.shared.end_hold.lock().unwrap();
+                    let mut hold = lock(&self.shared.end_hold);
                     match hold.as_mut() {
                         Some(h) => {
                             h.last = Instant::now();
@@ -442,7 +439,7 @@ impl Player {
                         None => {
                             let st = self.shared.state();
                             let now = Instant::now();
-                            let dragging = *self.shared.scrub_resume.lock().unwrap();
+                            let dragging = *lock(&self.shared.scrub_resume);
                             *hold = Some(EndHold {
                                 was_playing: dragging.unwrap_or(!st.paused && !st.eof),
                                 began: now,
@@ -477,7 +474,7 @@ impl Player {
     /// If a seek holds the video at its end: how long ago the hold began and how long ago the
     /// last forward press arrived (the hold's own start when none did).
     pub fn end_hold_times(&self) -> Option<(Duration, Duration)> {
-        let hold = self.shared.end_hold.lock().unwrap();
+        let hold = lock(&self.shared.end_hold);
         hold.as_ref().map(|h| (h.began.elapsed(), h.last.elapsed()))
     }
 
@@ -495,7 +492,7 @@ impl Player {
 
     /// A forward press arrived while the video waits at its end: the quiet time starts over.
     pub fn touch_end_hold(&self) {
-        if let Some(h) = self.shared.end_hold.lock().unwrap().as_mut() {
+        if let Some(h) = lock(&self.shared.end_hold).as_mut() {
             h.last = Instant::now();
             h.presses += 1;
         }
@@ -514,7 +511,7 @@ impl Player {
 
     /// Lets go of the end hold without playing (the app moves on to another video).
     pub fn clear_end_hold(&self) {
-        self.shared.end_hold.lock().unwrap().take();
+        lock(&self.shared.end_hold).take();
     }
 
     /// Goes up each time a seek holds the video at its end.
@@ -537,15 +534,12 @@ impl Player {
     /// `player/hwhold.rs`). A filter mpv refuses is not left half applied: no filter is set and
     /// [`Player::video_filter_status`] says why.
     pub fn set_video_filter(&self, filters: &str) {
-        let mut slot = self
-            .vf
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut slot = lock(&self.vf);
         if slot.is_none() {
             if filters.is_empty() && !self.has_video_filter() {
                 return;
             }
-            *slot = vf::VfWorker::start(self.mpv.clone(), self.hwdec_hold.clone());
+            *slot = vf::VfWorker::start(self.holder());
         }
         match slot.as_ref() {
             Some(w) => w.set(filters),
@@ -560,9 +554,7 @@ impl Player {
     /// How the last [`Player::set_video_filter`] went: whether mpv draws what was asked, or why
     /// not. The editor polls it to tell the user that the preview shows no masks.
     pub fn video_filter_status(&self) -> VideoFilterStatus {
-        self.vf
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.vf)
             .as_ref()
             .map(vf::VfWorker::status)
             .unwrap_or_default()
@@ -572,11 +564,12 @@ impl Player {
     /// reason when it refuses the filters (none are set then).
     pub fn try_set_video_filter(&self, filters: &str) -> Result<(), Error> {
         // A filter set this way holds copy-back decoding until it is cleared the same way.
-        let mut holding = self
-            .vf_sync_holding
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        vf::apply(&self.mpv, &self.hwdec_hold, &mut holding, filters).map_err(Error::Other)
+        vf::apply(&mut lock(&self.vf_sync_hold), filters).map_err(Error::Other)
+    }
+
+    /// A new part of the hold of copy-back decoding.
+    fn holder(&self) -> hwhold::Holder {
+        hwhold::Holder::new(self.mpv.clone(), self.hwdec_hold.clone())
     }
 
     fn has_video_filter(&self) -> bool {
@@ -590,15 +583,12 @@ impl Player {
     /// off and selects the main video again. Applied on a thread of its own, the latest call
     /// winning. See `player/composite.rs`.
     pub fn set_composite(&self, composite: Option<Composite>) {
-        let mut slot = self
-            .compositor
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut slot = lock(&self.compositor);
         if slot.is_none() {
             if composite.is_none() {
                 return;
             }
-            *slot = composite::Compositor::start(self.mpv.clone(), self.hwdec_hold.clone());
+            *slot = composite::Compositor::start(self.holder());
         }
         if let Some(c) = slot.as_ref() {
             c.set(composite);
@@ -747,19 +737,14 @@ impl Player {
         if self.shared.renderer_attached.load(Ordering::SeqCst) {
             self.load(&path, &options);
         } else {
-            *self.shared.pending_open.lock().unwrap() = Some((path, options));
+            *lock(&self.shared.pending_open) = Some((path, options));
         }
     }
 
     fn load(&self, path: &str, how: &OpenOptions) {
-        self.shared.end_hold.lock().unwrap().take();
+        lock(&self.shared.end_hold).take();
         // A composite belongs to the file it was made for (`lavfi-complex` would outlive it).
-        if let Some(c) = self
-            .compositor
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
+        if let Some(c) = lock(&self.compositor).as_ref() {
             let _ = self.command_async(&["set", "lavfi-complex", ""]);
             c.forget();
         }
@@ -877,18 +862,8 @@ impl Drop for Player {
     fn drop(&mut self) {
         // The composite and filter threads stop first (they wait for mpv, which is about to
         // quit).
-        drop(
-            self.compositor
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take(),
-        );
-        drop(
-            self.vf
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take(),
-        );
+        drop(lock(&self.compositor).take());
+        drop(lock(&self.vf).take());
         self.shared.shutdown.store(true, Ordering::SeqCst);
         // Wakes the event thread's wait_event.
         let _ = self.mpv.command("quit", &[]);
@@ -900,21 +875,15 @@ impl Drop for Player {
 
 impl Shared {
     fn load(&self) -> MutexGuard<'_, LoadState> {
-        self.load
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.load)
     }
 
     fn sync(&self) -> MutexGuard<'_, SyncInfo> {
-        self.sync
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.sync)
     }
 
     fn state(&self) -> MutexGuard<'_, PlayerState> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }
 
@@ -962,11 +931,7 @@ fn issue_step(mpv: &Mpv, shared: &Shared, step: Step) -> libmpv2::Result<()> {
                     })
                 }
                 _ => {
-                    shared
-                        .steps
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .defer_back(n - 1);
+                    lock(&shared.steps).defer_back(n - 1);
                     send_async(mpv, &["frame-back-step"])
                 }
             }
@@ -974,24 +939,14 @@ fn issue_step(mpv: &Mpv, shared: &Shared, step: Step) -> libmpv2::Result<()> {
     };
     if result.is_err() && matches!(step, Step::Back(_)) {
         // Nothing will report this one finished.
-        shared
-            .steps
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .reset();
+        lock(&shared.steps).reset();
     }
     result
 }
 
 /// Runs `f` on the step queue and sends what it returns.
 fn run_steps(mpv: &Mpv, shared: &Shared, f: impl FnOnce(&mut StepQueue, Instant) -> Option<Step>) {
-    let next = f(
-        &mut shared
-            .steps
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-        Instant::now(),
-    );
+    let next = f(&mut lock(&shared.steps), Instant::now());
     if let Some(step) = next
         && let Err(e) = issue_step(mpv, shared, step)
     {
@@ -1015,16 +970,11 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
     while !shared.shutdown.load(Ordering::SeqCst) {
         run_steps(client, &shared, StepQueue::tick);
         // Frame steps that wait for a moment need waking up in time (`Player::apply` nudges us).
-        let wait = shared
-            .steps
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .next_deadline()
-            .map_or(0.5, |d| {
-                d.saturating_duration_since(Instant::now())
-                    .as_secs_f64()
-                    .clamp(0.001, 0.5)
-            });
+        let wait = lock(&shared.steps).next_deadline().map_or(0.5, |d| {
+            d.saturating_duration_since(Instant::now())
+                .as_secs_f64()
+                .clamp(0.001, 0.5)
+        });
         let Some(event) = client.wait_event(wait) else {
             continue;
         };
@@ -1053,11 +1003,7 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
             }
             Ok(Event::StartFile) => {
                 shared.load().loading = true;
-                shared
-                    .steps
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .reset();
+                lock(&shared.steps).reset();
                 deinterlace.file_started(client);
                 false
             }
@@ -1072,7 +1018,7 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
             }
             Ok(Event::FileLoaded) => {
                 shared.load().loading = false;
-                shared.end_hold.lock().unwrap().take();
+                lock(&shared.end_hold).take();
                 shared.state().eof = false;
                 true
             }

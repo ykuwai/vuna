@@ -1,16 +1,11 @@
 use super::*;
+use crate::test_support::wait_until;
 
 /// A generated clip (FFmpeg's lavfi), so the test needs no media files.
 const CLIP: &str = "av://lavfi:testsrc=duration=30:size=160x120:rate=10";
 
-/// A player that loads right away and draws nowhere.
 fn headless_player() -> Player {
-    let player = Player::new(|| {}).expect("create player");
-    player.mpv().set_property("vo", "null").expect("vo=null");
-    // Silent, and the same everywhere: without a device mpv would drop the audio track.
-    player.mpv().set_property("ao", "null").expect("ao=null");
-    player.renderer_attached();
-    player
+    crate::test_support::headless(true)
 }
 
 fn open(player: &Player, path: &str, start: Option<f64>) {
@@ -23,17 +18,6 @@ fn open(player: &Player, path: &str, start: Option<f64>) {
 /// Waits until `check` holds for the player's state; false on timeout.
 fn wait_for(player: &Player, check: impl Fn(&PlayerState) -> bool) -> bool {
     wait_until(|| check(&player.state()))
-}
-
-fn wait_until(check: impl Fn() -> bool) -> bool {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while std::time::Instant::now() < deadline {
-        if check() {
-            return true;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    false
 }
 
 /// Waits until `CLIP` plays and returns its first position past 0.05 s; `None` on timeout.
