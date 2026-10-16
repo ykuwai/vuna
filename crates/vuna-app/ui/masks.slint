@@ -1,7 +1,9 @@
 // Masks over parts of the picture, in the video editor: a mosaic, a blur or a colour over a
 // region for a stretch of time, moving with keyframes. Their bars run along a lane of the strip,
 // their boxes sit over the video while the playhead is inside them, and the chosen one has a
-// small panel above the band. Rust fills `MaskState` (edit_host/video/masks.rs) and answers its
+// small panel above the band. Each mask is on a lane, as the videos over the picture are: a
+// higher lane is drawn over a lower one, and two masks share a lane only where they do not
+// overlap in time. Rust fills `MaskState` (edit_host/video/masks.rs) and answers its
 // callbacks; the player itself draws the masks over the video, as the export will.
 
 import { Theme } from "theme.slint";
@@ -17,6 +19,8 @@ export struct MaskBar {
     start: float,
     end: float,
     selected: bool,
+    // Its lane (0 the lowest).
+    lane: int,
     // Where its keyframes are, seconds.
     keys: [float],
 }
@@ -37,6 +41,8 @@ export global MaskState {
     in property <[MaskBar]> bars;
     in property <[MaskBox]> boxes;
     in property <int> count;
+    // How many lanes the masks use (the highest lane plus one).
+    in property <int> lanes;
     // Width over height of the picture as it is shown.
     in property <float> aspect: 1.7778;
     // The chosen mask: its style (0 mosaic, 1 blur, 2 colour), shape (as `MaskBox.shape`), the
@@ -54,8 +60,9 @@ export global MaskState {
     // A mask at the playhead.
     callback add();
     callback select(int);
-    // Moved along the strip by this many seconds, or given new ends.
-    callback move-time(int, float);
+    // Moved along the strip by this many seconds and to this lane (-1: its own), or given new
+    // ends.
+    callback move-time(int, float, int);
     callback set-span(int, float, float);
     // Dragged on the video to this rectangle (fractions of the picture) at the playhead.
     callback moved(int, float, float, float, float);
@@ -72,11 +79,13 @@ export global MaskState {
     callback picked(float, float);
 }
 
-// The lane of the masks, over the top of the strip: one bar per mask. Dragged to move it in
-// time, by its ends to change them; its keyframes are diamonds (a double click removes one).
+// The lanes of the masks, over the top of the strip: one bar per mask, the highest lane on top.
+// Dragged to move it in time and up or down to another lane (above the top one is a new lane),
+// by its ends to change them; its keyframes are diamonds (a double click removes one).
 export component MaskLane inherits Rectangle {
     in property <float> view-start;
     in property <float> view-end: 1;
+    in property <length> lane-h: 16px;
     callback focus-keys;
     property <float> span: max(0.001, root.view-end - root.view-start);
     function x-of(t: float) -> length {
@@ -87,18 +96,29 @@ export component MaskLane inherits Rectangle {
     }
     clip: true;
 
+    // The lanes as rows, a faint band each, so a free lane reads as a place to drop a bar.
+    for i in MaskState.lanes: Rectangle {
+        y: i * root.lane-h;
+        height: root.lane-h;
+        background: Math.mod(i, 2) == 0 ? #00000038 : #00000020;
+    }
+
     for bar in MaskState.bars: bar-rect := Rectangle {
         // 0 nothing, 1 moving, 2 its start, 3 its end.
         property <int> mode;
         property <length> press-x;
+        property <length> press-y;
         property <length> dx;
+        property <length> dy;
         property <float> s: bar.start + (self.mode == 1 || self.mode == 2 ? root.secs(self.dx) : 0);
         property <float> e: bar.end + (self.mode == 1 || self.mode == 3 ? root.secs(self.dx) : 0);
         property <float> lo: min(self.s, self.e);
+        // Up the strip is a higher lane, one more than there are at most.
+        property <int> lane: self.mode == 1 ? clamp(bar.lane + round(-self.dy / root.lane-h), 0, MaskState.lanes) : bar.lane;
         x: root.x-of(self.lo);
         width: max(8px, abs(root.x-of(self.e) - root.x-of(self.s)));
-        y: 1px;
-        height: root.height - 2px;
+        y: max(0px, (MaskState.lanes - 1 - self.lane) * root.lane-h) + 1px;
+        height: root.lane-h - 2px;
         border-radius: 4px;
         background: bar.selected ? Theme.accent : Theme.accent.transparentize(50%);
         border-width: 1px;
@@ -110,27 +130,29 @@ export component MaskLane inherits Rectangle {
                 if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
                     bar-rect.mode = self.mouse-x < 6px ? 2 : self.mouse-x > self.width - 6px ? 3 : 1;
                     bar-rect.press-x = self.absolute-position.x + self.mouse-x;
+                    bar-rect.press-y = self.absolute-position.y + self.mouse-y;
                     bar-rect.dx = 0;
+                    bar-rect.dy = 0;
                     if !bar.selected {
                         MaskState.select(bar.id);
                     }
                     root.focus-keys();
                 }
                 if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
-                    if abs(bar-rect.dx) > 2px {
-                        if bar-rect.mode == 1 {
-                            MaskState.move-time(bar.id, root.secs(bar-rect.dx));
-                        } else if bar-rect.mode != 0 {
-                            MaskState.set-span(bar.id, bar-rect.s, bar-rect.e);
-                        }
+                    if bar-rect.mode == 1 && (abs(bar-rect.dx) > 2px || bar-rect.lane != bar.lane) {
+                        MaskState.move-time(bar.id, abs(bar-rect.dx) > 2px ? root.secs(bar-rect.dx) : 0, bar-rect.lane != bar.lane ? bar-rect.lane : -1);
+                    } else if bar-rect.mode > 1 && abs(bar-rect.dx) > 2px {
+                        MaskState.set-span(bar.id, bar-rect.s, bar-rect.e);
                     }
                     bar-rect.mode = 0;
                     bar-rect.dx = 0;
+                    bar-rect.dy = 0;
                 }
             }
             moved => {
                 if self.pressed && bar-rect.mode != 0 {
                     bar-rect.dx = self.absolute-position.x + self.mouse-x - bar-rect.press-x;
+                    bar-rect.dy = self.absolute-position.y + self.mouse-y - bar-rect.press-y;
                 }
             }
         }
