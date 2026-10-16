@@ -525,3 +525,104 @@ fn the_preview_renders_the_uncut_mix() {
         None
     );
 }
+
+/// Gray frames `n` of the main video (640x360, unrotated).
+fn gray_frames(ff: &Ffmpeg, path: &Path, n: &[usize]) -> Vec<Vec<u8>> {
+    let select = n
+        .iter()
+        .map(|k| format!("eq(n\\,{k})"))
+        .collect::<Vec<_>>()
+        .join("+");
+    let out = Command::new(&ff.ffmpeg)
+        .args(["-hide_banner", "-nostdin", "-v", "error", "-i", s(path)])
+        .args(["-map", "0:v:0", "-vf"])
+        .arg(format!("select='{select}',format=gray"))
+        .args(["-fps_mode", "passthrough", "-f", "rawvideo", "-"])
+        .output()
+        .unwrap();
+    let size = 640 * 360;
+    assert_eq!(out.stdout.len(), size * n.len(), "frames {n:?}");
+    out.stdout.chunks(size).map(<[u8]>::to_vec).collect()
+}
+
+/// Mean absolute difference of two 640x360 gray frames over a region (fractions).
+fn region_diff(a: &[u8], b: &[u8], r: vuna_videoedit::mask::Rect) -> f64 {
+    let (w, h) = (640usize, 360usize);
+    let (x0, y0) = ((r.x * w as f64) as usize, (r.y * h as f64) as usize);
+    let (x1, y1) = (
+        ((r.x + r.w) * w as f64) as usize,
+        ((r.y + r.h) * h as f64) as usize,
+    );
+    let (mut sum, mut n) = (0u64, 0u64);
+    for y in y0..y1.min(h) {
+        for x in x0..x1.min(w) {
+            sum += u64::from(a[y * w + x].abs_diff(b[y * w + x]));
+            n += 1;
+        }
+    }
+    sum as f64 / n.max(1) as f64
+}
+
+#[test]
+fn masks_a_take_and_a_cut_in_one_export() {
+    use vuna_videoedit::mask::Rect;
+    use vuna_videoedit::{Mask, MaskKind, plan_with_masks};
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 16, "mp4", true);
+    let before = fs::read(&src).unwrap();
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 1.0);
+    let index = Arc::new(index_of(&ff, &src));
+    if let Err(why) = ff.supports(Precision::Smart, &index) {
+        eprintln!("skipped: {why}");
+        return;
+    }
+    // A mosaic over 3 to 5 s, a take replacing 4 to 5 s, and 6 to 10 s removed.
+    let r = Rect::new(0.2, 0.2, 0.3, 0.3);
+    let masks = [Mask::new(1, MaskKind::Mosaic { block: 20.0 }, 3.0, 5.0, r)];
+    let t = timeline(vec![take(&wav, 1.0, 4.0, ClipMode::Replace)]);
+    let options = PlanOptions {
+        audio: Some(t),
+        ..PlanOptions::default()
+    };
+    let plan = plan_with_masks(&index, &[(0.0, 6.0), (10.0, 16.0)], &options, &masks).unwrap();
+    assert_eq!(plan.precision, Precision::Smart);
+    assert!(plan.audio_mix.is_some());
+    let out = tempfile::tempdir().unwrap();
+    let request = ExportRequest {
+        source: src.clone(),
+        index,
+        plan: plan.clone(),
+        dest_dir: Some(out.path().to_path_buf()),
+        temps: Default::default(),
+    };
+    let result = ff
+        .export(&request, &mut |_| {}, &CancelFlag::new())
+        .unwrap_or_else(|e| panic!("export: {e}"));
+    assert!(result.report.ok(), "{:?}", result.report.problems);
+    assert_eq!(fs::read(&src).unwrap(), before, "the source was modified");
+    let out_index = index_of(&ff, &result.path);
+    // The picture: the region changed under the mask (4 s, frame 120), not before it (1 s)
+    // nor after the cut (12 s of the source, 8 s of the output).
+    let b = gray_frames(&ff, &result.path, &[30, 120, 240]);
+    let a = gray_frames(&ff, &src, &[30, 120, 360]);
+    assert!(region_diff(&a[0], &b[0], r) < 4.0, "before the mask");
+    assert!(region_diff(&a[1], &b[1], r) > 12.0, "under the mask");
+    assert!(region_diff(&a[2], &b[2], r) < 4.0, "after the cut");
+    // The sound: the take in its place, the original around it and after the cut.
+    let x = samples(&ff, &result.path);
+    assert_original(&x, out_time(&plan, 2.0));
+    assert_clip_alone(&x, out_time(&plan, 4.5));
+    assert_original(&x, out_time(&plan, 5.5));
+    assert_original(&x, out_time(&plan, 12.0));
+    let want = out_time(&plan, 4.0) + EDGE_FADE / 2.0;
+    let at = onset(&x, want);
+    assert!((at - want).abs() < 0.004, "{at} against {want}");
+    // Sound and picture end together.
+    let (a, v) = (
+        span(&out_index, StreamKind::Audio),
+        span(&out_index, StreamKind::Video),
+    );
+    assert!((a - v).abs() < 0.04, "audio {a} video {v}");
+    assert!((v - plan.duration).abs() < 0.05);
+}

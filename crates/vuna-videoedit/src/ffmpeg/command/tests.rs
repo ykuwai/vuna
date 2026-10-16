@@ -65,6 +65,7 @@ fn plan_of(streams: Vec<StreamPlan>) -> ExportPlan {
         warnings: vec![],
         identity: false,
         audio_mix: None,
+        masks: Vec::new(),
     }
 }
 
@@ -420,6 +421,7 @@ fn caps() -> Caps {
         aac: true,
         libopus: true,
         libvpx_vp9: true,
+        h264_videotoolbox: false,
     }
 }
 
@@ -532,4 +534,54 @@ fn exact_single_range_and_encoder_choice() {
     novpx.libvpx_vp9 = false;
     let mkv = exact_container(Path::new("x.webm"), &idx, &novpx);
     assert_eq!((mkv.muxer, mkv.extension.as_str()), ("matroska", "mkv"));
+}
+
+#[test]
+fn exact_falls_back_to_videotoolbox_and_draws_masks_first() {
+    let (mut idx, mut plan) = exact_fixture();
+    idx.streams[0].width = Some(640);
+    idx.streams[0].height = Some(360);
+    let no_x264 = Caps {
+        libx264: false,
+        h264_videotoolbox: true,
+        ..caps()
+    };
+    plan.masks = vec![crate::mask::Mask::new(
+        1,
+        crate::mask::MaskKind::Blur { sigma: 5.0 },
+        2.0,
+        3.0,
+        crate::mask::Rect::new(0.1, 0.1, 0.2, 0.2),
+    )];
+    let run = |caps: &Caps| {
+        exact_args(
+            &plan,
+            &idx,
+            caps,
+            Path::new("in.mkv"),
+            Path::new("o"),
+            &naming::container_for(Path::new("a.mkv"), ""),
+            None,
+        )
+    };
+    let args = strings(&run(&no_x264).unwrap());
+    let at = |flag: &str| args.iter().position(|a| a == flag).unwrap();
+    assert_eq!(args[at("-c:v") + 1], "h264_videotoolbox");
+    assert!(args[at("-b:v") + 1].parse::<u64>().unwrap() >= 2_000_000);
+    // The masks are drawn on the whole video before it is cut, in the source's own time (the
+    // source starts at 1.4 s).
+    let graph = &args[at("-filter_complex") + 1];
+    assert!(graph.starts_with("[0:0]split[m0a][m0c];"), "{graph}");
+    assert!(
+        graph.contains("enable='gte(t,3.3995)*lt(t,4.3995)'"),
+        "{graph}"
+    );
+    assert!(graph.contains("[vmask];[vmask]split=2"), "{graph}");
+    // Neither encoder: refused, saying so.
+    let none = Caps {
+        libx264: false,
+        h264_videotoolbox: false,
+        ..caps()
+    };
+    assert!(run(&none).unwrap_err().contains("libx264"));
 }

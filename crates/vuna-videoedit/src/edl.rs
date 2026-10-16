@@ -121,10 +121,13 @@ impl EditList {
 
     /// Drops the last undo step when the change it was taken for came to nothing (a drag that
     /// ended where it started).
-    pub fn drop_checkpoint_if_unchanged(&mut self) {
+    /// `true` when the step was dropped.
+    pub fn drop_checkpoint_if_unchanged(&mut self) -> bool {
         if self.undo.last().is_some_and(|s| *s == self.snapshot()) {
             self.undo.pop();
+            return true;
         }
+        false
     }
 
     fn snapshot(&self) -> Snapshot {

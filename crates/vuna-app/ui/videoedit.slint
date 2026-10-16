@@ -11,6 +11,7 @@ import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint"
 import { ModalSheet } from "modal.slint";
 import { BlockArea } from "blocker.slint";
 import { SoundLanes, RecordTools, RecordBar, SoundMessage, SoundSettings, VideoSoundState } from "videosound.slint";
+import { MaskState, MaskLane, MaskInspector } from "masks.slint";
 
 // A part of the timeline, in seconds of the source.
 export struct EditSegment {
@@ -446,6 +447,13 @@ component ExportSheet inherits PopupSurface {
                 font-size: Theme.font-small;
             }
         }
+        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision != 2 && MaskState.count > 0: Text {
+            text: @tr("The moments with a hidden part of the picture are made again too.");
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            width: root.width - 32px;
+            wrap: word-wrap;
+        }
         if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision == 0 && VideoEditState.merged > 0: Text {
             text: @tr("{0} of the unused parts are shorter than the distance between keyframes and stay in.", VideoEditState.merged);
             color: Theme.star-ink;
@@ -618,7 +626,7 @@ component ExportSheet inherits PopupSurface {
                 text: @tr("Write the copy");
                 pill-height: 32px;
                 pad: 32px;
-                enabled: VideoEditState.changed && VideoEditState.ready;
+                enabled: (VideoEditState.changed || MaskState.count > 0) && VideoEditState.ready;
                 dim-disabled: true;
                 clicked => {
                     VideoEditState.export();
@@ -1132,6 +1140,16 @@ export component EditPanel inherits Rectangle {
                 root.focus-keys();
             }
         }
+        // A mask over part of the picture, from the playhead (masks.slint).
+        Tool {
+            icon: Icons.mask-mosaic;
+            tip: @tr("Hide part of the picture");
+            enabled: VideoEditState.ready;
+            clicked => {
+                MaskState.add();
+                root.focus-keys();
+            }
+        }
         Rectangle {
             width: 10px;
             ToolDivider { }
@@ -1206,7 +1224,7 @@ export component EditPanel inherits Rectangle {
             tip: @tr("Opens the details first. A new file is written next to the original, which is never overwritten.");
             pill-height: 34px;
             pad: 28px;
-            enabled: VideoEditState.ready && (VideoEditState.changed || VideoEditState.job != 0);
+            enabled: VideoEditState.ready && (VideoEditState.changed || VideoEditState.job != 0 || MaskState.count > 0);
             dim-disabled: true;
             clicked => {
                 VideoEditState.open-sheet();
@@ -1274,6 +1292,26 @@ export component EditPanel inherits Rectangle {
         }
         menu-request(x, y) => {
             root.menu-request(x, y);
+        }
+    }
+
+    // The masks' lane, along the top of the strip under its ruler, and the chosen mask's panel.
+    if VideoEditState.state == 1 && MaskState.count > 0: MaskLane {
+        x: strip.x;
+        y: strip.y + 18px;
+        width: strip.width;
+        height: 16px;
+        view-start: VideoEditState.view-start;
+        view-end: VideoEditState.view-end;
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+    if MaskState.has-selected && !VideoEditState.sheet-open: MaskInspector {
+        x: 12px;
+        y: -self.height - 8px;
+        focus-keys => {
+            root.focus-keys();
         }
     }
 

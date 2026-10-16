@@ -319,6 +319,38 @@ mod tests {
     }
 
     #[test]
+    fn masks_and_sound_live_side_by_side() {
+        use crate::audio::{AudioClip, ClipKind};
+        use crate::mask::{Mask, MaskKind, Rect};
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        let mut e = cut();
+        e.edit_audio(|a| {
+            a.add(AudioClip::new("t.wav", 1.0, 2.0, ClipKind::Recording));
+            true
+        });
+        let mut sc = Sidecar::new(&e, EditState::Editing);
+        let m = Mask::new(
+            1,
+            MaskKind::Mosaic { block: 20.0 },
+            1.0,
+            3.0,
+            Rect::new(0.1, 0.1, 0.2, 0.2),
+        );
+        crate::mask::write(&mut sc, std::slice::from_ref(&m));
+        write(&video, &sc).unwrap();
+        // A later save of the cuts and the sound keeps the masks, and the other way round.
+        let back = read(&video).unwrap().unwrap();
+        let mut again = back.updated(&e, EditState::Editing);
+        assert_eq!(crate::mask::read(&again).len(), 1);
+        crate::mask::write(&mut again, &[]);
+        write(&video, &again).unwrap();
+        let back = read(&video).unwrap().unwrap();
+        assert!(crate::mask::read(&back).is_empty());
+        assert_eq!(back.edit_list().unwrap().audio().clips.len(), 1);
+    }
+
+    #[test]
     fn the_sound_is_remembered_with_the_cuts() {
         use crate::audio::{AudioClip, ClipKind};
         let dir = tempfile::tempdir().unwrap();

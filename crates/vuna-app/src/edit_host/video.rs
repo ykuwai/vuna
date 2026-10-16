@@ -41,8 +41,10 @@ use vuna_videoedit::edl::{neighbour_keyframes, snap};
 use vuna_videoedit::{
     Backend, CancelFlag, EditList, EditState, EditStore, ExportError, ExportJob, ExportPlan,
     ExportRequest, ExportResult, Ffmpeg, MediaIndex, Peaks, PlanError, PlanOptions, PlanWarning,
-    Precision, Sidecar, StreamKind, TempLedger, VerifyProblem, naming, plan, sidecar,
+    Precision, Sidecar, StreamKind, TempLedger, VerifyProblem, naming, plan_with_masks, sidecar,
 };
+
+mod masks;
 
 /// How many earlier edit lists a window keeps, so closing and reopening the editor (or coming
 /// back to a video) finds the cuts again.
@@ -168,6 +170,8 @@ struct Editor {
     pushed: Option<Pushed>,
     /// The clips, the take being recorded, the rendered mix (see `sound`).
     sound: sound::Sound,
+    /// Mosaic, blur or colour over parts of the picture (`masks.rs`).
+    masks: masks::Masks,
 }
 
 #[derive(Clone, PartialEq)]
@@ -354,6 +358,12 @@ impl Editor {
         let mut e = Editor::with_load(tab, path, duration, edl, load);
         e.wake = Some(ui.clone());
         e.state = loaded.as_ref().map_or(EditState::Editing, |sc| sc.state);
+        e.masks = masks::Masks::from_list(
+            loaded
+                .as_ref()
+                .map(vuna_videoedit::mask::read)
+                .unwrap_or_default(),
+        );
         e.loaded = loaded;
         e.store = edit_store();
         e
@@ -407,6 +417,7 @@ impl Editor {
             touched: false,
             pushed: None,
             sound: sound::Sound::new(),
+            masks: masks::Masks::default(),
         }
     }
 
@@ -423,6 +434,9 @@ impl Editor {
             Precision::Exact
         } else if self.smart_ok && matches!(self.plans[1], Some(Ok(_))) {
             Precision::Smart
+        } else if !self.masks.is_empty() && self.exact_ok {
+            // Masks are drawn by re-encoding: without smart pieces, everything is made again.
+            Precision::Exact
         } else {
             Precision::Fast
         }
@@ -480,11 +494,12 @@ impl Editor {
         self.touched = true;
         let Some(store) = self.store else { return };
         self.state = EditState::Editing;
-        if self.edl.has_work() {
-            let sc = match &self.loaded {
+        if self.edl.has_work() || !self.masks.is_empty() {
+            let mut sc = match &self.loaded {
                 Some(old) => old.updated(&self.edl, EditState::Editing),
                 None => Sidecar::new(&self.edl, EditState::Editing),
             };
+            vuna_videoedit::mask::write(&mut sc, self.masks.list());
             self.loaded = Some(sc.clone());
             store.schedule(&self.path, sc);
         } else {
@@ -496,13 +511,14 @@ impl Editor {
     /// The export made `made`: the work is marked finished (at once, it is a rare event).
     fn remember_export(&mut self, made: &Path) {
         let Some(store) = self.store else { return };
-        if !self.edl.has_work() {
+        if !self.edl.has_work() && self.masks.is_empty() {
             return;
         }
         let mut sc = match &self.loaded {
             Some(old) => old.updated(&self.edl, EditState::Exported),
             None => Sidecar::new(&self.edl, EditState::Exported),
         };
+        vuna_videoedit::mask::write(&mut sc, self.masks.list());
         sc.exported = Some(made.to_string_lossy().into_owned());
         self.state = EditState::Exported;
         self.loaded = Some(sc.clone());
@@ -510,6 +526,12 @@ impl Editor {
     }
 
     fn changed(&mut self) {
+        self.masks.note_cuts();
+        self.refreshed();
+    }
+
+    /// After the edit list changed (also by Undo and Redo).
+    fn refreshed(&mut self) {
         self.remember();
         self.version += 1;
         self.range = None;
@@ -543,13 +565,13 @@ impl Editor {
             return;
         }
         let keep = self.edl.kept_ranges();
-        self.plans[0] = Some(plan(&index, &keep, &self.options(Precision::Fast)));
-        self.plans[1] = self
-            .smart_ok
-            .then(|| plan(&index, &keep, &self.options(Precision::Smart)));
-        self.plans[2] = self
-            .exact_ok
-            .then(|| plan(&index, &keep, &self.options(Precision::Exact)));
+        let masks = self.masks.list().to_vec();
+        let options =
+            [Precision::Fast, Precision::Smart, Precision::Exact].map(|p| self.options(p));
+        let planned = |i: usize| plan_with_masks(&index, &keep, &options[i], &masks);
+        self.plans[0] = Some(planned(0));
+        self.plans[1] = self.smart_ok.then(|| planned(1));
+        self.plans[2] = self.exact_ok.then(|| planned(2));
         self.plans_for = self.version;
     }
 
@@ -848,6 +870,7 @@ impl App {
                 t.play_external_audio(None, restore);
             }
         }
+        self.masks_release();
         let slot = self.slot_mut();
         if let Some(e) = slot.editor.take()
             && e.edl.has_work()
@@ -917,6 +940,9 @@ impl App {
     pub fn video_edit_key(&mut self, key: EditKey) {
         let position = self.state().position;
         let paused = self.state().paused;
+        if key == EditKey::Remove && self.mask_delete_key() {
+            return;
+        }
         let Some(e) = self.front_editor_mut() else {
             return;
         };
@@ -992,20 +1018,27 @@ impl App {
                     after
                 };
             }
-            EditKey::Undo => {
-                if e.edl.undo() {
-                    e.select(Vec::new());
-                    e.select_clip(None);
-                    e.changed();
+            // The last change of the cuts or of the masks, whichever came last.
+            EditKey::Undo => match e.masks.take_undo() {
+                masks::Step::Masks => e.masks_changed(),
+                masks::Step::Cuts => {
+                    if e.edl.undo() {
+                        e.select(Vec::new());
+                        e.select_clip(None);
+                        e.refreshed();
+                    }
                 }
-            }
-            EditKey::Redo => {
-                if e.edl.redo() {
-                    e.select(Vec::new());
-                    e.select_clip(None);
-                    e.changed();
+            },
+            EditKey::Redo => match e.masks.take_redo() {
+                masks::Step::Masks => e.masks_changed(),
+                masks::Step::Cuts => {
+                    if e.edl.redo() {
+                        e.select(Vec::new());
+                        e.select_clip(None);
+                        e.refreshed();
+                    }
                 }
-            }
+            },
             EditKey::Preview => {
                 if e.previewing {
                     e.previewing = false;
@@ -1076,6 +1109,7 @@ impl App {
                 state.set_open(false);
                 state.set_sheet_open(false);
             }
+            self.masks_sync();
             return;
         };
         e.pick_up_index();
@@ -1136,6 +1170,7 @@ impl App {
         if pause {
             self.apply(PlayerCommand::Pause);
         }
+        self.masks_sync();
         self.want_strip_frames();
     }
 
@@ -1226,6 +1261,7 @@ impl App {
             return;
         }
         let t = t.clamp(0.0, e.edl.duration());
+        e.masks.deselect();
         let i = e.edl.segment_at(t);
         if mode != 3 || !e.range.is_some_and(|(a, b)| t >= a && t <= b) {
             e.range = None;
@@ -1349,7 +1385,7 @@ impl App {
             return;
         };
         let Some(index) = e.index.clone() else { return };
-        if e.exporting() || !e.edl.has_changes() || e.sound.recording() {
+        if e.exporting() || (!e.edl.has_changes() && e.masks.is_empty()) || e.sound.recording() {
             return;
         }
         let tools = match find_tools() {
@@ -1362,7 +1398,8 @@ impl App {
         };
         e.previewing = false;
         let keep = e.edl.kept_ranges();
-        let planned = match plan(&index, &keep, &e.options(e.effective())) {
+        let options = e.options(e.effective());
+        let planned = match plan_with_masks(&index, &keep, &options, e.masks.list()) {
             Ok(p) => p,
             Err(err) => {
                 e.job = Job::Failed(ExportError::Plan(err));
@@ -1656,8 +1693,8 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_range_start(e.range.map_or(-1.0, |r| r.0 as f32));
     st.set_range_end(e.range.map_or(-1.0, |r| r.1 as f32));
     st.set_mark_in_text(e.mark_in.map(fine_clock).unwrap_or_default().into());
-    st.set_can_undo(e.edl.can_undo());
-    st.set_can_redo(e.edl.can_redo());
+    st.set_can_undo(e.edl.can_undo() || e.masks.can_undo());
+    st.set_can_redo(e.edl.can_redo() || e.masks.can_redo());
     st.set_modified(e.edl.is_modified());
     st.set_changed(e.edl.has_changes());
     st.set_kept_length(Clock(e.edl.kept_duration()).to_string().into());
@@ -1986,6 +2023,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         }
     }));
     sound::wire(ui, app);
+    masks::wire(ui, app);
     page::wire(ui, app);
     close_ask::wire(ui, app);
     let a = app.clone();
@@ -2098,6 +2136,7 @@ mod tests {
                 warnings: Vec::new(),
                 identity: false,
                 audio_mix: None,
+                masks: Vec::new(),
             },
             dest_dir: None,
             temps: TempLedger::default(),
@@ -2441,6 +2480,40 @@ mod tests {
         assert_eq!(nice_step(11.0), 15.0);
         assert_eq!(nice_step(5000.0), 7200.0);
         assert_eq!(nice_step(9000.0), 9000.0);
+    }
+
+    /// What the Undo key does (without the window).
+    fn undo_once(e: &mut Editor) {
+        match e.masks.take_undo() {
+            masks::Step::Masks => e.masks_changed(),
+            masks::Step::Cuts => {
+                if e.edl.undo() {
+                    e.refreshed();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn undo_takes_back_masks_sound_and_cuts_in_the_order_they_came() {
+        use vuna_videoedit::{AudioClip, ClipKind};
+        let mut e = editor(1);
+        e.masks.add(2.0, 60.0, 1080.0);
+        assert!(e.edl.edit_audio(|a| {
+            a.add(AudioClip::new("t.wav", 1.0, 5.0, ClipKind::Recording));
+            true
+        }));
+        e.changed();
+        assert!(e.edl.split(10.0).is_some());
+        e.changed();
+        undo_once(&mut e);
+        assert_eq!(e.edl.segments().len(), 1, "the cut first");
+        assert_eq!(e.edl.audio().clips.len(), 1);
+        undo_once(&mut e);
+        assert!(e.edl.audio().clips.is_empty(), "then the take");
+        assert_eq!(e.masks.list().len(), 1);
+        undo_once(&mut e);
+        assert!(e.masks.is_empty(), "then the mask");
     }
 
     /// An editor on a real (temporary) video file whose edit is remembered in `dir`.

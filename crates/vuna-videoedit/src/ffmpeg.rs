@@ -24,11 +24,13 @@ mod locate;
 mod mix;
 mod run;
 mod smart;
+mod still;
 mod verify;
 mod waveform;
 
 pub use command::{bsf_chain, fast_args};
 pub use locate::Caps;
+pub use still::RgbFrame;
 // The runners (cancel, progress, last stderr lines, child killed with vuna) are shared with
 // vuna-cast, which probes and remuxes with the same ffmpeg.
 pub use run::{command, run_capture, run_ffmpeg, run_stream};
@@ -229,7 +231,7 @@ impl Backend for Ffmpeg {
                     if !self.caps.libx265 {
                         return Err("this ffmpeg has no libx265 encoder".into());
                     }
-                } else if !self.caps.libx264 {
+                } else if !self.caps.libx264 && !self.caps.h264_videotoolbox {
                     return Err("this ffmpeg has no libx264 encoder".into());
                 }
                 if !self.caps.aac {

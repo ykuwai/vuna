@@ -830,8 +830,13 @@ impl App {
             if let Some(d) = e.sound.drag.take()
                 && d.moved
             {
-                e.edl.drop_checkpoint_if_unchanged();
-                e.changed();
+                // One undo step for the drag (noted in the editor's order of steps), or none
+                // when it ended where it began.
+                if e.edl.drop_checkpoint_if_unchanged() {
+                    e.version += 1;
+                } else {
+                    e.changed();
+                }
             }
         });
     }

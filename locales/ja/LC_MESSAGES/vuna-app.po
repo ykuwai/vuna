@@ -5803,3 +5803,62 @@ msgstr "編集を残す"
 msgctxt "EditCard"
 msgid "Discard the edit?"
 msgstr "編集を破棄しますか？"
+msgctxt "EditPanel"
+msgid "Hide part of the picture"
+msgstr "画面の一部を隠す"
+
+msgctxt "ExportSheet"
+msgid "The moments with a hidden part of the picture are made again too."
+msgstr "画面の一部を隠した場面も作り直します。"
+
+msgctxt "MaskOverlay"
+msgid "Click the colour to use"
+msgstr "使う色をクリック"
+
+msgctxt "MaskInspector"
+msgid "Mosaic"
+msgstr "モザイク"
+
+msgctxt "MaskInspector"
+msgid "Blur"
+msgstr "ぼかし"
+
+msgctxt "MaskInspector"
+msgid "Fill with a colour"
+msgstr "色で塗りつぶす"
+
+msgctxt "MaskInspector"
+msgid "Rectangle"
+msgstr "四角形"
+
+msgctxt "MaskInspector"
+msgid "Rounded rectangle"
+msgstr "角丸の四角形"
+
+msgctxt "MaskInspector"
+msgid "Ellipse"
+msgstr "楕円"
+
+msgctxt "MaskInspector"
+msgid "Remove this mask"
+msgstr "このマスクを削除"
+
+msgctxt "MaskInspector"
+msgid "Block size"
+msgstr "ブロックの大きさ"
+
+msgctxt "MaskInspector"
+msgid "Blur strength"
+msgstr "ぼかしの強さ"
+
+msgctxt "MaskInspector"
+msgid "Pick the colour from the picture"
+msgstr "画面から色を取る"
+
+msgctxt "MaskInspector"
+msgid "Colour, as #RRGGBB or R, G, B"
+msgstr "色（#RRGGBB または R, G, B）"
+
+msgctxt "MaskInspector"
+msgid "Opacity"
+msgstr "不透明度"
