@@ -879,6 +879,37 @@ impl Drop for Editor {
     }
 }
 
+/// The zoom slider's place (0 the whole timeline, 1 the narrowest view) for a view `span`
+/// seconds wide on a timeline `total` long: a log scale, so each step of the slider zooms by the
+/// same factor.
+fn zoom_level(span: f64, total: f64) -> f64 {
+    let least = MIN_SPAN.min(total);
+    if total.is_nan() || total <= least || span.is_nan() || span <= 0.0 {
+        return 0.0;
+    }
+    ((total / span).ln() / (total / least).ln()).clamp(0.0, 1.0)
+}
+
+/// The view's width for the zoom slider at `level` ([`zoom_level`] the other way).
+fn zoom_span(level: f64, total: f64) -> f64 {
+    let least = MIN_SPAN.min(total);
+    if total.is_nan() || total <= least {
+        return total;
+    }
+    total * (least / total).powf(level.clamp(0.0, 1.0))
+}
+
+/// Where in the view a zoom keeps its moment: the playhead's place when it is in view, else
+/// the middle.
+fn zoom_anchor(view: (f64, f64), position: f64) -> f64 {
+    let (a, b) = view;
+    if b > a && position >= a && position <= b {
+        (position - a) / (b - a)
+    } else {
+        0.5
+    }
+}
+
 /// The step from a list of round values that is at least `raw` seconds.
 fn nice_step(raw: f64) -> f64 {
     const STEPS: [f64; 22] = [
@@ -1629,6 +1660,20 @@ impl App {
         self.video_edit_sync();
     }
 
+    /// The zoom slider: the view as wide as `level` says, around the playhead.
+    fn video_edit_zoom_to(&mut self, level: f64) {
+        let position = self.state().position;
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        let (a, b) = e.view;
+        let anchor = zoom_anchor(e.view, position);
+        let at = a + (b - a) * anchor;
+        let span = zoom_span(level, e.extent());
+        e.set_view(at - span * anchor, span);
+        self.video_edit_sync();
+    }
+
     fn video_edit_scroll(&mut self, fraction: f64) {
         let Some(e) = self.front_editor_mut() else {
             return;
@@ -1958,6 +2003,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     let (a, b) = e.view;
     st.set_view_start(a as f32);
     st.set_view_end(b as f32);
+    st.set_zoom_level(zoom_level(b - a, e.extent()) as f32);
 
     // Only what is in view.
     let segments: Vec<EditSegment> = e
@@ -2359,6 +2405,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             .video_edit_zoom(f64::from(factor), f64::from(anchor))
     });
     let a = app.clone();
+    st.on_zoom_to(move |level| a.borrow_mut().video_edit_zoom_to(f64::from(level)));
+    let a = app.clone();
     st.on_scroll(move |fraction| a.borrow_mut().video_edit_scroll(f64::from(fraction)));
     let a = app.clone();
     st.on_pick(move |t, mode| a.borrow_mut().video_edit_pick(f64::from(t), mode));
@@ -2417,6 +2465,28 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_zoom_slider_runs_from_the_whole_video_to_the_narrowest_view() {
+        let total = 600.0;
+        assert_eq!(zoom_level(total, total), 0.0);
+        assert!((zoom_level(MIN_SPAN, total) - 1.0).abs() < 1e-12);
+        assert!((zoom_span(0.0, total) - total).abs() < 1e-9);
+        assert!((zoom_span(1.0, total) - MIN_SPAN).abs() < 1e-9);
+        // A log scale: the middle is the geometric mean, and each place comes back.
+        assert!((zoom_span(0.5, total) - (total * MIN_SPAN).sqrt()).abs() < 1e-9);
+        for f in [0.0, 0.1, 0.33, 0.5, 0.9, 1.0] {
+            assert!((zoom_level(zoom_span(f, total), total) - f).abs() < 1e-9);
+        }
+        // Out of range or a video no longer than the narrowest view: the ends, never NaN.
+        assert_eq!(zoom_level(total * 2.0, total), 0.0);
+        assert_eq!(zoom_level(0.5, total), 1.0);
+        assert_eq!(zoom_level(1.0, 1.5), 0.0);
+        assert_eq!(zoom_span(0.7, 1.5), 1.5);
+        // The playhead keeps its place in the view; out of view, the middle does.
+        assert!((zoom_anchor((10.0, 20.0), 12.5) - 0.25).abs() < 1e-12);
+        assert_eq!(zoom_anchor((10.0, 20.0), 30.0), 0.5);
+    }
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use vuna_videoedit::{Progress, Stage, VerifyReport};
