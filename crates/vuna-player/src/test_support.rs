@@ -70,6 +70,26 @@ pub(crate) fn wait_until(check: impl Fn() -> bool) -> bool {
     false
 }
 
+/// Waits until the frame on screen (with the subtitles or without) satisfies `ok`; fails the
+/// test after 20 s, saying `what` it waited for.
+pub(crate) fn grab_until(
+    player: &Player,
+    subtitles: bool,
+    what: &str,
+    ok: impl Fn(&Frame) -> bool,
+) -> Frame {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(f) = grab(player, subtitles)
+            && ok(&f)
+        {
+            return f;
+        }
+        assert!(Instant::now() < deadline, "never: {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// The frame on screen (with the subtitles or without), `None` when the grab fails.
 pub(crate) fn grab(player: &Player, subtitles: bool) -> Option<Frame> {
     let (tx, rx) = mpsc::channel();

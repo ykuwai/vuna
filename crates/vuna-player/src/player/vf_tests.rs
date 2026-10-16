@@ -6,7 +6,7 @@
 //! `PATH`; the test skips itself without one.
 
 use super::*;
-use crate::test_support::{ffmpeg, grab};
+use crate::test_support::{ffmpeg, grab, grab_until, wait_until};
 use std::time::{Duration, Instant};
 use vuna_videoedit::mask::{Rect, filter_chain};
 use vuna_videoedit::{Mask, MaskKind, MaskShape, Picture};
@@ -154,18 +154,7 @@ fn every_style_on_every_shape_is_drawn_and_switching_styles_works() {
             ..OpenOptions::default()
         },
     );
-    let plain = {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            if let Some(f) = grab(&player, false)
-                && f.width as usize == W
-            {
-                break f;
-            }
-            assert!(Instant::now() < deadline, "the clip never showed");
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    };
+    let plain = grab_until(&player, false, "the clip", |f| f.width as usize == W);
     let g0 = gray(&plain);
     let (src_d, _, _) = texture(&g0, CORE);
     assert!(src_d > 40.0, "the clip has fine checks: {src_d}");
@@ -225,15 +214,8 @@ fn every_style_on_every_shape_is_drawn_and_switching_styles_works() {
 
     // A filter mpv refuses: no stale filter stays, the status says why.
     player.set_video_filter("@vunamasks:lavfi=graph=%11%nosuchfilter");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        let s = player.video_filter_status();
-        if !s.pending {
-            break s;
-        }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    assert!(wait_until(|| !player.video_filter_status().pending));
+    let status = player.video_filter_status();
     assert!(
         status.error.is_some() && status.applied.is_empty(),
         "{status:?}"
@@ -242,10 +224,6 @@ fn every_style_on_every_shape_is_drawn_and_switching_styles_works() {
 
     // Cleared: the picture as it is, hardware decoding back as it was.
     player.set_video_filter("");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !player.video_filter_status().ok() {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    assert!(wait_until(|| player.video_filter_status().ok()));
     assert_eq!(mpv.get_property::<String>("hwdec").unwrap(), "videotoolbox");
 }
