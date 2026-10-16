@@ -1033,6 +1033,7 @@ impl App {
 
     /// A video taken off the Video editing page: the note says its edit stays saved, with
     /// "undo" for a few seconds, which puts the row back.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub(crate) fn offer_unforget(&self, path: PathBuf) {
         *self.selection.undo.borrow_mut() = None;
         *self.selection.trashed.borrow_mut() = None;

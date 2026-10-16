@@ -237,6 +237,14 @@ impl crate::app::App {
     pub fn video_edit_drop_sound(&mut self, _path: &std::path::Path) -> bool {
         false
     }
+    pub fn video_edit_play_result(&mut self) {}
+    pub fn video_edit_takes_videos(&self) -> bool {
+        false
+    }
+    pub fn video_edit_drop_overlay(&mut self, _path: &std::path::Path) -> bool {
+        false
+    }
+    pub fn video_edits_unforget(&mut self, _path: &std::path::Path) {}
 }
 
 fn state() -> &'static RwLock<Entitlements> {

@@ -924,11 +924,13 @@ impl App {
     // ---- for the photo editor (`edit_host`) ----
 
     /// The id the viewer in front works under: the editor covering it belongs to it.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub(crate) fn editor_owner(&self) -> Option<u32> {
         self.viewer_owner()
     }
 
     /// Whether the viewer with this id is still open (the overlay taking input, or a photo tab).
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub(crate) fn viewer_alive(&self, id: u32) -> bool {
         self.photo_overlay
             .as_ref()
@@ -946,6 +948,7 @@ impl App {
     }
 
     /// An edit of the photo on screen was saved as `path`: the viewer goes to it.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub(crate) fn photo_adopt(&mut self, path: &Path) {
         let now = Instant::now();
         let moved = self.with_photo(|s, _| s.adopt(path, now)).unwrap_or(false);
@@ -953,6 +956,7 @@ impl App {
     }
 
     /// The photo on screen was replaced on disk: it is read again.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub(crate) fn photo_reload(&mut self) {
         let now = Instant::now();
         self.with_photo(|s, _| s.reload(now));

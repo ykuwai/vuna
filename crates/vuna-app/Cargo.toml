@@ -14,8 +14,9 @@ path = "src/main.rs"
 
 [features]
 default = ["edit"]
-# Photo editing (D-110). Without it the editing code is not built at all. Every `cfg` on it lives
-# in `edit_host.rs` and `edit_entry.rs`.
+# Photo and video editing (D-110). Without it the editing crates are not built and the app's
+# entry points to them are stubs that do nothing; the editors' windows (Slint) are still part of
+# the interface. The `cfg`s on it live mostly in `edit_host.rs` and `edit_entry.rs`.
 edit = ["dep:vuna-edit", "dep:vuna-videoedit", "dep:vuna-record"]
 # The official download build: editing starts locked and opens with a signed licence key.
 official-build = ["vuna-core/official-build"]
