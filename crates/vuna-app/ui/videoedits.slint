@@ -1,158 +1,630 @@
 // The "Video editing" page: the videos that have an edit (cuts) remembered, so the work can be
-// picked up again. A row opens its video in the editor; the icons at its end put it away
-// (archive), take it off the list (the cuts stay next to the video) or throw the cuts away (asks
-// once, in place). The video itself is never changed by any of them.
+// picked up again. It behaves like a folder page: the same order menu, grid or list (one choice
+// for every page, kept), the same size of thumbnails, hover, and the menu on a right click.
+// Cards and rows show the video's picture, its name and folder, where the work stands, when it
+// was last changed, and how much is kept of the whole. A click opens the video with its edit.
+// Archived edits are folded away at the bottom, in a section of their own.
+//
+// The icons on a card or a row put the work away (archive), take it off the list (the cuts stay
+// next to the video) or throw the cuts away (asks once, in place). The video itself is never
+// changed by any of them.
 //
 // The rows come from Rust (`VideoEditsState`, the edit store); this file only draws them.
 
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { ClickArea, RoundIconButton } from "buttons.slint";
+import { Chip, NavTouch, RoundIconButton } from "buttons.slint";
+import { FilterState } from "filterstate.slint";
+import { VideoThumb } from "thumb.slint";
+import { FolderTools, ViewSwitch } from "detaillist.slint";
+import { SizeSlider } from "listtoolbar.slint";
+import { SortNames } from "sorts.slint";
+import { VideoEditRow, VideoEditsState } from "videoeditsstate.slint";
 
-export struct VideoEditRow {
-    name: string,
-    folder: string,
-    length: string,       // what is kept of the whole: 1:20 / 3:45
-    when: string,         // the day it was last changed
-    state: int,           // 0 being edited, 1 exported, 2 archived
-    missing: bool,        // the video is not where it was
+global EditText {
+    public pure function state-name(state: int) -> string {
+        return state == 1 ? @tr("Exported") : state == 2 ? @tr("Archived") : @tr("Editing");
+    }
 }
 
-export global VideoEditsState {
-    in property <[VideoEditRow]> rows;
-    // Editing can be used in this build (the sidebar shows the entry only then).
-    in property <bool> available;
-    // Something is on the list or about to be: the sidebar shows its entry only then.
-    in property <bool> has-edits;
-    // The row waiting for "throw the cuts away?" (-1 none).
-    in-out property <int> confirm: -1;
-    callback open(int);
-    callback archive(int);        // archives, or brings an archived one back
-    callback forget(int);
-    callback discard(int);
+// Where the work stands: an icon and its name.
+component StateTag inherits HorizontalLayout {
+    in property <int> state;
+    in property <bool> missing;
+    spacing: 4px;
+    VerticalLayout {
+        alignment: center;
+        Icon {
+            source: root.missing ? Icons.close : root.state == 1 ? Icons.check : root.state == 2 ? Icons.archive : Icons.edit-video;
+            size: 16px;
+            colorize: root.state == 0 && !root.missing ? Theme.accent-ink : Theme.text-muted;
+        }
+    }
+    Text {
+        text: root.missing ? @tr("Video not found") : EditText.state-name(root.state);
+        color: root.state == 0 && !root.missing ? Theme.accent-ink : Theme.text-muted;
+        font-size: Theme.font-label;
+        vertical-alignment: center;
+        overflow: elide;
+    }
 }
 
+// The three icons of a row or a card, and the question that replaces them while "discard the
+// edit" waits for its answer: a check (do it) and a cross (keep it).
+component EditActions inherits HorizontalLayout {
+    in property <VideoEditRow> item;
+    in property <int> index;
+    // On top of a picture: the buttons have a backing of their own.
+    in property <bool> over;
+    // The pointer is on one of the buttons (each says so while it has it).
+    in-out property <bool> hovered;
+    property <bool> asking: VideoEditsState.confirm == root.index;
+    changed asking => {
+        root.hovered = false;
+    }
+    alignment: end;
+    spacing: 2px;
+    if !root.asking: HorizontalLayout {
+        spacing: 2px;
+        VerticalLayout {
+            alignment: center;
+            RoundIconButton {
+                over: root.over;
+                changed hovered => {
+                    root.hovered = self.hovered;
+                }
+                icon: root.item.state == 2 ? Icons.unarchive : Icons.archive;
+                tip: root.item.state == 2 ? @tr("Bring back") : @tr("Archive");
+                clicked => {
+                    VideoEditsState.archive(root.index);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            RoundIconButton {
+                over: root.over;
+                changed hovered => {
+                    root.hovered = self.hovered;
+                }
+                icon: Icons.close;
+                tip: @tr("Remove from this list");
+                clicked => {
+                    VideoEditsState.forget(root.index);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            RoundIconButton {
+                over: root.over;
+                changed hovered => {
+                    root.hovered = self.hovered;
+                }
+                icon: Icons.delete;
+                tip: @tr("Discard the edit");
+                clicked => {
+                    VideoEditsState.confirm = root.index;
+                }
+            }
+        }
+    }
+    if root.asking: HorizontalLayout {
+        spacing: 2px;
+        if !root.over: VerticalLayout {
+            alignment: center;
+            Text {
+                text: @tr("Discard the edit?");
+                color: Theme.danger-text;
+                font-size: Theme.font-label;
+                horizontal-alignment: right;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            RoundIconButton {
+                over: root.over;
+                changed hovered => {
+                    root.hovered = self.hovered;
+                }
+                icon: Icons.check;
+                tint: Theme.danger-text;
+                tip: @tr("Discard");
+                clicked => {
+                    VideoEditsState.discard(root.index);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            RoundIconButton {
+                over: root.over;
+                changed hovered => {
+                    root.hovered = self.hovered;
+                }
+                icon: Icons.close;
+                tip: @tr("Keep");
+                clicked => {
+                    VideoEditsState.confirm = -1;
+                }
+            }
+        }
+    }
+}
+
+// Where the columns of the list stand, counted from the right edge of the row: the room the
+// page has decides which columns show. They are placed by hand, not in a layout, so that how
+// wide the page is never depends on what the columns want.
+global EditCols {
+    out property <length> pad: 8px;
+    out property <length> gap: 20px;
+    out property <length> w-actions: 172px;
+    out property <length> w-state: 112px;
+    out property <length> w-edited: 136px;
+    out property <length> w-kept: 112px;
+    public pure function show-edited(w: length) -> bool {
+        return w > 620px;
+    }
+    public pure function show-kept(w: length) -> bool {
+        return w > 760px;
+    }
+    public pure function x-actions(w: length) -> length {
+        return w - EditCols.pad - EditCols.w-actions;
+    }
+    public pure function x-kept(w: length) -> length {
+        return EditCols.x-actions(w) - EditCols.gap - EditCols.w-kept;
+    }
+    public pure function x-edited(w: length) -> length {
+        return (EditCols.show-kept(w) ? EditCols.x-kept(w) : EditCols.x-actions(w)) - EditCols.gap - EditCols.w-edited;
+    }
+    public pure function x-state(w: length) -> length {
+        return (EditCols.show-edited(w) ? EditCols.x-edited(w) : EditCols.x-actions(w)) - EditCols.gap - EditCols.w-state;
+    }
+}
+
+// One edit as a row of the list.
 component EditRow inherits Rectangle {
     in property <VideoEditRow> item;
     in property <int> index;
+    // The size of the picture.
+    in property <length> pic-h;
+    property <length> pic-w: root.pic-h * 16 / 9;
+    property <length> x-name: EditCols.pad + root.pic-w + EditCols.gap;
+    property <bool> dim: root.item.state == 2 || root.item.missing;
     property <bool> asking: VideoEditsState.confirm == root.index;
-    height: 64px;
-    border-radius: Theme.radius-card;
-    background: open-ta.has-hover ? Theme.hover-soft : transparent;
-    animate background { duration: Theme.quick; }
+    property <bool> flashing: VideoEditsState.flash == root.index;
+    out property <bool> hovered: ta.has-hover || actions.hovered;
+    border-radius: Theme.radius-small;
+    background: root.flashing ? Theme.accent-wash : root.hovered ? Theme.hover-fill : transparent;
+    animate background { duration: root.flashing ? Theme.hover : 700ms; }
+    clip: true;
 
-    open-ta := ClickArea {
+    ta := NavTouch {
         enabled: !root.item.missing && !root.asking;
+        intent: true;
+        mouse-cursor: root.item.missing ? MouseCursor.default : MouseCursor.pointer;
         accessible-role: button;
         accessible-label: root.item.name;
-        clicked => {
+        activated => {
             VideoEditsState.open(root.index);
         }
+        open-new => {
+            VideoEditsState.open(root.index);
+        }
+        menu(x, y) => {
+            VideoEditsState.menu(root.index, x, y);
+        }
     }
+    VideoThumb {
+        x: EditCols.pad;
+        y: (parent.height - self.height) / 2;
+        width: root.pic-w;
+        height: root.pic-h;
+        border-radius: Theme.radius-small;
+        picture: root.item.thumb;
+        has-picture: root.item.has-thumb;
+        placeholder-size: min(24px, root.pic-h - 8px);
+        opacity: root.dim ? 0.6 : 1;
+    }
+    VerticalLayout {
+        x: root.x-name;
+        width: max(60px, EditCols.x-state(root.width) - EditCols.gap - root.x-name);
+        height: parent.height;
+        alignment: center;
+        spacing: 2px;
+        opacity: root.dim ? 0.6 : 1;
+        Text {
+            text: root.item.name;
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: 500;
+            overflow: elide;
+        }
+        Text {
+            text: root.item.folder;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            overflow: elide;
+        }
+    }
+    VerticalLayout {
+        x: EditCols.x-state(root.width);
+        width: EditCols.w-state;
+        height: parent.height;
+        alignment: center;
+        StateTag {
+            state: root.item.state;
+            missing: root.item.missing;
+        }
+    }
+    Text {
+        visible: EditCols.show-edited(root.width);
+        x: EditCols.x-edited(root.width);
+        width: EditCols.w-edited;
+        height: parent.height;
+        text: root.item.when;
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        visible: EditCols.show-kept(root.width);
+        x: EditCols.x-kept(root.width);
+        width: EditCols.w-kept;
+        height: parent.height;
+        text: root.item.kept + " / " + root.item.whole;
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        overflow: elide;
+    }
+    actions := EditActions {
+        x: EditCols.x-actions(root.width);
+        width: EditCols.w-actions;
+        height: parent.height;
+        item: root.item;
+        index: root.index;
+    }
+}
+
+// A heading of a column: a click orders the list by it (an arrow says which way).
+component ListHead inherits Rectangle {
+    in property <string> text;
+    // The criterion this column orders by, as SortNames.key-of knows it.
+    in property <int> key;
+    in property <bool> align-end;
+    property <bool> on: SortNames.key-of(VideoEditsState.sort) == root.key;
+    callback sort();
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 8px;
-        spacing: Theme.gap-xl;
-        // Where the work stands: being edited, exported, or put away.
-        Icon {
-            source: root.item.state == 1 ? Icons.check : root.item.state == 2 ? Icons.archive : Icons.edit-video;
-            size: 22px;
-            y: (parent.height - 22px) / 2;
-            colorize: root.item.state == 0 ? Theme.accent-ink : Theme.text-muted;
+        spacing: 2px;
+        alignment: root.align-end ? LayoutAlignment.end : LayoutAlignment.start;
+        if root.align-end && root.on: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: SortNames.ascending(VideoEditsState.sort) ? Icons.move-up : Icons.move-down;
+                size: 14px;
+                colorize: Theme.text;
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.on || ta.has-hover ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !root.align-end && root.on: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: SortNames.ascending(VideoEditsState.sort) ? Icons.move-up : Icons.move-down;
+                size: 14px;
+                colorize: Theme.text;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.sort();
+        }
+    }
+}
+
+// The rows `first` to `first + count` of the page's rows, under a line of headings.
+component EditList inherits VerticalLayout {
+    in property <int> first: 0;
+    in property <int> count;
+    in property <bool> header: true;
+    in property <int> thumb-level: 3;
+    property <length> pic-h: 36px + root.thumb-level * 8px;
+    spacing: 0px;
+    if root.header: Rectangle {
+        height: 30px;
+        ListHead {
+            x: EditCols.pad + root.pic-h * 16 / 9 + EditCols.gap;
+            width: max(60px, EditCols.x-state(root.width) - EditCols.gap - self.x);
+            height: parent.height;
+            text: @tr("Name");
+            key: 0;
+            sort => {
+                VideoEditsState.set-sort(SortNames.row-order(0, VideoEditsState.sort));
+            }
+        }
+        ListHead {
+            x: EditCols.x-state(root.width);
+            width: EditCols.w-state;
+            height: parent.height;
+            text: @tr("State");
+            key: 11;
+            sort => {
+                VideoEditsState.set-sort(SortNames.row-order(11, VideoEditsState.sort));
+            }
+        }
+        ListHead {
+            visible: EditCols.show-edited(root.width);
+            x: EditCols.x-edited(root.width);
+            width: EditCols.w-edited;
+            height: parent.height;
+            text: @tr("Last edited");
+            key: 1;
+            sort => {
+                VideoEditsState.set-sort(SortNames.row-order(1, VideoEditsState.sort));
+            }
+        }
+        Text {
+            visible: EditCols.show-kept(root.width);
+            x: EditCols.x-kept(root.width);
+            width: EditCols.w-kept;
+            height: parent.height;
+            text: @tr("Kept / whole");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+    }
+    if root.header: Rectangle {
+        height: 1px;
+        background: Theme.divider;
+    }
+    for n in root.count: EditRow {
+        height: root.pic-h + 12px;
+        item: VideoEditsState.rows[root.first + n];
+        index: root.first + n;
+        pic-h: root.pic-h;
+    }
+}
+
+// One edit as a card of the grid: the picture with how much is kept as its bar, then the name,
+// where the work stands and when it was changed.
+component EditCard inherits Rectangle {
+    in property <VideoEditRow> item;
+    in property <int> index;
+    property <bool> asking: VideoEditsState.confirm == root.index;
+    property <bool> flashing: VideoEditsState.flash == root.index;
+    out property <bool> hovered: ta.has-hover || actions.hovered;
+    ta := NavTouch {
+        enabled: !root.item.missing && !root.asking;
+        intent: true;
+        mouse-cursor: root.item.missing ? MouseCursor.default : MouseCursor.pointer;
+        accessible-role: button;
+        accessible-label: root.item.name;
+        activated => {
+            VideoEditsState.open(root.index);
+        }
+        open-new => {
+            VideoEditsState.open(root.index);
+        }
+        menu(x, y) => {
+            VideoEditsState.menu(root.index, x, y);
+        }
+    }
+    VerticalLayout {
+        width: root.width;
+        height: root.height;
+        spacing: Theme.gap-m;
+        VideoThumb {
+            height: self.width * 9 / 16;
+            border-radius: Theme.radius-card;
+            picture: root.item.thumb;
+            has-picture: root.item.has-thumb;
+            whole: true;
+            ring-width: root.flashing ? 2px : 0px;
+            badge-text: root.item.kept + " / " + root.item.whole;
+            progress: root.item.fraction;
+            opacity: root.item.state == 2 || root.item.missing ? 0.6 : 1;
+            // The icons, over the top of the picture, while the pointer is on the card (or the
+            // question is asked).
+            Rectangle {
+                background: root.hovered || root.asking ? Theme.over-shade-soft.transparentize(40%) : transparent;
+                animate background { duration: Theme.hover; }
+                height: 48px;
+                y: 0;
+                opacity: root.hovered || root.asking ? 1 : 0;
+                animate opacity { duration: Theme.hover; }
+                // The question, where the three icons were.
+                if root.asking: Text {
+                    x: 12px;
+                    width: parent.width - 100px;
+                    height: 40px;
+                    y: 4px;
+                    text: @tr("Discard the edit?");
+                    color: Theme.over-text;
+                    font-size: Theme.font-label;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                actions := EditActions {
+                    x: 4px;
+                    y: 4px;
+                    width: parent.width - 8px;
+                    height: 40px;
+                    item: root.item;
+                    index: root.index;
+                    over: true;
+                }
+            }
         }
         VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
+            spacing: 2px;
             opacity: root.item.state == 2 || root.item.missing ? 0.6 : 1;
             Text {
                 text: root.item.name;
                 color: Theme.text;
                 font-size: Theme.font-body;
+                font-weight: 500;
                 overflow: elide;
             }
+            StateTag {
+                state: root.item.state;
+                missing: root.item.missing;
+            }
             Text {
-                text: root.item.missing ? @tr("Video not found") : root.item.length + " · " + root.item.when + (root.item.folder == "" ? "" : " · " + root.item.folder);
+                text: root.item.when + (root.item.folder == "" ? "" : " · " + root.item.folder);
                 color: Theme.text-muted;
                 font-size: Theme.font-label;
                 overflow: elide;
             }
         }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 2px;
-            if !root.asking: HorizontalLayout {
-                spacing: 2px;
-                VerticalLayout {
-                    alignment: center;
-                    RoundIconButton {
-                        icon: root.item.state == 2 ? Icons.unarchive : Icons.archive;
-                        tip: root.item.state == 2 ? @tr("Bring back") : @tr("Archive");
-                        clicked => {
-                            VideoEditsState.archive(root.index);
-                        }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    RoundIconButton {
-                        icon: Icons.close;
-                        tip: @tr("Remove from this list");
-                        clicked => {
-                            VideoEditsState.forget(root.index);
-                        }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    RoundIconButton {
-                        icon: Icons.delete;
-                        tip: @tr("Discard the edit");
-                        clicked => {
-                            VideoEditsState.confirm = root.index;
-                        }
-                    }
-                }
+    }
+}
+
+// The cards `first` to `first + count` of the page's rows, as many to a row as fit.
+component EditGrid inherits Rectangle {
+    in property <int> first: 0;
+    in property <int> count;
+    in property <int> thumb-level: 3;
+    property <length> gap: 16px;
+    property <length> card-w: 240px * [0.6, 0.75, 0.9, 1.0, 1.25, 1.5, 1.8, 2.1, 2.5][clamp(root.thumb-level, 0, 8)];
+    property <int> columns: max(1, floor((root.width + root.gap) / (root.card-w + root.gap)));
+    // The cards share out the width of the page they do not fill, so that the row ends flush.
+    property <length> across: root.columns > 1 ? max(root.gap, (root.width - root.columns * root.card-w) / (root.columns - 1)) : root.gap;
+    property <length> card-h: root.card-w * 9 / 16 + 78px;
+    height: ceil(root.count / root.columns) * (root.card-h + 12px);
+    for n in root.count: EditCard {
+        x: mod(n, root.columns) * (root.card-w + root.across);
+        y: floor(n / root.columns) * (root.card-h + 12px);
+        width: root.card-w;
+        height: root.card-h;
+        item: VideoEditsState.rows[root.first + n];
+        index: root.first + n;
+    }
+}
+
+// The row that folds the archived edits away: quiet, a line above it, and it lights up for a
+// moment when an edit has just gone there.
+component ArchiveFold inherits Rectangle {
+    in property <int> count;
+    in property <bool> pulse;
+    height: 44px;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.divider;
+    }
+    Icon {
+        x: 0;
+        y: (root.height - self.height) / 2;
+        source: VideoEditsState.archive-open ? Icons.expand-less : Icons.expand-more;
+        size: 20px;
+        colorize: root.pulse ? Theme.accent-ink : fold-ta.has-hover ? Theme.text : Theme.text-muted;
+    }
+    label := Text {
+        x: 26px;
+        height: root.height;
+        text: @tr("Archived ({})", root.count);
+        color: root.pulse ? Theme.accent-ink : fold-ta.has-hover ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-label;
+        font-weight: root.pulse ? 700 : 400;
+        vertical-alignment: center;
+    }
+    fold-ta := TouchArea {
+        // Only the chevron and the words, not the whole width of the page.
+        x: 0;
+        width: label.x + label.preferred-width + 8px;
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        accessible-label: label.text;
+        clicked => {
+            VideoEditsState.archive-open = !VideoEditsState.archive-open;
+            VideoEditsState.archive-toggled(VideoEditsState.archive-open);
+        }
+    }
+}
+
+// The order, the grid/list switch and the size of the thumbnails: the toolbar of a folder page.
+component EditToolbar inherits Rectangle {
+    in property <int> count;
+    in property <int> thumb-level: 3;
+    callback set-thumb-level(int);
+    // The pieces are placed by hand, not in a layout, so that how wide they are never feeds
+    // back into how wide the page is.
+    height: 32px;
+    if root.count > 1: Chip {
+        x: 0;
+        focusable: true;
+        icon: Icons.sort;
+        text: root.width < 330px ? "" : SortNames.order-label(VideoEditsState.sort);
+        trailing-icon: SortNames.ascending(VideoEditsState.sort) ? Icons.move-up : Icons.move-down;
+        selected: FilterState.folder-sort-open;
+        tip: @tr("Change the order");
+        clicked => {
+            FilterState.anchor-x = self.absolute-position.x;
+            FilterState.anchor-y = self.absolute-position.y;
+            FilterState.anchor-h = self.height;
+            FilterState.open = false;
+            FilterState.sort-open = false;
+            FilterState.folder-sort-open = !FilterState.folder-sort-open;
+            if !FilterState.folder-sort-open {
+                FilterState.closed();
             }
-            // "Discard the edit?" is answered here, with a check (do it) and a cross (keep it).
-            if root.asking: HorizontalLayout {
-                spacing: 2px;
-                VerticalLayout {
-                    alignment: center;
-                    Text {
-                        text: @tr("Discard the edit?");
-                        color: Theme.danger-text;
-                        font-size: Theme.font-label;
-                        horizontal-alignment: right;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    RoundIconButton {
-                        icon: Icons.check;
-                        tint: Theme.danger-text;
-                        tip: @tr("Discard");
-                        clicked => {
-                            VideoEditsState.discard(root.index);
-                        }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    RoundIconButton {
-                        icon: Icons.close;
-                        tip: @tr("Keep");
-                        clicked => {
-                            VideoEditsState.confirm = -1;
-                        }
-                    }
-                }
+        }
+    }
+    tools := HorizontalLayout {
+        x: root.width - self.width;
+        y: 0;
+        width: min(self.preferred-width, root.width);
+        height: 32px;
+        spacing: Theme.gap-s;
+        ViewSwitch { }
+        if root.width > 520px: RoundIconButton {
+            icon: Icons.zoom-out;
+            tip: @tr("Smaller thumbnails");
+            enabled: root.thumb-level > 0;
+            clicked => {
+                root.set-thumb-level(root.thumb-level - 1);
+            }
+        }
+        if root.width > 520px: SizeSlider {
+            level: root.thumb-level;
+            levels: 9;
+            label: @tr("Thumbnail size");
+            picked(l) => {
+                root.set-thumb-level(l);
+            }
+        }
+        if root.width > 520px: RoundIconButton {
+            icon: Icons.zoom-in;
+            tip: @tr("Larger thumbnails");
+            enabled: root.thumb-level < 8;
+            clicked => {
+                root.set-thumb-level(root.thumb-level + 1);
             }
         }
     }
 }
 
 export component VideoEditsPage inherits VerticalLayout {
-    spacing: Theme.gap-s;
+    in property <int> thumb-level: 3;
+    callback set-thumb-level(int);
+    property <int> archived: VideoEditsState.rows.length - VideoEditsState.active-count;
+    spacing: Theme.gap-xl;
 
     Text {
         text: @tr("Videos you have started cutting. Open one to carry on; the original is never changed.");
@@ -166,8 +638,42 @@ export component VideoEditsPage inherits VerticalLayout {
         font-size: Theme.font-body;
         wrap: word-wrap;
     }
-    for row[i] in VideoEditsState.rows: EditRow {
-        item: row;
-        index: i;
+    if VideoEditsState.rows.length > 0: EditToolbar {
+        count: VideoEditsState.active-count;
+        thumb-level: root.thumb-level;
+        set-thumb-level(l) => {
+            root.set-thumb-level(l);
+        }
+    }
+    if FolderTools.list-view && VideoEditsState.active-count > 0: EditList {
+        first: 0;
+        count: VideoEditsState.active-count;
+        thumb-level: root.thumb-level;
+    }
+    if !FolderTools.list-view && VideoEditsState.active-count > 0: EditGrid {
+        first: 0;
+        count: VideoEditsState.active-count;
+        thumb-level: root.thumb-level;
+    }
+    if VideoEditsState.active-count == 0 && root.archived > 0: Text {
+        text: @tr("No edits in progress. Archived ones are below.");
+        color: Theme.text-muted;
+        font-size: Theme.font-body;
+        wrap: word-wrap;
+    }
+    if root.archived > 0: ArchiveFold {
+        count: root.archived;
+        pulse: VideoEditsState.flash >= VideoEditsState.active-count;
+    }
+    if root.archived > 0 && VideoEditsState.archive-open && FolderTools.list-view: EditList {
+        first: VideoEditsState.active-count;
+        count: root.archived;
+        header: false;
+        thumb-level: root.thumb-level;
+    }
+    if root.archived > 0 && VideoEditsState.archive-open && !FolderTools.list-view: EditGrid {
+        first: VideoEditsState.active-count;
+        count: root.archived;
+        thumb-level: root.thumb-level;
     }
 }

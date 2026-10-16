@@ -198,6 +198,15 @@ pub(super) fn mix_filter(
     Some((mix::finish(graph), g.files))
 }
 
+/// Whether this ffmpeg can encode a mixed sound for `container`, and the encoder's name.
+pub(super) fn mix_encoder(container: &Container, caps: &Caps) -> (bool, &'static str) {
+    if container.muxer == "webm" {
+        (caps.libopus, "libopus")
+    } else {
+        (caps.aac, "aac")
+    }
+}
+
 /// The encoder options of a sound stream made again, as output stream `i`.
 pub(super) fn audio_encoder(args: &mut Vec<OsString>, i: usize, container: &Container) {
     if container.muxer == "webm" {

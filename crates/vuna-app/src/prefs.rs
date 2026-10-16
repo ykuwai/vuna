@@ -115,6 +115,12 @@ pub struct Prefs {
     pub photo_names: bool,
     /// Folder pages list their files in rows (name, date, size, length) instead of tiles.
     pub folder_list_view: bool,
+    /// The order of the "Video editing" page (a number of `EditSort`; 0, the newest work first,
+    /// is the default).
+    pub video_edits_sort: i32,
+    /// The archived edits are shown on the "Video editing" page (they are folded away by
+    /// default).
+    pub video_edits_archive_open: bool,
     /// The widths of the list view's columns, as dragged.
     pub list_columns: ListColumns,
     /// Settings, Playback: the mouse wheel does not zoom a video (off, the default, it does).

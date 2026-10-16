@@ -272,11 +272,7 @@ impl Backend for Ffmpeg {
             _ => naming::container_for(&request.source, &index.format_name),
         };
         if let Some(mix) = &plan.audio_mix {
-            let (ok, name) = if container.muxer == "webm" {
-                (self.caps.libopus, "libopus")
-            } else {
-                (self.caps.aac, "aac")
-            };
+            let (ok, name) = command::mix_encoder(&container, &self.caps);
             if !ok {
                 return Err(ExportError::Unsupported(format!(
                     "this ffmpeg has no {name} encoder for the new sound"
