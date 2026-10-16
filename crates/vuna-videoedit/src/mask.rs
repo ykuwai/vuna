@@ -738,11 +738,18 @@ pub fn try_labelled_chain(
     chain(masks, pic, offset, within, (input, output), true)
 }
 
-/// A mask's keyframes as its filter draws them: at most [`keyframe::MAX_FILTER_KEYS`], those
-/// on a straight line between their neighbours left out, and when more had to go, every
-/// rectangle grown by the furthest any edge moved, so the mask still covers the whole path.
-fn capped(keys: &[MaskKey]) -> Vec<MaskKey> {
-    let (keys, err) = keyframe::simplified(keys, keyframe::MAX_FILTER_KEYS);
+/// A mask's keyframes as its filter draws them: those on a straight line between their
+/// neighbours left out (nothing moves). A rectangle keeps at most [`keyframe::MAX_FILTER_KEYS`]:
+/// when more had to go, every rectangle is grown by the furthest any edge moved, so it still
+/// covers the whole path. An ellipse or a rounded rectangle keeps every other keyframe (inside
+/// a slightly larger box such a shape does not always cover the one it replaces); the filter's
+/// tree of `if` takes any number.
+fn capped(m: &Mask) -> Vec<MaskKey> {
+    let max = match m.shape {
+        MaskShape::Rect => keyframe::MAX_FILTER_KEYS,
+        MaskShape::Ellipse | MaskShape::Rounded => usize::MAX,
+    };
+    let (keys, err) = keyframe::simplified(&m.keyframes, max);
     keyframe::grown(&keys, err)
 }
 
@@ -759,9 +766,9 @@ fn chain(
         .filter(|m| m.is_valid())
         .filter(|m| within.is_none_or(|(a, b)| m.start < b && m.end > a))
         .map(|m| {
-            // At most so many keyframes (the same ones in every chain, so a piece, the whole
-            // video and the preview draw one path), grown by how far that moved any edge.
-            let keys = capped(&m.keyframes);
+            // The keyframes the filter draws (the same ones in every chain, so a piece, the
+            // whole video and the preview draw one path).
+            let keys = capped(m);
             match within {
                 // Only the keyframes around the window: shorter expressions, a smaller box.
                 Some((a, b)) => Mask {

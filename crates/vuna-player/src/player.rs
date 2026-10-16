@@ -819,6 +819,9 @@ impl Player {
         }
         if let Err(e) = self.command_async(&["loadfile", path, "replace"]) {
             tracing::warn!("loadfile failed: {e}");
+            // No file starts: nothing for a composite to wait for.
+            let mut load = self.shared.load();
+            load.settled = load.asked;
         }
     }
 

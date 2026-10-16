@@ -621,3 +621,44 @@ fn stand_ins_without_an_id_get_ids_of_their_own_not_written() {
     let place = |l: &[Mask]| l.iter().map(|m| (m.id, m.lane)).collect::<Vec<_>>();
     assert_eq!(place(&read(&sc.extra)), place(&got));
 }
+
+/// Past [`keyframe::MAX_FILTER_KEYS`] keyframes a rectangle's filter is cut down (and grown to
+/// cover its path); an ellipse or a rounded rectangle, which a larger box does not always cover,
+/// keeps every keyframe that is not on a line between its neighbours.
+#[test]
+fn only_a_rectangle_is_cut_down_to_the_cap() {
+    let mut m = Mask::new(
+        1,
+        MaskKind::Solid {
+            rgba: [0, 0, 0, 255],
+        },
+        0.0,
+        100.0,
+        Rect::new(0.1, 0.1, 0.2, 0.2),
+    );
+    for k in 0..1000 {
+        let t = f64::from(k) * 0.1;
+        m.insert_key(t, Rect::new(0.4 + 0.3 * (t * 0.3).sin(), 0.3, 0.2, 0.2));
+    }
+    m.insert_key(100.0, Rect::new(0.4, 0.3, 0.2, 0.2));
+    let n = m.keyframes.len();
+    let pic = Picture::new(640, 360);
+    let stretches = |m: &Mask| {
+        let chain = filter_chain(std::slice::from_ref(m), &pic, 0.0, None).unwrap();
+        let cx = chain
+            .split("st(1,")
+            .nth(1)
+            .unwrap()
+            .split(";st(2,")
+            .next()
+            .unwrap();
+        cx.matches("clip(").count()
+    };
+    m.shape = MaskShape::Rect;
+    m.feather = 1.0;
+    assert!(stretches(&m) < keyframe::MAX_FILTER_KEYS);
+    for shape in [MaskShape::Ellipse, MaskShape::Rounded] {
+        m.shape = shape;
+        assert_eq!(stretches(&m), n - 1, "{shape:?}");
+    }
+}
