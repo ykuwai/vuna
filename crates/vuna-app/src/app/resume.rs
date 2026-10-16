@@ -76,12 +76,56 @@ impl App {
         }
     }
 
-    /// "Start over" on the cue.
+    /// "Start over" on the cue: only for the tab in front (the cue goes with it, see
+    /// `sync_resume_offer`, so an answer never seeks a video out of sight).
     pub fn start_over(&mut self, tab: i32) {
         self.dismiss_resume_offer();
+        if !resume_cue_shows(Some(tab as TabId), self.front_tab_id()) {
+            return;
+        }
         if let Some(tab) = self.video_by_id_mut(tab as TabId) {
             tab.apply(PlayerCommand::Seek(SeekTarget::Absolute(0.0)));
         }
         self.poke();
+    }
+
+    /// The tab of the cue, while it shows.
+    pub(super) fn resume_offer_tab(&self) -> Option<TabId> {
+        let tab = self.ui().global::<crate::ResumeNote>().get_tab();
+        TabId::try_from(tab).ok()
+    }
+
+    /// The video tab in front, when a video tab is (not Home, not another page).
+    fn front_tab_id(&self) -> Option<TabId> {
+        (!self.showing_home)
+            .then(|| self.tabs.get(self.active).map(|t| t.id))
+            .flatten()
+    }
+
+    /// On every sync: the cue is about the video in front; when another tab or Home comes in
+    /// front it goes.
+    pub(super) fn sync_resume_offer(&self) {
+        let cue = self.resume_offer_tab();
+        if cue.is_some() && !resume_cue_shows(cue, self.front_tab_id()) {
+            self.dismiss_resume_offer();
+        }
+    }
+}
+
+/// Whether the cue of tab `cue` still belongs on screen, with `front` the video tab in front.
+fn resume_cue_shows(cue: Option<TabId>, front: Option<TabId>) -> bool {
+    cue.is_some() && cue == front
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cue_is_only_for_the_video_in_front() {
+        assert!(resume_cue_shows(Some(3), Some(3)));
+        assert!(!resume_cue_shows(Some(3), Some(4)), "another tab in front");
+        assert!(!resume_cue_shows(Some(3), None), "Home in front");
+        assert!(!resume_cue_shows(None, Some(3)));
     }
 }

@@ -690,6 +690,7 @@ impl App {
         }
         self.play_queue_at_end();
         self.sync_end_hint();
+        self.sync_resume_offer();
         self.sync_preview();
         self.finish_opens();
         self.record_details();
@@ -1112,6 +1113,14 @@ impl App {
                 });
             }
             self.activate_tab(i);
+            // "Continue from 12:34" / "Play from the beginning" on a video already open here:
+            // that tab goes there and plays (the open that would have honoured it is not made).
+            if let Some(at) = self.start_override_for(&wanted) {
+                self.dismiss_resume_offer();
+                self.apply(PlayerCommand::Seek(SeekTarget::Absolute(at)));
+                self.apply(PlayerCommand::Play);
+                return;
+            }
             // A video that was watched to the end starts over, like YouTube.
             if self.tabs[i].state.eof {
                 self.apply(PlayerCommand::Seek(SeekTarget::Absolute(0.0)));
