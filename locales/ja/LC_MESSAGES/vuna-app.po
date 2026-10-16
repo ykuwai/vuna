@@ -5970,3 +5970,23 @@ msgstr "{} から再生しています"
 msgctxt "ResumeNoteView"
 msgid "Start over"
 msgstr "最初から"
+
+msgctxt "TailRegion"
+msgid "After the end: black"
+msgstr "終了後は黒い画面"
+
+msgctxt "TailRegion"
+msgid "After the end: last picture"
+msgstr "終了後は最後の画面"
+
+msgctxt "TailChoice"
+msgid "After the end of the video"
+msgstr "動画が終わったあと"
+
+msgctxt "TailChoice"
+msgid "Keep the last picture"
+msgstr "最後の画面のまま"
+
+msgctxt "TailChoice"
+msgid "Black"
+msgstr "黒い画面"

@@ -45,6 +45,7 @@ import { PhotoExportSheet, PhotoExportState } from "photoexport.slint";
 import { ScrollKeys } from "scrollkeys.slint";
 import { EditPanel, ExportStopConfirm, VideoEditState, EditSegment, EditThumb, EditMark } from "videoedit.slint";
 import { MaskOverlay, MaskState } from "masks.slint";
+import { VideoTailState } from "videotail.slint";
 import { EditKeepConfirm, EditKeepState } from "videoeditkeep.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
 // come from the system's fonts as before. SIL Open Font License, see assets/fonts.
@@ -71,6 +72,7 @@ export { PhotoInfoState, InfoRow } from "photoinfo.slint";
 export { SlideshowState } from "slideshow.slint";
 export { VideoEditState, EditSegment, EditThumb, EditMark, ExportProblem } from "videoedit.slint";
 export { VideoSoundState, EditClip, MicDevice } from "videosound.slint";
+export { VideoTailState } from "videotail.slint";
 export { MaskState, MaskBar, MaskBox } from "masks.slint";
 export { VideoEditsState, VideoEditRow } from "videoeditsstate.slint";
 export { EditKeepState } from "videoeditkeep.slint";
@@ -1031,6 +1033,15 @@ export component AppWindow inherits Window {
             root.panel-tab = tab;
             root.panel-open = true;
         }
+    }
+
+    // ---- the video editor's black picture after the end of the video (videotail.slint) ----
+    if root.edit-inset > 0 && VideoTailState.black-now: Rectangle {
+        x: root.left-shown;
+        y: root.top-inset;
+        width: root.video-shown-width;
+        height: root.height - root.top-inset - root.edit-inset;
+        background: #000000;
     }
 
     // ---- the video editor's masks over the picture (masks.slint) ----

@@ -12,6 +12,7 @@ import { ModalSheet } from "modal.slint";
 import { BlockArea } from "blocker.slint";
 import { SoundLanes, RecordTools, RecordBar, SoundMessage, SoundSettings, VolumePopover, VideoSoundState } from "videosound.slint";
 import { MaskState, MaskLane, MaskInspector } from "masks.slint";
+import { TailRegion, VideoTailState } from "videotail.slint";
 
 // A part of the timeline, in seconds of the source.
 export struct EditSegment {
@@ -891,6 +892,14 @@ component EditStrip inherits Rectangle {
             text: @tr("Do not use");
             used: false;
         }
+    }
+
+    // After the end of the video, while a clip runs on (videotail.slint).
+    if VideoTailState.has-tail: TailRegion {
+        x: root.x-of(VideoTailState.video-end);
+        width: max(0px, root.x-of(VideoEditState.duration) - root.x-of(VideoTailState.video-end));
+        y: 0;
+        height: root.picture-h;
     }
 
     // Where a cut really lands, when it is not where it was put.

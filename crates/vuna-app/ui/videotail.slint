@@ -1,0 +1,87 @@
+// The video editor's tail (edit_host/video/tail.rs fills `VideoTailState`): the time after the
+// end of the video while a clip of the sound runs on. On the strip it is a hatched stretch after
+// the last frame; over the picture it is black when the edit says so; in the settings beside the
+// microphone it is the choice of what the picture shows there.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { CheckRow } from "menuparts.slint";
+
+export global VideoTailState {
+    // Where the video ends on the editor's timeline, seconds (the strip runs on to the end of
+    // the tail, `VideoEditState.duration`).
+    in property <float> video-end: 1;
+    // The timeline has time after the end of the video.
+    in property <bool> has-tail;
+    // The playhead is after the end of the video and the tail is black: the picture is covered.
+    in property <bool> black-now;
+    // What the picture shows after the end: 0 the last frame, 1 black.
+    in property <int> mode;
+    callback set-mode(int);
+}
+
+// The stretch after the end of the video on the strip: no frames, hatched, with a word on what
+// the picture shows there. Placed by the strip over `[video-end, duration)`.
+export component TailRegion inherits Rectangle {
+    background: VideoTailState.mode == 1 ? #000000 : #00000060;
+    clip: true;
+    for i in ceil(self.width / 24px): Image {
+        x: i * 24px;
+        y: 0;
+        width: 24px;
+        height: 96px;
+        source: Icons.hatch;
+        colorize: Theme.over-fg;
+        opacity: 0.18;
+    }
+    Rectangle {
+        x: 0;
+        width: 2px;
+        background: Theme.over-fg;
+        opacity: 0.85;
+    }
+    if root.width >= 90px: Rectangle {
+        x: 6px;
+        y: 12px;
+        height: 18px;
+        width: label.preferred-width + 14px;
+        border-radius: 9px;
+        background: #000000b8;
+        label := Text {
+            text: VideoTailState.mode == 1 ? @tr("After the end: black") : @tr("After the end: last picture");
+            color: Theme.over-fg;
+            font-size: Theme.font-caption;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// The choice in the settings sheet: what the picture shows when the sound runs on after the
+// end of the video.
+export component TailChoice inherits VerticalLayout {
+    spacing: 6px;
+    Text {
+        text: @tr("After the end of the video");
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+    }
+    CheckRow {
+        text: @tr("Keep the last picture");
+        icon: Icons.image;
+        selected: VideoTailState.mode == 0;
+        clicked => {
+            VideoTailState.set-mode(0);
+        }
+    }
+    CheckRow {
+        text: @tr("Black");
+        icon: Icons.mask-solid;
+        selected: VideoTailState.mode == 1;
+        clicked => {
+            VideoTailState.set-mode(1);
+        }
+    }
+}

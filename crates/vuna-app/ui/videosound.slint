@@ -9,6 +9,7 @@ import { Tip } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { PopupSurface, CheckRow } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
+import { TailChoice } from "videotail.slint";
 
 // A clip on the sound lane, in seconds of the source.
 export struct EditClip {
@@ -765,6 +766,7 @@ export component SoundSettings inherits PopupSurface {
                 }
             }
         }
+        TailChoice { }
         HorizontalLayout {
             alignment: end;
             padding-top: 4px;
