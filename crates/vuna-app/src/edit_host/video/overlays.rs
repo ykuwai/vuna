@@ -21,6 +21,7 @@
 //! result plays through the tail).
 
 use super::lanes::{self, Kind, LaneUi, clear_lanes, picture_of};
+use super::settings::{OverlayLast, Settings};
 use super::{App, Editor, find_tools};
 use crate::AppWindow;
 use crate::OverlayState;
@@ -94,6 +95,54 @@ impl Editor {
     pub(super) fn overlays_applied(&self) -> bool {
         self.overlays.applied.is_some()
     }
+}
+
+/// The overlay last set up, kept in the settings (the defaults in the tests, which share one
+/// settings file and would set each other's).
+fn last_overlay() -> OverlayLast {
+    if cfg!(test) {
+        OverlayLast::default()
+    } else {
+        Settings::load().overlay_last()
+    }
+}
+
+/// `change` made to the overlay last set up: what the next new one starts with.
+fn remember_overlay(change: impl FnOnce(&mut OverlayLast)) {
+    let last = last_overlay();
+    let mut now = last.clone();
+    change(&mut now);
+    if now != last && !cfg!(test) {
+        Settings::change(|s| s.set_overlay_last(now));
+    }
+}
+
+/// A new overlay of `file` at `at`, set up as `last` was: in its place (the bottom right corner
+/// when none), with its fit, corners and opacity, on a picture of `main_aspect`.
+fn as_last(
+    file: PathBuf,
+    media: OverlayMedia,
+    at: f64,
+    last: &OverlayLast,
+    main_aspect: f64,
+) -> OverlayClip {
+    let place = last
+        .preset
+        .and_then(Preset::from_code)
+        .unwrap_or(Preset::BottomRight);
+    let rect = overlay::preset_rect(place, main_aspect, media.aspect());
+    let mut clip = OverlayClip::new(file, media, at, 10.0, rect);
+    if let Some(fit) = last.fit {
+        clip.fit = fit;
+    }
+    if let Some(r) = last.radius {
+        clip.radius = r.clamp(0.0, 1.0) * MAX_RADIUS;
+    }
+    if let Some(o) = last.opacity {
+        clip.opacity = o.clamp(0.0, 1.0);
+    }
+    clip.normalise();
+    clip
 }
 
 /// The overlays with absolute paths, for the planner (and the player).
@@ -183,9 +232,9 @@ impl Editor {
             }
             match read {
                 Ok(media) => {
-                    let rect = overlay::default_rect(lanes::aspect_of(self), media.aspect());
                     let at = at.clamp(0.0, (self.edl.duration() - self.frame).max(0.0));
-                    let clip = OverlayClip::new(file, media, at, 10.0, rect);
+                    // Set up as the last overlay was (its place, fit, corners, opacity).
+                    let clip = as_last(file, media, at, &last_overlay(), lanes::aspect_of(self));
                     let mut id = 0;
                     self.edit_layers(Kind::Overlay, |l| {
                         id = overlay::add(l, clip, true);
@@ -338,6 +387,7 @@ impl App {
         let Some(preset) = Preset::from_code(code) else {
             return;
         };
+        remember_overlay(|l| l.preset = Some(code));
         let aspect = self.front_editor().map_or(16.0 / 9.0, lanes::aspect_of);
         self.ov_change(move |o, position, frame| {
             let r = overlay::preset_rect(preset, aspect, o.media.aspect());
@@ -602,24 +652,32 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<OverlayState>();
     on!(app, st.on_add, |a| a.video_edit_add_overlay());
-    on!(app, st.on_set_opacity, |a, v| a.ov_change(
-        move |o, _, _| {
-            let v = f64::from(v).clamp(0.0, 1.0);
+    // The opacity, the corners and the fit are what the next new overlay starts with too (the
+    // sliders say their value when let go).
+    on!(app, st.on_set_opacity, |a, v| {
+        let v = f64::from(v).clamp(0.0, 1.0);
+        remember_overlay(|l| l.opacity = Some(v));
+        a.ov_change(move |o, _, _| {
             let changed = (o.opacity - v).abs() > 1e-6;
             o.opacity = v;
             changed
-        }
-    ));
-    on!(app, st.on_set_radius, |a, v| a.ov_change(move |o, _, _| {
-        let v = f64::from(v).clamp(0.0, 1.0) * MAX_RADIUS;
-        let changed = (o.radius - v).abs() > 1e-6;
-        o.radius = v;
-        changed
-    }));
-    on!(app, st.on_set_fit, |a, code| a.ov_change(move |o, _, _| {
+        })
+    });
+    on!(app, st.on_set_radius, |a, v| {
+        let v = f64::from(v).clamp(0.0, 1.0);
+        remember_overlay(|l| l.radius = Some(v));
+        a.ov_change(move |o, _, _| {
+            let v = v * MAX_RADIUS;
+            let changed = (o.radius - v).abs() > 1e-6;
+            o.radius = v;
+            changed
+        })
+    });
+    on!(app, st.on_set_fit, |a, code| {
         let fit = FITS.get(code.max(0) as usize).copied().unwrap_or_default();
-        std::mem::replace(&mut o.fit, fit) != fit
-    }));
+        remember_overlay(|l| l.fit = Some(fit));
+        a.ov_change(move |o, _, _| std::mem::replace(&mut o.fit, fit) != fit)
+    });
     on!(app, st.on_set_motion, |a, on| a.ov_change(
         move |o, _, _| { std::mem::replace(&mut o.motion, on) != on }
     ));
@@ -651,6 +709,42 @@ mod tests {
             .locked()
             .push((file.to_path_buf(), at, Ok(media())));
         e.pick_up_overlays();
+    }
+
+    #[test]
+    fn a_new_overlay_starts_as_the_last_one_was_set_up() {
+        let file = PathBuf::from("/media/phone.mp4");
+        // Nothing remembered: the bottom right corner, as it was.
+        let plain = as_last(
+            file.clone(),
+            media(),
+            2.0,
+            &OverlayLast::default(),
+            16.0 / 9.0,
+        );
+        assert_eq!(
+            plain.rect_at(2.0),
+            overlay::default_rect(16.0 / 9.0, media().aspect())
+        );
+        assert_eq!(
+            (plain.fit, plain.opacity, plain.radius),
+            (Fit::Contain, 1.0, 0.0)
+        );
+        // The last one's place, fit, corners and opacity.
+        let last = OverlayLast {
+            fit: Some(Fit::Cover),
+            radius: Some(0.5),
+            opacity: Some(0.6),
+            preset: Some(1),
+        };
+        let o = as_last(file, media(), 2.0, &last, 16.0 / 9.0);
+        assert_eq!(
+            o.rect_at(2.0),
+            overlay::preset_rect(Preset::LeftHalf, 16.0 / 9.0, media().aspect())
+        );
+        assert_eq!(o.fit, Fit::Cover);
+        assert!((o.radius - 0.5 * MAX_RADIUS).abs() < 1e-9);
+        assert!((o.opacity - 0.6).abs() < 1e-9);
     }
 
     #[test]
