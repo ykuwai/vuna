@@ -39,7 +39,8 @@ use std::time::{Duration, Instant};
 use vuna_core::{PlayerCommand, SeekTarget, TrackKind};
 use vuna_record::{DeviceChoice, InputDevice, MeterDisplay, RecordError};
 use vuna_videoedit::{
-    AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, MAX_PERCENT, Peaks, percent_to_db,
+    AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, GainRegion, Lane, MAX_PERCENT, Peaks,
+    percent_to_db,
 };
 
 /// What the line under the strip says (`VideoSoundState.message`).
@@ -98,6 +99,10 @@ pub(super) struct Sound {
     /// yet (it goes again if it is left so, see `settle_new_region`).
     pub region: Option<u64>,
     pub(super) new_region: Option<u64>,
+    /// The sound lane the user last pressed on (its header, its row of the strip, a clip or a
+    /// region on it, its arm button): `Some(None)` the Original. "Volume of this part" goes there
+    /// (see `Editor::range_lane`).
+    pub(super) last_lane: Option<Lane>,
     pub(super) volume_drag: Option<VolumeDrag>,
     peaks: HashMap<PathBuf, Arc<Mutex<PeakLoad>>>,
     /// Dropped files whose length is being read: (file, where, its length or none).
@@ -360,7 +365,14 @@ fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
                     made
                 }
             };
-            let bars = outline.unwrap_or_default();
+            // Scaled where a region of its track turns it down or up (none in a silent one).
+            let mut bars = outline.unwrap_or_default();
+            under_regions(
+                &mut bars,
+                (c.at, c.end()),
+                audio.regions(Some(c.track)),
+                f32::INFINITY,
+            );
             // The bars are as loud as the clip is heard: its own volume and its track's.
             let track_db = audio.track(c.track).map_or(0.0, |t| t.gain_db);
             let missing = missing.contains(&file);
@@ -380,6 +392,44 @@ fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
             }
         })
         .collect()
+}
+
+/// How the regions of a lane change its sound at `t`: the factor of the amplitude (1 outside
+/// them), `None` in a silent one.
+pub(super) fn region_factor(regions: &[GainRegion], t: f64) -> Option<f32> {
+    match regions.iter().find(|r| t >= r.start && t < r.end) {
+        Some(r) if r.silent() => None,
+        Some(r) => Some(10f32.powf(r.gain_db as f32 / 20.0)),
+        None => Some(1.0),
+    }
+}
+
+/// `bars` spread evenly over `span` (seconds of the lane) as the lane's `regions` make them
+/// sound: each scaled by the region at its middle and kept at most `top`, -1 (no bar drawn) in
+/// a silent region.
+pub(super) fn under_regions(bars: &mut [f32], span: (f64, f64), regions: &[GainRegion], top: f32) {
+    if regions.is_empty() || bars.is_empty() {
+        return;
+    }
+    let step = (span.1 - span.0) / bars.len() as f64;
+    for (i, v) in bars.iter_mut().enumerate() {
+        let t = span.0 + (i as f64 + 0.5) * step;
+        *v = region_factor(regions, t).map_or(-1.0, |f| (*v * f).min(top));
+    }
+}
+
+/// What the waveform's drawing depends on in a lane's regions.
+pub(super) fn regions_key(regions: &[GainRegion]) -> u64 {
+    regions.iter().fold(regions.len() as u64, |k, r| {
+        [
+            r.start.to_bits(),
+            r.end.to_bits(),
+            r.gain_db.to_bits(),
+            u64::from(r.muted),
+        ]
+        .iter()
+        .fold(k, |k, v| k.wrapping_mul(1_000_003).wrapping_add(*v))
+    })
 }
 
 /// A number the window can say: what changed in the sound since the last push.
@@ -586,6 +636,12 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
         })
         .collect();
     st.set_regions(ModelRc::new(VecModel::from(regions)));
+    // Where "Volume of this part" puts its region: the row of that track, -1 the Original.
+    let range_row = e
+        .range_lane()
+        .and_then(|id| a.track_index(id))
+        .map_or(-1, |r| r as i32);
+    st.set_range_lane(range_row);
     super::tracks::push(a, e.sound.armed, ui);
     st.set_take_replace(e.sound.take_replace);
     st.set_recovered(e.sound.recovered_text.clone().into());
@@ -795,6 +851,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         })
     });
     on!(app, st.on_range_volume, |a| a.range_volume());
+    on!(app, st.on_head_press, |a, lane| a.head_press(lane));
+    on!(app, st.on_lane_touched, |a, lane| a.lane_touched(lane));
     on!(app, st.on_region_press, |a, id| a
         .region_press(id.max(0) as u64));
     on!(app, st.on_region_span, |a, id, s, e| a.region_span_to(

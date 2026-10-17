@@ -49,8 +49,11 @@ impl Editor {
             self.sound.selected = id;
             self.sound.stamp += 1;
         }
-        if id.is_some() {
+        if let Some(id) = id {
             self.let_go(super::super::Chosen::Clip);
+            if let Some(track) = self.edl.audio().clip(id).map(|c| c.track) {
+                self.touch_lane(Some(track));
+            }
         }
     }
 

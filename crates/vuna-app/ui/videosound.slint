@@ -50,7 +50,8 @@ export struct EditClip {
     selected: bool,
     // Recorded in vuna (else a dropped file).
     recording: bool,
-    // Its waveform as bars across the clip, each 0 to 1 high; empty until read.
+    // Its waveform as bars across the clip, each 0 to 1 high, scaled by the parts of its track
+    // turned down or up (-1 in a muted one); empty until read.
     bars: [float],
     // Its volume as a factor of the sound (1 at 0 dB): the bars are drawn this much higher.
     gain: float,
@@ -292,10 +293,20 @@ export global VideoSoundState {
     callback track-arm(int);
     // The parts of the lanes turned down, muted or made louder.
     in property <[EditRegion]> regions;
-    // The button over the dragged range: a region over it (on the Original) and its volume in
-    // the popover (placed where `volume-x` and `volume-y` say). A press on a region's band
-    // chooses it; its edges dragged and let go at these seconds.
+    // The button over the dragged range: a region over it and its volume in the popover (placed
+    // where `volume-x` and `volume-y` say). The region goes on the lane last pressed on (its
+    // header, its row, a clip on it, its arm button), else the armed track, else the Original:
+    // that lane's row in `tracks` (-1 the Original). A press on a region's band chooses it; its
+    // edges dragged and let go at these seconds.
+    in property <int> range-lane: -1;
     callback range-volume();
+    // A press on the track headers' column: a sound track's header (its id, -1 the Original),
+    // or an empty part of the column or a mask's or overlay's row (-2). Everything chosen is let
+    // go; nothing else happens.
+    callback head-press(int);
+    // A left press on the strip's sound lanes (a track's id, -1 the Original), before the
+    // strip's own press.
+    callback lane-touched(int);
     callback region-press(int);
     callback region-span(int, float, float);
     // A panel the window opened by itself (a track's menu): the editor closes the others.
@@ -314,6 +325,9 @@ export component RegionBand inherits Rectangle {
     in property <float> view-start;
     in property <float> span: 1;
     in property <length> lane-w;
+    // Over a clip track the band covers the lane, but only its top this high is pressed (the
+    // clips under it keep their drags); 0: all of it.
+    in property <length> grip-h: 0px;
     // 0 nothing, 1 its start edge, 2 its end edge.
     property <int> mode;
     property <length> press-x;
@@ -354,6 +368,8 @@ export component RegionBand inherits Rectangle {
         }
     }
     band-ta := TouchArea {
+        y: 0;
+        height: root.grip-h > 0 ? min(root.grip-h, root.height) : root.height;
         mouse-cursor: self.mouse-x < 6px || self.mouse-x > self.width - 6px ? MouseCursor.ew-resize : MouseCursor.pointer;
         pointer-event(ev) => {
             if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
@@ -555,7 +571,9 @@ component ClipBox inherits Rectangle {
     background: (root.item.recording ? Theme.accent : Theme.lane-sound).transparentize(!root.item.heard ? 82% : 45%);
     border-width: root.item.selected || root.item.missing ? 2px : 1px;
     border-color: root.item.missing ? Theme.danger-text : root.item.selected ? Theme.over-fg : (root.item.recording ? Theme.accent : Theme.lane-sound);
+    // (A bar under 0 is in a muted part of its track: none is drawn.)
     for v[i] in root.item.bars: Rectangle {
+        visible: v >= 0;
         property <length> bar-w: root.width / max(1, root.item.bars.length);
         x: i * self.bar-w;
         width: self.bar-w >= 4px ? self.bar-w - 1px : self.bar-w + 0.5px;
@@ -749,8 +767,10 @@ export component SoundLanes inherits Rectangle {
             view-start: root.view-start;
             span: root.span;
             lane-w: root.width;
+            // As on the Original: the whole lane, the clips' waveform scaled under it.
             y: max(0, r.row) * root.track-h + root.audio-top + 1px;
-            height: 14px;
+            height: max(4px, root.track-h - 2px);
+            grip-h: 14px;
         }
         // The take as it comes in.
         if VideoSoundState.live-on: Rectangle {

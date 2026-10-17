@@ -6463,8 +6463,12 @@ msgstr "元の動画は移動せず、元の場所にあります ({0})"
 
 
 msgctxt "EditStrip"
-msgid "Volume of this part"
-msgstr "この部分の音量"
+msgid "Volume of this part of {0}"
+msgstr "{0} のこの部分の音量"
+
+msgctxt "EditStrip"
+msgid "Volume of this part of the original sound"
+msgstr "元の音のこの部分の音量"
 
 msgctxt "RegionBand"
 msgid "Volume of this part: right click to change it, Delete removes it"
