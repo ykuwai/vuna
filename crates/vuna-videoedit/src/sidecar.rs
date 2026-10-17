@@ -804,7 +804,11 @@ mod tests {
         write(&video, &back.updated(&e, EditState::Editing)).unwrap();
         let back = read(&video).unwrap().unwrap();
         assert!(!back.extra.contains_key(crate::mask::KEY));
-        assert_eq!(back.edit_list().unwrap().audio(), e.audio(), "the sound as it was");
+        assert_eq!(
+            back.edit_list().unwrap().audio(),
+            e.audio(),
+            "the sound as it was"
+        );
         assert_eq!(back.version, VERSION);
         // Untouched sound is not written at all, so a version 1 reader sees what it knows.
         let text = serde_json::to_string(&Sidecar::new(&cut(), EditState::Editing)).unwrap();

@@ -61,7 +61,10 @@ pub(in crate::edit_host::video) enum MixCheck {
 /// under the editor (the video's chain made again, as the window went full screen or the render
 /// context was remade): the edited sound is then put back, so the result never plays with the
 /// original sound while the editor says it plays the edit.
-pub(in crate::edit_host::video) fn mix_check(tracks: &[vuna_core::Track], attached_for: Duration) -> MixCheck {
+pub(in crate::edit_host::video) fn mix_check(
+    tracks: &[vuna_core::Track],
+    attached_for: Duration,
+) -> MixCheck {
     let audio = || tracks.iter().filter(|t| t.kind == TrackKind::Audio);
     if attached_for < MIX_SETTLE || tracks.is_empty() || audio().any(|t| t.external && t.selected) {
         return MixCheck::Fine;

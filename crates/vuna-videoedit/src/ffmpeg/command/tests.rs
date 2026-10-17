@@ -285,7 +285,10 @@ fn fast_command_line() {
         args[at("-bsf:1") + 1],
         "noise=drop=not(gte(n\\,2)*lt(n\\,9)),setts=pts=PTS-20:dts=DTS-20"
     );
-    assert_eq!(args[at("-bsf:2") + 1], "noise=drop=not(gte(pts\\,0)*lt(pts\\,100))");
+    assert_eq!(
+        args[at("-bsf:2") + 1],
+        "noise=drop=not(gte(pts\\,0)*lt(pts\\,100))"
+    );
     assert!(args[at("-movflags") + 1].contains("+faststart"));
     assert_eq!(args[args.len() - 4..], ["-f", "mp4", "-y", "/out/.a.tmp"]);
     // No chapters: the source's are not copied, and m2ts mode is set for .mts.
@@ -470,7 +473,10 @@ fn exact_command_line() {
     ] {
         assert!(graph.contains(part), "{part} in {graph}");
     }
-    assert!(graph.ends_with("[vt0][a0t0][a1t0][vt1][a0t1][a1t1]concat=n=2:v=1:a=2[v][a0][a1]"), "{graph}");
+    assert!(
+        graph.ends_with("[vt0][a0t0][a1t0][vt1][a0t1][a1t1]concat=n=2:v=1:a=2[v][a0][a1]"),
+        "{graph}"
+    );
     assert_eq!(args[..3], ["-copyts", "-i", "in.mkv"]);
     assert_eq!(args[at("-map_chapters") + 1], "-1");
     // The joined outputs first, then the subtitles copied with their own filter.

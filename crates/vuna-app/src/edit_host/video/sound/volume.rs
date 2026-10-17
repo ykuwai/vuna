@@ -285,7 +285,12 @@ impl Editor {
     }
 
     /// A region's edges dragged to `[start, end)` and let go: one undo step.
-    pub(in crate::edit_host::video) fn region_span(&mut self, id: u64, start: f64, end: f64) -> bool {
+    pub(in crate::edit_host::video) fn region_span(
+        &mut self,
+        id: u64,
+        start: f64,
+        end: f64,
+    ) -> bool {
         self.settle_new_region();
         if self.edl.edit_audio(|a| a.set_region_span(id, start, end)) {
             self.changed_keeping_range();

@@ -231,7 +231,9 @@ fn remembered_mask(mut last: settings::MaskLast, m: &Mask, short: f64) -> settin
     last.kind = Some(["mosaic", "blur", "solid"][kind_code(&m.kind) as usize].into());
     last.shape = Some(m.shape);
     match m.kind {
-        MaskKind::Mosaic { .. } if short > 0.0 => last.mosaic = Some(strength_slider(&m.kind, short)),
+        MaskKind::Mosaic { .. } if short > 0.0 => {
+            last.mosaic = Some(strength_slider(&m.kind, short))
+        }
         MaskKind::Blur { .. } if short > 0.0 => last.blur = Some(strength_slider(&m.kind, short)),
         MaskKind::Solid { rgba } => last.rgba = Some(rgba),
         _ => {}
@@ -249,7 +251,11 @@ fn as_last(m: &mut Mask, last: &settings::MaskLast, short: f64) {
     if code != 0 || last.mosaic.is_some() {
         // A mosaic of the remembered strength is made from a blur, so the mosaic's own stays
         // out of the way.
-        let start = if code == 0 { MaskKind::Blur { sigma: 0.0 } } else { m.kind };
+        let start = if code == 0 {
+            MaskKind::Blur { sigma: 0.0 }
+        } else {
+            m.kind
+        };
         m.kind = kind_with(code, start, last, short);
     }
     if let Some(shape) = last.shape {
@@ -767,7 +773,10 @@ mod tests {
         assert_eq!((mosaic(0.0), mosaic(1.0)), (2.0, 270.0));
         let blur = |s| strength_value(&MaskKind::Blur { sigma: 0.0 }, s, 1080.0);
         assert_eq!((blur(0.0), blur(1.0)), (0.5, 90.0));
-        for kind in [MaskKind::Mosaic { block: 0.0 }, MaskKind::Blur { sigma: 0.0 }] {
+        for kind in [
+            MaskKind::Mosaic { block: 0.0 },
+            MaskKind::Blur { sigma: 0.0 },
+        ] {
             let short = 1080.0;
             let mut last = 0.0;
             for p in 0..=100 {
@@ -796,7 +805,9 @@ mod tests {
         assert_eq!(m, plain);
         // A blur, rounded, at 40%: the next one is that, also on a picture of another size.
         let mut was = plain.clone();
-        was.kind = MaskKind::Blur { sigma: strength_value(&MaskKind::Blur { sigma: 0.0 }, 0.4, short) };
+        was.kind = MaskKind::Blur {
+            sigma: strength_value(&MaskKind::Blur { sigma: 0.0 }, 0.4, short),
+        };
         was.shape = MaskShape::Rounded;
         let last = remembered_mask(settings::MaskLast::default(), &was, short);
         let mut next = new_mask(&[], 1.0, 10.0, 1080.0);
@@ -805,9 +816,26 @@ mod tests {
         assert!(matches!(next.kind, MaskKind::Blur { .. }));
         assert!((strength_slider(&next.kind, 1080.0) - 0.4).abs() < 0.01);
         // Each kind keeps its own: back to a mosaic, its strength from before (none: the usual).
-        assert_eq!(kind_with(0, next.kind, &last, 1080.0), MaskKind::Mosaic { block: 16.0 });
-        let colour = remembered_mask(last.clone(), &Mask { kind: MaskKind::Solid { rgba: [9, 8, 7, 128] }, ..was }, short);
-        assert_eq!(kind_with(2, next.kind, &colour, short), MaskKind::Solid { rgba: [9, 8, 7, 128] });
+        assert_eq!(
+            kind_with(0, next.kind, &last, 1080.0),
+            MaskKind::Mosaic { block: 16.0 }
+        );
+        let colour = remembered_mask(
+            last.clone(),
+            &Mask {
+                kind: MaskKind::Solid {
+                    rgba: [9, 8, 7, 128],
+                },
+                ..was
+            },
+            short,
+        );
+        assert_eq!(
+            kind_with(2, next.kind, &colour, short),
+            MaskKind::Solid {
+                rgba: [9, 8, 7, 128]
+            }
+        );
         // The blur's strength is still the one remembered.
         assert_eq!(colour.blur, last.blur);
     }

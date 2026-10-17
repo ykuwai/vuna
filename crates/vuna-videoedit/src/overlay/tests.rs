@@ -230,7 +230,8 @@ fn a_strange_value_under_the_key_breaks_nothing() {
     assert_eq!(v[KEY][0]["gain"], 2, "left as it was");
     // A plain value too.
     let mut odd = sc.clone();
-    odd.extra.insert(KEY.into(), serde_json::Value::String("?".into()));
+    odd.extra
+        .insert(KEY.into(), serde_json::Value::String("?".into()));
     let e = odd.edit_list().unwrap();
     assert!(e.overlays().is_empty());
     let v = serde_json::to_value(odd.updated(&e, odd.state)).unwrap();

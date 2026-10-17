@@ -1103,7 +1103,19 @@ fn rounded_and_ellipse_are_their_shapes_with_smooth_edges() {
         let vf = format!("{chain},trim=start=1,format=gray");
         ffmpeg_out(
             &ff,
-            &["-f", "lavfi", "-i", src, "-vf", &vf, "-frames:v", "1", "-f", "rawvideo", "-"],
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                src,
+                "-vf",
+                &vf,
+                "-frames:v",
+                "1",
+                "-f",
+                "rawvideo",
+                "-",
+            ],
         )
     };
     let (rounded, ellipse) = (frame(MaskShape::Rounded), frame(MaskShape::Ellipse));
@@ -1118,10 +1130,16 @@ fn rounded_and_ellipse_are_their_shapes_with_smooth_edges() {
     assert!(at(&rounded, 162, 92) < 50 && at(&ellipse, 162, 92) < 50);
     // The middles of the edges: both, and outside the box: neither.
     for (x, y) in [(163, 180), (477, 180), (320, 93), (320, 267)] {
-        assert!(at(&rounded, x, y) > 200 && at(&ellipse, x, y) > 200, "({x}, {y})");
+        assert!(
+            at(&rounded, x, y) > 200 && at(&ellipse, x, y) > 200,
+            "({x}, {y})"
+        );
     }
     for (x, y) in [(150, 180), (490, 180), (320, 80), (320, 280)] {
-        assert!(at(&rounded, x, y) < 30 && at(&ellipse, x, y) < 30, "({x}, {y})");
+        assert!(
+            at(&rounded, x, y) < 30 && at(&ellipse, x, y) < 30,
+            "({x}, {y})"
+        );
     }
     // Across the ellipse's slanted edge, levels between the two (anti-aliased, scaled up
     // smoothly), not a step from black to white.

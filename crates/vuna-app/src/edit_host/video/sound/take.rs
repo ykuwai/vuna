@@ -399,7 +399,9 @@ impl App {
         let names: Vec<SharedString> = rows.iter().map(|r| r.name.clone()).collect();
         let at = match &chosen {
             DeviceChoice::Default => -1,
-            DeviceChoice::Saved { .. } => rows.iter().position(|r| r.chosen).map_or(-2, |i| i as i32),
+            DeviceChoice::Saved { .. } => {
+                rows.iter().position(|r| r.chosen).map_or(-2, |i| i as i32)
+            }
         };
         let st = ui.global::<VideoSoundState>();
         st.set_mics(ModelRc::new(VecModel::from(rows)));

@@ -659,7 +659,9 @@ fn mask_filters(m: &Mask, i: usize, pic: &Picture, offset: f64, l: Labels<'_>) -
     // outside it (so it never leaves the asked rectangle uncovered).
     let aa = num(sx.max(sy));
     let shape = match m.shape {
-        MaskShape::Rect => graph::rounded_coverage("ld(5)", "ld(6)", "ld(3)", "ld(4)", "0", "1", &aa),
+        MaskShape::Rect => {
+            graph::rounded_coverage("ld(5)", "ld(6)", "ld(3)", "ld(4)", "0", "1", &aa)
+        }
         MaskShape::Ellipse => graph::ellipse_coverage("ld(5)", "ld(6)", "ld(3)", "ld(4)", "1", &aa),
         MaskShape::Rounded => format!(
             "st(7,{}*min(ld(3),ld(4)));{}",

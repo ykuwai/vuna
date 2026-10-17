@@ -630,7 +630,10 @@ mod tests {
             e.press_range_edge(edge);
             assert_eq!(e.range_released(15.0, true), (None, None), "edge {edge}");
         }
-        assert!(e.parts.range_play.is_some(), "the range's play is not dropped");
+        assert!(
+            e.parts.range_play.is_some(),
+            "the range's play is not dropped"
+        );
         assert_eq!(e.parts.range, Some((10.0, 20.0)));
     }
 

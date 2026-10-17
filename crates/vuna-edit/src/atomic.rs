@@ -246,7 +246,11 @@ mod tests {
         assert_eq!(fs::read(&file).unwrap(), b"{\"one\": 1}");
         replace_file_atomic(&file, b"{}").unwrap();
         assert_eq!(fs::read(&file).unwrap(), b"{}");
-        assert_eq!(names(file.parent().unwrap()), ["settings.json"], "no temporary file left");
+        assert_eq!(
+            names(file.parent().unwrap()),
+            ["settings.json"],
+            "no temporary file left"
+        );
     }
 
     #[test]
@@ -277,7 +281,11 @@ mod tests {
             }
         });
         let got = fs::read(&dest).unwrap();
-        assert!(got == a || got == b, "one of the two, never a mix ({} bytes)", got.len());
+        assert!(
+            got == a || got == b,
+            "one of the two, never a mix ({} bytes)",
+            got.len()
+        );
         assert_eq!(names(dir.path()), ["edits.json"]);
     }
 

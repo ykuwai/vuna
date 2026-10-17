@@ -421,7 +421,9 @@ impl App {
         e.choose(kind, Some(id));
         e.lane_ui(kind).select_key(Some(i));
         e.preview.on = false;
-        self.apply(vuna_core::PlayerCommand::Seek(vuna_core::SeekTarget::Absolute(t)));
+        self.apply(vuna_core::PlayerCommand::Seek(
+            vuna_core::SeekTarget::Absolute(t),
+        ));
         self.video_edit_sync();
     }
 
@@ -458,11 +460,10 @@ impl App {
         let op = match what {
             0 => Op::AddKey,
             1 => {
-                let here = e.lane_ui(kind).key().or_else(|| {
-                    times
-                        .iter()
-                        .position(|&t| (t - position).abs() <= half)
-                });
+                let here = e
+                    .lane_ui(kind)
+                    .key()
+                    .or_else(|| times.iter().position(|&t| (t - position).abs() <= half));
                 match here {
                     Some(i) => Op::RemoveKey(i),
                     None => return,
@@ -494,7 +495,9 @@ impl App {
             seek = e.key_times(kind, id).get(i).copied();
         }
         if let Some(t) = seek {
-            self.apply(vuna_core::PlayerCommand::Seek(vuna_core::SeekTarget::Absolute(t)));
+            self.apply(vuna_core::PlayerCommand::Seek(
+                vuna_core::SeekTarget::Absolute(t),
+            ));
         }
         self.video_edit_sync();
     }
@@ -570,10 +573,16 @@ pub(super) fn wire(ui: &crate::AppWindow, app: &std::rc::Rc<std::cell::RefCell<A
         i.max(0) as usize
     ));
     on!(app, st.on_move_key, |a, k, id, i, t| {
-        a.lane_change(kind(k), id as u64, Op::MoveKey(i.max(0) as usize, f64::from(t)))
+        a.lane_change(
+            kind(k),
+            id as u64,
+            Op::MoveKey(i.max(0) as usize, f64::from(t)),
+        )
     });
-    on!(app, st.on_key_step, |a, k, dir| a.lane_key_step(kind(k), dir));
-    on!(app, st.on_key_edit, |a, k, what| a.lane_key_edit(kind(k), what));
+    on!(app, st.on_key_step, |a, k, dir| a
+        .lane_key_step(kind(k), dir));
+    on!(app, st.on_key_edit, |a, k, what| a
+        .lane_key_edit(kind(k), what));
 }
 
 /// Empties a kind's global (`MaskState`, `OverlayState`): another tab, the editor closed.
@@ -605,18 +614,41 @@ mod tests {
         let a4 = at(&e, 4.0);
         assert!(e.edit_layers(Kind::Mask, |l| apply(Kind::Mask, l, id, Op::AddKey, a4)));
         let a4 = at(&e, 4.0);
-        e.edit_layers(Kind::Mask, |l| apply(Kind::Mask, l, id, Op::Moved(Rect::new(0.6, 0.1, 0.3, 0.3)), a4));
-        assert_eq!(times(&e), vec![1.0, 4.0], "the drag at a point changed that point");
+        e.edit_layers(Kind::Mask, |l| {
+            apply(
+                Kind::Mask,
+                l,
+                id,
+                Op::Moved(Rect::new(0.6, 0.1, 0.3, 0.3)),
+                a4,
+            )
+        });
+        assert_eq!(
+            times(&e),
+            vec![1.0, 4.0],
+            "the drag at a point changed that point"
+        );
         let mask = |e: &Editor| lane::get(e.edl.masks(), id).unwrap().clone();
         let mid = keyframe::rect_at(&mask(&e).keyframes, 2.5);
-        assert!((mid.x - (0.35 + 0.6) / 2.0).abs() < 1e-6, "halfway between: {mid:?}");
+        assert!(
+            (mid.x - (0.35 + 0.6) / 2.0).abs() < 1e-6,
+            "halfway between: {mid:?}"
+        );
         // Moved in time to 5 s: the place halfway is now at 3 s.
         let a = at(&e, 0.0);
-        assert!(e.edit_layers(Kind::Mask, |l| apply(Kind::Mask, l, id, Op::MoveKey(1, 5.0), a)));
+        assert!(e.edit_layers(Kind::Mask, |l| apply(
+            Kind::Mask,
+            l,
+            id,
+            Op::MoveKey(1, 5.0),
+            a
+        )));
         assert_eq!(times(&e), vec![1.0, 5.0]);
         assert!((keyframe::rect_at(&mask(&e).keyframes, 3.0).x - mid.x).abs() < 1e-6);
         // Never before the first point: a frame after it.
-        e.edit_layers(Kind::Mask, |l| apply(Kind::Mask, l, id, Op::MoveKey(1, 0.0), a));
+        e.edit_layers(Kind::Mask, |l| {
+            apply(Kind::Mask, l, id, Op::MoveKey(1, 0.0), a)
+        });
         assert!((times(&e)[1] - (1.0 + e.frame)).abs() < 1e-9);
         assert!(e.undo_step());
         assert_eq!(times(&e), vec![1.0, 5.0]);
@@ -630,7 +662,9 @@ mod tests {
         assert_eq!(times(&e), vec![1.0, 5.0]);
         // Clearing the motion keeps the point nearest the playhead, still.
         let a5 = at(&e, 4.8);
-        e.edit_layers(Kind::Mask, |l| apply(Kind::Mask, l, id, Op::ClearMotion, a5));
+        e.edit_layers(Kind::Mask, |l| {
+            apply(Kind::Mask, l, id, Op::ClearMotion, a5)
+        });
         assert_eq!(times(&e), vec![5.0]);
         assert!(e.undo_step());
         // Choosing another mask lets the point go.

@@ -1001,7 +1001,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_browse_ffmpeg, |a| a.video_edit_browse_tool());
     on!(app, st.on_set_dest, |a, kind| a.video_edit_set_dest(kind));
     on!(app, st.on_browse_dest, |a| a.video_edit_browse_folder(0));
-    on!(app, st.on_set_out_stem, |a, text| a.video_edit_set_out_stem(&text));
+    on!(app, st.on_set_out_stem, |a, text| a
+        .video_edit_set_out_stem(&text));
     on!(app, st.on_set_move, |a, on| a.video_edit_set_move(on));
     on!(app, st.on_browse_move, |a| a.video_edit_browse_folder(1));
     on!(app, st.on_move_yes, |a| a.video_edit_move_yes());
@@ -1041,8 +1042,10 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_range_edge_pressed, |a, edge| a
         .video_edit_range_edge_pressed(edge));
     on!(app, st.on_range_done, |a| a.video_edit_range_done());
-    on!(app, st.on_trim_press, |a, edge| a.video_edit_trim_press(edge));
-    on!(app, st.on_trim_drag, |a, t| a.video_edit_trim_drag(f64::from(t)));
+    on!(app, st.on_trim_press, |a, edge| a
+        .video_edit_trim_press(edge));
+    on!(app, st.on_trim_drag, |a, t| a
+        .video_edit_trim_drag(f64::from(t)));
     on!(app, st.on_trim_done, |a| a.video_edit_trim_done());
     on!(app, st.on_play_range, |a| a.video_edit_play_range());
     on!(app, st.on_view_to, |a, t| a

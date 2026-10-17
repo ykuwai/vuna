@@ -121,11 +121,17 @@ pub(crate) fn fan_out(
 /// than 0 inside) gives `bias - d / aa` kept within 0 and 1: an edge anti-aliased over `aa`, as
 /// far outside the shape as `bias` says (1: the whole shape is covered, the ramp outside it;
 /// 0.5: the ramp centred on the edge). The masks and the overlays' corners share it.
-pub fn rounded_coverage(dx: &str, dy: &str, hw: &str, hh: &str, r: &str, bias: &str, aa: &str) -> String {
+pub fn rounded_coverage(
+    dx: &str,
+    dy: &str,
+    hw: &str,
+    hh: &str,
+    r: &str,
+    bias: &str,
+    aa: &str,
+) -> String {
     let (qx, qy) = (format!("{dx}-{hw}+{r}"), format!("{dy}-{hh}+{r}"));
-    format!(
-        "clip({bias}-(hypot(max({qx},0),max({qy},0))+min(max({qx},{qy}),0)-{r})/{aa},0,1)"
-    )
+    format!("clip({bias}-(hypot(max({qx},0),max({qy},0))+min(max({qx},{qy}),0)-{r})/{aa},0,1)")
 }
 
 /// [`rounded_coverage`] of an ellipse with half axes `hw` and `hh` (its distance from the edge

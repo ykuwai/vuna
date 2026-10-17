@@ -127,7 +127,8 @@ pub(super) fn apply(p: Piece, regions: &[GainRegion]) -> Vec<Piece> {
     if t < p.to {
         parts.push((t, p.to, None));
     }
-    let heard = |r: Option<&GainRegion>| r.is_none_or(|r| !r.silent() && !is_silent(p.gain_db + r.gain_db));
+    let heard =
+        |r: Option<&GainRegion>| r.is_none_or(|r| !r.silent() && !is_silent(p.gain_db + r.gain_db));
     let half = REGION_FADE / 2.0;
     let mut out = Vec::new();
     for (k, &(a, b, r)) in parts.iter().enumerate() {
@@ -187,15 +188,11 @@ impl AudioTimeline {
     }
 
     fn all_regions(&self) -> impl Iterator<Item = (Lane, &GainRegion)> {
-        self.original
-            .regions
-            .iter()
-            .map(|r| (None, r))
-            .chain(
-                self.tracks
-                    .iter()
-                    .flat_map(|t| t.regions.iter().map(move |r| (Some(t.id), r))),
-            )
+        self.original.regions.iter().map(|r| (None, r)).chain(
+            self.tracks
+                .iter()
+                .flat_map(|t| t.regions.iter().map(move |r| (Some(t.id), r))),
+        )
     }
 
     fn next_region_id(&self) -> u64 {
@@ -235,7 +232,8 @@ impl AudioTimeline {
     }
 
     pub fn set_region_muted(&mut self, id: u64, muted: bool) -> bool {
-        self.region_mut(id).is_some_and(|r| change(&mut r.muted, muted))
+        self.region_mut(id)
+            .is_some_and(|r| change(&mut r.muted, muted))
     }
 
     /// The region's ends moved to `[start, end)` (taking the stretch from its neighbours).
@@ -244,7 +242,9 @@ impl AudioTimeline {
             return false;
         };
         let (start, end) = (start.max(0.0).min(end), end.max(start));
-        if end - start < MIN_REGION || ((r.start - start).abs() < 1e-9 && (r.end - end).abs() < 1e-9) {
+        if end - start < MIN_REGION
+            || ((r.start - start).abs() < 1e-9 && (r.end - end).abs() < 1e-9)
+        {
             return false;
         }
         let mut next = self.next_region_id();
@@ -277,7 +277,10 @@ impl AudioTimeline {
                 t.regions.iter().any(|r| {
                     r.changes()
                         && self.clips.iter().enumerate().any(|(i, c)| {
-                            c.track == t.id && self.clip_heard(i) && c.at < r.end && c.end() > r.start
+                            c.track == t.id
+                                && self.clip_heard(i)
+                                && c.at < r.end
+                                && c.end() > r.start
                         })
                 })
             })
@@ -310,7 +313,9 @@ mod tests {
         assert!(t.changes_sound());
         assert_eq!(spans(&t, 10.0), vec![(0.0, 4.0, 0.0), (5.0, 10.0, 0.0)]);
         let p = t.pieces(10.0);
-        assert!((p[0].fade_out - REGION_FADE).abs() < 1e-9 && (p[1].fade_in - REGION_FADE).abs() < 1e-9);
+        assert!(
+            (p[0].fade_out - REGION_FADE).abs() < 1e-9 && (p[1].fade_in - REGION_FADE).abs() < 1e-9
+        );
         // At 0 percent the same.
         t.set_region_muted(id, false);
         t.set_region_gain(id, -60.0);
@@ -341,7 +346,11 @@ mod tests {
         let a = t.add_region(None, 2.0, 8.0, -6.0).unwrap();
         // A new one in the middle splits the old one in two.
         let b = t.add_region(None, 4.0, 5.0, 3.0).unwrap();
-        let r: Vec<(u64, f64, f64)> = t.regions(None).iter().map(|r| (r.id, r.start, r.end)).collect();
+        let r: Vec<(u64, f64, f64)> = t
+            .regions(None)
+            .iter()
+            .map(|r| (r.id, r.start, r.end))
+            .collect();
         assert_eq!(r.len(), 3);
         assert_eq!((r[0].0, r[0].1, r[0].2), (a, 2.0, 4.0));
         assert_eq!((r[1].0, r[1].1, r[1].2), (b, 4.0, 5.0));
@@ -355,7 +364,10 @@ mod tests {
         assert!(t.remove_region(b));
         assert_eq!(t.regions(None).len(), 2);
         assert!(t.add_region(None, 1.0, 1.001, 0.0).is_none(), "too short");
-        assert!(t.add_region(Some(99), 1.0, 2.0, 0.0).is_none(), "no such track");
+        assert!(
+            t.add_region(Some(99), 1.0, 2.0, 0.0).is_none(),
+            "no such track"
+        );
     }
 
     #[test]
@@ -377,7 +389,12 @@ mod tests {
             .collect();
         assert_eq!(p, vec![(0.0, 2.0), (3.0, 10.0)]);
         // The clip's own file time follows the cut.
-        let second = t.pieces(10.0).into_iter().filter(|p| matches!(p.layer, Layer::Clip(_))).nth(1).unwrap();
+        let second = t
+            .pieces(10.0)
+            .into_iter()
+            .filter(|p| matches!(p.layer, Layer::Clip(_)))
+            .nth(1)
+            .unwrap();
         assert!((second.source_from - 3.0).abs() < 1e-9);
     }
 

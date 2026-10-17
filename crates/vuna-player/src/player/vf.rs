@@ -48,30 +48,33 @@ impl VfWorker {
     pub(super) fn start(mut holder: Holder) -> Option<VfWorker> {
         let status: Arc<Mutex<VideoFilterStatus>> = Arc::default();
         let s = status.clone();
-        let latest = Latest::start("mpv-vf", move |filters: String, newer: &dyn Fn() -> bool| {
-            let result = apply(&mut holder, &filters);
-            // A drag sends a new filter every few tens of milliseconds. mpv draws a new filter
-            // on a paused picture by decoding the frame again, which the next filter, set at
-            // once, would interrupt: the picture would only change when the drag ends. With a
-            // newer filter waiting, this one is given a moment to be drawn first (the newest
-            // still wins, about ten times a second).
-            if result.is_ok() && newer() {
-                std::thread::sleep(SHOW_FOR);
-            }
-            let mut st = lock(&s);
-            let newer = st.wanted != filters;
-            match result {
-                Ok(()) => st.applied = filters,
-                Err(ref e) => {
-                    tracing::warn!("video filter not set ({e}): {filters}");
-                    st.applied.clear();
+        let latest = Latest::start(
+            "mpv-vf",
+            move |filters: String, newer: &dyn Fn() -> bool| {
+                let result = apply(&mut holder, &filters);
+                // A drag sends a new filter every few tens of milliseconds. mpv draws a new filter
+                // on a paused picture by decoding the frame again, which the next filter, set at
+                // once, would interrupt: the picture would only change when the drag ends. With a
+                // newer filter waiting, this one is given a moment to be drawn first (the newest
+                // still wins, about ten times a second).
+                if result.is_ok() && newer() {
+                    std::thread::sleep(SHOW_FOR);
                 }
-            }
-            if !newer {
-                st.error = result.err();
-                st.pending = false;
-            }
-        })?;
+                let mut st = lock(&s);
+                let newer = st.wanted != filters;
+                match result {
+                    Ok(()) => st.applied = filters,
+                    Err(ref e) => {
+                        tracing::warn!("video filter not set ({e}): {filters}");
+                        st.applied.clear();
+                    }
+                }
+                if !newer {
+                    st.error = result.err();
+                    st.pending = false;
+                }
+            },
+        )?;
         Some(VfWorker { latest, status })
     }
 

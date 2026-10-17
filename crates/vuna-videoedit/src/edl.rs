@@ -799,7 +799,10 @@ mod trim_tests {
         e.trim_to(TrimEdge::Start, 0.0);
         assert_eq!(kept_of(&e), vec![(0.0, 10.0)]);
         let s = e.segments();
-        assert_eq!((s.first().unwrap().start, s.last().unwrap().end), (0.0, 10.0));
+        assert_eq!(
+            (s.first().unwrap().start, s.last().unwrap().end),
+            (0.0, 10.0)
+        );
     }
 }
 

@@ -1031,7 +1031,10 @@ mod tests {
         assert!(!hints.contains_key(&Id::Copy));
         assert!(!hints.contains_key(&Id::MainWindow));
         let t = titled("Play", Some("Space"));
-        assert!(t.starts_with("Play") && t.ends_with("Space") && t.len() > 9, "{t:?}");
+        assert!(
+            t.starts_with("Play") && t.ends_with("Space") && t.len() > 9,
+            "{t:?}"
+        );
         assert_eq!(titled("Play", None), "Play");
     }
 
@@ -1043,7 +1046,10 @@ mod tests {
         let cmd_k = chord(CMD, Key::Char('k'));
         map.set_chords(Action::PlayPause, vec![cmd_k]);
         map.set_chords(Action::Mute, vec![cmd_k, chord(Mods::NONE, Key::Char('m'))]);
-        let held: HashSet<Accel> = accelerators(&map).into_iter().map(|(_, s)| s.accel).collect();
+        let held: HashSet<Accel> = accelerators(&map)
+            .into_iter()
+            .map(|(_, s)| s.accel)
+            .collect();
         for (id, text) in hints(&map) {
             let action = shown_action(id).unwrap();
             for c in map.chords(action) {

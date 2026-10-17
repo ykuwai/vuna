@@ -307,7 +307,10 @@ pub(super) fn push_sheet(e: &mut Editor, st: &VideoEditState<'_>, detail: String
             .into(),
     );
     let (from, to) = e.export.move_ask.clone().unzip();
-    let text = |p: Option<PathBuf>| p.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let text = |p: Option<PathBuf>| {
+        p.map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
     st.set_move_confirm_open(from.is_some());
     st.set_move_from(text(from).into());
     st.set_move_to(text(to).into());
@@ -644,7 +647,11 @@ impl App {
         if let Some(e) = self.front_editor_mut()
             && !e.exporting()
         {
-            let proposed = e.export.out_name.as_ref().filter(|_| e.export.typed.is_none());
+            let proposed = e
+                .export
+                .out_name
+                .as_ref()
+                .filter(|_| e.export.typed.is_none());
             let text = text.trim();
             // Back to what was proposed, or emptied: the proposed name again.
             e.export.typed = (!text.is_empty() && proposed.is_none_or(|p| p.stem != text))
@@ -971,7 +978,10 @@ impl App {
         }
         // The question before the original moves: Esc and Enter keep it where it is (Move is
         // pressed with the pointer).
-        if self.front_editor().is_some_and(|e| e.export.move_ask.is_some()) {
+        if self
+            .front_editor()
+            .is_some_and(|e| e.export.move_ask.is_some())
+        {
             let is = |k: Key| text == SharedString::from(k).as_str();
             if is(Key::Escape) || is(Key::Return) {
                 self.video_edit_move_no();
@@ -1140,10 +1150,16 @@ mod tests {
         std::fs::write(&src, b"v").unwrap();
         // Proposed: a cut's name, the next number when taken.
         let o = out_name(&src, "mov", dir.path(), None);
-        assert_eq!((o.stem.as_str(), o.file.as_str(), o.ext.as_str()), ("trip edit", "trip edit.mp4", "mp4"));
+        assert_eq!(
+            (o.stem.as_str(), o.file.as_str(), o.ext.as_str()),
+            ("trip edit", "trip edit.mp4", "mp4")
+        );
         assert_eq!((o.taken, o.problem), (false, 0));
         std::fs::write(dir.path().join("trip edit.mp4"), b"x").unwrap();
-        assert_eq!(out_name(&src, "mov", dir.path(), None).file, "trip edit (2).mp4");
+        assert_eq!(
+            out_name(&src, "mov", dir.path(), None).file,
+            "trip edit (2).mp4"
+        );
         // Typed: as it is, or numbered with a word when taken.
         let o = out_name(&src, "mov", dir.path(), Some(" For Mum "));
         assert_eq!((o.file.as_str(), o.taken), ("For Mum.mp4", false));
@@ -1152,7 +1168,10 @@ mod tests {
         assert_eq!((o.file.as_str(), o.taken), ("For Mum (2).mp4", true));
         // Not a file name, a folder that is not there.
         assert_eq!(out_name(&src, "mov", dir.path(), Some("a/b")).problem, 3);
-        assert_eq!(out_name(&src, "mov", &dir.path().join("gone"), None).problem, 1);
+        assert_eq!(
+            out_name(&src, "mov", &dir.path().join("gone"), None).problem,
+            1
+        );
     }
 
     #[test]
@@ -1176,7 +1195,10 @@ mod tests {
         let (finish, _) = start_fake_export(&mut e);
         *finish.lock().unwrap() = Some(Ok(result()));
         poll_until_over(&mut e);
-        assert_eq!(e.export.move_ask, Some((video.clone(), done.join("clip.mp4"))));
+        assert_eq!(
+            e.export.move_ask,
+            Some((video.clone(), done.join("clip.mp4")))
+        );
         // A failed one does not.
         e.export.move_ask = None;
         let (finish, _) = start_fake_export(&mut e);
@@ -1200,7 +1222,10 @@ mod tests {
         e.sound.volume = None;
         e.settle_popovers(false, false);
         e.add_mask(2.0);
-        assert!(e.settle_popovers(false, false).contains(&super::super::popovers::Popover::Export));
+        assert!(
+            e.settle_popovers(false, false)
+                .contains(&super::super::popovers::Popover::Export)
+        );
         assert!(!e.export.sheet_open);
     }
 
@@ -1340,7 +1365,10 @@ mod tests {
             })
             .map_or(body.len(), |(i, _)| open + i);
         for kind in 0..=8 {
-            assert!(body[..end].contains(&format!("p.kind == {kind}")), "kind {kind}");
+            assert!(
+                body[..end].contains(&format!("p.kind == {kind}")),
+                "kind {kind}"
+            );
         }
     }
 

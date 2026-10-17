@@ -789,7 +789,11 @@ fn a_muted_and_a_louder_part_of_the_original() {
     t.add_region(None, 4.0, 5.0, 6.0).unwrap();
     let x = render(&ff, &src, &t, &dir.path().join("p.wav"));
     assert_original(&x, 1.5);
-    assert!(heard(&x, 2.5).0 < TONE * 0.01, "silent where muted: {}", heard(&x, 2.5).0);
+    assert!(
+        heard(&x, 2.5).0 < TONE * 0.01,
+        "silent where muted: {}",
+        heard(&x, 2.5).0
+    );
     assert_original(&x, 3.5);
     let loud = heard(&x, 4.5).0;
     assert!((loud / TONE - 2.0).abs() < 0.1, "+6 dB: {}", loud / TONE);
@@ -798,7 +802,9 @@ fn a_muted_and_a_louder_part_of_the_original() {
     let rate = f64::from(RATE);
     let steepest = |a: f64, b: f64| {
         let (a, b) = ((a * rate) as usize, (b * rate) as usize);
-        x[a..b].windows(2).fold(0f32, |m, w| m.max((w[1] - w[0]).abs()))
+        x[a..b]
+            .windows(2)
+            .fold(0f32, |m, w| m.max((w[1] - w[0]).abs()))
     };
     let steady = steepest(1.0, 1.5);
     for edge in [2.0, 3.0, 4.0, 5.0] {
@@ -810,7 +816,10 @@ fn a_muted_and_a_louder_part_of_the_original() {
     let y = samples(&ff, &case.result.path);
     for at in [1.5, 2.5, 3.5, 4.5, 6.0] {
         let (p, e) = (heard(&x, at).0, heard(&y, at).0);
-        assert!((p - e).abs() < TONE * 0.08, "at {at}: preview {p}, export {e}");
+        assert!(
+            (p - e).abs() < TONE * 0.08,
+            "at {at}: preview {p}, export {e}"
+        );
     }
 }
 

@@ -81,8 +81,14 @@ pub struct Layout {
 impl Default for Layout {
     fn default() -> Self {
         Layout {
-            main: NavId::ALL.into_iter().filter(|p| !p.default_more()).collect(),
-            more: NavId::ALL.into_iter().filter(|p| p.default_more()).collect(),
+            main: NavId::ALL
+                .into_iter()
+                .filter(|p| !p.default_more())
+                .collect(),
+            more: NavId::ALL
+                .into_iter()
+                .filter(|p| p.default_more())
+                .collect(),
         }
     }
 }
@@ -126,7 +132,9 @@ impl Layout {
         };
         let mut take = |keys: &[String], more: bool| {
             for key in keys {
-                let Some(id) = NavId::from_key(key) else { continue };
+                let Some(id) = NavId::from_key(key) else {
+                    continue;
+                };
                 if layout.main.contains(&id) || layout.more.contains(&id) {
                     continue;
                 }
@@ -166,14 +174,22 @@ impl Layout {
     pub fn move_to(&mut self, id: NavId, to_more: bool, index: usize) -> bool {
         let before = self.clone();
         let from_more = self.in_more(id);
-        let from = if from_more { &mut self.more } else { &mut self.main };
+        let from = if from_more {
+            &mut self.more
+        } else {
+            &mut self.main
+        };
         let old = from.iter().position(|p| *p == id).unwrap_or(0);
         from.remove(old);
         let mut at = index;
         if from_more == to_more && old < at {
             at -= 1;
         }
-        let to = if to_more { &mut self.more } else { &mut self.main };
+        let to = if to_more {
+            &mut self.more
+        } else {
+            &mut self.main
+        };
         to.insert(at.min(to.len()), id);
         *self != before
     }

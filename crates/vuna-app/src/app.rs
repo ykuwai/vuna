@@ -41,6 +41,8 @@ mod pip;
 mod playlists;
 mod queue;
 mod rename;
+// For the video editor's export sheet (a file name typed there is checked as a rename's is).
+#[cfg_attr(not(feature = "edit"), allow(unused_imports))]
 pub(crate) use rename::renamed_file_name;
 mod rename_edit;
 mod resume;

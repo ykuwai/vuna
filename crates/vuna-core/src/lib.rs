@@ -20,7 +20,9 @@ pub use appearance::{Accent, Theme};
 pub use command::{PlayerCommand, TrackSelection};
 pub use media::MediaId;
 pub use previous::{PREVIOUS_AGAIN_WINDOW, PREVIOUS_RESTART_AFTER, PreviousMemo, PreviousPress};
-pub use records::{Bookmark, BookmarkKind, FavoriteScene, PlaybackRecord, ResumeMode, ResumePlan, resume_position};
+pub use records::{
+    Bookmark, BookmarkKind, FavoriteScene, PlaybackRecord, ResumeMode, ResumePlan, resume_position,
+};
 pub use seek::{Clock, SeekTarget};
 pub use state::{
     AppStatus, BrowseKind, BrowseTabStatus, Chapter, ListKind, ListStatus, MediaInfo, PhotoStatus,
@@ -37,6 +39,9 @@ pub const REQUIRE_TOOLS: &str = "VUNA_REQUIRE_TOOLS";
 /// caller returns, or, with [`REQUIRE_TOOLS`] set (to anything but `0`), it fails here.
 pub fn tools_missing(why: &str) {
     let strict = std::env::var_os(REQUIRE_TOOLS).is_some_and(|v| v != "0" && !v.is_empty());
-    assert!(!strict, "{REQUIRE_TOOLS} is set, but the test cannot run: {why}");
+    assert!(
+        !strict,
+        "{REQUIRE_TOOLS} is set, but the test cannot run: {why}"
+    );
     eprintln!("SKIPPED: {why} (set {REQUIRE_TOOLS}=1 to make this a failure)");
 }
