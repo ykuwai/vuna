@@ -133,11 +133,14 @@ export component VideoStage inherits Rectangle {
     // A card with a button to close the tab, as opposed to a layer that has none to close.
     in property <bool> can-close: true;
 
+    // Drawn 1:1. For the frame or two after the picture's place grew (entering full screen, the
+    // editor's band going) the texture can still be the smaller one of before: its part is then
+    // shown as it is, never stretched to the new place (which drew it out of proportion).
     if root.drawn: Image {
         x: 0;
         y: 0;
-        width: parent.width;
-        height: parent.height;
+        width: min(parent.width, min(root.frame.width, root.clip-width) * 1phx);
+        height: min(parent.height, min(root.frame.height, root.clip-height) * 1phx);
         source: root.frame;
         source-clip-width: min(root.frame.width, root.clip-width);
         source-clip-height: min(root.frame.height, root.clip-height);
