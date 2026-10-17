@@ -29,8 +29,10 @@
 //! A dropped file or a new take goes to the first track free over its span, or a new one
 //! ([`AudioTimeline::place`]).
 
+mod region;
 mod track;
 
+pub use region::{GainRegion, Lane, MIN_REGION, REGION_FADE};
 use track::kind_of;
 pub use track::{Track, TrackKind};
 
@@ -218,6 +220,9 @@ pub struct OriginalAudio {
     pub muted: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub solo: bool,
+    /// Parts of it turned down, muted or made louder ([`GainRegion`]), in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<GainRegion>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -297,6 +302,7 @@ impl AudioTimeline {
         !self.original_heard()
             || self.original.gain_db.abs() > 1e-9
             || (0..self.clips.len()).any(|i| self.clip_heard(i))
+            || self.regions_change_sound()
     }
 
     /// Whether there is anything to remember (a muted clip counts, an empty track that was
@@ -308,6 +314,7 @@ impl AudioTimeline {
             || self.original.muted
             || self.original.solo
             || self.original.gain_db.abs() > 1e-9
+            || !self.original.regions.is_empty()
             || self.tracks.iter().any(|t| !t.is_plain())
     }
 
@@ -555,6 +562,15 @@ impl AudioTimeline {
                 });
             }
         }
+        // The parts of each lane turned down, muted or made louder.
+        let out: Vec<Piece> = out
+            .into_iter()
+            .flat_map(|p| match p.layer {
+                Layer::Original => region::apply(p, &self.original.regions),
+                Layer::Clip(i) => region::apply(p, self.regions(Some(self.clips[i].track))),
+            })
+            .collect();
+        let mut out = out;
         for p in &mut out {
             let half = p.len() / 2.0;
             p.fade_in = p.fade_in.min(half);

@@ -774,3 +774,56 @@ fn seventy_takes_and_thirty_moving_masks_fit() {
         assert_original(&x, 0.25);
     }
 }
+
+/// Part of the original muted, another made louder: silence only in the muted part, with soft
+/// edges (no jump from one sample to the next), +6 dB in the louder one, and the export sounds
+/// like the preview.
+#[test]
+fn a_muted_and_a_louder_part_of_the_original() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = tone_source(&ff, dir.path(), "640x360", 7, "mp4", true);
+    let mut t = AudioTimeline::default();
+    let muted = t.add_region(None, 2.0, 3.0, 0.0).unwrap();
+    t.set_region_muted(muted, true);
+    t.add_region(None, 4.0, 5.0, 6.0).unwrap();
+    let x = render(&ff, &src, &t, &dir.path().join("p.wav"));
+    assert_original(&x, 1.5);
+    assert!(heard(&x, 2.5).0 < TONE * 0.01, "silent where muted: {}", heard(&x, 2.5).0);
+    assert_original(&x, 3.5);
+    let loud = heard(&x, 4.5).0;
+    assert!((loud / TONE - 2.0).abs() < 0.1, "+6 dB: {}", loud / TONE);
+    assert_original(&x, 6.0);
+    // The edges are ramps, not steps: no sample jumps more than the tone itself moves.
+    let rate = f64::from(RATE);
+    let steepest = |a: f64, b: f64| {
+        let (a, b) = ((a * rate) as usize, (b * rate) as usize);
+        x[a..b].windows(2).fold(0f32, |m, w| m.max((w[1] - w[0]).abs()))
+    };
+    let steady = steepest(1.0, 1.5);
+    for edge in [2.0, 3.0, 4.0, 5.0] {
+        let s = steepest(edge - 0.02, edge + 0.02);
+        assert!(s <= steady * 2.1 + 1e-4, "at {edge}: {s} against {steady}");
+    }
+    // The export (cut nowhere) has the same sound.
+    let case = export_sound(&ff, &src, dir.path(), &[(0.0, 7.0)], Precision::Fast, &t);
+    let y = samples(&ff, &case.result.path);
+    for at in [1.5, 2.5, 3.5, 4.5, 6.0] {
+        let (p, e) = (heard(&x, at).0, heard(&y, at).0);
+        assert!((p - e).abs() < TONE * 0.08, "at {at}: preview {p}, export {e}");
+    }
+}
+
+/// A region is one step of the edit's history, and comes back with Undo and Redo.
+#[test]
+fn a_region_is_undone_and_redone() {
+    let mut e = vuna_videoedit::EditList::new(10.0);
+    assert!(e.edit_audio(|a| a.add_region(None, 1.0, 2.0, -6.0).is_some()));
+    assert_eq!(e.audio().regions(None).len(), 1);
+    assert!(e.has_changes());
+    assert!(e.undo());
+    assert!(e.audio().regions(None).is_empty());
+    assert!(!e.has_changes());
+    assert!(e.redo());
+    assert_eq!(e.audio().regions(None)[0].gain_db, -6.0);
+}

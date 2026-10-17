@@ -40,6 +40,9 @@ pub struct Track {
     /// Added to the volume of each of its clips, dB.
     #[serde(default)]
     pub gain_db: f64,
+    /// Parts of it turned down, muted or made louder ([`super::GainRegion`]), in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<super::GainRegion>,
     /// Fields written by a newer vuna, kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -55,6 +58,7 @@ impl Track {
             muted: false,
             solo: false,
             gain_db: 0.0,
+            regions: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -66,6 +70,7 @@ impl Track {
             && !self.muted
             && !self.solo
             && self.gain_db.abs() <= 1e-9
+            && self.regions.is_empty()
             && self.extra.is_empty()
     }
 }
