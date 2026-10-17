@@ -97,7 +97,8 @@ export component ControlBar inherits Rectangle {
     property <bool> compact: PipState.active;
     // Previous and next show from this width up; the 88px they add to the left group is taken off
     // the width the other thresholds below read, so they drop out exactly as they did before.
-    property <bool> skips: !root.editing && (root.keep-skips || root.compact || root.width >= 600px);
+    // While editing they jump to the start and to the end of the video instead.
+    property <bool> skips: root.editing || root.keep-skips || root.compact || root.width >= 600px;
     property <length> plate-height: root.compact ? 32px : 40px;
     property <length> plate-bottom: root.compact ? 6px : 12px;
     property <length> room: root.skips ? root.width - 88px : root.width;
@@ -245,15 +246,15 @@ export component ControlBar inherits Rectangle {
             max-width: root.center-play ? 0px : self.preferred-width;
             button-height: root.plate-height;
             skips: root.skips;
-            has-prev: root.has-prev;
-            has-next: root.has-next;
+            has-prev: root.editing || root.has-prev;
+            has-next: root.editing || root.has-next;
             center-icon: root.paused ? Icons.play : Icons.pause;
-            prev-label: root.prev-restarts ? @tr("Watch again") : @tr("Previous video");
+            prev-label: root.editing ? @tr("Jump to the start") : root.prev-restarts ? @tr("Watch again") : @tr("Previous video");
             center-label: root.paused ? @tr("Play") : @tr("Pause");
-            next-label: @tr("Next video");
-            prev-key: root.prev-restarts ? "" : KeyHints.prev-video;
+            next-label: root.editing ? @tr("Jump to the end") : @tr("Next video");
+            prev-key: root.editing ? KeyHints.seek-start : root.prev-restarts ? "" : KeyHints.prev-video;
             center-key: KeyHints.play-pause;
-            next-key: KeyHints.next-video;
+            next-key: root.editing ? KeyHints.seek-end : KeyHints.next-video;
             prev => {
                 root.prev-video();
                 KeyFocus.focus();
@@ -497,18 +498,27 @@ export component ControlBar inherits Rectangle {
         width: self.preferred-width;
         height: root.plate-height;
         button-height: root.plate-height;
-        skips: false;
-        has-prev: false;
-        has-next: false;
+        // Jump to the start and to the end on either side.
+        skips: true;
+        has-prev: true;
+        has-next: true;
         center-icon: root.paused ? Icons.play : Icons.pause;
-        prev-label: "";
+        prev-label: @tr("Jump to the start");
         center-label: root.paused ? @tr("Play") : @tr("Pause");
-        next-label: "";
-        prev-key: "";
+        next-label: @tr("Jump to the end");
+        prev-key: KeyHints.seek-start;
         center-key: KeyHints.play-pause;
-        next-key: "";
+        next-key: KeyHints.seek-end;
+        prev => {
+            root.prev-video();
+            KeyFocus.focus();
+        }
         center => {
             root.toggle-pause();
+            KeyFocus.focus();
+        }
+        next => {
+            root.next-video();
             KeyFocus.focus();
         }
     }

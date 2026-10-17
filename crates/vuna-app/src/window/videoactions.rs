@@ -9,7 +9,7 @@ use crate::{AppWindow, VideoActions, VideoView};
 use slint::{ComponentHandle, SharedString};
 use std::cell::RefCell;
 use std::rc::Rc;
-use vuna_core::PlayerCommand;
+use vuna_core::{PlayerCommand, SeekTarget};
 
 /// The video the controls drive is the page layer's.
 fn page(a: &App) -> bool {
@@ -29,13 +29,20 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, v.on_wheel, |a, delta, x, y, w, h| a
         .video_wheel(delta, x, y, w, h));
     on!(app, v.on_pan, |a, dx, dy, w, h| a.video_pan(dx, dy, w, h));
+    // While editing, the buttons beside play jump to the start and to the end (Home, End).
     on!(app, v.on_previous, |a| if page(a) {
         a.overlay_video_previous()
+    } else if a.video_editing() {
+        a.seek_to(SeekTarget::Absolute(0.0))
     } else {
         a.press_previous()
     });
     // The queue first, on a video in a layer too, as the key does.
-    on!(app, v.on_next, |a| crate::keys::next_video(a));
+    on!(app, v.on_next, |a| if !page(a) && a.video_editing() {
+        a.seek_to(SeekTarget::Percent(100.0))
+    } else {
+        crate::keys::next_video(a)
+    });
     on_ref!(app, v.on_toggle_mute, |a| if page(a) {
         a.overlay_video_mute()
     } else {

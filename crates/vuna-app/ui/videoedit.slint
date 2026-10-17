@@ -1440,10 +1440,7 @@ export component EditPanel inherits Rectangle {
         }
         // The microphone's settings, beside it.
         if VideoSoundState.rec-stage == 0: Tool {
-            size: 28px;
-            y: (parent.height - self.height) / 2;
             icon: Icons.settings-voice;
-            icon-size: 17px;
             tip: @tr("Microphone settings");
             enabled: VideoEditState.ready;
             clicked => {
@@ -1497,20 +1494,6 @@ export component EditPanel inherits Rectangle {
                 KeyFocus.focus();
             }
         }
-        if root.width >= 700px: Rectangle {
-            width: 10px;
-            ToolDivider { }
-        }
-        Tool {
-            icon: VideoEditState.previewing ? Icons.pause : Icons.play;
-            tip: VideoEditState.previewing ? @tr("Stop previewing") : @tr("Preview the edit: unused parts skipped, the edited sound. {0} does the same, {1} plays the original.", KeyHints.play-pause, KeyHints.edit-play-original);
-            key: KeyHints.edit-preview;
-            enabled: VideoEditState.ready && VideoEditState.changed;
-            clicked => {
-                VideoEditState.preview();
-                KeyFocus.focus();
-            }
-        }
         Text {
             horizontal-stretch: 1;
             vertical-alignment: center;
@@ -1518,7 +1501,8 @@ export component EditPanel inherits Rectangle {
             text: VideoEditState.playing && VideoEditState.previewing ? @tr("Playing the edit (edited sound)")
                 : VideoEditState.playing && VideoEditState.range-playing ? @tr("Playing the chosen part (edited sound)")
                 : VideoEditState.playing && VideoEditState.playing-original ? @tr("Playing the original")
-                : VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.kept-length, VideoEditState.full-length) : "";
+                : VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.kept-length, VideoEditState.full-length)
+                : VideoEditState.changed ? @tr("{0} plays the edit, {1} the original", KeyHints.play-pause, KeyHints.edit-play-original) : "";
             color: VideoEditState.playing && (VideoEditState.previewing || VideoEditState.range-playing) ? Theme.accent : Theme.text-muted;
             font-size: Theme.font-label;
             overflow: elide;

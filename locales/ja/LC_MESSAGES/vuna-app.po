@@ -4096,10 +4096,6 @@ msgid "Redo"
 msgstr "やり直す"
 
 msgctxt "EditPanel"
-msgid "Stop previewing"
-msgstr "プレビューを止める"
-
-msgctxt "EditPanel"
 msgid "Zoom out"
 msgstr "縮小"
 
@@ -5839,10 +5835,6 @@ msgctxt "ClipTools"
 msgid "Volume of this sound"
 msgstr "この音の音量"
 
-msgctxt "EditPanel"
-msgid "Preview the edit: unused parts skipped, the edited sound. {0} does the same, {1} plays the original."
-msgstr "編集後をプレビュー(使わない区間を飛ばし、編集した音で再生)。{0} でも同じ、{1} で元のまま再生"
-
 msgctxt "ShortcutState"
 msgid "Play the original, as it was recorded"
 msgstr "元のまま再生"
@@ -6367,3 +6359,16 @@ msgstr "一覧から外しました。編集は動画の隣に保存されたま
 msgctxt "EditActions"
 msgid "Delete the edit and its recordings ({0})?"
 msgstr "編集と録音 ({0} 件) を削除しますか?"
+
+
+msgctxt "ControlBar"
+msgid "Jump to the end"
+msgstr "末尾へ移動"
+
+msgctxt "ControlBar"
+msgid "Jump to the start"
+msgstr "先頭へ移動"
+
+msgctxt "EditPanel"
+msgid "{0} plays the edit, {1} the original"
+msgstr "{0} で編集結果、{1} で元の動画を再生"
