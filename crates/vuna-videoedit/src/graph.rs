@@ -202,7 +202,7 @@ mod tests {
                 assert!((got - linear(&points, t)).abs() < 1e-3, "{n} at {t}: {got}");
             }
             let Ok(ff) = crate::Ffmpeg::locate(None) else {
-                eprintln!("skipped: no ffmpeg");
+                vuna_core::tools_missing("no ffmpeg");
                 continue;
             };
             let out = std::process::Command::new(&ff.ffmpeg)

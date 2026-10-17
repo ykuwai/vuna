@@ -6906,6 +6906,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "vuna-core",
  "vuna-edit",
  "windows-sys 0.60.2",
 ]

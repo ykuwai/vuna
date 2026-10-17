@@ -330,7 +330,7 @@ fn smart_cut_of_the_middle() {
     let before = fs::read(&src).unwrap();
     let index = index_of(&ff, &src);
     if let Err(why) = ff.supports(Precision::Smart, &index) {
-        eprintln!("skipped: {why}");
+        vuna_core::tools_missing(&why.to_string());
         return;
     }
     let out = tempfile::tempdir().unwrap();
@@ -405,7 +405,7 @@ fn smart_cut_variants() {
     let before = fs::read(&src).unwrap();
     let index = index_of(&ff, &src);
     if let Err(why) = ff.supports(Precision::Smart, &index) {
-        eprintln!("skipped: {why}");
+        vuna_core::tools_missing(&why.to_string());
         return;
     }
     // Three re-encoded pieces: the head of each range and the tail of the first.
@@ -874,7 +874,7 @@ fn webm_stays_webm_when_it_can() {
         return;
     };
     if !(ff.caps.libvpx_vp9 && ff.caps.libopus) {
-        eprintln!("skipped: no libvpx-vp9 or libopus encoder");
+        vuna_core::tools_missing("no libvpx-vp9 or libopus encoder");
         return;
     }
     let dir = tempfile::tempdir().unwrap();

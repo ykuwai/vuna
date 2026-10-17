@@ -303,7 +303,7 @@ fn masks_a_take_and_a_cut_in_one_export() {
     let before = fs::read(&src).unwrap();
     let wav = tone_wav(&ff, dir.path(), "take.wav", 1.0, 1000);
     if let Err(why) = ff.supports(Precision::Smart, &index_of(&ff, &src)) {
-        eprintln!("skipped: {why}");
+        vuna_core::tools_missing(&why.to_string());
         return;
     }
     // A mosaic over 3 to 5 s, a take replacing 4 to 5 s, and 6 to 10 s removed.

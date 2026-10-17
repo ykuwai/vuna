@@ -135,7 +135,7 @@ fn every_style_on_every_shape_is_drawn_and_switching_styles_works() {
     let dir = tempfile::tempdir().unwrap();
     let clip = dir.path().join("checks.mp4");
     if !make_clip(&clip) {
-        eprintln!("skipped: no ffmpeg to make the clip");
+        vuna_core::tools_missing("no ffmpeg to make the clip");
         return;
     }
     let player = Player::new(|| {}).expect("create player");
