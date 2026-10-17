@@ -58,6 +58,64 @@ pub(super) struct Parts {
     /// The edge of the range being dragged (1 the start, 2 the end); `None` while a new range
     /// is dragged.
     pub(super) range_edge: Option<i32>,
+    /// An end of the video being dragged in on the picture's lane (its trim).
+    pub(super) trimming: Option<vuna_videoedit::TrimEdge>,
+}
+
+/// The edge of the picture's lane for the window's number (1 the start, 2 the end).
+fn trim_edge(edge: i32) -> Option<vuna_videoedit::TrimEdge> {
+    match edge {
+        1 => Some(vuna_videoedit::TrimEdge::Start),
+        2 => Some(vuna_videoedit::TrimEdge::End),
+        _ => None,
+    }
+}
+
+impl Editor {
+    /// An end of the picture's lane was pressed: what is dragged from now on is one undo step.
+    pub(super) fn trim_press(&mut self, edge: i32) -> bool {
+        let Some(edge) = trim_edge(edge) else {
+            return false;
+        };
+        if self.sound.recording() || self.index.is_none() {
+            return false;
+        }
+        self.end_trim();
+        self.let_go(Chosen::Parts);
+        self.preview.on = false;
+        self.edl.checkpoint();
+        self.parts.trimming = Some(edge);
+        true
+    }
+
+    /// The pressed end dragged to `t` (seconds of the source): the part trimmed there is shown
+    /// at once, as it will be cut.
+    pub(super) fn trim_drag(&mut self, t: f64) -> bool {
+        let Some(edge) = self.parts.trimming else {
+            return false;
+        };
+        if self.edl.trim_to(edge, t) {
+            self.version += 1;
+            self.pushed.forget();
+            return true;
+        }
+        false
+    }
+
+    /// The end let go (or the drag taken away): kept as one undo step, or none when it came
+    /// back where it was.
+    pub(super) fn end_trim(&mut self) -> bool {
+        if self.parts.trimming.take().is_none() {
+            return false;
+        }
+        if self.edl.drop_checkpoint_if_unchanged() {
+            self.version += 1;
+        } else {
+            self.changed();
+        }
+        self.pushed.forget();
+        true
+    }
 }
 
 impl Editor {
@@ -314,6 +372,32 @@ impl App {
         self.range_player(seek, play, paused);
     }
 
+    /// An end of the picture's lane pressed (1 the start, 2 the end), dragged to a second,
+    /// let go.
+    pub(super) fn video_edit_trim_press(&mut self, edge: i32) {
+        if let Some(e) = self.front_editor_mut()
+            && e.trim_press(edge)
+        {
+            self.video_edit_sync();
+        }
+    }
+
+    pub(super) fn video_edit_trim_drag(&mut self, t: f64) {
+        if let Some(e) = self.front_editor_mut()
+            && e.trim_drag(t)
+        {
+            self.video_edit_sync();
+        }
+    }
+
+    pub(super) fn video_edit_trim_done(&mut self) {
+        if let Some(e) = self.front_editor_mut()
+            && e.end_trim()
+        {
+            self.video_edit_sync();
+        }
+    }
+
     /// Applies what a range's press or release asks of the player, then syncs.
     pub(super) fn range_player(&mut self, seek: Option<f64>, play: Option<bool>, paused: bool) {
         if let Some(t) = seek {
@@ -347,6 +431,39 @@ impl App {
 mod tests {
     use super::super::testing::editor;
     use super::*;
+
+    #[test]
+    fn dragging_an_end_of_the_picture_trims_it_as_one_step() {
+        let mut e = editor();
+        // Not while the video is being read.
+        assert!(!e.trim_press(2));
+        e.index = Some(Arc::new(super::super::testing::video_index()));
+        assert!(e.trim_press(2));
+        let v = e.version;
+        for t in [55.0, 50.0, 45.0] {
+            assert!(e.trim_drag(t));
+        }
+        assert!(e.version > v, "shown while dragging");
+        assert!(e.end_trim());
+        assert_eq!(e.edl.kept_ranges(), vec![(0.0, 45.0)]);
+        assert_eq!(e.edl.undo_steps(), 1);
+        // The start, then dragged back out past where it was: nothing left trimmed, no step.
+        assert!(e.trim_press(1));
+        e.trim_drag(10.0);
+        e.trim_drag(0.0);
+        assert!(e.end_trim());
+        assert_eq!(e.edl.undo_steps(), 1);
+        // Back out at the end: the moved cut gives back the end.
+        e.trim_press(2);
+        e.trim_drag(58.0);
+        e.end_trim();
+        assert_eq!(e.edl.kept_ranges(), vec![(0.0, 58.0)]);
+        assert!(e.undo_step());
+        assert_eq!(e.edl.kept_ranges(), vec![(0.0, 45.0)]);
+        // A drag without a press does nothing.
+        assert!(!e.trim_drag(20.0));
+        assert!(!e.end_trim());
+    }
 
     #[test]
     fn i_and_o_add_ranges_instead_of_clearing() {

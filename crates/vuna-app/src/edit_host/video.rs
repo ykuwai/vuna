@@ -943,6 +943,9 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         })
         .collect();
     st.set_segments(ModelRc::new(VecModel::from(segments)));
+    // Where the picture's lane can be taken to trim the ends.
+    st.set_trim_start(e.edl.trim_bound(vuna_videoedit::TrimEdge::Start) as f32);
+    st.set_trim_end(e.edl.trim_bound(vuna_videoedit::TrimEdge::End) as f32);
     st.set_mark_in(e.parts.mark_in.map_or(-1.0, |t| t as f32));
     st.set_range_start(e.parts.range.map_or(-1.0, |r| r.0 as f32));
     st.set_range_end(e.parts.range.map_or(-1.0, |r| r.1 as f32));
@@ -1020,6 +1023,9 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_range_edge_pressed, |a, edge| a
         .video_edit_range_edge_pressed(edge));
     on!(app, st.on_range_done, |a| a.video_edit_range_done());
+    on!(app, st.on_trim_press, |a, edge| a.video_edit_trim_press(edge));
+    on!(app, st.on_trim_drag, |a, t| a.video_edit_trim_drag(f64::from(t)));
+    on!(app, st.on_trim_done, |a| a.video_edit_trim_done());
     on!(app, st.on_play_range, |a| a.video_edit_play_range());
     on!(app, st.on_view_to, |a, t| a
         .video_edit_view_to(f64::from(t)));
