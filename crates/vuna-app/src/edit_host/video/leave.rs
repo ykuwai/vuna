@@ -180,8 +180,12 @@ mod tests {
             assert!(Instant::now() < deadline, "the take never started");
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Some sound arrives.
-        std::thread::sleep(Duration::from_millis(300));
+        // Some sound arrives: a tenth of a second of the range is recorded.
+        while r.timeline_at(Instant::now()).is_none_or(|t| t < range.0 + 0.1) {
+            assert!(r.pump(Instant::now()).1.is_none(), "the take ended early");
+            assert!(Instant::now() < deadline, "no sound came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         r
     }
 

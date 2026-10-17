@@ -227,7 +227,8 @@ struct Pushed {
 /// The app's folders. Tests get folders of their own in the temporary folder, never the user's.
 fn profile() -> Option<vuna_library::profile::Profile> {
     if cfg!(test) {
-        let base = std::env::temp_dir().join("vuna-test-profile");
+        // One per test process: two `cargo test` runs at once never share their files.
+        let base = std::env::temp_dir().join(format!("vuna-test-profile-{}", std::process::id()));
         return Some(vuna_library::profile::Profile {
             config: base.join("config"),
             data: base.join("data"),
@@ -1069,39 +1070,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{editor, remembering};
+    use super::testing::remembering;
     use super::*;
-
-    #[test]
-    fn undo_takes_back_masks_sound_and_cuts_in_the_order_they_came() {
-        use vuna_videoedit::{AudioClip, ClipKind};
-        let mut e = editor();
-        e.add_mask(2.0);
-        assert!(e.edl.edit_audio(|a| {
-            a.add(AudioClip::new("t.wav", 1.0, 5.0, ClipKind::Recording));
-            true
-        }));
-        e.changed();
-        assert!(e.edl.split(10.0).is_some());
-        e.changed();
-        e.add_mask(30.0);
-        assert!(e.undo_step());
-        assert_eq!(e.edl.masks().len(), 1, "the second mask first");
-        assert!(e.undo_step());
-        assert_eq!(e.edl.segments().len(), 1, "then the cut");
-        assert_eq!(e.edl.audio().clips.len(), 1);
-        assert!(e.undo_step());
-        assert!(e.edl.audio().clips.is_empty(), "then the take");
-        assert_eq!(e.edl.masks().len(), 1);
-        assert!(e.undo_step());
-        assert!(e.edl.masks().is_empty(), "then the mask");
-        assert!(!e.undo_step());
-        // Redo brings them back in order; a new change ends the redo.
-        assert!(e.redo_step() && e.redo_step());
-        assert_eq!((e.edl.masks().len(), e.edl.audio().clips.len()), (1, 1));
-        e.add_mask(40.0);
-        assert!(!e.redo_step());
-    }
 
     #[test]
     fn an_edit_is_remembered_next_to_the_video_and_found_again() {

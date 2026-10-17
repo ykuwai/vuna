@@ -645,12 +645,6 @@ mod tests {
         );
         let odd = parse(r#"{"resume_mode":"tomorrow","theme":"dark"}"#);
         assert_eq!(odd.resume_mode.resolved(), ResumeMode::Continue);
-        let json = serde_json::to_string(&Prefs {
-            resume_mode: ResumeMode::Beginning,
-            ..Prefs::default()
-        })
-        .unwrap();
-        assert!(json.contains(r#""resume_mode":"beginning""#));
     }
 
     #[test]

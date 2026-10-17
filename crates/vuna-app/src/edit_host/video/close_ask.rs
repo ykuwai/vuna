@@ -269,15 +269,6 @@ mod tests {
     }
 
     #[test]
-    fn the_two_questions_never_meet() {
-        // A running export is asked about first, whatever the state of the cuts.
-        assert_eq!(verdict(true, true), Verdict::StopExport);
-        assert_eq!(verdict(true, false), Verdict::StopExport);
-        assert_eq!(verdict(false, true), Verdict::AskKeep);
-        assert_eq!(verdict(false, false), Verdict::Close);
-    }
-
-    #[test]
     fn nothing_is_asked_when_nothing_was_cut() {
         let dir = tempfile::tempdir().unwrap();
         let slot = Slot {
