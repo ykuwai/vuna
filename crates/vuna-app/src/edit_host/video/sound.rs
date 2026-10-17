@@ -672,25 +672,7 @@ impl App {
             return;
         };
         // The edited sound that plays may have been taken off the player under the editor.
-        let mut reselect = None;
-        if e.sound.preview.attached.is_some() {
-            let since = e
-                .sound
-                .preview
-                .attached_at
-                .map_or(Duration::ZERO, |t| t.elapsed());
-            match preview::mix_check(&tracks, since) {
-                preview::MixCheck::Fine => {}
-                check => {
-                    tracing::info!("the edited sound was taken off the player: {check:?}");
-                    e.sound.preview.attached_at = Some(Instant::now());
-                    match check {
-                        preview::MixCheck::Reselect(id) => reselect = Some(id),
-                        _ => e.sound.preview.attached = None,
-                    }
-                }
-            }
-        }
+        let reselect = e.keep_mix(&tracks);
         let was_waiting = e.sound.preview.waiting;
         e.pick_up_sound();
         // The microphone test.

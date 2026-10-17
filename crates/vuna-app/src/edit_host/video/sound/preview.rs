@@ -76,6 +76,36 @@ pub(in crate::edit_host::video) fn mix_check(
 }
 
 impl Editor {
+    /// Every sync while the edited sound is attached: the player's `tracks` looked at
+    /// ([`mix_check`]). When the player took the mix off under the editor (the window went full
+    /// screen or came back, and the video's chain was made again), the mix's track to select
+    /// again; or, when its track is gone, the mix is forgotten as attached, so the same sync
+    /// attaches it again (`preview_sound`). The preview itself goes on either way.
+    pub(in crate::edit_host::video) fn keep_mix(
+        &mut self,
+        tracks: &[vuna_core::Track],
+    ) -> Option<i64> {
+        self.sound.preview.attached.as_ref()?;
+        let since = self
+            .sound
+            .preview
+            .attached_at
+            .map_or(Duration::ZERO, |t| t.elapsed());
+        let check = mix_check(tracks, since);
+        if check == MixCheck::Fine {
+            return None;
+        }
+        tracing::info!("the edited sound was taken off the player: {check:?}");
+        self.sound.preview.attached_at = Some(Instant::now());
+        match check {
+            MixCheck::Reselect(id) => Some(id),
+            _ => {
+                self.sound.preview.attached = None;
+                None
+            }
+        }
+    }
+
     /// What a render left: the newest mix (the one before goes, unless it is the one playing),
     /// or a failure that is remembered for this sound and said under the strip.
     pub(in crate::edit_host::video) fn rendered(
@@ -373,5 +403,45 @@ mod mix_check_tests {
         assert_eq!(mix_check(&original, later), MixCheck::Readd);
         // No tracks read yet (the file is loading): wait.
         assert_eq!(mix_check(&[], later), MixCheck::Fine);
+    }
+
+    /// The window going full screen and back while the result plays with its edited sound:
+    /// each time the player's chain is made again under the editor, the mix comes back, the
+    /// preview goes on, and the original's sound is never what the editor leaves playing.
+    #[test]
+    fn going_full_screen_and_back_keeps_the_edited_sound() {
+        use super::super::super::testing::editor;
+        use vuna_videoedit::{AudioClip, ClipKind};
+        let mut e = editor();
+        e.edl.edit_audio(|a| {
+            a.add(AudioClip::new("t.wav", 4.0, 10.0, ClipKind::Recording));
+            true
+        });
+        let mix = PathBuf::from("/cache/mix.wav");
+        e.sound.preview.ready = Some((plan_audio(&e).unwrap(), mix.clone()));
+        e.preview.on = true;
+        // The result plays: the mix is attached (as the sync does it), a while ago.
+        assert_eq!(e.preview_sound(), PreviewSound::Attach(mix.clone()));
+        e.sound.preview.attached = Some((Some(1), mix.clone()));
+        let settled = || Some(Instant::now() - MIX_SETTLE - Duration::from_millis(10));
+        e.sound.preview.attached_at = settled();
+        let playing = [audio(1, false, false), audio(2, true, true)];
+        assert_eq!(e.keep_mix(&playing), None);
+        // Full screen: the chain is made again and the video's own track is selected.
+        let remade = [audio(1, false, true), audio(2, true, false)];
+        assert_eq!(e.keep_mix(&remade), Some(2), "the mix is selected again");
+        assert!(e.preview.on && e.sound.preview.attached.is_some());
+        assert_eq!(e.preview_sound(), PreviewSound::Idle, "nothing detached");
+        // Not asked again until the player has had time to take it.
+        assert_eq!(e.keep_mix(&remade), None);
+        // Back from full screen: this time the mix's track went with the old chain.
+        e.sound.preview.attached_at = settled();
+        assert_eq!(e.keep_mix(&[audio(1, false, true)]), None);
+        assert!(e.preview.on, "the preview goes on");
+        assert_eq!(
+            e.preview_sound(),
+            PreviewSound::Attach(mix),
+            "the same sync adds the mix again"
+        );
     }
 }
