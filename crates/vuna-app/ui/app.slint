@@ -1791,12 +1791,13 @@ export component AppWindow inherits Window {
         area-height: root.height;
     }
 
-    // ---- skip cue: chevrons and the total at the edge of the video, no input taken ----
+    // ---- skip cue: chevrons and the total at the edge of the video, no input taken. Over the
+    // video's own place (the video stage's), so the editor's band under it is not counted ----
     for right in [false, true]: SkipCue {
-        x: root.left-shown;
-        y: root.top-inset;
-        width: root.video-shown-width;
-        height: root.height - root.top-inset;
+        x: video-stage.x;
+        y: video-stage.y;
+        width: video-stage.width;
+        height: video-stage.height;
         forward: right;
         active: root.has-media;
         label: right ? root.skip-right-label : root.skip-left-label;
