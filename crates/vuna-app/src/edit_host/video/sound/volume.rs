@@ -212,18 +212,51 @@ impl Editor {
         }
     }
 
-    /// "Volume of this part" over the dragged range: a region over it on the Original (or the
-    /// one there already, exactly over it), whose volume the popover then shows. A region
-    /// left at 100% when the popover closes goes again, leaving no step.
+    /// The sound lane was pressed on (its header, its row of the strip, a clip or a region on
+    /// it): "Volume of this part" goes there next.
+    pub(in crate::edit_host::video) fn touch_lane(&mut self, lane: Lane) {
+        if self.sound.last_lane != Some(lane) {
+            self.sound.last_lane = Some(lane);
+            self.sound.stamp += 1;
+        }
+    }
+
+    /// The lane "Volume of this part" makes its region on: the one last pressed on, else the
+    /// track armed for the next take, else the Original (also when that track is gone).
+    pub(in crate::edit_host::video) fn range_lane(&self) -> Lane {
+        let a = self.edl.audio();
+        let there = |lane: Lane| lane.is_none_or(|id| a.track(id).is_some());
+        match self.sound.last_lane {
+            Some(lane) if there(lane) => lane,
+            _ => self.sound.armed.filter(|id| a.track(*id).is_some()),
+        }
+    }
+
+    /// A press on an empty part of the track headers: everything chosen is let go (the parts,
+    /// the range, a clip, a mask, an overlay, a region) and a volume popover closes; the
+    /// playhead and the playing stay as they are.
+    pub(in crate::edit_host::video) fn let_go_all(&mut self) {
+        self.settle_new_region();
+        self.let_go(super::super::Chosen::Nothing);
+        if self.sound.volume.take().is_some() {
+            self.sound.volume_drag = None;
+            self.sound.stamp += 1;
+        }
+    }
+
+    /// "Volume of this part" over the dragged range: a region over it on [`Editor::range_lane`]
+    /// (or the one there already, exactly over it), whose volume the popover then shows. A
+    /// region left at 100% when the popover closes goes again, leaving no step.
     pub(in crate::edit_host::video) fn range_region(&mut self) -> Option<u64> {
         let (a, b) = self.parts.range?;
         if self.sound.recording() {
             return None;
         }
+        let lane = self.range_lane();
         let existing = self
             .edl
             .audio()
-            .regions(None)
+            .regions(lane)
             .iter()
             .find(|r| (r.start - a).abs() < 1e-6 && (r.end - b).abs() < 1e-6)
             .map(|r| r.id);
@@ -231,7 +264,7 @@ impl Editor {
             Some(id) => id,
             None => {
                 self.edl.checkpoint();
-                let id = self.edl.untracked().audio.add_region(None, a, b, 0.0)?;
+                let id = self.edl.untracked().audio.add_region(lane, a, b, 0.0)?;
                 self.sound.new_region = Some(id);
                 id
             }
@@ -313,10 +346,31 @@ impl App {
     /// A press on a region's band (choose it), and its edges let go at new places.
     pub(in crate::edit_host::video) fn region_press(&mut self, id: u64) {
         self.with_sound(|e| {
-            if e.edl.audio().region(id).is_some() {
+            if let Some((lane, _)) = e.edl.audio().region(id) {
+                e.touch_lane(lane);
                 e.select_region(Some(id));
             }
         });
+    }
+
+    /// A press on the track headers' column: on a sound track's header (`lane` its id, -1 the
+    /// Original) or on the column's empty part and the rows of the masks and overlays (-2).
+    /// Everything chosen is let go; nothing else happens (no seek, the playing goes on).
+    pub(in crate::edit_host::video) fn head_press(&mut self, lane: i32) {
+        self.with_sound(|e| {
+            e.let_go_all();
+            if lane >= -1 {
+                e.touch_lane((lane >= 0).then_some(lane as u64));
+            }
+        });
+    }
+
+    /// A left press on the strip's sound lanes (`lane` a track's id, -1 the Original), before
+    /// the strip's own press: only which lane was pressed is kept.
+    pub(in crate::edit_host::video) fn lane_touched(&mut self, lane: i32) {
+        if let Some(e) = self.front_editor_mut() {
+            e.touch_lane((lane >= 0).then_some(lane as u64));
+        }
     }
 
     pub(in crate::edit_host::video) fn region_span_to(&mut self, id: u64, start: f64, end: f64) {
@@ -362,5 +416,90 @@ mod region_tests {
         e.select_region(Some(id));
         e.let_go(super::super::super::Chosen::Parts);
         assert_eq!(e.sound.region, None);
+    }
+
+    #[test]
+    fn the_volume_of_a_range_goes_on_the_lane_last_pressed_on() {
+        use vuna_videoedit::{AudioClip, ClipKind, TrackKind};
+        let mut e = editor();
+        let (mut first, mut second, mut clip) = (0, 0, 0);
+        e.edl.edit_audio(|a| {
+            first = a.add_track(TrackKind::Audio, 0);
+            second = a.add_track(TrackKind::Audio, 1);
+            let mut c = AudioClip::new("t.wav", 4.0, 10.0, ClipKind::Recording);
+            c.track = second;
+            clip = a.add(c);
+            true
+        });
+        // Nothing pressed yet: the Original.
+        assert_eq!(e.range_lane(), None);
+        // The armed track, while no lane was pressed on.
+        e.sound.armed = Some(first);
+        assert_eq!(e.range_lane(), Some(first));
+        // A clip clicked: its track, even after the range is dragged (which lets the clip go).
+        e.select_clip(Some(clip));
+        e.set_range(2.0, 3.0);
+        assert_eq!(e.sound.selected, None);
+        assert_eq!(e.range_lane(), Some(second));
+        let id = e.range_region().unwrap();
+        assert_eq!(e.edl.audio().region(id).unwrap().0, Some(second));
+        toggle_mute(&mut e.edl.untracked().audio, VolumeOf::Region(id));
+        e.settle_new_region();
+        assert!(e.edl.audio().regions(None).is_empty());
+        // The Original's lane pressed on: back there, and the same range on it is a new region.
+        e.touch_lane(None);
+        assert_eq!(e.range_lane(), None);
+        let on_original = e.range_region().unwrap();
+        assert_ne!(on_original, id);
+        assert_eq!(e.edl.audio().region(on_original).unwrap().0, None);
+        // A track that is gone falls back to the armed one.
+        e.settle_new_region();
+        e.touch_lane(Some(second));
+        e.edl.edit_audio(|a| a.remove_track(second));
+        assert_eq!(e.range_lane(), Some(first));
+    }
+
+    #[test]
+    fn the_bars_under_a_region_are_as_loud_as_it_makes_them() {
+        let mut a = AudioTimeline::default();
+        let down = a.add_region(None, 1.0, 2.0, -6.0206).unwrap();
+        let muted = a.add_region(None, 2.0, 3.0, 0.0).unwrap();
+        a.add_region(None, 3.0, 4.0, 12.0).unwrap();
+        a.set_region_muted(muted, true);
+        assert!(a.region(down).is_some());
+        // Four bars a second over 0..4 s.
+        let mut bars = vec![0.5; 16];
+        under_regions(&mut bars, (0.0, 4.0), a.regions(None), 1.0);
+        assert_eq!(bars[..4], [0.5; 4], "outside the regions as they are");
+        assert!(
+            bars[4..8].iter().all(|v| (v - 0.25).abs() < 1e-3),
+            "half: {bars:?}"
+        );
+        assert_eq!(bars[8..12], [-1.0; 4], "none where it is muted");
+        assert_eq!(bars[12..], [1.0; 4], "louder, but no higher than the lane");
+        // No regions: the bars as they are.
+        let mut same = vec![0.3; 4];
+        under_regions(&mut same, (0.0, 4.0), &[], 1.0);
+        assert_eq!(same, [0.3; 4]);
+    }
+
+    #[test]
+    fn a_press_on_the_empty_headers_lets_go_of_everything_and_moves_nothing() {
+        let mut e = editor();
+        e.edl.split(20.0);
+        e.select(vec![1]);
+        let id = e.add_mask(2.0);
+        assert_eq!(e.chosen(super::super::super::lanes::Kind::Mask), Some(id));
+        e.set_range(5.0, 8.0);
+        e.sound.volume = Some(VolumeOf::Original);
+        e.preview.on = true;
+        e.let_go_all();
+        assert!(e.parts.selected.is_empty() && e.parts.range.is_none());
+        assert_eq!(e.chosen(super::super::super::lanes::Kind::Mask), None);
+        assert_eq!(e.sound.volume, None);
+        // Nothing else: the preview goes on, the edit is as it was.
+        assert!(e.preview.on);
+        assert_eq!(e.edl.masks().len(), 1);
+        assert_eq!(e.edl.segments().len(), 2);
     }
 }

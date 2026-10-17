@@ -72,8 +72,14 @@ component TrackHead inherits Rectangle {
         height: 1px;
         background: Theme.divider;
     }
+    // A press on the row's empty part lets go of what is chosen, and "Volume of this part"
+    // goes to this track next.
     row-ta := TouchArea {
         pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                VideoSoundState.head-press(root.original ? -1 : root.track.id);
+                KeyFocus.focus();
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && !root.original {
                 root.open-menu(self.absolute-position.y + self.mouse-y);
             }
@@ -138,6 +144,10 @@ component TrackHead inherits Rectangle {
                     }
                 }
                 pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                        VideoSoundState.head-press(root.original ? -1 : root.track.id);
+                        KeyFocus.focus();
+                    }
                     if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && !root.original {
                         root.open-menu(self.absolute-position.y + self.mouse-y);
                     }
@@ -234,6 +244,16 @@ export component TrackHeads inherits Rectangle {
     background: Theme.well-soft;
     clip: true;
 
+    // A press on the column's empty part (beside the picture, under the last row) lets go of
+    // what is chosen, as the rows of the masks and overlays do; it moves nothing.
+    TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                VideoSoundState.head-press(-2);
+                KeyFocus.focus();
+            }
+        }
+    }
     if root.original-h > 0: TrackHead {
         y: root.picture-h;
         height: root.original-h;
@@ -256,8 +276,15 @@ export component TrackHeads inherits Rectangle {
         y: root.tracks-y;
         height: root.tracks-h;
         clip: true;
-        // The wheel scrolls the tracks.
+        // The wheel scrolls the tracks; a press between the rows (or on a mask's or an
+        // overlay's row) lets go of what is chosen.
         TouchArea {
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    VideoSoundState.head-press(-2);
+                    KeyFocus.focus();
+                }
+            }
             scroll-event(e) => {
                 if root.max-scroll > 0 && e.delta-y != 0 {
                     VideoSoundState.lanes-scroll = clamp(root.scroll - e.delta-y, 0, root.max-scroll);

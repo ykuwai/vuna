@@ -139,8 +139,9 @@ pub(super) struct Wave {
     /// Told to the window as `wave-id` (never 0).
     pub(super) id: i32,
     pub(super) peaks: Option<Arc<Peaks>>,
-    /// What the window was last given: the editor, the view, the strip's width.
-    pub(super) pushed: Last<(i32, u64, u64, u64)>,
+    /// What the window was last given: the editor, the view, the strip's width, the Original's
+    /// regions.
+    pub(super) pushed: Last<(i32, u64, u64, u64, u64)>,
 }
 
 impl Wave {

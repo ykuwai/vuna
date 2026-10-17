@@ -166,11 +166,13 @@ pub(super) fn push_frames(e: &mut Editor, ui: &AppWindow) {
 pub(super) fn push_wave(e: &mut Editor, ui: &AppWindow) {
     e.strip.wave.pick_up();
     let st = ui.global::<VideoEditState>();
+    let regions = e.edl.audio().regions(None);
     let key = (
         e.strip.wave.id,
         e.strip.view.0.to_bits(),
         e.strip.view.1.to_bits(),
         e.strip.px as u64,
+        super::sound::regions_key(regions),
     );
     if !e.strip.wave.pushed.changed(key) {
         return;
@@ -179,7 +181,10 @@ pub(super) fn push_wave(e: &mut Editor, ui: &AppWindow) {
         Some(p) => {
             // A bar every 2 px: the finer the peaks (a hundred a second), the more of them show.
             let n = ((e.strip.px / 2.0) as usize).clamp(50, 1600);
-            p.bars(e.strip.view.0, e.strip.view.1, n)
+            let mut bars = p.bars(e.strip.view.0, e.strip.view.1, n);
+            // As loud as the parts turned down or up make it, none where it is muted.
+            super::sound::under_regions(&mut bars, e.strip.view, regions, 1.0);
+            bars
         }
         None => Vec::new(),
     };

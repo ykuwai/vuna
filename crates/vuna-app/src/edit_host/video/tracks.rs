@@ -197,6 +197,9 @@ impl App {
         self.with_tracks(|e| {
             let id = (id >= 0).then_some(id as u64);
             e.sound.armed = if e.sound.armed == id { None } else { id };
+            if id.is_some() {
+                e.touch_lane(id);
+            }
             e.sound.stamp += 1;
         });
     }

@@ -22,6 +22,8 @@ pub(super) enum Chosen {
     Mask,
     Overlay,
     Region,
+    /// None of them: a press on an empty part of the track headers lets go of everything.
+    Nothing,
 }
 
 impl Editor {
