@@ -314,7 +314,15 @@ impl Backend for Ffmpeg {
 
         // Everything made from here on is removed when `files` goes out of scope.
         let mut files = TempFiles::new(request.temps.clone());
-        let first_name = naming::cut_file_name(&stem, &container.extension, 1);
+        let named = request
+            .dest_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty());
+        let first_name = match named {
+            Some(n) => naming::named_file(n, &container.extension, 1),
+            None => naming::cut_file_name(&stem, &container.extension, 1),
+        };
         let tmp = match vuna_edit::create_temp_file(&dir, &first_name) {
             Ok((path, _)) => {
                 files.add_noted(path.clone());
@@ -364,7 +372,7 @@ impl Backend for Ffmpeg {
         if cancel.is_cancelled() {
             return Err(ExportError::Cancelled);
         }
-        let path = publish(&tmp, &dir, &stem, &container.extension)?;
+        let path = publish(&tmp, &dir, &stem, named, &container.extension)?;
         progress(Progress {
             stage: Stage::Verify,
             fraction: 1.0,
@@ -389,10 +397,21 @@ struct Cut<'a> {
     options: &'a ExportOptions,
 }
 
-/// Publishes `tmp` in `dir` under the first free name of a cut of `stem`.
-fn publish(tmp: &Path, dir: &Path, stem: &str, extension: &str) -> Result<PathBuf, ExportError> {
+/// Publishes `tmp` in `dir` under the first free name of a cut of `stem` (or of the name the
+/// user gave, `named`).
+fn publish(
+    tmp: &Path,
+    dir: &Path,
+    stem: &str,
+    named: Option<&str>,
+    extension: &str,
+) -> Result<PathBuf, ExportError> {
     for n in 1..=9999 {
-        let dest = dir.join(naming::cut_file_name(stem, extension, n));
+        let name = match named {
+            Some(named) => naming::named_file(named, extension, n),
+            None => naming::cut_file_name(stem, extension, n),
+        };
+        let dest = dir.join(name);
         match vuna_edit::publish_new_file(tmp, &dest) {
             Ok(()) => return Ok(dest),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

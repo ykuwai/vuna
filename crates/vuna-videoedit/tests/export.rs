@@ -1087,6 +1087,7 @@ fn cancel_case(precision: Precision, inline: bool) {
         index,
         plan: p,
         dest_dir: None,
+        dest_name: None,
         temps: Default::default(),
     };
     let cancel = CancelFlag::new();
@@ -1308,6 +1309,7 @@ fn measure_long_clip() {
             index: index.clone(),
             plan: p,
             dest_dir: Some(out.path().to_path_buf()),
+            dest_name: None,
             temps: Default::default(),
         };
         let result = ff
@@ -1322,4 +1324,42 @@ fn measure_long_clip() {
         );
         let _ = fs::remove_file(&result.path);
     }
+}
+
+/// A name the user typed is used as it is, in the folder chosen; a name already taken gets the
+/// next number, and nothing is replaced.
+#[test]
+fn a_typed_name_in_another_folder_is_numbered_when_taken() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let src = long_gop(&ff, dir.path(), 4);
+    let index = Arc::new(index_of(&ff, &src));
+    let p = plan(&index, &[(0.0, 2.0)], &PlanOptions::default()).unwrap();
+    let request = ExportRequest {
+        source: src.clone(),
+        index,
+        plan: p,
+        dest_dir: Some(out.path().to_path_buf()),
+        dest_name: Some("For Mum".into()),
+        temps: Default::default(),
+    };
+    let first = ff
+        .export(&request, &mut |_| {}, &CancelFlag::new())
+        .unwrap();
+    assert_eq!(first.path, out.path().join("For Mum.mp4"));
+    let before = fs::read(&first.path).unwrap();
+    let second = ff
+        .export(&request, &mut |_| {}, &CancelFlag::new())
+        .unwrap();
+    assert_eq!(second.path, out.path().join("For Mum (2).mp4"));
+    assert_eq!(fs::read(&first.path).unwrap(), before, "the first is untouched");
+    // Nothing was written next to the source.
+    let beside: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .filter(|n| n.to_string_lossy().contains("For Mum"))
+        .collect();
+    assert!(beside.is_empty(), "{beside:?}");
 }

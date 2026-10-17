@@ -562,6 +562,7 @@ impl App {
             index,
             plan: planned,
             dest_dir: None,
+            dest_name: None,
             temps: new_ledger(),
         };
         // An eject waits for the export (see `volumes::pending_work`): the guard lives in the
@@ -810,6 +811,7 @@ mod tests {
                 overlays: Vec::new(),
             },
             dest_dir: None,
+            dest_name: None,
             temps: TempLedger::default(),
         };
         e.export.job = Job::Running(ExportJob::start(backend, request, || {}).unwrap());

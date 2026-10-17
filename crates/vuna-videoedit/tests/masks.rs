@@ -804,6 +804,7 @@ fn masks_that_cannot_be_drawn_fail_the_export() {
             index: index.clone(),
             plan,
             dest_dir: Some(out.path().to_path_buf()),
+            dest_name: None,
             temps: Default::default(),
         };
         let got = ff.export(&request, &mut |_| {}, &CancelFlag::new());
@@ -824,6 +825,7 @@ fn masks_that_cannot_be_drawn_fail_the_export() {
         index,
         plan,
         dest_dir: Some(out.path().to_path_buf()),
+        dest_name: None,
         temps: Default::default(),
     };
     assert!(
@@ -888,6 +890,7 @@ fn location_tags_can_be_left_out() {
             index: index.clone(),
             plan,
             dest_dir: Some(dest),
+            dest_name: None,
             temps: Default::default(),
         };
         let kept = ff

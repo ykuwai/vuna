@@ -56,6 +56,10 @@ pub struct ExportRequest {
     pub plan: ExportPlan,
     /// Where the new file goes. `None`: next to the source, named by [`crate::naming`].
     pub dest_dir: Option<PathBuf>,
+    /// The new file's name without its extension, as the user typed it. `None`: the name of a
+    /// cut ([`crate::naming::cut_file_name`]). Either way a taken name gets the next number
+    /// ([`crate::naming::named_file`]): nothing is ever replaced.
+    pub dest_name: Option<String>,
     /// Where the temporary files made in the destination folder are noted while they exist.
     pub temps: TempLedger,
 }
