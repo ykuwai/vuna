@@ -133,6 +133,13 @@ export global VideoSoundState {
     in property <float> rec-level;
     in property <float> rec-hold;
     in property <bool> rec-clip;
+    // The take as it records, growing on its track (row `live-row`) from `live-start` to
+    // `live-end` (seconds), its level as bars (0 to 1, on the meter's scale).
+    in property <bool> live-on;
+    in property <int> live-row;
+    in property <float> live-start;
+    in property <float> live-end;
+    in property <[float]> live-bars;
     // The microphone test before a take: 0 off, 1 opening, 2 measuring; the level as above; a
     // word about it (0 none, 1 only silence, 2 very quiet, 3 too loud); the microphone's name;
     // why it could not open (a `message` number, 0 none).
@@ -628,6 +635,27 @@ export component SoundLanes inherits Rectangle {
             secs-per-px: root.span / max(1, root.width / 1px);
             rows-top: lanes.absolute-position.y + root.audio-top;
             track-h: root.track-h;
+        }
+        // The take as it comes in.
+        if VideoSoundState.live-on: Rectangle {
+            x: root.x-of(VideoSoundState.live-start);
+            width: max(2px, root.x-of(VideoSoundState.live-end) - root.x-of(VideoSoundState.live-start));
+            y: VideoSoundState.live-row * root.track-h + root.audio-top + 2px;
+            height: root.track-h - 4px;
+            border-radius: 3px;
+            background: Theme.rec.transparentize(60%);
+            border-width: 1px;
+            border-color: Theme.rec;
+            clip: true;
+            for v[i] in VideoSoundState.live-bars: Rectangle {
+                property <length> w: parent.width / max(1, VideoSoundState.live-bars.length);
+                x: i * self.w;
+                width: self.w >= 3px ? self.w - 1px : self.w;
+                height: max(1px, v * (parent.height - 4px));
+                y: (parent.height - self.height) / 2;
+                background: Theme.over-fg;
+                opacity: 0.85;
+            }
         }
         for t[i] in VideoSoundState.tracks: Rectangle {
             visible: !t.heard;
