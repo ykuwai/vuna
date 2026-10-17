@@ -20,8 +20,10 @@ export struct LaneBar {
     start: float,
     end: float,
     selected: bool,
-    // Its motion points (動きの点), seconds; a double click removes one.
+    // Its motion points (動きの点), seconds; a double click removes one. The chosen one's index
+    // (-1 none).
     keys: [float],
+    key: int,
     // A name and a small picture to show in it, if any.
     name: string,
     has-thumb: bool,
@@ -172,27 +174,65 @@ export component LaneBars inherits Rectangle {
             }
         }
 
-        for k[i] in bar.keys: Rectangle {
-            x: (k - bar-rect.lo) / root.span * root.width - 5px;
-            y: (bar-rect.height - 10px) / 2;
-            width: 10px;
-            height: 10px;
+        for k[i] in bar.keys: diamond := Rectangle {
+            property <bool> on: bar.key == i;
+            // Dragged along the strip: how far, while it is.
+            property <length> dx;
+            property <length> press-x;
+            property <bool> held;
+            property <float> moved-to: k + root.secs(self.dx);
+            x: (self.moved-to - bar-rect.lo) / root.span * root.width - (self.on ? 7px : 5px);
+            y: (bar-rect.height - self.height) / 2;
+            width: self.on ? 14px : 10px;
+            height: self.width;
             visible: k >= bar.start - 0.0001 && k <= bar.end + 0.0001;
             Path {
-                width: 10px;
-                height: 10px;
+                width: parent.width;
+                height: parent.height;
                 viewbox-width: 10;
                 viewbox-height: 10;
                 commands: "M 5 0 L 10 5 L 5 10 L 0 5 Z";
-                fill: bar.selected ? Theme.on-accent-bright : Theme.over-fg;
-                stroke: root.fill.darker(40%);
+                fill: diamond.on ? Theme.accent : bar.selected ? Theme.on-accent-bright : Theme.over-fg;
+                stroke: diamond.on ? Theme.over-fg : root.fill.darker(40%);
                 stroke-width: 1px;
             }
-            TouchArea {
+            key-ta := TouchArea {
+                mouse-cursor: MouseCursor.ew-resize;
+                pointer-event(ev) => {
+                    if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                        diamond.held = true;
+                        diamond.dx = 0;
+                        diamond.press-x = self.absolute-position.x + self.mouse-x;
+                        LaneState.key-press(root.kind, bar.id, i);
+                        KeyFocus.focus();
+                    }
+                    if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up && diamond.held {
+                        if abs(diamond.dx) > 2px {
+                            LaneState.move-key(root.kind, bar.id, i, diamond.moved-to);
+                        }
+                        diamond.held = false;
+                        diamond.dx = 0;
+                    }
+                    if ev.kind == PointerEventKind.cancel {
+                        diamond.held = false;
+                        diamond.dx = 0;
+                    }
+                }
+                moved => {
+                    if self.pressed && diamond.held {
+                        diamond.dx = self.absolute-position.x + self.mouse-x - diamond.press-x;
+                    }
+                }
                 double-clicked => {
+                    diamond.held = false;
+                    diamond.dx = 0;
                     LaneState.remove-key(root.kind, bar.id, i);
                     KeyFocus.focus();
                 }
+            }
+            Tip {
+                hover: key-ta.has-hover && !key-ta.pressed;
+                text: @tr("Motion point: click to go to it, drag to move it in time, double click or Delete to remove it");
             }
         }
     }
@@ -444,6 +484,19 @@ export global LaneState {
     callback remove-key(int, int, int);
     // The chosen one goes.
     callback delete(int);
+    // Motion points: one pressed (the item, which point: it is chosen and the playhead goes to
+    // it), one dragged along the strip to this second and let go, the playhead to the point
+    // before (-1) or after (1), and 0 one added at the playhead, 1 the chosen one (or the one
+    // at the playhead) removed, 2 the motion cleared.
+    callback key-press(int, int, int);
+    callback move-key(int, int, int, float);
+    callback key-step(int, int);
+    callback key-edit(int, int);
+    // The chosen item's motion points: how many, the chosen one (-1 none), and whether the
+    // playhead is on one.
+    in property <int> motion-points;
+    in property <int> motion-key: -1;
+    in property <bool> motion-on-key;
 }
 
 // One of a row of choices.
@@ -592,5 +645,65 @@ export component PanelSlider inherits Rectangle {
         hover: ta.has-hover;
         pressed: ta.pressed;
         text: root.tip;
+    }
+}
+
+// The motion points of the chosen mask or overlay (`kind` as `LaneBars`'): how many, the
+// previous and next one, one added at the playhead, the chosen one removed, the motion cleared.
+export component MotionRow inherits HorizontalLayout {
+    in property <int> kind;
+    spacing: 2px;
+    alignment: start;
+    Text {
+        text: LaneState.motion-points <= 1 ? @tr("Motion: none") : @tr("Motion: {0} points", LaneState.motion-points);
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        vertical-alignment: center;
+        min-width: 96px;
+    }
+    Choice {
+        icon: Icons.chevron-left;
+        tip: @tr("Previous motion point");
+        enabled: LaneState.motion-points > 1;
+        clicked => {
+            LaneState.key-step(root.kind, -1);
+            KeyFocus.focus();
+        }
+    }
+    Choice {
+        icon: Icons.chevron-right;
+        tip: @tr("Next motion point");
+        enabled: LaneState.motion-points > 1;
+        clicked => {
+            LaneState.key-step(root.kind, 1);
+            KeyFocus.focus();
+        }
+    }
+    Choice {
+        icon: Icons.add;
+        tip: @tr("Add a motion point here");
+        enabled: !LaneState.motion-on-key;
+        clicked => {
+            LaneState.key-edit(root.kind, 0);
+            KeyFocus.focus();
+        }
+    }
+    Choice {
+        icon: Icons.remove;
+        tip: @tr("Remove this motion point");
+        enabled: LaneState.motion-points > 1 && (LaneState.motion-key >= 0 || LaneState.motion-on-key);
+        clicked => {
+            LaneState.key-edit(root.kind, 1);
+            KeyFocus.focus();
+        }
+    }
+    Choice {
+        icon: Icons.close;
+        tip: @tr("Clear the motion: keep the place at the playhead");
+        enabled: LaneState.motion-points > 1;
+        clicked => {
+            LaneState.key-edit(root.kind, 2);
+            KeyFocus.focus();
+        }
     }
 }

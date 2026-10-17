@@ -564,7 +564,7 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
             } else {
                 Vec::new()
             };
-            let mut bar = lanes::bar(o, selected, keys);
+            let mut bar = lanes::bar(o, selected, keys, e.overlays.ui.key());
             bar.name = o
                 .file
                 .file_name()

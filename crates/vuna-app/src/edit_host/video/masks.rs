@@ -586,7 +586,7 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
     }
     let bars: Vec<_> = list
         .iter()
-        .map(|k| lanes::bar(k, selected, k.keyframes.iter().map(|f| f.t)))
+        .map(|k| lanes::bar(k, selected, k.keyframes.iter().map(|f| f.t), m.ui.key()))
         .collect();
     st.set_bars(ModelRc::new(VecModel::from(bars)));
     st.set_count(list.len() as i32);

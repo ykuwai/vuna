@@ -870,6 +870,7 @@ impl App {
         self.tail_sync(position);
         self.masks_sync();
         self.overlays_sync();
+        self.motion_sync();
         self.want_strip_frames();
     }
 }

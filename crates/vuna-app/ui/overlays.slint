@@ -8,7 +8,7 @@
 
 import { Theme, KeyFocus } from "theme.slint";
 import { Icons } from "icons.slint";
-import { LaneBar, PictureBox, PictureBoxes, LaneState, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider } from "videolanes.slint";
+import { LaneBar, PictureBox, PictureBoxes, LaneState, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider, MotionRow } from "videolanes.slint";
 
 export global OverlayState {
     in property <[LaneBar]> bars;
@@ -152,5 +152,8 @@ export component OverlayInspector inherits Inspector {
             OverlayState.set-radius(v);
             KeyFocus.focus();
         }
+    }
+    MotionRow {
+        kind: 1;
     }
 }

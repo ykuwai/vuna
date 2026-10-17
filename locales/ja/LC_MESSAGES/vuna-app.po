@@ -6481,3 +6481,36 @@ msgstr "この部分の音量"
 msgctxt "RegionBand"
 msgid "Volume of this part: right click to change it, Delete removes it"
 msgstr "この部分の音量 (右クリックで変更、Delete で削除)"
+
+
+msgctxt "LaneBars"
+msgid "Motion point: click to go to it, drag to move it in time, double click or Delete to remove it"
+msgstr "動きの点 (クリックで移動、ドラッグで時刻を変更、ダブルクリックか Delete で削除)"
+
+msgctxt "MotionRow"
+msgid "Add a motion point here"
+msgstr "ここに動きの点を追加"
+
+msgctxt "MotionRow"
+msgid "Clear the motion: keep the place at the playhead"
+msgstr "動きを消す (再生位置での位置を残す)"
+
+msgctxt "MotionRow"
+msgid "Motion: none"
+msgstr "動き なし"
+
+msgctxt "MotionRow"
+msgid "Motion: {0} points"
+msgstr "動き {0} 点"
+
+msgctxt "MotionRow"
+msgid "Next motion point"
+msgstr "次の動きの点"
+
+msgctxt "MotionRow"
+msgid "Previous motion point"
+msgstr "前の動きの点"
+
+msgctxt "MotionRow"
+msgid "Remove this motion point"
+msgstr "この動きの点を削除"

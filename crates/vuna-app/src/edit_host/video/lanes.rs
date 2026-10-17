@@ -32,6 +32,7 @@ pub(super) fn bar(
     item: &impl OnLane,
     selected: Option<u64>,
     keys: impl IntoIterator<Item = f64>,
+    key: Option<usize>,
 ) -> LaneBar {
     let keys: Vec<f32> = keys.into_iter().map(|t| t as f32).collect();
     let (start, end) = item.span();
@@ -42,6 +43,11 @@ pub(super) fn bar(
         end: end as f32,
         selected: Some(item.id()) == selected,
         keys: ModelRc::new(VecModel::from(keys)),
+        key: if Some(item.id()) == selected {
+            key.map_or(-1, |i| i as i32)
+        } else {
+            -1
+        },
         ..LaneBar::default()
     }
 }
@@ -64,6 +70,8 @@ pub(super) fn picture_box(id: u64, r: Rect, selected: bool, radius: f64) -> Pict
 #[derive(Default)]
 pub(super) struct LaneUi {
     selected: Option<u64>,
+    /// The chosen one's motion point that is chosen (its index), if any.
+    key: Option<usize>,
     /// Bumped on every change of what the window shows of them.
     version: u64,
     bars: Last<u64>,
@@ -88,6 +96,22 @@ impl LaneUi {
         let changed = self.selected != id;
         if changed {
             self.selected = id;
+            self.key = None;
+            self.touch();
+        }
+        changed
+    }
+
+    /// The chosen motion point of the chosen item.
+    pub fn key(&self) -> Option<usize> {
+        self.key
+    }
+
+    /// Chooses motion point `i` of the chosen item (none: none). `true` when that changed.
+    pub fn select_key(&mut self, i: Option<usize>) -> bool {
+        let changed = self.key != i;
+        if changed {
+            self.key = i;
             self.touch();
         }
         changed
@@ -226,6 +250,23 @@ fn apply_to<T: Placed>(l: &mut Layers, id: u64, op: Op, at: At) -> bool {
         Op::RemoveKey(i) => {
             lane::get_mut(T::list(l), id).is_some_and(|o| keyframe::remove(o.keyframes(), i))
         }
+        Op::MoveKey(i, t) => lane::get_mut(T::list(l), id).is_some_and(|o| {
+            let (lo, hi) = o.span();
+            keyframe::move_key(o.keyframes(), i, t, at.frame, lo, hi)
+        }),
+        Op::AddKey => lane::get_mut(T::list(l), id).is_some_and(|o| {
+            let (lo, hi) = o.span();
+            let half = at.frame * 0.5;
+            if !(lo..hi).contains(&at.position)
+                || keyframe::key_at(o.keyframes(), at.position, half).is_some()
+            {
+                return false;
+            }
+            let r = keyframe::rect_at(o.keyframes(), at.position);
+            o.place(at.position, r, 0.0)
+        }),
+        Op::ClearMotion => lane::get_mut(T::list(l), id)
+            .is_some_and(|o| keyframe::clear_motion(o.keyframes(), at.position)),
         Op::Delete => T::remove(l, id),
     };
     if let Some(o) = lane::get_mut(T::list(l), id) {
@@ -252,6 +293,12 @@ pub(super) enum Op {
     Span(f64, f64),
     Moved(Rect),
     RemoveKey(usize),
+    /// Motion point `i` moved to this time.
+    MoveKey(usize, f64),
+    /// A motion point at the playhead, where the item is there now.
+    AddKey,
+    /// Only the point nearest the playhead is kept: no motion.
+    ClearMotion,
     Delete,
 }
 
@@ -303,12 +350,31 @@ impl Editor {
         done
     }
 
-    /// Delete with a mask or an overlay chosen: it goes (an overlay with its sound). `false`
-    /// when none of `kind` is chosen.
+    /// The motion points of item `id` of `kind`, seconds.
+    pub(super) fn key_times(&self, kind: Kind, id: u64) -> Vec<f64> {
+        match kind {
+            Kind::Mask => lane::get(self.edl.masks(), id)
+                .map(|m| m.keyframes.iter().map(|k| k.t).collect())
+                .unwrap_or_default(),
+            Kind::Overlay => lane::get(self.edl.overlays(), id)
+                .map(|o| o.keyframes.iter().map(|k| k.t).collect())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Delete with a mask or an overlay chosen: its chosen motion point goes when one is (the
+    /// last one stays), else the item itself (an overlay with its sound). `false` when none of
+    /// `kind` is chosen.
     pub(super) fn delete_chosen(&mut self, kind: Kind) -> bool {
         let Some(id) = self.chosen(kind) else {
             return false;
         };
+        if let Some(i) = self.lane_ui(kind).key() {
+            let at = self.at(0.0);
+            self.edit_layers(kind, |l| apply(kind, l, id, Op::RemoveKey(i), at));
+            self.lane_ui(kind).select_key(None);
+            return true;
+        }
         let at = self.at(0.0);
         self.edit_layers(kind, |l| apply(kind, l, id, Op::Delete, at));
         self.choose(kind, None);
@@ -343,6 +409,76 @@ impl App {
         self.video_edit_sync();
     }
 
+    /// A press on motion point `i` of item `id`: it is chosen, and the playhead goes to it so
+    /// the box over the video is that point's (dragging it then changes that point).
+    pub(super) fn lane_key_select(&mut self, kind: Kind, id: u64, i: usize) {
+        let Some(e) = self.picture_editor() else {
+            return;
+        };
+        let Some(&t) = e.key_times(kind, id).get(i) else {
+            return;
+        };
+        e.choose(kind, Some(id));
+        e.lane_ui(kind).select_key(Some(i));
+        e.preview.on = false;
+        self.apply(vuna_core::PlayerCommand::Seek(vuna_core::SeekTarget::Absolute(t)));
+        self.video_edit_sync();
+    }
+
+    /// The chosen item's motion point before (`dir` -1) or after (1) the playhead: the playhead
+    /// goes there and it is chosen.
+    pub(super) fn lane_key_step(&mut self, kind: Kind, dir: i32) {
+        let position = self.state().position;
+        let Some(e) = self.picture_editor() else {
+            return;
+        };
+        let Some(id) = e.chosen(kind) else { return };
+        let half = e.frame * 0.5;
+        let times = e.key_times(kind, id);
+        let found = if dir < 0 {
+            times.iter().rposition(|&t| t < position - half)
+        } else {
+            times.iter().position(|&t| t > position + half)
+        };
+        if let Some(i) = found {
+            self.lane_key_select(kind, id, i);
+        }
+    }
+
+    /// The chosen item's motion points: one added at the playhead, the chosen one (or the one
+    /// at the playhead) removed, or the motion cleared (the point nearest the playhead kept).
+    pub(super) fn lane_key_edit(&mut self, kind: Kind, what: i32) {
+        let position = self.state().position;
+        let Some(e) = self.picture_editor() else {
+            return;
+        };
+        let Some(id) = e.chosen(kind) else { return };
+        let half = e.frame * 0.5;
+        let times = e.key_times(kind, id);
+        let op = match what {
+            0 => Op::AddKey,
+            1 => {
+                let here = e.lane_ui(kind).key().or_else(|| {
+                    times
+                        .iter()
+                        .position(|&t| (t - position).abs() <= half)
+                });
+                match here {
+                    Some(i) => Op::RemoveKey(i),
+                    None => return,
+                }
+            }
+            _ => Op::ClearMotion,
+        };
+        let at = e.at(position);
+        e.edit_layers(kind, |l| apply(kind, l, id, op, at));
+        // The points were renumbered: the one at the playhead is the chosen one, if any.
+        let times = e.key_times(kind, id);
+        let key = times.iter().position(|&t| (t - position).abs() <= half);
+        e.lane_ui(kind).select_key(key);
+        self.video_edit_sync();
+    }
+
     /// Item `id` of `kind` changed as the window asks, as one undo step.
     pub(super) fn lane_change(&mut self, kind: Kind, id: u64, op: Op) {
         let position = self.state().position;
@@ -351,7 +487,42 @@ impl App {
         };
         let at = e.at(position);
         e.edit_layers(kind, |l| apply(kind, l, id, op, at));
+        // A motion point moved in time: it stays the chosen one, and the playhead goes with it.
+        let mut seek = None;
+        if let Op::MoveKey(i, _) = op {
+            e.lane_ui(kind).select_key(Some(i));
+            seek = e.key_times(kind, id).get(i).copied();
+        }
+        if let Some(t) = seek {
+            self.apply(vuna_core::PlayerCommand::Seek(vuna_core::SeekTarget::Absolute(t)));
+        }
         self.video_edit_sync();
+    }
+
+    /// The chosen mask's or overlay's motion points, for its panel: how many, the chosen one,
+    /// whether the playhead is on one.
+    pub(super) fn motion_sync(&mut self) {
+        use slint::ComponentHandle;
+        let position = self.state().position;
+        let ui = self.ui();
+        let st = ui.global::<crate::LaneState>();
+        let (mut count, mut key, mut on_key) = (0, -1, false);
+        if let Some(e) = self.front_editor() {
+            for kind in [Kind::Mask, Kind::Overlay] {
+                let Some(id) = e.chosen(kind) else { continue };
+                let times = e.key_times(kind, id);
+                count = times.len() as i32;
+                let ui_key = match kind {
+                    Kind::Mask => e.masks.ui.key(),
+                    Kind::Overlay => e.overlays.ui.key(),
+                };
+                key = ui_key.filter(|&i| i < times.len()).map_or(-1, |i| i as i32);
+                on_key = times.iter().any(|&t| (t - position).abs() <= e.frame * 0.5);
+            }
+        }
+        st.set_motion_points(count);
+        st.set_motion_key(key);
+        st.set_motion_on_key(on_key);
     }
 
     /// Delete: removes the chosen mask or overlay. `false` when none is chosen.
@@ -393,6 +564,16 @@ pub(super) fn wire(ui: &crate::AppWindow, app: &std::rc::Rc<std::cell::RefCell<A
     on!(app, st.on_delete, |a, k| {
         a.lane_delete(kind(k));
     });
+    on!(app, st.on_key_press, |a, k, id, i| a.lane_key_select(
+        kind(k),
+        id as u64,
+        i.max(0) as usize
+    ));
+    on!(app, st.on_move_key, |a, k, id, i, t| {
+        a.lane_change(kind(k), id as u64, Op::MoveKey(i.max(0) as usize, f64::from(t)))
+    });
+    on!(app, st.on_key_step, |a, k, dir| a.lane_key_step(kind(k), dir));
+    on!(app, st.on_key_edit, |a, k, what| a.lane_key_edit(kind(k), what));
 }
 
 /// Empties a kind's global (`MaskState`, `OverlayState`): another tab, the editor closed.
@@ -411,6 +592,53 @@ pub(super) use clear_lanes;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motion_points_are_added_moved_removed_and_undone_and_delete_takes_the_point_first() {
+        let mut e = super::super::testing::editor();
+        e.index = Some(std::sync::Arc::new(super::super::testing::video_index()));
+        let id = e.add_mask(1.0); // 1 to 6 s, one point at 1 s
+        let times = |e: &Editor| e.key_times(Kind::Mask, id);
+        assert_eq!(times(&e), vec![1.0]);
+        // A point at 4 s, the box moved there.
+        let at = |e: &Editor, t: f64| e.at(t);
+        let a4 = at(&e, 4.0);
+        assert!(e.edit_layers(Kind::Mask, |l| apply(Kind::Mask, l, id, Op::AddKey, a4)));
+        let a4 = at(&e, 4.0);
+        e.edit_layers(Kind::Mask, |l| apply(Kind::Mask, l, id, Op::Moved(Rect::new(0.6, 0.1, 0.3, 0.3)), a4));
+        assert_eq!(times(&e), vec![1.0, 4.0], "the drag at a point changed that point");
+        let mask = |e: &Editor| lane::get(e.edl.masks(), id).unwrap().clone();
+        let mid = keyframe::rect_at(&mask(&e).keyframes, 2.5);
+        assert!((mid.x - (0.35 + 0.6) / 2.0).abs() < 1e-6, "halfway between: {mid:?}");
+        // Moved in time to 5 s: the place halfway is now at 3 s.
+        let a = at(&e, 0.0);
+        assert!(e.edit_layers(Kind::Mask, |l| apply(Kind::Mask, l, id, Op::MoveKey(1, 5.0), a)));
+        assert_eq!(times(&e), vec![1.0, 5.0]);
+        assert!((keyframe::rect_at(&mask(&e).keyframes, 3.0).x - mid.x).abs() < 1e-6);
+        // Never before the first point: a frame after it.
+        e.edit_layers(Kind::Mask, |l| apply(Kind::Mask, l, id, Op::MoveKey(1, 0.0), a));
+        assert!((times(&e)[1] - (1.0 + e.frame)).abs() < 1e-9);
+        assert!(e.undo_step());
+        assert_eq!(times(&e), vec![1.0, 5.0]);
+        // Delete with a point chosen takes the point, then (none chosen) the mask.
+        e.choose(Kind::Mask, Some(id));
+        e.lane_ui(Kind::Mask).select_key(Some(1));
+        assert!(e.delete_chosen(Kind::Mask));
+        assert_eq!(times(&e), vec![1.0]);
+        assert_eq!(e.chosen(Kind::Mask), Some(id), "the mask stays");
+        assert!(e.undo_step());
+        assert_eq!(times(&e), vec![1.0, 5.0]);
+        // Clearing the motion keeps the point nearest the playhead, still.
+        let a5 = at(&e, 4.8);
+        e.edit_layers(Kind::Mask, |l| apply(Kind::Mask, l, id, Op::ClearMotion, a5));
+        assert_eq!(times(&e), vec![5.0]);
+        assert!(e.undo_step());
+        // Choosing another mask lets the point go.
+        e.lane_ui(Kind::Mask).select_key(Some(0));
+        e.lane_ui(Kind::Mask).select(None);
+        assert_eq!(e.lane_ui(Kind::Mask).key(), None);
+        assert!(e.delete_chosen(Kind::Mask) || e.chosen(Kind::Mask).is_none());
+    }
 
     /// After "Start over" (a new `LaneUi`) or a cleared window, an empty list still goes to the
     /// window, so no box of the old edit stays there to be dragged.
