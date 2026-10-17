@@ -6369,3 +6369,8 @@ msgstr "ビープ音が 3 回鳴ったあと、録音する部分の 2 秒前か
 msgctxt "SoundSettings"
 msgid "Shift recordings earlier or later if your voice lands a bit off the picture."
 msgstr "声が映像と少しずれるときは、録音の位置を前後にずらします。"
+
+
+msgctxt "SoundSettings"
+msgid "{0} (not connected)"
+msgstr "{0} (未接続)"

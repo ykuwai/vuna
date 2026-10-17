@@ -1066,6 +1066,7 @@ export component AppWindow inherits Window {
         width: root.video-shown-width;
         y: root.height - root.edit-inset;
         height: root.edit-inset;
+        above: root.height - root.edit-inset - root.top-inset;
         resize(h) => {
             root.edit-band = clamp(h, 150px, root.edit-band-most);
         }
