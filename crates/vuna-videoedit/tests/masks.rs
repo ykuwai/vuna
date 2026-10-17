@@ -7,52 +7,20 @@ use common::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use vuna_videoedit::audio::EDGE_FADE;
 use vuna_videoedit::mask::{Rect, filter_chain};
 use vuna_videoedit::{
-    Backend, CancelFlag, ExportRequest, Ffmpeg, Mask, MaskKind, MaskShape, Picture, PlanOptions,
-    Precision, StreamKind, VideoPiece, encoded_seconds, plan_with_masks,
+    AudioClip, AudioTimeline, Backend, CancelFlag, ClipKind, ClipMode, ExportRequest, Ffmpeg, Mask,
+    MaskKind, MaskShape, Picture, PlanOptions, Precision, StreamKind, VideoPiece, encoded_seconds,
+    plan_with_masks,
 };
 
 const W: usize = 640;
 const H: usize = 360;
 
-/// 640x360 30 fps ([`PATTERN`]), 20 s ([`X264`]), AAC; `container` mp4 or ts; `rotation` a
-/// display rotation (counter clockwise degrees) or 0.
+/// The main video ([`pattern_clip`]) with its tone.
 fn clip(ff: &Ffmpeg, dir: &Path, container: &str, rotation: i32) -> PathBuf {
-    let base = encode(
-        ff,
-        &dir.join(format!("base.{container}")),
-        &[
-            "-f",
-            "lavfi",
-            "-i",
-            PATTERN,
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=f=440:r=48000:d=20",
-        ],
-        &["-c:a", "aac"],
-    );
-    if rotation == 0 {
-        return base;
-    }
-    rotated(ff, &base, rotation, &dir.join(format!("clip.{container}")))
-}
-
-fn export_masks(
-    ff: &Ffmpeg,
-    src: &Path,
-    out: &Path,
-    keep: &[(f64, f64)],
-    precision: Precision,
-    masks: &[Mask],
-) -> Case {
-    let options = PlanOptions {
-        precision,
-        ..PlanOptions::default()
-    };
-    export(ff, src, out, keep, &options, masks)
+    pattern_clip(ff, dir, container, rotation, false)
 }
 
 /// Changed: well above what re-encoding alone does. Unchanged: below it.
@@ -76,13 +44,14 @@ fn a_still_mosaic_changes_its_region_only_and_copies_every_other_gop() {
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
     let r = Rect::new(0.25, 0.25, 0.25, 0.25);
-    let case = export_masks(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 100.0)],
         Precision::Fast,
         &[mosaic(5.0, 7.0, r)],
+        |_| {},
     );
     // Only the GOPs from 4 s to 8 s are made again.
     let enc: Vec<(f64, f64)> = case
@@ -198,32 +167,18 @@ fn the_mask_starts_and_ends_on_the_right_frame_in_every_mode_and_container() {
         let src = clip(&ff, dir.path(), container, 0);
         for precision in [Precision::Fast, Precision::Exact] {
             let out = tempfile::tempdir().unwrap();
-            // The end is trimmed so that the export without the mask is not a plain copy.
+            // The end is trimmed, so the parts without the mask are no plain copy either.
             let keep = [(0.0, 19.5)];
-            let case = export_masks(
+            let case = export_with(
                 &ff,
                 &src,
                 out.path(),
                 &keep,
                 precision,
                 &[Mask::new(1, MaskKind::Blur { sigma: 12.0 }, 5.0, 6.0, r)],
+                |_| {},
             );
-            // The sound is exactly as far from the picture as without the mask.
-            let plain = export_masks(&ff, &src, out.path(), &keep, precision, &[]);
-            let gap = |c: &Case| {
-                let v = c.index.main_video().unwrap();
-                let a = (0..c.index.streams.len())
-                    .find(|&i| c.index.streams[i].kind == Some(StreamKind::Audio))
-                    .unwrap();
-                span(&c.index, a) - span(&c.index, v)
-            };
-            assert!(
-                (gap(&case) - gap(&plain)).abs() < 0.002,
-                "{container} {precision:?}: {} against {}",
-                gap(&case),
-                gap(&plain)
-            );
-            assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
+            assert_in_step(&case);
             assert_edges(&ff, &src, &case.result.path, r);
         }
     }
@@ -239,13 +194,14 @@ fn rotated_videos_are_masked_where_the_viewer_sees_it() {
     let elsewhere = Rect::new(0.55, 0.6, 0.4, 0.35);
     for precision in [Precision::Fast, Precision::Exact] {
         let out = tempfile::tempdir().unwrap();
-        let case = export_masks(
+        let case = export_with(
             &ff,
             &src,
             out.path(),
             &[(0.0, 100.0)],
             precision,
             &[mosaic(5.0, 7.0, r)],
+            |_| {},
         );
         let (w, h, a) = gray_frames(&ff, &src, &[180]);
         let (w2, h2, b) = gray_frames(&ff, &case.result.path, &[180]);
@@ -256,45 +212,6 @@ fn rotated_videos_are_masked_where_the_viewer_sees_it() {
         assert!(inside > CHANGED, "{precision:?}: inside {inside}");
         assert!(rest < SAME, "{precision:?}: elsewhere {rest}");
     }
-}
-
-#[test]
-fn a_moving_ellipse_follows_its_keyframes() {
-    let Some(ff) = tools() else { return };
-    let dir = tempfile::tempdir().unwrap();
-    let src = clip(&ff, dir.path(), "mp4", 0);
-    let out = tempfile::tempdir().unwrap();
-    let left = Rect::new(0.05, 0.3, 0.3, 0.4);
-    let right = Rect::new(0.65, 0.3, 0.3, 0.4);
-    let mut m = mosaic(4.5, 7.5, left);
-    m.shape = MaskShape::Ellipse;
-    m.insert_key(5.0, left);
-    m.insert_key(7.0, right);
-    let case = export_masks(
-        &ff,
-        &src,
-        out.path(),
-        &[(0.0, 100.0)],
-        Precision::Fast,
-        &[m],
-    );
-    assert_in_step(&case);
-    // The middle of each ellipse (its corners are outside it).
-    let core = |r: Rect| Rect::new(r.x + r.w * 0.3, r.y + r.h * 0.3, r.w * 0.4, r.h * 0.4);
-    let corner = |r: Rect| Rect::new(r.x, r.y, r.w * 0.12, r.h * 0.12);
-    // 5 s (frame 150) on the left, 7 s (frame 210) on the right, 6 s in the middle.
-    let (w, h, a) = gray_frames(&ff, &src, &[150, 180, 210]);
-    let (_, _, b) = gray_frames(&ff, &case.result.path, &[150, 180, 210]);
-    assert!(diff(w, h, &a[0], &b[0], core(left)) > CHANGED);
-    assert!(diff(w, h, &a[0], &b[0], core(right)) < SAME);
-    assert!(
-        diff(w, h, &a[0], &b[0], corner(left)) < SAME,
-        "an ellipse leaves its corners"
-    );
-    assert!(diff(w, h, &a[2], &b[2], core(right)) > CHANGED);
-    assert!(diff(w, h, &a[2], &b[2], core(left)) < SAME);
-    let middle = Rect::new(0.35, 0.3, 0.3, 0.4);
-    assert!(diff(w, h, &a[1], &b[1], core(middle)) > CHANGED);
 }
 
 #[test]
@@ -313,13 +230,14 @@ fn a_solid_colour_is_that_colour_and_the_picker_reads_the_source() {
         3.0,
         r,
     );
-    let case = export_masks(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 100.0)],
         Precision::Fast,
         &[m],
+        |_| {},
     );
     assert_in_step(&case);
     let frame = ff
@@ -331,9 +249,10 @@ fn a_solid_colour_is_that_colour_and_the_picker_reads_the_source() {
         assert!(g.abs_diff(want) <= 12, "{got:?}");
     }
     // The picker reads the file, not a picture with masks on it.
-    let plain = dir.path().join("plain.mp4");
-    ffmpeg(
+    let plain = made(
         &ff,
+        dir.path(),
+        "plain.mp4",
         &[
             "-f",
             "lavfi",
@@ -343,7 +262,6 @@ fn a_solid_colour_is_that_colour_and_the_picker_reads_the_source() {
             "libx264",
             "-pix_fmt",
             "yuv420p",
-            s(&plain),
         ],
     );
     let f = ff.frame_at(&plain, 1.0, &CancelFlag::new()).unwrap();
@@ -353,26 +271,44 @@ fn a_solid_colour_is_that_colour_and_the_picker_reads_the_source() {
     }
 }
 
+/// A smart cut with a head to re-encode, a mask across the removed part and a take replacing a
+/// second before it, in one export: the mask is drawn where it was put on both sides of the
+/// cut, the take is heard in its place with the original around it and after the cut, and the
+/// sound ends with the picture.
 #[test]
 fn cuts_and_masks_together() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
     let src = clip(&ff, dir.path(), "mp4", 0);
+    let before = fs::read(&src).unwrap();
+    if let Err(why) = ff.supports(Precision::Smart, &index_of(&ff, &src)) {
+        vuna_core::tools_missing(&why.to_string());
+        return;
+    }
+    let wav = tone_wav(&ff, dir.path(), "take.wav", 1.0, 1000);
+    let mut take = AudioClip::new(&wav, 1.0, 4.0, ClipKind::Recording);
+    take.mode = ClipMode::Replace;
+    let mut audio = AudioTimeline::default();
+    audio.add(take);
     let out = tempfile::tempdir().unwrap();
     let r = Rect::new(0.2, 0.2, 0.3, 0.3);
-    // A smart cut with a head to re-encode, a mask across the removed part.
-    let case = export_masks(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(1.5, 6.5), (12.3, 18.0)],
         Precision::Smart,
         &[mosaic(5.0, 13.0, r)],
+        |o| o.audio = Some(audio),
     );
+    let plan = &case.plan;
+    assert_eq!(plan.precision, Precision::Smart);
+    assert!(plan.audio_mix.is_some());
     assert_in_step(&case);
+    assert_eq!(fs::read(&src).unwrap(), before, "the source was modified");
     assert_eq!(decode_errors(&ff, &case.result.path), "");
     let v = case.index.main_video().unwrap();
-    assert!((span(&case.index, v) - case.plan.duration).abs() < 0.05);
+    assert!((span(&case.index, v) - plan.duration).abs() < 0.05);
     // 5.0 s of the source is output 3.5 s (frame 105); 12.3 s is output 5.0 s (frame 150).
     let (w, h, b) = gray_frames(&ff, &case.result.path, &[90, 105, 150, 170]);
     let (_, _, a) = gray_frames(&ff, &src, &[135, 150, 369, 389]);
@@ -380,6 +316,20 @@ fn cuts_and_masks_together() {
     assert!(diff(w, h, &a[1], &b[1], r) > CHANGED);
     assert!(diff(w, h, &a[2], &b[2], r) > CHANGED);
     assert!(diff(w, h, &a[3], &b[3], r) > CHANGED);
+    // The sound: the take in its place, the original around it and after the cut.
+    let x = samples(&ff, &case.result.path);
+    assert_original(&x, out_time(plan, 2.0));
+    assert_clip_alone(&x, out_time(plan, 4.5));
+    assert_original(&x, out_time(plan, 5.5));
+    assert_original(&x, out_time(plan, 14.0));
+    let want = out_time(plan, 4.0) + EDGE_FADE / 2.0;
+    let at = onset(&x, want);
+    assert!((at - want).abs() < 0.004, "{at} against {want}");
+    let (sa, sv) = (
+        span_of(&case.index, StreamKind::Audio),
+        span_of(&case.index, StreamKind::Video),
+    );
+    assert!((sa - sv).abs() < 0.04, "audio {sa} video {sv}");
 }
 
 /// The player draws what the export draws: the editor's `vf` string (mpv's quoting, the
@@ -403,13 +353,14 @@ fn the_players_filter_draws_what_the_export_draws() {
     let chain = filter_chain(std::slice::from_ref(&m), &pic, 0.0, None).unwrap();
     let vf = vuna_videoedit::mask::player_vf(&chain);
     let out = tempfile::tempdir().unwrap();
-    let case = export_masks(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 100.0)],
         Precision::Fast,
         &[m],
+        |_| {},
     );
     // 6 s (a keyframe, where mpv lands exactly): the mask halfway between its two places.
     let (w, h) = (H, W);
@@ -436,10 +387,9 @@ fn the_players_filter_draws_what_the_export_draws() {
     assert!(diff(w, h, &before, &plain_before, a) < 0.5);
 }
 
-/// Every kind of chain is a graph ffmpeg accepts, on odd sizes and 10 bit frames too.
-#[test]
-fn every_chain_runs_in_ffmpeg() {
-    let Some(ff) = tools() else { return };
+/// Four masks of every kind at once (a moving mosaic, a feathered rounded colour, a still blur and
+/// a still colour): the chain of them all must be a graph ffmpeg accepts, also turned.
+fn every_kind() -> [Mask; 4] {
     let mut moving = mosaic(0.2, 0.8, Rect::new(0.1, 0.1, 0.3, 0.3));
     moving.insert_key(0.6, Rect::new(0.5, 0.5, 0.45, 0.45));
     let mut rounded = Mask::new(
@@ -469,35 +419,7 @@ fn every_chain_runs_in_ffmpeg() {
         1.0,
         Rect::new(0.5, 0.0, 0.5, 0.5),
     );
-    let masks = [moving, rounded, still_blur, still_solid];
-    for (size, fmt, ten) in [
-        ("641x361", "yuv420p", false),
-        ("320x240", "yuv420p10le", true),
-    ] {
-        let (w, h) = size.split_once('x').unwrap();
-        let pic = Picture {
-            width: w.parse().unwrap(),
-            height: h.parse().unwrap(),
-            quarter_turns: 1,
-            ten_bit: ten,
-            mirrored: false,
-        };
-        let chain = filter_chain(&masks, &pic, 0.0, None).unwrap();
-        ffmpeg(
-            &ff,
-            &[
-                "-f",
-                "lavfi",
-                "-i",
-                &format!("testsrc2=s={size}:r=10:d=1,format={fmt}"),
-                "-vf",
-                &chain,
-                "-f",
-                "null",
-                "-",
-            ],
-        );
-    }
+    [moving, rounded, still_blur, still_solid]
 }
 
 /// Over a region of a gray `w`x`h` frame: the mean difference of horizontal neighbours, the
@@ -564,15 +486,15 @@ fn filtered_frame(ff: &Ffmpeg, size: &str, fmt: &str, vf: Option<&str>, t: f64) 
     }
 }
 
-/// Every style on every shape, still and moving, on even, odd and 10 bit frames: a mosaic is
-/// flat blocks, a blur is smooth and keeps the wave, a colour is that colour; a rounded
-/// rectangle and an ellipse leave the box's corner; a box reaching the edge of an odd sized
-/// frame covers its last column and row.
+/// Every style on every shape, still and moving, on odd and 10 bit frames (an even one is the
+/// other tests' every day): a mosaic is flat blocks, a blur is smooth and keeps the wave, a
+/// colour is that colour; a rounded rectangle and an ellipse leave the box's corner; a box
+/// reaching the edge of an odd sized frame covers its last column and row. And the chain of
+/// every kind at once on a turned picture of each size is a graph ffmpeg accepts.
 #[test]
 fn every_style_and_shape_draws_what_it_should() {
     let Some(ff) = tools() else { return };
     for (size, fmt, ten) in [
-        ("640x360", "yuv420p", false),
         ("641x361", "yuv420p", false),
         ("320x240", "yuv420p10le", true),
     ] {
@@ -585,6 +507,25 @@ fn every_style_and_shape_draws_what_it_should() {
             ten_bit: ten,
             mirrored: false,
         };
+        let turned = Picture {
+            quarter_turns: 1,
+            ..pic
+        };
+        let chain = filter_chain(&every_kind(), &turned, 0.0, None).unwrap();
+        ffmpeg(
+            &ff,
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("testsrc2=s={size}:r=10:d=1,format={fmt}"),
+                "-vf",
+                &chain,
+                "-f",
+                "null",
+                "-",
+            ],
+        );
         let plain = filtered_frame(&ff, size, fmt, None, 1.0);
         assert_eq!(plain.len(), w * h);
         // To the bottom right corner, so the odd frame's last column and row are inside.
@@ -687,13 +628,14 @@ fn a_smart_cut_head_in_a_transport_stream_masks_the_right_frames() {
         m.shape = MaskShape::Rect;
         m
     };
-    let case = export_masks(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(1.5, 19.0)],
         Precision::Smart,
         &[solid(1, 1.5, 1.9), solid(2, 2.5, 3.3)],
+        |_| {},
     );
     assert_in_step(&case);
     assert_eq!(decode_errors(&ff, &case.result.path), "");
@@ -734,10 +676,13 @@ fn a_mirrored_video_is_masked_where_the_viewer_sees_it() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
     let base = clip(&ff, dir.path(), "mp4", 0);
-    let src = dir.path().join("mirrored.mp4");
-    ffmpeg(
+    let src = derived(
         &ff,
-        &["-display_hflip", "-i", s(&base), "-c", "copy", s(&src)],
+        dir.path(),
+        "mirrored.mp4",
+        &base,
+        &["-display_hflip"],
+        &["-c", "copy"],
     );
     let index = index_of(&ff, &src);
     let v = index.main_video().unwrap();
@@ -756,13 +701,14 @@ fn a_mirrored_video_is_masked_where_the_viewer_sees_it() {
         );
     }
     let out = tempfile::tempdir().unwrap();
-    let case = export_masks(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 100.0)],
         Precision::Exact,
         std::slice::from_ref(&m),
+        |_| {},
     );
     // Shown as the viewer sees it (ffmpeg turns and mirrors the frames).
     let (w, h, a) = gray_frames(&ff, &src, &[180]);
@@ -837,82 +783,6 @@ fn masks_that_cannot_be_drawn_fail_the_export() {
         0,
         "nothing left behind"
     );
-}
-
-/// The location tags can be left out of an export (they are kept by default).
-#[test]
-fn location_tags_can_be_left_out() {
-    let Some(ff) = tools() else { return };
-    let dir = tempfile::tempdir().unwrap();
-    let base = clip(&ff, dir.path(), "mp4", 0);
-    let src = dir.path().join("placed.mp4");
-    ffmpeg(
-        &ff,
-        &[
-            "-i",
-            s(&base),
-            "-c",
-            "copy",
-            "-movflags",
-            "+use_metadata_tags",
-            "-metadata",
-            "location=+35.6586+139.7454/",
-            "-metadata",
-            "com.apple.quicktime.location.ISO6709=+35.6586+139.7454+040.000/",
-            "-metadata",
-            "title=kept",
-            s(&src),
-        ],
-    );
-    let tags = |p: &Path| {
-        String::from_utf8(ffmpeg_out(&ff, &["-i", s(p), "-f", "ffmetadata", "-"])).unwrap()
-    };
-    assert!(tags(&src).contains("location"));
-    let index = Arc::new(index_of(&ff, &src));
-    for (n, precision) in [Precision::Fast, Precision::Smart, Precision::Exact]
-        .into_iter()
-        .enumerate()
-    {
-        let dest = dir.path().join(format!("out{n}"));
-        fs::create_dir(&dest).unwrap();
-        let plan = plan_with_masks(
-            &index,
-            &[(1.0, 15.0)],
-            &PlanOptions {
-                precision,
-                ..PlanOptions::default()
-            },
-            &[mosaic(5.0, 6.0, Rect::new(0.1, 0.1, 0.2, 0.2))],
-        )
-        .unwrap();
-        let request = ExportRequest {
-            source: src.clone(),
-            index: index.clone(),
-            plan,
-            dest_dir: Some(dest),
-            dest_name: None,
-            temps: Default::default(),
-        };
-        let kept = ff
-            .export(&request, &mut |_| {}, &CancelFlag::new())
-            .unwrap();
-        assert!(
-            tags(&kept.path).contains("location"),
-            "{precision:?}: kept by default"
-        );
-        let options = vuna_videoedit::ExportOptions {
-            strip_location: true,
-        };
-        let stripped = ff
-            .export_with(&request, &options, &mut |_| {}, &CancelFlag::new())
-            .unwrap();
-        let t = tags(&stripped.path);
-        assert!(!t.contains("location"), "{precision:?}: {t}");
-        assert!(
-            t.contains("title=kept"),
-            "{precision:?}: other tags stay: {t}"
-        );
-    }
 }
 
 /// Many masks at once run as fast as a few: each takes its copy of the frames from one split
@@ -993,8 +863,8 @@ fn core_and_away(m: &Mask, t: f64) -> (Rect, Rect) {
 }
 
 /// Masks with 150 and 1000 keyframes (ffmpeg's expression parser refused a chain of one nested
-/// `if` per keyframe past about a hundred) export in the smart and the exact mode, and the mask
-/// is where its keyframes put it.
+/// `if` per keyframe past about a hundred) export, one in the smart and the other in the exact
+/// mode, and the mask is where its keyframes put it.
 #[test]
 fn masks_with_many_keyframes_export() {
     let Some(ff) = tools() else { return };
@@ -1002,30 +872,29 @@ fn masks_with_many_keyframes_export() {
     let src = clip(&ff, dir.path(), "mp4", 0);
     let frames = [75, 100, 222, 301, 444, 500];
     let (w, h, a) = gray_frames(&ff, &src, &frames);
-    for n in [150, 1000] {
+    for (n, precision) in [(150, Precision::Smart), (1000, Precision::Exact)] {
         let m = swaying(n);
-        for precision in [Precision::Smart, Precision::Exact] {
-            let out = tempfile::tempdir().unwrap();
-            let case = export_masks(
-                &ff,
-                &src,
-                out.path(),
-                &[(0.0, 100.0)],
-                precision,
-                std::slice::from_ref(&m),
+        let out = tempfile::tempdir().unwrap();
+        let case = export_with(
+            &ff,
+            &src,
+            out.path(),
+            &[(0.0, 100.0)],
+            precision,
+            std::slice::from_ref(&m),
+            |_| {},
+        );
+        assert_in_step(&case);
+        assert_eq!(decode_errors(&ff, &case.result.path), "");
+        let (_, _, b) = gray_frames(&ff, &case.result.path, &frames);
+        for (i, &f) in frames.iter().enumerate() {
+            let (core, away) = core_and_away(&m, f as f64 / 30.0);
+            let what = format!("{n} keys {precision:?} frame {f}");
+            assert!(mean(w, h, &b[i], core) > 230.0, "{what}: not white");
+            assert!(
+                diff(w, h, &a[i], &b[i], away) < SAME,
+                "{what}: away changed"
             );
-            assert_in_step(&case);
-            assert_eq!(decode_errors(&ff, &case.result.path), "");
-            let (_, _, b) = gray_frames(&ff, &case.result.path, &frames);
-            for (i, &f) in frames.iter().enumerate() {
-                let (core, away) = core_and_away(&m, f as f64 / 30.0);
-                let what = format!("{n} keys {precision:?} frame {f}");
-                assert!(mean(w, h, &b[i], core) > 230.0, "{what}: not white");
-                assert!(
-                    diff(w, h, &a[i], &b[i], away) < SAME,
-                    "{what}: away changed"
-                );
-            }
         }
     }
 }

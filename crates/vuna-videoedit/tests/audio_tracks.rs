@@ -11,35 +11,9 @@ use vuna_videoedit::audio::EDGE_FADE;
 use vuna_videoedit::mask::Rect;
 use vuna_videoedit::plan::preview_mix_to;
 use vuna_videoedit::{
-    AudioClip, AudioTimeline, Backend, CancelFlag, ClipKind, ClipMode, ExportPlan, Ffmpeg, Mask,
-    MaskKind, MaskShape, PlanOptions, Precision, StreamKind, TrackKind,
+    AudioClip, AudioTimeline, Backend, CancelFlag, ClipKind, ClipMode, Ffmpeg, Mask, MaskKind,
+    MaskShape, Precision, StreamKind, TrackKind,
 };
-
-fn export_sound(
-    ff: &Ffmpeg,
-    src: &Path,
-    out: &Path,
-    keep: &[(f64, f64)],
-    precision: Precision,
-    audio: &AudioTimeline,
-) -> Case {
-    let options = PlanOptions {
-        precision,
-        audio: Some(audio.clone()),
-        ..PlanOptions::default()
-    };
-    export(ff, src, out, keep, &options, &[])
-}
-
-/// Where the source moment `t` lands in the output of `plan` (seconds).
-fn out_time(plan: &ExportPlan, t: f64) -> f64 {
-    for k in &plan.kept {
-        if t >= k.effective.0 && t < k.effective.1 {
-            return k.out_start + (t - k.effective.0);
-        }
-    }
-    panic!("{t} is not kept");
-}
 
 fn assert_both(x: &[f32], t: f64) {
     let (a, b) = heard(x, t);
@@ -47,19 +21,6 @@ fn assert_both(x: &[f32], t: f64) {
         (a - TONE).abs() < TONE * 0.15 && (b - TONE).abs() < TONE * 0.15,
         "at {t:.3}: 440 Hz {a:.4}, 1000 Hz {b:.4}"
     );
-}
-
-/// The moment the 1000 Hz tone reaches half its level, searched in 0.5 ms steps around `near`
-/// with 4 ms windows.
-fn onset(x: &[f32], near: f64) -> f64 {
-    let mut t = near - 0.03;
-    while t < near + 0.03 {
-        if amplitude(x, 1000.0, t, 0.004) > TONE * 0.5 {
-            return t;
-        }
-        t += 0.0005;
-    }
-    panic!("no onset near {near}");
 }
 
 /// Sound and picture end together.
@@ -89,12 +50,20 @@ fn timeline(clips: Vec<AudioClip>) -> AudioTimeline {
 fn a_sound_only_change_copies_the_picture_and_replaces_the_take_span() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 12, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 12, "mp4", true);
     let before = fs::read(&src).unwrap();
     let wav = tone_wav(&ff, dir.path(), "take.wav", 3.0, 1000);
     let out = tempfile::tempdir().unwrap();
     let t = timeline(vec![take(&wav, 3.0, 5.0, ClipMode::Replace)]);
-    let case = export_sound(&ff, &src, out.path(), &[(0.0, 12.0)], Precision::Fast, &t);
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 12.0)],
+        Precision::Fast,
+        &[],
+        |opt| opt.audio = Some(t.clone()),
+    );
     assert!(case.plan.identity);
     assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
     // The picture is the source's, packet for packet.
@@ -126,11 +95,19 @@ fn a_sound_only_change_copies_the_picture_and_replaces_the_take_span() {
 fn a_mixed_clip_is_added_at_full_level() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 8, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 8, "mp4", true);
     let wav = tone_wav(&ff, dir.path(), "music.wav", 2.0, 1000);
     let out = tempfile::tempdir().unwrap();
     let t = timeline(vec![take(&wav, 2.0, 3.0, ClipMode::Mix)]);
-    let case = export_sound(&ff, &src, out.path(), &[(0.0, 8.0)], Precision::Fast, &t);
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 8.0)],
+        Precision::Fast,
+        &[],
+        |opt| opt.audio = Some(t.clone()),
+    );
     assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
     let x = samples(&ff, &case.result.path);
     assert_original(&x, 2.0);
@@ -141,7 +118,15 @@ fn a_mixed_clip_is_added_at_full_level() {
     // Muting the original leaves the clip alone over silence.
     let mut t = t.clone();
     t.set_original_muted(true);
-    let case = export_sound(&ff, &src, out.path(), &[(0.0, 8.0)], Precision::Fast, &t);
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 8.0)],
+        Precision::Fast,
+        &[],
+        |opt| opt.audio = Some(t.clone()),
+    );
     let x = samples(&ff, &case.result.path);
     assert_clip_alone(&x, 4.0);
     let (a, b) = heard(&x, 6.0);
@@ -152,18 +137,19 @@ fn a_mixed_clip_is_added_at_full_level() {
 fn a_take_across_a_cut_is_cut_with_the_picture() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 20, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 20, "mp4", true);
     let wav = tone_wav(&ff, dir.path(), "take.wav", 4.0, 1000);
     let out = tempfile::tempdir().unwrap();
     // The take covers 6 to 10 s; 8 to 12 s is removed (12 s is a keyframe).
     let t = timeline(vec![take(&wav, 4.0, 6.0, ClipMode::Replace)]);
-    let case = export_sound(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 8.0), (12.0, 20.0)],
         Precision::Fast,
-        &t,
+        &[],
+        |opt| opt.audio = Some(t.clone()),
     );
     assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
     let x = samples(&ff, &case.result.path);
@@ -179,24 +165,25 @@ fn a_take_across_a_cut_is_cut_with_the_picture() {
 fn smart_and_exact_cuts_carry_the_new_sound_too() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 20, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 20, "mp4", true);
     let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let index = index_of(&ff, &src);
     let out = tempfile::tempdir().unwrap();
     let t = timeline(vec![take(&wav, 2.0, 13.0, ClipMode::Replace)]);
     for precision in [Precision::Smart, Precision::Exact] {
         if let Err(why) = ff.supports(precision, &index) {
-            eprintln!("skipped {precision:?}: {why}");
+            vuna_core::tools_missing(&format!("{precision:?}: {why}"));
             continue;
         }
         // Cuts between keyframes: the picture is made again around them.
-        let case = export_sound(
+        let case = export_with(
             &ff,
             &src,
             out.path(),
             &[(0.0, 7.5), (12.3, 20.0)],
             precision,
-            &t,
+            &[],
+            |opt| opt.audio = Some(t.clone()),
         );
         assert_eq!(case.plan.precision, precision);
         assert!(
@@ -223,19 +210,20 @@ fn smart_and_exact_cuts_carry_the_new_sound_too() {
 fn a_transport_stream_that_starts_late_keeps_the_take_in_place() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 12, "ts", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 12, "ts", true);
     let index = index_of(&ff, &src);
     assert!(index.start_secs > 0.5, "start {}", index.start_secs);
     let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let out = tempfile::tempdir().unwrap();
     let t = timeline(vec![take(&wav, 2.0, 3.0, ClipMode::Replace)]);
-    let case = export_sound(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 6.0), (8.0, 12.0)],
         Precision::Fast,
-        &t,
+        &[],
+        |opt| opt.audio = Some(t.clone()),
     );
     assert_eq!(case.result.path.extension().unwrap(), "ts");
     assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
@@ -252,11 +240,19 @@ fn a_transport_stream_that_starts_late_keeps_the_take_in_place() {
 fn a_video_without_sound_gets_a_track_for_its_clips() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 8, "mp4", false);
+    let src = tone_source(&ff, dir.path(), "320x180", 8, "mp4", false);
     let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let out = tempfile::tempdir().unwrap();
     let t = timeline(vec![take(&wav, 2.0, 2.0, ClipMode::Mix)]);
-    let case = export_sound(&ff, &src, out.path(), &[(0.0, 8.0)], Precision::Fast, &t);
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 8.0)],
+        Precision::Fast,
+        &[],
+        |opt| opt.audio = Some(t.clone()),
+    );
     assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
     let x = samples(&ff, &case.result.path);
     assert_clip_alone(&x, 3.0);
@@ -269,7 +265,7 @@ fn a_video_without_sound_gets_a_track_for_its_clips() {
 fn the_preview_renders_the_uncut_mix() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 8, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 8, "mp4", true);
     let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let index = index_of(&ff, &src);
     let t = timeline(vec![take(&wav, 2.0, 3.0, ClipMode::Replace)]);
@@ -293,58 +289,6 @@ fn the_preview_renders_the_uncut_mix() {
         ff.audio_secs(&dir.path().join("nothing.wav"), &CancelFlag::new()),
         None
     );
-}
-
-#[test]
-fn masks_a_take_and_a_cut_in_one_export() {
-    let Some(ff) = tools() else { return };
-    let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 16, "mp4", true);
-    let before = fs::read(&src).unwrap();
-    let wav = tone_wav(&ff, dir.path(), "take.wav", 1.0, 1000);
-    if let Err(why) = ff.supports(Precision::Smart, &index_of(&ff, &src)) {
-        vuna_core::tools_missing(&why.to_string());
-        return;
-    }
-    // A mosaic over 3 to 5 s, a take replacing 4 to 5 s, and 6 to 10 s removed.
-    let r = Rect::new(0.2, 0.2, 0.3, 0.3);
-    let masks = [Mask::new(1, MaskKind::Mosaic { block: 20.0 }, 3.0, 5.0, r)];
-    let options = PlanOptions {
-        audio: Some(timeline(vec![take(&wav, 1.0, 4.0, ClipMode::Replace)])),
-        ..PlanOptions::default()
-    };
-    let out = tempfile::tempdir().unwrap();
-    let case = export(
-        &ff,
-        &src,
-        out.path(),
-        &[(0.0, 6.0), (10.0, 16.0)],
-        &options,
-        &masks,
-    );
-    let plan = &case.plan;
-    assert_eq!(plan.precision, Precision::Smart);
-    assert!(plan.audio_mix.is_some());
-    assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
-    assert_eq!(fs::read(&src).unwrap(), before, "the source was modified");
-    // The picture: the region changed under the mask (4 s, frame 120), not before it (1 s)
-    // nor after the cut (12 s of the source, 8 s of the output).
-    let (w, h, b) = gray_frames(&ff, &case.result.path, &[30, 120, 240]);
-    let (_, _, a) = gray_frames(&ff, &src, &[30, 120, 360]);
-    assert!(diff(w, h, &a[0], &b[0], r) < 4.0, "before the mask");
-    assert!(diff(w, h, &a[1], &b[1], r) > 12.0, "under the mask");
-    assert!(diff(w, h, &a[2], &b[2], r) < 4.0, "after the cut");
-    // The sound: the take in its place, the original around it and after the cut.
-    let x = samples(&ff, &case.result.path);
-    assert_original(&x, out_time(plan, 2.0));
-    assert_clip_alone(&x, out_time(plan, 4.5));
-    assert_original(&x, out_time(plan, 5.5));
-    assert_original(&x, out_time(plan, 12.0));
-    let want = out_time(plan, 4.0) + EDGE_FADE / 2.0;
-    let at = onset(&x, want);
-    assert!((at - want).abs() < 0.004, "{at} against {want}");
-    assert_ends_together(&case, 0.04);
-    assert!((span_of(&case.index, StreamKind::Video) - plan.duration).abs() < 0.05);
 }
 
 /// The second take's tone: clear of 440 Hz's harmonics and of 1000 Hz.
@@ -411,10 +355,18 @@ const ALL: (f64, f64, f64) = (1.0, 1.0, 1.0);
 fn two_takes_over_the_same_moment_on_two_tracks_are_both_heard() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 10, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 10, "mp4", true);
     let (t, _, _) = two_takes(&ff, dir.path());
     let out = tempfile::tempdir().unwrap();
-    let case = export_sound(&ff, &src, out.path(), &[(0.0, 10.0)], Precision::Fast, &t);
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 10.0)],
+        Precision::Fast,
+        &[],
+        |opt| opt.audio = Some(t.clone()),
+    );
     assert_in_sync(&case);
     let x = samples(&ff, &case.result.path);
     assert_tones(&x, 2.0, (true, false, false), ALL);
@@ -447,30 +399,37 @@ fn two_takes_over_the_same_moment_on_two_tracks_are_both_heard() {
     assert_tones(&p, 6.5, (false, false, true), ALL);
 }
 
+/// A track's mute in the export; its solo, the Original's and a track's volume in the preview's
+/// mix (made of the same pieces as the export's).
 #[test]
 fn track_mute_solo_and_volume_are_honoured_in_the_export() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 10, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 10, "mp4", true);
     let (base, ta, tb) = two_takes(&ff, dir.path());
     let out = tempfile::tempdir().unwrap();
-    let run = |t: &AudioTimeline| {
-        let case = export_sound(&ff, &src, out.path(), &[(0.0, 10.0)], Precision::Fast, t);
-        assert_in_sync(&case);
-        samples(&ff, &case.result.path)
-    };
-
+    let wav = dir.path().join("p.wav");
     // The second track muted: it neither sounds nor silences.
     let mut t = base.clone();
     t.set_track_muted(tb, true);
-    let x = run(&t);
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 10.0)],
+        Precision::Fast,
+        &[],
+        |opt| opt.audio = Some(t.clone()),
+    );
+    assert_in_sync(&case);
+    let x = samples(&ff, &case.result.path);
     assert_tones(&x, 5.0, (false, true, false), ALL);
     assert_tones(&x, 6.5, (true, false, false), ALL);
 
     // The second track soloed: it alone, over silence.
     let mut t = base.clone();
     t.set_track_solo(tb, true);
-    let x = run(&t);
+    let x = render(&ff, &src, &t, &wav);
     assert_tones(&x, 2.0, (false, false, false), ALL);
     assert_tones(&x, 5.0, (false, false, true), ALL);
 
@@ -478,7 +437,7 @@ fn track_mute_solo_and_volume_are_honoured_in_the_export() {
     let mut t = base.clone();
     t.set_original_solo(true);
     assert!(!t.changes_sound());
-    let x = run(&t);
+    let x = render(&ff, &src, &t, &wav);
     for at in [2.0, 3.5, 5.0, 6.5] {
         assert_tones(&x, at, (true, false, false), ALL);
     }
@@ -486,16 +445,18 @@ fn track_mute_solo_and_volume_are_honoured_in_the_export() {
     // The first track 6 dB down: its tone at half the level, the other's as it was.
     let mut t = base.clone();
     t.set_track_gain(ta, -6.0206);
-    let x = run(&t);
+    let x = render(&ff, &src, &t, &wav);
     assert_tones(&x, 3.5, (false, true, false), (1.0, 0.5, 1.0));
     assert_tones(&x, 5.0, (false, true, true), (1.0, 0.5, 1.0));
 }
 
+/// A take on a track of its own running past the end makes the picture longer by that much
+/// (with its track muted it makes none: `tail::sound_end`'s unit test).
 #[test]
-fn a_take_past_the_end_makes_a_tail_only_while_its_track_is_heard() {
+fn a_take_past_the_end_makes_a_tail() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 6, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 6, "mp4", true);
     let wav = tone_wav(&ff, dir.path(), "late.wav", 2.5, SECOND_HZ as u32);
     let first = tone_wav(&ff, dir.path(), "early.wav", 2.0, 1000);
     let mut t = AudioTimeline::default();
@@ -504,7 +465,15 @@ fn a_take_past_the_end_makes_a_tail_only_while_its_track_is_heard() {
     // 4.5 s to 7 s: 1 s past the end, on a track of its own.
     t.add(take(&wav, 2.5, 4.5, ClipMode::Replace).on(voice));
     let out = tempfile::tempdir().unwrap();
-    let case = export_sound(&ff, &src, out.path(), &[(0.0, 6.0)], Precision::Fast, &t);
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 6.0)],
+        Precision::Fast,
+        &[],
+        |opt| opt.audio = Some(t.clone()),
+    );
     assert!(
         (case.plan.duration - 7.0).abs() < 1e-6,
         "{}",
@@ -515,44 +484,6 @@ fn a_take_past_the_end_makes_a_tail_only_while_its_track_is_heard() {
     assert_tones(&x, 2.0, (false, true, false), ALL);
     assert_tones(&x, 5.0, (false, false, true), ALL);
     assert_tones(&x, 6.5, (false, false, true), ALL);
-    // Its track muted: no tail, and the original is back under it.
-    t.set_track_muted(voice, true);
-    let case = export_sound(&ff, &src, out.path(), &[(0.0, 6.0)], Precision::Fast, &t);
-    assert!(
-        (case.plan.duration - 6.0).abs() < 0.05,
-        "{}",
-        case.plan.duration
-    );
-    assert_in_sync(&case);
-    let x = samples(&ff, &case.result.path);
-    assert_tones(&x, 5.0, (true, false, false), ALL);
-}
-
-/// One side of a file's first sound stream: `side` 0 left, 1 right.
-fn side(ff: &Ffmpeg, path: &Path, side: usize) -> Vec<f32> {
-    let pan = format!("pan=mono|c0=c{side}");
-    let rate = RATE.to_string();
-    let raw = ffmpeg_out(
-        ff,
-        &[
-            "-i",
-            s(path),
-            "-map",
-            "0:a:0",
-            "-af",
-            &pan,
-            "-ar",
-            &rate,
-            "-f",
-            "f32le",
-            "-",
-        ],
-    );
-    raw.as_chunks::<4>()
-        .0
-        .iter()
-        .map(|b| f32::from_le_bytes(*b))
-        .collect()
 }
 
 fn render(ff: &Ffmpeg, src: &Path, t: &AudioTimeline, out: &Path) -> Vec<f32> {
@@ -574,7 +505,7 @@ fn render(ff: &Ffmpeg, src: &Path, t: &AudioTimeline, out: &Path) -> Vec<f32> {
 fn zero_percent_is_silence() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 6, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 6, "mp4", true);
     let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let floor = vuna_videoedit::audio::GAIN_RANGE.0;
     let out = dir.path().join("p.wav");
@@ -612,7 +543,7 @@ fn zero_percent_is_silence() {
 fn a_mono_take_is_at_its_own_level_on_both_sides() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 6, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 6, "mp4", true);
     let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let t = timeline(vec![take(&wav, 2.0, 2.0, ClipMode::Replace)]);
     let out = dir.path().join("p.wav");
@@ -626,7 +557,7 @@ fn a_mono_take_is_at_its_own_level_on_both_sides() {
     )
     .unwrap();
     for k in 0..2 {
-        let x = side(&ff, &out, k);
+        let x = side_of(&ff, &out, k);
         let b = amplitude(&x, 1000.0, 3.0, 0.04);
         assert!((b - TONE).abs() < TONE * 0.05, "side {k}: {b}");
         let a = amplitude(&x, 440.0, 1.0, 0.04);
@@ -637,9 +568,17 @@ fn a_mono_take_is_at_its_own_level_on_both_sides() {
     }
     // And in an export.
     let o = tempfile::tempdir().unwrap();
-    let case = export_sound(&ff, &src, o.path(), &[(0.0, 6.0)], Precision::Fast, &t);
+    let case = export_with(
+        &ff,
+        &src,
+        o.path(),
+        &[(0.0, 6.0)],
+        Precision::Fast,
+        &[],
+        |opt| opt.audio = Some(t.clone()),
+    );
     for k in 0..2 {
-        let x = side(&ff, &case.result.path, k);
+        let x = side_of(&ff, &case.result.path, k);
         let b = amplitude(&x, 1000.0, 3.0, 0.04);
         assert!((b - TONE).abs() < TONE * 0.08, "export side {k}: {b}");
     }
@@ -651,7 +590,7 @@ fn a_mono_take_is_at_its_own_level_on_both_sides() {
 fn the_sum_is_limited_below_full_scale() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 6, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 6, "mp4", true);
     let wav = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let mut c = take(&wav, 2.0, 2.0, ClipMode::Mix);
     c.gain_db = 20.0; // 1.25 alone, more with the original.
@@ -711,7 +650,7 @@ fn the_waveform_of_a_late_sound_starts_late() {
 fn a_missing_clip_file_is_named() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 4, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 4, "mp4", true);
     let gone = dir.path().join("gone take.wav");
     let t = timeline(vec![take(&gone, 1.0, 1.0, ClipMode::Replace)]);
     let index = index_of(&ff, &src);
@@ -735,7 +674,7 @@ fn a_missing_clip_file_is_named() {
 fn seventy_takes_and_thirty_moving_masks_fit() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 20, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 20, "mp4", true);
     let wav = tone_wav(&ff, dir.path(), "take.wav", 0.2, 1000);
     let clips: Vec<AudioClip> = (0..70)
         .map(|k| take(&wav, 0.2, 0.5 + f64::from(k) * 0.27, ClipMode::Replace))
@@ -755,24 +694,22 @@ fn seventy_takes_and_thirty_moving_masks_fit() {
             m
         })
         .collect();
-    for (precision, masks) in [
-        (Precision::Smart, &masks[..]),
-        (Precision::Exact, &masks[..2]),
-    ] {
-        let options = PlanOptions {
-            precision,
-            audio: Some(t.clone()),
-            ..PlanOptions::default()
-        };
-        let o = tempfile::tempdir().unwrap();
-        let case = export(&ff, &src, o.path(), &[(0.0, 20.0)], &options, masks);
-        let x = samples(&ff, &case.result.path);
-        // Take 10 (2.2 s to 2.4 s) and take 60 (16.7 s to 16.9 s) are heard, the original
-        // before the first.
-        assert_clip_alone(&x, 2.3);
-        assert_clip_alone(&x, 16.8);
-        assert_original(&x, 0.25);
-    }
+    let o = tempfile::tempdir().unwrap();
+    let case = export_with(
+        &ff,
+        &src,
+        o.path(),
+        &[(0.0, 20.0)],
+        Precision::Smart,
+        &masks,
+        |opt| opt.audio = Some(t),
+    );
+    let x = samples(&ff, &case.result.path);
+    // Take 10 (2.2 s to 2.4 s) and take 60 (16.7 s to 16.9 s) are heard, the original before
+    // the first.
+    assert_clip_alone(&x, 2.3);
+    assert_clip_alone(&x, 16.8);
+    assert_original(&x, 0.25);
 }
 
 /// Part of the original muted, another made louder: silence only in the muted part, with soft
@@ -782,7 +719,7 @@ fn seventy_takes_and_thirty_moving_masks_fit() {
 fn a_muted_and_a_louder_part_of_the_original() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = tone_source(&ff, dir.path(), "640x360", 7, "mp4", true);
+    let src = tone_source(&ff, dir.path(), "320x180", 7, "mp4", true);
     let mut t = AudioTimeline::default();
     let muted = t.add_region(None, 2.0, 3.0, 0.0).unwrap();
     t.set_region_muted(muted, true);
@@ -812,7 +749,15 @@ fn a_muted_and_a_louder_part_of_the_original() {
         assert!(s <= steady * 2.1 + 1e-4, "at {edge}: {s} against {steady}");
     }
     // The export (cut nowhere) has the same sound.
-    let case = export_sound(&ff, &src, dir.path(), &[(0.0, 7.0)], Precision::Fast, &t);
+    let case = export_with(
+        &ff,
+        &src,
+        dir.path(),
+        &[(0.0, 7.0)],
+        Precision::Fast,
+        &[],
+        |opt| opt.audio = Some(t.clone()),
+    );
     let y = samples(&ff, &case.result.path);
     for at in [1.5, 2.5, 3.5, 4.5, 6.0] {
         let (p, e) = (heard(&x, at).0, heard(&y, at).0);

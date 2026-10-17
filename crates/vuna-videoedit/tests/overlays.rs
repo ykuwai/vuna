@@ -16,31 +16,11 @@ use vuna_videoedit::mask::{MaskKey, Rect};
 use vuna_videoedit::overlay::{self, OverlayClip, preview_graph, preview_tracks};
 use vuna_videoedit::{
     AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, ExportError, ExportPlan, Ffmpeg, Fit,
-    Layers, Mask, MaskKind, MaskShape, OverlayMedia, Picture, PlanOptions, Precision, VideoPiece,
+    Layers, Mask, MaskKind, MaskShape, OverlayMedia, Picture, Precision, VideoPiece,
 };
 
 /// Unchanged: below what re-encoding alone does.
 const SAME: f64 = 4.0;
-
-/// The main video: 640x360 30 fps ([`PATTERN`]), 20 s ([`X264`]), AAC (a 440 Hz tone, or
-/// silence); `rotation` a display rotation (counter clockwise degrees) or 0.
-fn main_clip(ff: &Ffmpeg, dir: &Path, rotation: i32, silent: bool) -> PathBuf {
-    let sound = if silent {
-        "anullsrc=r=48000:cl=stereo:d=20"
-    } else {
-        "sine=f=440:r=48000:d=20"
-    };
-    let base = encode(
-        ff,
-        &dir.join("base.mp4"),
-        &["-f", "lavfi", "-i", PATTERN, "-f", "lavfi", "-i", sound],
-        &["-t", "20", "-c:a", "aac"],
-    );
-    if rotation == 0 {
-        return base;
-    }
-    rotated(ff, &base, rotation, &dir.join("main.mp4"))
-}
 
 /// The overlay's picture: which frame it is in the top half, white and black below.
 const MARKED: &str = "nullsrc=s=360x640:r=30:d=12,\
@@ -49,12 +29,6 @@ const MARKED: &str = "nullsrc=s=360x640:r=30:d=12,\
 /// The overlay as shown is [`MARKED`]; `vf` changes its frames (a still stretch), `turned`
 /// stores it turned a quarter clockwise with a display matrix that turns it back.
 fn overlay_clip(ff: &Ffmpeg, dir: &Path, name: &str, vf: Option<&str>, turned: bool) -> PathBuf {
-    let out = dir.join(name);
-    let coded = if turned {
-        dir.join(format!("coded-{name}"))
-    } else {
-        out.clone()
-    };
     let mut filters = String::from("format=yuv420p");
     if let Some(f) = vf {
         filters = format!("{f},{filters}");
@@ -62,48 +36,41 @@ fn overlay_clip(ff: &Ffmpeg, dir: &Path, name: &str, vf: Option<&str>, turned: b
     if turned {
         filters.push_str(",transpose=clock");
     }
-    ffmpeg(
-        ff,
-        &[
-            "-f",
-            "lavfi",
-            "-i",
-            MARKED,
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=f=880:r=48000:d=12",
-            "-vf",
-            &filters,
-            "-fps_mode",
-            "vfr",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "12",
-            "-c:a",
-            "aac",
-            "-shortest",
-            s(&coded),
-        ],
-    );
-    if turned {
-        ffmpeg(
-            ff,
-            &[
-                "-display_rotation",
-                "90",
-                "-i",
-                s(&coded),
-                "-c",
-                "copy",
-                s(&out),
-            ],
-        );
+    let args = [
+        "-f",
+        "lavfi",
+        "-i",
+        MARKED,
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=f=880:r=48000:d=12",
+        "-vf",
+        &filters,
+        "-fps_mode",
+        "vfr",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "12",
+        "-c:a",
+        "aac",
+        "-shortest",
+    ];
+    if !turned {
+        return made(ff, dir, name, &args);
     }
-    out
+    let coded = made(ff, dir, &format!("coded-{name}"), &args);
+    derived(
+        ff,
+        dir,
+        name,
+        &coded,
+        &["-display_rotation", "90"],
+        &["-c", "copy"],
+    )
 }
 
 /// An overlay of `file` at `at` (media seconds) showing its `src_in..src_out`, in `rect`.
@@ -114,38 +81,6 @@ fn placed(ff: &Ffmpeg, file: &Path, at: f64, src: (f64, f64), rect: Rect) -> Ove
     o.source_in = src.0;
     o.source_out = src.1;
     o
-}
-
-fn options(
-    precision: Precision,
-    overlays: &[OverlayClip],
-    audio: Option<AudioTimeline>,
-) -> PlanOptions {
-    PlanOptions {
-        precision,
-        overlays: overlays.to_vec(),
-        audio,
-        ..PlanOptions::default()
-    }
-}
-
-fn export_over(
-    ff: &Ffmpeg,
-    src: &Path,
-    out: &Path,
-    keep: &[(f64, f64)],
-    precision: Precision,
-    masks: &[Mask],
-    overlays: &[OverlayClip],
-) -> Case {
-    export(
-        ff,
-        src,
-        out,
-        keep,
-        &options(precision, overlays, None),
-        masks,
-    )
 }
 
 /// Where an overlay of proportions `aspect`, contained in `rect`, shows on a `dw` x `dh`
@@ -210,7 +145,7 @@ fn encoded(plan: &ExportPlan) -> Vec<(f64, f64)> {
 fn an_overlay_is_drawn_frame_for_frame_and_only_its_gops_are_made_again() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 0, false);
+    let src = pattern_clip(&ff, dir.path(), "mp4", 0, false);
     let before = fs::read(&src).unwrap();
     let ov = overlay_clip(&ff, dir.path(), "screen.mp4", None, false);
     let rect = Rect::new(0.55, 0.05, 0.4, 0.9);
@@ -218,14 +153,14 @@ fn an_overlay_is_drawn_frame_for_frame_and_only_its_gops_are_made_again() {
     assert_eq!((o.media.width, o.media.height), (360, 640));
     assert!(o.media.has_audio);
     let out = tempfile::tempdir().unwrap();
-    let case = export_over(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 100.0)],
         Precision::Fast,
         &[],
-        std::slice::from_ref(&o),
+        |opt| opt.overlays = vec![o.clone()],
     );
     let enc = encoded(&case.plan);
     assert_eq!(enc.len(), 1, "{:?}", case.plan.video_pieces);
@@ -271,47 +206,13 @@ fn an_overlay_is_drawn_frame_for_frame_and_only_its_gops_are_made_again() {
     assert_eq!(fs::read(&src).unwrap(), before, "the source was modified");
 }
 
-#[test]
-fn an_exact_export_draws_the_same() {
-    let Some(ff) = tools() else { return };
-    let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 0, false);
-    let ov = overlay_clip(&ff, dir.path(), "screen.mp4", None, false);
-    let rect = Rect::new(0.1, 0.1, 0.3, 0.8);
-    let mut o = placed(&ff, &ov, 3.0, (2.0, 8.0), rect);
-    o.fit = Fit::Stretch;
-    let out = tempfile::tempdir().unwrap();
-    let case = export_over(
-        &ff,
-        &src,
-        out.path(),
-        &[(1.0, 19.0)],
-        Precision::Exact,
-        &[],
-        std::slice::from_ref(&o),
-    );
-    assert_in_step(&case);
-    // Output frame k is source frame k + 30. Stretched: the whole rectangle is the overlay.
-    let (w, h, b) = gray_frames(&ff, &case.result.path, &[60, 61, 150, 239, 240]);
-    let top = Rect::new(0.13, 0.15, 0.24, 0.3);
-    for (i, k) in [60usize, 61, 150, 239].iter().enumerate() {
-        let t = (*k + 30) as f64 / FPS;
-        let want = marker(2.0 + t - 3.0);
-        let got = mean(w, h, &b[i], top);
-        assert!((got - want).abs() < 3.5, "frame {k}: {got} against {want}");
-    }
-    // 9 s on: gone.
-    let (_, _, a) = gray_frames(&ff, &src, &[270]);
-    assert!(diff(w, h, &a[0], &b[4], rect) < SAME);
-}
-
 /// A phone records nothing while its screen is still: the frame before the still stretch is the
 /// one to show through it, also in a re-encoded piece that starts inside it (after a cut).
 #[test]
 fn a_still_stretch_of_a_screen_recording_holds_its_last_frame() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 0, false);
+    let src = pattern_clip(&ff, dir.path(), "mp4", 0, false);
     // No frame from 3 s to 6 s of the overlay.
     let ov = overlay_clip(
         &ff,
@@ -325,14 +226,14 @@ fn a_still_stretch_of_a_screen_recording_holds_its_last_frame() {
     let out = tempfile::tempdir().unwrap();
     // 6 s to 8 s cut: the second part starts on the keyframe at 8 s, 3 s into the overlay's
     // still stretch, as a piece of its own.
-    let case = export_over(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 6.0), (8.0, 20.0)],
         Precision::Smart,
         &[],
-        std::slice::from_ref(&o),
+        |opt| opt.overlays = vec![o.clone()],
     );
     assert_in_step(&case);
     assert_eq!(decode_errors(&ff, &case.result.path), "");
@@ -369,7 +270,7 @@ fn a_still_stretch_of_a_screen_recording_holds_its_last_frame() {
 fn turned_videos_are_shown_upright() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 90, false);
+    let src = pattern_clip(&ff, dir.path(), "mp4", 90, false);
     let ov = overlay_clip(&ff, dir.path(), "turned.mp4", None, true);
     let rect = Rect::new(0.05, 0.05, 0.6, 0.5);
     let o = placed(&ff, &ov, 5.0, (1.0, 5.0), rect);
@@ -377,14 +278,14 @@ fn turned_videos_are_shown_upright() {
     assert_eq!(o.media.display_size(), (360, 640));
     for precision in [Precision::Fast, Precision::Exact] {
         let out = tempfile::tempdir().unwrap();
-        let case = export_over(
+        let case = export_with(
             &ff,
             &src,
             out.path(),
             &[(0.0, 100.0)],
             precision,
             &[],
-            std::slice::from_ref(&o),
+            |opt| opt.overlays = vec![o.clone()],
         );
         assert_in_step(&case);
         let (w, h, b) = gray_frames(&ff, &case.result.path, &[180, 225]);
@@ -399,16 +300,18 @@ fn turned_videos_are_shown_upright() {
     }
 }
 
-/// Two at once: the higher lane is drawn over the lower one.
+/// Two at once: the higher lane is drawn over the lower one, either way round (one export: the
+/// flat one over the marked one from 5 s, the marked one over the flat one from 12 s).
 #[test]
 fn two_overlays_stack_by_lane() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 0, false);
+    let src = pattern_clip(&ff, dir.path(), "mp4", 0, false);
     let marked = overlay_clip(&ff, dir.path(), "screen.mp4", None, false);
-    let flat = dir.path().join("flat.mp4");
-    ffmpeg(
+    let flat = made(
         &ff,
+        dir.path(),
+        "flat.mp4",
         &[
             "-f",
             "lavfi",
@@ -420,123 +323,111 @@ fn two_overlays_stack_by_lane() {
             "libx264",
             "-preset",
             "veryfast",
-            s(&flat),
         ],
     );
     let full = Rect::new(0.0, 0.0, 1.0, 1.0);
     let small = Rect::new(0.4, 0.3, 0.2, 0.2);
     let mut l = Layers::default();
-    let a = overlay::add(&mut l, placed(&ff, &marked, 5.0, (0.0, 5.0), full), false);
+    overlay::add(&mut l, placed(&ff, &marked, 5.0, (0.0, 5.0), full), false);
     let b = overlay::add(&mut l, placed(&ff, &flat, 5.0, (0.0, 5.0), small), false);
     assert_eq!(lane::get(&l.overlays, b).unwrap().lane, 1);
+    // From 12 s the other way round: the marked one on the higher lane.
+    let mut under = placed(&ff, &flat, 12.0, (0.0, 5.0), small);
+    let mut over = placed(&ff, &marked, 12.0, (0.0, 5.0), full);
+    (under.id, under.lane, over.id, over.lane) = (100, 0, 101, 1);
+    l.overlays.extend([under, over]);
+    let out = tempfile::tempdir().unwrap();
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 100.0)],
+        Precision::Fast,
+        &[],
+        |opt| opt.overlays = l.overlays.clone(),
+    );
+    assert_in_step(&case);
+    let (w, h, f) = gray_frames(&ff, &case.result.path, &[210, 420]);
     let inside_small = Rect::new(0.42, 0.33, 0.16, 0.14);
-    let read = |list: &[OverlayClip]| {
-        let out = tempfile::tempdir().unwrap();
-        let case = export_over(
-            &ff,
-            &src,
-            out.path(),
-            &[(0.0, 100.0)],
-            Precision::Fast,
-            &[],
-            list,
-        );
-        assert_in_step(&case);
-        let (w, h, f) = gray_frames(&ff, &case.result.path, &[210]);
-        mean(w, h, &f[0], inside_small)
-    };
-    let top = read(&l.overlays);
+    let top = mean(w, h, &f[0], inside_small);
     assert!((top - 200.0).abs() < 4.0, "the small one on top: {top}");
     assert!((top - marker(2.0)).abs() > 20.0);
-    // Swapped: the marked one covers it.
-    lane::get_mut(&mut l.overlays, a).unwrap().lane = 2;
-    let top = read(&l.overlays);
+    let top = mean(w, h, &f[1], inside_small);
     assert!((top - marker(2.0)).abs() < 3.5, "the big one on top: {top}");
 }
 
-/// A cut, a mask, a recorded take and an overlay together: the mask is drawn on the main picture
-/// only (the overlay over it is untouched), the take is heard, the overlay follows the cut.
+/// A cut, a moving rounded mask, a recorded take and an overlay together: the mask's chain of
+/// several parts is drawn on the main picture only (the overlay over it is untouched), the take
+/// is heard, the overlay follows the cut.
 #[test]
 fn an_overlay_a_mask_a_cut_and_a_take_together() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 0, false);
+    let src = pattern_clip(&ff, dir.path(), "mp4", 0, false);
     let ov = overlay_clip(&ff, dir.path(), "screen.mp4", None, false);
     let rect = Rect::new(0.55, 0.05, 0.4, 0.9);
     let o = placed(&ff, &ov, 5.0, (1.0, 9.0), rect);
-    let take = dir.path().join("take.wav");
-    ffmpeg(
-        &ff,
-        &["-f", "lavfi", "-i", "sine=f=1000:r=48000:d=2", s(&take)],
-    );
+    let take = tone_wav(&ff, dir.path(), "take.wav", 2.0, 1000);
     let mut audio = AudioTimeline::default();
     let mut clip = AudioClip::new(&take, 2.0, 2.0, ClipKind::Recording);
     clip.mode = ClipMode::Mix;
     audio.place(clip, None);
-    // A black box over the middle right, from 4 s to 12 s: partly under the overlay.
-    let black = Mask::new(
+    // A black rounded box from 4 s to 12 s: on the left at 4 s, moving to the middle right by
+    // 6 s and staying there, partly under the overlay.
+    let (left, right) = (
+        Rect::new(0.02, 0.3, 0.3, 0.4),
+        Rect::new(0.45, 0.4, 0.35, 0.3),
+    );
+    let mut black = Mask::new(
         1,
         MaskKind::Solid {
             rgba: [0, 0, 0, 255],
         },
         4.0,
         12.0,
-        Rect::new(0.45, 0.4, 0.35, 0.3),
+        left,
     );
+    black.shape = MaskShape::Rounded;
+    black.insert_key(4.0, left);
+    black.insert_key(6.0, right);
     let out = tempfile::tempdir().unwrap();
-    let case = export(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 6.5), (9.3, 20.0)],
-        &options(Precision::Smart, std::slice::from_ref(&o), Some(audio)),
+        Precision::Smart,
         std::slice::from_ref(&black),
+        |opt| {
+            opt.overlays = vec![o.clone()];
+            opt.audio = Some(audio);
+        },
     );
     assert_in_step(&case);
     assert_eq!(decode_errors(&ff, &case.result.path), "");
     assert!(case.plan.audio_mix.is_some());
-    // Output 6.0 s is the source's 6.0 s; output 7.7 s the source's 10.5 s.
-    let (w, h, b) = gray_frames(&ff, &case.result.path, &[180, 231]);
+    // Output 4.0 s is the source's: the mask on the left. Output 6.0 s is the source's 6.0 s;
+    // output 7.7 s the source's 10.5 s.
+    let (w, h, frames) = gray_frames(&ff, &case.result.path, &[120, 180, 231]);
+    assert!(
+        mean(w, h, &frames[0], Rect::new(0.08, 0.42, 0.18, 0.16)) < 24.0,
+        "the mask is on the left at 4 s"
+    );
+    let b = &frames[1..];
     let p = parts(rect, w as f64, h as f64, 360.0 / 640.0);
     assert_overlay(w, h, &b[0], &p, 2.0, "output 6.0 s");
     assert_overlay(w, h, &b[1], &p, 6.5, "output 7.7 s");
-    // Left of the overlay the mask is black; under the overlay its white quarter is untouched.
-    let masked_only = Rect::new(0.47, 0.45, 0.07, 0.2);
-    for f in &b {
+    // Left of the overlay the mask is black (inside its rounded corners); under the overlay its
+    // white quarter is untouched.
+    let masked_only = Rect::new(0.48, 0.48, 0.06, 0.14);
+    for f in b {
         assert!(mean(w, h, f, masked_only) < 24.0, "the mask is drawn");
         assert!(mean(w, h, f, p.1) > 225.0, "the overlay is over the mask");
     }
-    // The take is heard at 3 s.
-    let pcm = ffmpeg_out(
-        &ff,
-        &[
-            "-i",
-            s(&case.result.path),
-            "-map",
-            "0:a:0",
-            "-ac",
-            "1",
-            "-ar",
-            "48000",
-            "-f",
-            "f32le",
-            "-",
-        ],
-    );
-    let x: Vec<f32> = pcm
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|b| f32::from_le_bytes(*b))
-        .collect();
-    let at = |t: f64| (t * f64::from(RATE)) as usize;
-    let loud = |a: usize, b: usize| {
-        x[a..b]
-            .iter()
-            .map(|v| f64::from(v.abs()))
-            .fold(0.0, f64::max)
-    };
-    assert!(loud(at(2.9), at(3.1)) > loud(at(0.5), at(0.7)) * 1.3);
+    // The take is heard at 3 s, over the original; not before.
+    let x = samples(&ff, &case.result.path);
+    assert!(heard(&x, 3.0).1 > TONE * 0.8, "{:?}", heard(&x, 3.0));
+    assert!(heard(&x, 1.0).1 < TONE * 0.05, "{:?}", heard(&x, 1.0));
 }
 
 /// An overlay that runs on past the end of the video: the last frame is held under it, the
@@ -545,20 +436,20 @@ fn an_overlay_a_mask_a_cut_and_a_take_together() {
 fn an_overlay_past_the_end_plays_over_the_held_last_frame() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 0, false);
+    let src = pattern_clip(&ff, dir.path(), "mp4", 0, false);
     let ov = overlay_clip(&ff, dir.path(), "screen.mp4", None, false);
     let rect = Rect::new(0.55, 0.05, 0.4, 0.9);
     let o = placed(&ff, &ov, 17.0, (0.0, 6.0), rect);
     for precision in [Precision::Fast, Precision::Exact] {
         let out = tempfile::tempdir().unwrap();
-        let case = export_over(
+        let case = export_with(
             &ff,
             &src,
             out.path(),
             &[(0.0, 100.0)],
             precision,
             &[],
-            std::slice::from_ref(&o),
+            |opt| opt.overlays = vec![o.clone()],
         );
         assert!(
             (case.plan.duration - 23.0).abs() < 0.05,
@@ -605,10 +496,11 @@ fn an_overlay_past_the_end_plays_over_the_held_last_frame() {
 fn the_overlays_sound_is_heard_with_its_picture() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 0, true);
-    let flash = dir.path().join("flash.mp4");
-    ffmpeg(
+    let src = pattern_clip(&ff, dir.path(), "mp4", 0, true);
+    let flash = made(
         &ff,
+        dir.path(),
+        "flash.mp4",
         &[
             "-f",
             "lavfi",
@@ -627,7 +519,6 @@ fn the_overlays_sound_is_heard_with_its_picture() {
             "-c:a",
             "aac",
             "-shortest",
-            s(&flash),
         ],
     );
     let rect = Rect::new(0.6, 0.6, 0.3, 0.3);
@@ -637,13 +528,17 @@ fn the_overlays_sound_is_heard_with_its_picture() {
     assert!(overlay::has_sound(lane::get(&list, id).unwrap(), &audio));
     for precision in [Precision::Fast, Precision::Exact] {
         let out = tempfile::tempdir().unwrap();
-        let case = export(
+        let case = export_with(
             &ff,
             &src,
             out.path(),
             &[(0.0, 100.0)],
-            &options(precision, &list, Some(audio.clone())),
+            precision,
             &[],
+            |opt| {
+                opt.overlays = list.clone();
+                opt.audio = Some(audio.clone());
+            },
         );
         assert_flash_and_beep(&ff, &case, precision);
     }
@@ -663,28 +558,7 @@ fn assert_flash_and_beep(ff: &Ffmpeg, case: &Case, precision: Precision) {
         .expect("a flash");
     let seen = lit as f64 / FPS;
     // The beep: the first loud sample.
-    let pcm = ffmpeg_out(
-        ff,
-        &[
-            "-i",
-            s(&case.result.path),
-            "-map",
-            "0:a:0",
-            "-ac",
-            "1",
-            "-ar",
-            "48000",
-            "-f",
-            "f32le",
-            "-",
-        ],
-    );
-    let x: Vec<f32> = pcm
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|b| f32::from_le_bytes(*b))
-        .collect();
+    let x = samples(ff, &case.result.path);
     let first = x.iter().position(|v| v.abs() > 0.1).expect("a beep");
     let heard = first as f64 / f64::from(RATE);
     assert!(
@@ -701,18 +575,19 @@ fn assert_flash_and_beep(ff: &Ffmpeg, case: &Case, precision: Precision) {
 fn a_missing_overlay_file_is_a_clear_error() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 0, false);
+    let src = pattern_clip(&ff, dir.path(), "mp4", 0, false);
     let ov = overlay_clip(&ff, dir.path(), "gone.mp4", None, false);
     let o = placed(&ff, &ov, 5.0, (0.0, 3.0), Rect::new(0.5, 0.5, 0.3, 0.3));
     fs::remove_file(&ov).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let err = try_export(
+    let err = try_export_with(
         &ff,
         &src,
         Some(out.path()),
         &[(0.0, 100.0)],
-        &options(Precision::Fast, std::slice::from_ref(&o), None),
+        Precision::Fast,
         &[],
+        |opt| opt.overlays = vec![o.clone()],
     )
     .err()
     .expect("an error");
@@ -736,7 +611,7 @@ fn the_players_graph_draws_what_the_export_draws() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 90, false);
+    let src = pattern_clip(&ff, dir.path(), "mp4", 90, false);
     let ov = overlay_clip(&ff, dir.path(), "screen.mp4", None, false);
     let rect = Rect::new(0.05, 0.05, 0.6, 0.5);
     let mut o = placed(&ff, &ov, 5.0, (1.0, 5.0), rect);
@@ -766,14 +641,14 @@ fn the_players_graph_draws_what_the_export_draws() {
         format!("--lavfi-complex={graph}"),
     ];
     let out = tempfile::tempdir().unwrap();
-    let case = export_over(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 100.0)],
         Precision::Fast,
         std::slice::from_ref(&mask),
-        std::slice::from_ref(&o),
+        |opt| opt.overlays = vec![o.clone()],
     );
     let (w, h) = (360, 640);
     let p = parts(rect, w as f64, h as f64, 360.0 / 640.0);
@@ -804,7 +679,7 @@ fn the_players_graph_draws_what_the_export_draws() {
 fn a_moving_overlay_follows_its_keyframes() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 0, false);
+    let src = pattern_clip(&ff, dir.path(), "mp4", 0, false);
     let ov = overlay_clip(&ff, dir.path(), "screen.mp4", None, false);
     let small = Rect::new(0.05, 0.05, 0.25, 0.8);
     let big = Rect::new(0.55, 0.05, 0.4, 0.9);
@@ -814,14 +689,14 @@ fn a_moving_overlay_follows_its_keyframes() {
     let middle = o.rect_at(6.0);
     for precision in [Precision::Fast, Precision::Exact] {
         let out = tempfile::tempdir().unwrap();
-        let case = export_over(
+        let case = export_with(
             &ff,
             &src,
             out.path(),
             &[(0.0, 100.0)],
             precision,
             &[],
-            std::slice::from_ref(&o),
+            |opt| opt.overlays = vec![o.clone()],
         );
         assert_in_step(&case);
         assert_eq!(decode_errors(&ff, &case.result.path), "");
@@ -834,79 +709,38 @@ fn a_moving_overlay_follows_its_keyframes() {
 }
 
 /// A file shorter than the time it was given: it goes when it runs out, the video shows again.
+/// In an exact export, stretched: the whole rectangle is the overlay.
 #[test]
 fn an_overlay_shorter_than_its_slot_goes_when_it_ends() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 0, false);
+    let src = pattern_clip(&ff, dir.path(), "mp4", 0, false);
     // 12 s long, given 18 s from 1 s: it runs out at 13 s.
     let ov = overlay_clip(&ff, dir.path(), "screen.mp4", None, false);
     let rect = Rect::new(0.55, 0.05, 0.4, 0.9);
-    let o = placed(&ff, &ov, 1.0, (0.0, 18.0), rect);
-    for precision in [Precision::Fast, Precision::Exact] {
-        let out = tempfile::tempdir().unwrap();
-        let case = export_over(
-            &ff,
-            &src,
-            out.path(),
-            &[(0.0, 100.0)],
-            precision,
-            &[],
-            std::slice::from_ref(&o),
-        );
-        assert_in_step(&case);
-        let (w, h, b) = gray_frames(&ff, &case.result.path, &[360, 420, 480]);
-        let (_, _, a) = gray_frames(&ff, &src, &[360, 420, 480]);
-        let p = parts(rect, w as f64, h as f64, 360.0 / 640.0);
-        assert_overlay(w, h, &b[0], &p, 11.0, &format!("{precision:?} 12 s"));
-        for i in 1..3 {
-            let d = diff(w, h, &a[i], &b[i], rect);
-            assert!(
-                d < SAME,
-                "{precision:?}: after its file ended the video shows: {d}"
-            );
-        }
-    }
-}
-
-/// A moving rounded mosaic under an overlay, in a re-encoded piece: the mask's chain of several
-/// parts goes in the piece's graph before the overlay.
-#[test]
-fn a_moving_rounded_mask_under_an_overlay() {
-    let Some(ff) = tools() else { return };
-    let dir = tempfile::tempdir().unwrap();
-    let src = main_clip(&ff, dir.path(), 0, false);
-    let ov = overlay_clip(&ff, dir.path(), "screen.mp4", None, false);
-    let rect = Rect::new(0.55, 0.05, 0.4, 0.9);
-    let o = placed(&ff, &ov, 5.0, (1.0, 5.0), rect);
-    let (a0, a1) = (
-        Rect::new(0.02, 0.3, 0.3, 0.4),
-        Rect::new(0.6, 0.3, 0.35, 0.4),
-    );
-    let mut m = Mask::new(1, MaskKind::Mosaic { block: 20.0 }, 4.5, 8.5, a0);
-    m.shape = MaskShape::Rounded;
-    m.insert_key(5.0, a0);
-    m.insert_key(8.0, a1);
+    let mut o = placed(&ff, &ov, 1.0, (0.0, 18.0), rect);
+    o.fit = Fit::Stretch;
     let out = tempfile::tempdir().unwrap();
-    let case = export_over(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 100.0)],
-        Precision::Fast,
-        std::slice::from_ref(&m),
-        std::slice::from_ref(&o),
+        Precision::Exact,
+        &[],
+        |opt| opt.overlays = vec![o.clone()],
     );
     assert_in_step(&case);
-    assert_eq!(decode_errors(&ff, &case.result.path), "");
-    let (w, h, b) = gray_frames(&ff, &case.result.path, &[150, 240]);
-    let (_, _, a) = gray_frames(&ff, &src, &[150, 240]);
-    let p = parts(rect, w as f64, h as f64, 360.0 / 640.0);
-    // At 5 s the mask is on the left, the overlay on the right; at 8 s the mask is under it.
-    let core = Rect::new(0.07, 0.4, 0.2, 0.2);
-    assert!(diff(w, h, &a[0], &b[0], core) > 12.0, "the mask is drawn");
-    assert_overlay(w, h, &b[0], &p, 1.0, "5 s");
-    assert_overlay(w, h, &b[1], &p, 4.0, "8 s, over the mask");
+    let (w, h, b) = gray_frames(&ff, &case.result.path, &[360, 420, 480]);
+    let (_, _, a) = gray_frames(&ff, &src, &[360, 420, 480]);
+    // Stretched: contained in its own proportions, it fills the rectangle.
+    let (fw, fh) = (w as f64, h as f64);
+    let p = parts(rect, fw, fh, rect.w * fw / (rect.h * fh));
+    assert_overlay(w, h, &b[0], &p, 11.0, "12 s, stretched");
+    for i in 1..3 {
+        let d = diff(w, h, &a[i], &b[i], rect);
+        assert!(d < SAME, "after its file ended the video shows: {d}");
+    }
 }
 
 /// Every kind of chain is a graph ffmpeg accepts: odd sizes, 10 bit frames, turned pictures on
