@@ -2378,14 +2378,6 @@ msgid "Forward 1 minute"
 msgstr "1 分進む"
 
 msgctxt "ShortcutState"
-msgid "Go to the start"
-msgstr "最初へ"
-
-msgctxt "ShortcutState"
-msgid "Go to the end"
-msgstr "最後へ"
-
-msgctxt "ShortcutState"
 msgid "Previous chapter"
 msgstr "前のチャプター"
 
@@ -4078,10 +4070,6 @@ msgstr "編集を元に戻す"
 msgctxt "ShortcutState"
 msgid "Redo an edit"
 msgstr "編集をやり直す"
-
-msgctxt "ShortcutState"
-msgid "Preview the edit: removed parts skipped, the edited sound"
-msgstr "編集後をプレビュー(削除部分を飛ばし、編集した音で再生)"
 
 msgctxt "EditPanel"
 msgid "This edit cannot be saved here ({0}). It is kept while vuna runs."
@@ -6514,3 +6502,16 @@ msgstr "前の動きの点"
 msgctxt "MotionRow"
 msgid "Remove this motion point"
 msgstr "この動きの点を削除"
+
+
+msgctxt "ShortcutState"
+msgid "Go to the end (in the editor: the button right of play)"
+msgstr "最後へ (編集中は再生ボタンの右のボタンでも)"
+
+msgctxt "ShortcutState"
+msgid "Go to the start (in the editor: the button left of play)"
+msgstr "最初へ (編集中は再生ボタンの左のボタンでも)"
+
+msgctxt "ShortcutState"
+msgid "Preview the edit: removed parts skipped, the edited sound (Space does the same while editing)"
+msgstr "編集後をプレビュー(削除部分を飛ばし、編集した音で再生。編集中は Space でも同じ)"
