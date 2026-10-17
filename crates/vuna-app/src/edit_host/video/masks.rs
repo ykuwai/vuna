@@ -30,7 +30,6 @@ use vuna_videoedit::{CancelFlag, MediaIndex};
 /// A new mask lasts this long, seconds.
 const NEW_LENGTH: f64 = 5.0;
 /// The label of the player's filter, so it is recognisable in mpv's logs.
-const FILTER_LABEL: &str = "@vunamasks";
 /// The shapes in the order of the inspector's buttons.
 const SHAPES: [MaskShape; 3] = [MaskShape::Rect, MaskShape::Rounded, MaskShape::Ellipse];
 
@@ -296,8 +295,7 @@ pub(super) fn player_filter(masks: &[Mask], index: &MediaIndex) -> String {
         return String::new();
     };
     match mask::filter_chain(masks, &pic, 0.0, None) {
-        // mpv's own quoting: the length in bytes between percent signs, then the text as it is.
-        Some(chain) => format!("{FILTER_LABEL}:lavfi=graph=%{}%{chain}", chain.len()),
+        Some(chain) => mask::player_vf(&chain),
         None => String::new(),
     }
 }
@@ -932,38 +930,21 @@ mod tests {
     }
 
     #[test]
-    fn the_player_gets_the_exports_filters_in_mpvs_quoting() {
+    fn the_player_gets_the_exports_filters_timed_in_playback_time() {
         let mut index = video_index();
         index.streams[0].rotation = Some(-90.0);
         assert_eq!(player_filter(&[], &index), "");
         let m = masks();
-        let f = player_filter(&m, &index);
         let chain = mask::filter_chain(&m, &Picture::coded(&index.streams[0]), 0.0, None).unwrap();
-        assert_eq!(
-            f,
-            format!("@vunamasks:lavfi=graph=%{}%{chain}", chain.len())
-        );
+        assert_eq!(player_filter(&m, &index), mask::player_vf(&chain));
         // Shown upright: 720 wide, 1280 high.
         let (_, aspect) = picture_of(&index).unwrap();
         assert!((aspect - 720.0 / 1280.0).abs() < 1e-9);
-    }
-
-    /// A transport stream starts at 1.4 s, but mpv's filter time is the playback time: the
-    /// player's chain is the same whatever the file's start (shifting it by the start would
-    /// draw the masks 1.4 s late in the preview).
-    #[test]
-    fn the_players_masks_are_timed_in_playback_time_whatever_the_files_start() {
-        let mut index = video_index();
+        // A transport stream starts at 1.4 s, but mpv's filter time is the playback time: the
+        // chain is the same whatever the file's start (shifting it would draw the masks late).
         index.streams[0].time_base = vuna_videoedit::TimeBase::new(1, 90000);
-        let m = masks();
-        let pic = Picture::coded(&index.streams[0]);
         let from_zero = player_filter(&m, &index);
         index.start_secs = 1.4;
-        let chain = mask::filter_chain(&m, &pic, 0.0, None).unwrap();
-        assert_eq!(
-            player_filter(&m, &index),
-            format!("@vunamasks:lavfi=graph=%{}%{chain}", chain.len())
-        );
         assert_eq!(player_filter(&m, &index), from_zero);
     }
 

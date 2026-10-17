@@ -90,3 +90,40 @@ impl<T> Drop for Latest<T> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn the_latest_value_wins_and_a_slow_step_can_see_a_newer_one() {
+        let (seen_tx, seen_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let go = Mutex::new(go_rx);
+        let latest = Latest::start("test-latest", move |v: u32, newer: &dyn Fn() -> bool| {
+            // The first value waits until it is let go, so the others queue up meanwhile.
+            if v == 1 {
+                let _ = go.lock().unwrap().recv();
+                seen_tx.send((v, newer())).unwrap();
+            } else {
+                seen_tx.send((v, false)).unwrap();
+            }
+        })
+        .unwrap();
+        latest.send(1);
+        std::thread::sleep(Duration::from_millis(50));
+        for v in 2..=5 {
+            latest.send(v);
+        }
+        go_tx.send(()).unwrap();
+        let wait = Duration::from_secs(5);
+        assert_eq!(seen_rx.recv_timeout(wait).unwrap(), (1, true), "it saw the newer ones");
+        // Of 2 to 5 only the last is applied.
+        assert_eq!(seen_rx.recv_timeout(wait).unwrap(), (5, false));
+        assert!(seen_rx.recv_timeout(Duration::from_millis(100)).is_err());
+        // Dropping it stops the thread.
+        drop(latest);
+    }
+}
