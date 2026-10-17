@@ -5584,10 +5584,6 @@ msgid "{0} ms"
 msgstr "{0} ミリ秒"
 
 msgctxt "SoundSettings"
-msgid "{0} s"
-msgstr "{0} 秒"
-
-msgctxt "SoundSettings"
 msgid "Close"
 msgstr "閉じる"
 
@@ -6253,16 +6249,8 @@ msgid "If your audio interface has several inputs, choose which signal is record
 msgstr "オーディオインターフェースに入力が複数あるとき、どの音を録音するかを選びます。"
 
 msgctxt "SoundSettings"
-msgid "If your voice comes later than the picture, raise it; if earlier, lower it."
-msgstr "声が映像より遅れて聞こえるなら上げ、早いなら下げます。"
-
-msgctxt "SoundSettings"
 msgid "Input channels"
 msgstr "入力チャンネル"
-
-msgctxt "SoundSettings"
-msgid "Lead-in"
-msgstr "助走"
 
 msgctxt "SoundSettings"
 msgid "Loudest one"
@@ -6275,10 +6263,6 @@ msgstr "すべてを混ぜる"
 msgctxt "SoundSettings"
 msgid "Only the input that is loudest at each moment, for one microphone on one of several inputs"
 msgstr "その時々でいちばん大きい入力だけを録音します。複数の入力のうち一つだけにマイクをつないでいるとき向けです。"
-
-msgctxt "SoundSettings"
-msgid "The video starts this long before the part, so you can come in on time."
-msgstr "録音する部分の少し前から動画を流し、タイミングを合わせやすくします。"
 
 msgctxt "SoundSettings"
 msgid "Timing correction"
@@ -6372,3 +6356,16 @@ msgstr "先頭へ移動"
 msgctxt "EditPanel"
 msgid "{0} plays the edit, {1} the original"
 msgstr "{0} で編集結果、{1} で元の動画を再生"
+
+
+msgctxt "RecordChip"
+msgid "→ plays from {0} s before"
+msgstr "→ {0} 秒前から再生"
+
+msgctxt "SoundSettings"
+msgid "A take: three beeps, then the video plays from 2 s before your part, and recording starts with your part."
+msgstr "ビープ音が 3 回鳴ったあと、録音する部分の 2 秒前から動画が流れ (助走)、その部分の頭から録音が始まります。"
+
+msgctxt "SoundSettings"
+msgid "Shift recordings earlier or later if your voice lands a bit off the picture."
+msgstr "声が映像と少しずれるときは、録音の位置を前後にずらします。"

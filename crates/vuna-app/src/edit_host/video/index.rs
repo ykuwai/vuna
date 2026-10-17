@@ -81,7 +81,7 @@ pub(super) fn settings_path() -> Option<PathBuf> {
     settings::Settings::load().ffmpeg()
 }
 
-/// Saves the ffmpeg path, keeping the editor's other settings (the microphone, the pre-roll).
+/// Saves the ffmpeg path, keeping the editor's other settings (the microphone, the timing).
 pub(super) fn save_settings_path(path: &str) {
     settings::Settings::change(|s| s.set_ffmpeg(path));
     *tools().locked() = None;

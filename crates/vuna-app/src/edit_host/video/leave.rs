@@ -161,7 +161,6 @@ mod tests {
             range,
             ClipMode::Replace,
             take_path(video, "20261016-120000"),
-            0.0,
             DeviceChoice::Default,
             MicPermission::Granted,
             Arc::new(move |req| rec.start(req)),
@@ -174,6 +173,7 @@ mod tests {
             lead: Duration::from_millis(60),
             ..CountIn::default()
         };
+        r.pre_roll = 0.0;
         let deadline = Instant::now() + Duration::from_secs(10);
         while r.stage(Instant::now()) < 2 {
             let _ = r.pump(Instant::now());

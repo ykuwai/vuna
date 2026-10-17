@@ -1,11 +1,13 @@
 //! Re-recording a part of the video from the microphone (`vuna-record`).
 //!
 //! A take goes: the permission (asked once, the answer arrives on another thread), the
-//! microphone opened on a worker (`Recorder::start` waits for the count-in's output), then the
-//! count-in of three beeps while the video waits at `range start - pre-roll`, the video started on
-//! cue so it reaches the range as the take starts, and the take stopped at the end of the range
-//! (plus a short tail kept in the file) or by the user. The finished WAV becomes a
-//! [`ClipKind::Recording`] clip, trimmed to the range. A range without an end (recording from
+//! microphone opened on a worker (`Recorder::start` waits for the count-in's output), then, in
+//! this order and never overlapping: the count-in of three beeps a second apart while the video
+//! waits; on the beat after the last beep the video starts [`RUN_UP`] before the range (the
+//! run-up, to hear the lines before one's part); the take as the video reaches the range, stopped
+//! at its end (plus a short tail kept in the file) or by the user. The microphone already records
+//! during the run-up; that part is trimmed off, so the finished WAV becomes a
+//! [`ClipKind::Recording`] clip of the range. A range without an end (recording from
 //! the playhead "until Stop") runs until the user stops it, also past the end of the video: the
 //! player then waits on the last frame and [`Recording::timeline_at`] says where the take is.
 //!
@@ -65,6 +67,9 @@ pub(super) fn player_delay(measured: Option<f64>, offset_ms: f64) -> f64 {
 pub(super) const TAIL: Duration = Duration::from_millis(250);
 /// The video never starts sooner than this after the microphone opened.
 const MIN_LEAD: Duration = Duration::from_millis(300);
+/// The run-up: after the beeps the video plays this long before the range (less when the range
+/// is nearer the start), seconds. Fixed, not a setting.
+pub(super) const RUN_UP: f64 = 2.0;
 /// A quiet moment before the first beep: the take's chip shows first, so the beeps do not come
 /// as a surprise.
 pub(super) const READY: Duration = Duration::from_millis(600);
@@ -140,6 +145,7 @@ pub(super) struct Recording {
     /// The WAV file (absolute) and the path the clip keeps (relative to the video's folder).
     pub dest: PathBuf,
     pub rel: PathBuf,
+    /// The run-up of this take, seconds ([`RUN_UP`], shorter near the start of the video).
     pub pre_roll: f64,
     /// The video's own sound plays during the take.
     pub hear_video: bool,
@@ -250,7 +256,6 @@ impl Recording {
         range: (f64, f64),
         mode: ClipMode,
         (dest, rel): (PathBuf, PathBuf),
-        pre_roll: f64,
         device: DeviceChoice,
         permission: MicPermission,
         starter: Starter,
@@ -259,7 +264,7 @@ impl Recording {
         if permission.is_refused() {
             return Err(RecordError::PermissionDenied);
         }
-        let pre_roll = pre_roll.clamp(0.0, 10.0);
+        let pre_roll = RUN_UP.min(range.0.max(0.0));
         let mut r = Recording {
             range,
             mode,
@@ -273,9 +278,8 @@ impl Recording {
             player_delay: PLAYER_DELAY,
             delay_offset_ms: 0.0,
             downmix: Downmix::Average,
-            count_in: ready(
-                CountIn::default().lead_for_pre_roll(Duration::from_secs_f64(pre_roll), MIN_LEAD),
-            ),
+            // The video starts as the take does (the run-up is recorded and trimmed off).
+            count_in: ready(CountIn::default().lead_for_pre_roll(Duration::ZERO, MIN_LEAD)),
             device,
             starter,
             wake,
@@ -327,13 +331,26 @@ impl Recording {
         });
     }
 
-    /// 0 waiting for the permission or the microphone, 1 counting in, 2 recording.
-    pub fn stage(&self, now: Instant) -> u8 {
+    /// How long the video plays before the range.
+    fn run_up(&self) -> Duration {
+        Duration::from_secs_f64(self.pre_roll.max(0.0))
+    }
+
+    /// When the take reaches the range: the end of the run-up.
+    fn range_start_at(&self) -> Option<Instant> {
         match &self.phase {
-            Phase::Running { take, .. } if take.state() == TakeState::Recording => 2,
-            Phase::Running { take, .. } if now >= take.timeline().record_start => 2,
-            Phase::Running { .. } => 1,
-            _ => 0,
+            Phase::Running { take, .. } => Some(take.timeline().record_start + self.run_up()),
+            _ => None,
+        }
+    }
+
+    /// 0 waiting for the permission or the microphone, 1 counting in (the beeps, then the
+    /// run-up), 2 recording the range.
+    pub fn stage(&self, now: Instant) -> u8 {
+        match self.range_start_at() {
+            Some(at) if now >= at => 2,
+            Some(_) => 1,
+            None => 0,
         }
     }
 
@@ -387,10 +404,17 @@ impl Recording {
                             self.player_delay =
                                 player_delay(Some(latency.as_secs_f64()), self.delay_offset_ms);
                         }
-                        let cue = take.timeline().cue(self.range.0, self.pre_roll);
+                        // The video starts on the beat after the last beep, the run-up before
+                        // the range, as the take starts.
+                        let cue = PlaybackCue {
+                            at: take.timeline().record_start,
+                            media_pos: self.range.0.max(0.0) - self.pre_roll,
+                        };
                         let length = self.range.1 - self.range.0;
+                        let run_up = self.run_up();
                         let stop_at = (length.is_finite() && length < 1e7).then(|| {
                             take.timeline().record_start
+                                + run_up
                                 + Duration::from_secs_f64(length.max(0.0))
                                 + TAIL
                         });
@@ -465,6 +489,13 @@ impl Recording {
         };
         let mut steps = vec![PlayerStep::Pause];
         steps.extend(self.unmute());
+        // Stopped during the run-up: nothing of the range was recorded, as during the beeps.
+        let before_range = Instant::now() < take.timeline().record_start + self.run_up();
+        if before_range {
+            take.cancel();
+            steps.extend(self.put_back());
+            return (steps, Ended::Nothing);
+        }
         let ended = match take.stop() {
             Err(RecordError::StoppedBeforeStart) => {
                 // Stopped during the count-in: the player goes back to where it was.
@@ -660,15 +691,15 @@ mod tests {
             range,
             ClipMode::Replace,
             take_path(&video, "20261015-120000"),
-            1.0,
             DeviceChoice::Default,
             permission,
             fake(b),
             noop(),
         )
         .unwrap();
-        // Short beeps for a quick test, then the microphone opens.
-        r.count_in = quick().lead_for_pre_roll(Duration::from_secs(1), MIN_LEAD);
+        // Short beeps and a run-up of a second for a quick test.
+        r.count_in = quick().lead_for_pre_roll(Duration::ZERO, MIN_LEAD);
+        r.pre_roll = r.pre_roll.min(1.0);
         r
     }
 
@@ -718,6 +749,64 @@ mod tests {
     }
 
     #[test]
+    fn the_beeps_come_first_then_the_run_up_then_the_take() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = begin(
+            dir.path(),
+            (10.0, 10.3),
+            MicPermission::Granted,
+            FakeBackend::default(),
+        );
+        // The run-up is two seconds, shorter only near the start of the video.
+        let video = dir.path().join("clip.mp4");
+        let near = |start: f64| {
+            Recording::begin(
+                (start, start + 1.0),
+                ClipMode::Replace,
+                take_path(&video, "y"),
+                DeviceChoice::Default,
+                MicPermission::NotDetermined,
+                fake(FakeBackend::default()),
+                noop(),
+            )
+            .unwrap()
+            .pre_roll
+        };
+        assert_eq!((near(10.0), near(0.5), near(0.0)), (RUN_UP, 0.5, 0.0));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut seen = Vec::new();
+        loop {
+            let now = Instant::now();
+            let (steps, ended) = r.pump(now);
+            if steps.contains(&PlayerStep::Play) {
+                // The video starts after the last beep, never during the beeps.
+                assert_eq!(r.beats_left(now), 0);
+            }
+            let phase = match (r.stage(now), r.beats_left(now)) {
+                (1, n) if n > 0 => "beeps",
+                (1, _) => "run-up",
+                (2, _) => "take",
+                _ => "opening",
+            };
+            if ended.is_none() && seen.last() != Some(&phase) {
+                seen.push(phase);
+            }
+            if let Some(ended) = ended {
+                let Ended::Clip { clip, .. } = ended else {
+                    panic!("{ended:?}");
+                };
+                // The run-up recorded with it is trimmed off: the clip starts at the range.
+                assert!(clip.at >= 10.0 && clip.at < 10.1, "{}", clip.at);
+                assert!(clip.source_in > 0.8, "{}", clip.source_in);
+                break;
+            }
+            assert!(now < deadline, "the take never ended");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(seen, ["opening", "beeps", "run-up", "take"]);
+    }
+
+    #[test]
     fn a_refused_permission_fails_at_once_or_after_the_prompt() {
         let dir = tempfile::tempdir().unwrap();
         let video = dir.path().join("clip.mp4");
@@ -725,7 +814,6 @@ mod tests {
             (1.0, 2.0),
             ClipMode::Mix,
             take_path(&video, "x"),
-            2.0,
             DeviceChoice::Default,
             MicPermission::Denied,
             fake(FakeBackend::default()),
@@ -850,7 +938,6 @@ mod tests {
             (5.0, 8.0),
             ClipMode::Replace,
             take_path(Path::new("/nowhere/clip.mp4"), "x"),
-            0.0,
             DeviceChoice::Default,
             MicPermission::NotDetermined,
             fake(FakeBackend::default()),

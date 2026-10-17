@@ -111,11 +111,10 @@ pub(in crate::edit_host::video) fn finish_take(e: &mut Editor, ended: Ended) -> 
     rewind
 }
 
-/// The settings the window shows: the pre-roll, the microphone's name, the video's sound.
+/// The settings the window shows: the microphone's name, the video's sound, the timing.
 pub(in crate::edit_host::video) fn push_settings(ui: &AppWindow) {
     let s = Settings::load();
     let st = ui.global::<VideoSoundState>();
-    st.set_pre_roll(s.pre_roll() as f32);
     st.set_delay_ms(s.delay_ms() as i32);
     st.set_loudest(s.loudest());
     st.set_hear_video(s.hear_video());
@@ -254,7 +253,6 @@ impl App {
             range,
             mode,
             record::take_path(&e.path, &stamp),
-            settings.pre_roll(),
             settings.mic(),
             permission,
             record::system_starter(),
@@ -350,11 +348,6 @@ impl App {
     /// "Input channel": the mean of the microphone's channels, or the loudest one.
     pub(in crate::edit_host::video) fn set_loudest(&mut self, on: bool) {
         Settings::change(|s| s.set_loudest(on));
-        push_settings(&self.ui());
-    }
-
-    pub(in crate::edit_host::video) fn set_pre_roll(&mut self, secs: f64) {
-        Settings::change(|s| s.set_pre_roll(secs));
         push_settings(&self.ui());
     }
 

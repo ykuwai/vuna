@@ -10,9 +10,6 @@ use std::path::{Path, PathBuf};
 use vuna_record::DeviceChoice;
 use vuna_videoedit::TailMode;
 
-/// The pre-roll when none is set, seconds.
-const DEFAULT_PRE_ROLL: f64 = 2.0;
-
 /// A value that reads as unset when the file holds something else than its type.
 #[derive(Clone, Debug, PartialEq)]
 struct Lenient<T>(Option<T>);
@@ -51,7 +48,8 @@ struct Mic {
 pub(super) struct Settings {
     ffmpeg: Lenient<String>,
     mic: Lenient<Mic>,
-    pre_roll: Lenient<f64>,
+    // (`pre_roll`, the run-up a take had as a setting before it was fixed, is now one of the
+    // keys kept as they are in `other`: a file that has it still reads.)
     hear_video: Lenient<bool>,
     take_replace: Lenient<bool>,
     /// `"loudest"`: a take is the loudest input channel (else the mean of all of them).
@@ -140,18 +138,6 @@ impl Settings {
     /// The microphone by its id and name, or `None` for the system's default one.
     pub fn set_mic(&mut self, mic: Option<(String, String)>) {
         self.mic.0 = mic.map(|(id, name)| Mic { id, name });
-    }
-
-    /// Seconds of video played before a take, 0 to 10.
-    pub fn pre_roll(&self) -> f64 {
-        self.pre_roll
-            .0
-            .filter(|p| p.is_finite())
-            .map_or(DEFAULT_PRE_ROLL, |p| p.clamp(0.0, 10.0))
-    }
-
-    pub fn set_pre_roll(&mut self, secs: f64) {
-        self.pre_roll.0 = Some(secs.clamp(0.0, 10.0));
     }
 
     /// The video's own sound plays during a take.
@@ -243,8 +229,9 @@ mod tests {
                 name: "USB Mic".into()
             }
         );
-        assert_eq!(s.pre_roll(), 3.5);
         assert!(!s.hear_video());
+        // The run-up that used to be a setting is kept as it is, harmlessly.
+        assert!(s.to_text().contains("\"pre_roll\":3.5"));
         // Written again: the same, with the key of a newer vuna still there.
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert!(s.to_text().contains("\"newer\":[1,2]"));
@@ -253,12 +240,11 @@ mod tests {
 
     #[test]
     fn unset_or_odd_values_are_the_defaults() {
-        // Nothing set: the default microphone, two seconds, the video's sound on, a take
+        // Nothing set: the default microphone, the video's sound on, a take
         // replaces the original, no delay, the default layout, the last frame held.
         let none = Settings::parse("{}");
         assert_eq!(none, Settings::default());
         assert_eq!(none.mic(), DeviceChoice::Default);
-        assert_eq!(none.pre_roll(), 2.0);
         assert!(none.hear_video() && none.take_replace() && !none.loudest());
         assert_eq!(
             (none.delay_ms(), none.strip_split(), none.head_w()),
@@ -271,7 +257,6 @@ mod tests {
             r#"{"pre_roll": 99, "mic": {"id": ""}, "take_replace": "no", "audio_delay_ms": -9000,
                 "head_w": -4, "tail": "black"}"#,
         );
-        assert_eq!(odd.pre_roll(), 10.0);
         assert_eq!(odd.mic(), DeviceChoice::Default);
         assert!(odd.take_replace());
         assert_eq!(odd.delay_ms(), DELAY_OFFSET_RANGE.0);
