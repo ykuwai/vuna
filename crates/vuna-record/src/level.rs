@@ -134,10 +134,7 @@ mod tests {
         assert!(m.input_seems_silent());
         m.record(0.001, 0, 10, true);
         assert!(!m.input_seems_silent());
-    }
-
-    #[test]
-    fn dbfs_of_full_scale_and_half() {
+        // On the meter's dB scale: full scale, half, nothing.
         assert_eq!(dbfs(1.0), 0.0);
         assert!((dbfs(0.5) + 6.0206).abs() < 1e-3);
         assert_eq!(dbfs(0.0), f32::NEG_INFINITY);

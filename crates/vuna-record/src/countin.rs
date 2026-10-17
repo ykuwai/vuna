@@ -225,8 +225,14 @@ mod tests {
     }
 
     #[test]
-    fn default_count_in_is_three_beeps_a_second_apart() {
-        let c = CountIn::default();
+    fn three_beeps_a_second_apart_after_the_lead() {
+        let c = CountIn {
+            beats: 3,
+            interval: Duration::from_secs(1),
+            lead: Duration::from_millis(200),
+            beep: Beep::default(),
+            last_beep_hz: None,
+        };
         assert_eq!(
             c.beat_offsets(),
             [200, 1200, 2200].map(Duration::from_millis)
