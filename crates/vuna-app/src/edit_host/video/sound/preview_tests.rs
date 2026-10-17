@@ -110,7 +110,6 @@ fn take(video: &Path, range: (f64, f64), mode: ClipMode) -> Ended {
         range,
         mode,
         record::take_path(video, &stamp),
-        0.5,
         DeviceChoice::Default,
         MicPermission::Granted,
         starter,
@@ -123,7 +122,8 @@ fn take(video: &Path, range: (f64, f64), mode: ClipMode) -> Ended {
         lead: Duration::from_millis(150),
         ..CountIn::default()
     }
-    .lead_for_pre_roll(Duration::from_secs_f64(0.5), Duration::from_millis(300));
+    .lead_for_pre_roll(Duration::ZERO, Duration::from_millis(300));
+    r.pre_roll = r.pre_roll.min(0.5);
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if let (_, Some(ended)) = r.pump(Instant::now()) {

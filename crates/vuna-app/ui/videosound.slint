@@ -2,7 +2,7 @@
 // lanes under the picture (the Original track, then the clip tracks with recorded takes and
 // dropped files, scrolled when they do not fit), the microphone beside a dragged range with its
 // replace / layer switch, the red bar while a take runs (with the input level meter), and the
-// small settings sheet (microphone with its level test, pre-roll, what the picture shows past
+// small settings sheet (microphone with its level test, the timing, what the picture shows past
 // the end). The input level is shown nowhere else. The track headers beside the lanes are in
 // videotracks.slint.
 
@@ -148,8 +148,8 @@ export global VideoSoundState {
     in property <bool> hear-video: true;
     // A take is the loudest input channel (else the mean of all of them).
     in property <bool> loudest: false;
-    // Seconds of video played before the part, as context.
-    in property <float> pre-roll: 2;
+    // The take's run-up: after the beeps the video plays this many seconds before the part.
+    in property <float> rec-run-up: 2;
     // The user's adjustment of where takes are placed, milliseconds added to the player's own
     // delay (positive: the take lands earlier, for a video that is heard late).
     in property <int> delay-ms: 0;
@@ -243,7 +243,6 @@ export global VideoSoundState {
     callback stop-recording();
     callback set-take-replace(bool);
     callback set-hear-video(bool);
-    callback set-pre-roll(float);
     callback set-delay-ms(int);
     callback open-settings();
     callback mics-ready();
@@ -720,7 +719,8 @@ export component RecordChip inherits Rectangle {
             font-weight: 600;
             text: @tr("Get ready");
         }
-        // 3 · 2 · 1: the beep just heard is lit, the ones to come are faint.
+        // 3 · 2 · 1 → the run-up: the beep just heard is lit, the ones to come are faint, then
+        // the video plays its run-up before the part.
         if !root.recording: HorizontalLayout {
             spacing: Theme.gap-xs;
             for n in [3, 2, 1]: Text {
@@ -730,6 +730,14 @@ export component RecordChip inherits Rectangle {
                 text: n == 1 ? "\{n}" : "\{n} ·";
                 color: self.now ? Theme.rec : self.heard ? Theme.text-muted : Theme.text-faint;
                 font-size: self.now ? Theme.font-body : Theme.font-label;
+                font-weight: self.now ? 700 : 500;
+            }
+            if VideoSoundState.rec-run-up > 0.05: Text {
+                property <bool> now: VideoSoundState.rec-stage == 2 && VideoSoundState.rec-count == 0;
+                vertical-alignment: center;
+                text: @tr("→ plays from {0} s before", round(VideoSoundState.rec-run-up * 10) / 10);
+                color: self.now ? Theme.rec : Theme.text-faint;
+                font-size: Theme.font-label;
                 font-weight: self.now ? 700 : 500;
             }
         }
@@ -1092,7 +1100,9 @@ component MicLevel inherits HorizontalLayout {
     }
 }
 
-// The microphone to record from and the seconds played before the part.
+// The microphone to record from, how takes are timed, and the picture after the end. A take is
+// always three beeps a second apart, then the video from two seconds before the part (the
+// run-up), then the recording from the part's start.
 export component SoundSettings inherits Inspector {
     pad: Theme.gap-l;
     gap: Theme.gap-s;
@@ -1118,7 +1128,7 @@ export component SoundSettings inherits Inspector {
         }
     }
     MicLevel { }
-    // Kept for every video (video-edit.json), as are the lead-in and the end below.
+    // Kept for every video (video-edit.json), as are the timing and the end below.
     CheckRow {
         text: @tr("Hear the video while recording");
         icon: VideoSoundState.hear-video ? Icons.volume-up : Icons.volume-off;
@@ -1171,39 +1181,10 @@ export component SoundSettings inherits Inspector {
         }
     }
     Text {
-        text: @tr("Lead-in");
-        color: Theme.text;
-        font-size: Theme.font-label;
-        font-weight: 600;
-    }
-    Text {
-        text: @tr("The video starts this long before the part, so you can come in on time.");
+        text: @tr("A take: three beeps, then the video plays from 2 s before your part, and recording starts with your part.");
         color: Theme.text-muted;
         font-size: Theme.font-caption;
         wrap: word-wrap;
-    }
-    HorizontalLayout {
-        spacing: Theme.gap-xs;
-        alignment: start;
-        for secs in [0, 1, 2, 3, 5]: Rectangle {
-            property <bool> on: abs(VideoSoundState.pre-roll - secs) < 0.01;
-            width: 44px;
-            height: 28px;
-            border-radius: self.height / 2;
-            border-width: 1px;
-            border-color: self.on ? Theme.accent-fill : Theme.outline;
-            background: self.on ? Theme.accent-fill : pre-ta.has-hover ? Theme.hover-strong : transparent;
-            Text {
-                text: @tr("{0} s", secs);
-                color: parent.on ? Theme.on-accent : Theme.text;
-                font-size: Theme.font-small;
-            }
-            pre-ta := ClickArea {
-                clicked => {
-                    VideoSoundState.set-pre-roll(secs);
-                }
-            }
-        }
     }
     Text {
         text: @tr("Timing correction");
@@ -1235,7 +1216,7 @@ export component SoundSettings inherits Inspector {
             }
         }
         Text {
-            text: @tr("If your voice comes later than the picture, raise it; if earlier, lower it.");
+            text: @tr("Shift recordings earlier or later if your voice lands a bit off the picture.");
             color: Theme.text-muted;
             font-size: Theme.font-caption;
             vertical-alignment: center;

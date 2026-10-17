@@ -400,6 +400,7 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
                 _ => 3,
             });
             st.set_rec_count(r.beats_left(now) as i32);
+            st.set_rec_run_up(r.pre_roll as f32);
             // How long the take runs, from the start of its range.
             let elapsed = r.timeline_at(now).map_or(0.0, |t| (t - r.range.0).max(0.0));
             let text = vuna_core::Clock(elapsed).to_string();
@@ -688,8 +689,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     on!(app, st.on_set_take_replace, |a, on| a.set_take_replace(on));
     on!(app, st.on_set_hear_video, |a, on| a.set_hear_video(on));
-    on!(app, st.on_set_pre_roll, |a, secs| a
-        .set_pre_roll(f64::from(secs)));
     on!(app, st.on_set_delay_ms, |a, ms| a.set_delay_ms(ms));
     on!(app, st.on_set_loudest, |a, on| a.set_loudest(on));
     on!(app, st.on_add_recovered, |a| a.video_edit_add_recovered());
