@@ -24,12 +24,15 @@ pub fn write_new_file_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
     })
 }
 
-/// Writes `bytes` as the file `dest`, replacing it if it exists, in one step: the bytes go to a
+/// Writes `bytes` as the file `dest` (its folder made when missing), replacing it if it exists,
+/// in one step: the bytes go to a
 /// hidden temporary file in the same directory, are flushed, and are then renamed over `dest`,
 /// so a reader (or a crash) sees the old file or the new one, never half of either. For the
 /// app's own small files (a sidecar, an index); a user's picture or video is never replaced this
 /// way (see [`write_new_file_atomic`]).
 pub fn replace_file_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    // The folder of an app file may not be there yet (a first start).
+    fs::create_dir_all(dir_of(dest))?;
     let tmp = write_temp(dest, bytes)?;
     rename_over(&tmp, dest).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
@@ -234,6 +237,50 @@ pub fn publish_copy(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_app_file_is_replaced_whole_in_a_folder_made_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a").join("b").join("settings.json");
+        replace_file_atomic(&file, b"{\"one\": 1}").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"{\"one\": 1}");
+        replace_file_atomic(&file, b"{}").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"{}");
+        assert_eq!(names(file.parent().unwrap()), ["settings.json"], "no temporary file left");
+    }
+
+    #[test]
+    fn a_replace_that_fails_leaves_the_old_file_and_no_temporary_one() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder where the file should be: the rename over it fails.
+        let dest = dir.path().join("index.json");
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("inside"), b"kept").unwrap();
+        assert!(replace_file_atomic(&dest, b"new").is_err());
+        assert_eq!(fs::read(dest.join("inside")).unwrap(), b"kept");
+        assert_eq!(names(dir.path()), ["index.json"]);
+    }
+
+    #[test]
+    fn replaces_at_the_same_time_end_with_one_of_them_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("edits.json");
+        let (a, b) = (vec![b'a'; 64 * 1024], vec![b'b'; 32 * 1024]);
+        std::thread::scope(|s| {
+            for bytes in [&a, &b] {
+                let dest = &dest;
+                s.spawn(move || {
+                    for _ in 0..20 {
+                        replace_file_atomic(dest, bytes).unwrap();
+                    }
+                });
+            }
+        });
+        let got = fs::read(&dest).unwrap();
+        assert!(got == a || got == b, "one of the two, never a mix ({} bytes)", got.len());
+        assert_eq!(names(dir.path()), ["edits.json"]);
+    }
+
     use super::*;
 
     fn names(dir: &Path) -> Vec<String> {
