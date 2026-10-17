@@ -327,7 +327,10 @@ component DetailRow inherits Rectangle {
             font-size: Theme.font-body;
             font-weight: 500;
             vertical-alignment: center;
-            overflow: elide;
+            // A long name takes a second line when the row has room for it, then is cut.
+            wrap: word-wrap;
+            max-lines: root.pic-h >= 40px ? 2 : 1;
+            overflow: root.pic-h >= 40px ? TextOverflow.clip : TextOverflow.elide;
             min-width: 24px;
         }
         if !root.renaming: Text {

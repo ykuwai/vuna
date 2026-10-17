@@ -140,8 +140,8 @@ fn fast_cut_of_the_middle() {
         &[],
         |_| {},
     );
-    assert_eq!(case.result.path, out.path().join("clip edit.mp4"));
-    assert_eq!(names(out.path()), ["clip edit.mp4"]);
+    assert_eq!(case.result.path, out.path().join("clip_edit.mp4"));
+    assert_eq!(names(out.path()), ["clip_edit.mp4"]);
     let v = video_of(&case.index);
     let got = span(&case.index, v);
     assert!((got - 14.0).abs() <= 2.0, "duration {got}");
@@ -196,7 +196,7 @@ fn two_separate_parts(precision: Precision, tolerance: f64) {
         &[],
         |_| {},
     );
-    assert_eq!(names(out.path()), ["clip edit.mp4"]);
+    assert_eq!(names(out.path()), ["clip_edit.mp4"]);
     let v = video_of(&case.index);
     let got = span(&case.index, v);
     assert!(
@@ -698,7 +698,7 @@ fn m2ts_keeps_its_packet_size_and_extension() {
         &[],
         |_| {},
     );
-    assert_eq!(case.result.path.file_name().unwrap(), "CLIP edit.MTS");
+    assert_eq!(case.result.path.file_name().unwrap(), "CLIP_edit.MTS");
     assert_eq!(case.result.bytes % 192, 0, "not 192 byte packets");
     assert_clean_output(&ff, &case);
     source_unchanged(&src, &before);
@@ -748,7 +748,7 @@ fn program_streams_are_written_as_mkv() {
         &[],
         |_| {},
     );
-    assert_eq!(case.result.path.file_name().unwrap(), "clip edit.mkv");
+    assert_eq!(case.result.path.file_name().unwrap(), "clip_edit.mkv");
     assert_clean_output(&ff, &case);
     source_unchanged(&src, &before);
 }
@@ -908,17 +908,17 @@ fn an_existing_name_is_never_replaced() {
     let made = long_gop(&ff, dir.path(), 10);
     let src = dir.path().join("trip.mp4");
     fs::rename(&made, &src).unwrap();
-    let existing = dir.path().join("trip edit.mp4");
+    let existing = dir.path().join("trip_edit.mp4");
     fs::write(&existing, b"precious bytes").unwrap();
     let before = fs::read(&src).unwrap();
     let case =
         try_export_with(&ff, &src, None, &[(0.0, 4.0)], Precision::Fast, &[], |_| {}).unwrap();
-    assert_eq!(case.result.path, dir.path().join("trip edit (2).mp4"));
+    assert_eq!(case.result.path, dir.path().join("trip_edit (2).mp4"));
     assert_eq!(fs::read(&existing).unwrap(), b"precious bytes");
     // And again: the next free name.
     let case =
         try_export_with(&ff, &src, None, &[(0.0, 4.0)], Precision::Fast, &[], |_| {}).unwrap();
-    assert_eq!(case.result.path, dir.path().join("trip edit (3).mp4"));
+    assert_eq!(case.result.path, dir.path().join("trip_edit (3).mp4"));
     source_unchanged(&src, &before);
     // No temporary file is left.
     assert!(
@@ -1086,7 +1086,7 @@ fn a_finished_export_leaves_only_the_new_file() {
     let mut files = names(dir.path());
     let case =
         try_export_with(&ff, &src, None, &[(0.0, 4.0)], Precision::Fast, &[], |_| {}).unwrap();
-    files.push("clip edit.mp4".into());
+    files.push("clip_edit.mp4".into());
     files.sort();
     assert_eq!(names(dir.path()), files);
     source_unchanged(&src, &before);

@@ -93,6 +93,8 @@ pub(super) struct Settings {
     /// folder"), and the one the original was last moved to after an export.
     export_dir: Lenient<String>,
     move_dir: Lenient<String>,
+    /// Whether the original is moved after an export: the next export starts the same way.
+    move_on: Lenient<bool>,
     /// The mask last set up ([`MaskLast`]).
     mask: Lenient<MaskLast>,
     /// The overlay last set up ([`OverlayLast`]).
@@ -298,6 +300,15 @@ impl Settings {
     pub fn set_move_dir(&mut self, dir: &Path) {
         self.move_dir.0 = Some(dir.to_string_lossy().into_owned());
     }
+
+    /// Whether the last export moved the original afterwards (off when never chosen).
+    pub fn move_on(&self) -> bool {
+        self.move_on.0.unwrap_or(false)
+    }
+
+    pub fn set_move_on(&mut self, on: bool) {
+        self.move_on.0 = Some(on);
+    }
 }
 
 #[cfg(test)]
@@ -414,9 +425,13 @@ mod tests {
         assert_eq!((s.export_dir(), s.move_dir()), (None, None));
         s.set_export_dir(Path::new("/media/out"));
         s.set_move_dir(Path::new("/media/done"));
+        assert!(!s.move_on());
+        s.set_move_on(true);
         let back = Settings::parse(&s.to_text());
         assert_eq!(back.export_dir(), Some(PathBuf::from("/media/out")));
         assert_eq!(back.move_dir(), Some(PathBuf::from("/media/done")));
+        assert!(back.move_on());
+        assert!(!Settings::parse(r#"{"move_on": "yes"}"#).move_on());
         assert_eq!(
             Settings::parse(r#"{"export_dir": "  ", "move_dir": 3}"#).export_dir(),
             None

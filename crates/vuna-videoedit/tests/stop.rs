@@ -174,7 +174,7 @@ fn a_finished_export_leaves_only_the_new_file() {
     assert!(result.path.exists());
     assert_eq!(
         result.path.file_name().unwrap().to_str().unwrap(),
-        "clip edit.mp4"
+        "clip_edit.mp4"
     );
     let names: Vec<String> = fs::read_dir(dir.path())
         .unwrap()

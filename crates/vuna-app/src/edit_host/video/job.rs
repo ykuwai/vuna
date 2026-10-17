@@ -264,6 +264,7 @@ pub(super) fn push_sheet(e: &mut Editor, st: &VideoEditState<'_>, detail: String
     st.set_exact_ok(e.export.exact_ok);
     st.set_reencode_all(e.export.reencode_all && e.export.exact_ok);
     st.set_strip_location(e.export.strip_location);
+    st.set_has_location(e.index.as_ref().is_some_and(|i| i.has_location()));
     let mut mb = [0f32; 3];
     let mut secs = [0f32; 3];
     if let Some(index) = &e.index {
@@ -632,6 +633,15 @@ impl App {
         } else {
             // A file may have come or gone since: the name is looked for again.
             e.export.out_name = None;
+            // Someone who moves the original after exports starts the next one that way.
+            if e.export.move_to.is_none() {
+                let s = settings::Settings::load();
+                if s.move_on()
+                    && let Some(dir) = s.move_dir().filter(|d| d.is_dir())
+                {
+                    e.export.move_to = Some(dir);
+                }
+            }
         }
         e.pushed.forget();
         self.video_edit_sync();
@@ -678,6 +688,7 @@ impl App {
     /// choose) or off.
     pub(super) fn video_edit_set_move(&mut self, on: bool) {
         if !on {
+            settings::Settings::change(|s| s.set_move_on(false));
             if let Some(e) = self.front_editor_mut() {
                 e.export.move_to = None;
                 e.pushed.forget();
@@ -687,6 +698,7 @@ impl App {
         }
         match settings::Settings::load().move_dir() {
             Some(dir) if dir.is_dir() => {
+                settings::Settings::change(|s| s.set_move_on(true));
                 if let Some(e) = self.front_editor_mut() {
                     e.export.move_to = Some(dir);
                     e.pushed.forget();
@@ -732,7 +744,10 @@ impl App {
             };
             e.export.out_name = None;
         } else {
-            settings::Settings::change(|s| s.set_move_dir(&dir));
+            settings::Settings::change(|s| {
+                s.set_move_dir(&dir);
+                s.set_move_on(true);
+            });
             e.export.move_to = Some(dir);
         }
         e.pushed.forget();
@@ -1164,13 +1179,13 @@ mod tests {
         let o = out_name(&src, "mov", dir.path(), None);
         assert_eq!(
             (o.stem.as_str(), o.file.as_str(), o.ext.as_str()),
-            ("trip edit", "trip edit.mp4", "mp4")
+            ("trip_edit", "trip_edit.mp4", "mp4")
         );
         assert_eq!((o.taken, o.problem), (false, 0));
-        std::fs::write(dir.path().join("trip edit.mp4"), b"x").unwrap();
+        std::fs::write(dir.path().join("trip_edit.mp4"), b"x").unwrap();
         assert_eq!(
             out_name(&src, "mov", dir.path(), None).file,
-            "trip edit (2).mp4"
+            "trip_edit (2).mp4"
         );
         // Typed: as it is, or numbered with a word when taken.
         let o = out_name(&src, "mov", dir.path(), Some(" For Mum "));

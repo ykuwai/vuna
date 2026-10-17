@@ -53,6 +53,9 @@ pub(super) struct Parts {
     /// The range dragged on the strip (start before end): Delete removes it, the tools act on
     /// it.
     pub(super) range: Option<(f64, f64)>,
+    /// The range was dragged from right to left: letting go brings the playhead to its start.
+    /// Dragged from left to right it stays where it is.
+    pub(super) range_backwards: bool,
     /// Only the range is playing (see [`RangePlay`]).
     pub(super) range_play: Option<RangePlay>,
     /// The edge of the range being dragged (1 the start, 2 the end); `None` while a new range
@@ -183,6 +186,7 @@ impl Editor {
     /// The range dragged on the strip, ends swapped when needed, exactly where it was dragged.
     /// A range too short to see is no range.
     pub(super) fn set_range(&mut self, a: f64, b: f64) {
+        self.parts.range_backwards = a > b;
         let (a, b) = ordered_range(a, b, self.edl.duration());
         let range = (b - a > self.frame * 0.5).then_some((a, b));
         self.parts.range_edge = None;
@@ -228,7 +232,7 @@ impl Editor {
         }
     }
 
-    /// The range dragged on the strip was let go. A new range: the playhead goes to its start.
+    /// The range dragged on the strip was let go. A new range dragged from right to left: the playhead goes to its start (from left to right it stays).
     /// Its end edge: nothing jumps, a range that plays stops at the new end. Its start edge: a
     /// range that plays starts again from the new start; otherwise the playhead goes there only
     /// when it is outside the range now. The seek and whether to play.
@@ -247,7 +251,8 @@ impl Editor {
             None => {
                 self.preview.on = false;
                 self.parts.range_play = None;
-                (Some(start), None)
+                // Dragged forward, the playhead stays; dragged back, it goes to the start.
+                (self.parts.range_backwards.then_some(start), None)
             }
             Some(2) => (None, None),
             Some(_) => match self.parts.range_play.as_mut() {
@@ -357,8 +362,8 @@ impl App {
         }
     }
 
-    /// The range was dragged or its edge moved, and let go: the playhead goes to its start (the
-    /// smaller time, whichever way it was dragged), so Play starts there.
+    /// The range was dragged or its edge moved, and let go: dragged from right to left, the
+    /// playhead goes to its start; from left to right it stays.
     pub(super) fn video_edit_range_done(&mut self) {
         let position = self.state().position;
         let paused = self.state().paused;
@@ -533,8 +538,14 @@ mod tests {
         e.set_range(10.0, 20.0);
         assert_eq!(
             e.range_released(5.0, true),
+            (None, None),
+            "a new range dragged forward: the playhead stays"
+        );
+        e.set_range(20.0, 10.0);
+        assert_eq!(
+            e.range_released(5.0, true),
             (Some(10.0), None),
-            "a new range: its start"
+            "dragged backwards: its start"
         );
         // Paused at its start: it plays from there, no seek.
         assert_eq!(e.range_play_press(10.0, true), (None, Some(true)));
@@ -600,11 +611,14 @@ mod tests {
         e.parts.range_play = None;
         e.set_range_edge(1, 14.0);
         assert_eq!(e.range_released(15.0, true), (None, None));
-        // A new range dragged: its start, and the range that played is over.
+        // A new range dragged forward: the playhead stays, and the range that played is over.
         e.range_play_press(15.0, true);
         e.set_range(30.0, 40.0);
-        assert_eq!(e.range_released(15.0, false), (Some(30.0), None));
+        assert_eq!(e.range_released(15.0, false), (None, None));
         assert!(e.parts.range_play.is_none());
+        // Dragged backwards: its start.
+        e.set_range(40.0, 30.0);
+        assert_eq!(e.range_released(15.0, false), (Some(30.0), None));
     }
 
     /// A click on an edge, without moving: the end edge changes nothing, the start edge plays a

@@ -266,6 +266,11 @@ const LOCATION_TAGS: &[&str] = &[
     "com.apple.quicktime.location.date",
 ];
 
+/// Whether the container tag `key` says where a video was recorded.
+pub(crate) fn is_location_tag(key: &str) -> bool {
+    LOCATION_TAGS.iter().any(|t| t.eq_ignore_ascii_case(key))
+}
+
 /// Puts the output options of `options` in an argument list that ends with the output file
 /// (`-metadata key=` with nothing after `=` leaves the tag out).
 pub(super) fn output_options(args: &mut Vec<OsString>, options: &crate::backend::ExportOptions) {

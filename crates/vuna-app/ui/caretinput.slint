@@ -1,0 +1,53 @@
+// A one line text field that keeps the caret in view. A plain TextInput never scrolls: in a name
+// longer than its field, the caret at the end is out of sight and the end cannot be reached. This
+// is a TextInput in a Flickable that is moved when the caret leaves the field; it forwards what
+// the pages of the app use of a TextInput (text, look, focus, select-all, the callbacks).
+
+import { Theme } from "theme.slint";
+
+export component CaretInput inherits Flickable {
+    in-out property <string> text <=> input.text;
+    in property <brush> color <=> input.color;
+    in property <length> font-size <=> input.font-size;
+    in property <int> font-weight <=> input.font-weight;
+    in property <color> selection-background-color <=> input.selection-background-color;
+    in property <color> selection-foreground-color <=> input.selection-foreground-color;
+    // What a screen reader says of the field.
+    in property <string> label;
+    out property <bool> has-focus <=> input.has-focus;
+    callback edited();
+    callback accepted();
+    callback key-pressed(KeyEvent) -> EventResult;
+    public function focus-input() {
+        input.focus();
+    }
+    public function select-all() {
+        input.select-all();
+    }
+    interactive: false;
+    content-width: max(root.width, input.preferred-width + 4px);
+    input := TextInput {
+        x: 0px;
+        width: max(root.width, self.preferred-width + 4px);
+        height: root.height;
+        single-line: true;
+        accessible-label: root.label;
+        vertical-alignment: center;
+        edited => {
+            root.edited();
+        }
+        accepted => {
+            root.accepted();
+        }
+        key-pressed(e) => {
+            return root.key-pressed(e);
+        }
+        cursor-position-changed(p) => {
+            if p.x + root.content-x < 0px {
+                root.content-x = -p.x;
+            } else if p.x + root.content-x > root.width - 4px {
+                root.content-x = min(0px, root.width - 4px - p.x);
+            }
+        }
+    }
+}

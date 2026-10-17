@@ -474,11 +474,11 @@ export component RecentCard inherits Rectangle {
         color: Theme.text;
         font-size: Theme.font-body;
         font-weight: 500;
-        // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
-        // ellipsis after every font run of the last line when the lines below are dropped,
-        // which shows as dots wherever Japanese meets Latin.
-        wrap: no-wrap;
-        overflow: elide;
+        // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
+        // every font run of the last line, wherever Japanese meets Latin.
+        wrap: word-wrap;
+        max-lines: 2;
+        overflow: clip;
     }
     if root.show-text && root.renaming: RenameField {
         path: root.item.path;
@@ -565,11 +565,11 @@ export component RelatedRow inherits Rectangle {
                 color: Theme.text;
                 font-size: Theme.font-body;
                 font-weight: 500;
-                // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
-                // ellipsis after every font run of the last line when the lines below are dropped,
-                // which shows as dots wherever Japanese meets Latin.
-                wrap: no-wrap;
-                overflow: elide;
+                // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
+                // every font run of the last line, wherever Japanese meets Latin.
+                wrap: word-wrap;
+                max-lines: 2;
+                overflow: clip;
             }
             if root.renaming: RenameField {
                 path: root.item.path;
@@ -656,7 +656,7 @@ export component CardGrid inherits Rectangle {
     out property <int> columns: CardLayout.columns(self.width);
     property <length> card-width: CardLayout.card-width(self.width, self.columns);
     property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
-    property <length> card-height: self.card-width * 9 / 16 + 64px;
+    property <length> card-height: self.card-width * 9 / 16 + 84px;
     // With `whole-rows` a last row that would be part empty is left out, but never below
     // `min-shown` cards (Home's recently watched: two full rows when there is the history for them).
     in property <bool> whole-rows;
@@ -935,11 +935,11 @@ export component SearchRow inherits Rectangle {
                 color: Theme.text;
                 font-size: Theme.font-title;
                 font-weight: 500;
-                // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
-                // ellipsis after every font run of the last line when the lines below are dropped,
-                // which shows as dots wherever Japanese meets Latin.
-                wrap: no-wrap;
-                overflow: elide;
+                // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
+                // every font run of the last line, wherever Japanese meets Latin.
+                wrap: word-wrap;
+                max-lines: 2;
+                overflow: clip;
             }
             HorizontalLayout {
                 spacing: Theme.gap-s;
