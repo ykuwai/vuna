@@ -14,6 +14,75 @@ pub const MIN_SEGMENT: f64 = 0.005;
 /// How many steps undo remembers.
 pub const UNDO_DEPTH: usize = 200;
 
+/// An end of the video, trimmed by dragging it ([`EditList::trim_to`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrimEdge {
+    Start,
+    End,
+}
+
+/// `segments` (covering `[0, duration)`) with the run of removed segments at the end moved to
+/// start at `t`: inward more is removed, outward what that run held comes back as the kept part
+/// before it went on. Parts removed elsewhere stay as they are, also when the drag crosses them
+/// and comes back. A `t` within [`MIN_SEGMENT`] of a boundary (or an end) is taken as that one.
+fn trimmed_end(segments: &[Segment], duration: f64, t: f64) -> Vec<Segment> {
+    let mut t = t.clamp(0.0, duration);
+    if let Some(b) = segments
+        .iter()
+        .map(|s| s.start)
+        .chain([duration])
+        .find(|b| (b - t).abs() < MIN_SEGMENT)
+    {
+        t = b;
+    }
+    // Where the removed run at the end starts now (`duration` when the end is kept).
+    let run = segments
+        .iter()
+        .rev()
+        .take_while(|s| !s.kept)
+        .last()
+        .map_or(duration, |s| s.start);
+    let mut out: Vec<Segment> = Vec::new();
+    if t <= run {
+        for s in segments.iter().filter(|s| s.start < t) {
+            out.push(Segment {
+                end: s.end.min(t),
+                ..*s
+            });
+        }
+    } else {
+        out.extend(segments.iter().filter(|s| s.start < run).copied());
+        match out.last_mut() {
+            Some(last) => last.end = t,
+            None => out.push(Segment::kept(0.0, t)),
+        }
+    }
+    if t < duration {
+        match out.last_mut() {
+            Some(last) if !last.kept => last.end = duration,
+            _ => out.push(Segment {
+                start: t,
+                end: duration,
+                kept: false,
+            }),
+        }
+    }
+    out
+}
+
+/// `segments` seen from the other end (`[a, b)` becomes `[duration - b, duration - a)`).
+fn mirrored(segments: &[Segment], duration: f64) -> Vec<Segment> {
+    segments
+        .iter()
+        .rev()
+        .map(|s| Segment {
+            start: duration - s.end,
+            end: duration - s.start,
+            kept: s.kept,
+        })
+        .collect()
+}
+
 /// `[start, end)` in media seconds.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Segment {
@@ -502,6 +571,51 @@ impl EditList {
         changed.then_some(found).flatten()
     }
 
+    /// Where the video starts or ends once its trimmed ends are left out: the end of the run of
+    /// removed parts at the start (0 when the start is kept), the start of the one at the end
+    /// (the duration when the end is kept).
+    pub fn trim_bound(&self, edge: TrimEdge) -> f64 {
+        match edge {
+            TrimEdge::Start => self
+                .segments
+                .iter()
+                .take_while(|s| !s.kept)
+                .last()
+                .map_or(0.0, |s| s.end),
+            TrimEdge::End => self
+                .segments
+                .iter()
+                .rev()
+                .take_while(|s| !s.kept)
+                .last()
+                .map_or(self.duration, |s| s.start),
+        }
+    }
+
+    /// An end of the video dragged to `t` during a drag that began with
+    /// [`EditList::checkpoint`]: the trimmed part at that end (the run of removed parts there)
+    /// now reaches to `t`, worked out from the edit as it was at the press, so dragging back
+    /// gives back what was there (also parts removed before, crossed on the way). The whole drag
+    /// is the checkpoint's one undo step. `false` (and nothing changes) without a checkpoint.
+    pub fn trim_to(&mut self, edge: TrimEdge, t: f64) -> bool {
+        if self.held.is_none() {
+            return false;
+        }
+        let Some(base) = self.undo.last().map(|s| s.segments.clone()) else {
+            return false;
+        };
+        let d = self.duration;
+        let next = match edge {
+            TrimEdge::End => trimmed_end(&base, d, t),
+            TrimEdge::Start => mirrored(&trimmed_end(&mirrored(&base, d), d, d - t), d),
+        };
+        if next == self.segments {
+            return false;
+        }
+        self.segments = next;
+        true
+    }
+
     /// Back to one kept segment, as one undo step (the sound stays as it is).
     pub fn reset(&mut self) -> bool {
         if self.segments.len() == 1 && self.segments[0].kept {
@@ -615,6 +729,77 @@ impl EditList {
                 .find(|s| s.kept)
                 .map_or(self.duration, |s| s.start),
         )
+    }
+}
+
+#[cfg(test)]
+mod trim_tests {
+    use super::*;
+
+    fn kept_of(e: &EditList) -> Vec<(f64, f64)> {
+        e.kept_ranges()
+    }
+
+    #[test]
+    fn an_end_dragged_in_and_out_again_is_one_step() {
+        let mut e = EditList::new(10.0);
+        // Nothing happens without a drag.
+        assert!(!e.trim_to(TrimEdge::End, 8.0));
+        e.checkpoint();
+        assert!(e.trim_to(TrimEdge::End, 7.0));
+        assert_eq!(kept_of(&e), vec![(0.0, 7.0)]);
+        assert_eq!(e.trim_bound(TrimEdge::End), 7.0);
+        // Back out past where it was: the end comes back.
+        assert!(e.trim_to(TrimEdge::End, 9.0));
+        assert_eq!(kept_of(&e), vec![(0.0, 9.0)]);
+        assert!(!e.drop_checkpoint_if_unchanged());
+        assert_eq!(e.undo_steps(), 1);
+        assert!(e.undo());
+        assert_eq!(kept_of(&e), vec![(0.0, 10.0)]);
+        // A drag let go where it began leaves no step.
+        e.checkpoint();
+        e.trim_to(TrimEdge::End, 6.0);
+        e.trim_to(TrimEdge::End, 10.0);
+        assert!(e.drop_checkpoint_if_unchanged());
+        assert!(e.can_redo(), "Redo is still there");
+    }
+
+    #[test]
+    fn a_trimmed_end_moves_its_cut_and_keeps_the_other_parts() {
+        let mut e = EditList::new(10.0);
+        e.remove_range(4.0, 5.0);
+        e.remove_range(8.0, 10.0);
+        assert_eq!(e.trim_bound(TrimEdge::End), 8.0);
+        e.checkpoint();
+        // Dragged out: the removed end gets shorter.
+        e.trim_to(TrimEdge::End, 9.0);
+        assert_eq!(kept_of(&e), vec![(0.0, 4.0), (5.0, 9.0)]);
+        // In across the part removed in the middle, then back: that part is still removed.
+        e.trim_to(TrimEdge::End, 3.0);
+        assert_eq!(kept_of(&e), vec![(0.0, 3.0)]);
+        e.trim_to(TrimEdge::End, 6.0);
+        assert_eq!(kept_of(&e), vec![(0.0, 4.0), (5.0, 6.0)]);
+        // Inside the removed middle part: it runs on to the end.
+        e.trim_to(TrimEdge::End, 4.5);
+        assert_eq!(kept_of(&e), vec![(0.0, 4.0)]);
+        // Next to a boundary: it snaps to it, no sliver.
+        e.trim_to(TrimEdge::End, 5.002);
+        assert_eq!(kept_of(&e), vec![(0.0, 4.0)]);
+        assert!(e.segments().windows(2).all(|w| w[0].end == w[1].start));
+    }
+
+    #[test]
+    fn the_start_is_trimmed_the_same_way() {
+        let mut e = EditList::new(10.0);
+        e.remove_range(0.0, 1.0);
+        assert_eq!(e.trim_bound(TrimEdge::Start), 1.0);
+        e.checkpoint();
+        e.trim_to(TrimEdge::Start, 2.5);
+        assert_eq!(kept_of(&e), vec![(2.5, 10.0)]);
+        e.trim_to(TrimEdge::Start, 0.0);
+        assert_eq!(kept_of(&e), vec![(0.0, 10.0)]);
+        let s = e.segments();
+        assert_eq!((s.first().unwrap().start, s.last().unwrap().end), (0.0, 10.0));
     }
 }
 

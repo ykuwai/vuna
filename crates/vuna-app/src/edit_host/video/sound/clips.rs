@@ -58,6 +58,7 @@ impl Editor {
     /// left, the pointer was taken away), as the release would.
     pub(in crate::edit_host::video) fn end_drags(&mut self) {
         self.end_mask_drag();
+        self.end_trim();
         if self.sound.drag.is_some() {
             self.release_clip();
             self.sound.stamp += 1;

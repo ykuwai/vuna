@@ -6374,3 +6374,12 @@ msgstr "声が映像と少しずれるときは、録音の位置を前後にず
 msgctxt "SoundSettings"
 msgid "{0} (not connected)"
 msgstr "{0} (未接続)"
+
+
+msgctxt "TrimHandle"
+msgid "Drag to trim the end"
+msgstr "ドラッグして末尾を削る"
+
+msgctxt "TrimHandle"
+msgid "Drag to trim the start"
+msgstr "ドラッグして冒頭を削る"

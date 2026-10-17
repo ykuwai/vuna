@@ -163,6 +163,14 @@ export global VideoEditState {
     // that edge's, so letting go never counts as a new range.
     callback range-edge-pressed(int);
     callback range-done();
+    // The ends of the picture's lane: where the video starts and ends once its trimmed ends
+    // are left out (seconds), and the drag of one of them (1 the start, 2 the end) to trim it:
+    // pressed, at this second, let go (one undo step).
+    in property <float> trim-start: 0;
+    in property <float> trim-end: 1;
+    callback trim-press(int);
+    callback trim-drag(float);
+    callback trim-done();
     // Plays the dragged range with the picture as it is, from its start to its end.
     callback play-range();
     // The view's left edge moved to this second (the bar under the strip).
@@ -780,6 +788,45 @@ component RangeEdge inherits TouchArea {
     }
 }
 
+// An end of the picture's lane, taken to trim the video there: its place follows the pointer as
+// the range's edges do. A thin grip shows it under the pointer.
+component TrimHandle inherits TouchArea {
+    in property <int> edge;
+    in property <length> edge-x;
+    callback to(length);
+    property <bool> active;
+    property <length> grab;
+    mouse-cursor: MouseCursor.ew-resize;
+    pointer-event(e) => {
+        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            root.active = true;
+            root.grab = root.x + root.mouse-x - root.edge-x;
+            VideoEditState.trim-press(root.edge);
+        }
+        if root.active && ((e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel) {
+            root.active = false;
+            VideoEditState.trim-done();
+            KeyFocus.focus();
+        }
+    }
+    moved => {
+        if self.pressed && root.active {
+            root.to(root.x + root.mouse-x - root.grab);
+        }
+    }
+    Rectangle {
+        x: root.edge-x - root.x - 2px;
+        width: 4px;
+        border-radius: 2px;
+        background: Theme.over-fg;
+        opacity: root.has-hover || root.pressed ? 0.9 : 0;
+    }
+    Tip {
+        hover: root.has-hover && !root.pressed;
+        text: root.edge == 1 ? @tr("Drag to trim the start") : @tr("Drag to trim the end");
+    }
+}
+
 // A handle dragged to set a length: the length at the press plus how far the pointer went
 // (`sign` -1 when dragging up or left makes it longer). Let go to keep it, a double click for the
 // default.
@@ -1191,6 +1238,22 @@ component EditStrip inherits Rectangle {
         height: root.tracks-h;
         background: Theme.accent;
         opacity: 0.85;
+    }
+
+    // The ends of the picture's lane: dragged in, they trim the video (the part left out is
+    // hatched at once); near the playhead they stop on it.
+    for edge in VideoEditState.ready && VideoSoundState.rec-stage == 0 ? [1, 2] : []: TrimHandle {
+        property <float> at: edge == 1 ? VideoEditState.trim-start : VideoEditState.trim-end;
+        edge: edge;
+        visible: self.at >= VideoEditState.view-start && self.at <= VideoEditState.view-end;
+        x: root.x-of(self.at) - (edge == 1 ? 2px : 8px);
+        y: 0;
+        width: 10px;
+        height: root.picture-h;
+        edge-x: root.x-of(self.at);
+        to(px) => {
+            VideoEditState.trim-drag(abs(px - root.x-of(VideoEditState.position)) < 6px ? VideoEditState.position : root.t-of(px));
+        }
     }
 
     // The edges of the dragged range, to fine-tune where it starts and ends.
