@@ -61,9 +61,20 @@ pub(super) struct Settings {
     head_w: Lenient<f64>,
     /// What the picture shows after the end of the video (`TailMode::as_str`).
     tail: Lenient<String>,
+    /// The folder an export was last saved to when it was not the original's ("Use the last
+    /// folder"), and the one the original was last moved to after an export.
+    export_dir: Lenient<String>,
+    move_dir: Lenient<String>,
     /// Keys of a newer vuna, kept as they are.
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// A folder kept as text, `None` when empty.
+fn folder(text: Option<&str>) -> Option<PathBuf> {
+    text.map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(PathBuf::from)
 }
 
 /// A length in px, or `None` for the default (0 or less, not a number).
@@ -209,6 +220,24 @@ impl Settings {
     pub fn set_tail(&mut self, mode: TailMode) {
         self.tail.0 = Some(mode.as_str().to_string());
     }
+
+    /// The last folder an export went to (other than the original's), if any.
+    pub fn export_dir(&self) -> Option<PathBuf> {
+        folder(self.export_dir.0.as_deref())
+    }
+
+    pub fn set_export_dir(&mut self, dir: &Path) {
+        self.export_dir.0 = Some(dir.to_string_lossy().into_owned());
+    }
+
+    /// The last folder the original was moved to after an export, if any.
+    pub fn move_dir(&self) -> Option<PathBuf> {
+        folder(self.move_dir.0.as_deref())
+    }
+
+    pub fn set_move_dir(&mut self, dir: &Path) {
+        self.move_dir.0 = Some(dir.to_string_lossy().into_owned());
+    }
 }
 
 #[cfg(test)]
@@ -266,6 +295,18 @@ mod tests {
             Settings::parse(r#"{"audio_delay_ms": 120.4}"#).delay_ms(),
             120.0
         );
+    }
+
+    #[test]
+    fn the_export_folders_are_remembered() {
+        let mut s = Settings::default();
+        assert_eq!((s.export_dir(), s.move_dir()), (None, None));
+        s.set_export_dir(Path::new("/media/out"));
+        s.set_move_dir(Path::new("/media/done"));
+        let back = Settings::parse(&s.to_text());
+        assert_eq!(back.export_dir(), Some(PathBuf::from("/media/out")));
+        assert_eq!(back.move_dir(), Some(PathBuf::from("/media/done")));
+        assert_eq!(Settings::parse(r#"{"export_dir": "  ", "move_dir": 3}"#).export_dir(), None);
     }
 
     #[test]

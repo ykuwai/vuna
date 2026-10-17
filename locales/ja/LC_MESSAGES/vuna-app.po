@@ -6383,3 +6383,92 @@ msgstr "ドラッグして末尾を削る"
 msgctxt "TrimHandle"
 msgid "Drag to trim the start"
 msgstr "ドラッグして冒頭を削る"
+
+
+msgctxt "ExportSheet"
+msgid "A copy is written as {0} in {1}. The original is never changed or overwritten."
+msgstr "{1} に {0} として書き出します。元の動画は変更も上書きもされません。"
+
+msgctxt "ExportSheet"
+msgid "A file with this name is there already: a number is added ({0})."
+msgstr "同じ名前のファイルがあるため、番号を付けます ({0})。"
+
+msgctxt "ExportSheet"
+msgid "After exporting, move the original to another folder"
+msgstr "書き出し後に元の動画を別のフォルダへ移動"
+
+msgctxt "ExportSheet"
+msgid "Another folder…"
+msgstr "別のフォルダ…"
+
+msgctxt "ExportSheet"
+msgid "Choose…"
+msgstr "選択…"
+
+msgctxt "ExportSheet"
+msgid "File name"
+msgstr "ファイル名"
+
+msgctxt "ExportSheet"
+msgid "Only the original video moves (with its edit), once the export went well. You are asked first."
+msgstr "書き出しが成功したときだけ、元の動画 (編集内容ごと) を移動します。移動の前に確認します。"
+
+msgctxt "ExportSheet"
+msgid "Same folder as the original"
+msgstr "元の動画と同じフォルダ"
+
+msgctxt "ExportSheet"
+msgid "Save to"
+msgstr "保存先"
+
+msgctxt "ExportSheet"
+msgid "The last folder"
+msgstr "前回のフォルダ"
+
+msgctxt "ExportSheet"
+msgid "This cannot be a file name."
+msgstr "この名前はファイル名に使えません。"
+
+msgctxt "ExportSheet"
+msgid "To {0}, with its edit. Asked first, and only when the export went well. Nothing is replaced there."
+msgstr "{0} へ編集内容ごと移動します。書き出しが成功したときだけ、確認してから移動します。移動先のファイルが置き換わることはありません。"
+
+msgctxt "ExportSheet"
+msgid "{0} cannot be written to. Choose another folder."
+msgstr "{0} には書き込めません。別のフォルダを選んでください。"
+
+msgctxt "ExportSheet"
+msgid "{0} is not there."
+msgstr "{0} が見つかりません。"
+
+msgctxt "MoveOriginalConfirm"
+msgid "From: {0}"
+msgstr "移動元 {0}"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Keep it here"
+msgstr "移動しない"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Move"
+msgstr "移動"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Move the original?"
+msgstr "元の動画を移動しますか？"
+
+msgctxt "MoveOriginalConfirm"
+msgid "The original video moves, with its edit (its cuts and recordings). The new file stays where it was made. Nothing is deleted or replaced."
+msgstr "元の動画を編集内容 (カットと録音) ごと移動します。書き出したファイルはそのままです。削除や置き換えは行いません。"
+
+msgctxt "MoveOriginalConfirm"
+msgid "To: {0}"
+msgstr "移動先 {0}"
+
+msgctxt "Strings"
+msgid "The original was moved to {0}, with its edit"
+msgstr "元の動画を編集内容ごと {0} へ移動しました"
+
+msgctxt "Strings"
+msgid "The original was not moved and is where it was ({0})"
+msgstr "元の動画は移動せず、元の場所にあります ({0})"

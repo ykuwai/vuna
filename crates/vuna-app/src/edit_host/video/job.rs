@@ -87,7 +87,115 @@ pub(super) struct Export {
     pub(super) for_edits: u64,
     /// The name the export will get, looked for once (it asks the folder about each name it
     /// tries) until an export starts or ends.
-    pub(super) out_name: Option<String>,
+    pub(super) out_name: Option<OutName>,
+    /// Where the new file goes (the sheet's "Save to").
+    pub(super) dest: Dest,
+    /// The name typed in the sheet, without the extension (`None`: the proposed one).
+    pub(super) typed: Option<String>,
+    /// After an export that went well the original moves to this folder (off: `None`), once
+    /// the user agreed to what will move (`move_ask`: the video, from and to).
+    pub(super) move_to: Option<PathBuf>,
+    pub(super) move_ask: Option<(PathBuf, PathBuf)>,
+}
+
+/// Where the export's file goes: next to the original (the default), in the folder used last
+/// time, or in one chosen now.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) enum Dest {
+    #[default]
+    Same,
+    Last(PathBuf),
+    Chosen(PathBuf),
+}
+
+/// What the sheet says of the new file before it is made.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct OutName {
+    pub(super) dir: PathBuf,
+    /// The name in the field, without the extension (typed, or proposed).
+    pub(super) stem: String,
+    pub(super) ext: String,
+    /// The name the file will get (with the next number when the typed one is taken).
+    pub(super) file: String,
+    /// The typed name is taken: a number is added.
+    pub(super) taken: bool,
+    /// 0 fine, 1 the folder is not there, 2 it cannot be written to, 3 the typed name cannot
+    /// be a file name.
+    pub(super) problem: i32,
+}
+
+/// The new file of an export of `source` (ffprobe's `format`) into `dir`, named `typed` (or
+/// the first free name of a cut). Looks at the folder, never writes to it.
+pub(super) fn out_name(source: &Path, format: &str, dir: &Path, typed: Option<&str>) -> OutName {
+    let container = naming::container_for(source, format);
+    let ext = container.extension.clone();
+    let free = |name: &dyn Fn(u32) -> String| {
+        (1..10_000)
+            .find(|&n| dir.join(name(n)).symlink_metadata().is_err())
+            .unwrap_or(1)
+    };
+    let problem = match std::fs::metadata(dir) {
+        Ok(m) if m.is_dir() && m.permissions().readonly() => 2,
+        Ok(m) if m.is_dir() => 0,
+        _ => 1,
+    };
+    let typed = typed.map(str::trim).filter(|t| !t.is_empty());
+    let probe = Path::new("x").with_extension(&ext);
+    match typed {
+        Some(t) => {
+            let ok = crate::app::renamed_file_name(&probe, t, cfg!(windows)).is_ok();
+            let n = free(&|n| naming::named_file(t, &ext, n));
+            OutName {
+                dir: dir.to_path_buf(),
+                stem: t.to_string(),
+                file: naming::named_file(t, &ext, n),
+                taken: n > 1,
+                problem: if problem == 0 && !ok { 3 } else { problem },
+                ext,
+            }
+        }
+        None => {
+            let stem = source
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let n = free(&|n| naming::cut_file_name(&stem, &ext, n));
+            let file = naming::cut_file_name(&stem, &ext, n);
+            OutName {
+                dir: dir.to_path_buf(),
+                stem: file
+                    .strip_suffix(&format!(".{ext}"))
+                    .unwrap_or(&file)
+                    .to_string(),
+                file,
+                taken: false,
+                problem,
+                ext,
+            }
+        }
+    }
+}
+
+/// Where the original goes after the export: `dir` under its own name, or the next free one
+/// (`name (2).ext`); nothing there is replaced.
+pub(super) fn moved_to(original: &Path, dir: &Path) -> PathBuf {
+    let stem = original
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = original
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned());
+    let name = |n: u32| match (&ext, n) {
+        (Some(e), 1) => format!("{stem}.{e}"),
+        (None, 1) => stem.clone(),
+        (Some(e), n) => format!("{stem} ({n}).{e}"),
+        (None, n) => format!("{stem} ({n})"),
+    };
+    (1..10_000)
+        .map(|n| dir.join(name(n)))
+        .find(|p| p.symlink_metadata().is_err())
+        .unwrap_or_else(|| dir.join(name(1)))
 }
 
 impl Default for Export {
@@ -105,6 +213,10 @@ impl Default for Export {
             job: Job::Idle,
             for_edits: 0,
             out_name: None,
+            dest: Dest::Same,
+            typed: None,
+            move_to: None,
+            move_ask: None,
         }
     }
 }
@@ -153,20 +265,52 @@ pub(super) fn push_sheet(e: &mut Editor, st: &VideoEditState<'_>, detail: String
     st.set_est_mb(ModelRc::new(VecModel::from(mb.to_vec())));
     st.set_est_secs(ModelRc::new(VecModel::from(secs.to_vec())));
     st.set_max_parts(PlanOptions::default().max_ranges as i32);
+    if e.export.out_name.is_none() {
+        e.export.out_name = Some(output_name(e));
+    }
+    let out = e.export.out_name.clone().expect("just set");
     let out_name = match &e.export.job {
         Job::Done(r) => r
             .path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
-        _ => {
-            if e.export.out_name.is_none() {
-                e.export.out_name = Some(output_name(e));
-            }
-            e.export.out_name.clone().unwrap_or_default()
-        }
+        _ => out.file.clone(),
     };
     st.set_out_name(out_name.into());
+    // Where it goes and under which name (More options), and what happens to the original.
+    st.set_dest_kind(match e.export.dest {
+        Dest::Same => 0,
+        Dest::Last(_) => 1,
+        Dest::Chosen(_) => 2,
+    });
+    st.set_dest_dir(out.dir.to_string_lossy().into_owned().into());
+    st.set_last_dir(
+        settings::Settings::load()
+            .export_dir()
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .into(),
+    );
+    st.set_out_stem(out.stem.into());
+    st.set_out_ext(format!(".{}", out.ext).into());
+    st.set_out_named(e.export.typed.is_some());
+    st.set_out_taken(out.taken);
+    st.set_out_problem(out.problem);
+    st.set_move_on(e.export.move_to.is_some());
+    st.set_move_dir(
+        e.export
+            .move_to
+            .as_ref()
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .into(),
+    );
+    let (from, to) = e.export.move_ask.clone().unzip();
+    let text = |p: Option<PathBuf>| p.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    st.set_move_confirm_open(from.is_some());
+    st.set_move_from(text(from).into());
+    st.set_move_to(text(to).into());
     let (job, (job_error, job_detail)) = (e.export.job.state(), e.export.job.error());
     let problems = match &e.export.job {
         Job::Done(r) => problem_rows(&r.report.problems),
@@ -249,6 +393,12 @@ pub(super) fn poll_job(e: &mut Editor) -> bool {
             if e.edits == e.export.for_edits {
                 e.remember_export(&r.path);
             }
+            // The original moves only after an export that went well, once the user agreed.
+            if r.report.ok()
+                && let Some(dir) = &e.export.move_to
+            {
+                e.export.move_ask = Some((e.path.clone(), moved_to(&e.path, dir)));
+            }
             Job::Done(r)
         }
         Err(ExportError::Cancelled) => Job::Cancelled,
@@ -272,20 +422,18 @@ pub(super) fn cut_points_text(points: &[f64]) -> String {
     text.join(", ")
 }
 
-/// The name the export will get: the first free one next to the source.
-pub(super) fn output_name(e: &Editor) -> String {
+/// The folder the export goes to.
+pub(super) fn out_dir(e: &Editor) -> PathBuf {
+    match &e.export.dest {
+        Dest::Same => naming::default_dir(&e.path),
+        Dest::Last(d) | Dest::Chosen(d) => d.clone(),
+    }
+}
+
+/// The name the export will get: the first free one in its folder.
+pub(super) fn output_name(e: &Editor) -> OutName {
     let format = e.index.as_ref().map_or("", |i| i.format_name.as_str());
-    let container = naming::container_for(&e.path, format);
-    let stem = e
-        .path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let dir = naming::default_dir(&e.path);
-    (1..100)
-        .map(|n| naming::cut_file_name(&stem, &container.extension, n))
-        .find(|name| !dir.join(name).exists())
-        .unwrap_or_else(|| naming::cut_file_name(&stem, &container.extension, 1))
+    out_name(&e.path, format, &out_dir(e), e.export.typed.as_deref())
 }
 
 /// What the check after exporting found, one row per finding: `kind` picks the sentence in the
@@ -474,6 +622,142 @@ impl App {
         self.video_edit_sync();
     }
 
+    /// "Save to": the original's folder (0) or the one used last time (1). Choosing another
+    /// is [`App::video_edit_browse_folder`].
+    pub(super) fn video_edit_set_dest(&mut self, kind: i32) {
+        let last = settings::Settings::load().export_dir();
+        if let Some(e) = self.front_editor_mut()
+            && !e.exporting()
+        {
+            e.export.dest = match (kind, last) {
+                (1, Some(dir)) => Dest::Last(dir),
+                _ => Dest::Same,
+            };
+            e.export.out_name = None;
+            e.pushed.forget();
+        }
+        self.video_edit_sync();
+    }
+
+    /// The name field of the sheet: the name the file will get (empty: the proposed one).
+    pub(super) fn video_edit_set_out_stem(&mut self, text: &str) {
+        if let Some(e) = self.front_editor_mut()
+            && !e.exporting()
+        {
+            let proposed = e.export.out_name.as_ref().filter(|_| e.export.typed.is_none());
+            let text = text.trim();
+            // Back to what was proposed, or emptied: the proposed name again.
+            e.export.typed = (!text.is_empty() && proposed.is_none_or(|p| p.stem != text))
+                .then(|| text.to_string());
+            e.export.out_name = None;
+            e.pushed.forget();
+        }
+        self.video_edit_sync();
+    }
+
+    /// "After exporting, move the original": on (with the folder last used, or one to
+    /// choose) or off.
+    pub(super) fn video_edit_set_move(&mut self, on: bool) {
+        if !on {
+            if let Some(e) = self.front_editor_mut() {
+                e.export.move_to = None;
+                e.pushed.forget();
+            }
+            self.video_edit_sync();
+            return;
+        }
+        match settings::Settings::load().move_dir() {
+            Some(dir) if dir.is_dir() => {
+                if let Some(e) = self.front_editor_mut() {
+                    e.export.move_to = Some(dir);
+                    e.pushed.forget();
+                }
+                self.video_edit_sync();
+            }
+            _ => self.video_edit_browse_folder(1),
+        }
+    }
+
+    /// The folder dialog for where the export goes (0) or where the original moves (1); the
+    /// answer is picked up on a later sync ([`App::pick_up_folder`]).
+    pub(super) fn video_edit_browse_folder(&self, what: u8) {
+        let slot = self.slot().folder_browsed.clone();
+        let (dialog, parent) = crate::dialog::parented(&self.ui(), rfd::AsyncFileDialog::new());
+        let future = dialog.pick_folder();
+        crate::dialog::raise_when_shown(parent);
+        let weak = self.ui.clone();
+        crate::spawn::named("vuna-folder-dialog", move || {
+            if let Some(dir) = pollster::block_on(future) {
+                *slot.locked() = Some((what, dir.path().to_path_buf()));
+                crate::app::notify::tick(&weak);
+            }
+        });
+    }
+
+    /// A folder chosen in the dialog of [`App::video_edit_browse_folder`].
+    pub(super) fn pick_up_folder(&mut self) {
+        let Some((what, dir)) = self.slot().folder_browsed.locked().take() else {
+            return;
+        };
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        if e.exporting() {
+            return;
+        }
+        if what == 0 {
+            e.export.dest = if Some(dir.as_path()) == e.path.parent() {
+                Dest::Same
+            } else {
+                Dest::Chosen(dir)
+            };
+            e.export.out_name = None;
+        } else {
+            settings::Settings::change(|s| s.set_move_dir(&dir));
+            e.export.move_to = Some(dir);
+        }
+        e.pushed.forget();
+    }
+
+    /// "Move" in the question after the export: the original goes to its folder as a rename
+    /// does (its edit and takes with it); a move the system refuses leaves it where it was.
+    pub(super) fn video_edit_move_yes(&mut self) {
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        let Some((from, _)) = e.export.move_ask.take() else {
+            return;
+        };
+        let Some(dir) = e.export.move_to.take() else {
+            return;
+        };
+        e.pushed.forget();
+        // Worked out again: a file may have come since the question opened.
+        let to = moved_to(&from, &dir);
+        match self.move_file(&from, &to) {
+            Ok(to) => self.say(Note::Moved(
+                to.parent()
+                    .map(|d| d.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            )),
+            Err(err) => {
+                let why = self.rename_error_text(&err);
+                self.say(Note::NotMoved(why));
+            }
+        }
+        self.video_edit_sync();
+    }
+
+    /// "Keep it here", Esc: nothing moves.
+    pub(super) fn video_edit_move_no(&mut self) {
+        if let Some(e) = self.front_editor_mut() {
+            e.export.move_ask = None;
+            e.export.move_to = None;
+            e.pushed.forget();
+        }
+        self.video_edit_sync();
+    }
+
     /// The advanced choice of the export sheet: leave the location tags out of the result.
     pub(super) fn video_edit_strip_location(&mut self, on: bool) {
         if let Some(e) = self.front_editor_mut()
@@ -557,12 +841,25 @@ impl App {
                 return;
             }
         };
+        // The folder must be there and writable, and a typed name a file name: said in the
+        // sheet, no export.
+        let out = output_name(e);
+        if out.problem != 0 {
+            e.export.out_name = Some(out);
+            e.export.sheet_open = true;
+            self.video_edit_sync();
+            return;
+        }
+        let dest_dir = (e.export.dest != Dest::Same).then(|| out.dir.clone());
+        if let Some(dir) = &dest_dir {
+            settings::Settings::change(|s| s.set_export_dir(dir));
+        }
         let request = ExportRequest {
             source: e.path.clone(),
             index,
             plan: planned,
-            dest_dir: None,
-            dest_name: None,
+            dest_dir,
+            dest_name: e.export.typed.clone(),
             temps: new_ledger(),
         };
         // An eject waits for the export (see `volumes::pending_work`): the guard lives in the
@@ -670,6 +967,15 @@ impl App {
     pub fn video_edit_confirm_key(&mut self, text: &str) -> bool {
         use slint::platform::Key;
         if self.keep_confirm_key(text) {
+            return true;
+        }
+        // The question before the original moves: Esc and Enter keep it where it is (Move is
+        // pressed with the pointer).
+        if self.front_editor().is_some_and(|e| e.export.move_ask.is_some()) {
+            let is = |k: Key| text == SharedString::from(k).as_str();
+            if is(Key::Escape) || is(Key::Return) {
+                self.video_edit_move_no();
+            }
             return true;
         }
         if self.slot().confirm.is_none() {
@@ -842,6 +1148,59 @@ mod tests {
 
     /// The sheet holds the only Stop of a running export: a panel opening over it (a volume
     /// slider by hover, a chosen mask) never puts it away.
+    #[test]
+    fn the_new_files_name_and_folder_are_the_users_and_never_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("trip.mp4");
+        std::fs::write(&src, b"v").unwrap();
+        // Proposed: a cut's name, the next number when taken.
+        let o = out_name(&src, "mov", dir.path(), None);
+        assert_eq!((o.stem.as_str(), o.file.as_str(), o.ext.as_str()), ("trip edit", "trip edit.mp4", "mp4"));
+        assert_eq!((o.taken, o.problem), (false, 0));
+        std::fs::write(dir.path().join("trip edit.mp4"), b"x").unwrap();
+        assert_eq!(out_name(&src, "mov", dir.path(), None).file, "trip edit (2).mp4");
+        // Typed: as it is, or numbered with a word when taken.
+        let o = out_name(&src, "mov", dir.path(), Some(" For Mum "));
+        assert_eq!((o.file.as_str(), o.taken), ("For Mum.mp4", false));
+        std::fs::write(dir.path().join("For Mum.mp4"), b"x").unwrap();
+        let o = out_name(&src, "mov", dir.path(), Some("For Mum"));
+        assert_eq!((o.file.as_str(), o.taken), ("For Mum (2).mp4", true));
+        // Not a file name, a folder that is not there.
+        assert_eq!(out_name(&src, "mov", dir.path(), Some("a/b")).problem, 3);
+        assert_eq!(out_name(&src, "mov", &dir.path().join("gone"), None).problem, 1);
+    }
+
+    #[test]
+    fn the_original_moves_under_a_free_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("trip.mp4");
+        let to = dir.path().join("done");
+        std::fs::create_dir(&to).unwrap();
+        assert_eq!(moved_to(&src, &to), to.join("trip.mp4"));
+        std::fs::write(to.join("trip.mp4"), b"x").unwrap();
+        assert_eq!(moved_to(&src, &to), to.join("trip (2).mp4"));
+    }
+
+    #[test]
+    fn only_an_export_that_went_well_asks_to_move_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        let done = dir.path().join("done");
+        std::fs::create_dir(&done).unwrap();
+        e.export.move_to = Some(done.clone());
+        let (finish, _) = start_fake_export(&mut e);
+        *finish.lock().unwrap() = Some(Ok(result()));
+        poll_until_over(&mut e);
+        assert_eq!(e.export.move_ask, Some((video.clone(), done.join("clip.mp4"))));
+        // A failed one does not.
+        e.export.move_ask = None;
+        let (finish, _) = start_fake_export(&mut e);
+        *finish.lock().unwrap() = Some(Err(ExportError::Cancelled));
+        poll_until_over(&mut e);
+        assert_eq!(e.export.move_ask, None);
+        assert!(video.exists(), "nothing moved by itself");
+    }
+
     #[test]
     fn a_running_exports_sheet_stays_when_another_panel_opens() {
         let (mut e, finish, _) = exporting(1);
