@@ -134,11 +134,23 @@ pub(super) fn out_name(source: &Path, format: &str, dir: &Path, typed: Option<&s
             .find(|&n| dir.join(name(n)).symlink_metadata().is_err())
             .unwrap_or(1)
     };
-    let problem = match std::fs::metadata(dir) {
+    let mut problem = match std::fs::metadata(dir) {
         Ok(m) if m.is_dir() && m.permissions().readonly() => 2,
         Ok(m) if m.is_dir() => 0,
         _ => 1,
     };
+    // Another folder than the original's: a file of ours is made there and removed again, so a
+    // folder of someone else's or a read-only drive is said before the export (the original's
+    // folder is the export's own question).
+    if problem == 0 && Some(dir) != source.parent() {
+        match vuna_edit::create_temp_file(dir, "vuna-write-check") {
+            Ok((tmp, file)) => {
+                drop(file);
+                let _ = std::fs::remove_file(tmp);
+            }
+            Err(_) => problem = 2,
+        }
+    }
     let typed = typed.map(str::trim).filter(|t| !t.is_empty());
     let probe = Path::new("x").with_extension(&ext);
     match typed {
@@ -1172,6 +1184,20 @@ mod tests {
             out_name(&src, "mov", &dir.path().join("gone"), None).problem,
             1
         );
+        // Another folder that cannot be written to is found before the export, and the check
+        // leaves nothing there.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let other = dir.path().join("locked");
+            std::fs::create_dir(&other).unwrap();
+            std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let problem = out_name(&src, "mov", &other, None).problem;
+            std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(problem, 2);
+            assert_eq!(out_name(&src, "mov", &other, None).problem, 0);
+            assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
+        }
     }
 
     #[test]
