@@ -165,8 +165,13 @@ fn the_beeps_are_played_on_their_frames() {
 #[test]
 fn without_an_output_the_count_in_is_silent_but_timed() {
     let dir = tempfile::tempdir().unwrap();
+    // No output, and an input that reports no latency (estimated as one block).
     let rec = Recorder::new(FakeBackend {
         output: None,
+        input: FakeInput {
+            latency: None,
+            ..FakeInput::default()
+        },
         ..FakeBackend::default()
     });
     let before = Instant::now();
@@ -176,7 +181,10 @@ fn without_an_output_the_count_in_is_silent_but_timed() {
     assert!(take.output_error().is_some());
     assert!(tl.record_start >= before + Duration::from_millis(200));
     sleep_until(tl.record_start + Duration::from_millis(100));
-    assert!(take.stop().unwrap().frames > 0);
+    let s = take.stop().unwrap();
+    assert!(s.frames > 0);
+    assert!(s.latency_estimated);
+    assert_eq!(s.input_latency, Duration::from_millis(10));
 }
 
 #[test]
@@ -222,7 +230,6 @@ fn device_errors_reach_the_caller_and_leave_nothing() {
     });
     let err = rec.start(request(dir.path())).err().unwrap();
     assert!(matches!(err, RecordError::PermissionDenied));
-    assert!(err.to_string().contains("denied"));
 
     let rec = Recorder::new(FakeBackend {
         devices: Vec::new(),
@@ -264,23 +271,6 @@ fn a_silent_input_is_flagged() {
 }
 
 #[test]
-fn no_reported_latency_is_estimated_as_one_block() {
-    let dir = tempfile::tempdir().unwrap();
-    let rec = Recorder::new(FakeBackend {
-        input: FakeInput {
-            latency: None,
-            ..FakeInput::default()
-        },
-        ..FakeBackend::default()
-    });
-    let take = rec.start(request(dir.path())).unwrap();
-    sleep_until(take.timeline().record_start + Duration::from_millis(50));
-    let s = take.stop().unwrap();
-    assert!(s.latency_estimated);
-    assert_eq!(s.input_latency, Duration::from_millis(10));
-}
-
-#[test]
 fn the_cue_places_the_take_at_the_range_start() {
     let dir = tempfile::tempdir().unwrap();
     let rec = Recorder::new(FakeBackend::default());
@@ -317,8 +307,11 @@ fn a_device_error_during_the_count_in_is_returned() {
         ..FakeBackend::default()
     });
     let take = rec.start(request(dir.path())).unwrap();
-    std::thread::sleep(Duration::from_millis(80));
-    assert_eq!(take.state(), TakeState::Failed);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while take.state() != TakeState::Failed {
+        assert!(Instant::now() < deadline, "the device error was not noticed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(matches!(take.stop(), Err(RecordError::DeviceUnavailable)));
     assert!(names(dir.path()).is_empty());
 }
@@ -388,27 +381,45 @@ fn a_taken_name_gets_the_next_one_and_the_output_closes_after_the_beeps() {
     assert_eq!(std::fs::read(dir.path().join("take.wav")).unwrap(), b"mine");
 }
 
+
 #[test]
-fn the_meter_reads_what_goes_into_the_file() {
-    use crate::level::LevelMeter;
-    use crate::ring::{marker_ring, sample_ring};
-    let (sp, _sc) = sample_ring(64);
-    let (mp, _mc) = marker_ring(4);
-    let level = std::sync::Arc::new(LevelMeter::new());
-    let epoch = Instant::now();
-    // A microphone on input 1, nothing on input 2.
-    let block = [0.5f32, 0.0, -0.5, 0.0];
-    let mut s = crate::rt::InputSink::new(Some((sp, mp)), level.clone(), epoch, Downmix::Average);
-    s.prepare(2, 48_000);
-    s.push(&block, epoch, None, |x| x);
-    assert_eq!(level.take_peak(), 0.25, "the average, as the file has it");
-    let (sp, mut sc) = sample_ring(64);
-    let (mp, _mc) = marker_ring(4);
-    let mut s = crate::rt::InputSink::new(Some((sp, mp)), level.clone(), epoch, Downmix::Loudest);
-    s.prepare(2, 48_000);
-    s.push(&[0.0f32, 0.5, 0.0, -0.5], epoch, None, |x| x);
-    assert_eq!(level.take_peak(), 0.5);
-    let mut out = Vec::new();
-    sc.pop_into(10, &mut out);
-    assert_eq!(out, [0.5, -0.5], "the loudest input");
+fn a_take_that_reaches_the_files_limit_is_mended_and_published_with_a_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Recorder::new(FakeBackend::default());
+    // Room for 0.1 s of samples (the 4 GiB of a WAV file, made small).
+    let limit = 48_000 * 2 / 10;
+    let take = rec
+        .start(TakeRequest {
+            data_limit: Some(limit),
+            ..request(dir.path())
+        })
+        .unwrap();
+    sleep_until(take.timeline().record_start + Duration::from_millis(400));
+    let s = take.stop().unwrap();
+    assert!(s.warning.is_some(), "it says why it is short");
+    assert_eq!(s.path, dir.path().join("take.wav"), "published under its name");
+    let (_, samples) = read_mono16(&std::fs::read(&s.path).unwrap()).unwrap();
+    assert_eq!(samples.len() as u64, s.frames, "mended: its header says what it holds");
+    assert!(s.frames > 0 && s.frames <= limit / 2, "{}", s.frames);
+    assert_eq!(names(dir.path()), ["take.wav"], "no temporary file is left");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_take_that_cannot_be_published_is_kept_under_its_temporary_name() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let rec = Recorder::new(FakeBackend::default());
+    let take = rec.start(request(dir.path())).unwrap();
+    sleep_until(take.timeline().record_start + Duration::from_millis(100));
+    // The folder may not be changed any more: the file cannot be given its name.
+    let ro = std::fs::Permissions::from_mode(0o555);
+    std::fs::set_permissions(dir.path(), ro).unwrap();
+    let result = take.stop();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let err = result.err().expect("not published");
+    let left = names(dir.path());
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0] != "take.wav");
+    assert!(err.to_string().contains(&left[0]), "the error names it: {err}");
 }

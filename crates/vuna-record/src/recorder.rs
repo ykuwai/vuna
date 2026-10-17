@@ -35,6 +35,9 @@ pub struct TakeRequest {
     /// How long to wait for the output's first callback before giving up on the beeps and
     /// counting in silently.
     pub output_timeout: Duration,
+    /// The file's limit of sample bytes, lowered (tests reach "the 4 GiB a WAV file holds").
+    #[cfg(test)]
+    pub(crate) data_limit: Option<u64>,
 }
 
 impl TakeRequest {
@@ -45,6 +48,8 @@ impl TakeRequest {
             count_in: CountIn::default(),
             downmix: Downmix::Average,
             output_timeout: Duration::from_secs(2),
+            #[cfg(test)]
+            data_limit: None,
         }
     }
 }
@@ -120,12 +125,17 @@ impl<B: AudioBackend> Recorder<B> {
             Timeline::from_origin(&req.count_in, origin.unwrap_or_else(Instant::now), audible);
         timeline.output_latency = clock.output_latency();
 
-        let core = TakeCore::new(
+        #[allow(unused_mut)]
+        let mut core = TakeCore::new(
             BufWriter::with_capacity(1 << 16, file),
             input.format.sample_rate,
             nanos_since(epoch, timeline.record_start),
         )
         .map_err(|e| RecordError::io("cannot write the recording", e))?;
+        #[cfg(test)]
+        if let Some(bytes) = req.data_limit {
+            core.set_data_limit(bytes);
+        }
         let flags = Arc::new(WriterFlags::default());
         let f = flags.clone();
         let writer = std::thread::Builder::new()

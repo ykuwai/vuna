@@ -342,6 +342,48 @@ mod tests {
         assert_eq!(m.latency_ns, 62_500);
     }
 
+    /// Devices that give 24 bit and 8 bit samples: their full range comes in as full scale,
+    /// and what reaches past it is clipped in the file.
+    #[test]
+    fn integer_inputs_come_in_at_full_scale() {
+        use cpal::Sample;
+        // Two channels, the first one recorded: the lowest and the highest value it takes.
+        let (mut s, mut sc, _mc, _l, epoch) = sink(64, 4, Downmix::Channel(0));
+        let i24 = [
+            cpal::I24::new(-(1 << 23)).unwrap(),
+            cpal::I24::new(0).unwrap(),
+            cpal::I24::new((1 << 23) - 1).unwrap(),
+            cpal::I24::new(1 << 22).unwrap(),
+        ];
+        s.push(&i24, epoch, None, |x| x.to_sample::<f32>());
+        let mut out = Vec::new();
+        sc.pop_into(10, &mut out);
+        assert_eq!(out[0], -1.0);
+        assert!((out[1] - 1.0).abs() < 1e-6, "{}", out[1]);
+        let u8s = [0u8, 128, 255, 64];
+        s.push(&u8s, epoch, None, |x| x.to_sample::<f32>());
+        let mut out = Vec::new();
+        sc.pop_into(10, &mut out);
+        assert_eq!(out[0], -1.0);
+        assert!(out[1] > 0.99, "{}", out[1]);
+        // In the file: full scale and past it are the loudest 16 bit values, never wrapped.
+        use crate::wav::to_i16;
+        assert_eq!((to_i16(1.0), to_i16(1.7), to_i16(-1.0), to_i16(-3.0)), (32767, 32767, -32767, -32767));
+        assert_eq!(to_i16(f32::NAN), 0);
+    }
+
+    /// The meter reads what goes into the file: the loudest input when that is recorded.
+    #[test]
+    fn the_meter_reads_the_loudest_input_as_the_file_has_it() {
+        let (mut s, mut sc, _mc, level, epoch) = sink(64, 4, Downmix::Loudest);
+        // A microphone on input 2, nothing on input 1.
+        s.push(&[0.0f32, 0.5, 0.0, -0.5], epoch, None, |x| x);
+        assert_eq!(level.take_peak(), 0.5);
+        let mut out = Vec::new();
+        sc.pop_into(10, &mut out);
+        assert_eq!(out, [0.5, -0.5], "the loudest input");
+    }
+
     #[test]
     fn one_channel_can_be_picked() {
         let (mut s, mut sc, _mc, _l, epoch) = sink(64, 4, Downmix::Channel(1));

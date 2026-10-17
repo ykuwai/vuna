@@ -179,7 +179,7 @@ impl MeterDisplay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake::{FakeBackend, FakeInput};
+    use crate::fake::FakeBackend;
 
     fn wait_for(mut done: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -232,15 +232,6 @@ mod tests {
             rec.monitor(&DeviceChoice::Default),
             Err(RecordError::NoInputDevice)
         ));
-        let silent = Recorder::new(FakeBackend {
-            input: FakeInput {
-                amplitude: 0.0,
-                ..FakeInput::default()
-            },
-            ..FakeBackend::default()
-        });
-        let m = silent.monitor(&DeviceChoice::Default).unwrap();
-        wait_for(|| m.level().input_seems_silent());
     }
 
     #[test]

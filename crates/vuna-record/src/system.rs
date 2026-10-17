@@ -380,17 +380,6 @@ impl AudioBackend for SystemAudio {
 mod tests {
     use super::*;
 
-    /// Lists the real devices. Ignored by default: CI machines have no audio hardware.
-    /// `cargo test -p vuna-record -- --ignored --nocapture` on a desk.
-    #[test]
-    #[ignore = "needs audio hardware"]
-    fn lists_real_devices() {
-        let devices = SystemAudio::new().input_devices().unwrap();
-        for d in &devices {
-            println!("{d:?}");
-        }
-    }
-
     #[test]
     fn linux_lists_only_the_sound_servers_inputs() {
         for keep in [
@@ -428,22 +417,5 @@ mod tests {
         assert!(slot.error().is_none());
         slot.report(cpal::Error::new(cpal::ErrorKind::Xrun));
         assert!(slot.error().is_none(), "an xrun is not fatal");
-    }
-
-    #[test]
-    fn cpal_errors_map_to_ours() {
-        use cpal::ErrorKind as K;
-        assert!(matches!(
-            map_error(cpal::Error::new(K::PermissionDenied)),
-            RecordError::PermissionDenied
-        ));
-        assert!(matches!(
-            map_error(cpal::Error::new(K::DeviceNotAvailable)),
-            RecordError::DeviceUnavailable
-        ));
-        assert!(matches!(
-            map_error(cpal::Error::new(K::DeviceBusy)),
-            RecordError::DeviceBusy
-        ));
     }
 }

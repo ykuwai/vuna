@@ -126,6 +126,12 @@ impl<W: Write + Seek> TakeCore<W> {
         self.stats.start.is_some()
     }
 
+    /// See [`WavWriter::set_limit`].
+    #[cfg(test)]
+    pub fn set_data_limit(&mut self, bytes: u64) {
+        self.wav.set_limit(bytes);
+    }
+
     /// One block: its marker and its `m.pushed` samples.
     pub fn block(&mut self, m: &Marker, samples: &[f32]) -> io::Result<()> {
         let lost = m.lost_before as usize;

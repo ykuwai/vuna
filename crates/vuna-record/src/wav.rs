@@ -15,6 +15,8 @@ pub struct WavWriter<W: Write + Seek> {
     out: W,
     data_bytes: u64,
     sample_rate: u32,
+    /// The most sample bytes written ([`MAX_DATA_BYTES`]; less in tests).
+    limit: u64,
 }
 
 impl<W: Write + Seek> WavWriter<W> {
@@ -24,7 +26,14 @@ impl<W: Write + Seek> WavWriter<W> {
             out,
             data_bytes: 0,
             sample_rate,
+            limit: MAX_DATA_BYTES,
         })
+    }
+
+    /// Stops at `bytes` of samples instead of [`MAX_DATA_BYTES`] (tests reach the limit so).
+    #[cfg(test)]
+    pub fn set_limit(&mut self, bytes: u64) {
+        self.limit = bytes.min(MAX_DATA_BYTES);
     }
 
     /// Samples written so far.
@@ -35,7 +44,7 @@ impl<W: Write + Seek> WavWriter<W> {
     /// Appends samples (full scale 1.0, clamped, rounded to 16 bits).
     pub fn write(&mut self, samples: &[f32]) -> io::Result<()> {
         let bytes = samples.len() as u64 * 2;
-        if self.data_bytes + bytes > MAX_DATA_BYTES {
+        if self.data_bytes + bytes > self.limit {
             return Err(io::Error::new(
                 io::ErrorKind::FileTooLarge,
                 "the recording reached the 4 GiB limit of a WAV file",
