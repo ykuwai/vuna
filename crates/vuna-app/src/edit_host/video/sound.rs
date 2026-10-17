@@ -92,6 +92,8 @@ pub(super) struct Sound {
     pub mic: MicTest,
     /// The meter of a running take.
     rec_meter: MeterDisplay,
+    /// The running take's sound as it comes in, drawn growing on its track.
+    live: LiveWave,
     pub(super) volume_drag: Option<VolumeDrag>,
     peaks: HashMap<PathBuf, Arc<Mutex<PeakLoad>>>,
     /// Dropped files whose length is being read: (file, where, its length or none).
@@ -387,6 +389,50 @@ pub(super) fn generation(e: &Editor) -> u64 {
     e.sound.stamp.wrapping_mul(31).wrapping_add(ready)
 }
 
+/// How often the growing take gets a new bar (and the window a new picture of it).
+const LIVE_STEP: Duration = Duration::from_millis(50);
+/// The most bars the growing take is drawn with: older ones are joined two by two.
+const LIVE_BARS: usize = 400;
+
+/// The level of a take while it records: one reading per [`LIVE_STEP`] (the loudest of the
+/// meter's readings in it), drawn as at most [`LIVE_BARS`] bars (neighbours joined, the loudest
+/// kept).
+#[derive(Default)]
+pub(super) struct LiveWave {
+    steps: Vec<f32>,
+    /// The loudest reading since the last step, and when the last step ended.
+    peak: f32,
+    last: Option<Instant>,
+    /// The track row the take goes to.
+    row: i32,
+}
+
+impl LiveWave {
+    /// A reading of the meter at `now`: `true` when a step was added (time to draw).
+    pub(super) fn push(&mut self, level: f32, now: Instant) -> bool {
+        self.peak = self.peak.max(level);
+        let Some(last) = self.last else {
+            self.last = Some(now);
+            return false;
+        };
+        if now.duration_since(last) < LIVE_STEP {
+            return false;
+        }
+        self.last = Some(now);
+        self.steps.push(std::mem::take(&mut self.peak).clamp(0.0, 1.0));
+        true
+    }
+
+    /// The bars to draw.
+    pub(super) fn bars(&self) -> Vec<f32> {
+        let per = self.steps.len().div_ceil(LIVE_BARS).max(1);
+        self.steps
+            .chunks(per)
+            .map(|c| c.iter().fold(0f32, |m, v| m.max(*v)))
+            .collect()
+    }
+}
+
 /// Hands the window the sound's state. The meter and the count are set on every sync while a
 /// take runs; the models only when `models` (something changed).
 pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
@@ -407,13 +453,42 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
             if st.get_rec_elapsed() != text.as_str() {
                 st.set_rec_elapsed(text.into());
             }
-            e.sound.rec_meter.update(r.level(), now);
+            let level = r.level();
+            e.sound.rec_meter.update(level, now);
+            // The take grows on its track from the start of its range.
+            let recording = r.stage(now) == 2;
+            if recording && e.sound.live.last.is_none() {
+                let a = e.edl.audio();
+                let end = if r.range.1.is_finite() { r.range.1 } else { r.range.0 + 1.0 };
+                let id = e
+                    .sound
+                    .armed
+                    .filter(|&id| a.track(id).is_some())
+                    .or_else(|| a.free_track(r.range.0, end));
+                e.sound.live.row = id
+                    .and_then(|id| a.track_index(id))
+                    .map_or(a.tracks.len(), |i| i) as i32;
+            }
+            if recording && e.sound.live.push(e.sound.rec_meter.bar(), now) {
+                let end = r.timeline_at(now).unwrap_or(r.range.0).max(r.range.0);
+                st.set_live_on(true);
+                st.set_live_row(e.sound.live.row);
+                st.set_live_start(r.range.0 as f32);
+                st.set_live_end(end as f32);
+                st.set_live_bars(ModelRc::new(VecModel::from(e.sound.live.bars())));
+            }
             st.set_rec_level(e.sound.rec_meter.bar());
             st.set_rec_hold(e.sound.rec_meter.hold());
             st.set_rec_clip(e.sound.rec_meter.clipping(now));
             st.set_rec_hear(r.hear_video);
         }
         None => {
+            // The take became a clip (or nothing): the growing one goes.
+            if st.get_live_on() {
+                st.set_live_on(false);
+                st.set_live_bars(ModelRc::default());
+            }
+            e.sound.live = LiveWave::default();
             if st.get_rec_stage() != 0 {
                 st.set_rec_stage(0);
                 st.set_rec_level(0.0);
@@ -1240,5 +1315,30 @@ mod tests {
         e.drag_clip(0.0, -1);
         e.release_clip();
         assert_eq!(e.edl.undo_steps(), steps);
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[test]
+    fn the_growing_take_gets_a_bar_per_step_and_stays_small() {
+        let mut w = LiveWave::default();
+        let t0 = Instant::now();
+        assert!(!w.push(0.2, t0), "the first reading only starts the clock");
+        // Readings between steps count for the next bar (its loudest).
+        assert!(!w.push(0.9, t0 + Duration::from_millis(20)));
+        assert!(w.push(0.1, t0 + LIVE_STEP));
+        assert_eq!(w.bars(), vec![0.9]);
+        // Ten minutes at 20 bars a second: never more than LIVE_BARS, the loud one kept.
+        let mut t = t0 + LIVE_STEP;
+        for i in 0..12_000 {
+            t += LIVE_STEP;
+            w.push(if i == 5000 { 1.0 } else { 0.3 }, t);
+        }
+        assert!(w.bars().len() <= LIVE_BARS && w.bars().len() > LIVE_BARS / 2, "{}", w.bars().len());
+        assert!(w.bars().contains(&1.0));
+        assert!(w.bars().iter().all(|b| (0.0..=1.0).contains(b)));
     }
 }
