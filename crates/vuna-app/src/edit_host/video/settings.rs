@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::path::{Path, PathBuf};
 use vuna_record::DeviceChoice;
 use vuna_videoedit::TailMode;
+use vuna_videoedit::mask::MaskShape;
 
 /// A value that reads as unset when the file holds something else than its type.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +43,19 @@ struct Mic {
     name: String,
 }
 
+/// The mask last set up, as the next new one starts: its kind (`"mosaic"`, `"blur"`,
+/// `"solid"`), shape, the strength of each kind as the slider has it (0 to 1, so it fits a
+/// picture of any size), and the colour with its opacity.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct MaskLast {
+    pub kind: Option<String>,
+    pub shape: Option<MaskShape>,
+    pub mosaic: Option<f64>,
+    pub blur: Option<f64>,
+    pub rgba: Option<[u8; 4]>,
+}
+
 /// What `video-edit.json` holds. Unset fields are left out of the file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -65,6 +79,8 @@ pub(super) struct Settings {
     /// folder"), and the one the original was last moved to after an export.
     export_dir: Lenient<String>,
     move_dir: Lenient<String>,
+    /// The mask last set up ([`MaskLast`]).
+    mask: Lenient<MaskLast>,
     /// Keys of a newer vuna, kept as they are.
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
@@ -221,6 +237,19 @@ impl Settings {
         self.tail.0 = Some(mode.as_str().to_string());
     }
 
+    /// The mask last set up (the defaults when none was).
+    pub fn mask_last(&self) -> MaskLast {
+        let mut m = self.mask.0.clone().unwrap_or_default();
+        let unit = |v: Option<f64>| v.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
+        m.mosaic = unit(m.mosaic);
+        m.blur = unit(m.blur);
+        m
+    }
+
+    pub fn set_mask_last(&mut self, m: MaskLast) {
+        self.mask.0 = Some(m);
+    }
+
     /// The last folder an export went to (other than the original's), if any.
     pub fn export_dir(&self) -> Option<PathBuf> {
         folder(self.export_dir.0.as_deref())
@@ -295,6 +324,27 @@ mod tests {
             Settings::parse(r#"{"audio_delay_ms": 120.4}"#).delay_ms(),
             120.0
         );
+    }
+
+    #[test]
+    fn the_last_mask_is_remembered() {
+        let mut s = Settings::default();
+        assert_eq!(s.mask_last(), MaskLast::default());
+        s.set_mask_last(MaskLast {
+            kind: Some("blur".into()),
+            shape: Some(MaskShape::Ellipse),
+            mosaic: Some(0.3),
+            blur: Some(7.0),
+            rgba: Some([1, 2, 3, 200]),
+        });
+        let back = Settings::parse(&s.to_text()).mask_last();
+        assert_eq!(back.kind.as_deref(), Some("blur"));
+        assert_eq!(back.shape, Some(MaskShape::Ellipse));
+        assert_eq!((back.mosaic, back.blur), (Some(0.3), Some(1.0)), "kept within 0 to 1");
+        assert_eq!(back.rgba, Some([1, 2, 3, 200]));
+        // Of the wrong type: unset, the rest still read.
+        let odd = Settings::parse(r#"{"mask": {"kind": 3, "shape": "rounded"}}"#);
+        assert_eq!(odd.mask_last(), MaskLast::default());
     }
 
     #[test]
