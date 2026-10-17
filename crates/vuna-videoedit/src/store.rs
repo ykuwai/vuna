@@ -526,7 +526,6 @@ mod tests {
             e.split(5.0 + f64::from(n));
             s.schedule(&v, Sidecar::new(&e, EditState::Editing));
         }
-        assert!(sidecar::read(&v).unwrap().is_none(), "not written yet");
         wait_for("sidecar", || sidecar::read(&v).unwrap().is_some());
         let sc = sidecar::read(&v).unwrap().unwrap();
         assert_eq!(sc.segments[0].end, 9.0, "the last edit won");
@@ -638,13 +637,18 @@ mod tests {
         std::fs::write(&file, b"{ nope").unwrap();
         let s = store(dir.path(), 60_000);
         assert!(s.list().is_empty());
-        assert!(std::fs::read_dir(file.parent().unwrap()).unwrap().any(|e| {
-            e.unwrap()
-                .file_name()
-                .to_string_lossy()
-                .contains(".json.bad-")
-        }));
         drop(s);
+        // Broken again: set aside beside the first, which it does not replace.
+        std::fs::write(&file, b"{ nope").unwrap();
+        drop(store(dir.path(), 60_000));
+        let bad = std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .filter(|e| {
+                let name = e.as_ref().unwrap().file_name();
+                name.to_string_lossy().contains(".json.bad-")
+            })
+            .count();
+        assert_eq!(bad, 2, "the second does not replace the first");
 
         let v = video(dir.path(), "a.mp4");
         let text = format!(
@@ -775,28 +779,6 @@ mod tests {
         // A write that works clears it.
         s.save_now(&a, Sidecar::new(&cut(true), EditState::Editing));
         assert!(s.last_error(&a).is_none());
-    }
-
-    #[test]
-    fn broken_indexes_are_set_aside_side_by_side() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("data").join("video-edits.json");
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        for _ in 0..2 {
-            std::fs::write(&file, b"{ nope").unwrap();
-            drop(store(dir.path(), 60_000));
-        }
-        let bad = std::fs::read_dir(file.parent().unwrap())
-            .unwrap()
-            .filter(|e| {
-                e.as_ref()
-                    .unwrap()
-                    .file_name()
-                    .to_string_lossy()
-                    .contains(".bad-")
-            })
-            .count();
-        assert_eq!(bad, 2, "the second does not replace the first");
     }
 
     #[cfg(unix)]

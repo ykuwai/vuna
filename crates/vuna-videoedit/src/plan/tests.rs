@@ -722,6 +722,8 @@ fn subtitles_follow_the_video() {
     assert!(s.ranges[0].end > s.ranges[0].first);
 }
 
+// A timing check: only meaningful in an optimised build (`cargo test --release`).
+#[cfg(not(debug_assertions))]
 #[test]
 fn planner_is_fast_on_a_million_packets() {
     let frames = 1_000_000;

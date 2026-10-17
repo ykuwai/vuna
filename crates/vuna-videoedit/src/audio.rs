@@ -843,19 +843,14 @@ mod tests {
         assert_eq!(c.resolved(Path::new("/v")), PathBuf::from("/music/a.mp3"));
     }
 
+    /// A kind or a mode of a newer vuna reads as the safest one this build has (the fields it
+    /// does not know are kept: the sidecar's golden file checks that).
     #[test]
-    fn unknown_fields_and_kinds_survive_a_round_trip() {
-        let text = r#"{"original": {"muted": true, "eq": "warm"},
-            "clips": [{"id": 3, "file": "a.wav", "source_in": 0.0, "source_out": 2.0, "at": 1.0,
-                       "kind": "synth", "mode": "duck", "pan": -0.5}],
-            "bus": 2}"#;
+    fn unknown_kinds_and_modes_read_as_the_safe_ones() {
+        let text = r#"{"clips": [{"id": 3, "file": "a.wav", "source_in": 0.0, "source_out": 2.0,
+                       "at": 1.0, "kind": "synth", "mode": "duck"}]}"#;
         let t: AudioTimeline = serde_json::from_str(text).unwrap();
-        assert!(t.original.muted);
         assert_eq!(t.clips[0].kind, ClipKind::Imported);
         assert_eq!(t.clips[0].mode, ClipMode::Replace);
-        let back: Value = serde_json::to_value(&t).unwrap();
-        assert_eq!(back["original"]["eq"], "warm");
-        assert_eq!(back["clips"][0]["pan"], -0.5);
-        assert_eq!(back["bus"], 2);
     }
 }
