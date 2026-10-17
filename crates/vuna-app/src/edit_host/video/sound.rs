@@ -493,12 +493,29 @@ impl App {
             .iter()
             .find(|t| t.kind == TrackKind::Audio && t.selected && !t.external)
             .map(|t| t.id);
+        let tracks = self.state().tracks.clone();
         let weak = self.ui.clone();
         // Mix files the player held a moment ago may go now.
         super::preview_files::retry();
         let Some(e) = self.front_editor_mut() else {
             return;
         };
+        // The edited sound that plays may have been taken off the player under the editor.
+        let mut reselect = None;
+        if e.sound.preview.attached.is_some() {
+            let since = e.sound.preview.attached_at.map_or(Duration::ZERO, |t| t.elapsed());
+            match preview::mix_check(&tracks, since) {
+                preview::MixCheck::Fine => {}
+                check => {
+                    tracing::info!("the edited sound was taken off the player: {check:?}");
+                    e.sound.preview.attached_at = Some(Instant::now());
+                    match check {
+                        preview::MixCheck::Reselect(id) => reselect = Some(id),
+                        _ => e.sound.preview.attached = None,
+                    }
+                }
+            }
+        }
         let was_waiting = e.sound.preview.waiting;
         e.pick_up_sound();
         // The microphone test.
@@ -531,6 +548,7 @@ impl App {
         match e.preview_sound() {
             PreviewSound::Attach(file) => {
                 e.sound.preview.attached = Some((restore_aid, file.clone()));
+                e.sound.preview.attached_at = Some(Instant::now());
                 attach = Some(Some(file));
                 if e.sound.preview.waiting {
                     e.sound.preview.waiting = false;
@@ -548,6 +566,7 @@ impl App {
                 });
                 restore = original;
                 e.sound.preview.attached = Some((original, file.clone()));
+                e.sound.preview.attached_at = Some(Instant::now());
                 attach = Some(Some(file));
             }
             PreviewSound::Idle
@@ -587,6 +606,9 @@ impl App {
         }
         if let Some(t) = rewind {
             self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
+        }
+        if let Some(id) = reselect {
+            self.apply(PlayerCommand::SetAudio(vuna_core::TrackSelection::Id(id)));
         }
         if let Some(file) = attach {
             if stale.is_some() {
