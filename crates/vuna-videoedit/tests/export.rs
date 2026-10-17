@@ -1353,7 +1353,11 @@ fn a_typed_name_in_another_folder_is_numbered_when_taken() {
         .export(&request, &mut |_| {}, &CancelFlag::new())
         .unwrap();
     assert_eq!(second.path, out.path().join("For Mum (2).mp4"));
-    assert_eq!(fs::read(&first.path).unwrap(), before, "the first is untouched");
+    assert_eq!(
+        fs::read(&first.path).unwrap(),
+        before,
+        "the first is untouched"
+    );
     // Nothing was written next to the source.
     let beside: Vec<_> = fs::read_dir(dir.path())
         .unwrap()

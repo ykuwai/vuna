@@ -119,7 +119,11 @@ mod tests {
         }
         go_tx.send(()).unwrap();
         let wait = Duration::from_secs(5);
-        assert_eq!(seen_rx.recv_timeout(wait).unwrap(), (1, true), "it saw the newer ones");
+        assert_eq!(
+            seen_rx.recv_timeout(wait).unwrap(),
+            (1, true),
+            "it saw the newer ones"
+        );
         // Of 2 to 5 only the last is applied.
         assert_eq!(seen_rx.recv_timeout(wait).unwrap(), (5, false));
         assert!(seen_rx.recv_timeout(Duration::from_millis(100)).is_err());

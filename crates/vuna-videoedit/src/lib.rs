@@ -70,9 +70,8 @@ pub(crate) fn change<T: PartialEq>(slot: &mut T, value: T) -> bool {
 }
 
 pub use audio::{
-    AudioClip, AudioTimeline, ClipKind, ClipMode, GainRegion, Lane, Layer, MAX_PERCENT,
-    MIN_REGION, OriginalAudio, Piece, REGION_FADE, Track, TrackKind, db_to_percent,
-    percent_to_db,
+    AudioClip, AudioTimeline, ClipKind, ClipMode, GainRegion, Lane, Layer, MAX_PERCENT, MIN_REGION,
+    OriginalAudio, Piece, REGION_FADE, Track, TrackKind, db_to_percent, percent_to_db,
 };
 pub use backend::{
     Backend, CancelFlag, ExportError, ExportOptions, ExportRequest, ExportResult, Progress, Stage,

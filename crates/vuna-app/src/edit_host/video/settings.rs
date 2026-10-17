@@ -340,7 +340,11 @@ mod tests {
         let back = Settings::parse(&s.to_text()).mask_last();
         assert_eq!(back.kind.as_deref(), Some("blur"));
         assert_eq!(back.shape, Some(MaskShape::Ellipse));
-        assert_eq!((back.mosaic, back.blur), (Some(0.3), Some(1.0)), "kept within 0 to 1");
+        assert_eq!(
+            (back.mosaic, back.blur),
+            (Some(0.3), Some(1.0)),
+            "kept within 0 to 1"
+        );
         assert_eq!(back.rgba, Some([1, 2, 3, 200]));
         // Of the wrong type: unset, the rest still read.
         let odd = Settings::parse(r#"{"mask": {"kind": 3, "shape": "rounded"}}"#);
@@ -356,7 +360,10 @@ mod tests {
         let back = Settings::parse(&s.to_text());
         assert_eq!(back.export_dir(), Some(PathBuf::from("/media/out")));
         assert_eq!(back.move_dir(), Some(PathBuf::from("/media/done")));
-        assert_eq!(Settings::parse(r#"{"export_dir": "  ", "move_dir": 3}"#).export_dir(), None);
+        assert_eq!(
+            Settings::parse(r#"{"export_dir": "  ", "move_dir": 3}"#).export_dir(),
+            None
+        );
     }
 
     #[test]

@@ -547,21 +547,40 @@ mod tests {
             "search_history":["cats",7,"dogs"],"flat_folders":[1,"/a"],
             "resume_mode":"tomorrow","from_the_future":{"x":1}}"#;
         let prefs = parse(text);
-        assert!(prefs.autoplay_off && prefs.tabs_left, "the readable settings are kept");
+        assert!(
+            prefs.autoplay_off && prefs.tabs_left,
+            "the readable settings are kept"
+        );
         assert_eq!(prefs.theme, vuna_core::Theme::default());
-        assert_eq!((prefs.zoom, prefs.media_filter, prefs.thumb_step), (0, 0, 0));
+        assert_eq!(
+            (prefs.zoom, prefs.media_filter, prefs.thumb_step),
+            (0, 0, 0)
+        );
         let cols = prefs.list_columns.sane();
         assert_eq!(cols.name, ListColumns::default().name);
         assert_eq!(cols.date, 200.0);
-        assert_eq!(prefs.search_history, vec!["cats".to_owned(), "dogs".to_owned()]);
+        assert_eq!(
+            prefs.search_history,
+            vec!["cats".to_owned(), "dogs".to_owned()]
+        );
         assert!(prefs.include_subfolders(Path::new("/a")));
         // Saved without a change: every odd value and the unknown key are as the file had them.
         let back = saved(&prefs);
         for key in [
-            "theme", "accent", "key_feedback", "zoom", "media_filter", "thumb_step",
-            "list_columns", "search_history", "flat_folders", "resume_mode", "from_the_future",
+            "theme",
+            "accent",
+            "key_feedback",
+            "zoom",
+            "media_filter",
+            "thumb_step",
+            "list_columns",
+            "search_history",
+            "flat_folders",
+            "resume_mode",
+            "from_the_future",
         ] {
-            let was: serde_json::Value = serde_json::from_str::<serde_json::Value>(text).unwrap()[key].clone();
+            let was: serde_json::Value =
+                serde_json::from_str::<serde_json::Value>(text).unwrap()[key].clone();
             assert_eq!(back[key], was, "{key} written back as it was");
         }
         // A setting changed here replaces what the file had.
@@ -587,11 +606,22 @@ mod tests {
         let aside: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().starts_with("settings.json.bad-"))
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("settings.json.bad-")
+            })
             .collect();
         assert_eq!(aside.len(), 1);
-        assert_eq!(std::fs::read_to_string(aside[0].path()).unwrap(), "{ not json");
-        assert_eq!(std::fs::read_to_string(&p).unwrap(), "{ not json", "not written over");
+        assert_eq!(
+            std::fs::read_to_string(aside[0].path()).unwrap(),
+            "{ not json"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "{ not json",
+            "not written over"
+        );
 
         let mut prefs = Prefs::load_from(&p);
         prefs.tabs_left = true;

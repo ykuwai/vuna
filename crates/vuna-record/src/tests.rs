@@ -309,7 +309,10 @@ fn a_device_error_during_the_count_in_is_returned() {
     let take = rec.start(request(dir.path())).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while take.state() != TakeState::Failed {
-        assert!(Instant::now() < deadline, "the device error was not noticed");
+        assert!(
+            Instant::now() < deadline,
+            "the device error was not noticed"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(matches!(take.stop(), Err(RecordError::DeviceUnavailable)));
@@ -381,7 +384,6 @@ fn a_taken_name_gets_the_next_one_and_the_output_closes_after_the_beeps() {
     assert_eq!(std::fs::read(dir.path().join("take.wav")).unwrap(), b"mine");
 }
 
-
 #[test]
 fn a_take_that_reaches_the_files_limit_is_mended_and_published_with_a_warning() {
     let dir = tempfile::tempdir().unwrap();
@@ -397,9 +399,17 @@ fn a_take_that_reaches_the_files_limit_is_mended_and_published_with_a_warning() 
     sleep_until(take.timeline().record_start + Duration::from_millis(400));
     let s = take.stop().unwrap();
     assert!(s.warning.is_some(), "it says why it is short");
-    assert_eq!(s.path, dir.path().join("take.wav"), "published under its name");
+    assert_eq!(
+        s.path,
+        dir.path().join("take.wav"),
+        "published under its name"
+    );
     let (_, samples) = read_mono16(&std::fs::read(&s.path).unwrap()).unwrap();
-    assert_eq!(samples.len() as u64, s.frames, "mended: its header says what it holds");
+    assert_eq!(
+        samples.len() as u64,
+        s.frames,
+        "mended: its header says what it holds"
+    );
     assert!(s.frames > 0 && s.frames <= limit / 2, "{}", s.frames);
     assert_eq!(names(dir.path()), ["take.wav"], "no temporary file is left");
 }
@@ -417,9 +427,12 @@ fn a_take_that_cannot_be_published_is_kept_under_its_temporary_name() {
     std::fs::set_permissions(dir.path(), ro).unwrap();
     let result = take.stop();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let err = result.err().expect("not published");
+    let err = result.expect_err("not published");
     let left = names(dir.path());
     assert_eq!(left.len(), 1, "{left:?}");
     assert!(left[0] != "take.wav");
-    assert!(err.to_string().contains(&left[0]), "the error names it: {err}");
+    assert!(
+        err.to_string().contains(&left[0]),
+        "the error names it: {err}"
+    );
 }

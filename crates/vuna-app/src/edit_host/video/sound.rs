@@ -423,7 +423,8 @@ impl LiveWave {
             return false;
         }
         self.last = Some(now);
-        self.steps.push(std::mem::take(&mut self.peak).clamp(0.0, 1.0));
+        self.steps
+            .push(std::mem::take(&mut self.peak).clamp(0.0, 1.0));
         true
     }
 
@@ -463,7 +464,11 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
             let recording = r.stage(now) == 2;
             if recording && e.sound.live.last.is_none() {
                 let a = e.edl.audio();
-                let end = if r.range.1.is_finite() { r.range.1 } else { r.range.0 + 1.0 };
+                let end = if r.range.1.is_finite() {
+                    r.range.1
+                } else {
+                    r.range.0 + 1.0
+                };
                 let id = e
                     .sound
                     .armed
@@ -471,7 +476,7 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
                     .or_else(|| a.free_track(r.range.0, end));
                 e.sound.live.row = id
                     .and_then(|id| a.track_index(id))
-                    .map_or(a.tracks.len(), |i| i) as i32;
+                    .unwrap_or(a.tracks.len()) as i32;
             }
             if recording && e.sound.live.push(e.sound.rec_meter.bar(), now) {
                 let end = r.timeline_at(now).unwrap_or(r.range.0).max(r.range.0);
@@ -562,7 +567,12 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
     // The parts of the lanes turned down or up: row -1 the Original, else the track's.
     let chosen_region = e.sound.region;
     let regions: Vec<crate::EditRegion> = std::iter::once((None, -1))
-        .chain(a.tracks.iter().enumerate().map(|(i, t)| (Some(t.id), i as i32)))
+        .chain(
+            a.tracks
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (Some(t.id), i as i32)),
+        )
         .flat_map(|(lane, row)| {
             a.regions(lane).iter().map(move |r| crate::EditRegion {
                 id: r.id as i32,
@@ -608,7 +618,11 @@ impl App {
         // The edited sound that plays may have been taken off the player under the editor.
         let mut reselect = None;
         if e.sound.preview.attached.is_some() {
-            let since = e.sound.preview.attached_at.map_or(Duration::ZERO, |t| t.elapsed());
+            let since = e
+                .sound
+                .preview
+                .attached_at
+                .map_or(Duration::ZERO, |t| t.elapsed());
             match preview::mix_check(&tracks, since) {
                 preview::MixCheck::Fine => {}
                 check => {
@@ -781,7 +795,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         })
     });
     on!(app, st.on_range_volume, |a| a.range_volume());
-    on!(app, st.on_region_press, |a, id| a.region_press(id.max(0) as u64));
+    on!(app, st.on_region_press, |a, id| a
+        .region_press(id.max(0) as u64));
     on!(app, st.on_region_span, |a, id, s, e| a.region_span_to(
         id.max(0) as u64,
         f64::from(s),
@@ -1345,7 +1360,11 @@ mod live_tests {
             t += LIVE_STEP;
             w.push(if i == 5000 { 1.0 } else { 0.3 }, t);
         }
-        assert!(w.bars().len() <= LIVE_BARS && w.bars().len() > LIVE_BARS / 2, "{}", w.bars().len());
+        assert!(
+            w.bars().len() <= LIVE_BARS && w.bars().len() > LIVE_BARS / 2,
+            "{}",
+            w.bars().len()
+        );
         assert!(w.bars().contains(&1.0));
         assert!(w.bars().iter().all(|b| (0.0..=1.0).contains(b)));
     }

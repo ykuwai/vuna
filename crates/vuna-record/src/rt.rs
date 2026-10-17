@@ -368,7 +368,10 @@ mod tests {
         assert!(out[1] > 0.99, "{}", out[1]);
         // In the file: full scale and past it are the loudest 16 bit values, never wrapped.
         use crate::wav::to_i16;
-        assert_eq!((to_i16(1.0), to_i16(1.7), to_i16(-1.0), to_i16(-3.0)), (32767, 32767, -32767, -32767));
+        assert_eq!(
+            (to_i16(1.0), to_i16(1.7), to_i16(-1.0), to_i16(-3.0)),
+            (32767, 32767, -32767, -32767)
+        );
         assert_eq!(to_i16(f32::NAN), 0);
     }
 

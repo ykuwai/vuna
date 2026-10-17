@@ -266,7 +266,6 @@ mod tests {
         let (active, archived) = sections(EditSort::NameAsc);
         assert_eq!(active, ["a.mp4", "b.mp4", "c.mp4"]);
         assert!(archived.is_empty());
-
     }
 
     #[test]

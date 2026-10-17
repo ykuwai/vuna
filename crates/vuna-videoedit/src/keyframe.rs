@@ -171,7 +171,11 @@ pub fn move_key(keys: &mut [MaskKey], i: usize, t: f64, gap: f64, lo: f64, hi: f
     }
     let gap = gap.max(0.0);
     let low = if i > 0 { keys[i - 1].t + gap } else { lo };
-    let high = if i + 1 < keys.len() { keys[i + 1].t - gap } else { hi };
+    let high = if i + 1 < keys.len() {
+        keys[i + 1].t - gap
+    } else {
+        hi
+    };
     if low > high {
         return false;
     }

@@ -173,7 +173,11 @@ fn every_style_on_every_shape_is_drawn_and_switching_styles_works() {
             MaskKind::Blur { sigma: 12.0 },
             MaskKind::Mosaic { block: 16.0 },
         ];
-        let n = if shape == MaskShape::Rect { kinds.len() } else { 3 };
+        let n = if shape == MaskShape::Rect {
+            kinds.len()
+        } else {
+            3
+        };
         for kind in kinds.into_iter().take(n) {
             m.kind = kind;
             let what = format!("{kind:?} {shape:?}");
