@@ -110,6 +110,33 @@ export global VideoEditState {
     in property <[float]> est-mb: [0, 0, 0];
     in property <[float]> est-secs: [0, 0, 0];
     in property <string> out-name;
+    // Where the new file goes (More options): 0 the original's folder, 1 the one used last
+    // time (`last-dir`, empty when there is none), 2 one chosen now; the folder itself.
+    in property <int> dest-kind;
+    in property <string> dest-dir;
+    in property <string> last-dir;
+    // Its name in the field, without the extension, and the extension after it; a name was
+    // typed; that name is taken (a number is added); 1 the folder is not there, 2 it cannot be
+    // written to, 3 the name cannot be a file name.
+    in property <string> out-stem;
+    in property <string> out-ext;
+    in property <bool> out-named;
+    in property <bool> out-taken;
+    in property <int> out-problem;
+    // After an export that went well the original moves to `move-dir`.
+    in property <bool> move-on;
+    in property <string> move-dir;
+    callback set-dest(int);
+    callback browse-dest();
+    callback set-out-stem(string);
+    callback set-move(bool);
+    callback browse-move();
+    // The question before the original moves: what moves, from and to.
+    in property <bool> move-confirm-open;
+    in property <string> move-from;
+    in property <string> move-to;
+    callback move-yes();
+    callback move-no();
     // 0 idle, 1 exporting, 2 done, 3 done with a warning, 4 failed, 5 cancelled.
     in property <int> job;
     // Why it failed: 0 ffmpeg said so (see detail), 1 no space, 2 the folder is read only,
@@ -274,6 +301,37 @@ component ToolDivider inherits Rectangle {
     background: Theme.divider;
 }
 
+// A choice of a few, as a small pill: filled when it is the one.
+component ChipChoice inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> on;
+    callback clicked;
+    width: chip-text.preferred-width + 24px;
+    height: 28px;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: root.on ? Theme.accent-fill : Theme.outline;
+    background: root.on ? Theme.accent-fill : chip-ta.has-hover ? Theme.hover-strong : transparent;
+    chip-text := Text {
+        text: root.text;
+        color: root.on ? Theme.on-accent : Theme.text;
+        font-size: Theme.font-small;
+    }
+    chip-ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.text;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: chip-ta.has-hover && root.tip != "";
+        pressed: chip-ta.pressed;
+        text: root.tip;
+    }
+}
+
 // The one advanced choice of the export sheet: a check box with a plain explanation.
 component AdvancedRow inherits Rectangle {
     in property <string> title;
@@ -359,8 +417,9 @@ component ExportSheet inherits Inspector {
     function estimate(i: int) -> string {
         return @tr("{0}, {1}", root.size-text(VideoEditState.est-mb[i]), root.time-text(VideoEditState.est-secs[i]));
     }
-    // The advanced option, folded away until asked for (or while it is on).
+    // The advanced options, folded away until asked for (or while one is on).
     property <bool> more-open;
+    property <bool> more: root.more-open || VideoEditState.reencode-all || VideoEditState.strip-location || VideoEditState.dest-kind != 0 || VideoEditState.out-named || VideoEditState.move-on || VideoEditState.out-problem != 0;
     // The settings are shown (nothing exported yet, or it failed or was stopped); the file is
     // made.
     property <bool> asking: VideoEditState.job == 0 || VideoEditState.job >= 4;
@@ -453,14 +512,15 @@ component ExportSheet inherits Inspector {
         width: root.width - 32px;
     }
     if root.asking: Text {
-        text: @tr("A copy is written as {0} next to the original. The original is never changed or overwritten.", VideoEditState.out-name);
+        text: VideoEditState.dest-kind == 0 ? @tr("A copy is written as {0} next to the original. The original is never changed or overwritten.", VideoEditState.out-name)
+            : @tr("A copy is written as {0} in {1}. The original is never changed or overwritten.", VideoEditState.out-name, VideoEditState.dest-dir);
         color: Theme.text;
         font-size: Theme.font-small;
         width: root.width - 32px;
         wrap: word-wrap;
     }
     // The one real tradeoff, kept out of the way.
-    if root.asking && !root.more-open && !VideoEditState.reencode-all && !VideoEditState.strip-location: Rectangle {
+    if root.asking && !root.more: Rectangle {
         height: 20px;
         Text {
             x: 0;
@@ -476,7 +536,118 @@ component ExportSheet inherits Inspector {
             }
         }
     }
-    if root.asking && VideoEditState.exact-ok && (root.more-open || VideoEditState.reencode-all): AdvancedRow {
+    // ---- where it goes and its name ----
+    if root.asking && root.more: VerticalLayout {
+        spacing: Theme.gap-xs;
+        Text {
+            text: @tr("Save to");
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: 500;
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-xs;
+            alignment: start;
+            ChipChoice {
+                text: @tr("Same folder as the original");
+                on: VideoEditState.dest-kind == 0;
+                clicked => {
+                    VideoEditState.set-dest(0);
+                }
+            }
+            if VideoEditState.last-dir != "": ChipChoice {
+                text: @tr("The last folder");
+                tip: VideoEditState.last-dir;
+                on: VideoEditState.dest-kind == 1;
+                clicked => {
+                    VideoEditState.set-dest(1);
+                }
+            }
+            ChipChoice {
+                text: @tr("Choose…");
+                on: VideoEditState.dest-kind == 2;
+                clicked => {
+                    VideoEditState.browse-dest();
+                }
+            }
+        }
+        if VideoEditState.dest-kind != 0 || VideoEditState.out-problem == 1 || VideoEditState.out-problem == 2: Note {
+            text: VideoEditState.out-problem == 1 ? @tr("{0} is not there.", VideoEditState.dest-dir)
+                : VideoEditState.out-problem == 2 ? @tr("{0} cannot be written to. Choose another folder.", VideoEditState.dest-dir)
+                : VideoEditState.dest-dir;
+            color: VideoEditState.out-problem == 1 || VideoEditState.out-problem == 2 ? Theme.danger-text : Theme.text-muted;
+            width: root.width - 32px;
+        }
+        Text {
+            text: @tr("File name");
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: 500;
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-xs;
+            height: 30px;
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: Theme.radius-control;
+                background: Theme.field;
+                border-width: 1px;
+                border-color: name-input.has-focus ? Theme.accent-ink : VideoEditState.out-problem == 3 ? Theme.danger-text : Theme.field-border;
+                name-input := TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    vertical-alignment: center;
+                    text: VideoEditState.out-stem;
+                    color: Theme.text;
+                    font-size: Theme.font-label;
+                    single-line: true;
+                    accessible-label: @tr("File name");
+                    selection-background-color: Theme.selection;
+                    selection-foreground-color: Theme.selection-text;
+                    edited => {
+                        VideoEditState.set-out-stem(self.text);
+                    }
+                    accepted => {
+                        VideoEditState.set-out-stem(self.text);
+                        KeyFocus.focus();
+                    }
+                }
+            }
+            Text {
+                text: VideoEditState.out-ext;
+                color: Theme.text-muted;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+            }
+        }
+        if VideoEditState.out-taken || VideoEditState.out-problem == 3: Note {
+            text: VideoEditState.out-problem == 3 ? @tr("This cannot be a file name.")
+                : @tr("A file with this name is there already: a number is added ({0}).", VideoEditState.out-name);
+            color: VideoEditState.out-problem == 3 ? Theme.danger-text : Theme.text-muted;
+            width: root.width - 32px;
+        }
+    }
+    if root.asking && root.more: AdvancedRow {
+        title: @tr("After exporting, move the original to another folder");
+        explain: VideoEditState.move-on ? @tr("To {0}, with its edit. Asked first, and only when the export went well. Nothing is replaced there.", VideoEditState.move-dir)
+            : @tr("Only the original video moves (with its edit), once the export went well. You are asked first.");
+        checked: VideoEditState.move-on;
+        toggled => {
+            VideoEditState.set-move(!VideoEditState.move-on);
+        }
+    }
+    if root.asking && root.more && VideoEditState.move-on: HorizontalLayout {
+        alignment: start;
+        PillButton {
+            text: @tr("Another folder…");
+            pill-height: 28px;
+            pad: 20px;
+            clicked => {
+                VideoEditState.browse-move();
+            }
+        }
+    }
+    if root.asking && VideoEditState.exact-ok && root.more: AdvancedRow {
         title: @tr("Re-encode the whole video");
         explain: @tr("Every frame is made again, not only the parts around the cuts. It takes longer, and the picture changes slightly.");
         checked: VideoEditState.reencode-all;
@@ -484,7 +655,7 @@ component ExportSheet inherits Inspector {
             VideoEditState.set-reencode-all(!VideoEditState.reencode-all);
         }
     }
-    if root.asking && (root.more-open || VideoEditState.strip-location): AdvancedRow {
+    if root.asking && root.more: AdvancedRow {
         title: @tr("Remove location info (GPS) from the result");
         explain: @tr("Where the video was recorded is not written into the new file. The original keeps it.");
         checked: VideoEditState.strip-location;
@@ -625,7 +796,7 @@ component ExportSheet inherits Inspector {
             text: @tr("Export");
             pill-height: 32px;
             pad: 32px;
-            enabled: VideoEditState.changed && VideoEditState.ready;
+            enabled: VideoEditState.changed && VideoEditState.ready && VideoEditState.out-problem == 0;
             dim-disabled: true;
             clicked => {
                 VideoEditState.export();
@@ -671,6 +842,60 @@ export component ExportStopConfirm inherits ConfirmSheet {
             enabled: root.armed;
             clicked => {
                 VideoEditState.stop-confirm-yes();
+            }
+        }
+    }
+}
+
+// After an export that went well, before the original moves: exactly what goes where. The focus
+// starts on Keep it here, so Enter alone moves nothing.
+export component MoveOriginalConfirm inherits ConfirmSheet {
+    card-width: 480px;
+    title: @tr("Move the original?");
+    close => {
+        VideoEditState.move-no();
+    }
+    Text {
+        text: @tr("The original video moves, with its edit (its cuts and recordings). The new file stays where it was made. Nothing is deleted or replaced.");
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        wrap: word-wrap;
+    }
+    VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: @tr("From: {0}", VideoEditState.move-from);
+            color: Theme.text;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        Text {
+            text: @tr("To: {0}", VideoEditState.move-to);
+            color: Theme.text;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        padding-top: Theme.gap-s;
+        spacing: Theme.gap-l;
+        PillButton {
+            font-weight: 500;
+            text: @tr("Keep it here");
+            focused: true;
+            clicked => {
+                VideoEditState.move-no();
+            }
+        }
+        PillButton {
+            kind: PillKind.filled;
+            font-weight: 500;
+            dim-disabled: true;
+            text: @tr("Move");
+            enabled: root.armed;
+            clicked => {
+                VideoEditState.move-yes();
             }
         }
     }

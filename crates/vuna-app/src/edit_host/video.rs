@@ -113,6 +113,9 @@ pub(crate) struct Slot {
     kept: Vec<(PathBuf, EditList)>,
     /// A file chosen in the "Browse" dialog for ffmpeg, waiting for the UI thread.
     browsed: Arc<Mutex<Option<PathBuf>>>,
+    /// A folder chosen in the export sheet (0 where the export goes, 1 where the original
+    /// moves), waiting for the UI thread.
+    folder_browsed: Arc<Mutex<Option<(u8, PathBuf)>>>,
     /// Closing that waits for "stop the export and close?", and when the question opened.
     confirm: Option<(Closing, Instant)>,
     /// The videos on the "Video editing" page, in the order of its rows.
@@ -522,6 +525,9 @@ pub(super) enum Note {
     MasksNotShown,
     Archived,
     Unarchived,
+    /// After an export the original went to this folder, or stayed (why).
+    Moved(String),
+    NotMoved(String),
 }
 
 impl App {
@@ -543,6 +549,8 @@ impl App {
             Note::MasksNotShown => (s.get_masks_not_shown(), true),
             Note::Archived => (s.get_edit_archived(), false),
             Note::Unarchived => (s.get_edit_unarchived(), false),
+            Note::Moved(dir) => (s.invoke_original_moved(dir.into()), false),
+            Note::NotMoved(why) => (s.invoke_original_not_moved(why.into()), true),
         };
         if error {
             self.note_error(text);
@@ -771,6 +779,7 @@ impl App {
     pub fn video_edit_sync(&mut self) {
         self.settle_hidden_editor();
         self.pick_up_browsed();
+        self.pick_up_folder();
         self.open_wanted_editor();
         // The Video editing page: a list read on its worker, pictures made.
         page::page_news(self);
@@ -988,6 +997,13 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_stop_confirm_yes, |a| a.video_edit_confirm_yes());
     on!(app, st.on_stop_confirm_no, |a| a.video_edit_confirm_no());
     on!(app, st.on_browse_ffmpeg, |a| a.video_edit_browse_tool());
+    on!(app, st.on_set_dest, |a, kind| a.video_edit_set_dest(kind));
+    on!(app, st.on_browse_dest, |a| a.video_edit_browse_folder(0));
+    on!(app, st.on_set_out_stem, |a, text| a.video_edit_set_out_stem(&text));
+    on!(app, st.on_set_move, |a, on| a.video_edit_set_move(on));
+    on!(app, st.on_browse_move, |a| a.video_edit_browse_folder(1));
+    on!(app, st.on_move_yes, |a| a.video_edit_move_yes());
+    on!(app, st.on_move_no, |a| a.video_edit_move_no());
     on!(app, st.on_reveal, |a| {
         if let Some(p) = a.video_edit_result() {
             a.reveal(&p);

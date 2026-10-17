@@ -41,6 +41,15 @@ impl App {
         if new == old {
             return Ok(new);
         }
+        self.move_file(old, &new)
+    }
+
+    /// Moves a video or photo file to `new` (another name, or another folder on the same
+    /// drive), as a rename does: tabs showing it keep playing, the library and Home follow, and
+    /// its edit (sidecar, takes, its row on the Video editing page) goes with it. A file at
+    /// `new` is never replaced; a move the system refuses (another drive) changes nothing.
+    pub fn move_file(&mut self, old: &Path, new: &Path) -> Result<PathBuf, RenameError> {
+        let new = new.to_path_buf();
         if name_taken(old, &new) {
             return Err(RenameError::Exists);
         }

@@ -41,6 +41,7 @@ mod pip;
 mod playlists;
 mod queue;
 mod rename;
+pub(crate) use rename::renamed_file_name;
 mod rename_edit;
 mod resume;
 mod saveframe;

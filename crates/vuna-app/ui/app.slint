@@ -43,7 +43,7 @@ import { PhotoViewer, PhotoState } from "photoview.slint";
 import { PhotoEditState } from "photoedit.slint";
 import { PhotoExportSheet, PhotoExportState } from "photoexport.slint";
 import { ScrollKeys } from "scrollkeys.slint";
-import { EditPanel, ExportStopConfirm, VideoEditState, EditSegment, EditThumb } from "videoedit.slint";
+import { EditPanel, ExportStopConfirm, MoveOriginalConfirm, VideoEditState, EditSegment, EditThumb } from "videoedit.slint";
 import { MaskOverlay, MaskState } from "masks.slint";
 import { OverlayFrames, OverlayState } from "overlays.slint";
 import { VideoTailState } from "videotail.slint";
@@ -1725,6 +1725,11 @@ export component AppWindow inherits Window {
 
     // ---- closing while an export runs: over every page and tab ----
     if VideoEditState.stop-confirm-open: ExportStopConfirm {
+        width: root.width;
+        height: root.height;
+    }
+    // ---- after an export, before the original moves to another folder ----
+    if VideoEditState.move-confirm-open && !VideoEditState.stop-confirm-open: MoveOriginalConfirm {
         width: root.width;
         height: root.height;
     }

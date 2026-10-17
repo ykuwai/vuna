@@ -268,6 +268,13 @@ export global Strings {
     public pure function edit-set-aside(name: string) -> string {
         return @tr("The saved edit could not be used. It was kept as {0}", name);
     }
+    // After an export the original was moved to this folder (its edit with it), or could not be.
+    public pure function original-moved(dir: string) -> string {
+        return @tr("The original was moved to {0}, with its edit", dir);
+    }
+    public pure function original-not-moved(why: string) -> string {
+        return @tr("The original was not moved and is where it was ({0})", why);
+    }
     public pure function history-removed(count: int) -> string {
         return @tr("Removed {} from the history", count);
     }
