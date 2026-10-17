@@ -689,6 +689,15 @@ fn mask_filters(m: &Mask, i: usize, pic: &Picture, offset: f64, l: Labels<'_>) -
     ))
 }
 
+/// The label of the masks' filter on mpv's `vf`.
+pub const PLAYER_LABEL: &str = "@vunamasks";
+
+/// `chain` as mpv's `vf` takes it for the masks: labelled ([`PLAYER_LABEL`]) and in mpv's own
+/// quoting (the length in bytes between percent signs, then the text as it is).
+pub fn player_vf(chain: &str) -> String {
+    format!("{PLAYER_LABEL}:lavfi=graph=%{}%{chain}", chain.len())
+}
+
 /// The filter chain that draws `masks` (those overlapping `within`, media seconds, when given)
 /// on frames described by `pic`, whose filter time `t` is media seconds minus `offset`. One
 /// input and one output, unlabelled, as `-vf` and mpv's `lavfi` take it; [`labelled_chain`]

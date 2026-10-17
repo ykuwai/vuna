@@ -401,7 +401,7 @@ fn the_players_filter_draws_what_the_export_draws() {
     let index = index_of(&ff, &src);
     let pic = Picture::coded(&index.streams[index.main_video().unwrap()]);
     let chain = filter_chain(std::slice::from_ref(&m), &pic, 0.0, None).unwrap();
-    let vf = format!("@vunamasks:lavfi=graph=%{}%{chain}", chain.len());
+    let vf = vuna_videoedit::mask::player_vf(&chain);
     let out = tempfile::tempdir().unwrap();
     let case = export_masks(
         &ff,

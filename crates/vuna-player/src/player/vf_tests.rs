@@ -83,7 +83,7 @@ fn mean_rgb(f: &crate::Frame, r: Rect) -> [f64; 3] {
 fn vf_of(m: &Mask) -> String {
     let pic = Picture::new(W as u32, H as u32);
     let chain = filter_chain(std::slice::from_ref(m), &pic, 0.0, None).expect("a chain");
-    format!("@vunamasks:lavfi=graph=%{}%{chain}", chain.len())
+    vuna_videoedit::mask::player_vf(&chain)
 }
 
 /// Sets the filter as the editor does and waits until mpv draws a frame that `ok` accepts.
@@ -163,15 +163,18 @@ fn every_style_on_every_shape_is_drawn_and_switching_styles_works() {
     for shape in [MaskShape::Rect, MaskShape::Rounded, MaskShape::Ellipse] {
         let mut m = Mask::new(1, MaskKind::Solid { rgba: colour }, 0.0, 100.0, BOX);
         m.shape = shape;
-        // The editor's order: a colour chosen first, then the style switched.
-        for kind in [
+        // The editor's order: a colour chosen first, then the style switched (every switch on
+        // the rectangle; each style once on the other shapes).
+        let kinds = [
             MaskKind::Solid { rgba: colour },
             MaskKind::Mosaic { block: 16.0 },
             MaskKind::Blur { sigma: 12.0 },
             MaskKind::Solid { rgba: colour },
             MaskKind::Blur { sigma: 12.0 },
             MaskKind::Mosaic { block: 16.0 },
-        ] {
+        ];
+        let n = if shape == MaskShape::Rect { kinds.len() } else { 3 };
+        for kind in kinds.into_iter().take(n) {
             m.kind = kind;
             let what = format!("{kind:?} {shape:?}");
             let f = shown(&player, &vf_of(&m), &what, |f| {

@@ -51,6 +51,9 @@ fn an_extra_track_is_drawn_over_the_main_video_and_taken_off_again() {
     }
     let player = headless(true);
     let mpv = player.mpv();
+    // Hardware decoding whose frames stay on the GPU, as the app has it: the composite holds
+    // the copy-back kind while it is on and gives this back after.
+    mpv.set_property("hwdec", "videotoolbox").expect("hwdec");
     open_paused(&player, &main, Some(4.0));
     let red = [255, 0, 0];
     let blue_rgb = [0, 0, 255];
@@ -102,7 +105,12 @@ fn an_extra_track_is_drawn_over_the_main_video_and_taken_off_again() {
                 .contains("\"external\":true")
     };
     assert!(wait_until(cleared), "not cleared");
-    assert_eq!(mpv.get_property::<String>("hwdec").unwrap(), "no");
+    // The copy-back hold is let go: the decoding the player had before comes back.
+    assert!(
+        wait_until(|| mpv.get_property::<String>("hwdec").unwrap_or_default() == "videotoolbox"),
+        "hwdec {}",
+        mpv.get_property::<String>("hwdec").unwrap_or_default()
+    );
 }
 
 /// A composite set right after another file is opened takes the forget's place in the

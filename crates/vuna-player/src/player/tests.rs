@@ -4,10 +4,6 @@ use crate::test_support::wait_until;
 /// A generated clip (FFmpeg's lavfi), so the test needs no media files.
 const CLIP: &str = "av://lavfi:testsrc=duration=30:size=160x120:rate=10";
 
-fn headless_player() -> Player {
-    crate::test_support::headless(true)
-}
-
 fn open(player: &Player, path: &str, start: Option<f64>) {
     player.apply(PlayerCommand::Open {
         path: path.into(),
@@ -39,7 +35,7 @@ fn first_position(player: &Player) -> Option<f64> {
 /// Whether this libmpv plays `CLIP` at all (a plain open, on a throwaway player). The tests
 /// below skip only then; after that, a clip that does not play is a failure.
 fn lavfi_plays() -> bool {
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     open(&player, CLIP, None);
     let plays = first_position(&player).is_some();
     if !plays {
@@ -53,7 +49,7 @@ fn open_starts_at_the_given_time() {
     if !lavfi_plays() {
         return;
     }
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     open(&player, CLIP, Some(4.0));
     let pos = first_position(&player).expect("the clip plays from its start time");
     assert!((3.5..6.0).contains(&pos), "started at {pos}");
@@ -64,7 +60,7 @@ fn a_failed_open_does_not_leak_its_start_time() {
     if !lavfi_plays() {
         return;
     }
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     open(&player, "/nonexistent/vuna-test/missing.mkv", Some(5.0));
     // Give the failed load time to end before the next one replaces it.
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -78,7 +74,7 @@ fn open_with_can_start_paused() {
     if !lavfi_plays() {
         return;
     }
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     let how = OpenOptions {
         start: Some(12.0),
         paused: true,
@@ -103,7 +99,7 @@ fn opening_at_the_end_ends() {
     if !lavfi_plays() {
         return;
     }
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     let how = OpenOptions {
         start: Some(30.0),
         ..OpenOptions::default()
@@ -124,7 +120,7 @@ fn track_choices_do_not_carry_over_to_the_next_file() {
     // Video plus two sine tones: two audio tracks (played to the null output).
     let clip = "av://lavfi:testsrc=duration=30:size=160x120:rate=10[out0];\
         sine=f=440:duration=30[out1];sine=f=660:duration=30[out2]";
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     let audio = |st: &PlayerState| st.selected(TrackKind::Audio).map(|t| t.id);
     let loaded = |st: &PlayerState| st.tracks_of(TrackKind::Audio).count() == 2;
     let second = OpenOptions {
@@ -153,7 +149,7 @@ fn idle_until_open_and_again_after_stop() {
     if !lavfi_plays() {
         return;
     }
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     open(&player, CLIP, None);
     assert!(first_position(&player).is_some());
     assert!(!player.is_idle(), "playing");
@@ -168,7 +164,7 @@ fn async_commands_keep_working_after_thousands_of_them() {
     if !lavfi_plays() {
         return;
     }
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     open(&player, CLIP, None);
     assert!(first_position(&player).is_some());
     let mut failed = 0;
@@ -202,7 +198,7 @@ fn toggle_subtitle_flips_visibility_and_selects_a_track() {
         eprintln!("skipping: lavfi or {} missing", srt.display());
         return;
     }
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     open(&player, CLIP, None);
     assert!(first_position(&player).is_some());
     player.add_subtitle(&srt);
@@ -229,7 +225,7 @@ fn end_clip_player() -> Option<Player> {
         eprintln!("skipping: {} or lavfi missing", clip.display());
         return None;
     }
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     open(&player, &clip.to_string_lossy(), None);
     let ready = |st: &PlayerState| st.duration() > 19.0 && st.position > 0.05;
     assert!(wait_for(&player, ready), "clip did not play");
@@ -434,7 +430,7 @@ fn files_that_cannot_be_opened_are_reported_with_their_path() {
         ("missing", missing),
         ("directory", files.0.to_string_lossy().into_owned()),
     ];
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     for (name, path) in cases {
         let failure =
             failure_of(&player, &path).unwrap_or_else(|| panic!("{name}: no failure reported"));
@@ -449,7 +445,7 @@ fn the_ab_repeat_loops_between_its_ends_and_the_next_file_starts_plain() {
     if !lavfi_plays() {
         return;
     }
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     open(&player, CLIP, None);
     assert!(first_position(&player).is_some());
     player.apply(PlayerCommand::SetAbLoop {
@@ -493,7 +489,7 @@ fn the_delays_step_stay_in_range_and_reset_when_the_next_file_opens() {
     if !lavfi_plays() {
         return;
     }
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     open(&player, CLIP, None);
     assert!(first_position(&player).is_some());
     for _ in 0..3 {
@@ -532,7 +528,7 @@ fn a_failure_is_forgotten_when_the_next_file_is_asked_for() {
     }
     let files = BrokenFiles::new("forget");
     let zero = files.file("zero.mp4", b"");
-    let player = headless_player();
+    let player = crate::test_support::headless(true);
     assert!(failure_of(&player, &zero).is_some());
     open(&player, CLIP, None);
     assert!(
@@ -541,4 +537,18 @@ fn a_failure_is_forgotten_when_the_next_file_is_asked_for() {
     );
     assert!(first_position(&player).is_some(), "the next file plays");
     assert!(player.load_failure().is_none());
+}
+
+/// A file mpv cannot even be asked to load (its name cannot be passed): no load is in flight
+/// afterwards, so a composite set next does not wait for one that never ends.
+#[test]
+fn a_file_that_cannot_be_queued_leaves_nothing_for_a_composite_to_wait_for() {
+    let player = crate::test_support::headless(true);
+    player.open_with(
+        std::path::Path::new("no\0such.mp4"),
+        crate::OpenOptions::default(),
+    );
+    let l = player.shared.load();
+    assert!(l.asked >= 1);
+    assert_eq!(l.settled, l.asked);
 }
