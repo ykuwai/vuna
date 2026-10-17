@@ -94,6 +94,10 @@ pub(super) struct Sound {
     rec_meter: MeterDisplay,
     /// The running take's sound as it comes in, drawn growing on its track.
     live: LiveWave,
+    /// The chosen gain region, and one made for the popover of a range that is not changed
+    /// yet (it goes again if it is left so, see `settle_new_region`).
+    pub region: Option<u64>,
+    pub(super) new_region: Option<u64>,
     pub(super) volume_drag: Option<VolumeDrag>,
     peaks: HashMap<PathBuf, Arc<Mutex<PeakLoad>>>,
     /// Dropped files whose length is being read: (file, where, its length or none).
@@ -523,8 +527,12 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
     let gone = match e.sound.volume {
         Some(VolumeOf::Clip(id)) => a.clip(id).is_none(),
         Some(VolumeOf::Track(id)) => a.track(id).is_none(),
+        Some(VolumeOf::Region(id)) => a.region(id).is_none(),
         _ => false,
     };
+    if e.sound.region.is_some_and(|id| a.region(id).is_none()) {
+        e.sound.region = None;
+    }
     if gone {
         e.sound.volume = None;
         e.sound.volume_drag = None;
@@ -540,6 +548,10 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
             st.set_volume_target(-3);
             st.set_volume_track(id as i32);
         }
+        Some(VolumeOf::Region(id)) => {
+            st.set_volume_target(-4);
+            st.set_volume_track(id as i32);
+        }
         None => st.set_volume_target(-2),
     }
     if let Some(t) = e.sound.volume {
@@ -547,6 +559,23 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
         st.set_volume_muted(muted_of(e, t));
     }
     let a = e.edl.audio();
+    // The parts of the lanes turned down or up: row -1 the Original, else the track's.
+    let chosen_region = e.sound.region;
+    let regions: Vec<crate::EditRegion> = std::iter::once((None, -1))
+        .chain(a.tracks.iter().enumerate().map(|(i, t)| (Some(t.id), i as i32)))
+        .flat_map(|(lane, row)| {
+            a.regions(lane).iter().map(move |r| crate::EditRegion {
+                id: r.id as i32,
+                row,
+                start: r.start as f32,
+                end: r.end as f32,
+                db: r.gain_db as f32,
+                muted: r.silent(),
+                selected: chosen_region == Some(r.id),
+            })
+        })
+        .collect();
+    st.set_regions(ModelRc::new(VecModel::from(regions)));
     super::tracks::push(a, e.sound.armed, ui);
     st.set_take_replace(e.sound.take_replace);
     st.set_recovered(e.sound.recovered_text.clone().into());
@@ -747,9 +776,17 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         a.open_volume_of(match kind {
             0 => VolumeOf::Original,
             1 => VolumeOf::Clip(id.max(0) as u64),
+            3 => VolumeOf::Region(id.max(0) as u64),
             _ => VolumeOf::Track(id.max(0) as u64),
         })
     });
+    on!(app, st.on_range_volume, |a| a.range_volume());
+    on!(app, st.on_region_press, |a, id| a.region_press(id.max(0) as u64));
+    on!(app, st.on_region_span, |a, id, s, e| a.region_span_to(
+        id.max(0) as u64,
+        f64::from(s),
+        f64::from(e)
+    ));
     on!(app, st.on_close_volume, |a| a.close_volume());
     on!(app, st.on_volume_begin, |a| a.volume_begin());
     on!(app, st.on_volume_set, |a, percent| a

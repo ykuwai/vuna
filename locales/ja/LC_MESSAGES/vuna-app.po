@@ -6472,3 +6472,12 @@ msgstr "元の動画を編集内容ごと {0} へ移動しました"
 msgctxt "Strings"
 msgid "The original was not moved and is where it was ({0})"
 msgstr "元の動画は移動せず、元の場所にあります ({0})"
+
+
+msgctxt "EditStrip"
+msgid "Volume of this part"
+msgstr "この部分の音量"
+
+msgctxt "RegionBand"
+msgid "Volume of this part: right click to change it, Delete removes it"
+msgstr "この部分の音量 (右クリックで変更、Delete で削除)"

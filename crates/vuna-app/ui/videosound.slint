@@ -13,7 +13,7 @@ import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint"
 import { PopupSurface, CheckRow, Select } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
 import { Inspector } from "videolanes.slint";
-import { TailChoice } from "videotail.slint";
+import { TailChoice, Hatched } from "videotail.slint";
 
 // A stretch of the timeline, seconds of the source.
 export struct ClipSpan {
@@ -64,6 +64,18 @@ export struct EditClip {
     missing: bool,
 }
 
+// A part of a lane turned down, muted or made louder (a gain region): row -1 the Original, else
+// the clip track's row; its volume in dB; silent (muted or at 0%).
+export struct EditRegion {
+    id: int,
+    row: int,
+    start: float,
+    end: float,
+    db: float,
+    muted: bool,
+    selected: bool,
+}
+
 export struct MicDevice {
     name: string,
     chosen: bool,
@@ -100,6 +112,7 @@ export global VideoSoundState {
     // 100% being the sound as it is). The chosen clip's volume, and the original's, show on
     // their own too.
     in property <int> volume-target: -2;
+    // (-4: the gain region `volume-track`.)
     in property <int> volume-track: -1;
     in property <float> volume-db;
     // The popover's sound is muted (its switch at the bottom of the popover).
@@ -194,7 +207,7 @@ export global VideoSoundState {
     // Which volume button or clip the popover belongs to: -1 the original sound, a clip's id,
     // or -1000 minus a track's id; -2 when it is closed.
     pure public function volume-code() -> int {
-        return root.volume-target == -3 ? -1000 - root.volume-track : root.volume-target;
+        return root.volume-target == -3 ? -1000 - root.volume-track : root.volume-target == -4 ? -2000 - root.volume-track : root.volume-target;
     }
 
     // A track's name: the one given, else "Voice 2" or "Audio 1".
@@ -202,7 +215,8 @@ export global VideoSoundState {
         return t.name != "" ? t.name : t.voice ? @tr("Voice {0}", t.number) : @tr("Audio {0}", t.number);
     }
 
-    // The volume popover of the original sound (kind 0), a clip (1) or a track (2) with `id`,
+    // The volume popover of the original sound (kind 0), a clip (1), a track (2) or a gain
+    // region (3) with `id`,
     // hanging above window point (`x`, `y`); `pin`: opened by a click, it stays a while.
     public function show-volume-at(kind: int, id: int, x: length, y: length, pin: bool) {
         root.volume-x = x;
@@ -276,12 +290,105 @@ export global VideoSoundState {
     callback track-add(int);
     callback track-move(int, int);
     callback track-arm(int);
+    // The parts of the lanes turned down, muted or made louder.
+    in property <[EditRegion]> regions;
+    // The button over the dragged range: a region over it (on the Original) and its volume in
+    // the popover (placed where `volume-x` and `volume-y` say). A press on a region's band
+    // chooses it; its edges dragged and let go at these seconds.
+    callback range-volume();
+    callback region-press(int);
+    callback region-span(int, float, float);
     // A panel the window opened by itself (a track's menu): the editor closes the others.
     callback panel-opened();
     // Another floating panel of the editor than a volume slider is open (the export sheet, an
     // inspector): the volume buttons open on a click only. The microphone settings and a
     // track's menu are looked at here directly (`settings-open`, `track-menu`).
     in property <bool> panel-open;
+}
+
+// A gain region on its lane: a tinted band (hatched when silent) with its percent; a press
+// chooses it, its edges are dragged (let go: one undo step), a right click opens its volume.
+export component RegionBand inherits Rectangle {
+    in property <EditRegion> region;
+    // Seconds across the band's lane.
+    in property <float> view-start;
+    in property <float> span: 1;
+    in property <length> lane-w;
+    // 0 nothing, 1 its start edge, 2 its end edge.
+    property <int> mode;
+    property <length> press-x;
+    property <length> dx;
+    property <float> s: root.region.start + (root.mode == 1 ? root.dx / max(1px, root.lane-w) * root.span : 0);
+    property <float> e: root.region.end + (root.mode == 2 ? root.dx / max(1px, root.lane-w) * root.span : 0);
+    function x-of(t: float) -> length {
+        return (t - root.view-start) / max(0.001, root.span) * root.lane-w;
+    }
+    x: root.x-of(min(self.s, self.e));
+    width: max(4px, abs(root.x-of(self.e) - root.x-of(self.s)));
+    border-radius: 2px;
+    background: root.region.muted ? Theme.over-shade-soft : root.region.db > 0 ? Theme.accent.transparentize(70%) : Theme.star-ink.transparentize(75%);
+    border-width: root.region.selected ? 2px : 1px;
+    border-color: root.region.selected ? Theme.accent : Theme.over-text-soft;
+    clip: true;
+    if root.region.muted: Hatched {
+        width: parent.width;
+        height: parent.height;
+        ink-opacity: 0.6;
+    }
+    if root.width >= 34px: HorizontalLayout {
+        x: 3px;
+        height: min(16px, root.height);
+        spacing: 2px;
+        alignment: start;
+        Icon {
+            y: (parent.height - 11px) / 2;
+            source: root.region.muted ? Icons.volume-off : Icons.volume-up;
+            size: 11px;
+            colorize: Theme.over-fg;
+        }
+        if root.width >= 60px: Text {
+            text: VideoSoundState.pct-text(root.region.muted ? -60 : root.region.db);
+            color: Theme.over-fg;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+        }
+    }
+    band-ta := TouchArea {
+        mouse-cursor: self.mouse-x < 6px || self.mouse-x > self.width - 6px ? MouseCursor.ew-resize : MouseCursor.pointer;
+        pointer-event(ev) => {
+            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                root.mode = self.mouse-x < 6px ? 1 : self.mouse-x > self.width - 6px ? 2 : 0;
+                root.press-x = self.absolute-position.x + self.mouse-x;
+                root.dx = 0;
+                VideoSoundState.region-press(root.region.id);
+                KeyFocus.focus();
+            }
+            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
+                if root.mode != 0 && abs(root.dx) > 2px {
+                    VideoSoundState.region-span(root.region.id, min(root.s, root.e), max(root.s, root.e));
+                }
+                root.mode = 0;
+                root.dx = 0;
+            }
+            if ev.kind == PointerEventKind.cancel {
+                root.mode = 0;
+                root.dx = 0;
+            }
+            if ev.button == PointerEventButton.right && ev.kind == PointerEventKind.down {
+                VideoSoundState.show-volume-at(3, root.region.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y - 6px, true);
+                KeyFocus.focus();
+            }
+        }
+        moved => {
+            if self.pressed && root.mode != 0 {
+                root.dx = self.absolute-position.x + self.mouse-x - root.press-x;
+            }
+        }
+    }
+    Tip {
+        hover: band-ta.has-hover && !band-ta.pressed;
+        text: @tr("Volume of this part: right click to change it, Delete removes it");
+    }
 }
 
 // The volume of a track, a clip or the original sound: a speaker and the percent (100% is the
@@ -635,6 +742,15 @@ export component SoundLanes inherits Rectangle {
             secs-per-px: root.span / max(1, root.width / 1px);
             rows-top: lanes.absolute-position.y + root.audio-top;
             track-h: root.track-h;
+        }
+        for r in VideoSoundState.regions: RegionBand {
+            visible: r.row >= 0;
+            region: r;
+            view-start: root.view-start;
+            span: root.span;
+            lane-w: root.width;
+            y: max(0, r.row) * root.track-h + root.audio-top + 1px;
+            height: 14px;
         }
         // The take as it comes in.
         if VideoSoundState.live-on: Rectangle {
