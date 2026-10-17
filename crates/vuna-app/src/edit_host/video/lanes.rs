@@ -487,12 +487,24 @@ impl App {
             return;
         };
         let at = e.at(position);
+        // The chosen point, by its time: a point added before it (the box changed at another
+        // moment) moves it along the list.
+        let chosen_t = e
+            .lane_ui(kind)
+            .key()
+            .and_then(|i| e.key_times(kind, id).get(i).copied());
         e.edit_layers(kind, |l| apply(kind, l, id, op, at));
         // A motion point moved in time: it stays the chosen one, and the playhead goes with it.
         let mut seek = None;
         if let Op::MoveKey(i, _) = op {
             e.lane_ui(kind).select_key(Some(i));
             seek = e.key_times(kind, id).get(i).copied();
+        } else if let Some(t) = chosen_t {
+            let i = e
+                .key_times(kind, id)
+                .iter()
+                .position(|&k| (k - t).abs() < 1e-9);
+            e.lane_ui(kind).select_key(i);
         }
         if let Some(t) = seek {
             self.apply(vuna_core::PlayerCommand::Seek(
