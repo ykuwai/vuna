@@ -228,6 +228,13 @@ fn a_strange_value_under_the_key_breaks_nothing() {
     assert!(e.overlays().is_empty());
     let v = serde_json::to_value(sc.updated(&e, EditState::Editing)).unwrap();
     assert_eq!(v[KEY][0]["gain"], 2, "left as it was");
+    // A plain value too.
+    let mut odd = sc.clone();
+    odd.extra.insert(KEY.into(), serde_json::Value::String("?".into()));
+    let e = odd.edit_list().unwrap();
+    assert!(e.overlays().is_empty());
+    let v = serde_json::to_value(odd.updated(&e, odd.state)).unwrap();
+    assert_eq!(v[KEY], "?");
     // An item that is not valid is kept, not read.
     let text = r#"{"duration": 10.0, "segments": [{"start": 0.0, "end": 10.0, "kept": true}],
         "overlays": {"version": 4, "items": [{"id": 1, "file": "a.mov", "source_in": 0,

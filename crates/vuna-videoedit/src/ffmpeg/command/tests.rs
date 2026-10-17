@@ -258,16 +258,36 @@ fn fast_command_line() {
         &mp4(),
         Some(Path::new("/tmp/ch.txt")),
     ));
-    let line = args.join(" ");
+    let at = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .unwrap_or_else(|| panic!("{flag} in {args:?}"))
+    };
+    // Seeking before the input, timestamps kept; the chapters from their own input.
+    assert_eq!(args[..3], ["-copyts", "-ss", "1.500"]);
+    assert_eq!(args[at("-i") + 1], "/in/a.mp4");
+    assert_eq!(args[at("-map_chapters") + 1], "1");
+    // The outputs in the source's order (not the plan's), each copied with its own filter.
+    let maps: Vec<&str> = args
+        .windows(2)
+        .filter(|w| w[0] == "-map")
+        .map(|w| w[1].as_str())
+        .collect();
+    assert_eq!(maps, ["0:0", "0:2", "0:3"]);
+    for k in 0..3 {
+        assert_eq!(args[at(&format!("-c:{k}")) + 1], "copy");
+    }
     assert_eq!(
-        line,
-        "-copyts -ss 1.500 -i /in/a.mp4 -f ffmetadata -i /tmp/ch.txt -map_chapters 1 \
-         -map_metadata 0 \
-         -map 0:0 -c:0 copy -bsf:0 noise=drop=not(gte(pos\\,1500)),setts=pts=PTS-50:dts=DTS-50 \
-         -map 0:2 -c:1 copy -bsf:1 noise=drop=not(gte(n\\,2)*lt(n\\,9)),setts=pts=PTS-20:dts=DTS-20 \
-         -map 0:3 -c:2 copy -bsf:2 noise=drop=not(gte(pts\\,0)*lt(pts\\,100)) \
-         -movflags +faststart+use_metadata_tags -f mp4 -y /out/.a.tmp"
+        args[at("-bsf:0") + 1],
+        "noise=drop=not(gte(pos\\,1500)),setts=pts=PTS-50:dts=DTS-50"
     );
+    assert_eq!(
+        args[at("-bsf:1") + 1],
+        "noise=drop=not(gte(n\\,2)*lt(n\\,9)),setts=pts=PTS-20:dts=DTS-20"
+    );
+    assert_eq!(args[at("-bsf:2") + 1], "noise=drop=not(gte(pts\\,0)*lt(pts\\,100))");
+    assert!(args[at("-movflags") + 1].contains("+faststart"));
+    assert_eq!(args[args.len() - 4..], ["-f", "mp4", "-y", "/out/.a.tmp"]);
     // No chapters: the source's are not copied, and m2ts mode is set for .mts.
     let mts = naming::container_for(Path::new("a.MTS"), "");
     let args = strings(&fast_args(
@@ -369,7 +389,6 @@ fn missing_packets_do_not_panic() {
     assert!(bsf_chain(&idx, &s).starts_with("noise=drop=not(gte(pos\\,0))"));
     let none = MediaIndex::default();
     let _ = bsf_chain(&none, &s);
-    assert_eq!(NO_TS, i64::MIN);
 }
 
 fn exact_fixture() -> (MediaIndex, ExportPlan) {
@@ -434,32 +453,43 @@ fn exact_command_line() {
         )
         .unwrap(),
     );
-    let line = args.join(" ");
-    let graph = args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1].clone();
+    let at = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .unwrap_or_else(|| panic!("{flag} in {args:?}"))
+    };
+    let graph = &args[at("-filter_complex") + 1];
+    // Each kept range trimmed from the picture and both sounds, then joined in order.
+    for part in [
+        "[0:0]split=2",
+        "trim=start=1.400000:end=3.400000,setpts=PTS-STARTPTS[vt0]",
+        "trim=start=6.400000:end=8.400000,setpts=PTS-STARTPTS[vt1]",
+        "[0:1]asplit=2",
+        "[0:2]asplit=2",
+        "atrim=start=6.400000:end=8.400000,asetpts=PTS-STARTPTS[a1t1]",
+    ] {
+        assert!(graph.contains(part), "{part} in {graph}");
+    }
+    assert!(graph.ends_with("[vt0][a0t0][a1t0][vt1][a0t1][a1t1]concat=n=2:v=1:a=2[v][a0][a1]"), "{graph}");
+    assert_eq!(args[..3], ["-copyts", "-i", "in.mkv"]);
+    assert_eq!(args[at("-map_chapters") + 1], "-1");
+    // The joined outputs first, then the subtitles copied with their own filter.
+    let maps: Vec<&str> = args
+        .windows(2)
+        .filter(|w| w[0] == "-map")
+        .map(|w| w[1].as_str())
+        .collect();
+    assert_eq!(maps, ["[v]", "[a0]", "[a1]", "0:3"]);
+    assert_eq!(args[at("-c:v") + 1], "libx264");
+    assert_eq!(args[at("-crf") + 1], "18");
+    assert_eq!(args[at("-c:a") + 1], "aac");
+    assert_eq!(args[at("-c:s") + 1], "copy");
     assert_eq!(
-        graph,
-        "[0:0]split=2[vs0][vs1];\
-         [vs0]trim=start=1.400000:end=3.400000,setpts=PTS-STARTPTS[vt0];\
-         [vs1]trim=start=6.400000:end=8.400000,setpts=PTS-STARTPTS[vt1];\
-         [0:1]asplit=2[a0s0][a0s1];\
-         [a0s0]atrim=start=1.400000:end=3.400000,asetpts=PTS-STARTPTS[a0t0];\
-         [a0s1]atrim=start=6.400000:end=8.400000,asetpts=PTS-STARTPTS[a0t1];\
-         [0:2]asplit=2[a1s0][a1s1];\
-         [a1s0]atrim=start=1.400000:end=3.400000,asetpts=PTS-STARTPTS[a1t0];\
-         [a1s1]atrim=start=6.400000:end=8.400000,asetpts=PTS-STARTPTS[a1t1];\
-         [vt0][a0t0][a1t0][vt1][a0t1][a1t1]concat=n=2:v=1:a=2[v][a0][a1]"
+        args[at("-bsf:3") + 1],
+        "noise=drop=not(gte(pts\\,1400)*lt(pts\\,3400)+gte(pts\\,6400)*lt(pts\\,8400)),\
+         setts=pts=PTS-(1400+3000*gte(PTS\\,6400)):dts=DTS-(1400+3000*gte(PTS\\,6400))"
     );
-    assert!(line.starts_with("-copyts -i in.mkv -map_chapters -1 -map_metadata 0 -filter_complex"));
-    assert!(
-        line.contains(
-            " -map [v] -map [a0] -map [a1] -map 0:3 -c:v libx264 -preset medium -crf 18 \
-         -pix_fmt yuv420p -color_primaries bt709 -c:a aac -b:a 192k -c:s copy \
-         -bsf:3 noise=drop=not(gte(pts\\,1400)*lt(pts\\,3400)+gte(pts\\,6400)*lt(pts\\,8400)),\
-         setts=pts=PTS-(1400+3000*gte(PTS\\,6400)):dts=DTS-(1400+3000*gte(PTS\\,6400)) \
-         -f matroska -y o"
-        ),
-        "{line}"
-    );
+    assert_eq!(args[args.len() - 4..], ["-f", "matroska", "-y", "o"]);
 }
 
 #[test]

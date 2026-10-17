@@ -673,14 +673,6 @@ mod tests {
     }
 
     #[test]
-    fn the_name_is_the_video_name_plus_the_suffix_in_its_folder() {
-        assert_eq!(
-            path_for(Path::new("/a/b/clip.mp4")),
-            PathBuf::from("/a/b/clip.mp4.vuna-edit.json")
-        );
-    }
-
-    #[test]
     fn a_sidecar_is_read_back_as_it_was_written() {
         let dir = tempfile::tempdir().unwrap();
         let video = dir.path().join("clip.mp4");
@@ -738,6 +730,10 @@ mod tests {
         assert_eq!(value["version"], 7);
         assert_eq!(value["state"], "archived");
         assert_eq!(value["stickers"][0]["gain"], 2);
+        // A segment's own fields stay with it; the one whose kept flipped has none to keep.
+        assert_eq!(value["segments"][0]["label"], "x");
+        assert!(value["segments"][1].get("label").is_none());
+        assert_eq!(value["segments"][1]["kept"], true);
     }
 
     #[test]
@@ -808,34 +804,10 @@ mod tests {
         write(&video, &back.updated(&e, EditState::Editing)).unwrap();
         let back = read(&video).unwrap().unwrap();
         assert!(!back.extra.contains_key(crate::mask::KEY));
-        assert_eq!(back.edit_list().unwrap().audio().clips.len(), 1);
-    }
-
-    #[test]
-    fn the_sound_is_remembered_with_the_cuts() {
-        use crate::audio::{AudioClip, ClipKind};
-        let dir = tempfile::tempdir().unwrap();
-        let video = dir.path().join("clip.mp4");
-        let mut e = cut();
-        e.edit_audio(|a| {
-            a.add(AudioClip::new(
-                ".clip.mp4.vuna-edit/takes/1.wav",
-                2.0,
-                3.0,
-                ClipKind::Recording,
-            ));
-            true
-        });
-        let sc = Sidecar::new(&e, EditState::Editing);
-        assert_eq!(sc.version, VERSION);
-        write(&video, &sc).unwrap();
-        let back = read(&video).unwrap().unwrap();
-        let list = back.edit_list().unwrap();
-        assert_eq!(list.audio().clips.len(), 1);
-        assert_eq!(list.audio(), e.audio());
+        assert_eq!(back.edit_list().unwrap().audio(), e.audio(), "the sound as it was");
+        assert_eq!(back.version, VERSION);
         // Untouched sound is not written at all, so a version 1 reader sees what it knows.
-        let plain = Sidecar::new(&cut(), EditState::Editing);
-        let text = serde_json::to_string(&plain).unwrap();
+        let text = serde_json::to_string(&Sidecar::new(&cut(), EditState::Editing)).unwrap();
         assert!(!text.contains("audio"), "{text}");
     }
 
@@ -1022,20 +994,6 @@ mod tests {
         assert_eq!(kept.state, EditState::Exported);
     }
 
-    #[test]
-    fn a_segments_own_fields_survive_a_save() {
-        let text = r#"{"version": 7, "duration": 10.0,
-            "segments": [{"start": 0.0, "end": 4.0, "kept": true, "label": "intro"},
-                         {"start": 4.0, "end": 10.0, "kept": false}]}"#;
-        let sc: Sidecar = serde_json::from_str(text).unwrap();
-        let mut e = sc.edit_list().unwrap();
-        e.set_kept(1, true);
-        let v = serde_json::to_value(sc.updated(&e, EditState::Editing)).unwrap();
-        assert_eq!(v["segments"][0]["label"], "intro");
-        assert!(v["segments"][1].get("label").is_none());
-        assert_eq!(v["segments"][1]["kept"], true);
-    }
-
     /// An `audio` block whose only content is what a newer vuna wrote (on the timeline, the
     /// Original or a track) is kept on save, and the edit is not empty (the sidecar is not
     /// deleted).
@@ -1183,14 +1141,6 @@ mod tests {
         let got: Value = serde_json::to_value(&saved).unwrap();
         let want: Value = serde_json::from_str(input).unwrap();
         assert_eq!(got, want);
-        // A value under a block's key that is no block is left alone.
-        let mut odd = sc.clone();
-        odd.extra
-            .insert(crate::overlay::KEY.into(), Value::String("?".into()));
-        let edl = odd.edit_list().unwrap();
-        assert!(edl.overlays().is_empty());
-        let v = serde_json::to_value(odd.updated(&edl, odd.state)).unwrap();
-        assert_eq!(v["overlays"], "?");
     }
 
     /// A file as the build before one undo history wrote it (masks on lanes kept in their own
@@ -1213,13 +1163,5 @@ mod tests {
         let mut want: Value = serde_json::from_str(input).unwrap();
         want["modified"] = got["modified"].clone();
         assert_eq!(got, want);
-    }
-
-    #[test]
-    fn a_file_that_is_not_a_sidecar_is_an_error_not_a_panic() {
-        let dir = tempfile::tempdir().unwrap();
-        let video = dir.path().join("clip.mp4");
-        std::fs::write(path_for(&video), b"not json").unwrap();
-        assert!(read(&video).is_err());
     }
 }

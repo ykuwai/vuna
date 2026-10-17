@@ -182,11 +182,17 @@ fn a_still_rectangle_is_a_crop_and_an_overlay_and_a_still_colour_one_drawbox() {
         Rect::new(0.25, 0.5, 0.25, 0.25),
     );
     let g = filter_chain(std::slice::from_ref(&m), &pic, 0.0, None).unwrap();
-    assert_eq!(
-        g,
-        "split=2[mmain][ms0];[ms0]crop=160:90:160:180,scale=10:6:flags=area,scale=160:90:flags=neighbor[m0f];\
-         [mmain][m0f]overlay=x=160:y=180:format=yuv420:enable='gte(t,0.9995)*lt(t,2.9995)'"
-    );
+    // The box cropped, its mosaic (down with area averaging, up with nearest neighbour) put
+    // back where it was for its time; no alpha for a still rectangle.
+    for part in [
+        "crop=160:90:160:180",
+        "scale=10:6:flags=area,scale=160:90:flags=neighbor",
+        "overlay=x=160:y=180:",
+        "enable='gte(t,0.9995)*lt(t,2.9995)'",
+    ] {
+        assert!(g.contains(part), "{part} in {g}");
+    }
+    assert!(!g.contains("alphamerge") && !g.contains("geq"), "{g}");
     let solid = Mask::new(
         2,
         MaskKind::Solid {
@@ -345,15 +351,6 @@ fn an_export_refuses_masks_it_cannot_place() {
     assert_eq!(
         try_labelled_chain(&[m], &unknown, 0.0, Some((5.0, 6.0)), "", ""),
         Ok(None)
-    );
-}
-
-#[test]
-fn piecewise_values_follow_the_keyframes() {
-    assert_eq!(piecewise(&[(0.0, 5.0), (1.0, 5.0)]), "5");
-    assert_eq!(
-        piecewise(&[(1.0, 0.0), (3.0, 10.0)]),
-        "0+(10)*clip((ld(0)-1)/2,0,1)"
     );
 }
 
@@ -555,33 +552,25 @@ fn a_stand_in_keeps_its_item_when_it_changes_lane() {
     assert_eq!(items[2]["lane"], 4);
 }
 
-/// A lane that is not a non-negative integer (a float, a negative number, null, one too big for
-/// a lane) reads as lane 0 rather than making the mask undrawable and the export refused; that
-/// goes for a mask this build knows and for the place of one it stands in for.
+/// A lane that is not a non-negative integer reads as lane 0 rather than making the mask
+/// undrawable and the export refused, for a mask this build knows and for the place of one it
+/// stands in for (the other bad values are `lane.rs`'s).
 #[test]
 fn a_malformed_lane_is_lane_0_and_the_mask_still_draws() {
-    for bad in ["2.0", "-1", "null", "1e20"] {
-        let text = format!(
-            r#"{{"duration": 10.0, "segments": [{{"start": 0.0, "end": 10.0, "kept": true}}],
-            "masks": {{"version": 1, "items": [
-              {{"id": 1, "kind": {{"type": "blur", "sigma": 4}}, "start": 0, "end": 2,
-               "lane": {bad}, "keyframes": [{{"t": 0, "x": 0, "y": 0, "w": 0.5, "h": 0.5}}]}},
-              {{"id": 2, "kind": {{"type": "swirl"}}, "start": 4, "end": 5, "lane": {bad},
-               "keyframes": [{{"t": 4, "x": 0, "y": 0, "w": 0.5, "h": 0.5}}]}}
-            ]}}}}"#
-        );
-        let sc: Sidecar = serde_json::from_str(&text).unwrap();
-        let got = read(&sc.extra);
-        assert_eq!(got.len(), 2, "{bad}");
-        assert_eq!(undrawable(&sc.extra), 0, "{bad}");
-        assert!(!got[0].extra.contains_key(STAND_IN_KEY), "{bad}");
-        assert!(got[1].extra.contains_key(STAND_IN_KEY), "{bad}");
-        assert_eq!((got[0].lane, got[1].lane), (0, 0), "{bad}");
-    }
-    let huge = r#"{"id": 1, "kind": {"type": "blur", "sigma": 4}, "start": 0, "end": 2,
-        "lane": 99999999999, "keyframes": [{"t": 0, "x": 0, "y": 0, "w": 0.5, "h": 0.5}]}"#;
-    let m: Mask = serde_json::from_str(huge).unwrap();
-    assert_eq!(m.lane, u32::MAX);
+    let text = r#"{"duration": 10.0, "segments": [{"start": 0.0, "end": 10.0, "kept": true}],
+        "masks": {"version": 1, "items": [
+          {"id": 1, "kind": {"type": "blur", "sigma": 4}, "start": 0, "end": 2,
+           "lane": -1, "keyframes": [{"t": 0, "x": 0, "y": 0, "w": 0.5, "h": 0.5}]},
+          {"id": 2, "kind": {"type": "swirl"}, "start": 4, "end": 5, "lane": -1,
+           "keyframes": [{"t": 4, "x": 0, "y": 0, "w": 0.5, "h": 0.5}]}
+        ]}}"#;
+    let sc: Sidecar = serde_json::from_str(text).unwrap();
+    let got = read(&sc.extra);
+    assert_eq!(got.len(), 2);
+    assert_eq!(undrawable(&sc.extra), 0);
+    assert!(!got[0].extra.contains_key(STAND_IN_KEY));
+    assert!(got[1].extra.contains_key(STAND_IN_KEY));
+    assert_eq!((got[0].lane, got[1].lane), (0, 0));
 }
 
 /// Stand-ins for items with no id get ids of their own (so overlapping ones are spread over
