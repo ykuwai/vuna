@@ -127,6 +127,7 @@ export component MaskInspector inherits Inspector {
         tip: MaskState.kind == 0 ? @tr("Block size") : @tr("Blur strength");
         value: MaskState.strength;
         live: true;
+        numeric: true;
         moving(v) => {
             MaskState.set-strength(v, false);
         }
@@ -189,6 +190,7 @@ export component MaskInspector inherits Inspector {
         icon: Icons.mask-solid;
         tip: @tr("Opacity");
         value: MaskState.opacity;
+        numeric: true;
         changed(v) => {
             MaskState.set-opacity(v);
             KeyFocus.focus();

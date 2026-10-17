@@ -15,7 +15,7 @@
 //! shown, on a worker thread: the player's own picture already has the masks on it.
 
 use super::lanes::{self, Kind, LaneUi, clear_lanes, picture_of};
-use super::{App, Editor, find_tools};
+use super::{App, Editor, find_tools, settings};
 use crate::AppWindow;
 use crate::MaskState;
 use crate::sync::MutexExt;
@@ -183,25 +183,77 @@ pub(super) fn parse_colour(text: &str) -> Option<[u8; 3]> {
 /// The kind the inspector's buttons choose (`code` as [`kind_code`]), keeping the strength of
 /// the same kind when it is chosen again.
 fn kind_for(code: i32, old: MaskKind) -> MaskKind {
+    kind_with(code, old, &settings::MaskLast::default(), 0.0)
+}
+
+/// The kind `code` (0 mosaic, 1 blur, 2 colour) for a mask that was `old`: its own strength
+/// or colour when it is that kind already, else the one that kind had last (`last`, on a
+/// picture whose shorter side is `short`), else the usual one.
+fn kind_with(code: i32, old: MaskKind, last: &settings::MaskLast, short: f64) -> MaskKind {
+    let remembered = |p: Option<f64>, kind: MaskKind| {
+        p.filter(|_| short > 0.0)
+            .map(|p| strength_value(&kind, p, short))
+    };
     match code {
         1 => MaskKind::Blur {
             sigma: match old {
                 MaskKind::Blur { sigma } => sigma,
-                _ => 12.0,
+                _ => remembered(last.blur, MaskKind::Blur { sigma: 0.0 }).unwrap_or(12.0),
             },
         },
         2 => MaskKind::Solid {
             rgba: match old {
                 MaskKind::Solid { rgba } => rgba,
-                _ => [0, 0, 0, 255],
+                _ => last.rgba.unwrap_or([0, 0, 0, 255]),
             },
         },
         _ => MaskKind::Mosaic {
             block: match old {
                 MaskKind::Mosaic { block } => block,
-                _ => 16.0,
+                _ => remembered(last.mosaic, MaskKind::Mosaic { block: 0.0 }).unwrap_or(16.0),
             },
         },
+    }
+}
+
+/// The mask last set up, kept in the settings (the defaults in the tests).
+fn last_mask() -> settings::MaskLast {
+    if cfg!(test) {
+        settings::MaskLast::default()
+    } else {
+        settings::Settings::load().mask_last()
+    }
+}
+
+/// `last` with what `m` is now: its kind, shape, the strength of its kind (as the slider has
+/// it, on a picture whose shorter side is `short`) or its colour.
+fn remembered_mask(mut last: settings::MaskLast, m: &Mask, short: f64) -> settings::MaskLast {
+    last.kind = Some(["mosaic", "blur", "solid"][kind_code(&m.kind) as usize].into());
+    last.shape = Some(m.shape);
+    match m.kind {
+        MaskKind::Mosaic { .. } if short > 0.0 => last.mosaic = Some(strength_slider(&m.kind, short)),
+        MaskKind::Blur { .. } if short > 0.0 => last.blur = Some(strength_slider(&m.kind, short)),
+        MaskKind::Solid { rgba } => last.rgba = Some(rgba),
+        _ => {}
+    }
+    last
+}
+
+/// A new mask set up as the last one was (`last`), on a picture whose shorter side is `short`.
+fn as_last(m: &mut Mask, last: &settings::MaskLast, short: f64) {
+    let code = match last.kind.as_deref() {
+        Some("blur") => 1,
+        Some("solid") => 2,
+        _ => 0,
+    };
+    if code != 0 || last.mosaic.is_some() {
+        // A mosaic of the remembered strength is made from a blur, so the mosaic's own stays
+        // out of the way.
+        let start = if code == 0 { MaskKind::Blur { sigma: 0.0 } } else { m.kind };
+        m.kind = kind_with(code, start, last, short);
+    }
+    if let Some(shape) = last.shape {
+        m.shape = shape;
     }
 }
 
@@ -263,7 +315,9 @@ impl Editor {
             .as_deref()
             .and_then(picture_of)
             .map_or(720.0, |(p, _)| f64::from(p.display_size().1));
-        let m = new_mask(self.edl.masks(), t, self.edl.duration(), height);
+        let mut m = new_mask(self.edl.masks(), t, self.edl.duration(), height);
+        // Set up as the last mask was.
+        as_last(&mut m, &last_mask(), short_side(self));
         let id = m.id;
         self.edit_layers(Kind::Mask, |l| {
             l.masks.push(m);
@@ -288,6 +342,21 @@ impl Editor {
                 true
             })
         });
+        self.remember_mask(id);
+    }
+
+    /// The mask's kind, shape, strength and colour are what the next new one starts with.
+    fn remember_mask(&self, id: u64) {
+        let Some(m) = self.edl.masks().iter().find(|m| m.id == id) else {
+            return;
+        };
+        let short = short_side(self);
+        let last = last_mask();
+        let now = remembered_mask(last.clone(), m, short);
+        // (Not from the tests, which share one settings file and would set each other's.)
+        if now != last && !cfg!(test) {
+            settings::Settings::change(|s| s.set_mask_last(now));
+        }
     }
 
     /// The strength slider: while it is dragged (`done` false, about every 30 ms) the preview
@@ -319,8 +388,11 @@ impl Editor {
 
     /// The strength slider was let go: its step stays when it changed something.
     pub(super) fn end_mask_drag(&mut self) {
-        if self.masks.live.take().is_some() && !self.edl.drop_checkpoint_if_unchanged() {
+        if let Some(id) = self.masks.live.take()
+            && !self.edl.drop_checkpoint_if_unchanged()
+        {
             self.changed();
+            self.remember_mask(id);
         }
     }
 }
@@ -540,8 +612,11 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<MaskState>();
     on!(app, st.on_add, |a| a.mask_add());
-    on!(app, st.on_set_kind, |a, k| a
-        .mask_change(move |m| m.kind = kind_for(k, m.kind)));
+    on!(app, st.on_set_kind, |a, k| {
+        let last = last_mask();
+        let short = a.front_editor().map_or(0.0, short_side);
+        a.mask_change(move |m| m.kind = kind_with(k, m.kind, &last, short))
+    });
     on!(app, st.on_set_shape, |a, k| a.mask_change(move |m| {
         m.shape = SHAPES.get(k.max(0) as usize).copied().unwrap_or_default();
     }));
@@ -683,6 +758,70 @@ mod tests {
         assert_eq!((m.start, m.end), (55.0, 60.0));
         assert_eq!(m.keyframes[0].t, 58.0);
         assert_eq!(m.kind, MaskKind::Mosaic { block: 36.0 });
+    }
+
+    #[test]
+    fn every_step_of_a_strength_drag_gives_the_player_a_new_filter() {
+        let mut e = ready();
+        e.add_mask(1.0);
+        let index = e.index.clone().unwrap();
+        let mut sent: Vec<String> = Vec::new();
+        for s in [0.1, 0.2, 0.35, 0.5, 0.7] {
+            e.set_mask_strength(s, false);
+            sent.push(player_filter(e.edl.masks(), &index));
+        }
+        assert!(sent.windows(2).all(|w| w[0] != w[1]), "{sent:?}");
+        // Let go: one undo step for the whole drag.
+        let steps = e.edl.undo_steps();
+        e.set_mask_strength(0.7, true);
+        assert_eq!(e.edl.undo_steps(), steps);
+    }
+
+    #[test]
+    fn the_strength_is_a_percent_both_ways_and_rises_with_it() {
+        for kind in [MaskKind::Mosaic { block: 0.0 }, MaskKind::Blur { sigma: 0.0 }] {
+            let short = 1080.0;
+            let mut last = 0.0;
+            for p in 0..=100 {
+                let v = strength_value(&kind, f64::from(p) / 100.0, short);
+                assert!(v >= last, "{kind:?} at {p}");
+                last = v;
+                let k = match kind {
+                    MaskKind::Mosaic { .. } => MaskKind::Mosaic { block: v },
+                    _ => MaskKind::Blur { sigma: v },
+                };
+                // What the field shows comes back as the percent typed (a mosaic's block is
+                // rounded to a tenth of a pixel: within one).
+                let back = (strength_slider(&k, short) * 100.0).round();
+                assert!((back - f64::from(p)).abs() <= 1.0, "{kind:?} {p} -> {back}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_mask_starts_as_the_last_one_was_set_up() {
+        let short = 720.0;
+        let mut m = new_mask(&[], 1.0, 10.0, 720.0);
+        let plain = m.clone();
+        // Nothing remembered: the usual mosaic.
+        as_last(&mut m, &settings::MaskLast::default(), short);
+        assert_eq!(m, plain);
+        // A blur, rounded, at 40%: the next one is that, also on a picture of another size.
+        let mut was = plain.clone();
+        was.kind = MaskKind::Blur { sigma: strength_value(&MaskKind::Blur { sigma: 0.0 }, 0.4, short) };
+        was.shape = MaskShape::Rounded;
+        let last = remembered_mask(settings::MaskLast::default(), &was, short);
+        let mut next = new_mask(&[], 1.0, 10.0, 1080.0);
+        as_last(&mut next, &last, 1080.0);
+        assert_eq!(next.shape, MaskShape::Rounded);
+        assert!(matches!(next.kind, MaskKind::Blur { .. }));
+        assert!((strength_slider(&next.kind, 1080.0) - 0.4).abs() < 0.01);
+        // Each kind keeps its own: back to a mosaic, its strength from before (none: the usual).
+        assert_eq!(kind_with(0, next.kind, &last, 1080.0), MaskKind::Mosaic { block: 16.0 });
+        let colour = remembered_mask(last.clone(), &Mask { kind: MaskKind::Solid { rgba: [9, 8, 7, 128] }, ..was }, short);
+        assert_eq!(kind_with(2, next.kind, &colour, short), MaskKind::Solid { rgba: [9, 8, 7, 128] });
+        // The blur's strength is still the one remembered.
+        assert_eq!(colour.blur, last.blur);
     }
 
     #[test]

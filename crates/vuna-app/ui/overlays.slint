@@ -138,6 +138,7 @@ export component OverlayInspector inherits Inspector {
         icon: Icons.theme-system;
         tip: @tr("Opacity");
         value: OverlayState.opacity;
+        numeric: true;
         changed(v) => {
             OverlayState.set-opacity(v);
             KeyFocus.focus();
