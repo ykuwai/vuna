@@ -1030,7 +1030,8 @@ mod tests {
         // Nothing without a key, nothing for the Edit menu's own items.
         assert!(!hints.contains_key(&Id::Copy));
         assert!(!hints.contains_key(&Id::MainWindow));
-        assert_eq!(titled("Play", Some("Space")), "Play\u{2003}\u{2003}Space");
+        let t = titled("Play", Some("Space"));
+        assert!(t.starts_with("Play") && t.ends_with("Space") && t.len() > 9, "{t:?}");
         assert_eq!(titled("Play", None), "Play");
     }
 

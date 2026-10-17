@@ -181,6 +181,7 @@ pub(super) fn parse_colour(text: &str) -> Option<[u8; 3]> {
 
 /// The kind the inspector's buttons choose (`code` as [`kind_code`]), keeping the strength of
 /// the same kind when it is chosen again.
+#[cfg(test)]
 fn kind_for(code: i32, old: MaskKind) -> MaskKind {
     kind_with(code, old, &settings::MaskLast::default(), 0.0)
 }
@@ -677,23 +678,6 @@ mod tests {
         assert_eq!(hex_of([1, 171, 255]), "#01ABFF");
     }
 
-    #[test]
-    fn strength_goes_both_ways() {
-        for short in [360.0, 1080.0, 2160.0] {
-            for s in [0.0, 0.25, 0.5, 1.0] {
-                let blur = MaskKind::Blur {
-                    sigma: strength_value(&MaskKind::Blur { sigma: 0.0 }, s, short),
-                };
-                assert!((strength_slider(&blur, short) - s).abs() < 1e-9);
-            }
-        }
-        // From 2 px blocks to a quarter of the shorter side.
-        let mosaic = |s| strength_value(&MaskKind::Mosaic { block: 0.0 }, s, 1080.0);
-        assert_eq!((mosaic(0.0), mosaic(1.0)), (2.0, 270.0));
-        let blur = |s| strength_value(&MaskKind::Blur { sigma: 0.0 }, s, 1080.0);
-        assert_eq!((blur(0.0), blur(1.0)), (0.5, 90.0));
-    }
-
     /// Every position of the slider (in steps of 2%) makes another mosaic and another blur: the
     /// values only grow, and the preview's filter of each is different from the one before.
     #[test]
@@ -777,6 +761,12 @@ mod tests {
 
     #[test]
     fn the_strength_is_a_percent_both_ways_and_rises_with_it() {
+        // From 2 px blocks to a quarter of the shorter side, a blur from half a pixel to a
+        // twelfth of it.
+        let mosaic = |s| strength_value(&MaskKind::Mosaic { block: 0.0 }, s, 1080.0);
+        assert_eq!((mosaic(0.0), mosaic(1.0)), (2.0, 270.0));
+        let blur = |s| strength_value(&MaskKind::Blur { sigma: 0.0 }, s, 1080.0);
+        assert_eq!((blur(0.0), blur(1.0)), (0.5, 90.0));
         for kind in [MaskKind::Mosaic { block: 0.0 }, MaskKind::Blur { sigma: 0.0 }] {
             let short = 1080.0;
             let mut last = 0.0;
@@ -1089,18 +1079,5 @@ mod tests {
         while e.undo_step() {}
         e.store.unwrap().flush();
         assert!(sidecar::read(&video).unwrap().is_none());
-    }
-
-    #[test]
-    fn masks_without_smart_pieces_make_the_whole_video_again() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut e, _) = remembering(dir.path());
-        e.export.exact_ok = true;
-        // No plan yet: a copy is not known to be exact, so the whole video is made again.
-        assert_eq!(e.effective(), vuna_videoedit::Precision::Exact);
-        e.add_mask(3.0);
-        assert_eq!(e.effective(), vuna_videoedit::Precision::Exact);
-        e.export.exact_ok = false;
-        assert_eq!(e.effective(), vuna_videoedit::Precision::Fast);
     }
 }

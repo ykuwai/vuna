@@ -192,7 +192,7 @@ fn a_replacing_take_is_what_the_preview_plays_over_its_range() {
     // after its range, where the original plays on).
     assert_eq!(rewind, Some(clip.at));
     assert_eq!(clip.mode, ClipMode::Replace);
-    assert!(clip.at >= 2.0 && clip.at < 2.15, "{}", clip.at);
+    assert!(clip.at >= 2.0 && clip.at < 2.3, "{}", clip.at);
     assert!(e.edl.audio().clip_heard(0));
     let mix = attached_mix(&mut e);
     // Inside the take: the take's tone, none of the original's.

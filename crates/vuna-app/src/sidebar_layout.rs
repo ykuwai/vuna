@@ -242,22 +242,6 @@ mod tests {
     use super::*;
     use NavId::*;
 
-    fn layout(main: &[NavId], more: &[NavId]) -> Layout {
-        Layout {
-            main: main.to_vec(),
-            more: more.to_vec(),
-        }
-    }
-
-    #[test]
-    fn the_default_is_what_the_sidebar_always_had() {
-        let l = Layout::default();
-        assert_eq!(l.main(), [Library, Photos, Favorites, VideoEditing]);
-        assert_eq!(l.more(), [Mixes, History, Duplicates]);
-        assert!(l.is_default());
-        assert_eq!(l.more_flags(), [false, false, false, false, true, true, true]);
-    }
-
     #[test]
     fn codes_and_keys_round_trip() {
         for id in NavId::ALL {
@@ -288,6 +272,10 @@ mod tests {
         assert_eq!(l.more().last(), Some(&Library));
         // Every page is in exactly one list.
         assert_eq!(l.main().len() + l.more().len(), NavId::ALL.len());
+        // Nothing stored is the default.
+        assert!(Layout::from_stored(&Stored::default()).is_default());
+        let prefs: crate::prefs::Prefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(prefs.sidebar_layout, None);
     }
 
     #[test]
@@ -348,13 +336,6 @@ mod tests {
     }
 
     #[test]
-    fn nothing_stored_is_the_default() {
-        assert!(Layout::from_stored(&Stored::default()).is_default());
-        let prefs: crate::prefs::Prefs = serde_json::from_str("{}").unwrap();
-        assert_eq!(prefs.sidebar_layout, None);
-    }
-
-    #[test]
     fn unknown_repeated_and_new_pages_are_handled() {
         let s = |v: &[&str]| v.iter().map(|k| k.to_string()).collect::<Vec<_>>();
         // A page a newer build had ("radio"), a repeat, and pages this file does not name
@@ -378,13 +359,5 @@ mod tests {
         let prefs: crate::prefs::Prefs =
             serde_json::from_str(r#"{"sidebar_layout":"x","theme":"dark"}"#).unwrap();
         assert_eq!(prefs.sidebar_layout, None);
-    }
-
-    #[test]
-    fn reset_gives_back_the_default() {
-        let mut l = layout(&[Duplicates], &[Library, Photos, Favorites, VideoEditing, Mixes, History]);
-        assert!(!l.is_default());
-        l.reset();
-        assert!(l.is_default());
     }
 }

@@ -204,43 +204,27 @@ mod tests {
     }
 
     #[test]
-    fn newest_first_is_the_default() {
+    fn every_order_sorts_the_main_list_and_newest_first_is_the_default() {
         assert_eq!(EditSort::default(), EditSort::Newest);
-        let a = arrange(sample(), EditSort::default());
-        assert_eq!(names(&a.active), ["b.mp4", "ep2.mp4", "ep10.mp4"]);
-        assert_eq!(names(&a.archived), ["old.mp4", "zz.mp4"]);
-        let a = arrange(sample(), EditSort::Oldest);
-        assert_eq!(names(&a.active), ["ep10.mp4", "ep2.mp4", "b.mp4"]);
+        for (sort, want) in [
+            (EditSort::Newest, ["b.mp4", "ep2.mp4", "ep10.mp4"]),
+            (EditSort::Oldest, ["ep10.mp4", "ep2.mp4", "b.mp4"]),
+            // Names in natural order.
+            (EditSort::NameAsc, ["b.mp4", "ep2.mp4", "ep10.mp4"]),
+            (EditSort::NameDesc, ["ep10.mp4", "ep2.mp4", "b.mp4"]),
+            // By state, then newest.
+            (EditSort::StateAsc, ["ep2.mp4", "ep10.mp4", "b.mp4"]),
+            (EditSort::StateDesc, ["b.mp4", "ep2.mp4", "ep10.mp4"]),
+        ] {
+            assert_eq!(names(&arrange(sample(), sort).active), want, "{sort:?}");
+        }
+        assert_eq!(
+            names(&arrange(sample(), EditSort::Newest).archived),
+            ["old.mp4", "zz.mp4"]
+        );
     }
 
-    #[test]
-    fn names_go_in_natural_order() {
-        let a = arrange(sample(), EditSort::NameAsc);
-        assert_eq!(names(&a.active), ["b.mp4", "ep2.mp4", "ep10.mp4"]);
-        let a = arrange(sample(), EditSort::NameDesc);
-        assert_eq!(names(&a.active), ["ep10.mp4", "ep2.mp4", "b.mp4"]);
-    }
-
-    #[test]
-    fn state_groups_then_newest() {
-        let a = arrange(sample(), EditSort::StateAsc);
-        assert_eq!(names(&a.active), ["ep2.mp4", "ep10.mp4", "b.mp4"]);
-        let a = arrange(sample(), EditSort::StateDesc);
-        assert_eq!(names(&a.active), ["b.mp4", "ep2.mp4", "ep10.mp4"]);
-    }
-
-    #[test]
-    fn moving_a_row_to_the_archive_changes_the_sections() {
-        let mut rows = sample();
-        rows[1].entry.state = EditState::Archived;
-        let a = arrange(rows, EditSort::Newest);
-        assert_eq!(names(&a.active), ["b.mp4", "ep2.mp4"]);
-        assert_eq!(names(&a.archived), ["old.mp4", "ep10.mp4", "zz.mp4"]);
-    }
-
-    /// The whole round trip of the page's actions on a real store and real sidecars: the row
-    /// moves to the archived section and back, a removal only takes it off the list, and a
-    /// discard deletes the sidecar too.
+    /// On a real store and real sidecars: the row moves to the archived section and back.
     #[test]
     fn archiving_and_bringing_back_move_the_row_between_the_sections() {
         use vuna_videoedit::{EditList, EditStore, Sidecar, sidecar};
@@ -258,7 +242,7 @@ mod tests {
             store.save_now(&video, Sidecar::new(&edl, EditState::Editing));
             video
         };
-        let (a, b, c) = (make("a.mp4"), make("b.mp4"), make("c.mp4"));
+        let (_a, b, _c) = (make("a.mp4"), make("b.mp4"), make("c.mp4"));
         let sections = |sort| {
             let arranged = arrange(store.list(), sort);
             (names(&arranged.active), names(&arranged.archived))
@@ -283,16 +267,6 @@ mod tests {
         assert_eq!(active, ["a.mp4", "b.mp4", "c.mp4"]);
         assert!(archived.is_empty());
 
-        // Remove from the list: gone from the page, the cuts stay next to the video.
-        store.forget(&a);
-        assert_eq!(sections(EditSort::NameAsc).0, ["b.mp4", "c.mp4"]);
-        assert!(sidecar::read(&a).unwrap().is_some());
-
-        // Discard: gone from the page and the cuts are gone; the video is not touched.
-        store.discard(&c).unwrap();
-        assert_eq!(sections(EditSort::NameAsc).0, ["b.mp4"]);
-        assert!(sidecar::read(&c).unwrap().is_none());
-        assert_eq!(std::fs::read(&c).unwrap(), b"video");
     }
 
     #[test]

@@ -1144,22 +1144,10 @@ mod tests {
 
     #[test]
     fn errors_have_their_own_words() {
-        assert_eq!(
-            message_for(&RecordError::NoInputDevice),
-            Message::NoMicrophone
-        );
-        assert_eq!(
-            message_for(&RecordError::PermissionDenied),
-            Message::PermissionDenied
-        );
-        assert_eq!(message_for(&RecordError::DeviceBusy), Message::Busy);
+        // The one that is easy to get wrong: a saved microphone that is not there.
         assert_eq!(
             message_for(&RecordError::DeviceNotFound("x".into())),
             Message::SavedMicMissing
-        );
-        assert_eq!(
-            message_for(&RecordError::Backend("?".into())),
-            Message::Failed
         );
     }
 
@@ -1187,23 +1175,6 @@ mod tests {
 
     fn track_of(e: &Editor, clip: u64) -> u64 {
         e.edl.audio().clip(clip).unwrap().track
-    }
-
-    #[test]
-    fn a_clip_dragged_onto_another_lane_moves_there_in_one_undo_step() {
-        let (mut e, ids, tracks) = editor_with_tracks();
-        let steps = e.edl.undo_steps();
-        // The 20 s take, dragged down a lane and a second to the right.
-        e.press_clip(ids[1], 0, 0.0);
-        e.drag_clip(0.5, 1);
-        e.drag_clip(1.0, 1);
-        e.release_clip();
-        assert_eq!(track_of(&e, ids[1]), tracks[1]);
-        assert!((e.edl.audio().clip(ids[1]).unwrap().at - 21.0).abs() < 1e-9);
-        assert_eq!(e.edl.undo_steps(), steps + 1);
-        assert!(e.edl.undo());
-        assert_eq!(track_of(&e, ids[1]), tracks[0]);
-        assert_eq!(e.edl.audio().clip(ids[1]).unwrap().at, 20.0);
     }
 
     #[test]

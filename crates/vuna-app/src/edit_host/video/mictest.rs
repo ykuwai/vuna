@@ -286,7 +286,15 @@ mod tests {
 
     #[test]
     fn a_monitor_that_opens_after_the_test_stopped_is_closed_at_once() {
-        let (opener, open) = fake(FakeBackend::default());
+        let (inner, open) = fake(FakeBackend::default());
+        // Counts the worker's opening, so the test waits for it to have happened.
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c = calls.clone();
+        let opener: Opener = Arc::new(move |d| {
+            let opened = inner(d);
+            c.fetch_add(1, Ordering::SeqCst);
+            opened
+        });
         let mut t = MicTest::default();
         t.start(
             DeviceChoice::Default,
@@ -298,8 +306,7 @@ mod tests {
         t.stop();
         let deadline = Instant::now() + Duration::from_secs(5);
         // The worker opens, finds no one waiting, and closes it again.
-        std::thread::sleep(Duration::from_millis(200));
-        while open.load(Ordering::SeqCst) != 0 {
+        while calls.load(Ordering::SeqCst) == 0 || open.load(Ordering::SeqCst) != 0 {
             assert!(
                 Instant::now() < deadline,
                 "the late monitor kept the microphone"
