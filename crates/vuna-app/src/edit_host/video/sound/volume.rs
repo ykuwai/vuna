@@ -358,6 +358,10 @@ impl App {
     /// Everything chosen is let go; nothing else happens (no seek, the playing goes on).
     pub(in crate::edit_host::video) fn head_press(&mut self, lane: i32) {
         self.with_sound(|e| {
+            // A take is running: the choice stays as it is (as a press on the strip does).
+            if e.sound.recording() {
+                return;
+            }
             e.let_go_all();
             if lane >= -1 {
                 e.touch_lane((lane >= 0).then_some(lane as u64));
