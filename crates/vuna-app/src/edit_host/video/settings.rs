@@ -1,7 +1,8 @@
 //! The editor's settings, kept for every video in `video-edit.json` of the config folder: the
 //! ffmpeg to use, the microphone and how takes are made, the band's layout, the picture after the
-//! end. One typed struct: a key this build does not know is kept as it is, and a value of the
-//! wrong type reads as unset (the others stay).
+//! end, how the last mask and the last overlay were set up. One typed struct: a key this build
+//! does not know is kept as it is, and a value of the wrong type reads as unset (the others
+//! stay).
 
 use super::record::DELAY_OFFSET_RANGE;
 use serde::de::DeserializeOwned;
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 use vuna_record::DeviceChoice;
 use vuna_videoedit::TailMode;
 use vuna_videoedit::mask::MaskShape;
+use vuna_videoedit::overlay::{Fit, Preset};
 
 /// A value that reads as unset when the file holds something else than its type.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +58,18 @@ pub(super) struct MaskLast {
     pub rgba: Option<[u8; 4]>,
 }
 
+/// The overlay last set up, as the next new one starts: how its picture fills its rectangle,
+/// its corner radius as the slider has it (0 to 1), its opacity (0 to 1) and the place it was
+/// last put (the inspector's preset code, `Preset::from_code`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct OverlayLast {
+    pub fit: Option<Fit>,
+    pub radius: Option<f64>,
+    pub opacity: Option<f64>,
+    pub preset: Option<i32>,
+}
+
 /// What `video-edit.json` holds. Unset fields are left out of the file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -81,6 +95,8 @@ pub(super) struct Settings {
     move_dir: Lenient<String>,
     /// The mask last set up ([`MaskLast`]).
     mask: Lenient<MaskLast>,
+    /// The overlay last set up ([`OverlayLast`]).
+    overlay: Lenient<OverlayLast>,
     /// Keys of a newer vuna, kept as they are.
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
@@ -250,6 +266,21 @@ impl Settings {
         self.mask.0 = Some(m);
     }
 
+    /// The overlay last set up (the defaults when none was): the values kept within their
+    /// ranges, a place this build does not have left out.
+    pub fn overlay_last(&self) -> OverlayLast {
+        let mut o = self.overlay.0.clone().unwrap_or_default();
+        let unit = |v: Option<f64>| v.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
+        o.radius = unit(o.radius);
+        o.opacity = unit(o.opacity);
+        o.preset = o.preset.filter(|&p| Preset::from_code(p).is_some());
+        o
+    }
+
+    pub fn set_overlay_last(&mut self, o: OverlayLast) {
+        self.overlay.0 = Some(o);
+    }
+
     /// The last folder an export went to (other than the original's), if any.
     pub fn export_dir(&self) -> Option<PathBuf> {
         folder(self.export_dir.0.as_deref())
@@ -349,6 +380,32 @@ mod tests {
         // Of the wrong type: unset, the rest still read.
         let odd = Settings::parse(r#"{"mask": {"kind": 3, "shape": "rounded"}}"#);
         assert_eq!(odd.mask_last(), MaskLast::default());
+    }
+
+    #[test]
+    fn the_last_overlay_is_remembered() {
+        let mut s = Settings::default();
+        assert_eq!(s.overlay_last(), OverlayLast::default());
+        s.set_overlay_last(OverlayLast {
+            fit: Some(Fit::Cover),
+            radius: Some(0.4),
+            opacity: Some(3.0),
+            preset: Some(6),
+        });
+        let back = Settings::parse(&s.to_text()).overlay_last();
+        assert_eq!(back.fit, Some(Fit::Cover));
+        assert_eq!(
+            (back.radius, back.opacity),
+            (Some(0.4), Some(1.0)),
+            "kept within 0 to 1"
+        );
+        assert_eq!(back.preset, Some(6));
+        // A place this build does not have, or a field of the wrong type: left out or unset.
+        let odd = Settings::parse(r#"{"overlay": {"preset": 42, "fit": "zoom"}}"#);
+        assert_eq!(odd.overlay_last().preset, None);
+        assert_eq!(odd.overlay_last().fit, Some(Fit::Contain));
+        let wrong = Settings::parse(r#"{"overlay": {"opacity": "half"}}"#);
+        assert_eq!(wrong.overlay_last(), OverlayLast::default());
     }
 
     #[test]
