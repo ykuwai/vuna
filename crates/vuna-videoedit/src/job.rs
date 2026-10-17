@@ -220,6 +220,7 @@ mod tests {
                 ..ExportPlan::default()
             },
             dest_dir: None,
+            dest_name: None,
             temps: ledger,
         }
     }

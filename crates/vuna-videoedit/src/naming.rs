@@ -106,6 +106,16 @@ fn strip_cut_suffix(stem: &str) -> &str {
     stem
 }
 
+/// The `n`th candidate file name (1 based) for a new file the user named `stem`: `stem.ext`,
+/// then `stem (2).ext`.
+pub fn named_file(stem: &str, extension: &str, n: u32) -> String {
+    if n <= 1 {
+        format!("{stem}.{extension}")
+    } else {
+        format!("{stem} ({n}).{extension}")
+    }
+}
+
 /// The folder a cut of `source` goes to by default: the source's own folder.
 pub fn default_dir(source: &Path) -> PathBuf {
     source
@@ -156,6 +166,8 @@ mod tests {
 
     #[test]
     fn cut_names() {
+        assert_eq!(named_file("Trip for Mum", "mp4", 1), "Trip for Mum.mp4");
+        assert_eq!(named_file("Trip for Mum", "mp4", 3), "Trip for Mum (3).mp4");
         assert_eq!(cut_file_name("trip", "mp4", 1), "trip edit.mp4");
         assert_eq!(cut_file_name("trip", "mp4", 2), "trip edit (2).mp4");
         assert_eq!(cut_file_name("trip edit", "mp4", 1), "trip edit.mp4");

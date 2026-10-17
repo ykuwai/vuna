@@ -207,6 +207,7 @@ pub fn try_export(
         index,
         plan: plan.clone(),
         dest_dir: dest.map(Path::to_path_buf),
+        dest_name: None,
         temps: Default::default(),
     };
     let mut fractions: Vec<f64> = Vec::new();
