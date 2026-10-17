@@ -10,6 +10,7 @@
 import { Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip } from "tip.slint";
+import { CaretInput } from "caretinput.slint";
 import { ClickArea } from "buttons.slint";
 import { Inspector } from "videolanes.slint";
 import { VideoSoundState, EditTrack, VolumeButton } from "videosound.slint";
@@ -377,18 +378,17 @@ export component TrackHeads inherits Rectangle {
             border-width: 1.5px;
             border-color: Theme.accent-ink;
             background: Theme.field;
-            input := TextInput {
+            input := CaretInput {
                 x: 6px;
                 width: parent.width - 12px;
+                height: parent.height;
                 text <=> VideoSoundState.rename-text;
                 color: Theme.text;
                 font-size: Theme.font-small;
-                single-line: true;
-                vertical-alignment: center;
                 selection-background-color: Theme.selection;
                 selection-foreground-color: Theme.text;
                 init => {
-                    self.focus();
+                    self.focus-input();
                     self.select-all();
                 }
                 accepted => {

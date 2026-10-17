@@ -6,6 +6,7 @@
 import { Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
+import { CaretInput } from "caretinput.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { ConfirmSheet } from "modal.slint";
 import { BlockArea } from "blocker.slint";
@@ -106,6 +107,8 @@ export global VideoEditState {
     in property <bool> reencode-all;
     // Leave the location tags (GPS) out of the result.
     in property <bool> strip-location;
+    // The video says where it was recorded: only then is leaving that out offered.
+    in property <bool> has-location;
     in property <bool> exact-ok;
     // Estimates per precision, MB and seconds.
     in property <[float]> est-mb: [0, 0, 0];
@@ -420,7 +423,7 @@ component ExportSheet inherits Inspector {
     }
     // The advanced options, folded away until asked for (or while one is on).
     property <bool> more-open;
-    property <bool> more: root.more-open || VideoEditState.reencode-all || VideoEditState.strip-location || VideoEditState.dest-kind != 0 || VideoEditState.out-named || VideoEditState.move-on || VideoEditState.out-problem != 0;
+    property <bool> more: root.more-open || VideoEditState.reencode-all || (VideoEditState.has-location && VideoEditState.strip-location) || VideoEditState.dest-kind != 0 || VideoEditState.out-named || VideoEditState.move-on || VideoEditState.out-problem != 0;
     // The settings are shown (nothing exported yet, or it failed or was stopped); the file is
     // made.
     property <bool> asking: VideoEditState.job == 0 || VideoEditState.job >= 4;
@@ -594,15 +597,14 @@ component ExportSheet inherits Inspector {
                 background: Theme.field;
                 border-width: 1px;
                 border-color: name-input.has-focus ? Theme.accent-ink : VideoEditState.out-problem == 3 ? Theme.danger-text : Theme.field-border;
-                name-input := TextInput {
+                name-input := CaretInput {
                     x: 8px;
                     width: parent.width - 16px;
-                    vertical-alignment: center;
+                    height: parent.height;
                     text: VideoEditState.out-stem;
                     color: Theme.text;
                     font-size: Theme.font-label;
-                    single-line: true;
-                    accessible-label: @tr("File name");
+                    label: @tr("File name");
                     selection-background-color: Theme.selection;
                     selection-foreground-color: Theme.selection-text;
                     edited => {
@@ -656,7 +658,7 @@ component ExportSheet inherits Inspector {
             VideoEditState.set-reencode-all(!VideoEditState.reencode-all);
         }
     }
-    if root.asking && root.more: AdvancedRow {
+    if root.asking && root.more && VideoEditState.has-location: AdvancedRow {
         title: @tr("Remove location info (GPS) from the result");
         explain: @tr("Where the video was recorded is not written into the new file. The original keeps it.");
         checked: VideoEditState.strip-location;
@@ -1863,17 +1865,22 @@ export component EditPanel inherits Rectangle {
         Rectangle {
             width: 10px;
         }
+        // While the sheet is open this is the chosen one, not a second green button next to the
+        // sheet's own Export: it only outlines, and a press does nothing.
         PillButton {
-            kind: PillKind.filled;
+            kind: VideoEditState.sheet-open ? PillKind.outline : PillKind.filled;
+            strong-outline: VideoEditState.sheet-open;
             text: @tr("Export…");
             icon: Icons.export-out;
-            tip: @tr("Open the export settings");
+            tip: VideoEditState.sheet-open ? "" : @tr("Open the export settings");
             pill-height: 34px;
             pad: 28px;
             enabled: VideoEditState.ready && (VideoEditState.changed || VideoEditState.job != 0);
             dim-disabled: true;
             clicked => {
-                VideoEditState.open-sheet();
+                if !VideoEditState.sheet-open {
+                    VideoEditState.open-sheet();
+                }
                 KeyFocus.focus();
             }
         }

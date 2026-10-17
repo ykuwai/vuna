@@ -20,6 +20,8 @@
 //! object that kills it when vuna exits, however it exits.
 
 mod command;
+
+pub(crate) use command::is_location_tag;
 mod locate;
 mod mix;
 mod run;

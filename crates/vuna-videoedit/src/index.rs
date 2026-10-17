@@ -153,6 +153,13 @@ pub struct MediaIndex {
 }
 
 impl MediaIndex {
+    /// Whether the file says where it was recorded (a container tag with a place in it).
+    pub fn has_location(&self) -> bool {
+        self.tags.iter().any(|(k, v)| {
+            !v.trim().is_empty() && crate::ffmpeg::is_location_tag(k)
+        })
+    }
+
     /// Builds the index from
     /// - `show_json`: `ffprobe -v error -show_format -show_streams -show_chapters -of json FILE`
     /// - `packets`: `ffprobe -v error -show_entries packet=stream_index,pts,dts,duration,size,pos,flags -of compact=p=0 FILE`,
@@ -496,6 +503,14 @@ stream_index=9|pts=1|dts=1|duration=1|size=1|pos=1|flags=K
         assert_eq!(ix.bit_rate, Some(987_654));
         assert_eq!(ix.tags[0].0, "creation_time");
         assert_eq!(ix.tags[1], ("title".to_string(), "T".to_string()));
+        assert!(!ix.has_location(), "no place in these tags");
+        let mut placed = ix.clone();
+        placed
+            .tags
+            .push(("com.apple.quicktime.location.ISO6709".into(), "+35.6+139.7/".into()));
+        assert!(placed.has_location());
+        placed.tags.last_mut().unwrap().1 = " ".into();
+        assert!(!placed.has_location(), "an empty place is none");
         assert_eq!(ix.streams.len(), 5);
         let v = &ix.streams[0];
         assert_eq!(v.kind, Some(StreamKind::Video));
