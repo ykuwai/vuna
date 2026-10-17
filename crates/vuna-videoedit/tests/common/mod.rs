@@ -1,14 +1,24 @@
 //! What the end to end tests share: finding ffmpeg, making clips with lavfi, exporting, and
 //! reading pictures and sound back. Each test file uses a part of it.
+//!
+//! Spawning processes is what these tests spend their time on, so the same work is not done
+//! twice: ffmpeg is found once per test binary ([`tools`]), a file is probed once while it is
+//! unchanged ([`probe`]), and every clip made from a recipe is made once and kept in the build's
+//! temporary folder under a name that comes from the recipe and the ffmpeg version ([`made`]);
+//! a test gets its own copy in its own folder (APFS and other copy-on-write file systems clone
+//! it), which it may rename, cut next to or remove.
 #![allow(dead_code)]
 
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 use vuna_videoedit::mask::Rect;
 use vuna_videoedit::{
     Backend, CancelFlag, ExportError, ExportPlan, ExportRequest, ExportResult, Ffmpeg, Mask,
-    MediaIndex, Picture, PlanOptions, StreamKind, plan_with_masks,
+    MediaIndex, Picture, PlanOptions, Precision, StreamKind, plan_with_masks,
 };
 
 /// The sample rate of every sound made and read here.
@@ -40,17 +50,22 @@ pub const PATTERN: &str = "nullsrc=s=160x90:r=30:d=20,\
     geq=lum='128+90*sin(X*1.3+N*0.2)*sin(Y*1.1+N*0.05)':cb='128+40*sin(X*0.2)':cr=128,\
     scale=640:360:flags=bicubic";
 
+// ---- tools ----
+
 /// The ffmpeg found, when it has libx264 and aac; `None` (with a note) skips the test.
 pub fn tools() -> Option<Ffmpeg> {
     tools_with(&["libx264", "aac"])
 }
 
-/// The ffmpeg found, when it has every encoder in `needs`.
+/// The ffmpeg found (looked for once per test binary), when it has every encoder in `needs`.
+/// A test that cannot run says so ([`vuna_core::tools_missing`]: a failure with
+/// `VUNA_REQUIRE_TOOLS=1`).
 pub fn tools_with(needs: &[&str]) -> Option<Ffmpeg> {
-    let ff = match Ffmpeg::locate(None) {
-        Ok(ff) => ff,
+    static FOUND: OnceLock<Result<Ffmpeg, String>> = OnceLock::new();
+    let ff = match FOUND.get_or_init(|| Ffmpeg::locate(None).map_err(|e| e.to_string())) {
+        Ok(ff) => ff.clone(),
         Err(e) => {
-            vuna_core::tools_missing(&e.to_string());
+            vuna_core::tools_missing(e);
             return None;
         }
     };
@@ -80,9 +95,10 @@ fn mpv() -> Command {
     c
 }
 
-/// Whether mpv runs here (the player tests skip themselves without it).
+/// Whether mpv runs here (looked at once; the player tests skip themselves without it).
 pub fn has_mpv() -> bool {
-    let ok = mpv().arg("--version").output().is_ok();
+    static RUNS: OnceLock<bool> = OnceLock::new();
+    let ok = *RUNS.get_or_init(|| mpv().arg("--version").output().is_ok());
     if !ok {
         vuna_core::tools_missing("no mpv");
     }
@@ -115,8 +131,116 @@ pub fn run(ff: &Ffmpeg, args: &[&str]) -> (bool, Vec<u8>, Vec<u8>) {
     (out.status.success(), out.stdout, out.stderr)
 }
 
+// ---- clips, made once ----
+
+/// Where the clips made from recipes are kept between tests and runs (the build's temporary
+/// folder, which `cargo clean` empties).
+pub fn cache_dir() -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("vuna-e2e-clips");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn hash_of(parts: &[&[u8]]) -> u64 {
+    let mut h = DefaultHasher::new();
+    for p in parts {
+        p.hash(&mut h);
+    }
+    h.finish()
+}
+
+/// The clip of `recipe` (anything that decides what it holds; the ffmpeg version is added):
+/// made by `make` into the path it is given the first time, kept in [`cache_dir`], and copied
+/// into `dir` as `name` for the test.
+pub fn cached(
+    ff: &Ffmpeg,
+    dir: &Path,
+    name: &str,
+    recipe: &[&[u8]],
+    make: impl FnOnce(&Path),
+) -> PathBuf {
+    static MAKING: Mutex<()> = Mutex::new(());
+    let version = format!("{:?} {}", ff.caps.version, ff.ffmpeg.display());
+    let mut parts = recipe.to_vec();
+    parts.push(version.as_bytes());
+    let ext = Path::new(name)
+        .extension()
+        .map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
+    let kept = cache_dir().join(format!("{:016x}{ext}", hash_of(&parts)));
+    {
+        let _one = MAKING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !kept.exists() {
+            // Made under another name and renamed when whole: a test that stops halfway (or
+            // another test binary at the same moment) never leaves half a clip under its name.
+            let part = cache_dir().join(format!(
+                "{:016x}.part-{}{ext}",
+                hash_of(&parts),
+                std::process::id()
+            ));
+            make(&part);
+            std::fs::rename(&part, &kept).unwrap();
+        }
+    }
+    let out = dir.join(name);
+    std::fs::copy(&kept, &out).unwrap();
+    out
+}
+
+/// A small text file of the recipes (chapters, subtitles) kept with the clips as `name`, so a
+/// recipe that names it is the same every time.
+pub fn kept_text(name: &str, text: &str) -> PathBuf {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let path = cache_dir().join(name);
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
+        let part = cache_dir().join(format!("{name}.part-{}", std::process::id()));
+        std::fs::write(&part, text).unwrap();
+        std::fs::rename(&part, &path).unwrap();
+    }
+    path
+}
+
+/// `ffmpeg args... <file>`, made once ([`cached`]) and copied into `dir` as `name`. The
+/// arguments must not name files of the test's own folder (they would never be the same).
+pub fn made(ff: &Ffmpeg, dir: &Path, name: &str, args: &[&str]) -> PathBuf {
+    let recipe: Vec<&[u8]> = args.iter().map(|a| a.as_bytes()).collect();
+    cached(ff, dir, name, &recipe, |out| {
+        let mut all = args.to_vec();
+        all.push(s(out));
+        ffmpeg(ff, &all);
+    })
+}
+
+/// `ffmpeg before... -i src after... <file>`: a clip made from another one (its bytes are part
+/// of the recipe), once, into `dir` as `name`.
+pub fn derived(
+    ff: &Ffmpeg,
+    dir: &Path,
+    name: &str,
+    src: &Path,
+    before: &[&str],
+    after: &[&str],
+) -> PathBuf {
+    let bytes = std::fs::read(src).unwrap();
+    let mut recipe: Vec<&[u8]> = vec![&bytes, b"-i"];
+    recipe.extend(before.iter().map(|a| a.as_bytes()));
+    recipe.push(b"--");
+    recipe.extend(after.iter().map(|a| a.as_bytes()));
+    cached(ff, dir, name, &recipe, |out| {
+        let mut all = before.to_vec();
+        all.extend(["-i", s(src)]);
+        all.extend(after);
+        all.push(s(out));
+        ffmpeg(ff, &all);
+    })
+}
+
 /// Encodes `inputs` (ffmpeg input options) with [`X264`] and `extra` into `out` (MPEG-TS for a
-/// `.ts` name).
+/// `.ts` name), once ([`made`]).
 pub fn encode(ff: &Ffmpeg, out: &Path, inputs: &[&str], extra: &[&str]) -> PathBuf {
     let mut args: Vec<&str> = inputs.to_vec();
     args.extend(X264);
@@ -124,19 +248,22 @@ pub fn encode(ff: &Ffmpeg, out: &Path, inputs: &[&str], extra: &[&str]) -> PathB
     if out.extension().is_some_and(|e| e == "ts") {
         args.extend(["-f", "mpegts"]);
     }
-    args.push(s(out));
-    ffmpeg(ff, &args);
-    out.to_path_buf()
+    let name = out.file_name().unwrap().to_str().unwrap();
+    made(ff, out.parent().unwrap(), name, &args)
 }
 
 /// `src` copied into `out` with a display rotation (counter clockwise degrees).
 pub fn rotated(ff: &Ffmpeg, src: &Path, rotation: i32, out: &Path) -> PathBuf {
     let r = rotation.to_string();
-    ffmpeg(
+    let name = out.file_name().unwrap().to_str().unwrap();
+    derived(
         ff,
-        &["-display_rotation", &r, "-i", s(src), "-c", "copy", s(out)],
-    );
-    out.to_path_buf()
+        out.parent().unwrap(),
+        name,
+        src,
+        &["-display_rotation", &r],
+        &["-c", "copy"],
+    )
 }
 
 /// `size` 30 fps H.264 ([`X264`]), `secs` long, with a 440 Hz tone at full level on both sides
@@ -170,18 +297,76 @@ pub fn tone_source(
 
 /// A `hz` tone, `secs` long, mono 16-bit WAV.
 pub fn tone_wav(ff: &Ffmpeg, dir: &Path, name: &str, secs: f64, hz: u32) -> PathBuf {
-    let out = dir.join(name);
     let tone = format!("sine=f={hz}:r={RATE}:d={secs}");
-    ffmpeg(
+    made(
         ff,
-        &["-f", "lavfi", "-i", &tone, "-c:a", "pcm_s16le", s(&out)],
+        dir,
+        name,
+        &["-f", "lavfi", "-i", &tone, "-c:a", "pcm_s16le"],
+    )
+}
+
+/// The main video of the mask and overlay tests, as `clip.{container}`: 640x360 30 fps
+/// ([`PATTERN`]), 20 s ([`X264`]), AAC (a 440 Hz tone, or silence); `rotation` a display
+/// rotation (counter clockwise degrees) or 0.
+pub fn pattern_clip(
+    ff: &Ffmpeg,
+    dir: &Path,
+    container: &str,
+    rotation: i32,
+    silent: bool,
+) -> PathBuf {
+    let sound = if silent {
+        "anullsrc=r=48000:cl=stereo:d=20"
+    } else {
+        "sine=f=440:r=48000:d=20"
+    };
+    let name = format!("clip.{container}");
+    let base = if rotation == 0 {
+        name.clone()
+    } else {
+        format!("base.{container}")
+    };
+    let base = encode(
+        ff,
+        &dir.join(base),
+        &["-f", "lavfi", "-i", PATTERN, "-f", "lavfi", "-i", sound],
+        &["-t", "20", "-c:a", "aac"],
     );
-    out
+    if rotation == 0 {
+        return base;
+    }
+    rotated(ff, &base, rotation, &dir.join(name))
+}
+
+// ---- probing, once per unchanged file ----
+
+/// What ffprobe says about `path`, read once while the file stays as it is (its length and
+/// time of change): exports, pictures and sounds read back from the same file share it.
+pub fn probe(ff: &Ffmpeg, path: &Path) -> Arc<MediaIndex> {
+    type Probes = HashMap<PathBuf, (u64, SystemTime, Arc<MediaIndex>)>;
+    static PROBES: OnceLock<Mutex<Probes>> = OnceLock::new();
+    let probes = PROBES.get_or_init(Default::default);
+    let meta = std::fs::metadata(path).unwrap();
+    let stamp = (meta.len(), meta.modified().unwrap());
+    if let Some((len, at, index)) = probes.lock().unwrap().get(path)
+        && (*len, *at) == stamp
+    {
+        return index.clone();
+    }
+    let index = Arc::new(ff.probe(path, &CancelFlag::new()).unwrap());
+    probes
+        .lock()
+        .unwrap()
+        .insert(path.to_path_buf(), (stamp.0, stamp.1, index.clone()));
+    index
 }
 
 pub fn index_of(ff: &Ffmpeg, path: &Path) -> MediaIndex {
-    ff.probe(path, &CancelFlag::new()).unwrap()
+    (*probe(ff, path)).clone()
 }
+
+// ---- exports ----
 
 /// An export and its new file.
 pub struct Case {
@@ -200,7 +385,7 @@ pub fn try_export(
     options: &PlanOptions,
     masks: &[Mask],
 ) -> Result<Case, ExportError> {
-    let index = Arc::new(index_of(ff, src));
+    let index = probe(ff, src);
     let plan = plan_with_masks(&index, keep, options, masks).unwrap();
     let request = ExportRequest {
         source: src.to_path_buf(),
@@ -239,6 +424,49 @@ pub fn export(
     masks: &[Mask],
 ) -> Case {
     try_export(ff, src, Some(dest), keep, options, masks).unwrap_or_else(|e| panic!("export: {e}"))
+}
+
+/// [`try_export`] in `precision`, the plan's other options (the sound, the overlays, the tail)
+/// set by `tweak`.
+pub fn try_export_with(
+    ff: &Ffmpeg,
+    src: &Path,
+    dest: Option<&Path>,
+    keep: &[(f64, f64)],
+    precision: Precision,
+    masks: &[Mask],
+    tweak: impl FnOnce(&mut PlanOptions),
+) -> Result<Case, ExportError> {
+    let mut options = PlanOptions {
+        precision,
+        ..PlanOptions::default()
+    };
+    tweak(&mut options);
+    try_export(ff, src, dest, keep, &options, masks)
+}
+
+/// [`try_export_with`] into `dest`, which must succeed.
+pub fn export_with(
+    ff: &Ffmpeg,
+    src: &Path,
+    dest: &Path,
+    keep: &[(f64, f64)],
+    precision: Precision,
+    masks: &[Mask],
+    tweak: impl FnOnce(&mut PlanOptions),
+) -> Case {
+    try_export_with(ff, src, Some(dest), keep, precision, masks, tweak)
+        .unwrap_or_else(|e| panic!("export: {e}"))
+}
+
+/// Where the source moment `t` lands in the output of `plan` (seconds).
+pub fn out_time(plan: &ExportPlan, t: f64) -> f64 {
+    for k in &plan.kept {
+        if t >= k.effective.0 && t < k.effective.1 {
+            return k.out_start + (t - k.effective.0);
+        }
+    }
+    panic!("{t} is not kept");
 }
 
 // ---- streams ----
@@ -361,7 +589,7 @@ pub fn gray_frames(ff: &Ffmpeg, path: &Path, n: &[usize]) -> (usize, usize, Vec<
             "-",
         ],
     );
-    let index = index_of(ff, path);
+    let index = probe(ff, path);
     let pic = Picture::coded(&index.streams[index.main_video().unwrap()]);
     let (w, h) = pic.display_size();
     let (w, h) = (w as usize, h as usize);
@@ -446,7 +674,7 @@ pub fn mpv_frame(ff: &Ffmpeg, src: &Path, extra: &[String], start: f64, dir: &Pa
 // ---- sound ----
 
 /// f32 samples from ffmpeg's raw output.
-fn floats(bytes: &[u8]) -> Vec<f32> {
+pub fn floats(bytes: &[u8]) -> Vec<f32> {
     bytes
         .as_chunks::<4>()
         .0
@@ -459,7 +687,7 @@ fn floats(bytes: &[u8]) -> Vec<f32> {
 /// timestamps so that sample 0 is the moment the picture starts (as a player lines them up: an
 /// MPEG-TS file keeps the AAC encoder's priming before it, an MP4 hides it with an edit list).
 pub fn samples(ff: &Ffmpeg, path: &Path) -> Vec<f32> {
-    let index = index_of(ff, path);
+    let index = probe(ff, path);
     let start = index.main_video().map_or(0.0, |v| {
         let tb = index.streams[v].time_base.unwrap();
         tb.secs(index.packets[v].iter().map(|p| p.pts).min().unwrap())
@@ -488,16 +716,20 @@ pub fn samples(ff: &Ffmpeg, path: &Path) -> Vec<f32> {
     ))
 }
 
-/// A sound file's first side, mono f32 at [`RATE`] (no lining up).
-pub fn samples_of_wav(ff: &Ffmpeg, path: &Path) -> Vec<f32> {
+/// One side of the first sound stream of `path` (`side` 0 left, 1 right), mono f32 at [`RATE`]
+/// (no lining up).
+pub fn side_of(ff: &Ffmpeg, path: &Path, side: usize) -> Vec<f32> {
+    let pan = format!("pan=mono|c0=c{side}");
     let rate = RATE.to_string();
     floats(&ffmpeg_out(
         ff,
         &[
             "-i",
             s(path),
+            "-map",
+            "0:a:0",
             "-af",
-            "pan=mono|c0=c0",
+            &pan,
             "-ar",
             &rate,
             "-f",
@@ -505,6 +737,11 @@ pub fn samples_of_wav(ff: &Ffmpeg, path: &Path) -> Vec<f32> {
             "-",
         ],
     ))
+}
+
+/// A sound file's first side ([`side_of`]).
+pub fn samples_of_wav(ff: &Ffmpeg, path: &Path) -> Vec<f32> {
+    side_of(ff, path, 0)
 }
 
 /// The amplitude of the `hz` component in `window` seconds centred at `t` (Goertzel).
@@ -548,4 +785,17 @@ pub fn assert_clip_alone(x: &[f32], t: f64) {
         a < TONE * 0.05 && b > TONE * 0.8,
         "at {t:.3}: 440 Hz {a:.4}, 1000 Hz {b:.4}"
     );
+}
+
+/// The edge of a take: the moment the 1000 Hz tone reaches half its level, searched in 0.5 ms
+/// steps around `near` with 4 ms windows.
+pub fn onset(x: &[f32], near: f64) -> f64 {
+    let mut t = near - 0.03;
+    while t < near + 0.03 {
+        if amplitude(x, 1000.0, t, 0.004) > TONE * 0.5 {
+            return t;
+        }
+        t += 0.0005;
+    }
+    panic!("no onset near {near}");
 }

@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use vuna_videoedit::mask::Rect;
 use vuna_videoedit::{
-    Backend, CancelFlag, ExportError, ExportRequest, Ffmpeg, MediaIndex, NO_TS, PlanOptions,
-    Precision, StreamKind, VideoPiece, plan,
+    Backend, CancelFlag, ExportError, ExportRequest, Ffmpeg, Mask, MaskKind, MediaIndex, NO_TS,
+    PlanOptions, Precision, StreamKind, VideoPiece, plan, plan_with_masks,
 };
 
 const CHAPTERS: &str = ";FFMETADATA1\n\
@@ -23,8 +24,7 @@ const CHAPTERS: &str = ";FFMETADATA1\n\
 
 /// 640x360 30 fps, 2 s GOP with two B frames, AAC, four chapters, display rotation 90.
 fn long_gop(ff: &Ffmpeg, dir: &Path, secs: u32) -> PathBuf {
-    let chapters = dir.join("chapters.txt");
-    fs::write(&chapters, CHAPTERS).unwrap();
+    let chapters = kept_text("chapters-four.txt", CHAPTERS);
     let base = dir.join("base.mp4");
     let out = dir.join("clip.mp4");
     let video = format!("testsrc2=s=640x360:r=30:d={secs}");
@@ -55,32 +55,6 @@ fn long_gop(ff: &Ffmpeg, dir: &Path, secs: u32) -> PathBuf {
         &["-c:a", "aac", "-b:a", "128k"],
     );
     rotated(ff, &base, 90, &out)
-}
-
-fn export_with(
-    ff: &Ffmpeg,
-    src: &Path,
-    dest: Option<&Path>,
-    keep: &[(f64, f64)],
-    precision: Precision,
-    tweak: impl FnOnce(&mut PlanOptions),
-) -> Result<Case, ExportError> {
-    let mut options = PlanOptions {
-        precision,
-        ..PlanOptions::default()
-    };
-    tweak(&mut options);
-    try_export(ff, src, dest, keep, &options, &[])
-}
-
-fn export_cut(
-    ff: &Ffmpeg,
-    src: &Path,
-    dest: &Path,
-    keep: &[(f64, f64)],
-    precision: Precision,
-) -> Case {
-    export_with(ff, src, Some(dest), keep, precision, |_| {}).unwrap()
 }
 
 /// The display rotation of the main video of `path`, as ffprobe reports it (signed).
@@ -157,12 +131,14 @@ fn fast_cut_of_the_middle() {
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
     // Remove 7 s to 13 s. The second part starts on the keyframe at 12 s.
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 7.0), (13.0, 20.0)],
         Precision::Fast,
+        &[],
+        |_| {},
     );
     assert_eq!(case.result.path, out.path().join("clip edit.mp4"));
     assert_eq!(names(out.path()), ["clip edit.mp4"]);
@@ -202,7 +178,7 @@ fn fast_cut_of_the_middle() {
 
 /// What the editor hands over after keeping two separate middle parts: the head, the gap
 /// between them and the tail are all removed. Every mode must give one clean file whose length,
-/// sound and chapters follow the two parts.
+/// sound, chapters and orientation follow the two parts.
 fn two_separate_parts(precision: Precision, tolerance: f64) {
     let Some(ff) = tools_with(&["libx264", "aac"]) else {
         return;
@@ -211,12 +187,14 @@ fn two_separate_parts(precision: Precision, tolerance: f64) {
     let src = long_gop(&ff, dir.path(), 20);
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(3.0, 8.0), (13.0, 18.0)],
         precision,
+        &[],
+        |_| {},
     );
     assert_eq!(names(out.path()), ["clip edit.mp4"]);
     let v = video_of(&case.index);
@@ -274,7 +252,21 @@ fn two_separate_parts(precision: Precision, tolerance: f64) {
         assert!((w[0].end - w[1].start).abs() < 0.005, "{w:?}");
     }
     assert!(case.index.chapters.last().unwrap().end <= got + 0.1);
+    // Still H.264, shown as the source is (one size for every frame). The smart head is
+    // re-encoded (the first part starts between keyframes): copied and re-encoded pieces keep
+    // the coded size and the display matrix.
+    assert_eq!(case.index.streams[v].codec, "h264");
     assert_same_orientation(&ff, &src, &case);
+    if precision == Precision::Smart {
+        assert_eq!(rotation_of(&ff, &case.result.path), rotation_of(&ff, &src));
+        assert!(
+            case.plan
+                .video_pieces
+                .iter()
+                .any(|p| matches!(p, VideoPiece::Encode { .. }))
+        );
+        assert_eq!(frame_sizes(&ff, &case.result.path)[0], (640, 360));
+    }
     source_unchanged(&src, &before);
 }
 
@@ -292,70 +284,6 @@ fn exact_keeps_two_separate_parts() {
 #[test]
 fn smart_keeps_two_separate_parts() {
     two_separate_parts(Precision::Smart, 2.0 / 30.0 + 0.002);
-}
-
-#[test]
-fn exact_cut_of_the_middle() {
-    let Some(ff) = tools_with(&["libx264", "aac"]) else {
-        return;
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let src = long_gop(&ff, dir.path(), 20);
-    let before = fs::read(&src).unwrap();
-    let out = tempfile::tempdir().unwrap();
-    let case = export_cut(
-        &ff,
-        &src,
-        out.path(),
-        &[(0.0, 7.05), (13.05, 20.0)],
-        Precision::Exact,
-    );
-    let v = video_of(&case.index);
-    let got = span(&case.index, v);
-    assert!((got - 14.0).abs() <= 1.0 / 30.0 + 0.002, "duration {got}");
-    assert_clean_output(&ff, &case);
-    assert_av_in_step(&case);
-    assert_eq!(case.index.streams[v].codec, "h264");
-    assert_eq!(case.index.chapters.len(), case.plan.chapters.len());
-    source_unchanged(&src, &before);
-}
-
-#[test]
-fn smart_cut_of_the_middle() {
-    let Some(ff) = tools_with(&["libx264", "aac"]) else {
-        return;
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let src = long_gop(&ff, dir.path(), 20);
-    let before = fs::read(&src).unwrap();
-    let index = index_of(&ff, &src);
-    if let Err(why) = ff.supports(Precision::Smart, &index) {
-        vuna_core::tools_missing(&why.to_string());
-        return;
-    }
-    let out = tempfile::tempdir().unwrap();
-    let case = export_cut(
-        &ff,
-        &src,
-        out.path(),
-        &[(0.0, 7.05), (13.05, 20.0)],
-        Precision::Smart,
-    );
-    let v = video_of(&case.index);
-    let got = span(&case.index, v);
-    assert!((got - 14.0).abs() <= 1.0 / 30.0 + 0.002, "duration {got}");
-    assert_clean_output(&ff, &case);
-    assert_av_in_step(&case);
-    assert_eq!(case.index.streams[v].codec, "h264");
-    // Only the pieces between the cuts and the next keyframe were encoded.
-    assert_eq!(
-        names(out.path()),
-        [case.result.path.file_name().unwrap().to_string_lossy()]
-    );
-    let want = rotation_of(&ff, &src);
-    assert!(want.is_some_and(|r| r.abs() == 90.0), "{want:?}");
-    assert_eq!(case.index.streams[v].rotation, want);
-    source_unchanged(&src, &before);
 }
 
 /// Frames ffmpeg decodes from the main video of `path`.
@@ -379,7 +307,7 @@ fn decoded_frames(ff: &Ffmpeg, path: &Path) -> usize {
 
 fn smart_case(ff: &Ffmpeg, src: &Path, keep: &[(f64, f64)], expect_encodes: usize) {
     let out = tempfile::tempdir().unwrap();
-    let case = export_cut(ff, src, out.path(), keep, Precision::Smart);
+    let case = export_with(ff, src, out.path(), keep, Precision::Smart, &[], |_| {});
     let encodes = case
         .plan
         .video_pieces
@@ -467,38 +395,6 @@ fn assert_same_orientation(ff: &Ffmpeg, src: &Path, case: &Case) {
     assert_eq!(displayed(sizes[0], rotation), want, "rotation {rotation:?}");
 }
 
-#[test]
-fn rotated_video_keeps_one_orientation_in_every_mode() {
-    let Some(ff) = tools_with(&["libx264", "aac"]) else {
-        return;
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let src = long_gop(&ff, dir.path(), 20);
-    let index = index_of(&ff, &src);
-    assert!(rotation_of(&ff, &src).is_some_and(|r| r.abs() == 90.0));
-    let out = tempfile::tempdir().unwrap();
-    // The start at 5.5 s is between keyframes: smart mode re-encodes the head.
-    let keep = [(5.5, 11.0), (13.3, 18.0)];
-    for precision in [Precision::Fast, Precision::Smart, Precision::Exact] {
-        if ff.supports(precision, &index).is_err() {
-            continue;
-        }
-        let case = export_cut(&ff, &src, out.path(), &keep, precision);
-        if precision == Precision::Smart {
-            assert!(
-                case.plan
-                    .video_pieces
-                    .iter()
-                    .any(|p| matches!(p, VideoPiece::Encode { .. }))
-            );
-            // Copied and re-encoded pieces keep the coded size and the display matrix.
-            assert_eq!(frame_sizes(&ff, &case.result.path)[0], (640, 360));
-            assert_eq!(rotation_of(&ff, &case.result.path), rotation_of(&ff, &src));
-        }
-        assert_same_orientation(&ff, &src, &case);
-    }
-}
-
 /// Packet lines (`dts pts duration size hash`) of one stream in copy mode.
 fn packet_lines(ff: &Ffmpeg, path: &Path, map: &str) -> Vec<String> {
     let text = ffmpeg_out(
@@ -534,7 +430,15 @@ fn identity_equals_a_plain_copy() {
     let src = long_gop(&ff, dir.path(), 10);
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export_cut(&ff, &src, out.path(), &[(0.0, 100.0)], Precision::Fast);
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 100.0)],
+        Precision::Fast,
+        &[],
+        |_| {},
+    );
     assert!(case.plan.identity);
     let plain = out.path().join("plain.mp4");
     ffmpeg(
@@ -570,7 +474,15 @@ fn trimming_only_the_end_keeps_the_start_bit_for_bit() {
     let src = long_gop(&ff, dir.path(), 20);
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export_cut(&ff, &src, out.path(), &[(0.0, 9.0)], Precision::Fast);
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 9.0)],
+        Precision::Fast,
+        &[],
+        |_| {},
+    );
     assert_clean_output(&ff, &case);
     source_unchanged(&src, &before);
     let plain = packet_lines(&ff, &src, "0:v:0");
@@ -585,7 +497,6 @@ fn mkv_with_two_audio_tracks_and_subtitles() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let srt = dir.path().join("subs.srt");
     let mut text = String::new();
     for i in 0..10 {
         text.push_str(&format!(
@@ -595,11 +506,11 @@ fn mkv_with_two_audio_tracks_and_subtitles() {
             i * 2 + 1
         ));
     }
-    fs::write(&srt, text).unwrap();
-    let src = dir.path().join("multi.mkv");
+    let srt = kept_text("subs-ten.srt", &text);
     let second = if ff.caps.libopus { "libopus" } else { "ac3" };
-    ffmpeg(
+    let src = encode(
         &ff,
+        &dir.path().join("multi.mkv"),
         &[
             "-f",
             "lavfi",
@@ -623,35 +534,19 @@ fn mkv_with_two_audio_tracks_and_subtitles() {
             "2:a",
             "-map",
             "3:s",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-g",
-            "60",
-            "-sc_threshold",
-            "0",
-            "-bf",
-            "2",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a:0",
-            "aac",
-            "-c:a:1",
-            second,
-            "-c:s",
-            "srt",
-            s(&src),
         ],
+        &["-c:a:0", "aac", "-c:a:1", second, "-c:s", "srt"],
     );
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 5.0), (11.0, 20.0)],
         Precision::Fast,
+        &[],
+        |_| {},
     );
     assert_eq!(case.result.path.extension().unwrap(), "mkv");
     assert_eq!(streams_of(&case.index, StreamKind::Audio).len(), 2);
@@ -668,12 +563,14 @@ fn mkv_with_two_audio_tracks_and_subtitles() {
     source_unchanged(&src, &before);
 
     // Exact mode keeps both audio tracks and the subtitles too.
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 5.0), (11.0, 20.0)],
         Precision::Exact,
+        &[],
+        |_| {},
     );
     assert_eq!(streams_of(&case.index, StreamKind::Audio).len(), 2);
     assert_eq!(streams_of(&case.index, StreamKind::Subtitle).len(), 1);
@@ -686,9 +583,9 @@ fn mpeg_ts_with_ac3() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("clip.ts");
-    ffmpeg(
+    let src = encode(
         &ff,
+        &dir.path().join("clip.ts"),
         &[
             "-f",
             "lavfi",
@@ -698,33 +595,19 @@ fn mpeg_ts_with_ac3() {
             "lavfi",
             "-i",
             "sine=f=440:r=48000:d=20",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-g",
-            "60",
-            "-sc_threshold",
-            "0",
-            "-bf",
-            "2",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "ac3",
-            "-f",
-            "mpegts",
-            s(&src),
         ],
+        &["-c:a", "ac3"],
     );
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 6.0), (13.0, 20.0)],
         Precision::Fast,
+        &[],
+        |_| {},
     );
     assert_eq!(case.result.path.extension().unwrap(), "ts");
     assert_clean_output(&ff, &case);
@@ -734,12 +617,14 @@ fn mpeg_ts_with_ac3() {
     assert!((span(&case.index, a) - span(&case.index, v)).abs() < 0.07);
 
     // Exact mode on a source whose time starts at 1.4 s: the cut is still where it was asked.
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 6.0), (13.0, 20.0)],
         Precision::Exact,
+        &[],
+        |_| {},
     );
     assert_eq!(case.result.path.extension().unwrap(), "ts");
     assert_clean_output(&ff, &case);
@@ -751,12 +636,14 @@ fn mpeg_ts_with_ac3() {
     assert!(frames.abs_diff(13 * 30) <= 1, "{frames} frames");
 
     // Smart mode on the same file: a re-encoded head and tail, the rest copied.
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(2.5, 9.3), (13.7, 17.2)],
         Precision::Smart,
+        &[],
+        |_| {},
     );
     assert_eq!(case.result.path.extension().unwrap(), "ts");
     assert_clean_output(&ff, &case);
@@ -772,9 +659,10 @@ fn m2ts_keeps_its_packet_size_and_extension() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("CLIP.MTS");
-    ffmpeg(
+    // A keyframe every second.
+    let src = encode(
         &ff,
+        &dir.path().join("CLIP.MTS"),
         &[
             "-f",
             "lavfi",
@@ -784,36 +672,31 @@ fn m2ts_keeps_its_packet_size_and_extension() {
             "lavfi",
             "-i",
             "sine=f=440:r=48000:d=12",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
+        ],
+        &[
             "-g",
             "30",
-            "-sc_threshold",
-            "0",
-            "-bf",
-            "2",
-            "-pix_fmt",
-            "yuv420p",
+            "-keyint_min",
+            "30",
             "-c:a",
             "ac3",
             "-f",
             "mpegts",
             "-mpegts_m2ts_mode",
             "1",
-            s(&src),
         ],
     );
     assert_eq!(fs::metadata(&src).unwrap().len() % 192, 0);
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 4.0), (8.0, 12.0)],
         Precision::Fast,
+        &[],
+        |_| {},
     );
     assert_eq!(case.result.path.file_name().unwrap(), "CLIP edit.MTS");
     assert_eq!(case.result.bytes % 192, 0, "not 192 byte packets");
@@ -827,9 +710,10 @@ fn program_streams_are_written_as_mkv() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("clip.mpg");
-    ffmpeg(
+    let src = made(
         &ff,
+        dir.path(),
+        "clip.mpg",
         &[
             "-f",
             "lavfi",
@@ -851,17 +735,18 @@ fn program_streams_are_written_as_mkv() {
             "mp2",
             "-f",
             "mpeg",
-            s(&src),
         ],
     );
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 4.0), (8.0, 12.0)],
         Precision::Fast,
+        &[],
+        |_| {},
     );
     assert_eq!(case.result.path.file_name().unwrap(), "clip edit.mkv");
     assert_clean_output(&ff, &case);
@@ -878,9 +763,10 @@ fn webm_stays_webm_when_it_can() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("clip.webm");
-    ffmpeg(
+    let src = made(
         &ff,
+        dir.path(),
+        "clip.webm",
         &[
             "-f",
             "lavfi",
@@ -906,26 +792,29 @@ fn webm_stays_webm_when_it_can() {
             "libopus",
             "-f",
             "webm",
-            s(&src),
         ],
     );
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 2.0), (4.0, 6.0)],
         Precision::Fast,
+        &[],
+        |_| {},
     );
     assert_eq!(case.result.path.extension().unwrap(), "webm");
     assert_clean_output(&ff, &case);
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 2.0), (4.0, 6.0)],
         Precision::Exact,
+        &[],
+        |_| {},
     );
     assert_eq!(case.result.path.extension().unwrap(), "webm");
     let v = video_of(&case.index);
@@ -935,47 +824,15 @@ fn webm_stays_webm_when_it_can() {
 }
 
 #[test]
-fn smart_is_refused_for_hevc() {
-    let Some(ff) = tools_with(&["libx265", "aac"]) else {
-        return;
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("hevc.mp4");
-    ffmpeg(
-        &ff,
-        &[
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=320x180:r=30:d=3",
-            "-c:v",
-            "libx265",
-            "-preset",
-            "ultrafast",
-            "-x265-params",
-            "log-level=error",
-            "-pix_fmt",
-            "yuv420p",
-            "-tag:v",
-            "hvc1",
-            s(&src),
-        ],
-    );
-    let index = index_of(&ff, &src);
-    assert!(ff.supports(Precision::Smart, &index).is_err());
-    assert!(ff.supports(Precision::Fast, &index).is_ok());
-    assert!(ff.supports(Precision::Exact, &index).is_ok());
-}
-
-#[test]
 fn hevc_open_gop_inner_cut_decodes_cleanly() {
     let Some(ff) = tools_with(&["libx265", "aac"]) else {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("hevc.mp4");
-    ffmpeg(
+    let src = made(
         &ff,
+        dir.path(),
+        "hevc.mp4",
         &[
             "-f",
             "lavfi",
@@ -997,17 +854,24 @@ fn hevc_open_gop_inner_cut_decodes_cleanly() {
             "hvc1",
             "-c:a",
             "aac",
-            s(&src),
         ],
     );
     let before = fs::read(&src).unwrap();
+    // No smart cut for HEVC (its pieces cannot be made to match); the fast and the exact mode.
+    let index = index_of(&ff, &src);
+    let refused = ff.supports(Precision::Smart, &index).unwrap_err();
+    assert!(refused.contains("hevc"), "{refused}");
+    assert!(ff.supports(Precision::Fast, &index).is_ok());
+    assert!(ff.supports(Precision::Exact, &index).is_ok());
     let out = tempfile::tempdir().unwrap();
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 3.0), (7.2, 12.0)],
         Precision::Fast,
+        &[],
+        |_| {},
     );
     assert_clean_output(&ff, &case);
     assert_av_in_step(&case);
@@ -1015,12 +879,14 @@ fn hevc_open_gop_inner_cut_decodes_cleanly() {
     assert_eq!(case.index.streams[v].codec, "hevc");
 
     // Exact mode encodes 10 bit HEVC again, with the hvc1 tag.
-    let case = export_cut(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 3.0), (7.2, 12.0)],
         Precision::Exact,
+        &[],
+        |_| {},
     );
     assert_clean_output(&ff, &case);
     let v = video_of(&case.index);
@@ -1045,11 +911,13 @@ fn an_existing_name_is_never_replaced() {
     let existing = dir.path().join("trip edit.mp4");
     fs::write(&existing, b"precious bytes").unwrap();
     let before = fs::read(&src).unwrap();
-    let case = export_with(&ff, &src, None, &[(0.0, 4.0)], Precision::Fast, |_| {}).unwrap();
+    let case =
+        try_export_with(&ff, &src, None, &[(0.0, 4.0)], Precision::Fast, &[], |_| {}).unwrap();
     assert_eq!(case.result.path, dir.path().join("trip edit (2).mp4"));
     assert_eq!(fs::read(&existing).unwrap(), b"precious bytes");
     // And again: the next free name.
-    let case = export_with(&ff, &src, None, &[(0.0, 4.0)], Precision::Fast, |_| {}).unwrap();
+    let case =
+        try_export_with(&ff, &src, None, &[(0.0, 4.0)], Precision::Fast, &[], |_| {}).unwrap();
     assert_eq!(case.result.path, dir.path().join("trip edit (3).mp4"));
     source_unchanged(&src, &before);
     // No temporary file is left.
@@ -1069,7 +937,8 @@ fn cancel_case(precision: Precision, inline: bool) {
     let before = fs::read(&src).unwrap();
     let files_before = names(dir.path());
     let index = Arc::new(index_of(&ff, &src));
-    if ff.supports(precision, &index).is_err() {
+    if let Err(why) = ff.supports(precision, &index) {
+        vuna_core::tools_missing(&why);
         return;
     }
     let options = PlanOptions {
@@ -1139,9 +1008,10 @@ fn variable_frame_rate_cuts_cleanly() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("vfr.mp4");
-    ffmpeg(
+    let src = made(
         &ff,
+        dir.path(),
+        "vfr.mp4",
         &[
             "-f",
             "lavfi",
@@ -1175,13 +1045,20 @@ fn variable_frame_rate_cuts_cleanly() {
             "aac",
             "-f",
             "mp4",
-            s(&src),
         ],
     );
     let before = fs::read(&src).unwrap();
     let out = tempfile::tempdir().unwrap();
     for precision in [Precision::Fast, Precision::Smart, Precision::Exact] {
-        let case = export_cut(&ff, &src, out.path(), &[(0.0, 5.0), (9.3, 20.0)], precision);
+        let case = export_with(
+            &ff,
+            &src,
+            out.path(),
+            &[(0.0, 5.0), (9.3, 20.0)],
+            precision,
+            &[],
+            |_| {},
+        );
         assert_clean_output(&ff, &case);
         // Uneven frame lengths: audio and video end within a packet and a frame of each other.
         let v = video_of(&case.index);
@@ -1207,7 +1084,8 @@ fn a_finished_export_leaves_only_the_new_file() {
     let src = long_gop(&ff, dir.path(), 10);
     let before = fs::read(&src).unwrap();
     let mut files = names(dir.path());
-    let case = export_with(&ff, &src, None, &[(0.0, 4.0)], Precision::Fast, |_| {}).unwrap();
+    let case =
+        try_export_with(&ff, &src, None, &[(0.0, 4.0)], Precision::Fast, &[], |_| {}).unwrap();
     files.push("clip edit.mp4".into());
     files.sort();
     assert_eq!(names(dir.path()), files);
@@ -1232,12 +1110,13 @@ fn a_folder_that_cannot_be_written_is_reported() {
         eprintln!("skipped: permissions are not enforced (running as root?)");
         let _ = fs::remove_file(locked.join("probe"));
     } else {
-        let r = export_with(
+        let r = try_export_with(
             &ff,
             &src,
             Some(&locked),
             &[(0.0, 2.0)],
             Precision::Fast,
+            &[],
             |_| {},
         );
         assert!(matches!(r, Err(ExportError::ReadOnly(_))), "{:?}", r.err());
@@ -1323,6 +1202,87 @@ fn measure_long_clip() {
             result.report.ok()
         );
         let _ = fs::remove_file(&result.path);
+    }
+}
+
+/// The location tags can be left out of an export (they are kept by default): in a smart export
+/// (its join writes the file) and an exact one (one run writes it, as a fast one does).
+#[test]
+fn location_tags_can_be_left_out() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let base = pattern_clip(&ff, dir.path(), "mp4", 0, false);
+    let src = derived(
+        &ff,
+        dir.path(),
+        "placed.mp4",
+        &base,
+        &[],
+        &[
+            "-c",
+            "copy",
+            "-movflags",
+            "+use_metadata_tags",
+            "-metadata",
+            "location=+35.6586+139.7454/",
+            "-metadata",
+            "com.apple.quicktime.location.ISO6709=+35.6586+139.7454+040.000/",
+            "-metadata",
+            "title=kept",
+        ],
+    );
+    let tags = |p: &Path| {
+        String::from_utf8(ffmpeg_out(&ff, &["-i", s(p), "-f", "ffmetadata", "-"])).unwrap()
+    };
+    assert!(tags(&src).contains("location"));
+    let index = probe(&ff, &src);
+    let mosaic = Mask::new(
+        1,
+        MaskKind::Mosaic { block: 20.0 },
+        5.0,
+        6.0,
+        Rect::new(0.1, 0.1, 0.2, 0.2),
+    );
+    for (n, precision) in [Precision::Smart, Precision::Exact].into_iter().enumerate() {
+        let dest = dir.path().join(format!("out{n}"));
+        fs::create_dir(&dest).unwrap();
+        let plan = plan_with_masks(
+            &index,
+            &[(1.0, 15.0)],
+            &PlanOptions {
+                precision,
+                ..PlanOptions::default()
+            },
+            std::slice::from_ref(&mosaic),
+        )
+        .unwrap();
+        let request = ExportRequest {
+            source: src.clone(),
+            index: index.clone(),
+            plan,
+            dest_dir: Some(dest),
+            dest_name: None,
+            temps: Default::default(),
+        };
+        let kept = ff
+            .export(&request, &mut |_| {}, &CancelFlag::new())
+            .unwrap();
+        assert!(
+            tags(&kept.path).contains("location"),
+            "{precision:?}: kept by default"
+        );
+        let options = vuna_videoedit::ExportOptions {
+            strip_location: true,
+        };
+        let stripped = ff
+            .export_with(&request, &options, &mut |_| {}, &CancelFlag::new())
+            .unwrap();
+        let t = tags(&stripped.path);
+        assert!(!t.contains("location"), "{precision:?}: {t}");
+        assert!(
+            t.contains("title=kept"),
+            "{precision:?}: other tags stay: {t}"
+        );
     }
 }
 

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use vuna_videoedit::mask::Rect;
 use vuna_videoedit::{
     AudioClip, AudioTimeline, CancelFlag, ClipKind, ClipMode, ExportPlan, Ffmpeg, Mask, MaskKind,
-    PlanOptions, Precision, StreamKind, TailMode, VideoPiece,
+    Precision, StreamKind, TailMode, VideoPiece,
 };
 
 const W: usize = 320;
@@ -21,34 +21,6 @@ const H: usize = 180;
 /// 320x180 with a tone ([`tone_source`]).
 fn source(ff: &Ffmpeg, dir: &Path, secs: u32, container: &str) -> PathBuf {
     tone_source(ff, dir, &format!("{W}x{H}"), secs, container, true)
-}
-
-fn tail_options(precision: Precision, audio: &AudioTimeline, mode: TailMode) -> PlanOptions {
-    PlanOptions {
-        precision,
-        audio: Some(audio.clone()),
-        tail_mode: mode,
-        ..PlanOptions::default()
-    }
-}
-
-fn export_tail(
-    ff: &Ffmpeg,
-    src: &Path,
-    out: &Path,
-    keep: &[(f64, f64)],
-    precision: Precision,
-    audio: &AudioTimeline,
-    mode: TailMode,
-) -> Case {
-    export(
-        ff,
-        src,
-        out,
-        keep,
-        &tail_options(precision, audio, mode),
-        &[],
-    )
 }
 
 fn take(file: &Path, secs: f64, at: f64) -> AudioTimeline {
@@ -82,8 +54,8 @@ fn coded(ff: &Ffmpeg, path: &Path) -> Vec<(String, String)> {
 
 /// The checks every export with a tail passes: the verifier is content, the picture is the
 /// planned length (the video plus the tail), the sound as long as the picture, no decode
-/// errors, and the tail's sound is the clip's to its very end.
-fn assert_tailed(ff: &Ffmpeg, case: &Case, tail_secs: f64) {
+/// errors, and the tail's sound is the clip's to its very end. Returns the sound.
+fn assert_tailed(ff: &Ffmpeg, case: &Case, tail_secs: f64) -> Vec<f32> {
     assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
     let v = span_of(&case.index, StreamKind::Video);
     assert!(
@@ -99,6 +71,7 @@ fn assert_tailed(ff: &Ffmpeg, case: &Case, tail_secs: f64) {
     for t in [end - tail_secs + 0.1, end - tail_secs / 2.0, end - 0.05] {
         assert_clip_alone(&x, t);
     }
+    x
 }
 
 fn tail_frames(plan: &ExportPlan) -> usize {
@@ -117,21 +90,23 @@ fn the_last_frame_is_held_while_the_take_runs_on_and_the_video_is_still_copied()
     // A take from 4.5 s, 2.5 s long: 1 s past the end.
     let wav = tone_wav(&ff, dir.path(), "take.wav", 2.5, 1000);
     let out = tempfile::tempdir().unwrap();
-    let case = export_tail(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 6.0)],
         Precision::Fast,
-        &take(&wav, 2.5, 4.5),
-        TailMode::Hold,
+        &[],
+        |opt| {
+            opt.audio = Some(take(&wav, 2.5, 4.5).clone());
+            opt.tail_mode = TailMode::Hold;
+        },
     );
     assert_eq!(fs::read(&src).unwrap(), before, "the source was modified");
     assert_eq!(case.plan.precision, Precision::Smart);
     assert_eq!(tail_frames(&case.plan), 30);
     assert!((case.plan.duration - 7.0).abs() < 1e-6);
-    assert_tailed(&ff, &case, 1.0);
-    let x = samples(&ff, &case.result.path);
+    let x = assert_tailed(&ff, &case, 1.0);
     assert_original(&x, 2.0);
     assert_clip_alone(&x, 5.0);
 
@@ -164,14 +139,17 @@ fn black_after_a_cut_end_in_a_transport_stream() {
     let out = tempfile::tempdir().unwrap();
     // The middle and the last two seconds are removed; the take runs from 3.5 s to 0.5 s past
     // the end: its sound in the removed end is gone, 0.5 s of it make the tail.
-    let case = export_tail(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 2.0), (2.5, 4.0)],
         Precision::Smart,
-        &take(&wav, 3.0, 3.5),
-        TailMode::Black,
+        &[],
+        |opt| {
+            opt.audio = Some(take(&wav, 3.0, 3.5).clone());
+            opt.tail_mode = TailMode::Black;
+        },
     );
     assert_eq!(tail_frames(&case.plan), 15);
     assert_tailed(&ff, &case, 0.5);
@@ -194,36 +172,22 @@ fn exact_mode_pads_the_picture_and_a_masked_last_frame_stays_masked() {
     let dir = tempfile::tempdir().unwrap();
     let src = source(&ff, dir.path(), 6, "mp4");
     let wav = tone_wav(&ff, dir.path(), "take.wav", 1.0, 1000);
-    let out = tempfile::tempdir().unwrap();
     let audio = take(&wav, 1.0, 5.5);
-    // Exact: everything made again, the last frame cloned.
-    let case = export_tail(
-        &ff,
-        &src,
-        out.path(),
-        &[(0.0, 6.0)],
-        Precision::Exact,
-        &audio,
-        TailMode::Hold,
-    );
-    assert_eq!(case.plan.precision, Precision::Exact);
-    assert_tailed(&ff, &case, 0.5);
-    let b = frames(&ff, &case.result.path);
-    assert_eq!(b.len(), 195);
-    for f in &b[180..] {
-        assert!(mean_abs_diff(&b[179], f) < 1.0);
-    }
-    // Exact and black.
+    // Exact (everything made again) and black; exact and held: with the mask below.
     let out_black = tempfile::tempdir().unwrap();
-    let case = export_tail(
+    let case = export_with(
         &ff,
         &src,
         out_black.path(),
         &[(0.0, 6.0)],
         Precision::Exact,
-        &audio,
-        TailMode::Black,
+        &[],
+        |opt| {
+            opt.audio = Some(audio.clone());
+            opt.tail_mode = TailMode::Black;
+        },
     );
+    assert_eq!(case.plan.precision, Precision::Exact);
     assert_tailed(&ff, &case, 0.5);
     let b = frames(&ff, &case.result.path);
     assert_eq!(b.len(), 195);
@@ -238,13 +202,17 @@ fn exact_mode_pads_the_picture_and_a_masked_last_frame_stays_masked() {
     let plain = frames(&ff, &src);
     for precision in [Precision::Fast, Precision::Exact] {
         let out = tempfile::tempdir().unwrap();
-        let case = export(
+        let case = export_with(
             &ff,
             &src,
             out.path(),
             &[(0.0, 6.0)],
-            &tail_options(precision, &audio, TailMode::Hold),
+            precision,
             std::slice::from_ref(&solid),
+            |opt| {
+                opt.audio = Some(audio.clone());
+                opt.tail_mode = TailMode::Hold;
+            },
         );
         assert_tailed(&ff, &case, 0.5);
         let b = frames(&ff, &case.result.path);
@@ -294,14 +262,17 @@ fn the_held_frame_of_a_transport_stream_is_the_last_kept_one() {
     let wav = tone_wav(&ff, dir.path(), "take.wav", 3.0, 1000);
     let out = tempfile::tempdir().unwrap();
     // Kept to 9.5 s; the take from 10.5 s runs 1.5 s past the end of the video (12 s).
-    let case = export_tail(
+    let case = export_with(
         &ff,
         &src,
         out.path(),
         &[(0.0, 9.5)],
         Precision::Smart,
-        &take(&wav, 3.0, 10.5),
-        TailMode::Hold,
+        &[],
+        |opt| {
+            opt.audio = Some(take(&wav, 3.0, 10.5).clone());
+            opt.tail_mode = TailMode::Hold;
+        },
     );
     assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
     let n = tail_frames(&case.plan);
