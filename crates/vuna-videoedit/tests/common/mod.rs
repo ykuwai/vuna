@@ -50,7 +50,7 @@ pub fn tools_with(needs: &[&str]) -> Option<Ffmpeg> {
     let ff = match Ffmpeg::locate(None) {
         Ok(ff) => ff,
         Err(e) => {
-            eprintln!("skipped: {e}");
+            vuna_core::tools_missing(&e.to_string());
             return None;
         }
     };
@@ -63,7 +63,7 @@ pub fn tools_with(needs: &[&str]) -> Option<Ffmpeg> {
             _ => false,
         };
         if !ok {
-            eprintln!("skipped: no {n} encoder");
+            vuna_core::tools_missing(&format!("no {n} encoder"));
             return None;
         }
     }
@@ -84,7 +84,7 @@ fn mpv() -> Command {
 pub fn has_mpv() -> bool {
     let ok = mpv().arg("--version").output().is_ok();
     if !ok {
-        eprintln!("skipped: no mpv");
+        vuna_core::tools_missing("no mpv");
     }
     ok
 }

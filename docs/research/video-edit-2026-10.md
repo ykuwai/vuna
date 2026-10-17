@@ -388,3 +388,27 @@ After a clean-up pass, where each concept lives:
   back for every end to end test; `vuna-player/src/test_support.rs` does the same for the
   player's unit tests. A source clip takes 0.2 to 0.3 s to make, so the end to end tests' time is
   the exports themselves (the longest about 6 s each), not the clips.
+
+## 13. Running every test, ffmpeg and mpv included (2026-10-17)
+
+The end-to-end tests of the editor (vuna-videoedit's `tests/`, the player's `vf_tests` and
+`composite_tests`, a few in vuna-app) make clips with the `ffmpeg` on `PATH`, export them and
+read them back, and some play them in mpv. Where a tool or an encoder is missing they print
+`SKIPPED: ...` and pass, so a machine without them (the Windows CI runner installs no ffmpeg)
+runs none of them. To make sure they run, set `VUNA_REQUIRE_TOOLS=1`: every such skip is then a
+failure (`vuna_core::tools_missing`).
+
+- macOS: `brew install ffmpeg mpv`.
+- Linux (Debian, Ubuntu): `sudo apt install ffmpeg mpv libmpv-dev`.
+- Windows: an ffmpeg build from ffmpeg.org (with libx264 and aac) and mpv's `mpv.exe` on `PATH`;
+  libmpv as for building vuna (`cargo xtask libmpv`).
+
+Then, one build at a time:
+
+    VUNA_REQUIRE_TOOLS=1 cargo test -p vuna-core -p vuna-record -p vuna-edit -p vuna-player \
+        -p vuna-videoedit -p vuna-app -p xtask
+
+(PowerShell: `$env:VUNA_REQUIRE_TOOLS=1` first.) The two heaviest tests, a whole take into the
+previewed mix (vuna-app `sound/preview_tests.rs`) and the masks of a transport stream in mpv
+(vuna-app `masks.rs`), are `#[ignore]`: `cargo test -p vuna-app -- --ignored` runs them, with
+the same variable.

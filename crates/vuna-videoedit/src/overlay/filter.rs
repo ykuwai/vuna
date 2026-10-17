@@ -555,7 +555,7 @@ mod tests {
             assert!(stretches < keyframe::MAX_FILTER_KEYS, "{n}: {stretches}");
             assert!(stretches > 20, "{n}: still a curve");
             let Ok(ff) = crate::Ffmpeg::locate(None) else {
-                eprintln!("skipped: no ffmpeg");
+                vuna_core::tools_missing("no ffmpeg");
                 continue;
             };
             let out = std::process::Command::new(&ff.ffmpeg)

@@ -951,12 +951,15 @@ mod tests {
     /// The same in mpv itself, on a real transport stream (skipped without ffmpeg and mpv): a
     /// black mask over the whole picture from 2 to 3 s covers the frame at 2.5 s and not the one
     /// at 1 s.
+    // Heavy (ffmpeg and mpv): `cargo test -p vuna-app -- --ignored` runs it (section 13 of
+    // docs/research/video-edit-2026-10.md).
     #[test]
+    #[ignore = "end to end with ffmpeg and mpv; cargo test -- --ignored"]
     fn mpv_draws_a_transport_streams_masks_at_their_time() {
         use std::process::Command;
         use vuna_videoedit::{Backend, Ffmpeg};
         let Ok(ff) = Ffmpeg::locate(None) else {
-            eprintln!("skipped: no ffmpeg");
+            vuna_core::tools_missing("no ffmpeg");
             return;
         };
         let dir = tempfile::tempdir().unwrap();
@@ -967,7 +970,7 @@ mod tests {
             c
         };
         if !ff.caps.libx264 || mpv().arg("--version").output().is_err() {
-            eprintln!("skipped: no libx264 or no mpv");
+            vuna_core::tools_missing("no libx264 or no mpv");
             return;
         }
         let src = dir.path().join("clip.ts");

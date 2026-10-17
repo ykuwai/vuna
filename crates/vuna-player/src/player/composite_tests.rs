@@ -46,7 +46,7 @@ fn an_extra_track_is_drawn_over_the_main_video_and_taken_off_again() {
         blue.to_str().unwrap(),
     ]);
     if !made {
-        eprintln!("skipped: no ffmpeg to make the clips");
+        vuna_core::tools_missing("no ffmpeg to make the clips");
         return;
     }
     let player = headless(true);
@@ -140,7 +140,7 @@ fn a_composite_set_right_after_a_load_is_drawn_on_the_new_file() {
         ])
     });
     if !made {
-        eprintln!("skipped: no ffmpeg to make the clips");
+        vuna_core::tools_missing("no ffmpeg to make the clips");
         return;
     }
     let player = headless(true);

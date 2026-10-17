@@ -166,10 +166,13 @@ fn editor_on(ff: &Ffmpeg, src: &Path) -> Editor {
     e
 }
 
+// The heaviest of the app's tests (a whole take, a render, a comparison): run it with
+// `cargo test -p vuna-app -- --ignored` (docs/research/video-edit-2026-10.md, section 13).
 #[test]
+#[ignore = "end to end with ffmpeg; cargo test -- --ignored"]
 fn a_replacing_take_is_what_the_preview_plays_over_its_range() {
     let Ok(ff) = Ffmpeg::locate(None) else {
-        eprintln!("skipped: no ffmpeg");
+        vuna_core::tools_missing("no ffmpeg");
         return;
     };
     let dir = tempfile::tempdir().unwrap();

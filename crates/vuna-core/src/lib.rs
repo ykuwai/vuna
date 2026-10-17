@@ -27,3 +27,16 @@ pub use state::{
     PlayerState, SlideshowStatus, TabHost, TabId, TabStatus, Track, TrackKind, WindowId,
     WindowStatus,
 };
+
+/// The environment variable that makes the tests that need ffmpeg or mpv fail where those are
+/// missing, instead of passing without running (`VUNA_REQUIRE_TOOLS=1`; see
+/// `docs/research/video-edit-2026-10.md`).
+pub const REQUIRE_TOOLS: &str = "VUNA_REQUIRE_TOOLS";
+
+/// A test that needs a tool (ffmpeg, an encoder, mpv) found it missing: it says so and the
+/// caller returns, or, with [`REQUIRE_TOOLS`] set (to anything but `0`), it fails here.
+pub fn tools_missing(why: &str) {
+    let strict = std::env::var_os(REQUIRE_TOOLS).is_some_and(|v| v != "0" && !v.is_empty());
+    assert!(!strict, "{REQUIRE_TOOLS} is set, but the test cannot run: {why}");
+    eprintln!("SKIPPED: {why} (set {REQUIRE_TOOLS}=1 to make this a failure)");
+}
