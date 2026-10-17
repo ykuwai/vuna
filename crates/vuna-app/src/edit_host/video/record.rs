@@ -492,8 +492,21 @@ impl Recording {
         // Stopped during the run-up: nothing of the range was recorded, as during the beeps.
         let before_range = Instant::now() < take.timeline().record_start + self.run_up();
         if before_range {
-            take.cancel();
             steps.extend(self.put_back());
+            // The microphone failed meanwhile (unplugged, refused): that is said. Stopped by
+            // the user: nothing is left.
+            if take.state() == TakeState::Failed {
+                let ended = match take.stop() {
+                    Err(RecordError::StoppedBeforeStart) => Ended::Nothing,
+                    Err(e) => Ended::Failed(e),
+                    Ok(summary) => {
+                        let _ = std::fs::remove_file(&summary.path);
+                        summary.device_error.map_or(Ended::Nothing, Ended::Failed)
+                    }
+                };
+                return (steps, ended);
+            }
+            take.cancel();
             return (steps, Ended::Nothing);
         }
         let ended = match take.stop() {
@@ -804,6 +817,29 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert_eq!(seen, ["opening", "beeps", "run-up", "take"]);
+    }
+
+    #[test]
+    fn a_microphone_that_fails_before_the_part_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = begin(
+            dir.path(),
+            (10.0, 12.0),
+            MicPermission::Granted,
+            FakeBackend {
+                input: FakeInput {
+                    fail_after: Some((2, RecordError::DeviceUnavailable)),
+                    ..FakeInput::default()
+                },
+                ..FakeBackend::default()
+            },
+        );
+        let (_, ended) = run(&mut r);
+        assert!(
+            matches!(ended, Ended::Failed(RecordError::DeviceUnavailable)),
+            "{ended:?}"
+        );
+        assert!(!r.dest.exists());
     }
 
     #[test]
