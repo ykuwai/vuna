@@ -97,6 +97,21 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
                 app.video_edit_key(EditKey::Remove);
                 return true;
             }
+            // The video editor: [ and ] step through the motion points of the chosen mask or
+            // overlay while it moves (fixed keys, as the panel's arrows). Taken only from the
+            // minute seek they are by default, never from a key the user gave another action;
+            // with nothing moving chosen they seek as always.
+            if !ctrl
+                && !meta
+                && matches!(
+                    class,
+                    Class::Unhandled | Class::Act(Action::SeekBack60 | Action::SeekForward60)
+                )
+                && let Some(dir) = motion_step(text)
+                && app.video_edit_motion_key(dir)
+            {
+                return true;
+            }
             // The duplicates page (D-069): its keys, and its dialog's, plain keys only.
             if !ctrl && !alt && !meta && app.dupe_key(&cased(text, shift)) {
                 return true;
@@ -216,6 +231,15 @@ fn is_rename_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> 
 fn is_enter(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
     keymap::KeyChord::from_event(text, ctrl, shift, alt, meta, false)
         .is_some_and(|c| c.key == keymap::Key::Enter && !c.mods.any())
+}
+
+/// `[` (-1) and `]` (1): the editor's previous and next motion point.
+fn motion_step(text: &str) -> Option<i32> {
+    match text {
+        "[" => Some(-1),
+        "]" => Some(1),
+        _ => None,
+    }
 }
 
 /// Delete or Backspace without modifiers.

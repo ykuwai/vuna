@@ -447,6 +447,28 @@ impl App {
         }
     }
 
+    /// `[` and `]` while editing (`dir` -1 and 1): the previous or next motion point of the
+    /// chosen mask or overlay when it has more than one, as the panel's arrows. Taken (`true`)
+    /// also when there is no point that way, so the key never seeks a minute instead; `false`
+    /// when no moving item is chosen (the key does what it always did).
+    pub fn video_edit_motion_key(&mut self, dir: i32) -> bool {
+        let Some(e) = self.front_editor() else {
+            return false;
+        };
+        if e.sound.recording() {
+            return false;
+        }
+        let moving = [Kind::Mask, Kind::Overlay].into_iter().find(|&kind| {
+            e.chosen(kind)
+                .is_some_and(|id| e.key_times(kind, id).len() > 1)
+        });
+        let Some(kind) = moving else {
+            return false;
+        };
+        self.lane_key_step(kind, dir);
+        true
+    }
+
     /// The chosen item's motion points: one added at the playhead, the chosen one (or the one
     /// at the playhead) removed, or the motion cleared (the point nearest the playhead kept).
     pub(super) fn lane_key_edit(&mut self, kind: Kind, what: i32) {

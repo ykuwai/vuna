@@ -241,6 +241,9 @@ impl crate::app::App {
         false
     }
     pub fn video_edit_play_result(&mut self) {}
+    pub fn video_edit_motion_key(&mut self, _dir: i32) -> bool {
+        false
+    }
     pub fn video_edit_takes_videos(&self) -> bool {
         false
     }

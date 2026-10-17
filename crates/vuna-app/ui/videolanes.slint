@@ -649,7 +649,8 @@ export component PanelSlider inherits Rectangle {
 }
 
 // The motion points of the chosen mask or overlay (`kind` as `LaneBars`'): how many, the
-// previous and next one, one added at the playhead, the chosen one removed, the motion cleared.
+// previous and next one (also [ and ], keys.rs), one added at the playhead, the chosen one
+// removed, the motion cleared.
 export component MotionRow inherits HorizontalLayout {
     in property <int> kind;
     spacing: 2px;
@@ -663,7 +664,7 @@ export component MotionRow inherits HorizontalLayout {
     }
     Choice {
         icon: Icons.chevron-left;
-        tip: @tr("Previous motion point");
+        tip: @tr("Previous motion point ([)");
         enabled: LaneState.motion-points > 1;
         clicked => {
             LaneState.key-step(root.kind, -1);
@@ -672,7 +673,7 @@ export component MotionRow inherits HorizontalLayout {
     }
     Choice {
         icon: Icons.chevron-right;
-        tip: @tr("Next motion point");
+        tip: @tr("Next motion point (])");
         enabled: LaneState.motion-points > 1;
         clicked => {
             LaneState.key-step(root.kind, 1);
