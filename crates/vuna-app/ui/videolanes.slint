@@ -337,7 +337,8 @@ export component PictureBoxes inherits Rectangle {
             image-fit: contain;
         }
         // An ellipse is drawn as one (a rectangle's round corners would make a pill of it).
-        if b.radius >= 0.5: Path {
+        // Only the chosen one has an outline: the others stay clickable but unseen.
+        if b.selected && b.radius >= 0.5: Path {
             property <float> w: parent.width / 1px;
             property <float> h: parent.height / 1px;
             width: parent.width;
@@ -348,7 +349,7 @@ export component PictureBoxes inherits Rectangle {
             stroke: b.selected ? root.edge : Theme.over-text-soft;
             stroke-width: b.selected ? 2px : 1px;
         }
-        if b.radius < 0.5: Rectangle {
+        if b.selected && b.radius < 0.5: Rectangle {
             border-width: b.selected ? 2px : 1px;
             border-color: b.selected ? root.edge : Theme.over-text-soft;
             border-radius: b.radius * min(parent.width, parent.height);
