@@ -10,7 +10,7 @@ import { Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
-import { PopupSurface, CheckRow } from "menuparts.slint";
+import { PopupSurface, CheckRow, Select } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
 import { Inspector } from "videolanes.slint";
 import { TailChoice } from "videotail.slint";
@@ -156,6 +156,10 @@ export global VideoSoundState {
     // The chosen microphone's name; empty for the system's default one.
     in property <string> mic-name;
     in property <[MicDevice]> mics;
+    // The same, their names only, and the chosen one's row (-1 the system's default, -2 one
+    // that is not connected: `mic-name` says which).
+    in property <[string]> mic-names;
+    in property <int> mic-chosen: -1;
     // The line under the strip: 0 nothing, 1 no microphone, 2 not allowed, 3 in use elsewhere,
     // 4 disconnected, 5 the chosen microphone is not connected, 6 only silence, 7 failed (see
     // the detail), 8 a dropped file without usable sound (its name), 9 the sound being made.
@@ -1113,17 +1117,13 @@ export component SoundSettings inherits Inspector {
         font-size: Theme.font-label;
         font-weight: 600;
     }
-    CheckRow {
-        text: @tr("The system's default");
-        selected: VideoSoundState.mic-name == "";
-        clicked => {
-            VideoSoundState.choose-mic(-1);
-        }
-    }
-    for m[i] in VideoSoundState.mics: CheckRow {
-        text: m.name;
-        selected: m.chosen;
-        clicked => {
+    Select {
+        label: @tr("Microphone");
+        lead: @tr("The system's default");
+        items: VideoSoundState.mic-names;
+        current: VideoSoundState.mic-chosen;
+        fallback: @tr("{0} (not connected)", VideoSoundState.mic-name);
+        picked(i) => {
             VideoSoundState.choose-mic(i);
         }
     }

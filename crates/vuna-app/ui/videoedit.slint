@@ -1328,6 +1328,9 @@ export component EditPanel inherits Rectangle {
     callback resized;
     callback reset-height;
     callback menu-request(length, length);
+    // The room above the band, under the title bar: no panel over it is taller.
+    in property <length> above: 100000px;
+    property <length> panel-max: root.above - 12px;
     background: Theme.surface;
     // The track headers' column, left of the strip: the width the user dragged it to (150 to
     // 320 px; 216 by default) and the 4 px between it and the strip.
@@ -1689,6 +1692,7 @@ export component EditPanel inherits Rectangle {
         }
     }
     if MaskState.has-selected && !VideoEditState.sheet-open: MaskInspector {
+        max-h: root.panel-max;
         x: 12px;
         y: -self.height - 8px;
     }
@@ -1702,6 +1706,7 @@ export component EditPanel inherits Rectangle {
         }
     }
     if OverlayState.has-selected && (OverlayState.menu-open || !VideoEditState.sheet-open): OverlayInspector {
+        max-h: root.panel-max;
         x: OverlayState.menu-open ? clamp(OverlayState.menu-x - root.absolute-position.x - 16px, 4px, root.width - self.width - 4px) : 12px;
         y: OverlayState.menu-open ? max(4px - root.absolute-position.y, OverlayState.menu-y - root.absolute-position.y - self.height - 6px) : -self.height - 8px;
     }
@@ -1800,12 +1805,14 @@ export component EditPanel inherits Rectangle {
         }
     }
     if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length && VideoSoundState.tracks[VideoSoundState.track-menu-row].id == VideoSoundState.track-menu: TrackMenu {
+        max-h: root.panel-max;
         x: 12px + 24px;
         y: max(-self.height - 8px, min(VideoSoundState.track-menu-y - root.absolute-position.y, root.height - self.height - 4px));
     }
 
     // Above the microphone's buttons, which open it.
     if VideoSoundState.settings-open: SoundSettings {
+        max-h: root.panel-max;
         x: clamp(tools.x + mic.x - 12px, 4px, parent.width - self.width - 4px);
         y: -self.height - 8px;
     }
@@ -1832,6 +1839,7 @@ export component EditPanel inherits Rectangle {
     }
 
     if VideoEditState.sheet-open: ExportSheet {
+        max-h: root.panel-max;
         x: parent.width - self.width - 12px;
         y: -self.height - 8px;
     }

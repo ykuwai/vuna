@@ -395,8 +395,16 @@ impl App {
                 },
             })
             .collect();
-        ui.global::<VideoSoundState>()
-            .set_mics(ModelRc::new(VecModel::from(rows)));
+        // The pull-down's rows and the chosen one (-1 the default, -2 one not connected).
+        let names: Vec<SharedString> = rows.iter().map(|r| r.name.clone()).collect();
+        let at = match &chosen {
+            DeviceChoice::Default => -1,
+            DeviceChoice::Saved { .. } => rows.iter().position(|r| r.chosen).map_or(-2, |i| i as i32),
+        };
+        let st = ui.global::<VideoSoundState>();
+        st.set_mics(ModelRc::new(VecModel::from(rows)));
+        st.set_mic_names(ModelRc::new(VecModel::from(names)));
+        st.set_mic_chosen(at);
     }
 
     /// The microphone test on or off (the meter beside the microphone and in its settings).

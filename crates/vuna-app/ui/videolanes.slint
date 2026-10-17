@@ -10,6 +10,7 @@ import { Icon, Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 import { RoundIconButton } from "buttons.slint";
 import { BlockArea } from "blocker.slint";
+import { Scrollbar } from "scrollbar.slint";
 
 // A bar on a lane, seconds of the source.
 export struct LaneBar {
@@ -369,18 +370,36 @@ export component PictureBoxes inherits Rectangle {
 }
 
 // A floating panel of the editor (an item's tools, the export sheet, the microphone's settings,
-// a track's menu): a surface that keeps clicks from the video, its rows in a column.
+// a track's menu): a surface that keeps clicks from the video, its rows in a column. No taller
+// than `max-h` (the room above the band, at least 160 px): past it the rows scroll, with the
+// wheel and the thin bar at the right.
 export component Inspector inherits PopupSurface {
     in property <length> pad: Theme.gap-m;
     in property <length> gap: Theme.gap-s;
+    in property <length> max-h: 100000px;
     width: 300px;
-    height: col.preferred-height;
+    height: min(col.preferred-height, max(160px, root.max-h));
     drop-shadow-offset-y: 6px;
     BlockArea { }
-    col := VerticalLayout {
-        padding: root.pad;
-        spacing: root.gap;
-        @children
+    flick := Flickable {
+        width: parent.width;
+        height: parent.height;
+        // Only the wheel and the bar scroll it: a drag stays a slider's or a field's.
+        interactive: false;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            width: flick.width;
+            height: self.preferred-height;
+            padding: root.pad;
+            spacing: root.gap;
+            @children
+        }
+    }
+    Scrollbar {
+        x: parent.width - self.width;
+        height: parent.height;
+        content-height: flick.content-height;
+        content-y <=> flick.content-y;
     }
 }
 
