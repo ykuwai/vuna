@@ -41,10 +41,12 @@ pub use crate::keyframe::{MIN_SIDE, MaskKey, Rect, remove as remove_key};
 pub const KEY: &str = "masks";
 /// The version of the masks block this build writes.
 pub const VERSION: u32 = 1;
-/// The mask's alpha is drawn on a copy of its box at most this many pixels across.
-const ALPHA_SIZE: f64 = 192.0;
-/// The corner radius of a rounded rectangle, as a fraction of its shorter side.
-const ROUNDING: f64 = 0.25;
+/// The mask's alpha is drawn on a copy of its box at most this many pixels across, its edge
+/// anti-aliased there and scaled up smoothly.
+const ALPHA_SIZE: f64 = 256.0;
+/// The corner radius of a rounded rectangle, as a fraction of its shorter side: the one value
+/// the filters and the window's outline use.
+pub const ROUNDED_RADIUS: f64 = 0.2;
 /// A mask covers the frames whose time is at or after `start - MASK_SLACK` and before
 /// `end - MASK_SLACK` (a frame's time comes rounded from its ticks); the filters and the planner
 /// (which frames it may copy untouched, `plan/masks.rs`) use this one value.
@@ -638,8 +640,7 @@ fn mask_filters(m: &Mask, i: usize, pic: &Picture, offset: f64, l: Labels<'_>) -
         f64::from(b.w) / f64::from(mw),
         f64::from(b.h) / f64::from(mh),
     );
-    let grow_x = sx + 2.0 * m.feather.max(0.0);
-    let grow_y = sy + 2.0 * m.feather.max(0.0);
+    let grow = 2.0 * m.feather.max(0.0);
     // Per keyframe: the centre and the half sizes, pixels of the box.
     let px: Vec<(f64, [f64; 4])> = m
         .keyframes
@@ -654,22 +655,23 @@ fn mask_filters(m: &Mask, i: usize, pic: &Picture, offset: f64, l: Labels<'_>) -
         .collect();
     let series = |c: usize| piecewise(&px.iter().map(|(t, v)| (*t, v[c])).collect::<Vec<_>>());
     let (cx, cy, hw, hh) = (series(0), series(1), series(2), series(3));
+    // Covered in full up to the asked edge, the edge anti-aliased over one pixel of the alpha
+    // outside it (so it never leaves the asked rectangle uncovered).
+    let aa = num(sx.max(sy));
     let shape = match m.shape {
-        MaskShape::Rect => "lte(ld(5),ld(3))*lte(ld(6),ld(4))".to_string(),
-        MaskShape::Ellipse => {
-            "lte(pow(ld(5)/max(ld(3),0.001),2)+pow(ld(6)/max(ld(4),0.001),2),1)".to_string()
-        }
+        MaskShape::Rect => graph::rounded_coverage("ld(5)", "ld(6)", "ld(3)", "ld(4)", "0", "1", &aa),
+        MaskShape::Ellipse => graph::ellipse_coverage("ld(5)", "ld(6)", "ld(3)", "ld(4)", "1", &aa),
         MaskShape::Rounded => format!(
-            "st(7,{}*min(ld(3),ld(4)));lte(ld(5),ld(3))*lte(ld(6),ld(4))*lte(pow(max(ld(5)-ld(3)+ld(7),0),2)+pow(max(ld(6)-ld(4)+ld(7),0),2),pow(ld(7),2))",
-            num(ROUNDING)
+            "st(7,{}*min(ld(3),ld(4)));{}",
+            num(2.0 * ROUNDED_RADIUS),
+            graph::rounded_coverage("ld(5)", "ld(6)", "ld(3)", "ld(4)", "ld(7)", "1", &aa)
         ),
     };
     let value = num((255.0 * alpha).round());
     let expr = format!(
-        "st(0,T+{off});st(1,{cx});st(2,{cy});st(3,{hw}+{gx});st(4,{hh}+{gy});st(5,abs((X+0.5)*{sx}-ld(1)));st(6,abs((Y+0.5)*{sy}-ld(2)));{shape}*{value}",
+        "st(0,T+{off});st(1,{cx});st(2,{cy});st(3,{hw}+{g});st(4,{hh}+{g});st(5,abs((X+0.5)*{sx}-ld(1)));st(6,abs((Y+0.5)*{sy}-ld(2)));{shape}*{value}",
         off = num(offset),
-        gx = num(grow_x),
-        gy = num(grow_y),
+        g = num(grow),
         sx = num(sx),
         sy = num(sy),
     );

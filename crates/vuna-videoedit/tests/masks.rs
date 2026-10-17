@@ -1077,3 +1077,57 @@ fn the_preview_chain_of_many_keyframes_runs_and_follows_them() {
         }
     }
 }
+
+/// The shapes as the filter draws them: a rounded rectangle covers its box up to the round of
+/// its corners (the radius of `ROUNDED_RADIUS`, as the window's outline), an ellipse is an
+/// ellipse, and their edges are anti-aliased (levels between covered and not, no staircase of
+/// only 0 and 255).
+#[test]
+fn rounded_and_ellipse_are_their_shapes_with_smooth_edges() {
+    let Some(ff) = tools() else { return };
+    let (w, h) = (640usize, 360usize);
+    let pic = Picture::new(w as u32, h as u32);
+    let frame = |shape: MaskShape| {
+        let mut m = Mask::new(
+            1,
+            MaskKind::Solid {
+                rgba: [255, 255, 255, 255],
+            },
+            0.0,
+            3.0,
+            Rect::new(0.25, 0.25, 0.5, 0.5),
+        );
+        m.shape = shape;
+        let chain = filter_chain(std::slice::from_ref(&m), &pic, 0.0, None).unwrap();
+        let src = "color=c=black:s=640x360:r=10:d=3,format=yuv420p";
+        let vf = format!("{chain},trim=start=1,format=gray");
+        ffmpeg_out(
+            &ff,
+            &["-f", "lavfi", "-i", src, "-vf", &vf, "-frames:v", "1", "-f", "rawvideo", "-"],
+        )
+    };
+    let (rounded, ellipse) = (frame(MaskShape::Rounded), frame(MaskShape::Ellipse));
+    assert_eq!(rounded.len(), w * h);
+    let at = |f: &[u8], x: usize, y: usize| f[y * w + x];
+    // The box is 160..480 by 90..270; the rounded one's corners have a radius of 36 px.
+    assert!((vuna_videoedit::mask::ROUNDED_RADIUS * 180.0 - 36.0).abs() < 1e-9);
+    // Near the corner, inside the round: covered by the rounded rectangle, not by the ellipse.
+    assert!(at(&rounded, 176, 106) > 200, "{}", at(&rounded, 176, 106));
+    assert!(at(&ellipse, 176, 106) < 50, "{}", at(&ellipse, 176, 106));
+    // The very corner: neither.
+    assert!(at(&rounded, 162, 92) < 50 && at(&ellipse, 162, 92) < 50);
+    // The middles of the edges: both, and outside the box: neither.
+    for (x, y) in [(163, 180), (477, 180), (320, 93), (320, 267)] {
+        assert!(at(&rounded, x, y) > 200 && at(&ellipse, x, y) > 200, "({x}, {y})");
+    }
+    for (x, y) in [(150, 180), (490, 180), (320, 80), (320, 280)] {
+        assert!(at(&rounded, x, y) < 30 && at(&ellipse, x, y) < 30, "({x}, {y})");
+    }
+    // Across the ellipse's slanted edge, levels between the two (anti-aliased, scaled up
+    // smoothly), not a step from black to white.
+    for y in [110, 130, 230, 250] {
+        let row: Vec<u8> = (160..320).map(|x| at(&ellipse, x, y)).collect();
+        let between = row.iter().filter(|v| **v > 20 && **v < 235).count();
+        assert!(between >= 2, "row {y}: {row:?}");
+    }
+}
