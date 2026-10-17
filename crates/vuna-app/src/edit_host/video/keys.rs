@@ -21,6 +21,7 @@ pub(super) enum Chosen {
     Clip,
     Mask,
     Overlay,
+    Region,
 }
 
 impl Editor {
@@ -41,6 +42,9 @@ impl Editor {
         }
         if keep != Chosen::Overlay {
             self.overlays.ui.select(None);
+        }
+        if keep != Chosen::Region && self.sound.region.take().is_some() {
+            self.sound.stamp += 1;
         }
         self.pushed.forget();
     }
@@ -115,6 +119,14 @@ impl App {
         if key == EditKey::Remove
             && (self.lane_delete(lanes::Kind::Mask) || self.lane_delete(lanes::Kind::Overlay))
         {
+            return;
+        }
+        if key == EditKey::Remove
+            && let Some(e) = self.front_editor_mut()
+            && e.delete_selected_region()
+        {
+            e.pushed.forget();
+            self.video_edit_sync();
             return;
         }
         let Some(e) = self.front_editor_mut() else {

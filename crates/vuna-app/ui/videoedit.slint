@@ -9,7 +9,7 @@ import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { ConfirmSheet } from "modal.slint";
 import { BlockArea } from "blocker.slint";
-import { SoundLanes, RecordTools, RecordChip, SoundMessage, SoundSettings, VolumePopover, VideoSoundState } from "videosound.slint";
+import { SoundLanes, RecordTools, RecordChip, SoundMessage, SoundSettings, VolumePopover, VideoSoundState, RegionBand } from "videosound.slint";
 import { TrackHeads, TrackMenu } from "videotracks.slint";
 import { MaskState, MaskInspector } from "masks.slint";
 import { OverlayState, OverlayInspector } from "overlays.slint";
@@ -1454,6 +1454,17 @@ component EditStrip inherits Rectangle {
         scroll: root.scroll;
     }
 
+    // The parts of the original sound turned down, muted or made louder, on its lane.
+    for r in VideoSoundState.regions: RegionBand {
+        visible: r.row < 0 && root.lane > 0;
+        region: r;
+        view-start: VideoEditState.view-start;
+        span: root.span;
+        lane-w: root.width;
+        y: root.picture-h + 1px;
+        height: max(4px, root.lane - 2px);
+    }
+
     // The playhead over the clips too.
     Rectangle {
         x: root.x-of(VideoEditState.position) - 1px;
@@ -1596,6 +1607,19 @@ component EditStrip inherits Rectangle {
                 key: KeyHints.edit-remove;
                 clicked => {
                     VideoEditState.toggle-selected();
+                    KeyFocus.focus();
+                }
+            }
+            // The original sound of only this part turned down, muted or made louder.
+            range-vol := Tool {
+                icon: Icons.volume-up;
+                tip: @tr("Volume of this part");
+                enabled: VideoSoundState.has-original;
+                clicked => {
+                    VideoSoundState.volume-x = self.absolute-position.x + self.width / 2;
+                    VideoSoundState.volume-y = self.absolute-position.y;
+                    VideoSoundState.volume-pin = true;
+                    VideoSoundState.range-volume();
                     KeyFocus.focus();
                 }
             }
