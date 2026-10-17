@@ -233,13 +233,18 @@ fn border_and_alpha(
         let expr = if radius >= 0.5 {
             let (cx, cy) = (f64::from(tw) / 2.0, f64::from(th) / 2.0);
             let r = radius.min(cx.min(cy));
+            // The masks' rounded rectangle, its edge anti-aliased over a pixel centred on it.
             format!(
-                "{value}*clip({r}+0.5-hypot(max(abs(X+0.5-{cx})-{hx},0),max(abs(Y+0.5-{cy})-{hy},0)),0,1)",
-                r = num(r),
-                cx = num(cx),
-                cy = num(cy),
-                hx = num(cx - r),
-                hy = num(cy - r),
+                "{value}*{}",
+                crate::graph::rounded_coverage(
+                    &format!("abs(X+0.5-{})", num(cx)),
+                    &format!("abs(Y+0.5-{})", num(cy)),
+                    &num(cx),
+                    &num(cy),
+                    &num(r),
+                    "0.5",
+                    "1",
+                )
             )
         } else {
             value

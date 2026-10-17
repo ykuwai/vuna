@@ -230,7 +230,7 @@ fn a_moving_or_round_mask_gets_an_alpha() {
     let g = filter_chain(&[round], &pic, 0.0, None).unwrap();
     // A blur of 10 is drawn as asked (the floor is far below it).
     assert!(
-        g.contains("gblur=sigma=10:") && g.contains("pow(ld(5)"),
+        g.contains("gblur=sigma=10:") && g.contains("hypot(ld(5)/max(ld(3)"),
         "{g}"
     );
 }

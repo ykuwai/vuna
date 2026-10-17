@@ -115,6 +115,27 @@ pub(crate) fn fan_out(
     labels
 }
 
+/// How much of a pixel a rounded rectangle covers, as a `geq` expression (its parts are
+/// expressions too): the pixel at `dx`, `dy` from the centre (absolute values), half sizes `hw`
+/// and `hh`, corner radius `r` (0: square corners). The signed distance `d` from the edge (less
+/// than 0 inside) gives `bias - d / aa` kept within 0 and 1: an edge anti-aliased over `aa`, as
+/// far outside the shape as `bias` says (1: the whole shape is covered, the ramp outside it;
+/// 0.5: the ramp centred on the edge). The masks and the overlays' corners share it.
+pub fn rounded_coverage(dx: &str, dy: &str, hw: &str, hh: &str, r: &str, bias: &str, aa: &str) -> String {
+    let (qx, qy) = (format!("{dx}-{hw}+{r}"), format!("{dy}-{hh}+{r}"));
+    format!(
+        "clip({bias}-(hypot(max({qx},0),max({qy},0))+min(max({qx},{qy}),0)-{r})/{aa},0,1)"
+    )
+}
+
+/// [`rounded_coverage`] of an ellipse with half axes `hw` and `hh` (its distance from the edge
+/// taken along the shorter axis, which is exact on the axes and close elsewhere).
+pub fn ellipse_coverage(dx: &str, dy: &str, hw: &str, hh: &str, bias: &str, aa: &str) -> String {
+    format!(
+        "clip({bias}-(hypot({dx}/max({hw},0.001),{dy}/max({hh},0.001))-1)*min({hw},{hh})/{aa},0,1)"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

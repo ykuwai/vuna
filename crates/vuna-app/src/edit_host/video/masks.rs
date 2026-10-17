@@ -280,7 +280,7 @@ fn kind_code(kind: &MaskKind) -> i32 {
 fn shape_radius(shape: MaskShape) -> f64 {
     match shape {
         MaskShape::Rect => 0.0,
-        MaskShape::Rounded => 0.25,
+        MaskShape::Rounded => mask::ROUNDED_RADIUS,
         MaskShape::Ellipse => 0.5,
     }
 }

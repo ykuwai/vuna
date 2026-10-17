@@ -296,7 +296,19 @@ export component PictureBoxes inherits Rectangle {
             source: b.frame;
             image-fit: contain;
         }
-        Rectangle {
+        // An ellipse is drawn as one (a rectangle's round corners would make a pill of it).
+        if b.radius >= 0.5: Path {
+            property <float> w: parent.width / 1px;
+            property <float> h: parent.height / 1px;
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: self.w;
+            viewbox-height: self.h;
+            commands: "M 1 \{self.h / 2} A \{self.w / 2 - 1} \{self.h / 2 - 1} 0 1 0 \{self.w - 1} \{self.h / 2} A \{self.w / 2 - 1} \{self.h / 2 - 1} 0 1 0 1 \{self.h / 2} Z";
+            stroke: b.selected ? root.edge : Theme.over-text-soft;
+            stroke-width: b.selected ? 2px : 1px;
+        }
+        if b.radius < 0.5: Rectangle {
             border-width: b.selected ? 2px : 1px;
             border-color: b.selected ? root.edge : Theme.over-text-soft;
             border-radius: b.radius * min(parent.width, parent.height);
