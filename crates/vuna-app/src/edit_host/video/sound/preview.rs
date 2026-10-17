@@ -34,11 +34,42 @@ pub(in crate::edit_host::video) struct Preview {
     /// The mix plays in the player now: the video's own track to select again after, and the
     /// file that was attached.
     pub(in crate::edit_host::video) attached: Option<(Option<i64>, PathBuf)>,
+    /// When the mix was given to the player (see [`mix_check`]).
+    pub(in crate::edit_host::video) attached_at: Option<Instant>,
     /// The preview waits for its sound before it plays.
     pub(in crate::edit_host::video) waiting: bool,
     /// The timeline whose render failed: it is not made again (that would start ffmpeg on
     /// every sync), and the preview plays the video's own sound, until the sound changes.
     pub(in crate::edit_host::video) failed: Option<AudioTimeline>,
+}
+
+/// How long the player is given to take an attached mix (`audio-add` is asynchronous) before
+/// [`mix_check`] looks whether it plays.
+pub(in crate::edit_host::video) const MIX_SETTLE: Duration = Duration::from_millis(1500);
+
+/// Whether the mix attached `attached_for` ago is still what the player plays.
+#[derive(Debug, PartialEq)]
+pub(in crate::edit_host::video) enum MixCheck {
+    Fine,
+    /// The mix's track is there but another is selected: select it (this id) again.
+    Reselect(i64),
+    /// The mix's track is gone: add it again.
+    Readd,
+}
+
+/// Looks at the player's tracks while a mix is attached. The player's own sound can come back
+/// under the editor (the video's chain made again, as the window went full screen or the render
+/// context was remade): the edited sound is then put back, so the result never plays with the
+/// original sound while the editor says it plays the edit.
+pub(in crate::edit_host::video) fn mix_check(tracks: &[vuna_core::Track], attached_for: Duration) -> MixCheck {
+    let audio = || tracks.iter().filter(|t| t.kind == TrackKind::Audio);
+    if attached_for < MIX_SETTLE || tracks.is_empty() || audio().any(|t| t.external && t.selected) {
+        return MixCheck::Fine;
+    }
+    match audio().filter(|t| t.external).map(|t| t.id).max() {
+        Some(id) => MixCheck::Reselect(id),
+        None => MixCheck::Readd,
+    }
 }
 
 impl Editor {
@@ -304,5 +335,40 @@ impl Editor {
                 PreviewSound::Idle
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod mix_check_tests {
+    use super::*;
+
+    fn audio(id: i64, external: bool, selected: bool) -> vuna_core::Track {
+        vuna_core::Track {
+            id,
+            kind: TrackKind::Audio,
+            title: None,
+            language: None,
+            codec: None,
+            external,
+            selected,
+        }
+    }
+
+    #[test]
+    fn a_mix_taken_off_under_the_editor_is_put_back() {
+        let later = MIX_SETTLE + Duration::from_millis(1);
+        // Playing: nothing to do.
+        let playing = [audio(1, false, false), audio(2, true, true)];
+        assert_eq!(mix_check(&playing, later), MixCheck::Fine);
+        // Just attached: the player has not taken it yet, which is no loss.
+        let original = [audio(1, false, true)];
+        assert_eq!(mix_check(&original, Duration::ZERO), MixCheck::Fine);
+        // The video's own sound selected again (full screen remade the chain): the mix is
+        // selected again, or added again when its track went.
+        let reselected = [audio(1, false, true), audio(2, true, false)];
+        assert_eq!(mix_check(&reselected, later), MixCheck::Reselect(2));
+        assert_eq!(mix_check(&original, later), MixCheck::Readd);
+        // No tracks read yet (the file is loading): wait.
+        assert_eq!(mix_check(&[], later), MixCheck::Fine);
     }
 }
