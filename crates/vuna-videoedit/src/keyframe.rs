@@ -163,6 +163,48 @@ pub fn remove(keys: &mut Vec<MaskKey>, i: usize) -> bool {
     true
 }
 
+/// Moves keyframe `i` to time `t`, kept between its neighbours (at least `gap` from each) and
+/// inside `[lo, hi]` (the item's span). `false` when it did not move.
+pub fn move_key(keys: &mut [MaskKey], i: usize, t: f64, gap: f64, lo: f64, hi: f64) -> bool {
+    if i >= keys.len() || !t.is_finite() {
+        return false;
+    }
+    let gap = gap.max(0.0);
+    let low = if i > 0 { keys[i - 1].t + gap } else { lo };
+    let high = if i + 1 < keys.len() { keys[i + 1].t - gap } else { hi };
+    if low > high {
+        return false;
+    }
+    let t = t.clamp(low.max(lo), high.min(hi).max(low.max(lo)));
+    if (keys[i].t - t).abs() < 1e-9 {
+        return false;
+    }
+    keys[i].t = t;
+    true
+}
+
+/// The keyframe nearest to time `t`.
+pub fn nearest_key(keys: &[MaskKey], t: f64) -> Option<usize> {
+    (0..keys.len()).min_by(|&a, &b| (keys[a].t - t).abs().total_cmp(&(keys[b].t - t).abs()))
+}
+
+/// The keyframe at time `t` (within `tolerance`), if one is.
+pub fn key_at(keys: &[MaskKey], t: f64, tolerance: f64) -> Option<usize> {
+    nearest_key(keys, t).filter(|&i| (keys[i].t - t).abs() <= tolerance)
+}
+
+/// Only the keyframe nearest `t` is left, its rectangle still: no motion.
+pub fn clear_motion(keys: &mut Vec<MaskKey>, t: f64) -> bool {
+    if keys.len() <= 1 {
+        return false;
+    }
+    let Some(i) = nearest_key(keys, t) else {
+        return false;
+    };
+    *keys = vec![keys[i]];
+    true
+}
+
 /// Moves every keyframe by `dt` seconds.
 pub fn shift(keys: &mut [MaskKey], dt: f64) {
     for k in keys {
@@ -288,6 +330,53 @@ pub fn grown(keys: &[MaskKey], by: f64) -> Vec<MaskKey> {
             MaskKey::at(k.t, Rect::new(x0, y0, x1 - x0, y1 - y0))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+
+    fn keys() -> Vec<MaskKey> {
+        vec![
+            MaskKey::at(1.0, Rect::new(0.0, 0.0, 0.2, 0.2)),
+            MaskKey::at(2.0, Rect::new(0.4, 0.0, 0.2, 0.2)),
+            MaskKey::at(3.0, Rect::new(0.8, 0.0, 0.2, 0.2)),
+        ]
+    }
+
+    #[test]
+    fn a_point_moves_between_its_neighbours_and_the_place_follows() {
+        let mut k = keys();
+        let gap = 1.0 / 30.0;
+        assert!(move_key(&mut k, 1, 2.5, gap, 0.0, 5.0));
+        assert_eq!(k[1].t, 2.5);
+        // Halfway between the first and the moved one, the rectangle is halfway too.
+        assert!((rect_at(&k, 1.75).x - 0.2).abs() < 1e-9);
+        // Never past a neighbour: a frame short of it.
+        assert!(move_key(&mut k, 1, 9.0, gap, 0.0, 5.0));
+        assert!((k[1].t - (3.0 - gap)).abs() < 1e-9);
+        // The first and last stay inside the item's span.
+        assert!(move_key(&mut k, 0, -4.0, gap, 0.5, 5.0));
+        assert_eq!(k[0].t, 0.5);
+        assert!(move_key(&mut k, 2, 9.0, gap, 0.5, 4.0));
+        assert_eq!(k[2].t, 4.0);
+        assert!(!move_key(&mut k, 2, 4.0, gap, 0.5, 4.0), "no move");
+        assert!(!move_key(&mut k, 7, 1.0, gap, 0.0, 5.0));
+    }
+
+    #[test]
+    fn the_nearest_point_and_clearing_the_motion() {
+        let mut k = keys();
+        assert_eq!(nearest_key(&k, 2.4), Some(1));
+        assert_eq!(key_at(&k, 2.01, 0.02), Some(1));
+        assert_eq!(key_at(&k, 2.5, 0.02), None);
+        assert!(clear_motion(&mut k, 2.9));
+        assert_eq!(k.len(), 1);
+        assert_eq!(k[0].t, 3.0);
+        assert!(!moves(&k));
+        assert!(!clear_motion(&mut k, 0.0), "one point is no motion");
+        assert!(!remove(&mut k, 0), "the last point stays");
+    }
 }
 
 #[cfg(test)]

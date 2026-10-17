@@ -8,7 +8,7 @@
 
 import { Theme, KeyFocus } from "theme.slint";
 import { Icons } from "icons.slint";
-import { LaneBar, PictureBox, PictureBoxes, LaneState, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider } from "videolanes.slint";
+import { LaneBar, PictureBox, PictureBoxes, LaneState, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider, MotionRow } from "videolanes.slint";
 
 export global MaskState {
     in property <[LaneBar]> bars;
@@ -195,6 +195,9 @@ export component MaskInspector inherits Inspector {
             MaskState.set-opacity(v);
             KeyFocus.focus();
         }
+    }
+    MotionRow {
+        kind: 0;
     }
     if MaskState.mirrored: Text {
         text: @tr("This video is mirrored: the preview may show the masks in the wrong place. The export places them right.");

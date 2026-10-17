@@ -83,6 +83,18 @@ impl App {
         if self.escape_popover() {
             return true;
         }
+        // A chosen motion point is let go first (the mask or overlay stays chosen).
+        if let Some(e) = self.front_editor_mut() {
+            let mut done = false;
+            for ui in [&mut e.masks.ui, &mut e.overlays.ui] {
+                done |= ui.key().is_some() && ui.select_key(None);
+            }
+            if done {
+                e.pushed.forget();
+                self.video_edit_sync();
+                return true;
+            }
+        }
         if self.front_editor().is_some_and(|e| e.sound.mic.is_on()) {
             self.mic_test(false);
             return true;
