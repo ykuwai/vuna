@@ -31,7 +31,7 @@ export struct LaneBar {
     // Its sound is left out; its file is not where the edit says.
     muted: bool,
     missing: bool,
-    // What it shows: 0 a video (or a mask), 1 a picture, 2 a text. The bar's colour follows.
+    // What it shows: 0 a video (or a mask), 1 a picture, 2 a text, 3 a zoom. The bar's colour follows.
     kind: int,
 }
 
@@ -94,7 +94,7 @@ export component LaneBars inherits Rectangle {
         // Up the strip is a higher lane, one more than there are at most.
         property <int> lane: self.mode == 1 ? clamp(bar.lane + round(-self.dy / root.lane-h), 0, root.lanes) : bar.lane;
         property <length> thumb-w: bar.has-thumb ? min(self.width, self.height * 1.6) : 0px;
-        property <color> tint: bar.kind == 2 ? Theme.lane-text : bar.kind == 1 ? Theme.lane-image : root.fill;
+        property <color> tint: bar.kind == 3 ? Theme.lane-zoom : bar.kind == 2 ? Theme.lane-text : bar.kind == 1 ? Theme.lane-image : root.fill;
         function end-drag() {
             self.mode = 0;
             self.dx = 0;

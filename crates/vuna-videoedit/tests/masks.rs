@@ -567,6 +567,7 @@ fn every_style_and_shape_draws_what_it_should() {
                         MaskKind::Solid { .. } => {
                             assert!(d < 2.0 && sd < 3.0, "{what}: not one colour: {d} {sd}");
                         }
+                        MaskKind::Zoom => unreachable!("not among the kinds tried here"),
                     }
                     // Outside: as it was.
                     let outside = Rect::new(0.05, 0.6, 0.3, 0.3);

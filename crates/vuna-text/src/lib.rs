@@ -196,7 +196,7 @@ pub fn render(spec: &TextSpec, frame: (u32, u32), ui: Option<&str>) -> Option<Re
     let margin = (reach + pad).ceil();
     let (w, h) = (lw + 2.0 * margin, lh + 2.0 * margin);
     // A picture no ffmpeg or screen could use is not made: shrink to what fits.
-    if w > 16000.0 || h > 16000.0 || w * h > 60_000_000.0 {
+    if w > 16000.0 || h > 16000.0 || w * h > 16_000_000.0 {
         return None;
     }
     let (w, h) = (w as usize, h as usize);
@@ -204,7 +204,7 @@ pub fn render(spec: &TextSpec, frame: (u32, u32), ui: Option<&str>) -> Option<Re
 
     // ---- the letters' coverage, and the colour glyphs ----
     let mut cover = Plane::new(w, h);
-    let mut colour = vec![0f32; w * h * 4];
+    let mut colour: Vec<f32> = Vec::new();
     let mut any_colour = false;
     for line in layout.lines() {
         for item in line.items() {
@@ -255,6 +255,9 @@ pub fn render(spec: &TextSpec, frame: (u32, u32), ui: Option<&str>) -> Option<Re
                     }
                     Content::Color => {
                         any_colour = true;
+                        if colour.is_empty() {
+                            colour = vec![0f32; w * h * 4];
+                        }
                         blit_colour(
                             &mut colour,
                             (w, h),

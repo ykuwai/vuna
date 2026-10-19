@@ -64,6 +64,13 @@ pub enum MaskKind {
     Blur { sigma: f64 },
     /// A colour; its alpha is the opacity.
     Solid { rgba: [u8; 4] },
+    /// Not a cover: the picture magnified so that the rectangle fills it (the part of the
+    /// picture the rectangle holds, as large as the picture can show it), for the time range,
+    /// the rectangle moving along its keyframes. Drawn after every other mask, so what they
+    /// cover is magnified with the rest; videos and pictures placed over the picture stay as
+    /// they are. The rectangle keeps the picture's proportions in the editor; the filter takes
+    /// the larger of its two sides and its centre.
+    Zoom,
 }
 
 impl MaskKind {
@@ -72,7 +79,7 @@ impl MaskKind {
         match *self {
             MaskKind::Mosaic { block } => block,
             MaskKind::Blur { sigma } => sigma,
-            MaskKind::Solid { .. } => 0.0,
+            MaskKind::Solid { .. } | MaskKind::Zoom => 0.0,
         }
     }
 
@@ -83,7 +90,7 @@ impl MaskKind {
         match self {
             MaskKind::Mosaic { .. } => 2.0,
             MaskKind::Blur { .. } => 0.5,
-            MaskKind::Solid { .. } => 0.0,
+            MaskKind::Solid { .. } | MaskKind::Zoom => 0.0,
         }
     }
 }
@@ -547,7 +554,69 @@ fn effect(kind: &MaskKind, b: PixelBox) -> String {
             "drawbox=x=0:y=0:w=iw:h=ih:color=0x{:02X}{:02X}{:02X}:t=fill",
             rgba[0], rgba[1], rgba[2]
         ),
+        // Drawn by `zoom_filters`, never as an effect on a box.
+        MaskKind::Zoom => "null".to_string(),
     }
+}
+
+/// The magnified picture of a zoom: `input` split, one copy scaled up (to the size that shows
+/// the zoom's rectangle at the frame's size, per frame, and to nothing outside its time) and put
+/// over the other so that the rectangle's part lies on the frame. `None` for a frame without a
+/// size.
+///
+/// Per keyframe the rectangle (turned to the frames' own orientation) is its centre and the
+/// larger of its sides `s`, the part of the picture shown; the part's corner is the centre less
+/// half of it, kept inside the picture. The frame is scaled to `1 / s` of its size and put at
+/// minus the corner's place in that size, so the part fills the frame. Two pixels more than
+/// asked are scaled, so rounding never leaves the far edge uncovered.
+fn zoom_filters(
+    m: &Mask,
+    i: usize,
+    pic: &Picture,
+    offset: f64,
+    input: &str,
+    output: &str,
+) -> Option<String> {
+    let (fw, fh) = (f64::from(pic.width), f64::from(pic.height));
+    if fw < 2.0 || fh < 2.0 || !m.is_valid() {
+        return None;
+    }
+    // (t, centre x, centre y, share of the picture shown), in the frames' orientation.
+    let keys: Vec<(f64, f64, f64, f64)> = m
+        .keyframes
+        .iter()
+        .map(|k| {
+            let r = pic.to_frame(k.rect().clamped());
+            (
+                k.t,
+                r.x + r.w / 2.0,
+                r.y + r.h / 2.0,
+                r.w.max(r.h).clamp(0.05, 1.0),
+            )
+        })
+        .collect();
+    let pick = |f: fn(&(f64, f64, f64, f64)) -> f64| {
+        piecewise(&keys.iter().map(|k| (k.0, f(k))).collect::<Vec<_>>())
+    };
+    let (cx, cy, s) = (pick(|k| k.1), pick(|k| k.2), pick(|k| k.3));
+    let clock = format!("st(0,t+{});", num(offset));
+    let en = graph::enable(m.start, m.end, offset);
+    let inside = format!(
+        "between(ld(0),{},{})",
+        num(m.start - MASK_SLACK),
+        num(m.end - MASK_SLACK)
+    );
+    let (a, b, big) = (format!("[z{i}a]"), format!("[z{i}b]"), format!("[z{i}z]"));
+    let (_, _, overlay_format) = graph::formats(pic.ten_bit);
+    // The frame's size scaled by 1 / s, to even numbers, two more of them; 2x2 outside the time.
+    let size = |full: f64| format!("{clock}if({inside},trunc(({}/({s}))/2)*2+2,2)", num(full));
+    let x = format!("{clock}-clip(({cx})-({s})/2,0,1-({s}))*{}/({s})", num(fw));
+    let y = format!("{clock}-clip(({cy})-({s})/2,0,1-({s}))*{}/({s})", num(fh));
+    Some(format!(
+        "{input}split{a}{b};{b}scale=w='{}':h='{}':eval=frame:flags=bicubic{big};{a}{big}overlay=x='{x}':y='{y}':eof_action=pass:format={overlay_format}:enable='{en}'{output}",
+        size(fw),
+        size(fh)
+    ))
 }
 
 /// Whether a mask is drawn by a single `drawbox` on the frames (a still solid rectangle) and
@@ -820,10 +889,21 @@ fn chain(
     if chosen.is_empty() {
         return Ok(None);
     }
+    // Zooms are drawn last, over what the other masks made.
+    let (zooms, others): (Vec<Mask>, Vec<Mask>) = chosen
+        .into_iter()
+        .partition(|m| matches!(m.kind, MaskKind::Zoom));
+    let chosen = others;
+    let n_zoom = zooms.len();
     let mut parts: Vec<String> = Vec::new();
-    // One copy of the input frames per mask that makes its effect from them, and the main line.
-    let copies = chosen.iter().filter(|m| !drawbox_only(m)).count();
     let mut main = input.to_string();
+    let after_masks = if n_zoom == 0 {
+        output.to_string()
+    } else {
+        "[mzin]".to_string()
+    };
+    // One copy of the input frames per mask that makes its effect from them.
+    let copies = chosen.iter().filter(|m| !drawbox_only(m)).count();
     if copies > 0 {
         let mut split = format!("{input}split={}[mmain]", copies + 1);
         for k in 0..copies {
@@ -836,7 +916,7 @@ fn chain(
     let n = chosen.len();
     for (i, m) in chosen.iter().enumerate() {
         let to = if i + 1 == n {
-            output.to_string()
+            after_masks.clone()
         } else {
             format!("[m{i}o]")
         };
@@ -855,6 +935,28 @@ fn chain(
             parts.push(f);
         }
         main = to;
+    }
+    for (j, z) in zooms.iter().enumerate() {
+        let to = if j + 1 == n_zoom {
+            output.to_string()
+        } else {
+            format!("[zo{j}]")
+        };
+        // With no other mask the zoom's input is the chain's own.
+        let from = if j == 0 && n == 0 {
+            input
+        } else {
+            main.as_str()
+        };
+        if let Some(f) = zoom_filters(z, j, pic, offset, from, &to) {
+            parts.push(f);
+            main = to;
+        } else {
+            // Cannot be drawn: the chain goes on with what it had (the label must still lead
+            // somewhere).
+            parts.push(format!("{from}null{to}"));
+            main = to;
+        }
     }
     Ok(Some(parts.join(";")))
 }

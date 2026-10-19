@@ -5807,6 +5807,14 @@ msgctxt "MaskInspector"
 msgid "Opacity"
 msgstr "不透明度"
 
+msgctxt "MaskInspector"
+msgid "Zoom in on this part of the picture"
+msgstr "この部分を拡大する"
+
+msgctxt "MaskInspector"
+msgid "The picture is magnified to fill the box. Move or resize the box at another moment to pan and zoom between the two."
+msgstr "枠の中が画面いっぱいに拡大されます。別の時点で枠を動かしたり大きさを変えたりすると、その間で移動・拡大縮小します。"
+
 msgctxt "EditPanel"
 msgid "Stop recording"
 msgstr "録音を止める"
@@ -6409,6 +6417,10 @@ msgctxt "EditPanel"
 msgid "Add a text over the picture at the playhead"
 msgstr "再生位置に、映像の上に重ねる文字を追加"
 
+msgctxt "EditPanel"
+msgid "Zoom in on part of the picture"
+msgstr "映像の一部を拡大する"
+
 
 msgctxt "RecordChip"
 msgid "→ plays from {0} s before"
@@ -6751,4 +6763,3 @@ msgstr "縁取りの太さ"
 msgctxt "TextRows"
 msgid "How solid the plate is"
 msgstr "板の濃さ"
-
