@@ -37,6 +37,7 @@ use track::kind_of;
 pub use track::{Track, TrackKind};
 
 use crate::change;
+use crate::fx::AudioFx;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -135,6 +136,9 @@ pub struct AudioClip {
     /// [`AudioTimeline::normalize`]).
     #[serde(default)]
     pub track: u64,
+    /// Clipping, plosives and noise taken out, and the volume levelled ([`AudioFx`]).
+    #[serde(default, skip_serializing_if = "AudioFx::is_empty")]
+    pub fx: AudioFx,
     /// Fields written by a newer vuna, kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -157,6 +161,7 @@ impl AudioClip {
             mode: ClipMode::Replace,
             file_secs: file_secs.max(0.0),
             track: 0,
+            fx: AudioFx::default(),
             extra: Map::new(),
         }
     }
@@ -223,6 +228,9 @@ pub struct OriginalAudio {
     /// Parts of it turned down, muted or made louder ([`GainRegion`]), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regions: Vec<GainRegion>,
+    /// Clipping, plosives and noise taken out, and the volume levelled ([`AudioFx`]).
+    #[serde(default, skip_serializing_if = "AudioFx::is_empty")]
+    pub fx: AudioFx,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -308,6 +316,8 @@ impl AudioTimeline {
             || self.original.gain_db.abs() > 1e-9
             || (0..self.clips.len()).any(|i| self.clip_heard(i))
             || self.regions_change_sound()
+            || (self.original_heard() && self.original.fx.changes_sound())
+            || (0..self.clips.len()).any(|i| self.clip_heard(i) && self.clips[i].fx.changes_sound())
     }
 
     /// Whether there is anything to remember (a muted clip counts, an empty track that was
@@ -320,6 +330,7 @@ impl AudioTimeline {
             || self.original.solo
             || self.original.gain_db.abs() > 1e-9
             || !self.original.regions.is_empty()
+            || !self.original.fx.is_empty()
             || self.tracks.iter().any(|t| !t.is_plain())
     }
 
@@ -507,6 +518,39 @@ impl AudioTimeline {
     /// The original sound's volume, dB.
     pub fn set_original_gain(&mut self, db: f64) -> bool {
         change_gain(&mut self.original.gain_db, db)
+    }
+
+    /// The fixes of the original sound ([`AudioFx`]), kept within their ranges.
+    pub fn set_original_fx(&mut self, mut fx: AudioFx) -> bool {
+        fx.normalise();
+        change(&mut self.original.fx, fx)
+    }
+
+    /// The fixes of a clip's sound.
+    pub fn set_clip_fx(&mut self, id: u64, mut fx: AudioFx) -> bool {
+        fx.normalise();
+        self.clip_mut(id).is_some_and(|c| change(&mut c.fx, fx))
+    }
+
+    /// The fixes of one layer of the mix.
+    pub fn fx_of(&self, layer: Layer) -> &AudioFx {
+        match layer {
+            Layer::Original => &self.original.fx,
+            Layer::Clip(i) => self.clips.get(i).map_or(&self.original.fx, |c| &c.fx),
+        }
+    }
+
+    /// Whether any layer that is heard is cleaned of noise (the noise filter delays its sound, which
+    /// the mix has to know).
+    /// Whether a fix of a layer that is heard can put the sound over full scale.
+    pub fn any_fx_can_clip(&self) -> bool {
+        (self.original_heard() && self.original.fx.can_clip())
+            || (0..self.clips.len()).any(|i| self.clip_heard(i) && self.clips[i].fx.can_clip())
+    }
+
+    pub fn uses_denoise(&self) -> bool {
+        (self.original_heard() && self.original.fx.denoise.is_some())
+            || (0..self.clips.len()).any(|i| self.clip_heard(i) && self.clips[i].fx.denoise.is_some())
     }
 
     pub fn set_original_muted(&mut self, muted: bool) -> bool {

@@ -15,6 +15,7 @@ use super::probe_args;
 use super::run::run_capture;
 use crate::audio::{Layer, Piece};
 use crate::backend::{CancelFlag, ExportError};
+use crate::fx::FxContext;
 use crate::graph::fan_out;
 use crate::plan::AudioMix;
 use std::ffi::OsString;
@@ -102,6 +103,49 @@ fn piece_chain(g: &mut String, mix: &AudioMix, p: &Piece) {
     }
 }
 
+/// The sound fixes of a layer as a stage of the graph: the stream `input` formatted as the mix,
+/// run through [`crate::fx::AudioFx::graph`], the label of what comes out. `None` when the layer
+/// has none.
+fn fx_stage(g: &mut String, mix: &AudioMix, layer: Layer, input: &str, tag: &str) -> Option<String> {
+    let fx = mix.timeline.fx_of(layer);
+    if !fx.changes_sound() {
+        return None;
+    }
+    let (rate, layout) = (mix.rate, mix.layout.as_str());
+    let channels = match layout {
+        "mono" => 1,
+        "stereo" => 2,
+        _ => 0,
+    };
+    let (offset, clip) = match layer {
+        Layer::Original => (mix.start_secs, None),
+        Layer::Clip(i) => (0.0, mix.timeline.clips.get(i)),
+    };
+    let ctx = FxContext {
+        rate,
+        channels,
+        offset_secs: offset,
+        denoise_latency: mix.fx_latency,
+    };
+    let start = format!("{tag}x0");
+    let _ = write!(g, "[{input}]");
+    if clip.is_some() {
+        // A file's own times start at 0 (the places are in seconds of the file).
+        g.push_str("asetpts=PTS-STARTPTS,");
+        if layout == "stereo" && clip.is_some_and(|c| mix.mono_clips.contains(&c.file)) {
+            g.push_str("pan=stereo|c0=c0|c1=c0,");
+        }
+    }
+    let _ = write!(
+        g,
+        "aresample={rate},aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts={layout}[{start}];"
+    );
+    let end = format!("{tag}x1");
+    let graph = fx.graph(&start, &end, &ctx, &format!("{tag}x"))?;
+    g.push_str(&graph);
+    Some(end)
+}
+
 /// The pieces of `mix`'s timeline, the original's ending where the source does when the
 /// timeline runs on past it (a tail): there is nothing of it to hear after.
 fn heard_pieces(mix: &AudioMix) -> Vec<Piece> {
@@ -122,8 +166,9 @@ fn heard_pieces(mix: &AudioMix) -> Vec<Piece> {
 
 /// Whether the pieces can sum above full scale: two of them play at the same time, or one is
 /// made louder.
-fn can_clip(pieces: &[Piece]) -> bool {
+fn can_clip(pieces: &[Piece], fx_can_clip: bool) -> bool {
     pieces.iter().any(|p| p.gain_db > 1e-9)
+        || fx_can_clip
         || pieces.iter().enumerate().any(|(i, a)| {
             pieces[i + 1..]
                 .iter()
@@ -167,6 +212,12 @@ pub fn mix_graph(mix: &AudioMix, inputs: &MixInputs, out: &str) -> MixGraph {
             Layer::Original => "o".to_string(),
             Layer::Clip(i) => format!("c{i}"),
         };
+        // The fixes of the layer (plosives, noise, levelling) come before it is cut into pieces,
+        // so a compressor or a noise filter works on the sound as one stream.
+        let input = match fx_stage(&mut g, mix, *layer, &input, &tag) {
+            Some(label) => label,
+            None => input,
+        };
         let sources = fan_out(&mut g, "asplit", &input, ps.len(), &format!("{tag}s"));
         for (k, (p, src)) in ps.iter().zip(&sources).enumerate() {
             let _ = write!(g, "[{src}]");
@@ -188,7 +239,7 @@ pub fn mix_graph(mix: &AudioMix, inputs: &MixInputs, out: &str) -> MixGraph {
         for l in &labels {
             let _ = write!(g, "[{l}]");
         }
-        let limited = mix.limit && can_clip(&pieces);
+        let limited = mix.limit && can_clip(&pieces, mix.timeline.any_fx_can_clip());
         let sum = if limited {
             format!("{out}sum")
         } else {
@@ -274,6 +325,7 @@ impl Ffmpeg {
         self.check_mix(mix)?;
         let mut mix = mix.clone();
         mix.mono_clips = self.mono_files(&mix, cancel);
+        mix.fx_latency = self.fx_latency(&mix, cancel);
         let g = mix_graph(
             &mix,
             &MixInputs {
@@ -358,6 +410,15 @@ impl Ffmpeg {
         out
     }
 
+    /// The delay of the noise filter at the mix's rate, measured when some layer uses it.
+    pub(super) fn fx_latency(&self, mix: &AudioMix, cancel: &CancelFlag) -> u32 {
+        if mix.timeline.uses_denoise() {
+            self.denoise_latency(mix.rate, cancel)
+        } else {
+            0
+        }
+    }
+
     /// The length of the first audio stream of `path` (or of the file), seconds, `None` when it
     /// has no sound ffprobe can read.
     pub fn audio_secs(&self, path: &Path, cancel: &CancelFlag) -> Option<f64> {
@@ -406,6 +467,7 @@ mod tests {
             start_secs: 0.0,
             cuts,
             mono_clips: Vec::new(),
+            fx_latency: 0,
             limit: true,
         }
     }
