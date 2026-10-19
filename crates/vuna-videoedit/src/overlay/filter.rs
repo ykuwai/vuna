@@ -19,9 +19,19 @@
 //! 5. `overlay` with `eof_action=pass` (an overlay shorter than its slot simply goes) and
 //!    `enable` for its time range.
 //!
+//! **Still overlays** (an image, a text): their input is a single picture, with an alpha of its
+//! own. All that is done to it (turned, cropped, scaled, bordered, its corners and opacity) is
+//! done once on that picture; `loop` then repeats it and `setpts` gives the copies a steady
+//! rate (2 a second, 30 when something changes per frame: a fade, a zoom, a moving rectangle).
+//! Everything after that is as for a video.
+//!
+//! **Cropping and animation** apply to every kind: `crop` (on the upright picture) before the
+//! scaling, `fade` on the alpha for a fade, and the `overlay` position and the per frame
+//! `scale` follow the slide and the zoom ([`anim_terms`]).
+//!
 //! Overlays are drawn lowest lane first ([`super::drawing_order`]).
 
-use super::{Fit, OverlayClip};
+use super::{AnimKind, Fit, OverlayClip};
 use crate::graph::{self, num, piecewise};
 use crate::keyframe;
 use crate::mask::{Mask, Picture, Rect, labelled_chain as mask_chain};
@@ -87,6 +97,31 @@ fn fitted(fit: Fit, aspect: f64, sw: f64, sh: f64) -> (f64, f64) {
     }
 }
 
+/// The rate of a still overlay's frames, per second: when nothing changes per frame, 2.
+const STILL_FPS: u32 = 2;
+/// The rate when it fades, zooms or moves.
+const STILL_FPS_ANIMATED: u32 = 30;
+
+/// The filters that turn the overlay's frames upright, cut off its crop and turn them like the
+/// main frames, each followed by a comma. Without a crop that is one turn.
+fn upright_and_crop(o: &OverlayClip, pic: &Picture) -> String {
+    let net = (4 + o.media.quarter_turns() - pic.quarter_turns % 4) % 4;
+    if o.crop.is_none() {
+        return turn(net).to_string();
+    }
+    let c = &o.crop;
+    let (kw, kh) = c.kept();
+    format!(
+        "{}crop=w=trunc(iw*{}/2)*2:h=trunc(ih*{}/2)*2:x=trunc(iw*{}/2)*2:y=trunc(ih*{}/2)*2,{}",
+        turn(o.media.quarter_turns()),
+        num(kw),
+        num(kh),
+        num(c.left),
+        num(c.top),
+        turn((4 - pic.quarter_turns % 4) % 4)
+    )
+}
+
 /// The branch and the overlay of one source: from `base` to `out` (labels with brackets).
 fn draw_one(
     s: &Source<'_>,
@@ -98,7 +133,7 @@ fn draw_one(
     out: &str,
 ) -> Option<String> {
     let o = s.clip;
-    if !o.is_valid() || pic.width < 2 || pic.height < 2 {
+    if !o.is_drawable() || pic.width < 2 || pic.height < 2 {
         return None;
     }
     let (from, to) = match window {
@@ -108,7 +143,8 @@ fn draw_one(
     if to - from < 1e-6 {
         return None;
     }
-    // The overlay's picture on the filter's frames: upright, then turned like the main frames.
+    // The overlay's picture on the filter's frames: upright, cropped, then turned like the main
+    // frames.
     let (dw, dh) = o.media.display_size();
     let (dw, dh) = (f64::from(dw.max(1)), f64::from(dh.max(1)));
     let (cw, ch) = if pic.quarter_turns % 2 == 1 {
@@ -116,13 +152,19 @@ fn draw_one(
     } else {
         (dw, dh)
     };
+    let (kw, kh) = o.crop.kept();
+    let (cw, ch) = if pic.quarter_turns % 2 == 1 {
+        (cw * kh, ch * kw)
+    } else {
+        (cw * kw, ch * kh)
+    };
     let aspect = cw / ch;
-    let net = (4 + o.media.quarter_turns() - pic.quarter_turns % 4) % 4;
-    let (_, _, overlay_fmt) = graph::formats(pic.ten_bit);
+    let (_, alpha_fmt, overlay_fmt) = graph::formats(pic.ten_bit);
     // At most so many keyframes (a few hundred are plenty for a filter).
     let (capped, _) = keyframe::simplified(o.keys(), keyframe::MAX_FILTER_KEYS);
     let keys: Vec<(f64, Slot)> = capped.iter().map(|k| (k.t, slot(pic, k.rect()))).collect();
-    let moving = o.moves() && keys.len() > 1;
+    let anim = anim_terms(o, pic, offset);
+    let moving = (o.moves() && keys.len() > 1) || anim.zoom.is_some();
     let (bw, bh) = branch_size(o.fit, &keys, aspect, moving);
     let mut g = String::new();
     // A millisecond early: the main frames' times come rounded from their ticks (a padded tail's
@@ -133,15 +175,7 @@ fn draw_one(
         format!("[{tag}a]"),
         format!("[{tag}o]"),
     );
-    let _ = write!(
-        g,
-        "{}setpts=PTS+({})/TB,trim=end={},{}",
-        s.input,
-        num(c),
-        num(to - offset + 1.0),
-        turn(net)
-    );
-    match o.fit {
+    let fit = |g: &mut String| match o.fit {
         Fit::Cover => {
             let k = (f64::from(bw) / cw).max(f64::from(bh) / ch);
             let _ = write!(
@@ -154,10 +188,46 @@ fn draw_one(
         _ => {
             let _ = write!(g, "scale={bw}:{bh}:flags=bicubic");
         }
+    };
+    let (tw, th);
+    if o.content.is_still() {
+        // One picture with its alpha, made once, then repeated.
+        let _ = write!(g, "{}format=rgba,{}", s.input, upright_and_crop(o, pic));
+        fit(&mut g);
+        (tw, th) = still_alpha(&mut g, o, (bw, bh), alpha_fmt);
+        let fps = if moving || anim.fades {
+            STILL_FPS_ANIMATED
+        } else {
+            STILL_FPS
+        };
+        let _ = write!(
+            g,
+            ",loop=loop=-1:size=1:start=0,setpts=N/({fps}*TB),setpts=PTS+({})/TB,trim=end={}",
+            num(c),
+            num(to - offset + 1.0)
+        );
+    } else {
+        let _ = write!(
+            g,
+            "{}setpts=PTS+({})/TB,trim=end={},{}",
+            s.input,
+            num(c),
+            num(to - offset + 1.0),
+            upright_and_crop(o, pic)
+        );
+        fit(&mut g);
+        (tw, th) = border_and_alpha(
+            &mut g,
+            o,
+            (bw, bh),
+            pic.ten_bit,
+            (&lab_c, &lab_a),
+            anim.fades,
+        );
     }
-    let (tw, th) = border_and_alpha(&mut g, o, (bw, bh), pic.ten_bit, (&lab_c, &lab_a));
+    g.push_str(&fades(o, offset));
     // Where it goes, and its size per frame when it moves.
-    let (scale, x, y) = placement(o.fit, &keys, (tw, th), offset, moving);
+    let (scale, x, y) = placement(o.fit, &keys, (tw, th), offset, moving, &anim);
     g.push_str(&scale);
     let _ = write!(
         g,
@@ -165,6 +235,103 @@ fn draw_one(
         graph::enable(from, to, offset)
     );
     Some(g)
+}
+
+/// The `fade` filters of the overlay's alpha, each after a comma (none without a fade): in at
+/// its start, out at its end, on the filter's clock.
+fn fades(o: &OverlayClip, offset: f64) -> String {
+    let mut g = String::new();
+    if o.anim.enter == AnimKind::Fade {
+        let _ = write!(
+            g,
+            ",fade=t=in:st={}:d={}:alpha=1",
+            num(o.at - offset),
+            num(o.anim.enter_secs)
+        );
+    }
+    if o.anim.exit == AnimKind::Fade {
+        let _ = write!(
+            g,
+            ",fade=t=out:st={}:d={}:alpha=1",
+            num(o.end() - o.anim.exit_secs - offset),
+            num(o.anim.exit_secs)
+        );
+    }
+    g
+}
+
+/// What the slides and the zoom of an animation add to the overlay's place and size, as
+/// expressions of the frame's time `t` (the main video's media seconds minus `offset`).
+#[derive(Debug, Default)]
+struct AnimTerms {
+    /// Pixels added to the place, in the filter's frames.
+    dx: Option<String>,
+    dy: Option<String>,
+    /// A factor on the size (1 is the rectangle's).
+    zoom: Option<String>,
+    /// There is a fade.
+    fades: bool,
+}
+
+/// `1 - (1 - p)^3` of `p` (0 to 1): fast at first, slowing down.
+fn ease(p: &str) -> String {
+    format!("(1-pow(1-{p},3))")
+}
+
+/// The move of the sliding and zooming ends of `o`'s animation.
+fn anim_terms(o: &OverlayClip, pic: &Picture, offset: f64) -> AnimTerms {
+    let a = &o.anim;
+    let mut terms = AnimTerms {
+        fades: a.fades(),
+        ..AnimTerms::default()
+    };
+    if a.is_none() {
+        return terms;
+    }
+    let clock = format!("(t+{})", num(offset));
+    // How far into its coming in, 0 to 1, and how far from its going out.
+    let p_in = format!("clip(({clock}-{})/{},0,1)", num(o.at), num(a.enter_secs));
+    let p_out = format!("clip(({}-{clock})/{},0,1)", num(o.end()), num(a.exit_secs));
+    // A tenth of the picture's displayed height.
+    let (_, dh) = pic.display_size();
+    let dist = f64::from(dh) * 0.1;
+    let (mut dx, mut dy, mut zoom) = (Vec::new(), Vec::new(), Vec::new());
+    // `left`: how far it still has to come (1 - eased progress): the way it moves while it
+    // comes in is the one named, so it starts the other way off.
+    for (kind, p, entering) in [(a.enter, &p_in, true), (a.exit, &p_out, false)] {
+        let left = format!("(1-{})", ease(p));
+        let sign = if entering { 1.0 } else { -1.0 };
+        let (vx, vy) = match kind {
+            AnimKind::Up => (0.0, sign),
+            AnimKind::Down => (0.0, -sign),
+            AnimKind::Left => (sign, 0.0),
+            AnimKind::Right => (-sign, 0.0),
+            AnimKind::Zoom => {
+                zoom.push(format!("(1-0.25*{left})"));
+                continue;
+            }
+            _ => continue,
+        };
+        // The vector on the display, turned back to the filter's frames.
+        let (fx, fy) = match pic.quarter_turns % 4 {
+            1 => (vy, -vx),
+            2 => (-vx, -vy),
+            3 => (-vy, vx),
+            _ => (vx, vy),
+        };
+        let fx = if pic.mirrored { -fx } else { fx };
+        if fx != 0.0 {
+            dx.push(format!("({})*{left}", num(fx * dist)));
+        }
+        if fy != 0.0 {
+            dy.push(format!("({})*{left}", num(fy * dist)));
+        }
+    }
+    let join = |v: Vec<String>, sep: &str| (!v.is_empty()).then(|| v.join(sep));
+    terms.dx = join(dx, "+");
+    terms.dy = join(dy, "+");
+    terms.zoom = join(zoom, "*");
+    terms
 }
 
 /// The size the branch makes before any per frame scaling: the final size for a still overlay,
@@ -202,6 +369,7 @@ fn border_and_alpha(
     (bw, bh): (u32, u32),
     ten_bit: bool,
     (lab_c, lab_a): (&str, &str),
+    fading: bool,
 ) -> (u32, u32) {
     let (opaque_fmt, alpha_fmt, _) = graph::formats(ten_bit);
     // The border: the picture padded with its colour.
@@ -227,7 +395,7 @@ fn border_and_alpha(
     let radius = (o.radius.clamp(0.0, super::MAX_RADIUS) * f64::from(bw.min(bh)))
         + b.map_or(0.0, |(px, _)| f64::from(px));
     let opacity = o.opacity.clamp(0.0, 1.0);
-    let needs_alpha = radius >= 0.5 || opacity < 0.999;
+    let needs_alpha = radius >= 0.5 || opacity < 0.999 || fading;
     if needs_alpha {
         let value = num((255.0 * opacity).round());
         let expr = if radius >= 0.5 {
@@ -259,6 +427,61 @@ fn border_and_alpha(
     (tw, th)
 }
 
+/// A still picture's border (padded in its colour, opaque), corners and opacity, written after
+/// its scaling: its own alpha is kept, and the corners and the opacity multiply it. Ends in the
+/// pixel format `alpha_fmt`. Returns the size with the border.
+fn still_alpha(
+    g: &mut String,
+    o: &OverlayClip,
+    (bw, bh): (u32, u32),
+    alpha_fmt: &str,
+) -> (u32, u32) {
+    let b = o
+        .border
+        .filter(|b| b.width > 0.0)
+        .map(|b| (b.width.round().max(1.0) as u32, b.rgba));
+    let (tw, th) = match b {
+        Some((px, rgba)) => {
+            let _ = write!(
+                g,
+                ",pad={}:{}:{px}:{px}:color=0x{:02X}{:02X}{:02X}",
+                bw + 2 * px,
+                bh + 2 * px,
+                rgba[0],
+                rgba[1],
+                rgba[2]
+            );
+            (bw + 2 * px, bh + 2 * px)
+        }
+        None => (bw, bh),
+    };
+    let radius = (o.radius.clamp(0.0, super::MAX_RADIUS) * f64::from(bw.min(bh)))
+        + b.map_or(0.0, |(px, _)| f64::from(px));
+    let opacity = o.opacity.clamp(0.0, 1.0);
+    if radius >= 0.5 {
+        let (cx, cy) = (f64::from(tw) / 2.0, f64::from(th) / 2.0);
+        let r = radius.min(cx.min(cy));
+        let coverage = crate::graph::rounded_coverage(
+            &format!("abs(X+0.5-{})", num(cx)),
+            &format!("abs(Y+0.5-{})", num(cy)),
+            &num(cx),
+            &num(cy),
+            &num(r),
+            "0.5",
+            "1",
+        );
+        let _ = write!(
+            g,
+            ",format=gbrap,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*{}*{coverage}'",
+            num(opacity)
+        );
+    } else if opacity < 0.999 {
+        let _ = write!(g, ",colorchannelmixer=aa={}", num(opacity));
+    }
+    let _ = write!(g, ",format={alpha_fmt}");
+    (tw, th)
+}
+
 /// The per frame `scale` of a moving overlay (empty for a still one) and the `overlay`'s `x` and
 /// `y`: the rectangle's place, the picture of `tw` x `th` centred in it.
 fn placement(
@@ -267,6 +490,7 @@ fn placement(
     (tw, th): (u32, u32),
     offset: f64,
     moving: bool,
+    anim: &AnimTerms,
 ) -> (String, String, String) {
     let first = keys.first().map_or((0.0, 0.0, 2.0, 2.0), |k| k.1);
     let series = |pick: fn(&Slot) -> f64| -> String {
@@ -277,6 +501,9 @@ fn placement(
                 .collect::<Vec<(f64, f64)>>(),
         )
     };
+    // The slides add to the place, in either case.
+    let add = |term: &Option<String>| term.as_ref().map_or(String::new(), |t| format!("+{t}"));
+    let (adx, ady) = (add(&anim.dx), add(&anim.dy));
     if moving {
         let clock = format!("st(0,t+{});", num(offset));
         let (sx, sy, sw, sh) = (
@@ -286,28 +513,41 @@ fn placement(
             series(|r| r.3),
         );
         let ta = f64::from(tw) / f64::from(th);
+        // The zoom multiplies a size given as a sum, so it takes brackets.
+        let zoomed = |e: String| match &anim.zoom {
+            Some(z) => format!("({e})*{z}"),
+            None => e,
+        };
         let (wexpr, hexpr) = match fit {
             Fit::Contain => (
-                format!("{clock}trunc(max(2,min({sw},({sh})*{}))/2)*2", num(ta)),
+                format!(
+                    "{clock}trunc(max(2,{})/2)*2",
+                    zoomed(format!("min({sw},({sh})*{})", num(ta)))
+                ),
                 format!("trunc(max(2,ow/{})/2)*2", num(ta)),
             ),
             _ => (
-                format!("{clock}trunc(max(2,{sw})/2)*2"),
-                format!("{clock}trunc(max(2,{sh})/2)*2"),
+                format!("{clock}trunc(max(2,{})/2)*2", zoomed(sw.clone())),
+                format!("{clock}trunc(max(2,{})/2)*2", zoomed(sh.clone())),
             ),
         };
         (
             format!(",scale=w='{wexpr}':h='{hexpr}':eval=frame"),
-            format!("'{clock}({sx})+(({sw})-w)/2'"),
-            format!("'{clock}({sy})+(({sh})-h)/2'"),
+            format!("'{clock}({sx})+(({sw})-w)/2{adx}'"),
+            format!("'{clock}({sy})+(({sh})-h)/2{ady}'"),
         )
     } else {
         let (sx, sy, sw, sh) = first;
-        (
-            String::new(),
-            format!("{}", (sx + (sw - f64::from(tw)) / 2.0).round() as i64),
-            format!("{}", (sy + (sh - f64::from(th)) / 2.0).round() as i64),
-        )
+        let x = (sx + (sw - f64::from(tw)) / 2.0).round() as i64;
+        let y = (sy + (sh - f64::from(th)) / 2.0).round() as i64;
+        let wrap = |base: i64, add: &str| {
+            if add.is_empty() {
+                base.to_string()
+            } else {
+                format!("'{base}{add}'")
+            }
+        };
+        (String::new(), wrap(x, &adx), wrap(y, &ady))
     }
 }
 
@@ -330,7 +570,7 @@ pub fn labelled_chain(
     let drawable: Vec<&Source<'_>> = sources
         .iter()
         .filter(|s| {
-            s.clip.is_valid() && window.is_none_or(|(a, b)| s.clip.at < b && s.clip.end() > a)
+            s.clip.is_drawable() && window.is_none_or(|(a, b)| s.clip.at < b && s.clip.end() > a)
         })
         .collect();
     let n = drawable.len();
@@ -377,6 +617,15 @@ pub fn preview_tracks(list: &[OverlayClip]) -> Vec<PreviewTrack> {
             let start = o.source_in - o.at - PREVIEW_LEAD;
             let length = o.at + o.len() + PREVIEW_LEAD;
             let path = o.file.to_string_lossy();
+            if o.is_still() {
+                // A single picture: the player loads the file as it is (its one frame is
+                // repeated by the graph).
+                return PreviewTrack {
+                    overlay: o.id,
+                    url: path.into_owned(),
+                    shift: 0.0,
+                };
+            }
             PreviewTrack {
                 overlay: o.id,
                 url: format!(
