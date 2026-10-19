@@ -54,6 +54,10 @@ pub struct NoiseEstimate {
     pub sample: Span,
     /// The stretch is long enough (half a second) to trust.
     pub steady: bool,
+    /// There is a real floor under the voice: the stretch is well below the voice's own level. A
+    /// sound with no pauses (a tone, music, a voice that never stops) has none, and a "noise
+    /// level" taken from it would be the voice itself.
+    pub reliable: bool,
 }
 
 /// How sure the plosive search is before it marks something: 0 marks the surest only, 1 marks
@@ -95,6 +99,8 @@ impl AudioScan {
             floor_db: f64::from(db),
             sample: span,
             steady: span.len() >= 0.5,
+            // Chosen by the user: believed.
+            reliable: true,
         })
     }
 }
@@ -239,7 +245,11 @@ impl Scanner {
             }
         }
         let loud_db = voice_level(&self.full);
-        let noise = find_noise(&self.full);
+        let mut noise = find_noise(&self.full);
+        if let Some(n) = &mut noise {
+            // A floor within 12 dB of the voice (or louder than -30 dBFS) is no floor.
+            n.reliable = n.floor_db < f64::from(loud_db) - 12.0 && n.floor_db < -30.0;
+        }
         Some(AudioScan {
             seconds: self.seconds(),
             peak_db: f64::from(to_db(self.peak * self.peak)),
@@ -313,6 +323,7 @@ fn find_noise(full: &[f32]) -> Option<NoiseEstimate> {
         floor_db: f64::from(to_db(mean)),
         steady: sample.len() >= 0.5,
         sample,
+        reliable: true,
     })
 }
 
@@ -501,6 +512,17 @@ mod tests {
         assert!(n.steady);
         assert!(n.sample.start < 0.1 && n.sample.end > 0.8 && n.sample.end < 1.2, "{n:?}");
         assert!((n.floor_db + 47.7).abs() < 1.5, "{}", n.floor_db);
+    }
+
+    #[test]
+    fn a_voice_that_never_pauses_has_no_reliable_noise_floor() {
+        let x = voice(4.0, 0.3, 0.0005);
+        let n = scan(&x).noise.unwrap();
+        assert!(!n.reliable, "{n:?}");
+        // With pauses it has.
+        let mut y = voice(1.0, 0.0, 0.0071);
+        y.extend(voice(3.0, 0.3, 0.0071));
+        assert!(scan(&y).noise.unwrap().reliable);
     }
 
     #[test]

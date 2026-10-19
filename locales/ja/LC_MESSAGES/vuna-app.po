@@ -7119,3 +7119,8 @@ msgstr "音割れを{0}か所 見つけました(ストリップに印があり�
 msgctxt "SoundFxPanel"
 msgid "Read the sound again"
 msgstr "音声を読み取り直す"
+
+
+msgctxt "SoundFxPanel"
+msgid "No quiet stretch was found to measure the noise on. Drag a range over a pause and use it, or set the level by hand."
+msgstr "ノイズを測れる静かな部分が見つかりませんでした。間(ま)の部分をドラッグして選ぶか、ノイズの大きさを手で設定してください。"

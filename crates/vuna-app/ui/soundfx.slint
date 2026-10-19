@@ -470,6 +470,7 @@ export component SoundFxPanel inherits Inspector {
         Text {
             text: SoundFxState.noise-source == 1 ? @tr("Noise level found by itself: {0} dB", Math.round(SoundFxState.noise-floor))
                 : SoundFxState.noise-source == 2 ? @tr("Noise level of the stretch you chose: {0} dB", Math.round(SoundFxState.noise-floor))
+                : SoundFxState.noise-source == 3 ? @tr("No quiet stretch was found to measure the noise on. Drag a range over a pause and use it, or set the level by hand.")
                 : @tr("Noise level: {0} dB (not measured)", Math.round(SoundFxState.noise-floor));
             color: Theme.text-muted;
             font-size: Theme.font-small;
