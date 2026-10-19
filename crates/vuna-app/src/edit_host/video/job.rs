@@ -96,6 +96,11 @@ pub(super) struct Export {
     /// the user agreed to what will move (`move_ask`: the video, from and to).
     pub(super) move_to: Option<PathBuf>,
     pub(super) move_ask: Option<(PathBuf, PathBuf)>,
+    /// After an export that went well the original goes to the trash instead (`move_ask` then
+    /// holds the video and an empty place).
+    pub(super) trash: bool,
+    /// The new file to open once the original's question is answered.
+    pub(super) open_result: Option<PathBuf>,
 }
 
 /// Where the export's file goes: next to the original (the default), in the folder used last
@@ -210,6 +215,9 @@ pub(super) fn moved_to(original: &Path, dir: &Path) -> PathBuf {
         .unwrap_or_else(|| dir.join(name(1)))
 }
 
+/// How long the tabs that showed the original get to let go of it before it goes to the trash.
+const TRASH_AFTER: Duration = Duration::from_millis(1500);
+
 impl Default for Export {
     fn default() -> Export {
         Export {
@@ -229,6 +237,8 @@ impl Default for Export {
             typed: None,
             move_to: None,
             move_ask: None,
+            trash: false,
+            open_result: None,
         }
     }
 }
@@ -324,7 +334,10 @@ pub(super) fn push_sheet(e: &mut Editor, st: &VideoEditState<'_>, detail: String
         p.map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default()
     };
-    st.set_move_ask(settings::Settings::load().move_ask());
+    let saved = settings::Settings::load();
+    st.set_move_ask(saved.move_ask());
+    st.set_open_new(saved.open_result());
+    st.set_trash_on(e.export.trash);
     st.set_move_confirm_open(from.is_some());
     st.set_move_from(text(from).into());
     st.set_move_to(text(to).into());
@@ -415,6 +428,12 @@ pub(super) fn poll_job(e: &mut Editor) -> bool {
                 && let Some(dir) = &e.export.move_to
             {
                 e.export.move_ask = Some((e.path.clone(), moved_to(&e.path, dir)));
+            } else if r.report.ok() && e.export.trash {
+                e.export.move_ask = Some((e.path.clone(), PathBuf::new()));
+            }
+            // The new file is shown once that is settled (settings: open it, which is the usual).
+            if r.report.ok() && settings::Settings::load().open_result() {
+                e.export.open_result = Some(r.path.clone());
             }
             Job::Done(r)
         }
@@ -642,6 +661,7 @@ impl App {
             // Someone who moves the original after exports starts the next one that way.
             if e.export.move_to.is_none() {
                 let s = settings::Settings::load();
+                e.export.trash = s.trash_original();
                 if s.move_on()
                     && let Some(dir) = s.move_dir().filter(|d| d.is_dir())
                 {
@@ -693,6 +713,9 @@ impl App {
     /// "After exporting, move the original": on (with the folder last used, or one to
     /// choose) or off.
     pub(super) fn video_edit_set_move(&mut self, on: bool) {
+        if on && let Some(e) = self.front_editor_mut() {
+            e.export.trash = false;
+        }
         if !on {
             settings::Settings::change(|s| s.set_move_on(false));
             if let Some(e) = self.front_editor_mut() {
@@ -759,6 +782,7 @@ impl App {
             if let Some((from, _)) = e.export.move_ask.clone() {
                 e.export.move_ask = Some((from.clone(), moved_to(&from, &dir)));
             }
+            e.export.trash = false;
             e.export.move_to = Some(dir);
         }
         e.pushed.forget();
@@ -773,10 +797,16 @@ impl App {
         let Some((from, _)) = e.export.move_ask.take() else {
             return;
         };
+        let open = e.export.open_result.take();
+        e.pushed.forget();
+        // To the trash instead of a folder.
+        if std::mem::take(&mut e.export.trash) {
+            self.video_edit_trash(&from, open);
+            return;
+        }
         let Some(dir) = e.export.move_to.take() else {
             return;
         };
-        e.pushed.forget();
         // Worked out again: a file may have come since the question opened.
         let to = moved_to(&from, &dir);
         match self.move_file(&from, &to) {
@@ -789,6 +819,78 @@ impl App {
                 let why = self.rename_error_text(&err);
                 self.say(Note::NotMoved(why));
             }
+        }
+        if let Some(p) = open {
+            self.open_export_result(&p);
+        }
+        self.video_edit_sync();
+    }
+
+    /// The original goes to the trash after an export: the new file opens first (when that is
+    /// wanted), the editor and the tabs that show the original let go of it, and the file goes a
+    /// moment later (`trash_due`, when nothing has it open any more). The system's trash keeps it
+    /// for "Put back".
+    fn video_edit_trash(&mut self, from: &Path, open: Option<PathBuf>) {
+        if let Some(p) = open {
+            self.open_export_result(&p);
+        }
+        self.video_edit_close_now();
+        let holders: Vec<usize> = (0..self.tabs.len())
+            .filter(|&i| self.tabs[i].path.as_deref() == Some(from))
+            .collect();
+        for i in holders.into_iter().rev() {
+            self.close_tab_at(i);
+        }
+        self.slot_mut()
+            .trash_later
+            .push((Instant::now() + TRASH_AFTER, from.to_path_buf()));
+        self.video_edit_sync();
+    }
+
+    /// Every sync: the originals waiting to go to the trash, once their tabs are gone.
+    pub(super) fn trash_due(&mut self) {
+        let now = Instant::now();
+        let due: Vec<PathBuf> = {
+            let later = &mut self.slot_mut().trash_later;
+            let (due, wait): (Vec<_>, Vec<_>) = later.drain(..).partition(|(at, _)| *at <= now);
+            *later = wait;
+            due.into_iter().map(|(_, p)| p).collect()
+        };
+        if !due.is_empty() {
+            self.trash_in_background(due);
+        }
+    }
+
+    /// Opens the file an export made in a tab of its own, with a word about it.
+    pub(super) fn open_export_result(&mut self, path: &Path) {
+        self.open_in_new_tab(path);
+        self.say(Note::OpenedResult);
+    }
+
+    /// "After exporting, move the original to the trash": on or off (it stands in for the move
+    /// to a folder).
+    pub(super) fn video_edit_set_trash(&mut self, on: bool) {
+        settings::Settings::change(|s| {
+            s.set_trash_original(on);
+            if !on {
+                s.set_trash_original(false);
+            }
+        });
+        if let Some(e) = self.front_editor_mut() {
+            e.export.trash = on;
+            if on {
+                e.export.move_to = None;
+            }
+            e.pushed.forget();
+        }
+        self.video_edit_sync();
+    }
+
+    /// "Open the new file after exporting" on the sheet.
+    pub(super) fn video_edit_set_open_result(&mut self, on: bool) {
+        settings::Settings::change(|s| s.set_open_result(on));
+        if let Some(e) = self.front_editor_mut() {
+            e.pushed.forget();
         }
         self.video_edit_sync();
     }
@@ -805,10 +907,16 @@ impl App {
 
     /// "Keep it here", Esc: nothing moves.
     pub(super) fn video_edit_move_no(&mut self) {
+        let mut open = None;
         if let Some(e) = self.front_editor_mut() {
             e.export.move_ask = None;
             e.export.move_to = None;
+            e.export.trash = false;
+            open = e.export.open_result.take();
             e.pushed.forget();
+        }
+        if let Some(p) = open {
+            self.open_export_result(&p);
         }
         self.video_edit_sync();
     }

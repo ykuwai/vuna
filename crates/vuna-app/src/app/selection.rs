@@ -834,7 +834,7 @@ impl App {
 
     /// Moves the files to the OS trash on a worker: never one that is open in a tab or on a
     /// removable drive, and never for good (see `dupes::TrashCan`).
-    fn trash_in_background(&self, paths: Vec<PathBuf>) {
+    pub(crate) fn trash_in_background(&self, paths: Vec<PathBuf>) {
         let done = self.selection.done.clone();
         let ui = self.ui.clone();
         crate::spawn::named("vuna-trash", move || {

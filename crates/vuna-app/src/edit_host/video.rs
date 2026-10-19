@@ -130,6 +130,8 @@ pub(crate) struct Slot {
     page: page::PageState,
     /// The question "keep this edit?" before the editor closes.
     ask: close_ask::KeepAsk,
+    /// Originals that go to the trash once the tabs that showed them have let go.
+    trash_later: Vec<(Instant, PathBuf)>,
 }
 
 /// The editor of one video. Each part of it keeps its own state: the export (`job.rs`), the
@@ -548,6 +550,8 @@ pub(super) enum Note {
     /// After an export the original went to this folder, or stayed (why).
     Moved(String),
     NotMoved(String),
+    /// The file an export made was opened.
+    OpenedResult,
 }
 
 impl App {
@@ -571,6 +575,7 @@ impl App {
             Note::Unarchived => (s.get_edit_unarchived(), false),
             Note::Moved(dir) => (s.invoke_original_moved(dir.into()), false),
             Note::NotMoved(why) => (s.invoke_original_not_moved(why.into()), true),
+            Note::OpenedResult => (s.get_edited_file_opened(), false),
         };
         if error {
             self.note_error(text);
@@ -860,6 +865,15 @@ impl App {
             };
             let _ = e;
         }
+        // The new file is opened once the original's question is settled.
+        let open = self
+            .front_editor_mut()
+            .filter(|e| e.export.move_ask.is_none())
+            .and_then(|e| e.export.open_result.take());
+        if let Some(p) = open {
+            self.open_export_result(&p);
+        }
+        self.trash_due();
         let Some(e) = self.front_editor_mut() else {
             return;
         };
@@ -1055,6 +1069,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         .video_edit_set_out_stem(&text));
     on!(app, st.on_set_move, |a, on| a.video_edit_set_move(on));
     on!(app, st.on_browse_move, |a| a.video_edit_browse_folder(1));
+    on!(app, st.on_set_trash, |a, on| a.video_edit_set_trash(on));
+    on!(app, st.on_set_open_result, |a, on| a.video_edit_set_open_result(on));
     on!(app, st.on_set_move_ask, |a, ask| a.video_edit_set_move_ask(ask));
     on!(app, st.on_move_change, |a| a.video_edit_browse_folder(2));
     on!(app, st.on_move_yes, |a| a.video_edit_move_yes());

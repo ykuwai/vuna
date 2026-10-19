@@ -6541,6 +6541,22 @@ msgctxt "ExportSheet"
 msgid "A window shows where it goes and lets you change the folder. Turned off, the original moves at once."
 msgstr "移動先を示し、フォルダも変えられる確認画面を出します。オフにすると、すぐに移します。"
 
+msgctxt "ExportSheet"
+msgid "After exporting, move the original to the trash"
+msgstr "書き出したあと、元の動画をゴミ箱へ移す"
+
+msgctxt "ExportSheet"
+msgid "Only the original video goes to the trash (it can be put back from there), once the export went well. You are asked first."
+msgstr "元の動画だけを、書き出しがうまくいったあとにゴミ箱へ移します(ゴミ箱から戻せます)。先に確認します。"
+
+msgctxt "ExportSheet"
+msgid "Open the new file after exporting"
+msgstr "書き出したあと、新しいファイルを開く"
+
+msgctxt "ExportSheet"
+msgid "The edited video opens in a tab of its own, to watch it at once. Turn it off to go on with the original."
+msgstr "編集後の動画を別のタブで開き、すぐに見られます。元の動画で作業を続けたいときはオフにします。"
+
 msgctxt "MoveOriginalConfirm"
 msgid "From: {0}"
 msgstr "移動元 {0}"
@@ -6585,6 +6601,18 @@ msgctxt "MoveOriginalConfirm"
 msgid "Next time the original moves at once, to the folder chosen on the export sheet. Ask again: turn it back on there."
 msgstr "次からは確認せずに、書き出しシートで選んだフォルダへすぐ移します。確認を戻すときは、書き出しシートの「移す前に確認する」をオンにしてください。"
 
+msgctxt "MoveOriginalConfirm"
+msgid "Move the original to the trash?"
+msgstr "元の動画をゴミ箱へ移しますか?"
+
+msgctxt "MoveOriginalConfirm"
+msgid "The original video goes to the trash, and can be put back from there. The new file stays where it was made."
+msgstr "元の動画をゴミ箱へ移します。ゴミ箱から戻せます。新しいファイルは作った場所に残ります。"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Move to the trash"
+msgstr "ゴミ箱へ移す"
+
 msgctxt "Strings"
 msgid "The original was moved to {0}, with its edit"
 msgstr "元の動画を編集内容ごと {0} へ移動しました"
@@ -6596,6 +6624,10 @@ msgstr "元の動画は移動せず、元の場所にあります ({0})"
 msgctxt "Strings"
 msgid "Images"
 msgstr "画像"
+
+msgctxt "Strings"
+msgid "Opened the edited file"
+msgstr "編集後のファイルを開きました"
 
 
 msgctxt "EditStrip"
@@ -6819,3 +6851,4 @@ msgstr "縁取りの太さ"
 msgctxt "TextRows"
 msgid "How solid the plate is"
 msgstr "板の濃さ"
+

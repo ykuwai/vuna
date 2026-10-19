@@ -99,6 +99,10 @@ pub(super) struct Settings {
     move_on: Lenient<bool>,
     /// `false`: the original is moved at once after an export, with no window asking first.
     move_ask: Lenient<bool>,
+    /// The original goes to the trash after an export (instead of another folder).
+    trash_original: Lenient<bool>,
+    /// `false`: the new file is not opened after an export (it is by default).
+    open_result: Lenient<bool>,
     /// The mask last set up ([`MaskLast`]).
     mask: Lenient<MaskLast>,
     /// The overlay last set up ([`OverlayLast`]).
@@ -346,7 +350,31 @@ impl Settings {
         self.move_ask.0 = (!ask).then_some(false);
     }
 
+    /// Whether the original goes to the trash after an export.
+    pub fn trash_original(&self) -> bool {
+        self.trash_original.0.unwrap_or(false)
+    }
+
+    pub fn set_trash_original(&mut self, on: bool) {
+        self.trash_original.0 = on.then_some(true);
+        if on {
+            self.move_on.0 = Some(false);
+        }
+    }
+
+    /// Whether the new file is opened after an export (yes when unset).
+    pub fn open_result(&self) -> bool {
+        self.open_result.0.unwrap_or(true)
+    }
+
+    pub fn set_open_result(&mut self, on: bool) {
+        self.open_result.0 = (!on).then_some(false);
+    }
+
     pub fn set_move_on(&mut self, on: bool) {
+        if on {
+            self.trash_original.0 = None;
+        }
         self.move_on.0 = Some(on);
     }
 }
@@ -457,6 +485,26 @@ mod tests {
         assert_eq!(odd.overlay_last().fit, Some(Fit::Contain));
         let wrong = Settings::parse(r#"{"overlay": {"opacity": "half"}}"#);
         assert_eq!(wrong.overlay_last(), OverlayLast::default());
+    }
+
+    #[test]
+    fn the_trash_and_the_folder_are_each_others_choice_and_the_new_file_opens_by_default() {
+        let mut s = Settings::default();
+        assert!(!s.trash_original() && s.open_result() && s.move_ask());
+        s.set_move_on(true);
+        s.set_trash_original(true);
+        assert!(s.trash_original() && !s.move_on());
+        s.set_move_on(true);
+        assert!(s.move_on() && !s.trash_original());
+        s.set_open_result(false);
+        s.set_move_ask(false);
+        let back = Settings::parse(&s.to_text());
+        assert!(!back.open_result() && !back.move_ask());
+        // Unset again, they are not written at all.
+        let mut s = back;
+        s.set_open_result(true);
+        s.set_move_ask(true);
+        assert!(!s.to_text().contains("open_result") && !s.to_text().contains("move_ask"));
     }
 
     #[test]
