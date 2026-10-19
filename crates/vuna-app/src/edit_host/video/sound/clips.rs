@@ -81,7 +81,7 @@ impl Editor {
 
     /// A clip or a volume is being dragged.
     pub(in crate::edit_host::video) fn dragging(&self) -> bool {
-        self.sound.drag.is_some() || self.sound.volume_drag.is_some()
+        self.sound.drag.is_some() || self.sound.volume_drag.is_some() || self.masks.live.is_some()
     }
 
     /// Delete with a clip chosen: the clip goes (one undo step). `false` when none is chosen.

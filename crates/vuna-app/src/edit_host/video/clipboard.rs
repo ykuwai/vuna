@@ -15,7 +15,7 @@ use vuna_videoedit::{Mask, OverlayClip, keyframe, overlay};
 enum Copied {
     Mask(Mask),
     /// The overlay, and whether it played its sound.
-    Overlay(OverlayClip, bool),
+    Overlay(Box<OverlayClip>, bool),
 }
 
 thread_local! {
@@ -39,7 +39,7 @@ impl Editor {
             .chosen(Kind::Overlay)
             .and_then(|id| lane::get(self.edl.overlays(), id))
         {
-            Copied::Overlay(o.clone(), overlay::has_sound(o, self.edl.audio()))
+            Copied::Overlay(Box::new(o.clone()), overlay::has_sound(o, self.edl.audio()))
         } else {
             return false;
         };
@@ -69,7 +69,8 @@ impl Editor {
                 });
                 self.choose(Kind::Mask, Some(id));
             }
-            Copied::Overlay(mut o, sound) => {
+            Copied::Overlay(o, sound) => {
+                let mut o = *o;
                 let at = at.clamp(0.0, (duration - self.frame).max(0.0));
                 keyframe::shift(&mut o.keyframes, at - o.at);
                 o.at = at;
