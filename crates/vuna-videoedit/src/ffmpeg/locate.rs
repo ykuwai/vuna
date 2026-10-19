@@ -83,6 +83,7 @@ pub(super) fn locate(configured: Option<&Path>) -> Result<Ffmpeg, ExportError> {
         configured,
         exe_dir.as_deref(),
         std::env::var_os("PATH").as_deref(),
+        &installed_dirs(),
     )
 }
 
@@ -92,6 +93,7 @@ pub(super) fn locate_with(
     configured: Option<&Path>,
     exe_dir: Option<&Path>,
     path_var: Option<&OsStr>,
+    installed: &[PathBuf],
 ) -> Result<Ffmpeg, ExportError> {
     let mut candidates: Vec<(PathBuf, PathBuf)> = Vec::new();
     if let Some(conf) = configured {
@@ -117,6 +119,12 @@ pub(super) fn locate_with(
         }
     }
 
+    // Where the usual installers put it, for an app opened from the Finder, the Start menu or a
+    // launcher: they give it a short PATH that leaves those places out.
+    for dir in installed {
+        candidates.push((dir.join(FFMPEG), dir.join(FFPROBE)));
+    }
+
     let mut first_problem: Option<ExportError> = None;
     for (ffmpeg, ffprobe) in candidates {
         if !ffmpeg.is_file() || !ffprobe.is_file() {
@@ -139,6 +147,75 @@ pub(super) fn locate_with(
         }
     }
     Err(first_problem.unwrap_or(ExportError::ToolMissing))
+}
+
+/// The folders ffmpeg is usually installed in, whatever `PATH` says.
+///
+/// An app opened from the Finder on a Mac gets `/usr/bin:/bin:/usr/sbin:/sbin` as its `PATH`,
+/// which has neither Homebrew's folder nor MacPorts'; one started from a launcher on Linux or from
+/// the Start menu on Windows may miss the folders a package manager added later.
+pub(super) fn installed_dirs() -> Vec<PathBuf> {
+    let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    installed_dirs_in(
+        env("HOME").or_else(|| env("USERPROFILE")),
+        env("LOCALAPPDATA"),
+        env("ProgramData"),
+        env("ProgramFiles"),
+    )
+}
+
+/// [`installed_dirs`] with the home folder and the Windows folders given.
+pub(super) fn installed_dirs_in(
+    home: Option<PathBuf>,
+    local_app_data: Option<PathBuf>,
+    program_data: Option<PathBuf>,
+    program_files: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if cfg!(target_os = "macos") {
+        // Homebrew on Apple silicon and on Intel, MacPorts, and what Nix and Conda users have.
+        dirs.extend(
+            ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+                .into_iter()
+                .map(PathBuf::from),
+        );
+        if let Some(h) = &home {
+            dirs.push(h.join(".nix-profile/bin"));
+            dirs.push(h.join("miniconda3/bin"));
+            dirs.push(h.join("anaconda3/bin"));
+        }
+    } else if cfg!(windows) {
+        // winget (its links folder), Chocolatey, Scoop, and the folders people unpack a build in.
+        if let Some(l) = &local_app_data {
+            dirs.push(l.join("Microsoft/WinGet/Links"));
+        }
+        if let Some(d) = &program_data {
+            dirs.push(d.join("chocolatey/bin"));
+        }
+        if let Some(h) = &home {
+            dirs.push(h.join("scoop/shims"));
+        }
+        if let Some(f) = &program_files {
+            dirs.push(f.join("ffmpeg/bin"));
+        }
+        dirs.push(PathBuf::from("C:/ffmpeg/bin"));
+    } else {
+        dirs.extend(
+            [
+                "/usr/bin",
+                "/usr/local/bin",
+                "/snap/bin",
+                "/home/linuxbrew/.linuxbrew/bin",
+            ]
+            .into_iter()
+            .map(PathBuf::from),
+        );
+        if let Some(h) = &home {
+            dirs.push(h.join(".nix-profile/bin"));
+            dirs.push(h.join(".linuxbrew/bin"));
+        }
+    }
+    dirs
 }
 
 /// Runs the capability checks. `Err` names what is missing.
@@ -254,9 +331,36 @@ mod tests {
     #[test]
     fn nothing_found_is_tool_missing() {
         let dir = std::env::temp_dir().join("vuna-no-such-folder-for-ffmpeg");
-        let err = locate_with(Some(&dir), None, Some(OsStr::new(""))).unwrap_err();
+        let err = locate_with(Some(&dir), None, Some(OsStr::new("")), &[]).unwrap_err();
         assert!(matches!(err, ExportError::ToolMissing));
-        let err = locate_with(None, None, None).unwrap_err();
+        let err = locate_with(None, None, None, &[]).unwrap_err();
         assert!(matches!(err, ExportError::ToolMissing));
+    }
+}
+
+#[cfg(test)]
+mod installed_tests {
+    use super::*;
+
+    #[test]
+    fn the_usual_places_are_looked_in_per_system() {
+        let d = installed_dirs_in(
+            Some("/home/u".into()),
+            Some("/l".into()),
+            Some("/pd".into()),
+            Some("/pf".into()),
+        );
+        assert!(!d.is_empty());
+        if cfg!(target_os = "macos") {
+            assert!(d.iter().any(|p| p == Path::new("/opt/homebrew/bin")));
+            assert!(d.iter().any(|p| p == Path::new("/usr/local/bin")));
+        } else if cfg!(windows) {
+            assert!(d.iter().any(|p| p.ends_with("WinGet/Links")));
+            assert!(d.iter().any(|p| p.ends_with("chocolatey/bin")));
+        } else {
+            assert!(d.iter().any(|p| p == Path::new("/usr/bin")));
+        }
+        // Nothing to join to: still the fixed ones.
+        assert!(!installed_dirs_in(None, None, None, None).is_empty());
     }
 }
