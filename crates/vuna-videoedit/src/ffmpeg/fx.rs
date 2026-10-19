@@ -41,13 +41,15 @@ impl Ffmpeg {
             .replace("RATE", &rate.to_string());
         let mut cmd = command(&self.ffmpeg);
         cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
-            .arg(format!("{}", graph.replace("aevalsrc", "aevalsrc")))
+            .arg(&graph)
             .args(["-f", "f32le", "-"]);
         // (The graph is a lavfi source with its own filters: `-i` takes the whole chain.)
         let mut bytes: Vec<u8> = Vec::new();
         run_stream(&mut cmd, cancel, &mut |b| bytes.extend_from_slice(b)).ok()?;
         let frames: Vec<[f32; 2]> = bytes
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|c| {
                 [
                     f32::from_le_bytes([c[0], c[1], c[2], c[3]]),
@@ -109,7 +111,9 @@ impl Ffmpeg {
             rest.extend_from_slice(b);
             let whole = rest.len() / 8 * 8;
             let frames: Vec<[f32; 2]> = rest[..whole]
-                .chunks_exact(8)
+                .as_chunks::<8>()
+                .0
+                .iter()
                 .map(|c| {
                     [
                         f32::from_le_bytes([c[0], c[1], c[2], c[3]]),
