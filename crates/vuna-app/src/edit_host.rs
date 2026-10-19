@@ -84,6 +84,27 @@ pub fn set_hold_speed_index(index: usize) {
 #[cfg(not(feature = "edit"))]
 pub fn set_hold_speed_index(_index: usize) {}
 
+/// One step of the video editor for the MCP server (`edit_*` tools), on the UI thread.
+#[cfg(feature = "edit")]
+pub fn mcp_edit(
+    app: &mut crate::app::App,
+    tab: Option<vuna_core::TabId>,
+    op: &str,
+    args: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    video::mcp::run(app, tab, op, args)
+}
+
+#[cfg(not(feature = "edit"))]
+pub fn mcp_edit(
+    _app: &mut crate::app::App,
+    _tab: Option<vuna_core::TabId>,
+    _op: &str,
+    _args: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    Err("video editing is not available in this build of vuna".into())
+}
+
 /// Without the editor its entry points do nothing.
 #[cfg(not(feature = "edit"))]
 impl crate::app::App {

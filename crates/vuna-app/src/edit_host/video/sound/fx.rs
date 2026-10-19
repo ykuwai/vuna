@@ -45,7 +45,7 @@ pub(in crate::edit_host::video) struct FxPanel {
     sensitivity: f64,
     failed: bool,
     /// The sections that wait for the reading to put their places in.
-    waiting: [bool; 3],
+    pub(in crate::edit_host::video) waiting: [bool; 3],
     /// Where the noise level came from: 0 not measured, 1 found by itself, 2 the user's range.
     noise_source: i32,
 }
@@ -612,6 +612,127 @@ pub(in crate::edit_host::video) fn push(e: &mut Editor, ui: &AppWindow) {
     st.set_clip_on(fx.declip.is_some());
     st.set_clip_count(fx.declip.as_ref().map_or(0, |d| d.spans.len()) as i32);
     sound.set_fx_marks(ModelRc::new(VecModel::from(e.fx_marks())));
+}
+
+impl Editor {
+    /// The assistant's `edit_sound_fix`: sections turned on, set and off as the arguments say (each
+    /// is an undo step). Places that need the sound read are found by themselves.
+    pub(in crate::edit_host::video) fn mcp_fix(
+        &mut self,
+        target: FxOf,
+        a: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        use serde_json::Value;
+        let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64);
+        let flag = |v: &Value, k: &str| v.get(k).and_then(Value::as_bool);
+        if self.fx_get(target).is_none() {
+            return Err("there is no such sound; use `original` or a clip id from edit_status".into());
+        }
+        // Off first.
+        for name in a
+            .get("off")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let section = match name {
+                "clipping" => CLIPPING,
+                "plosives" => PLOSIVES,
+                "noise" => NOISE,
+                "compressor" => COMPRESSOR,
+                other => return Err(format!("`{other}` is not a fix; use compressor, noise, plosives or clipping")),
+            };
+            self.fx_toggle(target, section, false);
+        }
+        let on = |fx: Option<AudioFx>, section: i32| -> bool {
+            fx.is_some_and(|f| match section {
+                CLIPPING => f.declip.is_some(),
+                PLOSIVES => f.pops.is_some(),
+                NOISE => f.denoise.is_some(),
+                _ => f.compressor.is_some(),
+            })
+        };
+        let mut waiting_for_the_sound = false;
+        if let Some(c) = a.get("compressor").filter(|v| v.is_object()) {
+            if let Some(name) = c.get("preset").and_then(Value::as_str) {
+                let index = match name {
+                    "gentle" => 0,
+                    "voice" => 1,
+                    "lecture" => 2,
+                    "strong" => 3,
+                    "peaks_only" => 4,
+                    other => return Err(format!("`{other}` is not a preset; use gentle, voice, lecture, strong or peaks_only")),
+                };
+                self.fx_preset(target, index);
+            } else if !on(self.fx_get(target), COMPRESSOR) {
+                self.fx_toggle(target, COMPRESSOR, true);
+            }
+            for (key, which) in [
+                ("threshold_db", field::THRESHOLD),
+                ("ratio", field::RATIO),
+                ("attack_ms", field::ATTACK),
+                ("release_ms", field::RELEASE),
+                ("makeup_db", field::MAKEUP),
+            ] {
+                if let Some(v) = num(c, key) {
+                    self.fx_set(target, which, v, true);
+                }
+            }
+            if let Some(l) = flag(c, "limiter") {
+                self.fx_set(target, field::LIMITER, if l { 1.0 } else { 0.0 }, true);
+            }
+        }
+        if let Some(n) = a.get("noise").filter(|v| v.is_object()) {
+            if !on(self.fx_get(target), NOISE) {
+                self.fx_toggle(target, NOISE, true);
+            }
+            if let Some(v) = num(n, "amount_db") {
+                self.fx_set(target, field::NOISE_AMOUNT, v, true);
+            }
+            if let Some(v) = num(n, "floor_db") {
+                // Given by hand: the sound's reading is not to put its own in.
+                self.sound.fx.waiting[2] = false;
+                self.sound.fx.noise_source = 0;
+                self.fx_set(target, field::NOISE_FLOOR, v, true);
+            } else {
+                waiting_for_the_sound = true;
+            }
+            if let Some(f) = flag(n, "follow") {
+                self.fx_set(target, field::NOISE_FOLLOW, if f { 1.0 } else { 0.0 }, true);
+            }
+        }
+        if let Some(p) = a.get("plosives").filter(|v| v.is_object()) {
+            if !on(self.fx_get(target), PLOSIVES) {
+                self.fx_toggle(target, PLOSIVES, true);
+            }
+            if let Some(v) = num(p, "cutoff_hz") {
+                self.fx_set(target, field::POP_CUTOFF, v, true);
+            }
+            if let Some(v) = num(p, "depth_db") {
+                self.fx_set(target, field::POP_DEPTH, v, true);
+            }
+            if let Some(v) = num(p, "sensitivity") {
+                self.fx_set(target, field::POP_SENSITIVITY, v, true);
+            }
+            waiting_for_the_sound = true;
+        }
+        if flag(a, "clipping") == Some(true) {
+            if !on(self.fx_get(target), CLIPPING) {
+                self.fx_toggle(target, CLIPPING, true);
+            }
+            waiting_for_the_sound = true;
+        }
+        let fixes = self
+            .fx_get(target)
+            .and_then(|f| serde_json::to_value(f).ok())
+            .unwrap_or(Value::Null);
+        let mut out = serde_json::json!({ "ok": true, "fixes": fixes });
+        if waiting_for_the_sound {
+            out["note"] = "the sound is being read for the places to fix; call edit_status in a moment to see them".into();
+        }
+        Ok(out)
+    }
 }
 
 impl App {

@@ -69,6 +69,7 @@ mod index;
 mod job;
 /// The keys and tool buttons.
 mod hold;
+pub(crate) mod mcp;
 pub(crate) use hold::{hold_speed, set_hold_speed_index};
 mod keys;
 /// What masks and videos over the picture share in the window.
@@ -1058,7 +1059,12 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_preview, |a| a.video_edit_key(EditKey::Preview));
     on!(app, st.on_open_sheet, |a| a.video_edit_sheet(true));
     on!(app, st.on_close_sheet, |a| a.video_edit_sheet(false));
-    on!(app, st.on_export, |a| a.video_edit_export());
+    on!(app, st.on_export, |a| {
+        if let Some(e) = a.front_editor_mut() {
+            e.export.assistant = false;
+        }
+        a.video_edit_export()
+    });
     on!(app, st.on_cancel, |a| a.video_edit_cancel());
     on!(app, st.on_stop_confirm_yes, |a| a.video_edit_confirm_yes());
     on!(app, st.on_stop_confirm_no, |a| a.video_edit_confirm_no());

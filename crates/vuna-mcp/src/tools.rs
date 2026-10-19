@@ -7,8 +7,9 @@ mod json;
 
 use crate::Host;
 use args::{
-    AddBookmarkArgs, AudioArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs, SpeedArgs, SubtitleArgs,
-    TabArgs, VolumeArgs,
+    AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
+    EditSoundArgs, EditSoundFixArgs, EditSplitArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs,
+    SpeedArgs, SubtitleArgs, TabArgs, VolumeArgs,
 };
 use json::{bookmark_json, browse_tab_json, hit_json, tab_json};
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
@@ -20,11 +21,14 @@ use vuna_core::{AppStatus, PlayerCommand, SeekTarget, TabId, TabStatus, TrackSel
 
 pub(crate) const INSTRUCTIONS: &str = "vuna is a local video player on the user's computer. \
 These tools control it: play/pause, seek, speed, volume, subtitles and audio tracks, chapters, \
-bookmarks, opening files and searching the user's video library. Each window can hold several \
+bookmarks, opening files and searching the user's video library, and the video editor \
+(`edit_*`: cut and keep parts, fix the sound, hide parts of the picture, export a new file; \
+start with edit_open and edit_status). Each window can hold several \
 tabs (one video per tab); every tool acts on the active tab unless you pass `tab` (tab ids come \
 from get_status). Call get_status first to see what is open. Times accept `12:34`, `1:02:03`, \
 `90` or `90s` (seconds), `+30s` / `-10` (relative to the current position) and `50%` (of the \
-duration). Files cannot be deleted or moved through this server.";
+duration). Files cannot be deleted or moved through this server; editing never changes the \
+video file, an export writes a new one next to it.";
 
 /// The speed range the player really plays at. `Player::apply` clamps `SetSpeed` to the same
 /// bounds (vuna-player, `PlayerCommand::SetSpeed`); keep them in step, or a request the schema
@@ -85,6 +89,14 @@ impl VunaServer {
     /// Applies one command to `tab` and answers the tool call.
     async fn command(&self, tab: Option<TabId>, cmd: PlayerCommand) -> CallToolResult {
         respond(self.apply(tab, vec![cmd]).await)
+    }
+
+    /// One step of the video editor.
+    async fn edit(&self, tab: Option<TabId>, op: &'static str, args: Value) -> CallToolResult {
+        reply(async {
+            self.host_call(move |host| host.edit(tab, op, args)).await?
+        })
+        .await
     }
 
     async fn status(&self) -> Result<AppStatus, String> {
@@ -203,7 +215,7 @@ impl VunaServer {
     }
 
     #[tool(
-        description = "Set the playback speed (1.0 = normal, 2.0 = double speed).",
+        description = "Set the playback speed (1.0 = normal, 2.0 = double speed). The player's menu offers up to 3.",
         annotations(
             destructive_hint = false,
             idempotent_hint = true,
@@ -410,6 +422,162 @@ impl VunaServer {
             Ok(json!({ "count": results.len(), "results": results }))
         })
         .await
+    }
+
+    // ---- the video editor ----
+
+    #[tool(
+        description = "The video editor of the video in front: whether it is open and ready, the \
+        duration, the parts that are kept (`kept_ranges`, seconds), whether there are changes, \
+        what can be undone, the sound (the original's volume and fixes, each clip with its id), \
+        the masks, and the export (idle, running, done with the new file's path, or failed). \
+        Read this before and after other edit_* tools. Nothing here changes the video file.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn edit_status(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
+        self.edit(args.tab, "status", json!({})).await
+    }
+
+    #[tool(
+        description = "Open the video editor on the video in front (like the E key). The editor \
+        reads the file first; call edit_status until `ready` is true before editing. Does nothing \
+        when it is open already.",
+        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+    )]
+    async fn edit_open(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
+        self.edit(args.tab, "open", json!({})).await
+    }
+
+    #[tool(
+        description = "Cut parts out of the result: every range is removed (the rest stays). \
+        Seconds from the start of the video. Can be undone with edit_undo.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn edit_cut(&self, Parameters(args): Parameters<EditCutArgs>) -> CallToolResult {
+        if args.ranges.is_empty() {
+            return respond(Err("give at least one range".into()));
+        }
+        let ranges: Vec<Value> = args
+            .ranges
+            .iter()
+            .map(|r| json!({ "start": r.start, "end": r.end }))
+            .collect();
+        self.edit(args.tab, "cut", json!({ "ranges": ranges })).await
+    }
+
+    #[tool(
+        description = "Keep only one part of the video: everything outside start..end is removed \
+        from the result. Seconds from the start. Can be undone with edit_undo.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn edit_keep_only(&self, Parameters(args): Parameters<EditKeepArgs>) -> CallToolResult {
+        self.edit(args.tab, "keep_only", json!({ "start": args.start, "end": args.end }))
+            .await
+    }
+
+    #[tool(
+        description = "Split the video into two parts at a time (both stay kept). Useful before \
+        cutting by part.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn edit_split(&self, Parameters(args): Parameters<EditSplitArgs>) -> CallToolResult {
+        self.edit(args.tab, "split", json!({ "time": args.time })).await
+    }
+
+    #[tool(
+        description = "Undo the last change of the editor (a cut, a sound change, a mask). \
+        Several calls go back several steps.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn edit_undo(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
+        self.edit(args.tab, "undo", json!({})).await
+    }
+
+    #[tool(
+        description = "Redo what edit_undo took back.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn edit_redo(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
+        self.edit(args.tab, "redo", json!({})).await
+    }
+
+    #[tool(
+        description = "Change the volume or mute of the video's own sound (`original`) or of a \
+        recorded or dropped sound clip, in the result. Give volume_db, muted, or both.",
+        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+    )]
+    async fn edit_set_sound(&self, Parameters(args): Parameters<EditSoundArgs>) -> CallToolResult {
+        if args.volume_db.is_none() && args.muted.is_none() {
+            return respond(Err("give volume_db, muted, or both".into()));
+        }
+        self.edit(
+            args.tab,
+            "set_sound",
+            json!({ "target": args.target, "volume_db": args.volume_db, "muted": args.muted }),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Fix the sound of the video (`original`) or a clip: `compressor` evens out \
+        loud and soft parts (use a preset: gentle, voice, lecture, strong, peaks_only); `noise` \
+        takes out steady hiss (white noise), its level measured automatically unless given; \
+        `plosives` turns down the low thump of breath on the microphone where vuna finds it; \
+        `clipping` repairs flattened peaks where vuna finds them. Plosives, clipping and the \
+        noise level need the sound read first, which takes a moment: they are found by themselves \
+        and show in edit_status (`sound.original.fixes`, with the places) shortly after. \
+        `off` turns fixes off. For speech, a good start is `{\"compressor\": {\"preset\": \"voice\"}}`, \
+        adding `noise` when a hiss is heard and `plosives` for a close microphone.",
+        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+    )]
+    async fn edit_sound_fix(&self, Parameters(args): Parameters<EditSoundFixArgs>) -> CallToolResult {
+        let body = json!({
+            "target": args.target,
+            "compressor": args.compressor.as_ref().map(|c| json!({
+                "preset": c.preset, "threshold_db": c.threshold_db, "ratio": c.ratio,
+                "attack_ms": c.attack_ms, "release_ms": c.release_ms,
+                "makeup_db": c.makeup_db, "limiter": c.limiter,
+            })),
+            "noise": args.noise.as_ref().map(|n| json!({
+                "amount_db": n.amount_db, "floor_db": n.floor_db, "follow": n.follow,
+            })),
+            "plosives": args.plosives.as_ref().map(|p| json!({
+                "sensitivity": p.sensitivity, "cutoff_hz": p.cutoff_hz, "depth_db": p.depth_db,
+            })),
+            "clipping": args.clipping,
+            "off": args.off,
+        });
+        self.edit(args.tab, "sound_fix", body).await
+    }
+
+    #[tool(
+        description = "Hide a part of the picture for a stretch of time with a mosaic or a blur \
+        (a face, a number plate, a password). The rectangle is given as fractions of the \
+        picture (x, y from the top left; width, height), and stays put for the whole stretch.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn edit_add_mask(&self, Parameters(args): Parameters<EditMaskArgs>) -> CallToolResult {
+        self.edit(
+            args.tab,
+            "add_mask",
+            json!({
+                "start": args.start, "end": args.end,
+                "x": args.x, "y": args.y, "width": args.width, "height": args.height,
+                "kind": args.kind,
+            }),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Export the edited video as a new file next to the original (the original \
+        is never changed, moved or trashed by this). Returns at once; the export runs for a \
+        while: poll edit_status until `export.state` is `done` (then `export.path` is the new \
+        file) or `failed`. Needs ffmpeg and at least one change.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn edit_export(&self, Parameters(args): Parameters<EditExportArgs>) -> CallToolResult {
+        self.edit(args.tab, "export", json!({ "name": args.name })).await
     }
 }
 

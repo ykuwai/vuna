@@ -101,6 +101,9 @@ pub(super) struct Export {
     pub(super) trash: bool,
     /// The new file to open once the original's question is answered.
     pub(super) open_result: Option<PathBuf>,
+    /// The running or last export was started by the assistant: the original is left where it is
+    /// and no tab opens.
+    pub(super) assistant: bool,
 }
 
 /// Where the export's file goes: next to the original (the default), in the folder used last
@@ -239,6 +242,7 @@ impl Default for Export {
             move_ask: None,
             trash: false,
             open_result: None,
+            assistant: false,
         }
     }
 }
@@ -425,14 +429,15 @@ pub(super) fn poll_job(e: &mut Editor) -> bool {
             }
             // The original moves only after an export that went well, once the user agreed.
             if r.report.ok()
+                && !e.export.assistant
                 && let Some(dir) = &e.export.move_to
             {
                 e.export.move_ask = Some((e.path.clone(), moved_to(&e.path, dir)));
-            } else if r.report.ok() && e.export.trash {
+            } else if r.report.ok() && !e.export.assistant && e.export.trash {
                 e.export.move_ask = Some((e.path.clone(), PathBuf::new()));
             }
             // The new file is shown once that is settled (settings: open it, which is the usual).
-            if r.report.ok() && settings::Settings::load().open_result() {
+            if r.report.ok() && !e.export.assistant && settings::Settings::load().open_result() {
                 e.export.open_result = Some(r.path.clone());
             }
             Job::Done(r)
