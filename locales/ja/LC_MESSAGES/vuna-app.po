@@ -6529,6 +6529,18 @@ msgctxt "ExportSheet"
 msgid "{0} is not there."
 msgstr "{0} が見つかりません。"
 
+msgctxt "ExportSheet"
+msgid "With its edit. Asked first, and only when the export went well. Nothing is replaced there."
+msgstr "編集内容も一緒に移します。書き出しがうまくいったときだけ、先に確認します。移動先に同名のファイルがあっても置き換えません。"
+
+msgctxt "ExportSheet"
+msgid "Ask before moving the original"
+msgstr "移す前に確認する"
+
+msgctxt "ExportSheet"
+msgid "A window shows where it goes and lets you change the folder. Turned off, the original moves at once."
+msgstr "移動先を示し、フォルダも変えられる確認画面を出します。オフにすると、すぐに移します。"
+
 msgctxt "MoveOriginalConfirm"
 msgid "From: {0}"
 msgstr "移動元 {0}"
@@ -6552,6 +6564,26 @@ msgstr "元の動画を編集内容 (カットと録音) ごと移動します�
 msgctxt "MoveOriginalConfirm"
 msgid "To: {0}"
 msgstr "移動先 {0}"
+
+msgctxt "MoveOriginalConfirm"
+msgid "From"
+msgstr "移動元"
+
+msgctxt "MoveOriginalConfirm"
+msgid "To"
+msgstr "移動先"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Choose another folder…"
+msgstr "別のフォルダを選ぶ…"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Don't ask again"
+msgstr "次回から確認しない"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Next time the original moves at once, to the folder chosen on the export sheet. Ask again: turn it back on there."
+msgstr "次からは確認せずに、書き出しシートで選んだフォルダへすぐ移します。確認を戻すときは、書き出しシートの「移す前に確認する」をオンにしてください。"
 
 msgctxt "Strings"
 msgid "The original was moved to {0}, with its edit"
@@ -6787,4 +6819,3 @@ msgstr "縁取りの太さ"
 msgctxt "TextRows"
 msgid "How solid the plate is"
 msgstr "板の濃さ"
-

@@ -852,6 +852,17 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
+        // Not asked about: the original moves at once after an export that went well.
+        if e.export.move_ask.is_some() && !settings::Settings::load().move_ask() {
+            self.video_edit_move_yes();
+            let Some(e) = self.front_editor_mut() else {
+                return;
+            };
+            let _ = e;
+        }
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
         let job_changed = finished;
         if e.index.is_some() {
             e.refresh_plans();
@@ -1044,6 +1055,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         .video_edit_set_out_stem(&text));
     on!(app, st.on_set_move, |a, on| a.video_edit_set_move(on));
     on!(app, st.on_browse_move, |a| a.video_edit_browse_folder(1));
+    on!(app, st.on_set_move_ask, |a, ask| a.video_edit_set_move_ask(ask));
+    on!(app, st.on_move_change, |a| a.video_edit_browse_folder(2));
     on!(app, st.on_move_yes, |a| a.video_edit_move_yes());
     on!(app, st.on_move_no, |a| a.video_edit_move_no());
     on!(app, st.on_reveal, |a| {

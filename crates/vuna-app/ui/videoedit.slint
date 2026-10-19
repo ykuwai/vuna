@@ -139,6 +139,11 @@ export global VideoEditState {
     callback set-move(bool);
     callback browse-move();
     // The question before the original moves: what moves, from and to.
+    // The move of the original is asked about first (off: it moves at once).
+    in property <bool> move-ask: true;
+    callback set-move-ask(bool);
+    // In the question: another folder for the original.
+    callback move-change();
     in property <bool> move-confirm-open;
     in property <string> move-from;
     in property <string> move-to;
@@ -343,6 +348,10 @@ component ChipChoice inherits Rectangle {
 component AdvancedRow inherits Rectangle {
     in property <string> title;
     in property <string> explain;
+    // A line of its own under the words (a folder's path), and a button after it.
+    in property <string> path;
+    in property <string> action;
+    callback acted;
     in property <bool> checked;
     callback toggled;
     height: col.preferred-height + 16px;
@@ -380,6 +389,26 @@ component AdvancedRow inherits Rectangle {
             font-size: Theme.font-small;
             width: root.width - 52px;
             wrap: word-wrap;
+        }
+        if root.path != "": Text {
+            text: root.path;
+            color: Theme.text;
+            font-size: Theme.font-small;
+            font-weight: 500;
+            width: root.width - 52px;
+            wrap: word-wrap;
+        }
+        if root.action != "": HorizontalLayout {
+            alignment: start;
+            padding-top: 2px;
+            PillButton {
+                text: root.action;
+                pill-height: 26px;
+                pad: 16px;
+                clicked => {
+                    root.acted();
+                }
+            }
         }
     }
     ta := ClickArea {
@@ -635,22 +664,24 @@ component ExportSheet inherits Inspector {
     }
     if root.asking && root.more: AdvancedRow {
         title: @tr("After exporting, move the original to another folder");
-        explain: VideoEditState.move-on ? @tr("To {0}, with its edit. Asked first, and only when the export went well. Nothing is replaced there.", VideoEditState.move-dir)
+        explain: VideoEditState.move-on ? @tr("With its edit. Asked first, and only when the export went well. Nothing is replaced there.")
             : @tr("Only the original video moves (with its edit), once the export went well. You are asked first.");
+        path: VideoEditState.move-on ? VideoEditState.move-dir : "";
+        action: VideoEditState.move-on ? @tr("Another folder…") : "";
         checked: VideoEditState.move-on;
         toggled => {
             VideoEditState.set-move(!VideoEditState.move-on);
         }
+        acted => {
+            VideoEditState.browse-move();
+        }
     }
-    if root.asking && root.more && VideoEditState.move-on: HorizontalLayout {
-        alignment: start;
-        PillButton {
-            text: @tr("Another folder…");
-            pill-height: 28px;
-            pad: 20px;
-            clicked => {
-                VideoEditState.browse-move();
-            }
+    if root.asking && root.more && VideoEditState.move-on: AdvancedRow {
+        title: @tr("Ask before moving the original");
+        explain: @tr("A window shows where it goes and lets you change the folder. Turned off, the original moves at once.");
+        checked: VideoEditState.move-ask;
+        toggled => {
+            VideoEditState.set-move-ask(!VideoEditState.move-ask);
         }
     }
     if root.asking && VideoEditState.exact-ok && root.more: AdvancedRow {
@@ -868,18 +899,55 @@ export component MoveOriginalConfirm inherits ConfirmSheet {
         wrap: word-wrap;
     }
     VerticalLayout {
-        spacing: 2px;
-        Text {
-            text: @tr("From: {0}", VideoEditState.move-from);
-            color: Theme.text;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
+        spacing: Theme.gap-s;
+        VerticalLayout {
+            spacing: 1px;
+            Text {
+                text: @tr("From");
+                color: Theme.text-muted;
+                font-size: Theme.font-caption;
+            }
+            Text {
+                text: VideoEditState.move-from;
+                color: Theme.text;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
         }
-        Text {
-            text: @tr("To: {0}", VideoEditState.move-to);
-            color: Theme.text;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
+        VerticalLayout {
+            spacing: 1px;
+            Text {
+                text: @tr("To");
+                color: Theme.text-muted;
+                font-size: Theme.font-caption;
+            }
+            Text {
+                text: VideoEditState.move-to;
+                color: Theme.text;
+                font-size: Theme.font-small;
+                font-weight: 500;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                padding-top: 2px;
+                PillButton {
+                    text: @tr("Choose another folder…");
+                    pill-height: 26px;
+                    pad: 16px;
+                    clicked => {
+                        VideoEditState.move-change();
+                    }
+                }
+            }
+        }
+    }
+    AdvancedRow {
+        title: @tr("Don't ask again");
+        explain: @tr("Next time the original moves at once, to the folder chosen on the export sheet. Ask again: turn it back on there.");
+        checked: !VideoEditState.move-ask;
+        toggled => {
+            VideoEditState.set-move-ask(!VideoEditState.move-ask);
         }
     }
     HorizontalLayout {

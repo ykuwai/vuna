@@ -97,6 +97,8 @@ pub(super) struct Settings {
     move_dir: Lenient<String>,
     /// Whether the original is moved after an export: the next export starts the same way.
     move_on: Lenient<bool>,
+    /// `false`: the original is moved at once after an export, with no window asking first.
+    move_ask: Lenient<bool>,
     /// The mask last set up ([`MaskLast`]).
     mask: Lenient<MaskLast>,
     /// The overlay last set up ([`OverlayLast`]).
@@ -333,6 +335,15 @@ impl Settings {
     /// Whether the last export moved the original afterwards (off when never chosen).
     pub fn move_on(&self) -> bool {
         self.move_on.0.unwrap_or(false)
+    }
+
+    /// Whether the move of the original is asked about first (yes when unset).
+    pub fn move_ask(&self) -> bool {
+        self.move_ask.0.unwrap_or(true)
+    }
+
+    pub fn set_move_ask(&mut self, ask: bool) {
+        self.move_ask.0 = (!ask).then_some(false);
     }
 
     pub fn set_move_on(&mut self, on: bool) {

@@ -324,6 +324,7 @@ pub(super) fn push_sheet(e: &mut Editor, st: &VideoEditState<'_>, detail: String
         p.map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default()
     };
+    st.set_move_ask(settings::Settings::load().move_ask());
     st.set_move_confirm_open(from.is_some());
     st.set_move_from(text(from).into());
     st.set_move_to(text(to).into());
@@ -749,10 +750,15 @@ impl App {
             };
             e.export.out_name = None;
         } else {
+            // 1: the folder of the export sheet; 2: the one chosen in the question itself,
+            // which then names the new place.
             settings::Settings::change(|s| {
                 s.set_move_dir(&dir);
                 s.set_move_on(true);
             });
+            if let Some((from, _)) = e.export.move_ask.clone() {
+                e.export.move_ask = Some((from.clone(), moved_to(&from, &dir)));
+            }
             e.export.move_to = Some(dir);
         }
         e.pushed.forget();
@@ -783,6 +789,16 @@ impl App {
                 let why = self.rename_error_text(&err);
                 self.say(Note::NotMoved(why));
             }
+        }
+        self.video_edit_sync();
+    }
+
+    /// "Ask before moving" on the sheet and "Don't ask again" in the question: off, the original
+    /// moves at once after an export that went well.
+    pub(super) fn video_edit_set_move_ask(&mut self, ask: bool) {
+        settings::Settings::change(|s| s.set_move_ask(ask));
+        if let Some(e) = self.front_editor_mut() {
+            e.pushed.forget();
         }
         self.video_edit_sync();
     }
