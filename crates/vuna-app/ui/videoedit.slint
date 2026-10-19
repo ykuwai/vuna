@@ -1051,7 +1051,7 @@ component TrimHandle inherits TouchArea {
     }
     Tip {
         hover: root.has-hover && !root.pressed;
-        text: root.edge == 1 ? @tr("Drag to trim the start") : @tr("Drag to trim the end");
+        text: root.edge == 1 ? @tr("Drag to trim the start") : @tr("Drag to trim the end, or past it to hold the last picture longer");
     }
 }
 
@@ -1285,6 +1285,7 @@ component EditStrip inherits Rectangle {
     if VideoTailState.has-tail: TailRegion {
         x: root.x-of(VideoTailState.video-end);
         width: max(0px, root.x-of(VideoEditState.duration) - root.x-of(VideoTailState.video-end));
+        held-width: VideoTailState.held-end > 0 ? max(0px, root.x-of(VideoTailState.held-end) - root.x-of(VideoTailState.video-end)) : 0px;
         y: 0;
         height: root.picture-h;
     }

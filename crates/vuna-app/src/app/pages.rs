@@ -967,12 +967,15 @@ mod carry_tests {
         let names: Vec<_> = new.page_folders.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["b", "a"], "largest first meanwhile");
         // The walk finds a changed: it grew. Its last step orders the tiles again.
-        assert!(new.set_totals(std::path::Path::new("/v/a"), Totals {
-            videos: 1,
-            bytes: 5000,
-            seconds: 1.0,
-            unknown: 0,
-        }));
+        assert!(new.set_totals(
+            std::path::Path::new("/v/a"),
+            Totals {
+                videos: 1,
+                bytes: 5000,
+                seconds: 1.0,
+                unknown: 0,
+            }
+        ));
         new.order_folders(FolderSort::Size);
         let names: Vec<_> = new.page_folders.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["a", "b"]);

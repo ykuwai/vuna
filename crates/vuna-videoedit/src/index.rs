@@ -155,9 +155,9 @@ pub struct MediaIndex {
 impl MediaIndex {
     /// Whether the file says where it was recorded (a container tag with a place in it).
     pub fn has_location(&self) -> bool {
-        self.tags.iter().any(|(k, v)| {
-            !v.trim().is_empty() && crate::ffmpeg::is_location_tag(k)
-        })
+        self.tags
+            .iter()
+            .any(|(k, v)| !v.trim().is_empty() && crate::ffmpeg::is_location_tag(k))
     }
 
     /// Builds the index from
@@ -505,9 +505,10 @@ stream_index=9|pts=1|dts=1|duration=1|size=1|pos=1|flags=K
         assert_eq!(ix.tags[1], ("title".to_string(), "T".to_string()));
         assert!(!ix.has_location(), "no place in these tags");
         let mut placed = ix.clone();
-        placed
-            .tags
-            .push(("com.apple.quicktime.location.ISO6709".into(), "+35.6+139.7/".into()));
+        placed.tags.push((
+            "com.apple.quicktime.location.ISO6709".into(),
+            "+35.6+139.7/".into(),
+        ));
         assert!(placed.has_location());
         placed.tags.last_mut().unwrap().1 = " ".into();
         assert!(!placed.has_location(), "an empty place is none");

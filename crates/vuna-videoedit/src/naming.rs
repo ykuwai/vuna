@@ -186,7 +186,10 @@ mod tests {
         assert_eq!(cut_file_name("旅_edit", "mkv", 2), "旅_edit (2).mkv");
         // Exports named with a space before, or with " cut", are recognised too.
         assert_eq!(cut_file_name("trip edit", "mp4", 1), "trip_edit.mp4");
-        assert_eq!(cut_file_name("trip edit (4)", "mp4", 2), "trip_edit (2).mp4");
+        assert_eq!(
+            cut_file_name("trip edit (4)", "mp4", 2),
+            "trip_edit (2).mp4"
+        );
         assert_eq!(cut_file_name("trip cut", "mp4", 1), "trip_edit.mp4");
         assert_eq!(cut_file_name("trip cut (4)", "mp4", 2), "trip_edit (2).mp4");
         assert_eq!(cut_file_name("trip cuts", "mp4", 1), "trip cuts_edit.mp4");

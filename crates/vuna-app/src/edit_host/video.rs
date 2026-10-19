@@ -956,7 +956,14 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_segments(ModelRc::new(VecModel::from(segments)));
     // Where the picture's lane can be taken to trim the ends.
     st.set_trim_start(e.edl.trim_bound(vuna_videoedit::TrimEdge::Start) as f32);
-    st.set_trim_end(e.edl.trim_bound(vuna_videoedit::TrimEdge::End) as f32);
+    // An end that is not trimmed is taken at the end of the held picture, to hold it longer.
+    let bound = e.edl.trim_bound(vuna_videoedit::TrimEdge::End);
+    let end_handle = if bound >= e.edl.duration() - 1e-6 {
+        e.edl.duration() + e.edl.hold()
+    } else {
+        bound
+    };
+    st.set_trim_end(end_handle as f32);
     st.set_mark_in(e.parts.mark_in.map_or(-1.0, |t| t as f32));
     st.set_range_start(e.parts.range.map_or(-1.0, |r| r.0 as f32));
     st.set_range_end(e.parts.range.map_or(-1.0, |r| r.1 as f32));

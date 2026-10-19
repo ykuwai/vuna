@@ -582,6 +582,11 @@ impl Editor {
             audio: sound::plan_audio(self),
             tail_mode: self.edl.tail_mode(),
             overlays: overlays::plan_overlays(self),
+            hold_until: if self.edl.hold() > 0.0 {
+                self.edl.duration() + self.edl.hold()
+            } else {
+                0.0
+            },
             ..PlanOptions::default()
         }
     }

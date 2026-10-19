@@ -37,7 +37,7 @@ pub(super) struct Tail {
     /// Where a running take is on the timeline, for the strip and for `at` when it stops.
     recording_at: Option<f64>,
     /// The end of the timeline the view last showed whole.
-    fitted: f64,
+    pub(super) fitted: f64,
 }
 
 /// The setting: what the picture shows after the end of the video.
@@ -112,7 +112,7 @@ impl Editor {
         // The view shows the whole timeline: it grows with the tail.
         let end = self.extent();
         let (a, b) = self.strip.view;
-        if (end - self.tail.fitted).abs() > 1e-9 {
+        if (end - self.tail.fitted).abs() > 1e-9 && self.parts.trimming.is_none() {
             if a <= 1e-9 && b >= self.tail.fitted - 1e-6 {
                 self.strip.view = (0.0, end);
             } else if b > end {
@@ -175,6 +175,12 @@ impl App {
         ui.global::<VideoEditState>().set_duration(extent as f32);
         st.set_video_end(video_end as f32);
         st.set_has_tail(extent > video_end + 1e-6);
+        st.set_hold(e.edl.hold() as f32);
+        st.set_held_end(if e.edl.hold() > 0.0 {
+            (video_end + e.edl.hold()) as f32
+        } else {
+            0.0
+        });
         let mode = e.edl.tail_mode();
         st.set_mode(mode_index(mode));
         st.set_black_now(black_now(mode, position, video_end, extent, e.frame));
@@ -204,6 +210,21 @@ impl App {
     }
 }
 
+impl App {
+    /// The sheet's field: how long the last picture is held after the end of the video, seconds
+    /// (0 lets go of it). One undo step.
+    fn set_tail_hold(&mut self, secs: f32) {
+        let secs = f64::from(secs);
+        if let Some(e) = self.front_editor_mut()
+            && !e.sound.recording()
+            && e.edl.set_hold(secs)
+        {
+            e.changed_keeping_range();
+        }
+        self.video_edit_sync();
+    }
+}
+
 fn mode_index(mode: TailMode) -> i32 {
     match mode {
         TailMode::Hold => 0,
@@ -216,6 +237,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<VideoTailState>();
     st.set_mode(mode_index(setting()));
     on!(app, st.on_set_mode, |a, i| a.set_tail_mode(i));
+    on!(app, st.on_set_hold, |a, v| a.set_tail_hold(v));
 }
 
 #[cfg(test)]

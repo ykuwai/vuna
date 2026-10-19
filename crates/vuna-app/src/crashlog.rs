@@ -54,7 +54,9 @@ fn entry(message: &str, place: &str, thread: &str, backtrace: &str) -> String {
 }
 
 fn append(path: &Path, text: &str) -> std::io::Result<()> {
-    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -93,7 +95,10 @@ pub fn install() {
             std::backtrace::Backtrace::force_capture().to_string()
         };
         let thread = std::thread::current();
-        let _ = append(&path, &entry(&message, &place, thread.name().unwrap_or("?"), &backtrace));
+        let _ = append(
+            &path,
+            &entry(&message, &place, thread.name().unwrap_or("?"), &backtrace),
+        );
     }));
 }
 

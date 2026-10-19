@@ -6000,6 +6000,10 @@ msgctxt "TailChoice"
 msgid "When recording runs past the end"
 msgstr "録音が動画の最後を超えたとき"
 
+msgctxt "TailChoice"
+msgid "Stretch the end by (seconds)"
+msgstr "最後を延ばす秒数"
+
 msgctxt "TailRegion"
 msgid "Past the end: black screen"
 msgstr "最後を超えた部分は黒い画面"
@@ -6372,6 +6376,10 @@ msgctxt "TrimHandle"
 msgid "Drag to trim the start"
 msgstr "ドラッグして冒頭を削る"
 
+msgctxt "TrimHandle"
+msgid "Drag to trim the end, or past it to hold the last picture longer"
+msgstr "ドラッグして末尾を削る。末尾より先へ引くと、最後の画面をその分だけ延ばす"
+
 
 msgctxt "ExportSheet"
 msgid "A copy is written as {0} in {1}. The original is never changed or overwritten."
@@ -6523,3 +6531,4 @@ msgstr "編集後をプレビュー(削除部分を飛ばし、編集した音�
 msgctxt "ShortcutState"
 msgid "Previous or next motion point of the chosen mask or overlay in the video editor (otherwise back or forward 1 minute)"
 msgstr "動画の編集で、選んだマスクやオーバーレイの前・次の動きの点へ (それ以外では 1 分戻る・進む)"
+

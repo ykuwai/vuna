@@ -175,9 +175,18 @@ mod tests {
     fn the_setting_decides_where_an_unforced_open_begins() {
         let saved = rec(600.0, Some(3600.0));
         let plan = |mode: ResumeMode, r: Option<&PlaybackRecord>| mode.plan(r);
-        let cont = ResumePlan { start: Some(600.0), offer: false };
-        let ask = ResumePlan { start: Some(600.0), offer: true };
-        let none = ResumePlan { start: None, offer: false };
+        let cont = ResumePlan {
+            start: Some(600.0),
+            offer: false,
+        };
+        let ask = ResumePlan {
+            start: Some(600.0),
+            offer: true,
+        };
+        let none = ResumePlan {
+            start: None,
+            offer: false,
+        };
         assert_eq!(plan(ResumeMode::Continue, Some(&saved)), cont);
         assert_eq!(plan(ResumeMode::Ask, Some(&saved)), ask);
         assert_eq!(plan(ResumeMode::Beginning, Some(&saved)), none);

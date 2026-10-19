@@ -97,6 +97,14 @@ impl Editor {
         let Some(edge) = self.parts.trimming else {
             return false;
         };
+        // The end of the picture dragged on past the end of the strip: the strip grows a little
+        // beyond the pointer, so the held picture can be taken as far as wanted.
+        if edge == vuna_videoedit::TrimEdge::End {
+            let (a, b) = self.strip.view;
+            if t > b - (b - a) * 0.03 && t > self.edl.duration() {
+                self.strip.view = (a, t + (t - a) * 0.15);
+            }
+        }
         if self.edl.trim_to(edge, t) {
             self.version += 1;
             self.pushed.forget();
@@ -116,6 +124,13 @@ impl Editor {
         } else {
             self.changed();
         }
+        // The strip made longer for the drag is fitted to the timeline again.
+        let (a, b) = self.strip.view;
+        let end = self.extent();
+        if b > end {
+            self.strip.view = (a.min(end), end);
+        }
+        self.tail.fitted = end;
         self.pushed.forget();
         true
     }
@@ -468,6 +483,30 @@ mod tests {
         // A drag without a press does nothing.
         assert!(!e.trim_drag(20.0));
         assert!(!e.end_trim());
+    }
+
+    #[test]
+    fn dragging_the_end_past_the_video_holds_the_last_picture_and_the_strip_follows() {
+        let mut e = editor();
+        e.index = Some(Arc::new(super::super::testing::video_index()));
+        e.strip.view = (0.0, 60.0);
+        e.tail.fitted = 60.0;
+        assert!(e.trim_press(2));
+        for t in [59.9, 62.0, 70.0] {
+            assert!(e.trim_drag(t));
+        }
+        assert!((e.edl.hold() - 10.0).abs() < 1e-9);
+        assert!(e.strip.view.1 > 70.0, "the strip grew past the pointer");
+        assert!(e.end_trim());
+        assert_eq!(e.edl.undo_steps(), 1);
+        assert!(
+            (e.strip.view.1 - 70.0).abs() < 1e-9,
+            "fitted: {:?}",
+            e.strip.view
+        );
+        assert_eq!(e.edl.kept_ranges(), vec![(0.0, 60.0)]);
+        assert!(e.undo_step());
+        assert_eq!(e.edl.hold(), 0.0);
     }
 
     #[test]

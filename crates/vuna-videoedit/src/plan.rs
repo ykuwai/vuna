@@ -115,6 +115,10 @@ pub struct PlanOptions {
     /// ([`crate::overlay::resolved`]): their stretches are made again with them drawn.
     #[serde(default)]
     pub overlays: Vec<OverlayClip>,
+    /// Where the picture is asked to be held until at least, media seconds (0: not asked): the
+    /// end of the video and the edit's hold ([`crate::EditList::hold`]).
+    #[serde(default)]
+    pub hold_until: f64,
 }
 
 impl Default for PlanOptions {
@@ -128,6 +132,7 @@ impl Default for PlanOptions {
             audio: None,
             tail_mode: TailMode::Hold,
             overlays: Vec::new(),
+            hold_until: 0.0,
         }
     }
 }

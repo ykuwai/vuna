@@ -147,7 +147,10 @@ impl App {
         // opens it all the same, and closes the others). The window's own two (the microphone
         // settings, a track's menu) it looks at live: they may close without a sync.
         let others = e.popovers_seen.iter().any(|p| {
-            !matches!(p, Popover::Volume | Popover::MicSettings | Popover::TrackMenu)
+            !matches!(
+                p,
+                Popover::Volume | Popover::MicSettings | Popover::TrackMenu
+            )
         });
         for p in closed {
             // The editor's part is closed already.

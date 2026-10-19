@@ -119,7 +119,11 @@ impl App {
             .overlay_video_live()
             .then(|| self.overlay_video.as_ref().map(|ov| ov.tab.id))
             .flatten();
-        cue_front(overlay, self.showing_home, self.tabs.get(self.active).map(|t| t.id))
+        cue_front(
+            overlay,
+            self.showing_home,
+            self.tabs.get(self.active).map(|t| t.id),
+        )
     }
 
     /// On every sync: the cue is about the video in front; when another tab or Home comes in
@@ -176,21 +180,35 @@ mod tests {
     /// Autoplay of the next video in a background tab leaves the front tab's cue up.
     #[test]
     fn an_open_behind_the_front_leaves_its_cue() {
-        assert!(!open_ends_cue(Some(5), Some(2), Some(2)), "autoplay in tab 5 behind tab 2");
-        assert!(open_ends_cue(Some(2), Some(2), Some(2)), "another video in the cue's tab");
+        assert!(
+            !open_ends_cue(Some(5), Some(2), Some(2)),
+            "autoplay in tab 5 behind tab 2"
+        );
+        assert!(
+            open_ends_cue(Some(2), Some(2), Some(2)),
+            "another video in the cue's tab"
+        );
         assert!(open_ends_cue(Some(2), Some(2), None));
-        assert!(open_ends_cue(Some(4), Some(7), Some(4)), "the cue's tab, gone behind");
+        assert!(
+            open_ends_cue(Some(4), Some(7), Some(4)),
+            "the cue's tab, gone behind"
+        );
         assert!(!open_ends_cue(None, Some(2), Some(2)));
     }
 
     #[test]
     fn seeking_playing_pausing_or_stepping_answers_the_cue() {
-        assert!(moves_playback(&PlayerCommand::Seek(SeekTarget::Absolute(3.0))));
+        assert!(moves_playback(&PlayerCommand::Seek(SeekTarget::Absolute(
+            3.0
+        ))));
         assert!(moves_playback(&PlayerCommand::TogglePause));
         assert!(moves_playback(&PlayerCommand::Play));
         assert!(moves_playback(&PlayerCommand::Pause));
         assert!(moves_playback(&PlayerCommand::FrameStep { forward: true }));
-        assert!(!moves_playback(&PlayerCommand::ToggleMute), "the sound is not the position");
+        assert!(
+            !moves_playback(&PlayerCommand::ToggleMute),
+            "the sound is not the position"
+        );
         assert!(!moves_playback(&PlayerCommand::ToggleSubtitle));
     }
 

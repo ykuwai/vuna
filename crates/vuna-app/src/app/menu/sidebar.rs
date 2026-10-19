@@ -28,7 +28,9 @@ impl App {
 
     /// A page was dropped in the sidebar (`index` is the insertion point in the list).
     pub fn sidebar_move(&mut self, id: i32, to_more: bool, index: i32) {
-        let Some(id) = NavId::from_code(id) else { return };
+        let Some(id) = NavId::from_code(id) else {
+            return;
+        };
         let mut layout = self.sidebar_layout();
         let index = usize::try_from(index).unwrap_or(0);
         if layout.move_to(id, to_more, index) {

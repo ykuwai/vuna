@@ -104,9 +104,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         vuna_core::seek_end::EndStop::from_index(choice)
     ));
     ui.set_resume_mode(prefs.borrow().resume_mode.to_index());
-    on!(app, ui.on_set_resume_mode, |a, choice| a.set_resume_mode(
-        vuna_core::ResumeMode::from_index(choice)
-    ));
+    on!(app, ui.on_set_resume_mode, |a, choice| a
+        .set_resume_mode(vuna_core::ResumeMode::from_index(choice)));
     let resume_note = ui.global::<crate::ResumeNote>();
     on!(app, resume_note.on_start_over, |a, tab| a.start_over(tab));
     ui.set_tabs_left(prefs.borrow().tabs_left);
