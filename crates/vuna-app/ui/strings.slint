@@ -270,6 +270,7 @@ export global Strings {
         return @tr("The saved edit could not be used. It was kept as {0}", name);
     }
     // After an export the original was moved to this folder (its edit with it), or could not be.
+    out property <string> edited-file-opened: @tr("Opened the edited file");
     public pure function original-moved(dir: string) -> string {
         return @tr("The original was moved to {0}, with its edit", dir);
     }

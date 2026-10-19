@@ -141,6 +141,12 @@ export global VideoEditState {
     // The question before the original moves: what moves, from and to.
     // The move of the original is asked about first (off: it moves at once).
     in property <bool> move-ask: true;
+    // The original goes to the trash instead (the sheet's second choice), and the new file is
+    // opened after an export.
+    in property <bool> trash-on;
+    callback set-trash(bool);
+    in property <bool> open-new: true;
+    callback set-open-result(bool);
     callback set-move-ask(bool);
     // In the question: another folder for the original.
     callback move-change();
@@ -455,7 +461,7 @@ component ExportSheet inherits Inspector {
     }
     // The advanced options, folded away until asked for (or while one is on).
     property <bool> more-open;
-    property <bool> more: root.more-open || VideoEditState.reencode-all || (VideoEditState.has-location && VideoEditState.strip-location) || VideoEditState.dest-kind != 0 || VideoEditState.out-named || VideoEditState.move-on || VideoEditState.out-problem != 0;
+    property <bool> more: root.more-open || VideoEditState.reencode-all || (VideoEditState.has-location && VideoEditState.strip-location) || VideoEditState.dest-kind != 0 || VideoEditState.out-named || VideoEditState.move-on || VideoEditState.trash-on || VideoEditState.out-problem != 0;
     // The settings are shown (nothing exported yet, or it failed or was stopped); the file is
     // made.
     property <bool> asking: VideoEditState.job == 0 || VideoEditState.job >= 4;
@@ -676,7 +682,23 @@ component ExportSheet inherits Inspector {
             VideoEditState.browse-move();
         }
     }
-    if root.asking && root.more && VideoEditState.move-on: AdvancedRow {
+    if root.asking && root.more: AdvancedRow {
+        title: @tr("After exporting, move the original to the trash");
+        explain: @tr("Only the original video goes to the trash (it can be put back from there), once the export went well. You are asked first.");
+        checked: VideoEditState.trash-on;
+        toggled => {
+            VideoEditState.set-trash(!VideoEditState.trash-on);
+        }
+    }
+    if root.asking && root.more: AdvancedRow {
+        title: @tr("Open the new file after exporting");
+        explain: @tr("The edited video opens in a tab of its own, to watch it at once. Turn it off to go on with the original.");
+        checked: VideoEditState.open-new;
+        toggled => {
+            VideoEditState.set-open-result(!VideoEditState.open-new);
+        }
+    }
+    if root.asking && root.more && (VideoEditState.move-on || VideoEditState.trash-on): AdvancedRow {
         title: @tr("Ask before moving the original");
         explain: @tr("A window shows where it goes and lets you change the folder. Turned off, the original moves at once.");
         checked: VideoEditState.move-ask;
@@ -888,12 +910,13 @@ export component ExportStopConfirm inherits ConfirmSheet {
 // starts on Keep it here, so Enter alone moves nothing.
 export component MoveOriginalConfirm inherits ConfirmSheet {
     card-width: 480px;
-    title: @tr("Move the original?");
+    title: VideoEditState.trash-on ? @tr("Move the original to the trash?") : @tr("Move the original?");
     close => {
         VideoEditState.move-no();
     }
     Text {
-        text: @tr("The original video moves, with its edit (its cuts and recordings). The new file stays where it was made. Nothing is deleted or replaced.");
+        text: VideoEditState.trash-on ? @tr("The original video goes to the trash, and can be put back from there. The new file stays where it was made.")
+            : @tr("The original video moves, with its edit (its cuts and recordings). The new file stays where it was made. Nothing is deleted or replaced.");
         color: Theme.text-muted;
         font-size: Theme.font-label;
         wrap: word-wrap;
@@ -914,7 +937,7 @@ export component MoveOriginalConfirm inherits ConfirmSheet {
                 wrap: word-wrap;
             }
         }
-        VerticalLayout {
+        if !VideoEditState.trash-on: VerticalLayout {
             spacing: 1px;
             Text {
                 text: @tr("To");
@@ -966,7 +989,7 @@ export component MoveOriginalConfirm inherits ConfirmSheet {
             kind: PillKind.filled;
             font-weight: 500;
             dim-disabled: true;
-            text: @tr("Move");
+            text: VideoEditState.trash-on ? @tr("Move to the trash") : @tr("Move");
             enabled: root.armed;
             clicked => {
                 VideoEditState.move-yes();
