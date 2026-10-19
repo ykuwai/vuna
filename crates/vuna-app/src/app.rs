@@ -31,6 +31,7 @@ mod open;
 mod overlay_video;
 mod pages;
 mod palette;
+mod paste;
 mod panel_order;
 mod photo_favorite;
 mod photo_info;

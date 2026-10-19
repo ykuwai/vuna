@@ -5455,6 +5455,14 @@ msgctxt "StartScreen"
 msgid "Video editing"
 msgstr "動画の編集"
 
+msgctxt "StartScreen"
+msgid "Paste from the clipboard"
+msgstr "クリップボードから貼り付け"
+
+msgctxt "StartScreen"
+msgid "Opens the picture or video whose path is on the clipboard, or shows the picture that is on it"
+msgstr "クリップボードにあるパスの画像や動画を開きます。画像そのものがあれば、その画像を表示します"
+
 msgctxt "Strings"
 msgid "Video editing"
 msgstr "動画の編集"
@@ -6632,6 +6640,22 @@ msgstr "画像"
 msgctxt "Strings"
 msgid "Opened the edited file"
 msgstr "編集後のファイルを開きました"
+
+msgctxt "Strings"
+msgid "The clipboard holds no picture and no path to a file"
+msgstr "クリップボードに、画像もファイルのパスもありません"
+
+msgctxt "Strings"
+msgid "The clipboard holds a path, but not to a picture or a video"
+msgstr "クリップボードのパスは、画像や動画のものではありません"
+
+msgctxt "Strings"
+msgid "The picture on the clipboard could not be shown"
+msgstr "クリップボードの画像を表示できませんでした"
+
+msgctxt "Strings"
+msgid "Showing the picture on the clipboard"
+msgstr "クリップボードの画像を表示しています"
 
 
 msgctxt "EditStrip"
