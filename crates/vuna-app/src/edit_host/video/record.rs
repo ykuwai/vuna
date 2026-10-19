@@ -95,6 +95,8 @@ pub(super) enum PlayerStep {
 
 /// How a take ended.
 #[derive(Debug)]
+// (One of these exists at a time, at the end of a take: a boxed clip would only add noise.)
+#[allow(clippy::large_enum_variant)]
 pub(super) enum Ended {
     /// A clip to put on the timeline. `warning`: the microphone went away during the take, or
     /// writing stopped early (the file holds what came before); `gaps`: seconds of silence put

@@ -352,15 +352,12 @@ impl Editor {
         if !done {
             return;
         }
-        match which {
-            field::POP_SENSITIVITY => {
-                self.sound.fx.sensitivity = value.clamp(0.0, 1.0);
-                // Fewer or more plosives are marked: the places are searched again in the
-                // reading that is kept.
-                self.fx_refilter(target);
-                return;
-            }
-            _ => {}
+        if which == field::POP_SENSITIVITY {
+            self.sound.fx.sensitivity = value.clamp(0.0, 1.0);
+            // Fewer or more plosives are marked: the places are searched again in the reading
+            // that is kept.
+            self.fx_refilter(target);
+            return;
         }
         self.fx_edit(target, |fx| match which {
             field::THRESHOLD => {

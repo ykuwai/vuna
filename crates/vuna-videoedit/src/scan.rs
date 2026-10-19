@@ -293,7 +293,7 @@ fn find_noise(full: &[f32]) -> Option<NoiseEstimate> {
         }
         let mean = sum / NOISE_HOPS as f32;
         // A window with digital silence in it is no noise.
-        let silent = power[i..i + NOISE_HOPS].iter().any(|p| *p == 0.0);
+        let silent = power[i..i + NOISE_HOPS].contains(&0.0);
         if !silent && best.is_none_or(|(_, m)| mean < m) {
             best = Some((i, mean));
         }

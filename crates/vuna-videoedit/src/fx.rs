@@ -349,7 +349,7 @@ impl AudioFx {
         let mut g = String::new();
         let mut cur = input.to_string();
         let mut step = 0usize;
-        let mut label = |step: &mut usize| {
+        let label = |step: &mut usize| {
             *step += 1;
             format!("{tag}f{step}")
         };
