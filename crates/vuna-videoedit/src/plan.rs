@@ -207,6 +207,10 @@ pub struct AudioMix {
     /// (`pan`), not 3 dB down as ffmpeg's upmix would put them.
     #[serde(default)]
     pub mono_clips: Vec<PathBuf>,
+    /// How many samples the noise filter delays what it makes at `rate`, filled in by the backend
+    /// when a layer uses it (0: none or unknown).
+    #[serde(default)]
+    pub fx_latency: u32,
     /// Keep the sum below -1 dBFS with a limiter where layers playing together (or a gain above
     /// 0 dB) can go over full scale. On for every planned mix; with nothing that can go over,
     /// no limiter is put in and the sound stays sample exact.
@@ -265,6 +269,7 @@ impl AudioMix {
             start_secs: index.start_secs,
             cuts,
             mono_clips: Vec::new(),
+            fx_latency: 0,
             limit: true,
         }
     }

@@ -20,6 +20,7 @@
 //! object that kills it when vuna exits, however it exits.
 
 mod command;
+mod fx;
 
 pub(crate) use command::is_location_tag;
 mod locate;
@@ -450,6 +451,7 @@ impl Ffmpeg {
             }
             self.check_mix(mix)?;
             mix.mono_clips = self.mono_files(mix, cancel);
+            mix.fx_latency = self.fx_latency(mix, cancel);
         }
         if let Some(o) = plan.overlays.iter().find(|o| !o.file.is_file()) {
             return Err(ExportError::OverlayMissing(o.file.clone()));
