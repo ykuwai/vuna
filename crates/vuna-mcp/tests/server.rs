@@ -186,6 +186,18 @@ impl Host for MockHost {
         })
     }
 
+    fn edit(
+        &self,
+        tab: Option<TabId>,
+        op: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        if op == "refuse" {
+            return Err("no".into());
+        }
+        Ok(json!({ "op": op, "tab": tab, "args": args }))
+    }
+
     fn search(
         &self,
         query: &str,
@@ -323,6 +335,17 @@ async fn tools_over_mcp() {
         "list_bookmarks",
         "add_bookmark",
         "search_library",
+        "edit_status",
+        "edit_open",
+        "edit_cut",
+        "edit_keep_only",
+        "edit_split",
+        "edit_undo",
+        "edit_redo",
+        "edit_set_sound",
+        "edit_sound_fix",
+        "edit_add_mask",
+        "edit_export",
     ]
     .into_iter()
     .map(String::from)
@@ -759,4 +782,34 @@ async fn refused_while_turned_off() {
     host.refused.store(false, Ordering::SeqCst);
     ok_json(&call(&client, "get_status", json!({})).await);
     let _ = client.cancel().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_edit_tools_reach_the_host_with_their_arguments() {
+    let (_host, handle) = start();
+    let client = connect(handle.port()).await;
+
+    let out = ok_json(&call(&client, "edit_status", json!({})).await);
+    assert_eq!(out["op"], "status");
+    let out = ok_json(&call(&client, "edit_cut", json!({ "ranges": [{ "start": 1.5, "end": 4.0 }], "tab": 3 })).await);
+    assert_eq!(out["op"], "cut");
+    assert_eq!(out["tab"], 3);
+    assert_eq!(out["args"]["ranges"][0]["end"], 4.0);
+    let out = ok_json(
+        &call(
+            &client,
+            "edit_sound_fix",
+            json!({ "target": "original", "compressor": { "preset": "voice" }, "off": ["noise"] }),
+        )
+        .await,
+    );
+    assert_eq!(out["args"]["compressor"]["preset"], "voice");
+    assert_eq!(out["args"]["off"][0], "noise");
+    assert_eq!(out["args"]["noise"], serde_json::Value::Null);
+
+    // Arguments that make no sense are refused before the host is asked.
+    let none = call(&client, "edit_cut", json!({ "ranges": [] })).await;
+    assert_eq!(none.is_error, Some(true));
+    let nothing = call(&client, "edit_set_sound", json!({ "target": "original" })).await;
+    assert_eq!(nothing.is_error, Some(true));
 }

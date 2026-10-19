@@ -166,6 +166,18 @@ pub trait Host: Send + Sync + 'static {
         limit: usize,
         options: &SearchOptions,
     ) -> Result<Vec<SearchHit>, String>;
+    /// One step of the video editor (the `edit_*` tools): the operation by name, its arguments
+    /// as the tool checked them, and the answer as JSON. The editor works on the video of the
+    /// tab named (the one in front without a name). The default refuses: a build without the
+    /// editor has none.
+    fn edit(
+        &self,
+        _tab: Option<TabId>,
+        _op: &str,
+        _args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        Err("video editing is not available in this build of vuna".into())
+    }
 }
 
 #[derive(Debug, Clone)]

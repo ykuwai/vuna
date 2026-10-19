@@ -23,6 +23,7 @@ use slint::{Color, ComponentHandle};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use vuna_videoedit::keyframe::MaskKey;
 use vuna_videoedit::lane;
 use vuna_videoedit::mask::{self, Mask, MaskKind, MaskShape, Rect};
 use vuna_videoedit::{CancelFlag, MediaIndex};
@@ -348,6 +349,41 @@ impl Editor {
             true
         });
         self.choose(Kind::Mask, Some(id));
+        id
+    }
+
+    /// A mask made for the assistant: a mosaic (or blur) over the rectangle `r` (fractions of the
+    /// picture) from `start` to `end`. Returns its id.
+    pub(super) fn mcp_add_mask(&mut self, start: f64, end: f64, r: Rect, blur: bool) -> u64 {
+        let height = self
+            .index
+            .as_deref()
+            .and_then(picture_of)
+            .map_or(720.0, |(p, _)| f64::from(p.display_size().1));
+        let duration = self.edl.duration();
+        let mut m = new_mask(self.edl.masks(), start, duration, height);
+        let short = short_side(self);
+        // A middling strength, as the slider's middle gives it.
+        m.kind = if blur {
+            MaskKind::Blur {
+                sigma: strength_value(&MaskKind::Blur { sigma: 0.0 }, 0.5, short),
+            }
+        } else {
+            MaskKind::Mosaic {
+                block: strength_value(&MaskKind::Mosaic { block: 0.0 }, 0.5, short),
+            }
+        };
+        let (start, end) = (start.clamp(0.0, duration), end.clamp(0.0, duration));
+        m.start = start.min(end);
+        m.end = end.max(start);
+        m.keyframes = vec![MaskKey::at(m.start, r.clamped())];
+        m.lane = lane::free_lane(self.edl.masks(), (m.start, m.end), 0, None);
+        m.normalise();
+        let id = m.id;
+        self.edit_layers(Kind::Mask, |l| {
+            l.masks.push(m);
+            true
+        });
         id
     }
 
