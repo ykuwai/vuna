@@ -141,6 +141,7 @@ named_enum! {
         EditInvert = "edit-invert",
         EditStartHere = "edit-start-here",
         EditEndHere = "edit-end-here",
+        EditPaste = "edit-paste",
         EditUndo = "edit-undo",
         EditRedo = "edit-redo",
         EditPreview = "edit-preview",
@@ -347,6 +348,7 @@ impl Action {
             | A::EditInvert
             | A::EditStartHere
             | A::EditEndHere
+            | A::EditPaste
             | A::EditUndo
             | A::EditRedo
             | A::EditPreview
@@ -495,6 +497,7 @@ impl Action {
             | A::EditInvert
             | A::EditStartHere
             | A::EditEndHere
+            | A::EditPaste
             | A::EditUndo
             | A::EditRedo
             | A::EditPreview
@@ -704,6 +707,7 @@ impl Action {
             A::EditSplit => &["X"],
             A::EditStartHere => &["I"],
             A::EditEndHere => &["O"],
+            A::EditPaste => &["Mod+V"],
             A::EditUndo => &["Mod+Z"],
             A::EditRedo if mac => &["Mod+Shift+Z"],
             A::EditRedo => &["Mod+Shift+Z", "Mod+Y"],

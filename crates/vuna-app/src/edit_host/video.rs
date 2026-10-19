@@ -23,6 +23,7 @@ macro_rules! on {
 }
 
 mod arrange;
+mod clipboard;
 mod close_ask;
 mod page;
 

@@ -373,8 +373,21 @@ fn clip_rows(e: &mut Editor) -> Vec<EditClip> {
                     made
                 }
             };
-            // Scaled where a region of its track turns it down or up (none in a silent one).
+            // On the video's own scale: the same height means the same loudness. (A recording
+            // made loud and the video's quiet sound would otherwise both fill their lanes.)
             let mut bars = outline.unwrap_or_default();
+            if let (Some(video), Some(PeakLoad::Ready(own))) = (
+                e.strip.wave.peaks.as_deref(),
+                e.sound.peaks.get(&file).map(|p| match &*p.locked() {
+                    PeakLoad::Ready(p) => PeakLoad::Ready(p.clone()),
+                    PeakLoad::Loading => PeakLoad::Loading,
+                    PeakLoad::None => PeakLoad::None,
+                }),
+            ) {
+                let k = own.bar_factor(video);
+                bars.iter_mut().for_each(|v| *v *= k);
+            }
+            // Scaled where a region of its track turns it down or up (none in a silent one).
             under_regions(
                 &mut bars,
                 (c.at, c.end()),
@@ -448,7 +461,13 @@ pub(super) fn generation(e: &Editor) -> u64 {
         .values()
         .filter(|p| matches!(*p.locked(), PeakLoad::Ready(_)))
         .count() as u64;
-    e.sound.stamp.wrapping_mul(31).wrapping_add(ready)
+    // The clips' bars are drawn on the video's scale: they change when its peaks come in.
+    let video = u64::from(e.strip.wave.peaks.is_some());
+    e.sound
+        .stamp
+        .wrapping_mul(31)
+        .wrapping_add(ready)
+        .wrapping_add(video << 40)
 }
 
 /// How often the growing take gets a new bar (and the window a new picture of it).
@@ -712,6 +731,8 @@ impl App {
         let mut stale: Option<PathBuf> = None;
         match e.preview_sound() {
             PreviewSound::Attach(file) => {
+                e.sound.preview.attached_timeline = e.mix_timeline_of(&file);
+                e.sound.preview.live = None;
                 e.sound.preview.attached = Some((restore_aid, file.clone()));
                 e.sound.preview.attached_at = Some(Instant::now());
                 attach = Some(Some(file));
@@ -730,6 +751,8 @@ impl App {
                     aid
                 });
                 restore = original;
+                e.sound.preview.attached_timeline = e.mix_timeline_of(&file);
+                e.sound.preview.live = None;
                 e.sound.preview.attached = Some((original, file.clone()));
                 e.sound.preview.attached_at = Some(Instant::now());
                 attach = Some(Some(file));
@@ -747,6 +770,8 @@ impl App {
             }
             PreviewSound::Idle => {}
             PreviewSound::Detach(original, file) => {
+                e.sound.preview.live = None;
+                e.sound.preview.attached_timeline = None;
                 attach = Some(None);
                 restore = original;
                 // A mix that was already replaced by a newer one is of no use any more.
@@ -787,6 +812,15 @@ impl App {
             {
                 // The player could not take it now (waking up): attached on a later sync.
                 e.sound.preview.attached = None;
+            }
+        }
+        // A part of the sound turned by the volume slider is heard at once, before the mix
+        // that holds it is made.
+        if let Some(e) = self.front_editor_mut() {
+            let want = preview::live_filter(e.sound.preview.live);
+            if want != e.sound.preview.live_sent {
+                e.sound.preview.live_sent = want.clone();
+                self.tab().set_audio_filter(&want);
             }
         }
         if let Some(old) = stale {

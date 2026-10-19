@@ -600,6 +600,9 @@ pub(super) fn wire(ui: &crate::AppWindow, app: &std::rc::Rc<std::cell::RefCell<A
     on!(app, st.on_move_time, |a, k, id, dt, lane| {
         a.lane_change(kind(k), id as u64, Op::MoveTime(f64::from(dt), lane))
     });
+    on!(app, st.on_copy, |a| {
+        a.video_edit_copy_track();
+    });
     on!(app, st.on_set_span, |a, k, id, start, end| {
         a.lane_change(
             kind(k),

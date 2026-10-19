@@ -1423,6 +1423,21 @@ component EditStrip inherits Rectangle {
     // 0 nothing, 1 moving the playhead (pressed on the ruler along the top), 2 dragging a range.
     property <int> drag;
     property <float> drag-from;
+    // While a range (or the playhead) is dragged to the edge of the strip or past it, the strip
+    // scrolls by itself, faster the further the pointer is out, and the drag goes on with it.
+    Timer {
+        interval: 30ms;
+        running: ta.pressed && (root.drag == 1 || root.drag == 2) && (ta.mouse-x < 28px || ta.mouse-x > root.width - 28px);
+        triggered => {
+            let over = ta.mouse-x < 28px ? ta.mouse-x - 28px : ta.mouse-x - (root.width - 28px);
+            VideoEditState.scroll(clamp(over / max(1px, root.width) * 0.12, -0.04, 0.04));
+            if root.drag == 1 {
+                VideoEditState.scrub(root.t-of(ta.mouse-x));
+            } else {
+                VideoEditState.range(root.drag-from, root.t-of(ta.mouse-x));
+            }
+        }
+    }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         pointer-event(e) => {
@@ -1474,7 +1489,7 @@ component EditStrip inherits Rectangle {
                 return accept;
             }
             if e.modifiers.control || e.modifiers.meta {
-                VideoEditState.zoom(e.delta-y > 0 ? 0.8 : 1.25, clamp(self.mouse-x / max(1px, root.width), 0, 1));
+                VideoEditState.zoom(clamp(Math.exp(-e.delta-y / 1px * 0.0016), 0.8, 1.25), clamp(self.mouse-x / max(1px, root.width), 0, 1));
             } else {
                 VideoEditState.scroll((e.delta-x != 0 ? -e.delta-x : -e.delta-y) / max(1px, root.width) * 0.5);
             }
@@ -1760,26 +1775,6 @@ export component EditPanel inherits Rectangle {
                 KeyFocus.focus();
             }
         }
-        // A mask over part of the picture, from the playhead (masks.slint).
-        Tool {
-            icon: Icons.mask-mosaic;
-            tip: @tr("Hide part of the picture");
-            enabled: VideoEditState.ready;
-            clicked => {
-                MaskState.add();
-                KeyFocus.focus();
-            }
-        }
-        // A zoom: the picture magnified on one part of it, from the playhead (masks.slint).
-        Tool {
-            icon: Icons.zoom-in;
-            tip: @tr("Zoom in on part of the picture");
-            enabled: VideoEditState.ready;
-            clicked => {
-                MaskState.add-zoom();
-                KeyFocus.focus();
-            }
-        }
         Rectangle {
             width: 10px;
             ToolDivider { }
@@ -1853,6 +1848,26 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 OverlayState.add-text();
+                KeyFocus.focus();
+            }
+        }
+        // A mask over part of the picture, from the playhead (masks.slint).
+        Tool {
+            icon: Icons.mask-mosaic;
+            tip: @tr("Hide part of the picture");
+            enabled: VideoEditState.ready;
+            clicked => {
+                MaskState.add();
+                KeyFocus.focus();
+            }
+        }
+        // A zoom: the picture magnified on one part of it, from the playhead (masks.slint).
+        Tool {
+            icon: Icons.zoom-in;
+            tip: @tr("Zoom in on part of the picture");
+            enabled: VideoEditState.ready;
+            clicked => {
+                MaskState.add-zoom();
                 KeyFocus.focus();
             }
         }

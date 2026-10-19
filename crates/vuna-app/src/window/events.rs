@@ -17,6 +17,9 @@ use std::time::Duration;
 /// The window counts as being resized until this long after its last size change.
 const RESIZE_SETTLE: Duration = Duration::from_millis(150);
 
+/// The least time between two zoom steps of the Ctrl wheel.
+const ZOOM_STEP_GAP: std::time::Duration = std::time::Duration::from_millis(160);
+
 /// After we hand a move/resize to the window manager, it owns the pointer and our window never
 /// sees the button release. Slint would keep the title bar's touch area "pressed" and route every
 /// later click to it (the window then felt stuck in drag mode). Tell Slint the button went up,
@@ -91,6 +94,10 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
     let cursor = drag_out_cursor(ui.as_weak());
     let trace_flush = slint::Timer::default();
     let zoom_modifier = Cell::new(false);
+    // The wheel turns that has not made a zoom step yet, and when the last step was made: a
+    // mouse that sends many turns for one notch makes one step, not a jump to 300 %.
+    let wheel_turns = Cell::new(0.0f64);
+    let wheel_step_at: Cell<Option<std::time::Instant>> = Cell::new(None);
     ui.window().on_winit_window_event(move |window, event| {
         use winit::event::WindowEvent as E;
         if let EventResult::PreventDefault = pacer.on_window_event(window, event) {
@@ -179,14 +186,35 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
                 zoom_modifier.set(m.state().control_key() || m.state().super_key())
             }
             E::MouseWheel { delta, .. } if zoom_modifier.get() => {
+                // Over the video editor's strip the wheel zooms the strip (its own handler),
+                // not the window.
+                if app
+                    .try_borrow()
+                    .is_ok_and(|a| a.video_edit_pointer_on_band())
+                {
+                    return EventResult::Propagate;
+                }
+                // A notch is a turn of 1 (a line); pixels are 40 to the line.
                 let y = match delta {
                     winit::event::MouseScrollDelta::LineDelta(_, y) => *y as f64,
-                    winit::event::MouseScrollDelta::PixelDelta(p) => p.y,
+                    winit::event::MouseScrollDelta::PixelDelta(p) => p.y / 40.0,
                 };
-                if y != 0.0
+                // Turns the other way start again; a step needs a whole turn, and the steps
+                // are at least [`ZOOM_STEP_GAP`] apart.
+                if y * wheel_turns.get() < 0.0 {
+                    wheel_turns.set(0.0);
+                }
+                wheel_turns.set(wheel_turns.get() + y);
+                let ready = wheel_step_at
+                    .get()
+                    .is_none_or(|at| at.elapsed() >= ZOOM_STEP_GAP);
+                if wheel_turns.get().abs() >= 1.0
+                    && ready
                     && let Ok(mut app) = app.try_borrow_mut()
                 {
-                    app.zoom_or_thumbs(if y > 0.0 { 1 } else { -1 });
+                    app.zoom_or_thumbs(if wheel_turns.get() > 0.0 { 1 } else { -1 });
+                    wheel_turns.set(0.0);
+                    wheel_step_at.set(Some(std::time::Instant::now()));
                 }
                 return EventResult::PreventDefault;
             }

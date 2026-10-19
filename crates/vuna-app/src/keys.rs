@@ -433,6 +433,10 @@ fn perform(app: &mut App, action: Action) {
         }
         // Text fields take their own Ctrl+C before it gets here. On a photo it copies the photo.
         A::CopyFrame => {
+            // In the video editor a chosen mask, zoom or overlay is copied instead.
+            if app.video_editing() && app.video_edit_copy_track() {
+                return;
+            }
             if ctx_of(app).has_media {
                 app.copy_frame();
             } else if app.viewer_front() {
@@ -526,6 +530,7 @@ fn perform(app: &mut App, action: Action) {
         A::EditInvert => app.video_edit_key(EditKey::Invert),
         A::EditStartHere => app.video_edit_key(EditKey::StartHere),
         A::EditEndHere => app.video_edit_key(EditKey::EndHere),
+        A::EditPaste => app.video_edit_paste(),
         A::EditUndo => app.video_edit_key(EditKey::Undo),
         A::EditRedo => app.video_edit_key(EditKey::Redo),
         A::EditPreview => app.video_edit_key(EditKey::Preview),

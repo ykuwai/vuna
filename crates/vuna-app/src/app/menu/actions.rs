@@ -170,6 +170,13 @@ impl App {
                     self.reveal(&p);
                 }
             }
+            // The folder the file is in, as a page of the app (a video that plays goes back to
+            // the pages).
+            (MenuAction::ShowInFolder, _) => {
+                if let Some(dir) = path.as_deref().and_then(std::path::Path::parent) {
+                    self.show_page(crate::home::Page::Folder(dir.to_path_buf()));
+                }
+            }
             // A card or row of a list: its title turns into the field, in place. Where there is
             // nothing to edit in place (the playing video, a tab, a photo tile) the menu itself
             // shows the field.
@@ -522,6 +529,7 @@ impl App {
             (MenuAction::Cast, Target::Video { .. }) => self.toggle_cast(),
             (MenuAction::CopyFrame, Target::Video { .. }) => self.copy_frame(),
             (MenuAction::SaveFrame, Target::Video { .. }) => self.save_frame(),
+            (MenuAction::EditPaste, Target::EditStrip) => self.video_edit_paste(),
             (act, Target::EditStrip) => {
                 use crate::edit_host::EditKey;
                 let key = match act {

@@ -268,3 +268,42 @@ fn clearing_either_way_lets_go_of_copy_back_decoding() {
     );
     assert_eq!(mpv.get_property::<String>("vf").unwrap_or_default(), "");
 }
+
+/// Frame steps forward and back under the masks' filter (as when a mask is placed frame by
+/// frame), on a clip with a long GOP: nothing crashes, the filter stays, the picture is drawn.
+#[test]
+fn stepping_back_and_forth_under_a_masks_filter_keeps_the_player_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip = dir.path().join("clip.mp4");
+    if !make_clip(&clip) {
+        vuna_core::tools_missing("no ffmpeg to make the clip");
+        return;
+    }
+    let player = crate::test_support::headless(true);
+    let mpv = player.mpv();
+    mpv.set_property("hwdec", "videotoolbox").expect("hwdec");
+    crate::test_support::open_paused(&player, &clip, Some(2.0));
+    let mut m = Mask::new(
+        1,
+        MaskKind::Mosaic { block: 20.0 },
+        0.0,
+        6.0,
+        Rect::new(0.2, 0.2, 0.3, 0.3),
+    );
+    m.keyframes.push(vuna_videoedit::mask::MaskKey::at(
+        5.0,
+        Rect::new(0.5, 0.4, 0.3, 0.3),
+    ));
+    shown(&player, &vf_of(&m), "the mosaic", |_| true);
+    for round in 0..60 {
+        for forward in [true, true, false, false, false, true, false] {
+            player.apply(PlayerCommand::FrameStep { forward });
+            std::thread::sleep(Duration::from_millis(if round % 3 == 0 { 0 } else { 25 }));
+        }
+        if round % 10 == 0 {
+            let _ = grab(&player, false);
+        }
+    }
+    assert!(wait_until(|| player.video_filter_status().ok()));
+    assert!(grab(&player, false).is_some(), "still draws");
+}

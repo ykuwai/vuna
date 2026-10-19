@@ -745,6 +745,15 @@ impl Player {
         }
     }
 
+    /// Sets mpv's audio filter chain (`af`), in mpv's own syntax; empty takes it off. For the
+    /// video editor, which turns a part of the edited sound up or down while its volume slider
+    /// moves, before the sound is made again.
+    pub fn set_audio_filter(&self, filters: &str) {
+        if let Err(e) = self.set_async("af", filters) {
+            tracing::warn!("audio filter not set: {e}");
+        }
+    }
+
     /// Loads an external subtitle file into the current video again (selected or not), leaving
     /// subtitle visibility as it is.
     pub fn restore_subtitle(&self, path: &Path, select: bool) {

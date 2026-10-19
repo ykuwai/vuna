@@ -36,6 +36,15 @@ pub(in crate::edit_host::video) struct Preview {
     pub(in crate::edit_host::video) attached: Option<(Option<i64>, PathBuf)>,
     /// When the mix was given to the player (see [`mix_check`]).
     pub(in crate::edit_host::video) attached_at: Option<Instant>,
+    /// The timeline the attached mix was made from: what its sound already holds.
+    pub(in crate::edit_host::video) attached_timeline: Option<AudioTimeline>,
+    /// A part of the playing mix turned up or down by the volume slider before the mix is made
+    /// again: where it starts and ends (media seconds) and by how many decibels. The player
+    /// applies it as an audio filter, so the slider is heard as it moves; a new mix, which
+    /// holds the gain itself, takes it away.
+    pub(in crate::edit_host::video) live: Option<(f64, f64, f64)>,
+    /// The audio filter the player was last given for it.
+    pub(in crate::edit_host::video) live_sent: String,
     /// The preview waits for its sound before it plays.
     pub(in crate::edit_host::video) waiting: bool,
     /// The timeline whose render failed: it is not made again (that would start ffmpeg on
@@ -72,6 +81,47 @@ pub(in crate::edit_host::video) fn mix_check(
     match audio().filter(|t| t.external).map(|t| t.id).max() {
         Some(id) => MixCheck::Reselect(id),
         None => MixCheck::Readd,
+    }
+}
+
+/// mpv's audio filter for a part of the sound turned `db` decibels between `from` and `to`
+/// seconds (empty for none), in mpv's own quoting.
+pub(in crate::edit_host::video) fn live_filter(live: Option<(f64, f64, f64)>) -> String {
+    match live {
+        Some((from, to, db)) => {
+            let graph = format!("volume=volume={db:.2}dB:enable='between(t,{from:.3},{to:.3})'");
+            format!("@vunalive:lavfi=graph=%{}%{graph}", graph.len())
+        }
+        None => String::new(),
+    }
+}
+
+impl Editor {
+    /// The volume popover's sound as it differs from what the playing mix holds, so the slider
+    /// is heard while it moves (only for a clip or a gain region, which are one part of the
+    /// mix; the original and a track are heard once the mix is made again).
+    pub(in crate::edit_host::video) fn update_live_gain(&mut self) {
+        self.sound.preview.live = self.live_gain();
+    }
+
+    fn live_gain(&self) -> Option<(f64, f64, f64)> {
+        self.sound.preview.attached.as_ref()?;
+        let base = self.sound.preview.attached_timeline.as_ref()?;
+        let a = self.edl.audio();
+        let (span, now, was) = match self.sound.volume? {
+            super::volume::VolumeOf::Clip(id) => {
+                let (c, b) = (a.clip(id)?, base.clip(id)?);
+                ((c.at, c.end()), c.gain_db, b.gain_db)
+            }
+            super::volume::VolumeOf::Region(id) => {
+                let (_, r) = a.region(id)?;
+                let was = base.region(id).map_or(0.0, |(_, r)| r.gain_db);
+                ((r.start, r.end), r.gain_db, was)
+            }
+            _ => return None,
+        };
+        let db = now - was;
+        (db.abs() > 0.01 && span.1 > span.0).then_some((span.0, span.1, db))
     }
 }
 
@@ -259,6 +309,19 @@ impl Editor {
         });
     }
 
+    /// The timeline the mix in `file` was made from, while it is the newest one.
+    pub(in crate::edit_host::video) fn mix_timeline_of(
+        &self,
+        file: &Path,
+    ) -> Option<AudioTimeline> {
+        self.sound
+            .preview
+            .ready
+            .as_ref()
+            .filter(|(_, p)| p == file)
+            .map(|(t, _)| t.clone())
+    }
+
     /// The rendered mix of the current sound, when it is ready.
     pub(in crate::edit_host::video) fn mix_file(&self) -> Option<PathBuf> {
         let timeline = plan_audio(self)?;
@@ -443,5 +506,61 @@ mod mix_check_tests {
             PreviewSound::Attach(mix),
             "the same sync adds the mix again"
         );
+    }
+}
+
+#[cfg(test)]
+mod live_gain_tests {
+    use super::super::super::testing::editor;
+    use super::super::volume::VolumeOf;
+    use super::*;
+    use vuna_videoedit::{AudioClip, ClipKind};
+
+    #[test]
+    fn a_volume_moved_while_the_mix_plays_is_a_filter_on_its_part_until_the_new_mix_comes() {
+        let mut e = editor();
+        let mut id = 0;
+        e.edl.edit_audio(|a| {
+            id = a.add(AudioClip::new("t.wav", 4.0, 10.0, ClipKind::Recording));
+            true
+        });
+        // Nothing plays: nothing to turn.
+        e.sound.volume = Some(VolumeOf::Clip(id));
+        e.update_live_gain();
+        assert_eq!(e.sound.preview.live, None);
+        // The mix that plays holds the clip at 0 dB.
+        e.sound.preview.attached = Some((None, PathBuf::from("/cache/mix.wav")));
+        e.sound.preview.attached_timeline = Some(e.edl.audio().clone());
+        e.edl.untracked().audio.set_gain(id, -6.0);
+        e.update_live_gain();
+        let (from, to, db) = e.sound.preview.live.expect("turned");
+        assert!((from - 10.0).abs() < 1e-9 && (to - 14.0).abs() < 1e-9 && (db + 6.0).abs() < 1e-9);
+        let f = live_filter(e.sound.preview.live);
+        assert!(f.starts_with("@vunalive:lavfi=graph=%"), "{f}");
+        assert!(
+            f.contains("volume=volume=-6.00dB:enable='between(t,10.000,14.000)'"),
+            "{f}"
+        );
+        // Back to what the mix holds: no filter.
+        e.edl.untracked().audio.set_gain(id, 0.0);
+        e.update_live_gain();
+        assert_eq!(live_filter(e.sound.preview.live), "");
+        // A track's or the original's volume is heard once the mix is made again.
+        e.sound.volume = Some(VolumeOf::Original);
+        e.edl.untracked().audio.set_original_gain(-6.0);
+        e.update_live_gain();
+        assert_eq!(e.sound.preview.live, None);
+        // A region new to the playing mix is turned from 0 dB.
+        let region = e
+            .edl
+            .untracked()
+            .audio
+            .add_region(None, 20.0, 25.0, 0.0)
+            .unwrap();
+        e.sound.volume = Some(VolumeOf::Region(region));
+        e.edl.untracked().audio.set_region_gain(region, 6.0);
+        e.update_live_gain();
+        let (from, to, db) = e.sound.preview.live.expect("turned");
+        assert!((from - 20.0).abs() < 1e-9 && (to - 25.0).abs() < 1e-9 && (db - 6.0).abs() < 1e-9);
     }
 }

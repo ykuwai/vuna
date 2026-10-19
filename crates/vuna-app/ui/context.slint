@@ -196,11 +196,13 @@ export component ContextMenu inherits Rectangle {
         if action == "edit-end" { return @tr("The part to use ends here"); }
         if action == "edit-select-all" { return @tr("Choose all parts"); }
         if action == "edit-invert" { return @tr("Swap used and unused parts"); }
+        if action == "edit-paste" { return @tr("Paste here"); }
         if action == "edit-undo" { return @tr("Undo"); }
         if action == "edit-redo" { return @tr("Redo"); }
         if action == "edit-preview" { return @tr("Preview the edit"); }
         if action == "copy-path" { return @tr("Copy path"); }
         if action == "reveal" { return FileManager.reveal(); }
+        if action == "show-in-folder" { return @tr("Show in its folder"); }
         if action == "locations" { return @tr("Show locations…"); }
         if action == "locations-heading" { return @tr("This video is in these places"); }
         if action == "rename" || action == "rename-playlist" || action == "rename-file" { return @tr("Rename"); }
@@ -311,6 +313,7 @@ export component ContextMenu inherits Rectangle {
         if action == "edit-invert" { return Icons.invert; }
         if action == "edit-undo" { return Icons.undo; }
         if action == "edit-redo" { return Icons.redo; }
+        if action == "edit-paste" { return Icons.copy; }
         if action == "edit-preview" { return Icons.play; }
         if action == "edit-photo" { return Icons.edit; }
         if action == "resize-photo" { return Icons.view-fit; }
@@ -319,7 +322,7 @@ export component ContextMenu inherits Rectangle {
         if action == "new-folder" { return Icons.new-folder; }
         if action == "reload" { return Icons.refresh; }
         if action == "locations" { return Icons.duplicates; }
-        if action == "reveal" || action == "reveal-copy" || action == "save-folder" || action == "add-suggested" { return Icons.folder; }
+        if action == "reveal" || action == "show-in-folder" || action == "reveal-copy" || action == "save-folder" || action == "add-suggested" { return Icons.folder; }
         if action == "choose-folder" || action == "add-folder-more" { return Icons.new-folder; }
         if action == "open-saved" { return Icons.folder; }
         if action == "open-device" { return Icons.usb; }

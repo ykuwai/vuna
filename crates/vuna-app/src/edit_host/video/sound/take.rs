@@ -297,7 +297,7 @@ impl App {
     }
 
     /// Esc or the stop button during a take. `false` when no take runs.
-    pub(in crate::edit_host::video) fn video_edit_stop_recording(&mut self) -> bool {
+    pub fn video_edit_stop_recording(&mut self) -> bool {
         let Some(e) = self.front_editor_mut() else {
             return false;
         };

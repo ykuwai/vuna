@@ -69,6 +69,7 @@ pub(super) fn photo_items(
         item(MenuAction::CopyName),
         item(MenuAction::CopyPath),
         item(MenuAction::Reveal),
+        item(MenuAction::ShowInFolder),
     ]);
     // The first group of a menu has no divider above it.
     rows[0].separator = !items.is_empty();
