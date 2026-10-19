@@ -121,6 +121,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let saved = ui.global::<crate::SavedFrame>();
     on_ref!(app, saved.on_reveal, |a, path| a.reveal_saved_frame(&path));
     on_ref!(app, ui.on_open_file, |a| a.open_dialog());
+    on!(app, ui.on_paste_clipboard, |a| a.paste_from_clipboard());
     let a = app.clone();
     // The strip names tabs by id: a closed tab keeps its row while it shrinks away, so
     // strip positions don't map to tab indices. A tab already gone is ignored.

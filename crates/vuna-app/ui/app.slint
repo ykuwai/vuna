@@ -640,6 +640,7 @@ export component AppWindow inherits Window {
     callback video-clicked;
     callback toggle-edit;
     callback open-file;
+    callback paste-clipboard;
     callback panel-pick(int, int);
     callback open-recent(int);
     callback remove-recent(int);
@@ -878,6 +879,9 @@ export component AppWindow inherits Window {
         page-folder-saved: root.page-folder-saved;
         open-file => {
             root.open-file();
+        }
+        paste-clipboard => {
+            root.paste-clipboard();
         }
         nav(p) => {
             root.home-nav(p);

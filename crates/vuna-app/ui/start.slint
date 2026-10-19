@@ -105,6 +105,8 @@ export component StartScreen inherits Rectangle {
     callback reorder-video(int, int);         // a playlist page's videos: from, to
     callback page-menu(length, length);       // the playlist page's more button
     callback open-file;
+    // The clipboard button of the Photos page: a path on the clipboard opens, a picture is shown.
+    callback paste-clipboard;
     callback add-folder;
     callback add-suggested(int);
     callback dismiss-intro;
@@ -412,6 +414,18 @@ export component StartScreen inherits Rectangle {
                         text: @tr("Add to sidebar");
                         clicked => {
                             root.save-page-folder();
+                        }
+                    }
+                    // Next to "Open a file", on the Photos page: what is on the clipboard.
+                    if root.page == 5 && root.library-photos: RoundIconButton {
+                        size: 40px;
+                        icon-size: 22px;
+                        tint: Theme.text;
+                        icon: Icons.paste;
+                        label: @tr("Paste from the clipboard");
+                        tip: @tr("Opens the picture or video whose path is on the clipboard, or shows the picture that is on it");
+                        clicked => {
+                            root.paste-clipboard();
                         }
                     }
                     // The empty Home has its own big buttons.
