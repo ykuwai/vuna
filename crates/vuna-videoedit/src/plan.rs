@@ -794,7 +794,7 @@ fn check_smart(index: &MediaIndex, v: usize) -> Result<(), PlanError> {
 
 /// The audio stream a mix replaces when every stream is kept: the first one (a position in
 /// `index.streams`).
-pub(crate) fn first_audio(index: &MediaIndex) -> Option<usize> {
+pub fn first_audio(index: &MediaIndex) -> Option<usize> {
     audio_positions(index, &PlanOptions::default())
         .first()
         .copied()

@@ -17,10 +17,13 @@ mod preview;
 mod take;
 /// The volume popover.
 mod volume;
+/// The sound fixes panel: compressor, noise, plosives, clipping.
+mod fx;
 pub(super) use clips::*;
 pub(super) use preview::*;
 pub(super) use take::*;
 pub(super) use volume::*;
+pub(super) use fx::{FxOf, FxPanel};
 
 use super::mictest::{self, MicTest};
 use super::record::{self, Ended, PlayerStep, Recording};
@@ -87,6 +90,8 @@ pub(super) struct Sound {
     drag: Option<Drag>,
     /// Whose volume the popover shows.
     pub volume: Option<VolumeOf>,
+    /// The sound fixes panel.
+    pub(super) fx: FxPanel,
     /// The track the next take goes to (`None`: the first free one, or a new one).
     pub armed: Option<u64>,
     /// The microphone test before a take.
@@ -163,6 +168,10 @@ impl Sound {
         if self.volume.take().is_some() {
             self.stamp += 1;
         }
+        // Nor the sound fixes panel.
+        if self.fx.target.take().is_some() {
+            self.stamp += 1;
+        }
         self.mic.stop();
         if self.record.is_none() {
             self.ticker = None;
@@ -187,6 +196,7 @@ impl Sound {
         self.volume_drag = None;
         self.drag = None;
         self.armed = None;
+        self.fx.target = None;
         self.message = None;
         self.preview.failed = None;
         self.missing_for = None;
@@ -586,6 +596,10 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
     }
     mictest_push(&e.sound.mic, &st, now);
     st.set_preparing(e.sound.preview.waiting);
+    // (The panel of the sound fixes shows the progress of its reading on every sync.)
+    if models || e.sound.fx.target.is_some() {
+        fx::push(e, ui);
+    }
     if !models {
         return;
     }
@@ -702,6 +716,7 @@ impl App {
         let reselect = e.keep_mix(&tracks);
         let was_waiting = e.sound.preview.waiting;
         e.pick_up_sound();
+        e.pick_up_fx();
         // The microphone test.
         if e.sound
             .mic
@@ -891,6 +906,15 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_volume_end, |a| a.volume_end());
     on!(app, st.on_volume_reset, |a| a.volume_reset());
     on!(app, st.on_volume_mute, |a| a.volume_mute());
+    on!(app, st.on_fx_open, |a| a.fx_open_for_volume());
+    let fx = ui.global::<crate::SoundFxState>();
+    on!(app, fx.on_close, |a| a.fx_closed());
+    on!(app, fx.on_toggle, |a, section, on| a.fx_toggled(section, on));
+    on!(app, fx.on_set, |a, which, v, done| a.fx_changed(which, f64::from(v), done));
+    on!(app, fx.on_preset, |a, i| a.fx_preset_chosen(i));
+    on!(app, fx.on_rescan, |a| a.fx_rescan());
+    on!(app, fx.on_noise_auto, |a| a.fx_noise_auto());
+    on!(app, fx.on_noise_from_range, |a| a.fx_noise_range());
     on!(app, st.on_record, |a| a.video_edit_record());
     on!(app, st.on_add_sound, |a| a.video_edit_add_sound());
     on!(app, st.on_stop_recording, |a| {

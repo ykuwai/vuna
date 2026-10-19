@@ -6260,6 +6260,10 @@ msgctxt "VolumePopover"
 msgid "Turn on"
 msgstr "ミュートを解除"
 
+msgctxt "VolumePopover"
+msgid "Sound fixes: compressor, noise, plosives, clipping"
+msgstr "音質の補正: コンプレッサー、ノイズ、ポップノイズ、音割れ"
+
 msgctxt "EditPanel"
 msgid "Cancel the recording"
 msgstr "録音を取りやめる"
@@ -6852,3 +6856,242 @@ msgctxt "TextRows"
 msgid "How solid the plate is"
 msgstr "板の濃さ"
 
+msgctxt "SoundFxPanel"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "SoundFxPanel"
+msgid "Reading the sound… {0}%"
+msgstr "音声を読み取っています… {0}%"
+
+msgctxt "SoundFxPanel"
+msgid "The sound could not be read, so nothing could be found in it."
+msgstr "音声を読み取れなかったため、何も見つけられませんでした。"
+
+msgctxt "SoundFxPanel"
+msgid "Compressor"
+msgstr "コンプレッサー"
+
+msgctxt "SoundFxPanel"
+msgid "Evens out the volume: loud words are turned down toward the quiet ones."
+msgstr "音量をそろえます。大きい声を小さい声に近づけて、聞きやすくします。"
+
+msgctxt "SoundFxPanel"
+msgid "Ready-made settings"
+msgstr "おすすめの設定"
+
+msgctxt "SoundFxPanel"
+msgid "Gentle"
+msgstr "やさしく"
+
+msgctxt "SoundFxPanel"
+msgid "Smooths the louder words a little. Safe for any speech."
+msgstr "大きめの声を少しだけならします。どんな話し声にも安心して使えます。"
+
+msgctxt "SoundFxPanel"
+msgid "Voice"
+msgstr "話し声"
+
+msgctxt "SoundFxPanel"
+msgid "The usual choice for a voice: even, and still natural."
+msgstr "声の標準設定。音量がそろい、自然な響きも残ります。"
+
+msgctxt "SoundFxPanel"
+msgid "Lecture"
+msgstr "講義・配信"
+
+msgctxt "SoundFxPanel"
+msgid "A steady level for listening on a phone or in a car."
+msgstr "スマホや車の中でも聞きやすい、安定した音量にします。"
+
+msgctxt "SoundFxPanel"
+msgid "Strong"
+msgstr "しっかり"
+
+msgctxt "SoundFxPanel"
+msgid "A very even level: a loud and a soft speaker together, a noisy room."
+msgstr "とても均一な音量にします。声の大きさが違う二人や、騒がしい部屋向けです。"
+
+msgctxt "SoundFxPanel"
+msgid "Peaks only"
+msgstr "ピークだけ"
+
+msgctxt "SoundFxPanel"
+msgid "Not a compressor: only keeps the peaks from going over (a shout, a laugh)."
+msgstr "音をならさず、突然大きくなる部分(叫び声や笑い声)だけを抑えます。"
+
+msgctxt "SoundFxPanel"
+msgid "Threshold"
+msgstr "しきい値"
+
+msgctxt "SoundFxPanel"
+msgid "Above this level the sound is turned down. Lower: more of the sound is compressed."
+msgstr "この音量を超えた部分を小さくします。低くするほど、多くの部分が圧縮されます。"
+
+msgctxt "SoundFxPanel"
+msgid "Ratio"
+msgstr "圧縮比"
+
+msgctxt "SoundFxPanel"
+msgid "How much: at 3 : 1, 3 dB over the threshold comes out 1 dB over."
+msgstr "どれだけ抑えるか。3 : 1 なら、しきい値を3 dB超えた分が1 dBに抑えられます。"
+
+msgctxt "SoundFxPanel"
+msgid "Attack"
+msgstr "反応の速さ"
+
+msgctxt "SoundFxPanel"
+msgid "How fast it reacts to a loud part. Too fast makes the start of words dull."
+msgstr "大きい音にどれだけ早く反応するか。速すぎると言葉の出だしがこもります。"
+
+msgctxt "SoundFxPanel"
+msgid "Release"
+msgstr "戻る速さ"
+
+msgctxt "SoundFxPanel"
+msgid "How fast it lets go after a loud part. Too fast makes the sound pump."
+msgstr "大きい音のあと、どれだけ早く元に戻るか。速すぎると音が脈打つように聞こえます。"
+
+msgctxt "SoundFxPanel"
+msgid "Make-up gain"
+msgstr "音量の底上げ"
+
+msgctxt "SoundFxPanel"
+msgid "Brings the level back up after it was turned down."
+msgstr "小さくした分の音量を持ち上げます。"
+
+msgctxt "SoundFxPanel"
+msgid "Keep peaks under -1 dB"
+msgstr "ピークを-1 dB以下に抑える"
+
+msgctxt "SoundFxPanel"
+msgid "A ceiling after the compressor, so nothing goes over full scale."
+msgstr "コンプレッサーのあとに上限を設けて、音が割れるのを防ぎます。"
+
+msgctxt "SoundFxPanel"
+msgid "Noise reduction"
+msgstr "ノイズ除去"
+
+msgctxt "SoundFxPanel"
+msgid "Takes out steady hiss (white noise): a fan, a room, the microphone's own."
+msgstr "「サー」という一定のノイズ(ホワイトノイズ)を取り除きます。ファンの音、部屋の音、マイク自体のノイズなど。"
+
+msgctxt "SoundFxPanel"
+msgid "Noise level found by itself: {0} dB"
+msgstr "ノイズの大きさ(自動検出): {0} dB"
+
+msgctxt "SoundFxPanel"
+msgid "Noise level of the stretch you chose: {0} dB"
+msgstr "ノイズの大きさ(選んだ範囲): {0} dB"
+
+msgctxt "SoundFxPanel"
+msgid "Noise level: {0} dB (not measured)"
+msgstr "ノイズの大きさ: {0} dB(未測定)"
+
+msgctxt "SoundFxPanel"
+msgid "Find it automatically"
+msgstr "自動で見つける"
+
+msgctxt "SoundFxPanel"
+msgid "Measures the noise on the quietest steady stretch of the sound."
+msgstr "音声のなかで、いちばん静かで安定した部分のノイズを測ります。"
+
+msgctxt "SoundFxPanel"
+msgid "Use the dragged range"
+msgstr "ドラッグした範囲を使う"
+
+msgctxt "SoundFxPanel"
+msgid "Measures the noise on the range you dragged on the strip: pick a stretch with no one speaking."
+msgstr "ストリップでドラッグした範囲のノイズを測ります。誰も話していない部分を選んでください。"
+
+msgctxt "SoundFxPanel"
+msgid "Drag a range on the strip over a stretch with no one speaking first."
+msgstr "先に、誰も話していない部分をストリップでドラッグして選んでください。"
+
+msgctxt "SoundFxPanel"
+msgid "Reduction"
+msgstr "除去量"
+
+msgctxt "SoundFxPanel"
+msgid "How much quieter the noise is made. Too much makes the voice sound watery."
+msgstr "ノイズをどれだけ小さくするか。大きくしすぎると声が水の中のように聞こえます。"
+
+msgctxt "SoundFxPanel"
+msgid "Noise level"
+msgstr "ノイズの大きさ"
+
+msgctxt "SoundFxPanel"
+msgid "How loud the noise is. Found from the sound; change it by hand when it is wrong."
+msgstr "ノイズの音量。音声から見つけます。合っていなければ手で直せます。"
+
+msgctxt "SoundFxPanel"
+msgid "Follow changes in the noise"
+msgstr "ノイズの変化に追従する"
+
+msgctxt "SoundFxPanel"
+msgid "For noise that changes (a fan that starts, a window opened)."
+msgstr "途中で変わるノイズ(ファンが回り始める、窓を開けるなど)向けです。"
+
+msgctxt "SoundFxPanel"
+msgid "Plosives (breath pops)"
+msgstr "ポップノイズ(息のボフッ)"
+
+msgctxt "SoundFxPanel"
+msgid "Turns down the low thump of \"p\" and \"b\" breathing on the microphone, only where it is found."
+msgstr "「パ」「バ」の息がマイクに当たって出る低い「ボフッ」を、見つかった場所だけ小さくします。"
+
+msgctxt "SoundFxPanel"
+msgid "Looking for them…"
+msgstr "探しています…"
+
+msgctxt "SoundFxPanel"
+msgid "None found. A higher sensitivity looks for fainter ones."
+msgstr "見つかりませんでした。感度を上げると、小さめのものも探します。"
+
+msgctxt "SoundFxPanel"
+msgid "Found {0} (marked on the strip)"
+msgstr "{0}か所 見つかりました(ストリップに印があります)"
+
+msgctxt "SoundFxPanel"
+msgid "Sensitivity"
+msgstr "感度"
+
+msgctxt "SoundFxPanel"
+msgid "Higher finds fainter ones, and may mark a word by mistake."
+msgstr "高くすると小さめのものも見つかりますが、言葉を間違えて印をつけることがあります。"
+
+msgctxt "SoundFxPanel"
+msgid "Cut below"
+msgstr "カットする周波数"
+
+msgctxt "SoundFxPanel"
+msgid "The low sound below this is turned down inside a plosive."
+msgstr "ポップノイズの部分で、この周波数より低い音を小さくします。"
+
+msgctxt "SoundFxPanel"
+msgid "Turn down by"
+msgstr "小さくする量"
+
+msgctxt "SoundFxPanel"
+msgid "How much of the low sound is taken out."
+msgstr "低い音をどれだけ取り除くか。"
+
+msgctxt "SoundFxPanel"
+msgid "Clipping repair"
+msgstr "音割れの補正"
+
+msgctxt "SoundFxPanel"
+msgid "Rebuilds peaks that were flattened because the sound was too loud when it was recorded."
+msgstr "録音時に音が大きすぎて平らにつぶれた波形のてっぺんを、なめらかに復元します。"
+
+msgctxt "SoundFxPanel"
+msgid "No clipped places found."
+msgstr "音割れは見つかりませんでした。"
+
+msgctxt "SoundFxPanel"
+msgid "Found {0} clipped places (marked on the strip)"
+msgstr "音割れを{0}か所 見つけました(ストリップに印があります)"
+
+msgctxt "SoundFxPanel"
+msgid "Read the sound again"
+msgstr "音声を読み取り直す"

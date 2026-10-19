@@ -21,6 +21,16 @@ export struct ClipSpan {
     end: float,
 }
 
+// Where a sound fix found something, drawn on the strip while the fixes' panel is open: the row
+// (-1 the Original, else a clip track's), the seconds on the timeline, and what: 0 clipping,
+// 1 a plosive, 2 the stretch the noise was measured on.
+export struct EditMark {
+    row: int,
+    start: float,
+    end: float,
+    kind: int,
+}
+
 // A clip track (the Original is not one of these).
 export struct EditTrack {
     id: int,
@@ -252,6 +262,9 @@ export global VideoSoundState {
     callback clip-release();
     // The volume popover of the original sound (0), a clip (1) or a track (2) with this id.
     callback show-volume(int, int);
+    // The sound fixes of the popover's sound (the original or a clip).
+    callback fx-open();
+    in property <[EditMark]> fx-marks;
     callback close-volume();
     // The slider of the popover: pressed, moved to this many percent, let go. Reset puts back
     // 100%.
@@ -733,6 +746,17 @@ export component SoundLanes inherits Rectangle {
         height: root.original-h;
         background: Theme.over-button;
     }
+    // Where the sound fixes found something, on the Original's lane (the clips' are below).
+    for m in VideoSoundState.fx-marks: Rectangle {
+        visible: m.row < 0 && root.original-h > 0;
+        x: root.x-of(m.start);
+        width: max(3px, root.x-of(m.end) - root.x-of(m.start));
+        y: root.original-y;
+        height: root.original-h;
+        background: m.kind == 0 ? Theme.danger-text.transparentize(45%) : m.kind == 1 ? Theme.star-ink.transparentize(35%) : Theme.accent.transparentize(78%);
+        border-width: m.kind == 2 ? 1px : 0px;
+        border-color: Theme.accent;
+    }
 
     lanes := Rectangle {
         y: root.tracks-y;
@@ -760,6 +784,16 @@ export component SoundLanes inherits Rectangle {
             secs-per-px: root.span / max(1, root.width / 1px);
             rows-top: lanes.absolute-position.y + root.audio-top;
             track-h: root.track-h;
+        }
+        for m in VideoSoundState.fx-marks: Rectangle {
+            visible: m.row >= 0;
+            x: root.x-of(m.start);
+            width: max(3px, root.x-of(m.end) - root.x-of(m.start));
+            y: max(0, m.row) * root.track-h + root.audio-top + 1px;
+            height: root.track-h - 2px;
+            background: m.kind == 0 ? Theme.danger-text.transparentize(45%) : m.kind == 1 ? Theme.star-ink.transparentize(35%) : Theme.accent.transparentize(78%);
+            border-width: m.kind == 2 ? 1px : 0px;
+            border-color: Theme.accent;
         }
         for r in VideoSoundState.regions: RegionBand {
             visible: r.row >= 0;
@@ -965,8 +999,10 @@ export component VolumePopover inherits PopupSurface {
         return 8px + root.track-len * (1 - clamp(p, 0, 200) / 200);
     }
     width: 58px;
-    height: 34px + root.zone-h + 40px;
+    height: 34px + root.zone-h + 40px + (root.can-fix ? 34px : 0px);
     drop-shadow-offset-y: 4px;
+    // The original sound and a clip have sound fixes (a track and a part of a lane do not).
+    property <bool> can-fix: VideoSoundState.volume-target == -1 || VideoSoundState.volume-target >= 0;
     bg := BlockArea { }
     // Goes when the pointer has been on neither it nor its button for a while (a click, or a
     // right click, keeps it longer).
@@ -1083,6 +1119,32 @@ export component VolumePopover inherits PopupSurface {
                 VideoSoundState.volume-reset();
                 KeyFocus.focus();
             }
+        }
+    }
+    // The sound fixes (compressor, noise, plosives, clipping) of this sound.
+    if root.can-fix: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 34px + root.zone-h + 4px + 34px;
+        width: 32px;
+        height: 30px;
+        border-radius: 6px;
+        background: fix-ta.has-hover ? Theme.hover-strong : transparent;
+        Icon {
+            source: Icons.tune;
+            size: 18px;
+            colorize: Theme.text-soft;
+        }
+        fix-ta := ClickArea {
+            accessible-role: button;
+            accessible-label: fix-tip.text;
+            clicked => {
+                VideoSoundState.fx-open();
+            }
+        }
+        fix-tip := Tip {
+            hover: fix-ta.has-hover;
+            pressed: fix-ta.pressed;
+            text: @tr("Sound fixes: compressor, noise, plosives, clipping");
         }
     }
     // The mute of this sound, at the bottom.
