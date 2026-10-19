@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use vuna_record::DeviceChoice;
 use vuna_videoedit::TailMode;
 use vuna_videoedit::mask::MaskShape;
-use vuna_videoedit::overlay::{Fit, Preset};
+use vuna_videoedit::overlay::{Fit, Preset, TextSpec};
 
 /// A value that reads as unset when the file holds something else than its type.
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +99,8 @@ pub(super) struct Settings {
     mask: Lenient<MaskLast>,
     /// The overlay last set up ([`OverlayLast`]).
     overlay: Lenient<OverlayLast>,
+    /// The text last set up (its look; the next new text has other words).
+    text: Lenient<TextSpec>,
     /// Keys of a newer vuna, kept as they are.
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
@@ -281,6 +283,19 @@ impl Settings {
 
     pub fn set_overlay_last(&mut self, o: OverlayLast) {
         self.overlay.0 = Some(o);
+    }
+
+    /// The look of the text last set up, if one was (its words are left empty).
+    pub fn text_last(&self) -> Option<TextSpec> {
+        let mut t = self.text.0.clone()?;
+        t.normalise();
+        t.text.clear();
+        Some(t)
+    }
+
+    pub fn set_text_last(&mut self, mut t: TextSpec) {
+        t.text.clear();
+        self.text.0 = Some(t);
     }
 
     /// The last folder an export went to (other than the original's), if any.

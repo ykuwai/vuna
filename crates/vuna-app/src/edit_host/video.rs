@@ -84,6 +84,7 @@ mod range;
 mod renamed;
 /// `video-edit.json`.
 mod settings;
+mod stills;
 /// The view of the strip: zoom, scroll, frames, waveform.
 mod view;
 use index::*;
@@ -166,6 +167,7 @@ struct Editor {
     sound: sound::Sound,
     masks: masks::Masks,
     overlays: overlays::Overlays,
+    stills: stills::Stills,
     tail: tail::Tail,
 }
 
@@ -323,6 +325,7 @@ impl Editor {
             sound: sound::Sound::new(),
             masks: masks::Masks::default(),
             overlays: overlays::Overlays::default(),
+            stills: stills::Stills::default(),
             tail: tail::Tail::default(),
         }
     }
@@ -1029,6 +1032,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     lanes::wire(ui, app);
     masks::wire(ui, app);
     overlays::wire(ui, app);
+    stills::wire(ui, app);
     tail::wire(ui, app);
     page::wire(ui, app);
     close_ask::wire(ui, app);
@@ -1069,6 +1073,13 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         .video_edit_strip_location(on));
     on!(app, st.on_set_ffmpeg_path, |a, text| {
         a.video_edit_set_tool_path(text.as_str())
+    });
+    st.set_os(if cfg!(target_os = "macos") {
+        0
+    } else if cfg!(windows) {
+        1
+    } else {
+        2
     });
     st.set_ffmpeg_path(
         settings_path()
