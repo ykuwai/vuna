@@ -93,6 +93,8 @@ export component LaneBars inherits Rectangle {
         property <float> lo: min(self.s, self.e);
         // Up the strip is a higher lane, one more than there are at most.
         property <int> lane: self.mode == 1 ? clamp(bar.lane + round(-self.dy / root.lane-h), 0, root.lanes) : bar.lane;
+        // How far in from an end a press takes the end (not more than a third of a short bar).
+        property <length> grip: min(9px, self.width / 3);
         property <length> thumb-w: bar.has-thumb ? min(self.width, self.height * 1.6) : 0px;
         property <color> tint: bar.kind == 3 ? Theme.lane-zoom : bar.kind == 2 ? Theme.lane-text : bar.kind == 1 ? Theme.lane-image : root.fill;
         function end-drag() {
@@ -144,10 +146,10 @@ export component LaneBars inherits Rectangle {
         }
 
         TouchArea {
-            mouse-cursor: self.mouse-x < 6px || self.mouse-x > self.width - 6px ? MouseCursor.ew-resize : MouseCursor.move;
+            mouse-cursor: self.mouse-x < bar-rect.grip || self.mouse-x > self.width - bar-rect.grip ? MouseCursor.ew-resize : MouseCursor.move;
             pointer-event(ev) => {
                 if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
-                    bar-rect.mode = self.mouse-x < 6px ? 2 : self.mouse-x > self.width - 6px ? 3 : 1;
+                    bar-rect.mode = self.mouse-x < bar-rect.grip ? 2 : self.mouse-x > self.width - bar-rect.grip ? 3 : 1;
                     bar-rect.press-x = self.absolute-position.x + self.mouse-x;
                     bar-rect.press-y = self.absolute-position.y + self.mouse-y;
                     bar-rect.dx = 0;
@@ -410,33 +412,38 @@ export component PictureBoxes inherits Rectangle {
         }
 
         // The chosen one's eight handles: the corners, then the middles of the edges.
-        for h in (b.selected && root.enabled ? 8 : 0): Rectangle {
-            property <length> cx: h < 4 ? (h == 0 || h == 2 ? 0px : box.width) : h < 6 ? box.width / 2 : (h == 6 ? 0px : box.width);
-            property <length> cy: h < 4 ? (h < 2 ? 0px : box.height) : h < 6 ? (h == 4 ? 0px : box.height) : box.height / 2;
-            x: self.cx - 6px;
-            y: self.cy - 6px;
-            width: 12px;
-            height: 12px;
-            border-radius: h < 4 ? 3px : 6px;
-            background: root.edge;
-            border-width: 1px;
-            border-color: Theme.over-fg;
-            TouchArea {
-                mouse-cursor: h == 0 || h == 3 ? MouseCursor.nwse-resize : h < 4 ? MouseCursor.nesw-resize : h < 6 ? MouseCursor.ns-resize : MouseCursor.ew-resize;
-                pointer-event(ev) => {
-                    if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
-                        box.start(h + 2, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, ev.modifiers.shift);
+        // (An `if` around a `for` over a fixed count: a `for` over a count that depends on the
+        // row would make its handles again at every change of the row, which lets go of a
+        // handle being dragged.)
+        if b.selected && root.enabled: Rectangle {
+            for h in 8: Rectangle {
+                property <length> cx: h < 4 ? (h == 0 || h == 2 ? 0px : box.width) : h < 6 ? box.width / 2 : (h == 6 ? 0px : box.width);
+                property <length> cy: h < 4 ? (h < 2 ? 0px : box.height) : h < 6 ? (h == 4 ? 0px : box.height) : box.height / 2;
+                x: self.cx - 6px;
+                y: self.cy - 6px;
+                width: 12px;
+                height: 12px;
+                border-radius: h < 4 ? 3px : 6px;
+                background: root.edge;
+                border-width: 1px;
+                border-color: Theme.over-fg;
+                TouchArea {
+                    mouse-cursor: h == 0 || h == 3 ? MouseCursor.nwse-resize : h < 4 ? MouseCursor.nesw-resize : h < 6 ? MouseCursor.ns-resize : MouseCursor.ew-resize;
+                    pointer-event(ev) => {
+                        if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                            box.start(h + 2, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, ev.modifiers.shift);
+                        }
+                        if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
+                            box.finish(false);
+                        }
+                        if ev.kind == PointerEventKind.cancel {
+                            box.finish(true);
+                        }
                     }
-                    if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
-                        box.finish(false);
-                    }
-                    if ev.kind == PointerEventKind.cancel {
-                        box.finish(true);
-                    }
-                }
-                moved => {
-                    if self.pressed {
-                        box.follow(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    moved => {
+                        if self.pressed {
+                            box.follow(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
                     }
                 }
             }
