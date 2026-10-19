@@ -19,7 +19,7 @@ use super::{App, Editor, find_tools, settings};
 use crate::AppWindow;
 use crate::MaskState;
 use crate::sync::MutexExt;
-use slint::{Color, ComponentHandle, ModelRc, VecModel};
+use slint::{Color, ComponentHandle};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -51,7 +51,7 @@ pub(super) struct Masks {
     refused: Option<String>,
     /// The mask whose strength slider is being dragged: its undo step was taken at the first
     /// move, the rest of the drag changes it without one ([`Editor::end_mask_drag`]).
-    live: Option<u64>,
+    pub(super) live: Option<u64>,
 }
 
 impl Masks {
@@ -630,7 +630,7 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
         .collect();
     boxes.sort_by_key(|b| b.selected);
     let m = &mut e.masks;
-    m.ui.boxes(boxes, |model| st.set_boxes(model));
+    m.ui.boxes(boxes, st.get_boxes(), |model| st.set_boxes(model));
     if !m.ui.bars_new() {
         return;
     }
@@ -646,7 +646,9 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
             bar
         })
         .collect();
-    st.set_bars(ModelRc::new(VecModel::from(bars)));
+    if let Some(model) = lanes::fill_rows(&st.get_bars(), bars) {
+        st.set_bars(model);
+    }
     st.set_count(list.len() as i32);
     st.set_lanes(lane::lane_count(list) as i32);
     st.set_aspect(aspect as f32);
@@ -786,6 +788,35 @@ mod tests {
             filter.contains("overlay") && filter.contains("scale"),
             "{filter}"
         );
+    }
+
+    #[test]
+    fn a_box_dragged_live_is_one_undo_step_and_undo_waits_for_the_drag() {
+        let mut e = ready();
+        let id = e.add_mask(10.0);
+        let steps = e.edl.undo_steps();
+        // What the window's live callbacks do, tick after tick.
+        let at = e.at(10.0);
+        e.edl.checkpoint();
+        e.masks.live = Some(id);
+        for x in [0.4, 0.45, 0.5] {
+            lanes::apply(
+                Kind::Mask,
+                e.edl.untracked(),
+                id,
+                Op::Moved(Rect::new(x, 0.3, 0.2, 0.2)),
+                at,
+            );
+        }
+        assert!(e.dragging(), "Undo waits while the box is dragged");
+        assert_eq!(e.edl.undo_steps(), steps + 1);
+        e.end_mask_drag();
+        assert!(!e.dragging());
+        assert_eq!(e.edl.undo_steps(), steps + 1, "one step for the whole drag");
+        let r = lane::get(e.edl.masks(), id).unwrap().rect_at(10.0);
+        assert!((r.x - 0.5).abs() < 1e-9);
+        assert!(e.undo_step());
+        assert!((lane::get(e.edl.masks(), id).unwrap().rect_at(10.0).x - 0.35).abs() < 1e-9);
     }
 
     #[test]

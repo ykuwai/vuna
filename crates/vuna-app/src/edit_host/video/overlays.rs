@@ -26,7 +26,7 @@ use super::{App, Editor, find_tools};
 use crate::AppWindow;
 use crate::OverlayState;
 use crate::sync::MutexExt;
-use slint::{ComponentHandle, Image, ModelRc, VecModel};
+use slint::{ComponentHandle, Image};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -683,7 +683,9 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
             b
         })
         .collect();
-    e.overlays.ui.boxes(boxes, |model| st.set_boxes(model));
+    e.overlays
+        .ui
+        .boxes(boxes, st.get_boxes(), |model| st.set_boxes(model));
     super::stills::push_text(e, ui);
     if !e.overlays.ui.bars_new() {
         return;
@@ -767,7 +769,9 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
             bar
         })
         .collect();
-    st.set_bars(ModelRc::new(VecModel::from(bars)));
+    if let Some(model) = lanes::fill_rows(&st.get_bars(), bars) {
+        st.set_bars(model);
+    }
     st.set_count(e.edl.overlays().len() as i32);
     st.set_lanes(lane::lane_count(e.edl.overlays()) as i32);
     st.set_aspect(lanes::aspect_of(e) as f32);

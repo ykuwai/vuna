@@ -66,6 +66,25 @@ pub(super) fn picture_box(id: u64, r: Rect, selected: bool, radius: f64) -> Pict
     }
 }
 
+/// Puts `rows` into the rows of `model` when it is a plain list of as many rows (what the window
+/// shows is changed where it stands: a bar or a box that is being dragged is not made again, which
+/// would let go of the drag). `None` then; else a new model of `rows` for the caller to set.
+pub(super) fn fill_rows<T: Clone + 'static>(
+    model: &ModelRc<T>,
+    rows: Vec<T>,
+) -> Option<ModelRc<T>> {
+    use slint::Model;
+    if let Some(list) = model.as_any().downcast_ref::<VecModel<T>>()
+        && list.row_count() == rows.len()
+    {
+        for (i, row) in rows.into_iter().enumerate() {
+            list.set_row_data(i, row);
+        }
+        return None;
+    }
+    Some(ModelRc::new(VecModel::from(rows)))
+}
+
 /// One kind's part of the window: which one is chosen, and what the window last got.
 #[derive(Default)]
 pub(super) struct LaneUi {
@@ -127,10 +146,19 @@ impl LaneUi {
         self.bars.changed(self.version)
     }
 
-    /// Gives the window `boxes` when they differ from what it has.
-    pub fn boxes(&mut self, boxes: Vec<PictureBox>, set: impl FnOnce(ModelRc<PictureBox>)) {
+    /// Gives the window `boxes` when they differ from what it has: in the rows of its model
+    /// (`current`) when there are as many (the boxes on screen stay, a drag of one goes on), else
+    /// as a new model through `set`.
+    pub fn boxes(
+        &mut self,
+        boxes: Vec<PictureBox>,
+        current: ModelRc<PictureBox>,
+        set: impl FnOnce(ModelRc<PictureBox>),
+    ) {
         if self.boxes.as_ref() != Some(&boxes) {
-            set(ModelRc::new(VecModel::from(boxes.clone())));
+            if let Some(model) = fill_rows(&current, boxes.clone()) {
+                set(model);
+            }
             self.boxes = Some(boxes);
         }
     }
@@ -291,6 +319,17 @@ pub(super) fn apply(kind: Kind, l: &mut Layers, id: u64, op: Op, at: At) -> bool
     }
 }
 
+/// Where the playhead goes when a bar or a box is chosen.
+#[derive(Clone, Copy)]
+pub(super) enum Goes {
+    /// To the start of the item, when the playhead is outside it.
+    Start,
+    /// To this second (kept inside the item), when the playhead is outside it.
+    To(f64),
+    /// Nowhere.
+    Stay,
+}
+
 /// What the window asks of a bar or a box.
 #[derive(Clone, Copy)]
 pub(super) enum Op {
@@ -395,8 +434,11 @@ impl App {
         self.front_editor_mut().filter(|e| e.index.is_some())
     }
 
-    /// A bar or a box was chosen: the playhead goes inside it, so its box shows over the video.
-    pub(super) fn lane_select(&mut self, kind: Kind, id: u64) {
+    /// A bar or a box was chosen. Where `at` says so the playhead goes inside it, so its box
+    /// shows over the video: to `at` (where a bar was pressed) kept inside the bar, or to its
+    /// start (`Start`, a box), only when it is outside; not at all for an edge that is taken to
+    /// be dragged (`Stay`).
+    pub(super) fn lane_select(&mut self, kind: Kind, id: u64, at: Goes) {
         let position = self.state().position;
         let Some(e) = self.picture_editor() else {
             return;
@@ -406,12 +448,60 @@ impl App {
             Kind::Overlay => lane::get(e.edl.overlays(), id).map(OnLane::span),
         };
         let Some((start, end)) = span else { return };
-        let seek = !(start..end).contains(&position) && start < e.edl.duration();
+        let target = match at {
+            Goes::Stay => None,
+            Goes::Start => Some(start),
+            Goes::To(t) => Some(t.clamp(start, (end - e.frame * 0.5).max(start))),
+        };
+        let seek = target.filter(|_| !(start..end).contains(&position) && start < e.edl.duration());
         e.choose(kind, Some(id));
-        if seek {
+        if let Some(t) = seek {
             self.apply(vuna_core::PlayerCommand::Seek(
-                vuna_core::SeekTarget::Absolute(start),
+                vuna_core::SeekTarget::Absolute(t),
             ));
+        }
+        self.video_edit_sync();
+    }
+
+    /// An end of a bar is being dragged: the player shows the frame at `t`.
+    pub(super) fn lane_edge_preview(&mut self, t: f64) {
+        let Some(e) = self.picture_editor() else {
+            return;
+        };
+        let t = t.clamp(0.0, e.edl.duration());
+        e.preview.on = false;
+        self.apply(vuna_core::PlayerCommand::Seek(
+            vuna_core::SeekTarget::Absolute(t),
+        ));
+    }
+
+    /// A mask's box is being dragged: the mask is where the box is, as one undo step for the
+    /// whole drag, so the picture shows it as it goes (the player's filter follows). Not while
+    /// videos over the picture make the player's picture a composite (that is made again only
+    /// when the drag ends).
+    pub(super) fn lane_live_moved(&mut self, id: u64, r: Rect) {
+        let position = self.state().position;
+        let Some(e) = self.picture_editor() else {
+            return;
+        };
+        if e.chosen(Kind::Mask) != Some(id) || super::overlays::composite_on(e) {
+            return;
+        }
+        if e.masks.live != Some(id) {
+            e.end_mask_drag();
+            e.edl.checkpoint();
+            e.masks.live = Some(id);
+        }
+        let at = e.at(position);
+        apply(Kind::Mask, e.edl.untracked(), id, Op::Moved(r), at);
+        e.version += 1;
+        self.video_edit_sync();
+    }
+
+    /// The drag of a box that was moved live ended or was taken away: its step stays.
+    pub(super) fn lane_live_ended(&mut self) {
+        if let Some(e) = self.front_editor_mut() {
+            e.end_mask_drag();
         }
         self.video_edit_sync();
     }
@@ -516,6 +606,14 @@ impl App {
             return;
         };
         let at = e.at(position);
+        // A mask moved live ends here: its last place goes in, and the one step stays.
+        if kind == Kind::Mask && e.masks.live == Some(id) && matches!(op, Op::Moved(_)) {
+            apply(Kind::Mask, e.edl.untracked(), id, op, at);
+            e.version += 1;
+            e.end_mask_drag();
+            self.video_edit_sync();
+            return;
+        }
         // The chosen point, by its time: a point added before it (the box changed at another
         // moment) moves it along the list.
         let chosen_t = e
@@ -595,8 +693,31 @@ pub(super) fn wire(ui: &crate::AppWindow, app: &std::rc::Rc<std::cell::RefCell<A
     use slint::ComponentHandle;
     let st = ui.global::<crate::LaneState>();
     let kind = |k: i32| if k == 0 { Kind::Mask } else { Kind::Overlay };
-    on!(app, st.on_select, |a, k, id| a
-        .lane_select(kind(k), id as u64));
+    on!(app, st.on_select, |a, k, id| a.lane_select(
+        kind(k),
+        id as u64,
+        Goes::Start
+    ));
+    on!(app, st.on_select_at, |a, k, id, t| a.lane_select(
+        kind(k),
+        id as u64,
+        if t < 0.0 {
+            Goes::Stay
+        } else {
+            Goes::To(f64::from(t))
+        }
+    ));
+    on!(app, st.on_edge_preview, |a, _, t| a
+        .lane_edge_preview(f64::from(t)));
+    on!(app, st.on_live_moved, |a, k, id, x, y, w, h| {
+        if k == 0 {
+            a.lane_live_moved(
+                id as u64,
+                Rect::new(f64::from(x), f64::from(y), f64::from(w), f64::from(h)),
+            )
+        }
+    });
+    on!(app, st.on_live_ended, |a, _| a.lane_live_ended());
     on!(app, st.on_move_time, |a, k, id, dt, lane| {
         a.lane_change(kind(k), id as u64, Op::MoveTime(f64::from(dt), lane))
     });
@@ -734,12 +855,12 @@ mod tests {
         let sent = std::cell::Cell::new(0);
         let count = |_: ModelRc<PictureBox>| sent.set(sent.get() + 1);
         let mut ui = LaneUi::default();
-        ui.boxes(Vec::new(), count);
+        ui.boxes(Vec::new(), ModelRc::default(), count);
         assert_eq!(sent.get(), 1, "a new editor clears what the window had");
-        ui.boxes(Vec::new(), count);
+        ui.boxes(Vec::new(), ModelRc::default(), count);
         assert_eq!(sent.get(), 1, "the same list is not sent twice");
         ui.forget();
-        ui.boxes(Vec::new(), count);
+        ui.boxes(Vec::new(), ModelRc::default(), count);
         assert_eq!(sent.get(), 2, "a cleared window gets it again");
     }
 }

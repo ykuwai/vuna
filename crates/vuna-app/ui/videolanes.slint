@@ -110,6 +110,14 @@ export component LaneBars inherits Rectangle {
         border-color: bar.missing ? Theme.danger-text : bar.selected ? Theme.over-fg : transparent;
         clip: true;
 
+        // While an end is dragged the picture shows the frame there.
+        Timer {
+            interval: 60ms;
+            running: (bar-rect.mode == 2 || bar-rect.mode == 3) && abs(bar-rect.dx) > 2px;
+            triggered => {
+                LaneState.edge-preview(root.kind, bar-rect.mode == 2 ? bar-rect.s : bar-rect.e);
+            }
+        }
         if bar.has-thumb: Image {
             x: 0;
             width: bar-rect.thumb-w;
@@ -145,7 +153,7 @@ export component LaneBars inherits Rectangle {
                     bar-rect.dx = 0;
                     bar-rect.dy = 0;
                     if !bar.selected {
-                        LaneState.select(root.kind, bar.id);
+                        LaneState.select-at(root.kind, bar.id, bar-rect.mode == 1 ? root.view-start + root.secs(bar-rect.x + self.mouse-x) : -1);
                     }
                     KeyFocus.focus();
                 }
@@ -324,7 +332,18 @@ export component PictureBoxes inherits Rectangle {
                 self.dy = y - self.ay;
             }
         }
+        // A mask follows the box while it is dragged: the picture shows it there.
+        Timer {
+            interval: 40ms;
+            running: root.kind == 0 && box.mode != 0 && (abs(box.dx) > 2px || abs(box.dy) > 2px);
+            triggered => {
+                LaneState.live-moved(root.kind, box.id0, min(box.left, box.right) / root.pw, min(box.top, box.bottom) / root.ph, abs(box.right - box.left) / root.pw, abs(box.bottom - box.top) / root.ph);
+            }
+        }
         function finish(cancelled: bool) {
+            if cancelled && root.kind == 0 && self.mode != 0 {
+                LaneState.live-ended(root.kind);
+            }
             if !cancelled && self.mode != 0 && (abs(self.dx) > 2px || abs(self.dy) > 2px) {
                 LaneState.moved(root.kind, self.id0, min(self.left, self.right) / root.pw, min(self.top, self.bottom) / root.ph, abs(self.right - self.left) / root.pw, abs(self.bottom - self.top) / root.ph);
             }
@@ -478,6 +497,15 @@ export component Choice inherits RoundIconButton {
 // (kind 1); edit_host/video/lanes.rs answers.
 export global LaneState {
     callback select(int, int);
+    // A bar was pressed at this second (the playhead goes there when it is outside the bar; -1:
+    // an edge was taken, and the playhead stays).
+    callback select-at(int, int, float);
+    // An edge of a bar is being dragged: the picture shows the frame at this second.
+    callback edge-preview(int, float);
+    // A box of a mask is being dragged: where it is now (fractions of the picture), so the
+    // picture shows the mask there; `live-ended` when the drag was taken away.
+    callback live-moved(int, int, float, float, float, float);
+    callback live-ended(int);
     // Moved along the strip by this many seconds and to this lane (-1: its own), or given new
     // ends.
     callback move-time(int, int, float, int);
