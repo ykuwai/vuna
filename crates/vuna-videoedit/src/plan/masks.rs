@@ -50,7 +50,7 @@ fn masks_only(
     let overlays: Vec<OverlayClip> = options
         .overlays
         .iter()
-        .filter(|o| o.is_valid())
+        .filter(|o| o.is_drawable())
         .cloned()
         .collect();
     if masks.is_empty() && overlays.is_empty() {

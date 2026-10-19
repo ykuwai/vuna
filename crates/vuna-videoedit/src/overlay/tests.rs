@@ -288,3 +288,125 @@ fn an_overlay_past_the_end_gives_the_edit_a_tail() {
     let sc = Sidecar::new(&e, EditState::Editing);
     assert!((sc.kept_secs() - 80.0).abs() < 1e-9);
 }
+
+#[test]
+fn images_and_texts_are_remembered_with_their_look_and_old_files_read_as_videos() {
+    let rect = Rect::new(0.2, 0.7, 0.6, 0.2);
+    let mut img = OverlayClip::image(
+        "/pics/logo.png",
+        OverlayMedia {
+            width: 400,
+            height: 300,
+            ..OverlayMedia::default()
+        },
+        3.0,
+        5.0,
+        rect,
+    );
+    img.crop = Crop {
+        left: 0.1,
+        ..Crop::default()
+    };
+    img.anim.enter = AnimKind::Fade;
+    let mut txt = OverlayClip::text(TextSpec::subtitle("字幕\nこんにちは"), 4.0, 2.0, rect);
+    txt.file = "/cache/text/abc.png".into();
+    txt.media.width = 640;
+    txt.media.height = 120;
+    txt.anim = Anim {
+        enter: AnimKind::Up,
+        exit: AnimKind::Fade,
+        enter_secs: 0.4,
+        exit_secs: 0.6,
+    };
+    let mut edl = EditList::new(60.0);
+    edl.edit(|l| {
+        add(l, img.clone(), false);
+        add(l, txt.clone(), false);
+        true
+    });
+    let sc = Sidecar::new(&edl, EditState::Editing);
+    let back: Sidecar = serde_json::from_str(&serde_json::to_string(&sc).unwrap()).unwrap();
+    let list = back.edit_list().unwrap();
+    let o = list.overlays();
+    assert_eq!(o.len(), 2);
+    assert_eq!(o[0].content, Content::Image);
+    assert_eq!(o[0].crop.left, 0.1);
+    assert_eq!(o[0].anim.enter, AnimKind::Fade);
+    assert!(o[0].is_still() && o[0].media.duration == 0.0 && o[0].is_drawable());
+    assert_eq!(o[1].content, Content::Text);
+    assert_eq!(o[1].text, txt.text);
+    assert_eq!(o[1].anim.exit_secs, 0.6);
+    // An overlay from before images and texts has none of these fields: a video.
+    let old = serde_json::to_value(overlay(1.0, false)).unwrap();
+    let text = old.to_string();
+    for key in ["content", "text", "crop", "anim"] {
+        assert!(
+            !text.contains(&format!("\"{key}\":")),
+            "{key} is not written for a plain video: {text}"
+        );
+    }
+    let parsed: OverlayClip = serde_json::from_value(old).unwrap();
+    assert_eq!(parsed.content, Content::Video);
+    assert!(parsed.crop.is_none() && parsed.anim.is_none() && parsed.text.is_none());
+    // A kind this build does not know is a video; an unknown animation is none.
+    let odd: OverlayClip = serde_json::from_value(serde_json::json!({
+        "id": 1, "file": "/a.mp4", "source_in": 0.0, "source_out": 3.0, "at": 0.0,
+        "keyframes": [{"t": 0.0, "x": 0.1, "y": 0.1, "w": 0.3, "h": 0.3}],
+        "media": {"width": 10, "height": 10},
+        "content": "hologram",
+        "anim": {"enter": "spin"}
+    }))
+    .unwrap();
+    assert_eq!(odd.content, Content::Video);
+    assert_eq!(odd.anim.enter, AnimKind::None);
+    assert_eq!(odd.anim.enter_secs, 0.5);
+}
+
+#[test]
+fn a_crop_keeps_something_and_an_animation_fits_its_overlay() {
+    let mut c = Crop {
+        left: 0.7,
+        right: 0.7,
+        top: f64::NAN,
+        bottom: 2.0,
+    };
+    c.normalise();
+    assert!(c.left + c.right <= 1.0 - MIN_LEFT + 1e-9);
+    assert_eq!(c.top, 0.0);
+    assert_eq!(c.bottom, MAX_CROP);
+    let (kw, kh) = c.kept();
+    assert!(kw >= MIN_LEFT && kh >= MIN_LEFT);
+    assert!(Crop::default().is_none() && !c.is_none());
+    // The two ends of an animation never overlap, and are not shorter than a tenth of a second.
+    let mut a = Anim {
+        enter: AnimKind::Fade,
+        exit: AnimKind::Zoom,
+        enter_secs: 4.0,
+        exit_secs: f64::NAN,
+    };
+    a.normalise(2.0);
+    assert!((a.enter_secs - 1.0).abs() < 1e-9, "{a:?}");
+    assert!(a.exit_secs >= MIN_ANIM_SECS && a.exit_secs <= 1.0);
+    assert!(a.fades() && a.moves());
+    assert!(Anim::default().is_none());
+    assert_eq!(AnimKind::from_code(AnimKind::Zoom.code()), AnimKind::Zoom);
+}
+
+#[test]
+fn a_text_without_its_picture_gives_no_tail_and_shows_nothing() {
+    let rect = Rect::new(0.2, 0.7, 0.6, 0.2);
+    let mut t = OverlayClip::text(TextSpec::title("Hi"), 50.0, 20.0, rect);
+    assert!(t.is_valid() && !t.is_drawable());
+    assert_eq!(picture_end(std::slice::from_ref(&t)), 0.0);
+    t.file = "/cache/t.png".into();
+    t.media.width = 100;
+    t.media.height = 40;
+    assert_eq!(picture_end(std::slice::from_ref(&t)), 70.0);
+    // Nothing to see in it: a blank text is not drawn.
+    t.text = Some(TextSpec {
+        text: "  ".into(),
+        ..TextSpec::default()
+    });
+    assert!(!t.is_drawable());
+    assert!(drawing_order(std::slice::from_ref(&t)).is_empty());
+}

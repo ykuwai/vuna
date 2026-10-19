@@ -355,7 +355,7 @@ impl EditList {
     pub fn has_changes(&self) -> bool {
         self.is_modified()
             || self.layers.audio.changes_sound()
-            || self.layers.overlays.iter().any(OverlayClip::is_valid)
+            || self.layers.overlays.iter().any(OverlayClip::is_drawable)
             || !self.layers.masks.is_empty()
             || self.layers.hold > 0.0
     }

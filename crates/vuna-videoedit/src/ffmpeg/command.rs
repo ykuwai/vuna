@@ -476,17 +476,22 @@ pub(super) fn overlay_input<'a>(
     from: f64,
     n: usize,
 ) -> Source<'a> {
-    let seek = (o.source_in + (from - o.at).max(0.0) - 0.5).max(0.0);
-    push(
-        args,
-        &[
-            "-noautorotate",
-            "-noaccurate_seek",
-            "-ss",
-            &format!("{seek:.6}"),
-            "-i",
-        ],
-    );
+    if o.is_still() {
+        // One picture: nothing to seek to.
+        push(args, &["-noautorotate", "-i"]);
+    } else {
+        let seek = (o.source_in + (from - o.at).max(0.0) - 0.5).max(0.0);
+        push(
+            args,
+            &[
+                "-noautorotate",
+                "-noaccurate_seek",
+                "-ss",
+                &format!("{seek:.6}"),
+                "-i",
+            ],
+        );
+    }
     args.push(o.file.clone().into());
     Source {
         clip: o,

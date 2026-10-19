@@ -37,6 +37,9 @@
 //! without tone mapping: they look flat, which this version accepts.
 
 mod filter;
+mod text;
+
+pub use text::{Align, MAX_CHARS, MAX_SIZE, MIN_SIZE, Outline, Plate, Shadow, TextSpec};
 
 pub use filter::{
     PREVIEW_LEAD, PreviewTrack, Source, labelled_chain, preview_graph, preview_tracks,
@@ -77,6 +80,202 @@ pub enum Fit {
     #[default]
     #[serde(other)]
     Contain,
+}
+
+/// What an overlay shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Content {
+    /// A still picture from a file (a screenshot, a logo, a photo): shown for as long as the
+    /// overlay lasts. Its own transparency is kept.
+    Image,
+    /// Words (the overlay's [`OverlayClip::text`]), drawn to a picture with a transparent
+    /// background by the app, which keeps the file in [`OverlayClip::file`].
+    Text,
+    /// A video file (also what a kind this build does not know reads as).
+    #[default]
+    #[serde(other)]
+    Video,
+}
+
+impl Content {
+    /// A single picture shown for a while: an image or a text.
+    pub fn is_still(self) -> bool {
+        self != Content::Video
+    }
+
+    fn is_video(&self) -> bool {
+        *self == Content::Video
+    }
+}
+
+/// The part of the overlay's picture that is left, as fractions cut off each side (the picture
+/// as shown: a turned video is cropped after it was turned upright).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Crop {
+    #[serde(default)]
+    pub left: f64,
+    #[serde(default)]
+    pub top: f64,
+    #[serde(default)]
+    pub right: f64,
+    #[serde(default)]
+    pub bottom: f64,
+}
+
+/// The most that can be cut off from one side, and the least that is left across.
+pub const MAX_CROP: f64 = 0.9;
+pub const MIN_LEFT: f64 = 0.05;
+
+impl Crop {
+    pub fn is_none(&self) -> bool {
+        self.left <= 0.0 && self.top <= 0.0 && self.right <= 0.0 && self.bottom <= 0.0
+    }
+
+    /// The part left, as fractions of the whole: width and height.
+    pub fn kept(&self) -> (f64, f64) {
+        (
+            (1.0 - self.left - self.right).max(MIN_LEFT),
+            (1.0 - self.top - self.bottom).max(MIN_LEFT),
+        )
+    }
+
+    /// Each side from 0 to [`MAX_CROP`], and at least [`MIN_LEFT`] left across and down.
+    pub fn normalise(&mut self) {
+        let side = |v: f64| {
+            if v.is_finite() {
+                v.clamp(0.0, MAX_CROP)
+            } else {
+                0.0
+            }
+        };
+        self.left = side(self.left);
+        self.top = side(self.top);
+        self.right = side(self.right);
+        self.bottom = side(self.bottom);
+        if self.left + self.right > 1.0 - MIN_LEFT {
+            let k = (1.0 - MIN_LEFT) / (self.left + self.right);
+            self.left *= k;
+            self.right *= k;
+        }
+        if self.top + self.bottom > 1.0 - MIN_LEFT {
+            let k = (1.0 - MIN_LEFT) / (self.top + self.bottom);
+            self.top *= k;
+            self.bottom *= k;
+        }
+    }
+}
+
+/// How an overlay comes in and goes out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnimKind {
+    /// Fades in or out.
+    Fade,
+    /// Moves a little way up while it comes in (or goes out).
+    Up,
+    Down,
+    Left,
+    Right,
+    /// Grows from a little smaller (or shrinks to it).
+    Zoom,
+    /// It is simply there (also what a kind this build does not know reads as).
+    #[default]
+    #[serde(other)]
+    None,
+}
+
+impl AnimKind {
+    /// From the window's code (0 none, 1 fade, 2 up, 3 down, 4 left, 5 right, 6 zoom).
+    pub fn from_code(code: i32) -> AnimKind {
+        match code {
+            1 => AnimKind::Fade,
+            2 => AnimKind::Up,
+            3 => AnimKind::Down,
+            4 => AnimKind::Left,
+            5 => AnimKind::Right,
+            6 => AnimKind::Zoom,
+            _ => AnimKind::None,
+        }
+    }
+
+    pub fn code(self) -> i32 {
+        match self {
+            AnimKind::None => 0,
+            AnimKind::Fade => 1,
+            AnimKind::Up => 2,
+            AnimKind::Down => 3,
+            AnimKind::Left => 4,
+            AnimKind::Right => 5,
+            AnimKind::Zoom => 6,
+        }
+    }
+}
+
+fn default_anim_secs() -> f64 {
+    0.5
+}
+
+/// The way an overlay comes in and goes out: its kind and how long it takes, each.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Anim {
+    #[serde(default)]
+    pub enter: AnimKind,
+    #[serde(default)]
+    pub exit: AnimKind,
+    #[serde(default = "default_anim_secs")]
+    pub enter_secs: f64,
+    #[serde(default = "default_anim_secs")]
+    pub exit_secs: f64,
+}
+
+impl Default for Anim {
+    fn default() -> Self {
+        Anim {
+            enter: AnimKind::None,
+            exit: AnimKind::None,
+            enter_secs: default_anim_secs(),
+            exit_secs: default_anim_secs(),
+        }
+    }
+}
+
+/// The longest an animation takes.
+pub const MAX_ANIM_SECS: f64 = 5.0;
+/// The shortest.
+pub const MIN_ANIM_SECS: f64 = 0.1;
+
+impl Anim {
+    /// No animation at either end.
+    pub fn is_none(&self) -> bool {
+        self.enter == AnimKind::None && self.exit == AnimKind::None
+    }
+
+    /// Whether it comes in or goes out by fading.
+    pub fn fades(&self) -> bool {
+        self.enter == AnimKind::Fade || self.exit == AnimKind::Fade
+    }
+
+    /// Whether it moves or changes size (not only fades).
+    pub fn moves(&self) -> bool {
+        let m = |k: AnimKind| !matches!(k, AnimKind::None | AnimKind::Fade);
+        m(self.enter) || m(self.exit)
+    }
+
+    /// The times in range, and none longer than half the overlay each (the two together never
+    /// overlap).
+    pub fn normalise(&mut self, len: f64) {
+        let max = MAX_ANIM_SECS.min((len * 0.5).max(MIN_ANIM_SECS));
+        let fix = |v: f64| {
+            if v.is_finite() {
+                v.clamp(MIN_ANIM_SECS, max)
+            } else {
+                default_anim_secs().min(max)
+            }
+        };
+        self.enter_secs = fix(self.enter_secs);
+        self.exit_secs = fix(self.exit_secs);
+    }
 }
 
 /// A thin line around the overlay.
@@ -173,6 +372,18 @@ pub struct OverlayClip {
     pub audio: Option<u64>,
     #[serde(default)]
     pub media: OverlayMedia,
+    /// What it shows: a video (the default), an image, a text.
+    #[serde(default, skip_serializing_if = "Content::is_video")]
+    pub content: Content,
+    /// The words of a text overlay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextSpec>,
+    /// The part of its picture that shows.
+    #[serde(default, skip_serializing_if = "Crop::is_none")]
+    pub crop: Crop,
+    /// How it comes in and goes out.
+    #[serde(default, skip_serializing_if = "Anim::is_none")]
+    pub anim: Anim,
     /// Fields written by a newer vuna, kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -207,8 +418,47 @@ impl OverlayClip {
             border: None,
             audio: None,
             media,
+            content: Content::Video,
+            text: None,
+            crop: Crop::default(),
+            anim: Anim::default(),
             extra: Map::new(),
         }
+    }
+
+    /// A still picture of `file` for `len` seconds from `at`, in `rect`. `media` is its size
+    /// ([`OverlayMedia::width`] and `height`); its length and sound are none.
+    pub fn image(
+        file: impl Into<PathBuf>,
+        media: OverlayMedia,
+        at: f64,
+        len: f64,
+        rect: Rect,
+    ) -> Self {
+        let media = OverlayMedia {
+            duration: 0.0,
+            start: 0.0,
+            has_audio: false,
+            audio_offset: 0.0,
+            ..media
+        };
+        let mut o = OverlayClip::new(file, media, at, len, rect);
+        o.content = Content::Image;
+        o.source_out = len.max(MIN_LEN);
+        o
+    }
+
+    /// A text for `len` seconds from `at`. Its picture is not drawn yet: the app draws it and
+    /// puts its file and size in (`media`).
+    pub fn text(spec: TextSpec, at: f64, len: f64, rect: Rect) -> Self {
+        let mut o = OverlayClip::image("", OverlayMedia::default(), at, len, rect);
+        o.content = Content::Text;
+        o.text = Some(spec);
+        o
+    }
+
+    pub fn is_still(&self) -> bool {
+        self.content.is_still()
     }
 
     pub fn len(&self) -> f64 {
@@ -242,8 +492,19 @@ impl OverlayClip {
         .all(|v| v.is_finite())
             && !self.is_empty()
             && keyframe::valid(&self.keyframes)
-            && self.media.width > 0
-            && self.media.height > 0
+            && (self.content == Content::Text && self.text.is_some()
+                || self.media.width > 0 && self.media.height > 0)
+    }
+
+    /// Valid and ready to be drawn: a text has its picture made (a size, a file) and shows
+    /// something.
+    pub fn is_drawable(&self) -> bool {
+        self.is_valid()
+            && (self.content != Content::Text
+                || self.media.width > 0
+                    && self.media.height > 0
+                    && !self.file.as_os_str().is_empty()
+                    && self.text.as_ref().is_some_and(TextSpec::is_drawable))
     }
 
     /// The file's path, a relative one taken against `video_dir`.
@@ -314,6 +575,18 @@ impl OverlayClip {
         {
             self.border = None;
         }
+        self.crop.normalise();
+        let len = self.len();
+        self.anim.normalise(len);
+        if let Some(t) = &mut self.text {
+            t.normalise();
+        }
+    }
+
+    /// The picture's width over height as shown, once cropped.
+    pub fn shown_aspect(&self) -> f64 {
+        let (kw, kh) = self.crop.kept();
+        self.media.aspect() * kw / kh
     }
 
     /// The span its linked sound clip takes: `(at, source_in, source_out)` of the clip, the
@@ -540,7 +813,7 @@ pub fn drop_dead_links(list: &mut [OverlayClip], audio: &AudioTimeline) -> bool 
 
 /// The list in drawing order: lane by lane from the lowest, in list order within a lane.
 pub fn drawing_order(list: &[OverlayClip]) -> Vec<&OverlayClip> {
-    let mut v: Vec<&OverlayClip> = list.iter().filter(|o| o.is_valid()).collect();
+    let mut v: Vec<&OverlayClip> = list.iter().filter(|o| o.is_drawable()).collect();
     v.sort_by_key(|o| o.lane);
     v
 }
@@ -548,7 +821,7 @@ pub fn drawing_order(list: &[OverlayClip]) -> Vec<&OverlayClip> {
 /// Where the last overlay ends on the timeline (0 with none).
 pub fn picture_end(list: &[OverlayClip]) -> f64 {
     list.iter()
-        .filter(|o| o.is_valid())
+        .filter(|o| o.is_drawable())
         .map(OverlayClip::end)
         .filter(|e| e.is_finite())
         .fold(0.0, f64::max)
