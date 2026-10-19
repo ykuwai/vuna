@@ -236,11 +236,13 @@ mod tests {
 
     #[test]
     fn numbers_are_brought_into_range() {
-        let mut s = TextSpec::default();
-        s.size = f64::NAN;
-        s.line_height = 40.0;
-        s.max_width = 0.01;
-        s.text = "x".repeat(MAX_CHARS + 5);
+        let mut s = TextSpec {
+            size: f64::NAN,
+            line_height: 40.0,
+            max_width: 0.01,
+            text: "x".repeat(MAX_CHARS + 5),
+            ..TextSpec::default()
+        };
         s.normalise();
         assert_eq!(s.size, 0.07);
         assert_eq!(s.line_height, 3.0);

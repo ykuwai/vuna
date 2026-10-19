@@ -975,6 +975,32 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_file_is_placed_as_an_image_for_five_seconds_without_sound() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, _) = remembering(dir.path());
+        let logo = dir.path().join("logo.png");
+        std::fs::write(&logo, b"png").unwrap();
+        e.overlays.reading += 1;
+        e.overlays.adding.locked().push((
+            logo,
+            10.0,
+            Ok(OverlayMedia {
+                width: 400,
+                height: 300,
+                has_audio: true,
+                ..OverlayMedia::default()
+            }),
+        ));
+        e.pick_up_overlays();
+        let o = &e.edl.overlays()[0];
+        assert_eq!(o.content, Content::Image);
+        assert_eq!((o.at, o.len()), (10.0, 5.0));
+        assert!(!o.media.has_audio && o.audio.is_none());
+        assert!(e.edl.audio().clips.is_empty(), "a picture has no sound");
+        assert!(o.is_drawable());
+    }
+
+    #[test]
     fn an_overlay_past_the_end_makes_the_sound_run_on_for_the_preview() {
         let dir = tempfile::tempdir().unwrap();
         let (mut e, _) = remembering(dir.path());

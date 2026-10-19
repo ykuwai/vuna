@@ -251,7 +251,12 @@ pub fn rounded_plate(
 
 /// `over` (premultiplied) put on `out`.
 pub fn over_premultiplied(out: &mut [f32], over: &[f32]) {
-    for (o, s) in out.chunks_exact_mut(4).zip(over.chunks_exact(4)) {
+    for (o, s) in out
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(over.as_chunks::<4>().0)
+    {
         let a = s[3];
         if a <= 0.0 {
             continue;
@@ -265,7 +270,7 @@ pub fn over_premultiplied(out: &mut [f32], over: &[f32]) {
 /// Premultiplied `f32` pixels as straight 8 bit RGBA.
 pub fn to_straight(p: &[f32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(p.len());
-    for px in p.chunks_exact(4) {
+    for px in p.as_chunks::<4>().0 {
         let a = px[3].clamp(0.0, 1.0);
         if a <= 0.0 {
             out.extend_from_slice(&[0, 0, 0, 0]);
