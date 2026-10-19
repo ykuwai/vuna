@@ -64,6 +64,20 @@ impl Default for FxPanel {
     }
 }
 
+impl FxPanel {
+    /// Everything about a sound that is not the one now meant goes: the reading, the one under
+    /// way, the sections that waited for it.
+    pub(in crate::edit_host::video) fn reset(&mut self) {
+        if let Some(j) = self.job.take() {
+            j.cancel.cancel();
+        }
+        self.scan = None;
+        self.waiting = [false; 3];
+        self.failed = false;
+        self.noise_source = 0;
+    }
+}
+
 impl Drop for FxPanel {
     fn drop(&mut self) {
         if let Some(j) = &self.job {
@@ -210,6 +224,14 @@ impl Editor {
 
     /// Takes in a reading that finished, and gives the sections that waited for it their places.
     pub(in crate::edit_host::video) fn pick_up_fx(&mut self) {
+        // The panel's sound has no reading and none under way (it was cancelled by another): again.
+        if let Some(t) = self.sound.fx.target
+            && self.sound.fx.job.is_none()
+            && !self.sound.fx.failed
+            && !self.sound.fx.scan.as_ref().is_some_and(|(s, _)| *s == t)
+        {
+            self.fx_scan(t, false);
+        }
         let Some(job) = &self.sound.fx.job else {
             return;
         };
@@ -223,6 +245,10 @@ impl Editor {
         };
         let Some(done) = finished else { return };
         self.sound.fx.job = None;
+        // A reading for a sound the panel has left is not used.
+        if self.sound.fx.target != Some(target) {
+            return;
+        }
         match done {
             ScanState::Done(Some(scan)) => {
                 self.sound.fx.scan = Some((target, Arc::new(*scan)));
@@ -276,6 +302,9 @@ impl Editor {
     pub(in crate::edit_host::video) fn fx_open(&mut self, target: FxOf) {
         if self.fx_get(target).is_none() {
             return;
+        }
+        if self.sound.fx.target != Some(target) {
+            self.sound.fx.reset();
         }
         self.sound.fx.target = Some(target);
         self.sound.fx.noise_source = self
@@ -511,8 +540,12 @@ impl Editor {
             }
         };
         let mut marks = Vec::new();
+        let (lo, hi) = match target {
+            FxOf::Original => (0.0, f64::MAX),
+            FxOf::Clip(id) => a.clip(id).map_or((0.0, 0.0), |c| (c.source_in, c.source_out)),
+        };
         let mut add = |spans: &[Span], kind: i32| {
-            for s in spans {
+            for s in spans.iter().filter(|s| s.end > lo && s.start < hi) {
                 marks.push(EditMark {
                     row,
                     start: to_timeline(s.start) as f32,

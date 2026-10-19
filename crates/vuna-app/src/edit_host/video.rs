@@ -805,6 +805,8 @@ impl App {
     /// Runs on every sync of the window: follows the tab in front, picks up the workers' news,
     /// skips removed parts while previewing, and hands the window what changed.
     pub fn video_edit_sync(&mut self) {
+        // Originals waiting to go to the trash (their editor and tabs are gone already).
+        self.trash_due();
         self.settle_hidden_editor();
         self.pick_up_browsed();
         self.pick_up_folder();
@@ -874,7 +876,6 @@ impl App {
         if let Some(p) = open {
             self.open_export_result(&p);
         }
-        self.trash_due();
         let Some(e) = self.front_editor_mut() else {
             return;
         };
@@ -1060,7 +1061,10 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_open_sheet, |a| a.video_edit_sheet(true));
     on!(app, st.on_close_sheet, |a| a.video_edit_sheet(false));
     on!(app, st.on_export, |a| {
-        if let Some(e) = a.front_editor_mut() {
+        // (An export of the assistant that still runs stays the assistant's.)
+        if let Some(e) = a.front_editor_mut()
+            && !e.exporting()
+        {
             e.export.assistant = false;
         }
         a.video_edit_export()

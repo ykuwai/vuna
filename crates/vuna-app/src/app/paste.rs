@@ -16,7 +16,11 @@ const KEEP: Duration = Duration::from_secs(14 * 24 * 3600);
 /// The file a pasted picture is kept in, named by the time.
 fn new_file(now: chrono_like::Stamp) -> Option<PathBuf> {
     let dir = crate::png_cache::dir("pasted")?;
-    Some(dir.join(format!("clipboard-{}.png", now.text())))
+    // (Two pastes in one second do not overwrite each other.)
+    let sub = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_millis());
+    Some(dir.join(format!("clipboard-{}-{sub:03}.png", now.text())))
 }
 
 /// A date and time as `20261020-231501`, from the system clock (UTC; only a name).

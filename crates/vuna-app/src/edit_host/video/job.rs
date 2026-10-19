@@ -810,6 +810,10 @@ impl App {
             return;
         }
         let Some(dir) = e.export.move_to.take() else {
+            // The folder was cleared while the question showed: nothing moves, the new file opens.
+            if let Some(p) = open {
+                self.open_export_result(&p);
+            }
             return;
         };
         // Worked out again: a file may have come since the question opened.
@@ -839,10 +843,17 @@ impl App {
         if let Some(p) = open {
             self.open_export_result(&p);
         }
-        self.video_edit_close_now();
         let holders: Vec<usize> = (0..self.tabs.len())
             .filter(|&i| self.tabs[i].path.as_deref() == Some(from))
             .collect();
+        // Closing every tab of the window would close the window, which nobody asked for: the
+        // original stays where it is (it can be trashed from its folder).
+        if holders.len() >= self.tabs.len() {
+            self.say(Note::NotMoved("it is still open in the only tab".into()));
+            self.video_edit_sync();
+            return;
+        }
+        self.video_edit_close_now();
         for i in holders.into_iter().rev() {
             self.close_tab_at(i);
         }

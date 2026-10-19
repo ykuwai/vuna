@@ -677,6 +677,11 @@ fn make_picture(
             .lengths
             .push(Job::new(job.row, VideoEntry::bare(&entry.path)));
     }
+    // A file still in the cloud: its card is as it was, and is not made again every time it is
+    // looked at (nothing changed).
+    if in_cloud && job.row.is_some() && job.not_before.is_some() {
+        return (w.latest)().then_some(None);
+    }
     let mut home = w.slot.locked();
     if !(w.latest)() {
         return None;

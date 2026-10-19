@@ -284,3 +284,50 @@ fn the_mix_applies_a_layers_fixes_and_stays_sample_exact() {
     let gap = |v: &[f32]| db(rms(segment(v, 2.5, 3.5))) - db(rms(segment(v, 0.5, 1.5)));
     assert!(gap(&fixed) < gap(&plain) - 4.0, "{:.1} -> {:.1}", gap(&plain), gap(&fixed));
 }
+
+#[test]
+fn a_clip_with_noise_reduction_stays_where_it_was_put() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    // The video's own sound is silence; the clip is hiss with a voice burst from 1.0 s.
+    let silence = vec![0.0f32; 4 * SR];
+    let src = wav(dir.path(), "src.wav", &silence);
+    let mut c = voice(1.0, 0.0, 0.0125, 11);
+    c.extend(voice(1.0, 0.3, 0.0125, 12));
+    c.extend(voice(1.0, 0.0, 0.0125, 13));
+    let clip_file = wav(dir.path(), "clip.wav", &c);
+    let index = index_of(&ff, &src);
+    let onset = |v: &[f32]| {
+        let w = SR / 200;
+        (0..v.len() - w)
+            .step_by(w / 2)
+            .find(|&i| rms(&v[i..i + w]) > 0.04)
+            .map(|i| i as f64 / SR as f64)
+    };
+    let render = |fx: Option<AudioFx>| {
+        let mut t = AudioTimeline::default();
+        let mut clip = vuna_videoedit::AudioClip::new(&clip_file, 3.0, 0.5, vuna_videoedit::ClipKind::Imported);
+        clip.mode = vuna_videoedit::ClipMode::Mix;
+        let id = t.add(clip);
+        if let Some(fx) = fx {
+            assert!(t.set_clip_fx(id, fx));
+        }
+        let out = dir.path().join("out.wav");
+        ff.render_mix(&src, &preview_mix_to(&index, &t, 0.0), &out, &CancelFlag::new(), &mut |_| {})
+            .unwrap();
+        samples(&ff, &out)
+    };
+    let plain = render(None);
+    let fixed = render(Some(AudioFx {
+        denoise: Some(Denoise {
+            amount_db: 20.0,
+            floor_db: -43.0,
+            follow: false,
+            sample: None,
+        }),
+        ..AudioFx::default()
+    }));
+    let (a, b) = (onset(&plain).unwrap(), onset(&fixed).unwrap());
+    assert!((a - 1.5).abs() < 0.02, "the burst is at 1.5 s: {a}");
+    assert!((a - b).abs() < 0.004, "with noise reduction it moved: {a} -> {b}");
+}
