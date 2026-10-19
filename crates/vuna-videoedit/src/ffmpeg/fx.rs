@@ -102,10 +102,16 @@ impl Ffmpeg {
         cmd.arg("-i")
             .arg(path)
             .args(["-map", map, "-vn", "-sn", "-dn"]);
-        if let Some(s) = start_secs {
-            cmd.arg("-af").arg(crate::graph::audio_from(s));
-        }
-        cmd.args(["-ac", "2", "-ar"])
+        // The first channel only, as it is: a mono sound must not be upmixed (ffmpeg would put it
+        // 3 dB down and hide its clipping), and a stereo one is clipped on both sides alike.
+        let pan = "pan=mono|c0=c0";
+        let filter = match start_secs {
+            Some(s) => format!("{},{pan}", crate::graph::audio_from(s)),
+            None => pan.to_string(),
+        };
+        cmd.arg("-af")
+            .arg(filter)
+            .arg("-ar")
             .arg(SCAN_RATE.to_string())
             .args(["-f", "f32le", "-"]);
         let mut scanner = Scanner::new(SCAN_RATE);
@@ -114,16 +120,14 @@ impl Ffmpeg {
         let result = run_stream(&mut cmd, cancel, &mut |b| {
             got |= !b.is_empty();
             rest.extend_from_slice(b);
-            let whole = rest.len() / 8 * 8;
+            let whole = rest.len() / 4 * 4;
             let frames: Vec<[f32; 2]> = rest[..whole]
-                .as_chunks::<8>()
+                .as_chunks::<4>()
                 .0
                 .iter()
                 .map(|c| {
-                    [
-                        f32::from_le_bytes([c[0], c[1], c[2], c[3]]),
-                        f32::from_le_bytes([c[4], c[5], c[6], c[7]]),
-                    ]
+                    let v = f32::from_le_bytes(*c);
+                    [v, v]
                 })
                 .collect();
             rest.drain(..whole);

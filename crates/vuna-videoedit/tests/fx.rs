@@ -331,3 +331,20 @@ fn a_clip_with_noise_reduction_stays_where_it_was_put() {
     assert!((a - 1.5).abs() < 0.02, "the burst is at 1.5 s: {a}");
     assert!((a - b).abs() < 0.004, "with noise reduction it moved: {a} -> {b}");
 }
+
+/// Reads a real file: `VUNA_SCAN_FILE=/path cargo test -p vuna-videoedit --test fx -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn scan_a_file_given_by_the_environment() {
+    let Some(ff) = tools() else { return };
+    let Some(path) = std::env::var_os("VUNA_SCAN_FILE") else { return };
+    let path = std::path::PathBuf::from(path);
+    let scan = ff
+        .scan_audio(&path, "0:a:0", None, &CancelFlag::new(), &mut |_| {})
+        .unwrap()
+        .expect("sound");
+    eprintln!(
+        "seconds {:.1} peak {:.1} dB voice {:.1} dB clipped {:?}\nnoise {:?}\npops {:?}",
+        scan.seconds, scan.peak_db, scan.loud_db, scan.clipped, scan.noise, scan.pops(0.5)
+    );
+}

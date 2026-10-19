@@ -245,10 +245,6 @@ impl Editor {
         };
         let Some(done) = finished else { return };
         self.sound.fx.job = None;
-        // A reading for a sound the panel has left is not used.
-        if self.sound.fx.target != Some(target) {
-            return;
-        }
         match done {
             ScanState::Done(Some(scan)) => {
                 self.sound.fx.scan = Some((target, Arc::new(*scan)));
@@ -288,9 +284,14 @@ impl Editor {
                 && (!only_waiting || waiting[2])
                 && let Some(est) = scan.noise
             {
-                n.floor_db = (est.floor_db - 1.0).clamp(-80.0, -20.0);
-                n.sample = Some(est.sample);
-                source = 1;
+                if est.reliable {
+                    n.floor_db = (est.floor_db - 1.0).clamp(-80.0, -20.0);
+                    n.sample = Some(est.sample);
+                    source = 1;
+                } else {
+                    // No pause in the sound to measure: left as it is, and said so.
+                    source = 3;
+                }
             }
         });
         flags.fill(false);
@@ -351,9 +352,13 @@ impl Editor {
                 fx.denoise = on.then(|| {
                     let mut d = Denoise::default();
                     if let Some(est) = scan.as_ref().and_then(|s| s.noise) {
-                        d.floor_db = (est.floor_db - 1.0).clamp(-80.0, -20.0);
-                        d.sample = Some(est.sample);
-                        source = 1;
+                        if est.reliable {
+                            d.floor_db = (est.floor_db - 1.0).clamp(-80.0, -20.0);
+                            d.sample = Some(est.sample);
+                            source = 1;
+                        } else {
+                            source = 3;
+                        }
                     }
                     d
                 });
@@ -510,6 +515,11 @@ impl Editor {
             self.sound.stamp += 1;
             return;
         };
+        if !est.reliable {
+            self.sound.fx.noise_source = 3;
+            self.sound.stamp += 1;
+            return;
+        }
         self.sound.fx.noise_source = if range.is_some() { 2 } else { 1 };
         self.fx_edit(target, |fx| {
             let n = fx.denoise.get_or_insert_with(Denoise::default);
@@ -657,6 +667,12 @@ impl Editor {
         let flag = |v: &Value, k: &str| v.get(k).and_then(Value::as_bool);
         if self.fx_get(target).is_none() {
             return Err("there is no such sound; use `original` or a clip id from edit_status".into());
+        }
+        // What was read, or is being read, for another sound is let go of first.
+        let known = self.sound.fx.scan.as_ref().is_some_and(|(t, _)| *t == target)
+            || self.sound.fx.job.as_ref().is_some_and(|j| j.target == target);
+        if !known {
+            self.sound.fx.reset();
         }
         // Off first.
         for name in a
