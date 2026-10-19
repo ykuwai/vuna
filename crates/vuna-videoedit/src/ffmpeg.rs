@@ -79,7 +79,7 @@ impl Ffmpeg {
         exe_dir: Option<&Path>,
         path_var: Option<&std::ffi::OsStr>,
     ) -> Result<Ffmpeg, ExportError> {
-        locate::locate_with(configured, exe_dir, path_var)
+        locate::locate_with(configured, exe_dir, path_var, &[])
     }
 }
 
