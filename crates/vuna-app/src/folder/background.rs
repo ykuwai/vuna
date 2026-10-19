@@ -190,6 +190,9 @@ const RETRY_AFTER: [Duration; TRIES - 1] = [
     Duration::from_secs(60),
 ];
 
+/// How long a file that is still in the cloud waits before it is looked at again.
+const CLOUD_RECHECK: Duration = Duration::from_secs(20);
+
 /// The videos of `data` that need a picture, and those that have one and need a length, each
 /// with its row in the page's list. With `page_only` only the page's own list is looked at
 /// (a page that lists the tree below its folder has no others); otherwise the cards of Home and
@@ -653,10 +656,22 @@ fn make_picture(
         ?outcome,
         "page picture"
     );
-    if let Some(again) = retry_of(&job, &entry, outcome == Picture::Exact, Instant::now()) {
+    let in_cloud = outcome == Picture::Missing
+        && entry.thumbnail.is_none()
+        && crate::cloud::is_placeholder(&entry.path);
+    if in_cloud {
+        // Not downloaded yet: no try is used up; the file is looked at again later, which costs
+        // one `stat`.
+        state.locked().pictures.push(Job {
+            row: job.row,
+            entry: entry.clone(),
+            attempt: job.attempt,
+            not_before: Some(Instant::now() + CLOUD_RECHECK),
+        });
+    } else if let Some(again) = retry_of(&job, &entry, outcome == Picture::Exact, Instant::now()) {
         state.locked().pictures.push(again);
     }
-    if job.attempt == 0 && entry.duration.is_none() {
+    if job.attempt == 0 && entry.duration.is_none() && !in_cloud {
         state
             .locked()
             .lengths

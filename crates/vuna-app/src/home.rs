@@ -1880,6 +1880,11 @@ pub enum Picture {
 /// made, and kept when not.
 pub fn complete_picture(lib: &Library, e: &mut VideoEntry, attempt: usize) -> Picture {
     // An eject waits for this read to end.
+    // A file still in the cloud is not read: that would download it, and a picture maker that
+    // gives up cancels the download. It is looked at again later (see `folder::background`).
+    if e.thumbnail.is_none() && crate::cloud::is_placeholder(&e.path) {
+        return Picture::Missing;
+    }
     let _reading = crate::volumes::read_guard(&e.path);
     // An id read from the library names the file that was at this path when it was last seen. A
     // file of another size is another file (replaced, overwritten, a name taken over): its
@@ -1960,6 +1965,9 @@ pub fn ensure_length(lib: &Library, e: &mut VideoEntry) -> bool {
     let info = match lib.probed_info(&e.path) {
         Ok(Some(info)) => info,
         Ok(None) => {
+            if crate::cloud::is_placeholder(&e.path) {
+                return false;
+            }
             let _reading = crate::volumes::read_guard(&e.path);
             let probe = vuna_player::probe(&e.path).unwrap_or_default();
             let info = vuna_library::FileInfo {
