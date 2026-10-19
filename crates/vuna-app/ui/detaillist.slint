@@ -194,7 +194,7 @@ component ColumnHead inherits Rectangle {
         }
         moved => {
             if self.pressed {
-                root.resized(max(root.min-w, min(700px, root.start-w + (self.absolute-position.x + self.mouse-x - root.start-x))));
+                root.resized(max(root.min-w, min(1600px, root.start-w + (self.absolute-position.x + self.mouse-x - root.start-x))));
             }
         }
     }
@@ -660,6 +660,9 @@ component FolderRow inherits Rectangle {
         font-size: Theme.font-body;
         font-weight: 500;
         vertical-alignment: center;
+        // A long name takes a second line before it is cut (and the column can be pulled wide).
+        wrap: word-wrap;
+        max-lines: 2;
         overflow: elide;
     }
     // How many it holds, in the column where the files have their date: the files, and the

@@ -50,6 +50,40 @@ pub struct PhotoEditSlot {
 #[cfg(not(feature = "edit"))]
 pub fn wire_photo_edit(_ui: &AppWindow, _app: &std::rc::Rc<std::cell::RefCell<crate::app::App>>) {}
 
+/// The speeds offered for a `.` held down in the video editor (the gear menu), slowest first,
+/// and the one used until another is chosen.
+pub const HOLD_SPEEDS: [f64; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0];
+pub const HOLD_DEFAULT: f64 = 1.0;
+
+/// The index of `speed` among [`HOLD_SPEEDS`] (the nearest).
+pub fn hold_index(speed: f64) -> usize {
+    HOLD_SPEEDS
+        .iter()
+        .enumerate()
+        .min_by(|a, b| (a.1 - speed).abs().total_cmp(&(b.1 - speed).abs()))
+        .map_or(3, |(i, _)| i)
+}
+
+/// The speed a held `.` plays at.
+#[cfg(feature = "edit")]
+pub fn hold_speed() -> f64 {
+    video::hold_speed()
+}
+
+#[cfg(not(feature = "edit"))]
+pub fn hold_speed() -> f64 {
+    HOLD_DEFAULT
+}
+
+/// Chooses the `index`th of [`HOLD_SPEEDS`].
+#[cfg(feature = "edit")]
+pub fn set_hold_speed_index(index: usize) {
+    video::set_hold_speed_index(index);
+}
+
+#[cfg(not(feature = "edit"))]
+pub fn set_hold_speed_index(_index: usize) {}
+
 /// Without the editor its entry points do nothing.
 #[cfg(not(feature = "edit"))]
 impl crate::app::App {
@@ -185,6 +219,10 @@ impl crate::app::App {
     pub fn video_edit_toggle(&mut self) {}
     pub fn video_edit_key(&mut self, _key: EditKey) {}
     pub fn video_edit_sync(&mut self) {}
+    pub fn video_edit_hold_press(&mut self, _forward: bool) -> bool {
+        false
+    }
+    pub fn video_edit_key_up(&mut self) {}
     pub fn video_editing(&self) -> bool {
         // The slot is empty in this build.
         let VideoEditSlot {} = self.video_edit;

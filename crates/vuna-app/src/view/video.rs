@@ -95,6 +95,23 @@ pub(crate) fn publish_video(ui: &AppWindow, strings: &Strings<'_>, autoplay: boo
     set_rows(v.get_audio_items(), menu.audio_items, |m| {
         v.set_audio_items(m)
     });
+    // The row for a held period's speed shows while the video editor is open.
+    v.set_hold_available(ui.global::<crate::VideoEditState>().get_open());
+    let hold = crate::edit_host::hold_index(crate::edit_host::hold_speed());
+    let hold_items: Vec<crate::MenuItem> = crate::edit_host::HOLD_SPEEDS
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| crate::MenuItem {
+            label: if (s - 1.0).abs() < 1e-6 {
+                strings.get_normal_speed().to_string().into()
+            } else {
+                format!("{s}x").into()
+            },
+            selected: i == hold,
+        })
+        .collect();
+    v.set_hold_value(hold_items[hold].label.clone());
+    set_rows(v.get_hold_items(), hold_items, |m| v.set_hold_items(m));
     v.set_subtitle_value(menu.subtitle_value.into());
     set_rows(v.get_subtitle_items(), menu.subtitle_items, |m| {
         v.set_subtitle_items(m)

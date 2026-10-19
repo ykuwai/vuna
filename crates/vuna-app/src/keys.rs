@@ -408,8 +408,16 @@ fn perform(app: &mut App, action: Action) {
         A::SubtitleSmaller => apply_in_front(app, PlayerCommand::ScaleSubtitle(1.0 / 1.1)),
         A::AudioTrackNext => app.cycle_audio_with_bezel(),
         // In the video editor the frame steps also end a preview (the editor's own step).
-        A::FrameBack if app.video_editing() => app.video_edit_key(EditKey::FramePrev),
-        A::FrameForward if app.video_editing() => app.video_edit_key(EditKey::FrameNext),
+        A::FrameBack if app.video_editing() => {
+            if !app.video_edit_hold_press(false) {
+                app.video_edit_key(EditKey::FramePrev)
+            }
+        }
+        A::FrameForward if app.video_editing() => {
+            if !app.video_edit_hold_press(true) {
+                app.video_edit_key(EditKey::FrameNext)
+            }
+        }
         A::FrameBack => apply_in_front(app, PlayerCommand::FrameStep { forward: false }),
         A::FrameForward => apply_in_front(app, PlayerCommand::FrameStep { forward: true }),
         A::SpeedDown => app.step_speed_with_bezel(false),

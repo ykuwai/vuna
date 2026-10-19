@@ -71,6 +71,10 @@ impl App {
     /// Settles the editor before it is dropped, and gives the player of its tab back what a
     /// take changed (its mute).
     pub(super) fn settle_editor(&mut self) {
+        // A held period's play ends (the speed given back) before the editor goes.
+        if self.slot().editor.as_ref().is_some_and(|e| e.hold.is_some()) {
+            self.video_edit_end_hold();
+        }
         let Some(e) = self.slot_mut().editor.as_mut() else {
             return;
         };

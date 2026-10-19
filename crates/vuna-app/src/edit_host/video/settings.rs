@@ -87,6 +87,8 @@ pub(super) struct Settings {
     /// The divider between the picture and the sound, and the track headers' column, px.
     strip_split: Lenient<f64>,
     head_w: Lenient<f64>,
+    /// The speed a held `.` plays at in the editor.
+    hold_speed: Lenient<f64>,
     /// What the picture shows after the end of the video (`TailMode::as_str`).
     tail: Lenient<String>,
     /// The folder an export was last saved to when it was not the original's ("Use the last
@@ -226,6 +228,18 @@ impl Settings {
     pub fn set_delay_ms(&mut self, ms: f64) {
         let ms = ms.round().clamp(DELAY_OFFSET_RANGE.0, DELAY_OFFSET_RANGE.1);
         self.audio_delay_ms.0 = (ms != 0.0).then_some(ms);
+    }
+
+    /// The speed a held `.` plays at (one of `hold::HOLD_SPEEDS`; 1 when unset).
+    pub fn hold_speed(&self) -> f64 {
+        self.hold_speed
+            .0
+            .filter(|s| s.is_finite() && (0.1..=4.0).contains(s))
+            .unwrap_or(super::hold::HOLD_DEFAULT)
+    }
+
+    pub fn set_hold_speed(&mut self, speed: f64) {
+        self.hold_speed.0 = (speed != super::hold::HOLD_DEFAULT).then_some(speed);
     }
 
     /// The picture's height above the sound, px (0: the default).

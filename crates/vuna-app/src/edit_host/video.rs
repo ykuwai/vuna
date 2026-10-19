@@ -68,6 +68,8 @@ mod index;
 /// The export, its sheet and the question before closing what exports.
 mod job;
 /// The keys and tool buttons.
+mod hold;
+pub(crate) use hold::{hold_speed, set_hold_speed_index};
 mod keys;
 /// What masks and videos over the picture share in the window.
 mod lanes;
@@ -145,6 +147,14 @@ struct Editor {
     strip: Strip,
     parts: Parts,
     preview: Preview,
+    /// Where the video was, and whether it played, when the editor opened: a video that goes
+    /// back to its start within moments of that (a player that was woken or loaded again) is
+    /// taken back to the place it was at.
+    entered: Option<(f64, bool, Instant)>,
+    /// A `.` held down plays the video on; the count of key releases at the last frame-step press
+    /// tells a held key from a new press.
+    hold: Option<hold::Holding>,
+    step_ups: Option<i32>,
     /// Wakes the window when a worker has news (none in tests).
     wake: Option<slint::Weak<AppWindow>>,
     /// Bumped on every change of the edit list.
@@ -312,6 +322,9 @@ impl Editor {
             strip: Strip::new((0.0, edl.timeline_end())),
             parts: Parts::default(),
             preview: Preview::default(),
+            entered: None,
+            hold: None,
+            step_ups: None,
             edl,
             wake: None,
             version: 0,
@@ -737,7 +750,9 @@ impl App {
         if let Some(dir) = path.parent().map(Path::to_path_buf) {
             clean_leftovers(move |p| p.parent() == Some(dir.as_path()));
         }
-        let editor = Editor::new(tab, path, duration, edl, loaded, &self.ui.clone());
+        let (entered_at, was_paused) = (self.state().position, self.state().paused);
+        let mut editor = Editor::new(tab, path, duration, edl, loaded, &self.ui.clone());
+        editor.entered = Some((entered_at, !was_paused, Instant::now()));
         self.slot_mut().editor = Some(editor);
         self.video_edit_sync();
     }
@@ -850,6 +865,17 @@ impl App {
 
         // Previewing the result: removed parts are skipped, the end stops.
         let (mut seek, mut pause) = e.preview_tick(position, paused);
+        // The video fell back to its start just as the editor opened: back to where it was.
+        if let Some((was, playing, at)) = e.entered {
+            let waited = at.elapsed();
+            if waited > Duration::from_secs(3) {
+                e.entered = None;
+            } else if was > 3.0 && position < 1.0 && waited > Duration::from_millis(50) {
+                e.entered = None;
+                let back = if playing { was + waited.as_secs_f64() } else { was };
+                seek = Some(back.min(e.edl.duration()));
+            }
+        }
         // Playing only the dragged range: it pauses at the range's end.
         if e.range_play_tick(position, paused) {
             pause = true;

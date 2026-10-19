@@ -138,7 +138,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on_ref!(app, v.on_settings_pick, |a, menu_page, index| if page(a) {
         a.overlay_video_settings_pick(menu_page, index)
     } else {
-        if let Some(menu_page) = SettingsPage::from_i32(menu_page) {
+        if SettingsPage::from_i32(menu_page) == Some(SettingsPage::HoldSpeed) {
+            crate::edit_host::set_hold_speed_index(index.max(0) as usize);
+        } else if let Some(menu_page) = SettingsPage::from_i32(menu_page) {
             for cmd in view::settings_commands(menu_page, index.max(0) as usize, a.state()) {
                 a.apply(cmd);
             }
