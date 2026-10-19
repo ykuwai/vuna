@@ -6761,6 +6761,7 @@ dependencies = [
  "vuna-mcp",
  "vuna-player",
  "vuna-record",
+ "vuna-text",
  "vuna-videoedit",
  "vuna-volumes",
  "windows-sys 0.60.2",
@@ -6894,6 +6895,18 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "vuna-edit",
+]
+
+[[package]]
+name = "vuna-text"
+version = "0.1.0"
+dependencies = [
+ "parley",
+ "png",
+ "serde_json",
+ "swash",
+ "tempfile",
+ "vuna-videoedit",
 ]
 
 [[package]]

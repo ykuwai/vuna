@@ -1,0 +1,24 @@
+[package]
+name = "vuna-text"
+description = "vuna's text for the video editor: words drawn to a picture with a transparent background (system fonts, wrapping, outline, shadow, plate), the way a title or a subtitle lies over a video"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+vuna-videoedit.workspace = true
+# The layout and the glyph rasterizer Slint's own text uses (already in the tree through it, so
+# nothing new is built): parley lays the text out with the system's fonts (fallback for Japanese
+# included), swash draws each glyph.
+parley = "0.11"
+swash = "0.2"
+png = "0.18"
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
