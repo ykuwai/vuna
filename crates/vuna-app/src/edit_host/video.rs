@@ -458,6 +458,7 @@ impl Editor {
     /// Undo: the last change of the cuts, the sound, the tracks, the overlays or the masks (one
     /// history). A drag still held ends first (as one step, which this takes back).
     fn undo_step(&mut self) -> bool {
+        self.end_typing();
         self.end_drags();
         let done = self.edl.undo();
         if done {
@@ -468,6 +469,7 @@ impl Editor {
 
     /// Redo: the step Undo took back last.
     fn redo_step(&mut self) -> bool {
+        self.end_typing();
         self.end_drags();
         let done = self.edl.redo();
         if done {

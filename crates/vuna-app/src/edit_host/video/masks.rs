@@ -107,7 +107,7 @@ fn strongest(kind: &MaskKind, short: f64) -> f64 {
     match kind {
         MaskKind::Mosaic { .. } => (short / 4.0).max(8.0),
         MaskKind::Blur { .. } => (short / 12.0).max(8.0),
-        MaskKind::Solid { .. } => 0.0,
+        MaskKind::Solid { .. } | MaskKind::Zoom => 0.0,
     }
 }
 
@@ -123,7 +123,7 @@ fn strength_value(kind: &MaskKind, s: f64, short: f64) -> f64 {
             (v * 10.0).round() / 10.0
         }
         MaskKind::Blur { .. } => FINEST_BLUR * (top / FINEST_BLUR).powf(s),
-        MaskKind::Solid { .. } => 0.0,
+        MaskKind::Solid { .. } | MaskKind::Zoom => 0.0,
     }
 }
 
@@ -134,7 +134,7 @@ fn strength_slider(kind: &MaskKind, short: f64) -> f64 {
     match *kind {
         MaskKind::Mosaic { block } => at(block, FINEST_BLOCK),
         MaskKind::Blur { sigma } => at(sigma, FINEST_BLUR),
-        MaskKind::Solid { .. } => 0.0,
+        MaskKind::Solid { .. } | MaskKind::Zoom => 0.0,
     }
 }
 
@@ -195,6 +195,7 @@ fn kind_with(code: i32, old: MaskKind, last: &settings::MaskLast, short: f64) ->
             .map(|p| strength_value(&kind, p, short))
     };
     match code {
+        3 => MaskKind::Zoom,
         1 => MaskKind::Blur {
             sigma: match old {
                 MaskKind::Blur { sigma } => sigma,
@@ -228,6 +229,10 @@ fn last_mask() -> settings::MaskLast {
 /// `last` with what `m` is now: its kind, shape, the strength of its kind (as the slider has
 /// it, on a picture whose shorter side is `short`) or its colour.
 fn remembered_mask(mut last: settings::MaskLast, m: &Mask, short: f64) -> settings::MaskLast {
+    // A zoom is not something to start the next mask from.
+    if matches!(m.kind, MaskKind::Zoom) {
+        return last;
+    }
     last.kind = Some(["mosaic", "blur", "solid"][kind_code(&m.kind) as usize].into());
     last.shape = Some(m.shape);
     match m.kind {
@@ -279,7 +284,21 @@ fn kind_code(kind: &MaskKind) -> i32 {
         MaskKind::Mosaic { .. } => 0,
         MaskKind::Blur { .. } => 1,
         MaskKind::Solid { .. } => 2,
+        MaskKind::Zoom => 3,
     }
+}
+
+/// `r` made as tall (in fractions of the picture) as it is wide, round its centre and inside
+/// the picture: a rectangle with the picture's own proportions, which is what a zoom shows.
+pub(super) fn square_rect(r: Rect) -> Rect {
+    let s = r.w.max(r.h).clamp(0.1, 1.0);
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    Rect::new(
+        (cx - s / 2.0).clamp(0.0, 1.0 - s),
+        (cy - s / 2.0).clamp(0.0, 1.0 - s),
+        s,
+        s,
+    )
 }
 
 /// A shape as the radius of its box's corners, a fraction of its shorter side.
@@ -323,6 +342,24 @@ impl Editor {
         let mut m = new_mask(self.edl.masks(), t, self.edl.duration(), height);
         // Set up as the last mask was.
         as_last(&mut m, &last_mask(), short_side(self));
+        let id = m.id;
+        self.edit_layers(Kind::Mask, |l| {
+            l.masks.push(m);
+            true
+        });
+        self.choose(Kind::Mask, Some(id));
+        id
+    }
+
+    /// A new zoom at the playhead `t`: the picture magnified on its middle part for the usual
+    /// length, chosen.
+    pub(super) fn add_zoom(&mut self, t: f64) -> u64 {
+        let mut m = new_mask(self.edl.masks(), t, self.edl.duration(), 720.0);
+        m.kind = MaskKind::Zoom;
+        m.shape = MaskShape::Rect;
+        for k in &mut m.keyframes {
+            (k.x, k.y, k.w, k.h) = (0.25, 0.25, 0.5, 0.5);
+        }
         let id = m.id;
         self.edit_layers(Kind::Mask, |l| {
             l.masks.push(m);
@@ -381,7 +418,7 @@ impl Editor {
             match &mut m.kind {
                 MaskKind::Mosaic { block } => *block = v,
                 MaskKind::Blur { sigma } => *sigma = v,
-                MaskKind::Solid { .. } => {}
+                MaskKind::Solid { .. } | MaskKind::Zoom => {}
             }
         }
         self.version += 1;
@@ -407,6 +444,14 @@ impl App {
         let position = self.state().position;
         if let Some(e) = self.picture_editor() {
             e.add_mask(position);
+        }
+        self.video_edit_sync();
+    }
+
+    fn mask_add_zoom(&mut self) {
+        let position = self.state().position;
+        if let Some(e) = self.picture_editor() {
+            e.add_zoom(position);
         }
         self.video_edit_sync();
     }
@@ -591,7 +636,15 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
     }
     let bars: Vec<_> = list
         .iter()
-        .map(|k| lanes::bar(k, selected, k.keyframes.iter().map(|f| f.t), m.ui.key()))
+        .map(|k| {
+            let mut bar = lanes::bar(k, selected, k.keyframes.iter().map(|f| f.t), m.ui.key());
+            bar.kind = if matches!(k.kind, MaskKind::Zoom) {
+                3
+            } else {
+                0
+            };
+            bar
+        })
         .collect();
     st.set_bars(ModelRc::new(VecModel::from(bars)));
     st.set_count(list.len() as i32);
@@ -617,10 +670,21 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<MaskState>();
     on!(app, st.on_add, |a| a.mask_add());
+    on!(app, st.on_add_zoom, |a| a.mask_add_zoom());
     on!(app, st.on_set_kind, |a, k| {
         let last = last_mask();
         let short = a.front_editor().map_or(0.0, short_side);
-        a.mask_change(move |m| m.kind = kind_with(k, m.kind, &last, short))
+        a.mask_change(move |m| {
+            m.kind = kind_with(k, m.kind, &last, short);
+            // A zoom shows a part with the picture's proportions.
+            if matches!(m.kind, MaskKind::Zoom) {
+                m.shape = MaskShape::Rect;
+                for key in &mut m.keyframes {
+                    let r = square_rect(key.rect());
+                    (key.x, key.y, key.w, key.h) = (r.x, r.y, r.w, r.h);
+                }
+            }
+        })
     });
     on!(app, st.on_set_shape, |a, k| a.mask_change(move |m| {
         m.shape = SHAPES.get(k.max(0) as usize).copied().unwrap_or_default();
@@ -669,6 +733,59 @@ mod tests {
 
     fn lane_of(e: &Editor, id: u64) -> u32 {
         lane::get(e.edl.masks(), id).unwrap().lane
+    }
+
+    #[test]
+    fn a_zoom_keeps_the_pictures_proportions_when_dragged() {
+        let mut e = ready();
+        let id = e.add_zoom(10.0);
+        let m = lane::get(e.edl.masks(), id).unwrap();
+        assert_eq!(m.kind, MaskKind::Zoom);
+        assert_eq!(kind_code(&m.kind), 3);
+        assert_eq!(m.rect_at(10.0), Rect::new(0.25, 0.25, 0.5, 0.5));
+        // Dragged to a wide box: made as tall as wide, round its centre.
+        let at = e.at(10.0);
+        e.edit_layers(Kind::Mask, |l| {
+            lanes::apply(
+                Kind::Mask,
+                l,
+                id,
+                Op::Moved(Rect::new(0.1, 0.4, 0.6, 0.2)),
+                at,
+            )
+        });
+        let r = lane::get(e.edl.masks(), id).unwrap().rect_at(10.0);
+        assert!(
+            (r.w - r.h).abs() < 1e-9 && (r.w - 0.6).abs() < 1e-9,
+            "{r:?}"
+        );
+        assert!((r.x + r.w / 2.0 - 0.4).abs() < 1e-9 && (r.y + r.h / 2.0 - 0.5).abs() < 1e-9);
+        // Chosen as a kind for an ordinary mask, it takes the proportions too.
+        let other = e.add_mask(20.0);
+        e.change_mask(other, |m| {
+            m.kind = kind_with(3, m.kind, &settings::MaskLast::default(), 0.0);
+            for key in &mut m.keyframes {
+                let r = square_rect(Rect::new(0.1, 0.1, 0.4, 0.2));
+                (key.x, key.y, key.w, key.h) = (r.x, r.y, r.w, r.h);
+            }
+        });
+        assert_eq!(
+            lane::get(e.edl.masks(), other).unwrap().kind,
+            MaskKind::Zoom
+        );
+        // A zoom is not what the next mask starts as.
+        let last = remembered_mask(
+            settings::MaskLast::default(),
+            lane::get(e.edl.masks(), id).unwrap(),
+            720.0,
+        );
+        assert_eq!(last, settings::MaskLast::default());
+        // The player's filter draws it.
+        let filter = player_filter(e.edl.masks(), e.index.as_ref().unwrap());
+        assert!(
+            filter.contains("overlay") && filter.contains("scale"),
+            "{filter}"
+        );
     }
 
     #[test]

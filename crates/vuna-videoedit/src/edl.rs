@@ -23,7 +23,7 @@ pub enum TrimEdge {
 
 /// The hold as stored: a finite number of seconds from 0 to [`MAX_HOLD`], none when it is
 /// shorter than a millisecond.
-fn clean_hold(secs: f64) -> f64 {
+pub(crate) fn clean_hold(secs: f64) -> f64 {
     if secs.is_finite() && secs >= 0.001 {
         secs.min(MAX_HOLD)
     } else {

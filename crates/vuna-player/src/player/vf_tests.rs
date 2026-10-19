@@ -193,6 +193,7 @@ fn every_style_on_every_shape_is_drawn_and_switching_styles_works() {
                     }
                     MaskKind::Mosaic { .. } => d < 6.0 && eq > 0.8 && sd > 8.0,
                     MaskKind::Blur { .. } => d < 6.0 && eq < 0.8 && sd > 8.0,
+                    MaskKind::Zoom => unreachable!("not among the kinds tried here"),
                 }
             });
             let g = gray(&f);

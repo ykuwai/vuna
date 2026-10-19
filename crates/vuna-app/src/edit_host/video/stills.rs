@@ -71,6 +71,22 @@ fn pictures_dir() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("vuna-text"))
 }
 
+/// Finds the system's fonts on a worker (once), and removes the pictures of texts that earlier
+/// runs left in the cache (a week old and more), so the first text drawn does not wait for the
+/// fonts.
+fn warm_fonts() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if cfg!(test) {
+            return;
+        }
+        crate::spawn::named("vuna-fonts-warm", || {
+            text_pic::remove_old(&pictures_dir(), &[], Duration::from_secs(7 * 24 * 3600));
+            text_pic::warm_up();
+        });
+    });
+}
+
 /// The interface's language, which decides the font of a text of Han characters alone.
 fn ui_locale() -> Option<String> {
     if cfg!(test) {
@@ -83,7 +99,7 @@ fn ui_locale() -> Option<String> {
 #[derive(Default)]
 pub(super) struct Stills {
     /// What each text's picture was drawn from: its look and the video's picture size.
-    drawn: HashMap<u64, (TextSpec, (u32, u32))>,
+    drawn: HashMap<u64, (TextSpec, (u32, u32), bool)>,
     /// A text is being typed: one undo step is open.
     pub(super) typing: bool,
     /// The player's picture waits until this moment (a text was typed).
@@ -103,6 +119,10 @@ pub(super) fn png_image(path: &std::path::Path) -> Option<slint::Image> {
     let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().ok()?;
+    let (iw, ih) = (reader.info().width, reader.info().height);
+    if iw == 0 || ih == 0 || u64::from(iw) * u64::from(ih) > 40_000_000 {
+        return None;
+    }
     let mut buf = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut buf).ok()?;
     let (w, h) = (info.width, info.height);
@@ -221,23 +241,25 @@ impl Editor {
             .filter(|o| o.content == Content::Text)
             .filter_map(|o| {
                 let spec = o.text.clone()?;
-                let fresh = self
-                    .stills
-                    .drawn
-                    .get(&o.id)
-                    .is_some_and(|(s, f)| *s == spec && *f == frame)
-                    && (o.file.is_file() || !spec.is_drawable());
+                // Drawn from this look and this picture size; one that could not be drawn is
+                // not tried again until one of them changes.
+                let fresh = self.stills.drawn.get(&o.id).is_some_and(|(s, f, ok)| {
+                    *s == spec && *f == frame && (!*ok || o.file.is_file())
+                }) || !spec.is_drawable() && o.file.as_os_str().is_empty();
                 (!fresh).then_some((o.id, spec))
             })
             .collect();
         if wanted.is_empty() {
             return false;
         }
+        warm_fonts();
         let ui = ui_locale();
         for (id, spec) in wanted {
             let made = text_pic::draw_to(&pictures_dir(), &spec, frame, ui.as_deref())
                 .ok()
                 .flatten();
+            // The picture this text had is not kept (an undo draws it again when needed).
+            let old = lane::get(self.edl.overlays(), id).map(|o| o.file.clone());
             let l = self.edl.untracked();
             if let Some(o) = lane::get_mut(&mut l.overlays, id) {
                 match &made {
@@ -265,7 +287,14 @@ impl Editor {
                     }
                 }
             }
-            self.stills.drawn.insert(id, (spec, frame));
+            if let Some(old) = old.filter(|f| {
+                f.starts_with(pictures_dir())
+                    && Some(f) != made.as_ref().map(|d| &d.path)
+                    && !self.edl.overlays().iter().any(|o| o.file == *f)
+            }) {
+                let _ = std::fs::remove_file(old);
+            }
+            self.stills.drawn.insert(id, (spec, frame, made.is_some()));
         }
         self.stills.drawn.retain(|id, _| {
             self.edl
@@ -600,11 +629,14 @@ pub(super) fn picture_for(e: &mut Editor, file: &std::path::Path) -> Option<slin
         return known.clone();
     }
     let img = png_image(file);
-    // A long edit with many texts keeps a few pictures only.
+    // A long edit with many texts keeps a few pictures only; one that could not be read is
+    // looked at again next time (the file may not have been whole).
     if e.stills.images.len() > 64 {
         e.stills.images.clear();
     }
-    e.stills.images.insert(file.to_path_buf(), img.clone());
+    if img.is_some() {
+        e.stills.images.insert(file.to_path_buf(), img.clone());
+    }
     img
 }
 

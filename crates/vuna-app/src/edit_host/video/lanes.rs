@@ -180,6 +180,12 @@ impl Placed for Mask {
         })
     }
     fn place(&mut self, t: f64, r: Rect, tolerance: f64) -> bool {
+        // A zoom keeps the picture's proportions: as tall as wide in fractions of it.
+        let r = if matches!(self.kind, vuna_videoedit::MaskKind::Zoom) {
+            super::masks::square_rect(r)
+        } else {
+            r
+        };
         self.set_key(t, r, tolerance);
         true
     }
@@ -342,6 +348,7 @@ impl Editor {
 
     /// Changes the layers as one undo step; the window shows them again either way.
     pub(super) fn edit_layers(&mut self, kind: Kind, f: impl FnOnce(&mut Layers) -> bool) -> bool {
+        self.end_typing();
         let done = self.edl.edit(f);
         if done {
             self.changed();
@@ -515,9 +522,14 @@ impl App {
             .lane_ui(kind)
             .key()
             .and_then(|i| e.key_times(kind, id).get(i).copied());
+        let before = lane::get(e.edl.overlays(), id).map(|o| o.rect_at(position));
         e.edit_layers(kind, |l| apply(kind, l, id, op, at));
-        // A text's box dragged to another size makes its letters that much bigger or smaller.
-        if kind == Kind::Overlay && matches!(op, Op::Moved(_)) {
+        // A text's box dragged to another size makes its letters that much bigger or smaller
+        // (a box only moved keeps its letters, whatever clamping did to its sides).
+        if kind == Kind::Overlay
+            && let Op::Moved(r) = op
+            && before.is_none_or(|b| (r.w - b.w).abs() > 1e-4 || (r.h - b.h).abs() > 1e-4)
+        {
             e.retarget_text(id, position);
         }
         // A motion point moved in time: it stays the chosen one, and the playhead goes with it.

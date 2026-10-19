@@ -1770,6 +1770,16 @@ export component EditPanel inherits Rectangle {
                 KeyFocus.focus();
             }
         }
+        // A zoom: the picture magnified on one part of it, from the playhead (masks.slint).
+        Tool {
+            icon: Icons.zoom-in;
+            tip: @tr("Zoom in on part of the picture");
+            enabled: VideoEditState.ready;
+            clicked => {
+                MaskState.add-zoom();
+                KeyFocus.focus();
+            }
+        }
         Rectangle {
             width: 10px;
             ToolDivider { }

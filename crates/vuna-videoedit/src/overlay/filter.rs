@@ -112,7 +112,7 @@ fn upright_and_crop(o: &OverlayClip, pic: &Picture) -> String {
     let c = &o.crop;
     let (kw, kh) = c.kept();
     format!(
-        "{}crop=w=trunc(iw*{}/2)*2:h=trunc(ih*{}/2)*2:x=trunc(iw*{}/2)*2:y=trunc(ih*{}/2)*2,{}",
+        "{}crop=w='max(2,trunc(iw*{}/2)*2)':h='max(2,trunc(ih*{}/2)*2)':x='min(trunc(iw*{}/2)*2,iw-ow)':y='min(trunc(ih*{}/2)*2,ih-oh)',{}",
         turn(o.media.quarter_turns()),
         num(kw),
         num(kh),

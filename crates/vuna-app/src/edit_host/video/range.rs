@@ -102,7 +102,10 @@ impl Editor {
         if edge == vuna_videoedit::TrimEdge::End {
             let (a, b) = self.strip.view;
             if t > b - (b - a) * 0.03 && t > self.edl.duration() {
-                self.strip.view = (a, t + (t - a) * 0.15);
+                self.strip.view = (
+                    a,
+                    (t + (t - a) * 0.15).min(self.edl.duration() + vuna_videoedit::MAX_HOLD),
+                );
             }
         }
         if self.edl.trim_to(edge, t) {

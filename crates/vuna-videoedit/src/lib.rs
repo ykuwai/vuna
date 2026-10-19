@@ -77,7 +77,7 @@ pub use backend::{
     Backend, CancelFlag, ExportError, ExportOptions, ExportRequest, ExportResult, Progress, Stage,
     VerifyProblem, VerifyReport,
 };
-pub use edl::{EditList, Layers, Segment, TrimEdge};
+pub use edl::{EditList, Layers, MAX_HOLD, Segment, TrimEdge};
 pub use ffmpeg::{Ffmpeg, RgbFrame};
 pub use index::{Chapter, IndexError, MediaIndex, NO_TS, Packet, StreamInfo, StreamKind};
 pub use job::ExportJob;

@@ -231,7 +231,7 @@ const HOLD_KEY: &str = "hold";
 
 /// The hold under [`HOLD_KEY`] (0 when there is none or it is no number).
 fn read_hold(extra: &Map<String, Value>) -> f64 {
-    extra.get(HOLD_KEY).and_then(Value::as_f64).unwrap_or(0.0)
+    crate::edl::clean_hold(extra.get(HOLD_KEY).and_then(Value::as_f64).unwrap_or(0.0))
 }
 
 /// The folder of `video`'s own files (recorded takes): `.<video file name>.vuna-edit` next to

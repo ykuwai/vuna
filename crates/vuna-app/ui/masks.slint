@@ -19,7 +19,7 @@ export global MaskState {
     in property <int> lanes;
     // Width over height of the picture as it is shown.
     in property <float> aspect: 1.7778;
-    // The chosen mask: its style (0 mosaic, 1 blur, 2 colour), shape (0 a rectangle, 1 rounded,
+    // The chosen mask: its style (0 mosaic, 1 blur, 2 colour, 3 zoom), shape (0 a rectangle, 1 rounded,
     // 2 an ellipse), the
     // strength of a mosaic or blur and the colour's opacity (0 to 1), and the colour.
     in property <bool> has-selected;
@@ -35,8 +35,9 @@ export global MaskState {
     // places them right.
     in property <bool> mirrored;
 
-    // A mask at the playhead.
+    // A mask at the playhead, and a zoom (a mask of the kind 3).
     callback add();
+    callback add-zoom();
     callback set-kind(int);
     callback set-shape(int);
     // The strength slider: `false` while it is dragged (the preview follows), `true` when let
@@ -94,14 +95,15 @@ export component MaskInspector inherits Inspector {
                 { icon: Icons.mask-mosaic, tip: @tr("Mosaic") },
                 { icon: Icons.mask-blur, tip: @tr("Blur") },
                 { icon: Icons.mask-solid, tip: @tr("Fill with a colour") },
+                { icon: Icons.zoom-in, tip: @tr("Zoom in on this part of the picture") },
             ];
             chosen: MaskState.kind;
             picked(i) => {
                 MaskState.set-kind(i);
             }
         }
-        ChoiceDivider { }
-        Choices {
+        if MaskState.kind != 3: ChoiceDivider { }
+        if MaskState.kind != 3: Choices {
             items: [
                 { icon: Icons.shape-rect, tip: @tr("Rectangle") },
                 { icon: Icons.shape-rounded, tip: @tr("Rounded rectangle") },
@@ -122,7 +124,7 @@ export component MaskInspector inherits Inspector {
             }
         }
     }
-    if MaskState.kind != 2: PanelSlider {
+    if MaskState.kind < 2: PanelSlider {
         icon: MaskState.kind == 0 ? Icons.mask-mosaic : Icons.mask-blur;
         tip: MaskState.kind == 0 ? @tr("Block size") : @tr("Blur strength");
         value: MaskState.strength;
@@ -195,6 +197,12 @@ export component MaskInspector inherits Inspector {
             MaskState.set-opacity(v);
             KeyFocus.focus();
         }
+    }
+    if MaskState.kind == 3: Text {
+        text: @tr("The picture is magnified to fill the box. Move or resize the box at another moment to pan and zoom between the two.");
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
     }
     MotionRow {
         kind: 0;
