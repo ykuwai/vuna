@@ -638,7 +638,11 @@ mod tests {
         let reader = decoder.read_info().unwrap();
         assert_eq!(reader.info().color_type, png::ColorType::Rgba);
         // The cleanup takes what is old and not asked to be kept.
-        remove_old(dir.path(), &[a.path.clone()], std::time::Duration::ZERO);
+        remove_old(
+            dir.path(),
+            std::slice::from_ref(&a.path),
+            std::time::Duration::ZERO,
+        );
         assert!(a.path.is_file() && !c.path.is_file() && !d.path.is_file());
     }
 

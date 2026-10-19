@@ -18,7 +18,7 @@
 //! The player's picture is made again only a moment after the last letter, so typing does not
 //! restart its filters at every key.
 
-use super::lanes::{self, Kind, Op, picture_of};
+use super::lanes::{Kind, Op, picture_of};
 use super::overlays::last_overlay;
 use super::settings::Settings;
 use super::{App, Editor};
@@ -112,11 +112,15 @@ pub(super) fn png_image(path: &std::path::Path) -> Option<slint::Image> {
     let rgba: Vec<u8> = match info.color_type {
         png::ColorType::Rgba => buf[..info.buffer_size()].to_vec(),
         png::ColorType::Rgb => buf[..info.buffer_size()]
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect(),
         png::ColorType::GrayscaleAlpha => buf[..info.buffer_size()]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[0], p[0], p[1]])
             .collect(),
         png::ColorType::Grayscale => buf[..info.buffer_size()]
@@ -740,6 +744,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::lanes;
     use super::super::testing::{remembering, video_index};
     use super::*;
     use std::sync::Arc;

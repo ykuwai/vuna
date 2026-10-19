@@ -516,6 +516,10 @@ impl App {
             .key()
             .and_then(|i| e.key_times(kind, id).get(i).copied());
         e.edit_layers(kind, |l| apply(kind, l, id, op, at));
+        // A text's box dragged to another size makes its letters that much bigger or smaller.
+        if kind == Kind::Overlay && matches!(op, Op::Moved(_)) {
+            e.retarget_text(id, position);
+        }
         // A motion point moved in time: it stays the chosen one, and the playhead goes with it.
         let mut seek = None;
         if let Op::MoveKey(i, _) = op {

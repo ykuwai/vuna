@@ -113,6 +113,59 @@ fn an_extra_track_is_drawn_over_the_main_video_and_taken_off_again() {
     );
 }
 
+/// A single picture (a PNG, as an image or a text over the picture is) added as a track is
+/// repeated by the graph and drawn over the main video from its time, with its transparency.
+#[test]
+fn a_png_track_is_repeated_and_drawn_with_its_transparency() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.mp4");
+    let png = dir.path().join("blue half.png");
+    let made = ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=red:s=320x180:r=30:d=10",
+        "-pix_fmt",
+        "yuv420p",
+        main.to_str().unwrap(),
+    ]) && ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=160x90:r=1:d=1,format=gbrap,geq=r='0':g='0':b='255':a='if(lt(X,W/2),255,0)'",
+        "-frames:v",
+        "1",
+        "-pix_fmt",
+        "rgba",
+        png.to_str().unwrap(),
+    ]);
+    if !made {
+        vuna_core::tools_missing("no ffmpeg to make the clips");
+        return;
+    }
+    let player = headless(true);
+    open_paused(&player, &main, Some(4.0));
+    let red = [255, 0, 0];
+    grab_until(&player, true, "the red video", |f| {
+        near(colour(f, 0.5, 0.5), red)
+    });
+    // The picture's left half is blue, its right half clear; it is placed at the left edge.
+    let graph = "[ext0]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/(2*TB),setpts=PTS+(2)/TB,trim=end=9,format=yuva420p[o];\
+        [main][o]overlay=x=0:y=0:eof_action=pass:format=yuv420:enable='gte(t,2)'[vo]";
+    player.set_composite(Some(Composite {
+        tracks: vec![png.to_string_lossy().into_owned()],
+        graph: graph.into(),
+    }));
+    let f = grab_until(&player, true, "blue where the picture is opaque", |f| {
+        near(colour(f, 0.1, 0.25), [0, 0, 255])
+    });
+    assert!(
+        near(colour(&f, 0.4, 0.25), red),
+        "the clear half shows the video"
+    );
+    assert!(near(colour(&f, 0.75, 0.75), red));
+}
+
 /// A composite set right after another file is opened takes the forget's place in the
 /// latest-wins slot: the forget is still done first, so the new file's track is added (not the
 /// old file's track id used) and drawn.

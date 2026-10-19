@@ -176,7 +176,10 @@ impl App {
             return;
         }
         // With the video editor in front, a video dropped on its band goes over the picture.
-        if !is_dir && is_video_file(path) && self.video_edit_drop_overlay(path) {
+        if !is_dir
+            && (is_video_file(path) || crate::app::photo_view::is_photo(path))
+            && self.video_edit_drop_overlay(path)
+        {
             return;
         }
         let action = drop_action(
@@ -260,7 +263,11 @@ impl App {
         } else {
             DropMode::Play
         };
-        let videos = self.drop.hovering.iter().any(|p| is_video_file(p));
+        let videos = self
+            .drop
+            .hovering
+            .iter()
+            .any(|p| is_video_file(p) || crate::app::photo_view::is_photo(p));
         ui.set_drop_over_band(videos && self.video_edit_takes_videos());
         ui.set_drop_playlist(playlist.map(|(_, n)| n).unwrap_or_default().into());
         ui.set_drop_mode(mode.to_i32());
