@@ -131,7 +131,9 @@ pub fn render(spec: &TextSpec, frame: (u32, u32), ui: Option<&str>) -> Option<Re
         // The family asked for, then any: a font another computer does not have is replaced.
         format!("\"{}\", system-ui", spec.family.trim())
     };
-    let mut builder = e.layouts.ranged_builder(&mut e.fonts, &spec.text, 1.0, true);
+    let mut builder = e
+        .layouts
+        .ranged_builder(&mut e.fonts, &spec.text, 1.0, true);
     builder.push_default(StyleProperty::FontSize(fs));
     builder.push_default(StyleProperty::FontFamily(FontFamily::from(family.as_str())));
     builder.push_default(StyleProperty::FontWeight(if spec.bold {
@@ -168,7 +170,10 @@ pub fn render(spec: &TextSpec, frame: (u32, u32), ui: Option<&str>) -> Option<Re
             align_when_overflowing: true,
         },
     );
-    let (lw, lh) = (layout.width().ceil().max(1.0), layout.height().ceil().max(1.0));
+    let (lw, lh) = (
+        layout.width().ceil().max(1.0),
+        layout.height().ceil().max(1.0),
+    );
 
     // ---- the room around the letters ----
     let outline = spec
@@ -446,11 +451,20 @@ mod tests {
         let r = render(&TextSpec::title("Hello"), (1280, 720), None).expect("drawn");
         assert_eq!(r.rgba.len(), (r.width * r.height * 4) as usize);
         // 11 % of 720 px tall letters, five of them: wider than tall, not tiny.
-        assert!(r.width > 150 && r.height > 60 && r.width < 1280, "{}x{}", r.width, r.height);
+        assert!(
+            r.width > 150 && r.height > 60 && r.width < 1280,
+            "{}x{}",
+            r.width,
+            r.height
+        );
         assert_eq!(alpha_at(&r, 0, 0), 0, "the corner is clear");
         assert!(opaque_pixels(&r) > 1500, "white letters");
         // White letters (the shadow around them is dark).
-        let whites = r.rgba.chunks(4).filter(|p| p[3] > 250 && p[0] > 240).count();
+        let whites = r
+            .rgba
+            .chunks(4)
+            .filter(|p| p[3] > 250 && p[0] > 240)
+            .count();
         assert!(whites > 1000, "{whites}");
     }
 
@@ -459,7 +473,10 @@ mod tests {
         let small = render(&TextSpec::title("Hello"), (640, 360), None).unwrap();
         let big = render(&TextSpec::title("Hello"), (1280, 720), None).unwrap();
         let k = f64::from(big.height) / f64::from(small.height);
-        assert!((1.8..2.2).contains(&k), "twice the picture, twice the text: {k}");
+        assert!(
+            (1.8..2.2).contains(&k),
+            "twice the picture, twice the text: {k}"
+        );
         // A long text wraps at the width asked for.
         let long = TextSpec {
             text: "the quick brown fox jumps over the lazy dog ".repeat(4),
@@ -469,7 +486,15 @@ mod tests {
         let r = render(&long, (1000, 500), None).unwrap();
         assert!(r.width <= 520, "wrapped at half of 1000: {}", r.width);
         assert!(r.height > 3 * 30, "several lines: {}", r.height);
-        let one = render(&TextSpec { max_width: 0.0, ..long }, (1000, 500), None).unwrap();
+        let one = render(
+            &TextSpec {
+                max_width: 0.0,
+                ..long
+            },
+            (1000, 500),
+            None,
+        )
+        .unwrap();
         assert!(one.width > 1000, "not wrapped: {}", one.width);
     }
 
@@ -503,7 +528,11 @@ mod tests {
         };
         let c = render(&shadowed, (1280, 720), None).unwrap();
         assert!(c.height > a.height, "room for the shadow");
-        let soft = c.rgba.chunks(4).filter(|p| p[3] > 10 && p[3] < 200 && p[0] < 30).count();
+        let soft = c
+            .rgba
+            .chunks(4)
+            .filter(|p| p[3] > 10 && p[3] < 200 && p[0] < 30)
+            .count();
         assert!(soft > 100, "a soft shadow: {soft}");
         let plated = TextSpec {
             plate: Some(Plate {
@@ -514,7 +543,11 @@ mod tests {
             ..plain
         };
         let d = render(&plated, (1280, 720), None).unwrap();
-        let reds = d.rgba.chunks(4).filter(|p| p[3] == 255 && p[0] > 190 && p[1] < 10).count();
+        let reds = d
+            .rgba
+            .chunks(4)
+            .filter(|p| p[3] == 255 && p[0] > 190 && p[1] < 10)
+            .count();
         assert!(reds > 5000, "a red plate: {reds}");
         // Its corners are rounded: the very corner of the plate is clear.
         assert!(alpha_at(&d, 4, 4) < 255);
@@ -532,15 +565,27 @@ mod tests {
         // Only where the system has a font for it; the machines this is built on do.
         let names = families();
         let has_cjk = names.iter().any(|n| {
-            ["Hiragino", "Noto Sans CJK", "Noto Sans JP", "Yu Gothic", "Meiryo", "PingFang"]
-                .iter()
-                .any(|c| n.contains(c))
+            [
+                "Hiragino",
+                "Noto Sans CJK",
+                "Noto Sans JP",
+                "Yu Gothic",
+                "Meiryo",
+                "PingFang",
+            ]
+            .iter()
+            .any(|c| n.contains(c))
         });
         if !has_cjk {
             eprintln!("SKIPPED: no Japanese font");
             return;
         }
-        let ja = render(&TextSpec::subtitle("日本語の字幕です"), (1280, 720), Some("ja")).unwrap();
+        let ja = render(
+            &TextSpec::subtitle("日本語の字幕です"),
+            (1280, 720),
+            Some("ja"),
+        )
+        .unwrap();
         // Eight characters of about 40 px: not eight empty boxes (which would be hollow and
         // thin) but ink.
         assert!(ja.width > 8 * 30, "{}", ja.width);
@@ -561,20 +606,33 @@ mod tests {
     fn a_picture_is_drawn_once_to_a_file_named_by_what_it_is() {
         let dir = tempfile::tempdir().unwrap();
         let spec = TextSpec::title("Cached");
-        let a = draw_to(dir.path(), &spec, (1280, 720), None).unwrap().unwrap();
+        let a = draw_to(dir.path(), &spec, (1280, 720), None)
+            .unwrap()
+            .unwrap();
         assert!(a.path.is_file());
         let made = std::fs::metadata(&a.path).unwrap().modified().unwrap();
-        let b = draw_to(dir.path(), &spec, (1280, 720), None).unwrap().unwrap();
+        let b = draw_to(dir.path(), &spec, (1280, 720), None)
+            .unwrap()
+            .unwrap();
         assert_eq!((&a.path, a.width, a.height), (&b.path, b.width, b.height));
-        assert_eq!(std::fs::metadata(&b.path).unwrap().modified().unwrap(), made);
+        assert_eq!(
+            std::fs::metadata(&b.path).unwrap().modified().unwrap(),
+            made
+        );
         // Another text, another picture; another picture size too.
         let c = draw_to(dir.path(), &TextSpec::title("Other"), (1280, 720), None)
             .unwrap()
             .unwrap();
         assert_ne!(a.path, c.path);
-        let d = draw_to(dir.path(), &spec, (640, 360), None).unwrap().unwrap();
+        let d = draw_to(dir.path(), &spec, (640, 360), None)
+            .unwrap()
+            .unwrap();
         assert_ne!(a.path, d.path);
-        assert!(draw_to(dir.path(), &TextSpec::default(), (1280, 720), None).unwrap().is_none());
+        assert!(
+            draw_to(dir.path(), &TextSpec::default(), (1280, 720), None)
+                .unwrap()
+                .is_none()
+        );
         // Whole PNG with an alpha channel.
         let decoder = png::Decoder::new(io::BufReader::new(std::fs::File::open(&a.path).unwrap()));
         let reader = decoder.read_info().unwrap();
@@ -603,9 +661,21 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         let specs = [
             ("title", TextSpec::title("Rust で作る動画編集")),
-            ("subtitle", TextSpec::subtitle("これは字幕のテストです。長い文章は自動的に折り返されます。This is a subtitle test.")),
+            (
+                "subtitle",
+                TextSpec::subtitle(
+                    "これは字幕のテストです。長い文章は自動的に折り返されます。This is a subtitle test.",
+                ),
+            ),
             ("label", TextSpec::label("講師: 山田 太郎\nUdemy 講座")),
-            ("italic", TextSpec { italic: true, bold: true, ..TextSpec::title("Italic Bold") }),
+            (
+                "italic",
+                TextSpec {
+                    italic: true,
+                    bold: true,
+                    ..TextSpec::title("Italic Bold")
+                },
+            ),
         ];
         for (name, spec) in specs {
             let r = render(&spec, (1280, 720), Some("ja")).unwrap();

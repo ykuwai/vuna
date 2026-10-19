@@ -1,0 +1,552 @@
+// The editor's texts over the picture (edit_host/video/stills.rs fills `StillState`): the chosen
+// text's words and how they look, in the panel of the chosen overlay (overlays.slint puts these
+// rows in it). A text is drawn to a picture by vuna-text and lies over the video like an image.
+
+import { Theme, KeyFocus } from "theme.slint";
+import { Icons, Icon } from "icons.slint";
+import { Tip } from "tip.slint";
+import { Choice, Choices, ChoiceRow, ChoiceDivider, PanelSlider } from "videolanes.slint";
+import { Scrollbar } from "scrollbar.slint";
+
+export global StillState {
+    // The words of the chosen text. `text` is what the field shows: typing sets it first, and
+    // Rust gives it a new value only when the words changed another way (an undo).
+    in-out property <string> text;
+    // The words a new text starts with.
+    in property <string> default-text: @tr("Text");
+    // The font family ("" the system's), and the list the font picker shows (the system's
+    // families that match `font-filter`).
+    in property <string> family;
+    in property <[string]> fonts;
+    in property <int> font-count;
+    in-out property <bool> fonts-open;
+    in-out property <string> font-filter;
+    // The letters' size as a position on a slider (0 to 1), and as shown (percent of the
+    // picture's height).
+    in property <float> size;
+    in property <color> color: #ffffff;
+    in property <string> hex: "#FFFFFF";
+    // Which colour of `palette` the letters have (-1: none of them).
+    in property <int> color-index: -1;
+    in property <bool> bold;
+    in property <bool> italic;
+    // 0 left, 1 centre, 2 right.
+    in property <int> align: 1;
+    in property <bool> outline;
+    in property <float> outline-width;
+    in property <int> outline-color: -1;
+    in property <bool> shadow;
+    in property <bool> plate;
+    in property <int> plate-color: -1;
+    in property <float> plate-opacity: 1;
+    // A request to put the caret in the words (a new text, the panel opened for one).
+    in-out property <bool> focus-text;
+    // The colours offered, in the order Rust knows them by.
+    out property <[color]> palette: [
+        #ffffff, #000000, #ffe600, #e5322d, #f58220, #3cb44b, #00b7eb, #2d6cdf, #d63aa0, #808080,
+    ];
+
+    callback text-edited(string);
+    // The caret left the field (or Enter with Ctrl): the typing so far is one step.
+    callback text-done();
+    callback fonts-wanted();
+    callback filter-fonts(string);
+    callback set-family(string);
+    callback set-size(float);
+    callback set-color(int);
+    callback set-hex(string);
+    callback set-bold(bool);
+    callback set-italic(bool);
+    callback set-align(int);
+    callback set-outline(bool);
+    callback set-outline-width(float);
+    callback set-outline-color(int);
+    callback set-shadow(bool);
+    callback set-plate(bool);
+    callback set-plate-color(int);
+    callback set-plate-opacity(float);
+    // A look to start from: 0 a title, 1 a subtitle, 2 a label on a plate.
+    callback apply-look(int);
+    // Where it sits: 0 top, 1 middle, 2 bottom, centred.
+    callback place(int);
+}
+
+// A small button with a word or two (or a letter), ringed in the accent when it is on.
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> on;
+    in property <int> weight: 400;
+    in property <bool> italic;
+    callback clicked;
+    height: 28px;
+    min-width: 30px;
+    border-radius: 8px;
+    background: root.on ? Theme.accent-wash : ta.has-hover ? Theme.hover-fill : transparent;
+    border-width: 1px;
+    border-color: root.on ? Theme.accent-ink : Theme.divider;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.text;
+            color: root.on ? Theme.accent-ink : Theme.text;
+            font-size: Theme.font-small;
+            font-weight: root.weight;
+            font-italic: root.italic;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+            KeyFocus.focus();
+        }
+    }
+    Tip {
+        hover: ta.has-hover && root.tip != "";
+        text: root.tip;
+    }
+}
+
+// A row of colours to pick from; the one in use is ringed.
+component Swatches inherits HorizontalLayout {
+    in property <int> chosen: -1;
+    callback picked(int);
+    spacing: 4px;
+    for c[i] in StillState.palette: Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: c;
+        border-width: i == root.chosen ? 2px : 1px;
+        border-color: i == root.chosen ? Theme.accent-ink : Theme.outline-strong;
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                root.picked(i);
+                KeyFocus.focus();
+            }
+        }
+    }
+}
+
+// A label over a group of rows.
+component Caption inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-small;
+}
+
+// A field of several lines, scrolled to keep the caret in view.
+component Words inherits Rectangle {
+    height: 84px;
+    border-radius: Theme.radius-control;
+    background: Theme.field;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent-ink : Theme.field-border;
+    clip: true;
+    flick := Flickable {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        interactive: false;
+        content-height: max(self.height, input.preferred-height + 12px);
+        input := TextInput {
+            // The words from Rust (an undo, another text chosen) are shown when they differ;
+            // what is typed goes the other way, so a plain binding is not used.
+            property <string> shown: StillState.text;
+            changed shown => {
+                if self.text != self.shown {
+                    self.text = self.shown;
+                }
+            }
+            x: 8px;
+            y: 6px;
+            width: flick.width - 16px;
+            height: max(flick.height - 12px, self.preferred-height);
+            wrap: word-wrap;
+            single-line: false;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.selection-text;
+            accessible-role: text-input;
+            accessible-label: @tr("The words of the text");
+            init => {
+                self.text = self.shown;
+            }
+            edited => {
+                StillState.text = self.text;
+                StillState.text-edited(self.text);
+            }
+            changed has-focus => {
+                if !self.has-focus {
+                    StillState.text-done();
+                }
+            }
+            key-pressed(e) => {
+                // Escape and Ctrl+Enter leave the field.
+                if e.text == Key.Escape || (e.text == Key.Return && (e.modifiers.control || e.modifiers.meta)) {
+                    StillState.text-done();
+                    KeyFocus.focus();
+                    return accept;
+                }
+                reject
+            }
+            cursor-position-changed(p) => {
+                if p.y + flick.content-y < 0px {
+                    flick.content-y = -p.y;
+                } else if p.y + 22px + flick.content-y > flick.height {
+                    flick.content-y = min(0px, flick.height - 22px - p.y);
+                }
+            }
+        }
+    }
+    // A request from Rust to type: the caret goes in, all of the words chosen.
+    property <bool> wanted: StillState.focus-text;
+    changed wanted => {
+        if self.wanted {
+            input.focus();
+            input.select-all();
+            StillState.focus-text = false;
+        }
+    }
+}
+
+// The font picker: the family in use, and under it (when open) a filter and the list.
+component FontPicker inherits VerticalLayout {
+    spacing: 4px;
+    Rectangle {
+        height: 30px;
+        border-radius: Theme.radius-control;
+        background: Theme.field;
+        border-width: 1px;
+        border-color: StillState.fonts-open ? Theme.accent-ink : Theme.field-border;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 6px;
+            spacing: 4px;
+            Text {
+                text: StillState.family == "" ? @tr("System font") : StillState.family;
+                font-family: StillState.family;
+                color: Theme.text;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Icon {
+                source: StillState.fonts-open ? Icons.expand-less : Icons.expand-more;
+                size: 18px;
+                y: (parent.height - 18px) / 2;
+                colorize: Theme.text-muted;
+            }
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                StillState.fonts-open = !StillState.fonts-open;
+                if StillState.fonts-open {
+                    StillState.fonts-wanted();
+                }
+            }
+        }
+    }
+    if StillState.fonts-open: Rectangle {
+        height: 30px;
+        border-radius: Theme.radius-control;
+        background: Theme.field;
+        border-width: 1px;
+        border-color: filter.has-focus ? Theme.accent-ink : Theme.field-border;
+        filter := TextInput {
+            x: 8px;
+            width: parent.width - 16px;
+            vertical-alignment: center;
+            single-line: true;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.selection-text;
+            accessible-role: text-input;
+            accessible-label: @tr("Search the fonts");
+            edited => {
+                StillState.font-filter = self.text;
+                StillState.filter-fonts(self.text);
+            }
+        }
+        Text {
+            x: 8px;
+            width: parent.width - 16px;
+            text: @tr("Search the fonts");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+            visible: filter.text == "";
+        }
+    }
+    if StillState.fonts-open: Rectangle {
+        height: 176px;
+        border-radius: Theme.radius-control;
+        background: Theme.field;
+        border-width: 1px;
+        border-color: Theme.field-border;
+        clip: true;
+        list := Flickable {
+            width: parent.width;
+            height: parent.height;
+            interactive: false;
+            content-height: StillState.fonts.length * 28px;
+            for name[i] in StillState.fonts: Rectangle {
+                y: i * 28px;
+                height: 28px;
+                width: list.width;
+                background: name == StillState.family ? Theme.accent-wash : row-ta.has-hover ? Theme.hover-fill : transparent;
+                Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text: name;
+                    font-family: name;
+                    color: Theme.text;
+                    font-size: Theme.font-label;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                row-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        StillState.set-family(name);
+                        StillState.fonts-open = false;
+                        KeyFocus.focus();
+                    }
+                }
+            }
+        }
+        Scrollbar {
+            x: parent.width - self.width;
+            height: parent.height;
+            content-height: list.content-height;
+            content-y <=> list.content-y;
+        }
+        Text {
+            visible: StillState.font-count == 0;
+            text: @tr("Looking for the fonts…");
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if StillState.fonts-open: Pill {
+        text: @tr("The system's own font");
+        on: StillState.family == "";
+        clicked => {
+            StillState.set-family("");
+            StillState.fonts-open = false;
+        }
+    }
+}
+
+// What a chosen text's panel holds apart from what every overlay has: the words, their look,
+// where the text sits.
+export component TextRows inherits VerticalLayout {
+    spacing: Theme.gap-s;
+    Words { }
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        Pill {
+            text: @tr("Title");
+            tip: @tr("Big and bold, with a soft shadow");
+            clicked => {
+                StillState.apply-look(0);
+            }
+        }
+        Pill {
+            text: @tr("Subtitle");
+            tip: @tr("White with a dark line round it");
+            clicked => {
+                StillState.apply-look(1);
+            }
+        }
+        Pill {
+            text: @tr("Label");
+            tip: @tr("On a dark plate");
+            clicked => {
+                StillState.apply-look(2);
+            }
+        }
+    }
+    FontPicker { }
+    PanelSlider {
+        icon: Icons.text-fields;
+        tip: @tr("Size of the letters (percent of the picture's height)");
+        value: StillState.size;
+        numeric: true;
+        unit-min: 1;
+        unit-max: 30;
+        changed(v) => {
+            StillState.set-size(v);
+            KeyFocus.focus();
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        Pill {
+            text: "B";
+            weight: 800;
+            tip: @tr("Bold");
+            on: StillState.bold;
+            clicked => {
+                StillState.set-bold(!StillState.bold);
+            }
+        }
+        Pill {
+            text: "I";
+            italic: true;
+            tip: @tr("Italic");
+            on: StillState.italic;
+            clicked => {
+                StillState.set-italic(!StillState.italic);
+            }
+        }
+        ChoiceDivider { }
+        Choices {
+            items: [
+                { icon: Icons.align-left, tip: @tr("Align left") },
+                { icon: Icons.align-center, tip: @tr("Centre") },
+                { icon: Icons.align-right, tip: @tr("Align right") },
+            ];
+            chosen: StillState.align;
+            picked(i) => {
+                StillState.set-align(i);
+            }
+        }
+        ChoiceDivider { }
+        Choices {
+            items: [
+                { icon: Icons.anchor-top, tip: @tr("At the top") },
+                { icon: Icons.anchor-middle, tip: @tr("In the middle") },
+                { icon: Icons.anchor-bottom, tip: @tr("At the bottom") },
+            ];
+            picked(i) => {
+                StillState.place(i);
+            }
+        }
+    }
+    Caption {
+        text: @tr("Colour");
+    }
+    Swatches {
+        chosen: StillState.color-index;
+        picked(i) => {
+            StillState.set-color(i);
+        }
+    }
+    Rectangle {
+        height: 28px;
+        border-radius: Theme.radius-control;
+        background: Theme.field;
+        border-width: 1px;
+        border-color: hex.has-focus ? Theme.accent-ink : Theme.field-border;
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 8px;
+            spacing: 6px;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                y: (parent.height - 18px) / 2;
+                border-radius: 4px;
+                background: StillState.color;
+                border-width: 1px;
+                border-color: Theme.outline-strong;
+            }
+            hex := TextInput {
+                property <string> shown: StillState.hex;
+                changed shown => {
+                    self.text = self.shown;
+                }
+                init => {
+                    self.text = self.shown;
+                }
+                vertical-alignment: center;
+                color: Theme.text;
+                font-size: Theme.font-label;
+                single-line: true;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.selection-text;
+                accessible-label: @tr("Colour, as #RRGGBB or R, G, B");
+                accepted => {
+                    StillState.set-hex(self.text);
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+    Caption {
+        text: @tr("Make it stand out");
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        Pill {
+            text: @tr("Outline");
+            on: StillState.outline;
+            clicked => {
+                StillState.set-outline(!StillState.outline);
+            }
+        }
+        Pill {
+            text: @tr("Shadow");
+            on: StillState.shadow;
+            clicked => {
+                StillState.set-shadow(!StillState.shadow);
+            }
+        }
+        Pill {
+            text: @tr("Plate");
+            on: StillState.plate;
+            clicked => {
+                StillState.set-plate(!StillState.plate);
+            }
+        }
+    }
+    if StillState.outline: VerticalLayout {
+        spacing: 4px;
+        Swatches {
+            chosen: StillState.outline-color;
+            picked(i) => {
+                StillState.set-outline-color(i);
+            }
+        }
+        PanelSlider {
+            icon: Icons.shape-rounded;
+            tip: @tr("Thickness of the outline");
+            value: StillState.outline-width;
+            changed(v) => {
+                StillState.set-outline-width(v);
+                KeyFocus.focus();
+            }
+        }
+    }
+    if StillState.plate: VerticalLayout {
+        spacing: 4px;
+        Swatches {
+            chosen: StillState.plate-color;
+            picked(i) => {
+                StillState.set-plate-color(i);
+            }
+        }
+        PanelSlider {
+            icon: Icons.theme-system;
+            tip: @tr("How solid the plate is");
+            value: StillState.plate-opacity;
+            numeric: true;
+            changed(v) => {
+                StillState.set-plate-opacity(v);
+                KeyFocus.focus();
+            }
+        }
+    }
+}

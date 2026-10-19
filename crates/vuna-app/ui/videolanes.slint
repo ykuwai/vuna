@@ -31,6 +31,8 @@ export struct LaneBar {
     // Its sound is left out; its file is not where the edit says.
     muted: bool,
     missing: bool,
+    // What it shows: 0 a video (or a mask), 1 a picture, 2 a text. The bar's colour follows.
+    kind: int,
 }
 
 // A rectangle over the picture at the playhead, as fractions of the picture.
@@ -92,6 +94,7 @@ export component LaneBars inherits Rectangle {
         // Up the strip is a higher lane, one more than there are at most.
         property <int> lane: self.mode == 1 ? clamp(bar.lane + round(-self.dy / root.lane-h), 0, root.lanes) : bar.lane;
         property <length> thumb-w: bar.has-thumb ? min(self.width, self.height * 1.6) : 0px;
+        property <color> tint: bar.kind == 2 ? Theme.lane-text : bar.kind == 1 ? Theme.lane-image : root.fill;
         function end-drag() {
             self.mode = 0;
             self.dx = 0;
@@ -102,7 +105,7 @@ export component LaneBars inherits Rectangle {
         y: max(0px, (root.lanes - 1 - self.lane) * root.lane-h) + 1px;
         height: root.lane-h - 2px;
         border-radius: Theme.radius-tiny;
-        background: bar.selected ? root.fill : root.fill.transparentize(40%);
+        background: bar.selected ? self.tint : self.tint.transparentize(40%);
         border-width: bar.missing ? 2px : 1px;
         border-color: bar.missing ? Theme.danger-text : bar.selected ? Theme.over-fg : transparent;
         clip: true;
@@ -193,7 +196,7 @@ export component LaneBars inherits Rectangle {
                 viewbox-height: 10;
                 commands: "M 5 0 L 10 5 L 5 10 L 0 5 Z";
                 fill: diamond.on ? Theme.accent : bar.selected ? Theme.on-accent-bright : Theme.over-fg;
-                stroke: diamond.on ? Theme.over-fg : root.fill.darker(40%);
+                stroke: diamond.on ? Theme.over-fg : bar-rect.tint.darker(40%);
                 stroke-width: 1px;
             }
             key-ta := TouchArea {
@@ -540,8 +543,18 @@ export component PanelSlider inherits Rectangle {
     in property <image> icon;
     in property <string> tip;
     in property <bool> live;
-    // A small field after the track with the value as 0 to 100, to type it (Enter keeps it).
+    // A small field after the track with the value as 0 to 100 (or from `unit-min` to
+    // `unit-max`), to type it (Enter keeps it).
     in property <bool> numeric;
+    in property <float> unit-min: 0;
+    in property <float> unit-max: 100;
+    in property <int> decimals: 0;
+    function shown-text(v: float) -> string {
+        if root.decimals > 0 {
+            return "\{Math.round((root.unit-min + v * (root.unit-max - root.unit-min)) * 10) / 10}";
+        }
+        return "\{Math.round(root.unit-min + v * (root.unit-max - root.unit-min))}";
+    }
     callback changed(float);
     callback moving(float);
     property <bool> dragging;
@@ -627,7 +640,7 @@ export component PanelSlider inherits Rectangle {
             width: parent.width - 8px;
             horizontal-alignment: right;
             vertical-alignment: center;
-            text: round(root.shown * 100);
+            text: root.shown-text(root.shown);
             color: Theme.text;
             font-size: Theme.font-small;
             single-line: true;
@@ -635,9 +648,9 @@ export component PanelSlider inherits Rectangle {
             accessible-label: root.tip;
             accepted => {
                 if self.text.is-float() {
-                    root.changed(clamp(self.text.to-float() / 100, 0, 1));
+                    root.changed(clamp((self.text.to-float() - root.unit-min) / max(0.001, root.unit-max - root.unit-min), 0, 1));
                 }
-                self.text = round(root.shown * 100);
+                self.text = root.shown-text(root.shown);
                 KeyFocus.focus();
             }
         }

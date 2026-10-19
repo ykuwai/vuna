@@ -37,7 +37,8 @@ use vuna_player::Composite;
 use vuna_videoedit::lane;
 use vuna_videoedit::mask::Mask;
 use vuna_videoedit::overlay::{
-    self, Fit, MAX_RADIUS, OverlayClip, Preset, preview_graph, preview_tracks,
+    self, AnimKind, Content, Fit, MAX_ANIM_SECS, MAX_CROP, MAX_RADIUS, MIN_ANIM_SECS, OverlayClip,
+    Preset, preview_graph, preview_tracks,
 };
 use vuna_videoedit::{CancelFlag, OverlayMedia, RgbFrame};
 
@@ -99,7 +100,7 @@ impl Editor {
 
 /// The overlay last set up, kept in the settings (the defaults in the tests, which share one
 /// settings file and would set each other's).
-fn last_overlay() -> OverlayLast {
+pub(super) fn last_overlay() -> OverlayLast {
     if cfg!(test) {
         OverlayLast::default()
     } else {
@@ -157,7 +158,7 @@ pub(super) fn wanted_composite(e: &Editor) -> Option<Composite> {
     let (pic, _) = picture_of(index)?;
     let list: Vec<OverlayClip> = plan_overlays(e)
         .into_iter()
-        .filter(|o| o.is_valid() && o.file.is_file())
+        .filter(|o| o.is_drawable() && o.file.is_file())
         .collect();
     if list.is_empty() {
         return None;
@@ -234,7 +235,12 @@ impl Editor {
                 Ok(media) => {
                     let at = at.clamp(0.0, (self.edl.duration() - self.frame).max(0.0));
                     // Set up as the last overlay was (its place, fit, corners, opacity).
-                    let clip = as_last(file, media, at, &last_overlay(), lanes::aspect_of(self));
+                    let aspect = lanes::aspect_of(self);
+                    let clip = if super::stills::is_picture_file(&file) {
+                        super::stills::image_clip(file, media, at, self.edl.duration(), aspect)
+                    } else {
+                        as_last(file, media, at, &last_overlay(), aspect)
+                    };
                     let mut id = 0;
                     self.edit_layers(Kind::Overlay, |l| {
                         id = overlay::add(l, clip, true);
@@ -285,6 +291,37 @@ impl App {
             match pollster::block_on(future) {
                 Some(file) => read(file.path().to_path_buf(), position),
                 // Cancelled: nothing arrives, the count goes back down on the next pick-up.
+                None => read(PathBuf::new(), position),
+            }
+        });
+    }
+
+    /// The band's "add an image": a file dialog of the pictures ffmpeg reads, then the file goes
+    /// in like a dropped one, at the playhead.
+    pub(super) fn video_edit_add_image(&mut self) {
+        const READABLE: [&str; 8] = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"];
+        let position = self.state().position;
+        let ui = self.ui();
+        let strings = ui.global::<crate::Strings>();
+        let extensions: Vec<&str> = crate::folder::MediaKinds::IMAGE
+            .extensions()
+            .into_iter()
+            .filter(|e| READABLE.contains(e))
+            .collect();
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title(strings.get_image_files().as_str())
+            .add_filter(strings.get_image_files().as_str(), &extensions);
+        let (dialog, parent) = crate::dialog::parented(&ui, dialog);
+        let future = dialog.pick_file();
+        crate::dialog::raise_when_shown(parent);
+        let weak = self.ui.clone();
+        let Some(e) = self.picture_editor() else {
+            return;
+        };
+        let read = e.overlay_reader(weak);
+        crate::spawn::named("vuna-edit-add-image", move || {
+            match pollster::block_on(future) {
+                Some(file) => read(file.path().to_path_buf(), position),
                 None => read(PathBuf::new(), position),
             }
         });
@@ -413,10 +450,24 @@ impl App {
             return;
         };
         let tab = e.tab;
-        let Some(wanted) = self.front_editor_mut().map(cached_composite) else {
+        let Some(wanted) = self.front_editor_mut().map(|e| {
+            e.ensure_texts();
+            cached_composite(e)
+        }) else {
             return;
         };
-        if wanted != self.front_editor().and_then(|e| e.overlays.applied.clone()) {
+        // While a text is being typed the player's picture waits for a moment of quiet.
+        let quiet = self
+            .front_editor_mut()
+            .is_some_and(|e| match e.stills.quiet_until {
+                Some(t) if Instant::now() < t => true,
+                Some(_) => {
+                    e.stills.quiet_until = None;
+                    false
+                }
+                None => false,
+            });
+        if !quiet && wanted != self.front_editor().and_then(|e| e.overlays.applied.clone()) {
             if let Some(t) = self.video_by_id(tab) {
                 t.set_composite(wanted.clone());
             }
@@ -494,8 +545,17 @@ fn want_pictures(e: &mut Editor, position: f64) {
     let dir = e.dir();
     let wake = e.wake.clone();
     for o in e.edl.overlays() {
+        // A text's picture is its own file, read where it is shown (`stills::picture_for`).
+        if o.content == Content::Text {
+            continue;
+        }
         let file = o.resolved(&dir);
-        let secs = (o.source_in + 0.5f64.min(o.len() / 2.0)).max(0.0);
+        // A picture is the same at every moment: its first.
+        let secs = if o.is_still() {
+            0.0
+        } else {
+            (o.source_in + 0.5f64.min(o.len() / 2.0)).max(0.0)
+        };
         let key = (file.clone(), (secs * 10.0).round() as u64);
         if e.overlays.thumbs.contains_key(&key) || wake.is_none() {
             continue;
@@ -531,7 +591,11 @@ fn want_pictures(e: &mut Editor, position: f64) {
         })
         .flatten()
         .map(|o| {
-            let secs = o.source_in + (position - o.at);
+            let secs = if o.is_still() {
+                0.0
+            } else {
+                o.source_in + (position - o.at)
+            };
             (o.id, o.resolved(&dir), secs)
         });
     match shown {
@@ -578,13 +642,35 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
         .still
         .as_ref()
         .and_then(|((id, _), _, img)| img.clone().map(|i| (*id, i)));
+    // Past the end of the video the player has no picture to draw over: a text's or a PNG
+    // picture's own file is shown in its rectangle (with its transparency).
+    let past_end = position >= e.edl.duration() - e.frame * 0.5;
+    let own: Vec<(u64, slint::Image)> = if past_end {
+        let active: Vec<(u64, PathBuf)> = e
+            .edl
+            .overlays()
+            .iter()
+            .filter(|o| o.is_still() && o.is_drawable() && o.active_at(position))
+            .map(|o| (o.id, o.file.clone()))
+            .filter(|(_, f)| f.extension().is_some_and(|x| x.eq_ignore_ascii_case("png")))
+            .collect();
+        active
+            .into_iter()
+            .filter_map(|(id, file)| super::stills::picture_for(e, &file).map(|i| (id, i)))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let boxes: Vec<_> = overlay::drawing_order(e.edl.overlays())
         .into_iter()
         .filter(|o| o.active_at(position))
         .map(|o| {
             let mut b =
                 lanes::picture_box(o.id, o.rect_at(position), Some(o.id) == selected, o.radius);
-            if let Some((_, frame)) = still.as_ref().filter(|(id, _)| *id == o.id) {
+            if let Some((_, frame)) = own.iter().find(|(id, _)| *id == o.id) {
+                b.has_frame = true;
+                b.frame = frame.clone();
+            } else if let Some((_, frame)) = still.as_ref().filter(|(id, _)| *id == o.id) {
                 b.has_frame = true;
                 b.frame = frame.clone();
             }
@@ -592,39 +678,86 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
         })
         .collect();
     e.overlays.ui.boxes(boxes, |model| st.set_boxes(model));
+    super::stills::push_text(e, ui);
     if !e.overlays.ui.bars_new() {
         return;
     }
     let dir = e.dir();
     let audio = e.edl.audio().clone();
+    // The bars' pictures of texts and of PNG pictures: their own files.
+    let own_files: Vec<(u64, PathBuf)> = e
+        .edl
+        .overlays()
+        .iter()
+        .filter(|o| {
+            o.content == Content::Text
+                || (o.is_still()
+                    && o.resolved(&dir)
+                        .extension()
+                        .is_some_and(|x| x.eq_ignore_ascii_case("png")))
+        })
+        .map(|o| (o.id, o.resolved(&dir)))
+        .filter(|(_, f)| f.is_file())
+        .collect();
+    let own_thumbs: Vec<(u64, slint::Image)> = own_files
+        .into_iter()
+        .filter_map(|(id, f)| super::stills::picture_for(e, &f).map(|i| (id, i)))
+        .collect();
     let bars: Vec<_> = e
         .edl
         .overlays()
         .iter()
         .map(|o| {
             let file = o.resolved(&dir);
-            let secs = (o.source_in + 0.5f64.min(o.len() / 2.0)).max(0.0);
-            let thumb = e
-                .overlays
-                .thumbs
-                .get(&(file.clone(), (secs * 10.0).round() as u64))
-                .and_then(|(_, img)| img.clone());
+            let secs = if o.is_still() {
+                0.0
+            } else {
+                (o.source_in + 0.5f64.min(o.len() / 2.0)).max(0.0)
+            };
+            let thumb = own_thumbs
+                .iter()
+                .find(|(id, _)| *id == o.id)
+                .map(|(_, i)| i.clone())
+                .or_else(|| {
+                    e.overlays
+                        .thumbs
+                        .get(&(file.clone(), (secs * 10.0).round() as u64))
+                        .and_then(|(_, img)| img.clone())
+                });
             let keys = if o.motion {
                 o.keyframes.iter().map(|k| k.t).collect()
             } else {
                 Vec::new()
             };
             let mut bar = lanes::bar(o, selected, keys, e.overlays.ui.key());
-            bar.name = o
-                .file
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-                .into();
+            bar.name = match (&o.content, &o.text) {
+                (Content::Text, Some(t)) => t
+                    .text
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .unwrap_or_default()
+                    .chars()
+                    .take(40)
+                    .collect::<String>()
+                    .into(),
+                _ => o
+                    .file
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+                    .into(),
+            };
+            bar.kind = match o.content {
+                Content::Video => 0,
+                Content::Image => 1,
+                Content::Text => 2,
+            };
             bar.has_thumb = thumb.is_some();
             bar.thumb = thumb.unwrap_or_default();
-            bar.muted = !overlay::has_sound(o, &audio);
-            bar.missing = !file.is_file();
+            bar.muted = o.content == Content::Video && !overlay::has_sound(o, &audio);
+            // A text's picture is made a moment after it is added.
+            bar.missing = o.content != Content::Text && !file.is_file();
             bar
         })
         .collect();
@@ -645,8 +778,35 @@ fn push_window(e: &mut Editor, ui: &AppWindow, position: f64) {
         st.set_sound(overlay::has_sound(o, &audio));
         st.set_has_audio(o.media.has_audio);
         st.set_motion(o.motion);
+        st.set_content(match o.content {
+            Content::Video => 0,
+            Content::Image => 1,
+            Content::Text => 2,
+        });
+        st.set_crop_left((o.crop.left / MAX_CROP) as f32);
+        st.set_crop_top((o.crop.top / MAX_CROP) as f32);
+        st.set_crop_right((o.crop.right / MAX_CROP) as f32);
+        st.set_crop_bottom((o.crop.bottom / MAX_CROP) as f32);
+        st.set_anim_in(o.anim.enter.code());
+        st.set_anim_out(o.anim.exit.code());
+        st.set_anim_in_secs(secs_position(o.anim.enter_secs));
+        st.set_anim_out_secs(secs_position(o.anim.exit_secs));
     }
 }
+
+/// An animation's length as a position on its slider (0.1 s to 3 s).
+fn secs_position(secs: f64) -> f32 {
+    ((secs - MIN_ANIM_SECS) / (SLIDER_MAX_SECS - MIN_ANIM_SECS)).clamp(0.0, 1.0) as f32
+}
+
+fn secs_of_position(v: f32) -> f64 {
+    (MIN_ANIM_SECS + f64::from(v).clamp(0.0, 1.0) * (SLIDER_MAX_SECS - MIN_ANIM_SECS))
+        .min(MAX_ANIM_SECS)
+}
+
+/// The longest an animation can be made with its slider (a longer one is possible only in a
+/// long overlay; the slider stops here).
+const SLIDER_MAX_SECS: f64 = 3.0;
 
 /// Connects the overlays' callbacks of a window.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
@@ -677,6 +837,47 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         let fit = FITS.get(code.max(0) as usize).copied().unwrap_or_default();
         remember_overlay(|l| l.fit = Some(fit));
         a.ov_change(move |o, _, _| std::mem::replace(&mut o.fit, fit) != fit)
+    });
+    on!(app, st.on_add_image, |a| a.video_edit_add_image());
+    on!(app, st.on_add_text, |a| a.video_edit_add_text());
+    on!(app, st.on_set_crop, |a, side, v| {
+        let v = f64::from(v).clamp(0.0, 1.0) * MAX_CROP;
+        a.ov_change(move |o, _, _| {
+            let before = o.crop;
+            match side {
+                0 => o.crop.left = v,
+                1 => o.crop.top = v,
+                2 => o.crop.right = v,
+                _ => o.crop.bottom = v,
+            }
+            o.crop.normalise();
+            o.crop != before
+        })
+    });
+    on!(app, st.on_set_anim, |a, leaving, code| {
+        let kind = AnimKind::from_code(code);
+        a.ov_change(move |o, _, _| {
+            let was = o.anim;
+            if leaving {
+                o.anim.exit = kind;
+            } else {
+                o.anim.enter = kind;
+            }
+            o.anim != was
+        })
+    });
+    on!(app, st.on_set_anim_secs, |a, leaving, v| {
+        let secs = secs_of_position(v);
+        a.ov_change(move |o, _, _| {
+            let was = o.anim;
+            if leaving {
+                o.anim.exit_secs = secs;
+            } else {
+                o.anim.enter_secs = secs;
+            }
+            o.normalise();
+            o.anim != was
+        })
     });
     on!(app, st.on_set_motion, |a, on| a.ov_change(
         move |o, _, _| { std::mem::replace(&mut o.motion, on) != on }

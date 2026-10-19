@@ -50,7 +50,8 @@ impl Plane {
             for x in 0..self.w as i64 {
                 let sx = x - dx;
                 if sx >= 0 && sx < self.w as i64 {
-                    out.v[y as usize * self.w + x as usize] = self.v[sy as usize * self.w + sx as usize];
+                    out.v[y as usize * self.w + x as usize] =
+                        self.v[sy as usize * self.w + sx as usize];
                 }
             }
         }
@@ -91,7 +92,10 @@ impl Plane {
             .zip(&d)
             .map(|(&c, &sq)| c.max((r + 0.5 - sq.sqrt()).clamp(0.0, 1.0)))
             .collect();
-        Plane { v, ..*self_dims(self) }
+        Plane {
+            v,
+            ..*self_dims(self)
+        }
     }
 
     /// Blurred with a soft edge about `radius` pixels wide (three box blurs, close to a gauss).
@@ -151,7 +155,8 @@ fn edt_1d(f: &[f32], out: &mut [f32]) {
     for q in 1..n {
         loop {
             let p = v[k];
-            let s = ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2.0 * (q as f32 - p as f32));
+            let s =
+                ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2.0 * (q as f32 - p as f32));
             if s <= z[k] && k > 0 {
                 k -= 1;
                 continue;
@@ -300,7 +305,10 @@ mod tests {
         p.blur(6.0);
         let after: f32 = p.v.iter().sum();
         assert!((after - before).abs() / before < 0.02, "{before} {after}");
-        assert!(p.v[30 * 60 + 30] < 1.0 && p.v[30 * 60 + 22] > 0.0, "soft edges");
+        assert!(
+            p.v[30 * 60 + 30] < 1.0 && p.v[30 * 60 + 22] > 0.0,
+            "soft edges"
+        );
     }
 
     #[test]
@@ -327,7 +335,13 @@ mod tests {
     #[test]
     fn a_plate_has_round_corners() {
         let mut out = vec![0f32; 40 * 20 * 4];
-        rounded_plate(&mut out, (40, 20), (2.0, 2.0, 38.0, 18.0), 6.0, [255, 0, 0, 255]);
+        rounded_plate(
+            &mut out,
+            (40, 20),
+            (2.0, 2.0, 38.0, 18.0),
+            6.0,
+            [255, 0, 0, 255],
+        );
         let a = |x: usize, y: usize| out[(y * 40 + x) * 4 + 3];
         assert_eq!(a(20, 10), 1.0);
         assert_eq!(a(2, 2), 0.0, "the corner is cut");

@@ -88,6 +88,9 @@ export global VideoEditState {
     // A technical detail for states 2 and 4 and for a failed export (ffmpeg's words, untranslated).
     in property <string> detail;
     in property <string> ffmpeg-path;
+    // The computer's system: 0 macOS, 1 Windows, 2 Linux and the others (for the steps that
+    // install ffmpeg).
+    in property <int> os;
 
     // The export sheet.
     in property <bool> sheet-open;
@@ -922,8 +925,32 @@ component BandMessage inherits Rectangle {
             wrap: word-wrap;
         }
         if root.tool-problem: Text {
-            text: @tr("On Linux the ffmpeg package works, on a Mac the one from Homebrew, and on Windows a build from ffmpeg.org placed next to vuna.");
+            text: VideoEditState.state == 4 ? @tr("Install a newer ffmpeg (5.1 or later, with ffprobe), or enter where one is. The steps for this computer:") : @tr("vuna needs ffmpeg and ffprobe (5.1 or later). It looks in the usual places, so a normal install is found by itself. The steps for this computer:");
             color: Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if root.tool-problem && VideoEditState.os == 0: Text {
+            text: @tr("1. Open Terminal. If brew is not there, install Homebrew first (brew.sh).\n2. Run: brew install ffmpeg\n3. Come back here and press Look again. vuna looks in /opt/homebrew/bin and /usr/local/bin even when it was opened from the Finder.");
+            color: Theme.text;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if root.tool-problem && VideoEditState.os == 1: Text {
+            text: @tr("1. Open PowerShell and run: winget install Gyan.FFmpeg\n   (or download release essentials from gyan.dev/ffmpeg/builds and unzip it).\n2. If you unzipped it, put ffmpeg.exe and ffprobe.exe from its bin folder next to vuna.exe, or enter that bin folder below.\n3. Press Look again. If it still is not found, close vuna and open it again.");
+            color: Theme.text;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if root.tool-problem && VideoEditState.os == 2: Text {
+            text: @tr("1. Open a terminal and install the package of your distribution:\n   Debian, Ubuntu: sudo apt install ffmpeg\n   Fedora: sudo dnf install ffmpeg (RPM Fusion is needed)\n   Arch: sudo pacman -S ffmpeg\n   openSUSE: sudo zypper install ffmpeg\n2. Press Look again. If it is somewhere else, enter its folder below.");
+            color: Theme.text;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if root.tool-problem && VideoEditState.state == 3 && VideoEditState.ffmpeg-path != "": Text {
+            text: @tr("The place entered below has no ffmpeg and ffprobe in it. Clear it to let vuna look in the usual places.");
+            color: Theme.danger-text;
             font-size: Theme.font-small;
             wrap: word-wrap;
         }
@@ -1797,6 +1824,25 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.ready;
             clicked => {
                 OverlayState.add();
+                KeyFocus.focus();
+            }
+        }
+        // A picture, and a text, over the picture from the playhead.
+        Tool {
+            icon: Icons.image-add;
+            tip: @tr("Add an image over the picture at the playhead");
+            enabled: VideoEditState.ready;
+            clicked => {
+                OverlayState.add-image();
+                KeyFocus.focus();
+            }
+        }
+        Tool {
+            icon: Icons.text-add;
+            tip: @tr("Add a text over the picture at the playhead");
+            enabled: VideoEditState.ready;
+            clicked => {
+                OverlayState.add-text();
                 KeyFocus.focus();
             }
         }
