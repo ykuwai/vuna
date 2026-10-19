@@ -394,6 +394,14 @@ impl Tab {
         }
     }
 
+    /// See `Player::set_audio_filter`.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
+    pub fn set_audio_filter(&self, filters: &str) {
+        if let Some(p) = &self.player {
+            p.set_audio_filter(filters);
+        }
+    }
+
     /// See `Player::set_video_filter`.
     #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub fn set_video_filter(&self, filters: &str) {

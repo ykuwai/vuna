@@ -39,9 +39,10 @@ impl App {
 
     /// `k` / Space: play or pause, with the bezel icon.
     pub fn toggle_pause_with_bezel(&mut self) {
-        // A take is recording in the editor: the player is the take's, so Space and K do
-        // nothing (Esc or the stop button end the take) and no pause sign says otherwise.
+        // A take is recording in the editor: the player is the take's, so Space and K end the
+        // take (as Esc and the stop button do) instead of pausing; no pause sign is flashed.
         if self.video_editing() && self.video_edit_recording() {
+            self.video_edit_stop_recording();
             return;
         }
         self.flash_pause_toggle();

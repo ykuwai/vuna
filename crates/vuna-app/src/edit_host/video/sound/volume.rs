@@ -160,6 +160,7 @@ impl App {
                 e.version += 1;
                 e.sound.stamp += 1;
             }
+            e.update_live_gain();
         });
     }
 
@@ -180,6 +181,7 @@ impl App {
             } else if e.edl.edit_audio(|a| set_volume(a, target, 0.0)) {
                 e.changed_keeping_range();
             }
+            e.update_live_gain();
             e.sound.stamp += 1;
         });
     }

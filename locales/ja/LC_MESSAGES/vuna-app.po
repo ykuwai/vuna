@@ -5815,6 +5815,10 @@ msgctxt "MaskInspector"
 msgid "The picture is magnified to fill the box. Move or resize the box at another moment to pan and zoom between the two."
 msgstr "枠の中が画面いっぱいに拡大されます。別の時点で枠を動かしたり大きさを変えたりすると、その間で移動・拡大縮小します。"
 
+msgctxt "MaskInspector"
+msgid "Copy this mask (paste it at the playhead with Ctrl or Cmd and V)"
+msgstr "このマスクをコピー(Ctrl または Cmd と V で再生位置に貼り付け)"
+
 msgctxt "EditPanel"
 msgid "Stop recording"
 msgstr "録音を止める"
@@ -5882,6 +5886,14 @@ msgstr "最初から再生"
 msgctxt "ContextMenu"
 msgid "Continue from {}"
 msgstr "{} から続けて再生"
+
+msgctxt "ContextMenu"
+msgid "Show in its folder"
+msgstr "このフォルダ内で表示"
+
+msgctxt "ContextMenu"
+msgid "Paste here"
+msgstr "ここに貼り付ける"
 
 msgctxt "ResumeNoteView"
 msgid "Continued from {}"
@@ -6380,6 +6392,10 @@ msgctxt "OverlayInspector"
 msgid "Cut off the bottom"
 msgstr "下を切り取る"
 
+msgctxt "OverlayInspector"
+msgid "Copy this (paste it at the playhead with Ctrl or Cmd and V)"
+msgstr "これをコピー(Ctrl または Cmd と V で再生位置に貼り付け)"
+
 msgctxt "EditActions"
 msgid "Delete the edit?"
 msgstr "編集を削除しますか?"
@@ -6607,6 +6623,10 @@ msgstr "編集後をプレビュー(削除部分を飛ばし、編集した音�
 msgctxt "ShortcutState"
 msgid "Previous or next motion point of the chosen mask or overlay in the video editor (otherwise back or forward 1 minute)"
 msgstr "動画の編集で、選んだマスクやオーバーレイの前・次の動きの点へ (それ以外では 1 分戻る・進む)"
+
+msgctxt "ShortcutState"
+msgid "Paste the copied mask, zoom, picture or text at the playhead (Copy is the copy-frame key while one is chosen)"
+msgstr "コピーしたマスク・拡大・画像・文字を再生位置に貼り付け(選んでいる間は、コピーはフレームのコピーと同じキー)"
 
 msgctxt "AnimRow"
 msgid "Goes out"

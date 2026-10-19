@@ -117,6 +117,7 @@ impl PeakBuilder {
         Some(Peaks {
             bucket_secs: self.per_bucket as f64 / f64::from(self.rate),
             levels,
+            top,
         })
     }
 }
@@ -126,6 +127,10 @@ impl PeakBuilder {
 pub struct Peaks {
     pub bucket_secs: f64,
     pub levels: Vec<u8>,
+    /// The raw peak (of 32768) that `levels` call full height: what this file was shown
+    /// against. Two files shown against the same reference have waveforms as loud as they
+    /// sound ([`Peaks::loudness_ratio`]). 0 when it is not known.
+    pub top: u16,
 }
 
 impl Peaks {
@@ -138,6 +143,19 @@ impl Peaks {
         Peaks {
             bucket_secs: self.bucket_secs,
             levels: self.levels[i0..i1].to_vec(),
+            top: self.top,
+        }
+    }
+
+    /// The factor that takes this file's bars (drawn against its own `top`) to the scale of
+    /// `reference` (another file's peaks): the bars of both then show how loud each is, on the
+    /// reference's scale. The bars are the square root of the peak over `top`, so the factor is
+    /// the square root of the ratio of the two tops. 1 when either scale is not known.
+    pub fn bar_factor(&self, reference: &Peaks) -> f32 {
+        if self.top == 0 || reference.top == 0 {
+            1.0
+        } else {
+            (f32::from(self.top) / f32::from(reference.top)).sqrt()
         }
     }
 
@@ -171,6 +189,29 @@ mod tests {
 
     fn pcm(samples: &[i16]) -> Vec<u8> {
         samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn two_files_are_drawn_on_one_scale_by_the_bar_factor() {
+        // The same tone, one ten times louder than the other.
+        let make = |amp: i16| {
+            let mut b = PeakBuilder::new(10.0, 8000, 100);
+            b.push_samples(&vec![amp; 80_000]);
+            b.finish().unwrap()
+        };
+        let (quiet, loud) = (make(3000), make(30000));
+        // Each is drawn full height against its own scale...
+        assert_eq!(quiet.levels[10], loud.levels[10]);
+        // ...and on the quiet one's scale the loud one is sqrt(10) times as tall.
+        let k = loud.bar_factor(&quiet);
+        assert!((k - 10f32.sqrt()).abs() < 0.01, "{k}");
+        assert!((quiet.bar_factor(&quiet) - 1.0).abs() < 1e-6);
+        let unknown = Peaks {
+            bucket_secs: 0.1,
+            levels: vec![1],
+            top: 0,
+        };
+        assert_eq!(unknown.bar_factor(&quiet), 1.0);
     }
 
     #[test]
@@ -216,6 +257,7 @@ mod tests {
         levels[(100.0 / b) as usize] = 255;
         levels[(101.0 / b) as usize] = 255;
         let p = Peaks {
+            top: 0,
             bucket_secs: b,
             levels,
         };
@@ -268,6 +310,7 @@ mod tests {
     #[test]
     fn bars_cover_the_asked_seconds_and_are_empty_past_the_audio() {
         let p = Peaks {
+            top: 0,
             bucket_secs: 1.0,
             levels: vec![255, 0, 0, 51],
         };
@@ -297,6 +340,7 @@ mod tests {
     #[test]
     fn a_slice_keeps_the_buckets_of_its_seconds() {
         let p = Peaks {
+            top: 0,
             bucket_secs: 0.5,
             levels: (0..10).collect(),
         };

@@ -484,6 +484,7 @@ impl App {
         items.push(after_line(MenuAction::RenameFile));
         items.push(item(MenuAction::CopyPath));
         items.push(item(MenuAction::Reveal));
+        items.push(item(MenuAction::ShowInFolder));
         // The same file is in other places too (D-069): they can be listed.
         if crate::dupes::copies_of(path) >= 2 {
             items.push(item(MenuAction::Locations));
@@ -559,6 +560,7 @@ impl App {
                     after_line(MenuAction::RenameFile),
                     item(MenuAction::CopyPath),
                     item(MenuAction::Reveal),
+                    item(MenuAction::ShowInFolder),
                     self.not_interested_item(&path),
                 ]);
                 items
@@ -778,6 +780,12 @@ impl App {
         if st.get_modified() {
             items.push(hinted(MenuAction::EditInvert, key(Action::EditInvert)));
             items.push(hinted(MenuAction::EditPreview, key(Action::EditPreview)));
+        }
+        if self.video_edit_can_paste() {
+            items.push(ContextItem {
+                separator: true,
+                ..hinted(MenuAction::EditPaste, key(Action::EditPaste))
+            });
         }
         let mut divider = true;
         if st.get_can_undo() {

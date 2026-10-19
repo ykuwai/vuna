@@ -205,6 +205,19 @@ impl crate::app::App {
     pub fn video_edit_recording(&self) -> bool {
         false
     }
+    pub fn video_edit_copy_track(&mut self) -> bool {
+        false
+    }
+    pub fn video_edit_paste(&mut self) {}
+    pub fn video_edit_can_paste(&self) -> bool {
+        false
+    }
+    pub fn video_edit_pointer_on_band(&self) -> bool {
+        false
+    }
+    pub fn video_edit_stop_recording(&mut self) -> bool {
+        false
+    }
     pub fn video_edit_true_mute(&self, _id: vuna_core::TabId) -> Option<bool> {
         None
     }

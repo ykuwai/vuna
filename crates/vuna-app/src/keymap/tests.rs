@@ -226,6 +226,7 @@ fn documented(mac: bool) -> Vec<Case> {
         case("i", NONE, EDITING, Action::EditStartHere),
         case("o", NONE, EDITING, Action::EditEndHere),
         case("z", CMD, EDITING, Action::EditUndo),
+        case("v", CMD, EDITING, Action::EditPaste),
         case("Z", CMD_SHIFT, EDITING, Action::EditRedo),
         case("p", NONE, EDITING, Action::EditPreview),
         // Space plays the result (the same action as K), Shift+Space the original.

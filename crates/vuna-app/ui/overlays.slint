@@ -202,6 +202,14 @@ export component OverlayInspector inherits Inspector {
         }
         ChoiceDivider { }
         Choice {
+            icon: Icons.copy;
+            tip: @tr("Copy this (paste it at the playhead with Ctrl or Cmd and V)");
+            clicked => {
+                LaneState.copy();
+                KeyFocus.focus();
+            }
+        }
+        Choice {
             icon: Icons.delete;
             tip: OverlayState.content == 2 ? @tr("Remove this text") : OverlayState.content == 1 ? @tr("Remove this picture") : @tr("Remove this video");
             clicked => {

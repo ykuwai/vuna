@@ -488,6 +488,8 @@ export global LaneState {
     callback remove-key(int, int, int);
     // The chosen one goes.
     callback delete(int);
+    // The chosen one is copied (it is pasted at the playhead with Ctrl or Cmd with V).
+    callback copy();
     // Motion points: one pressed (the item, which point: it is chosen and the playhead goes to
     // it), one dragged along the strip to this second and let go, the playhead to the point
     // before (-1) or after (1), and 0 one added at the playhead, 1 the chosen one (or the one

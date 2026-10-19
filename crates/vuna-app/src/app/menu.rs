@@ -54,6 +54,8 @@ named_enum! {
     MenuAction {
         CopyPath = "copy-path",
         Reveal = "reveal",
+        // The folder the file is in, shown as a page of the app.
+        ShowInFolder = "show-in-folder",
         RenameFile = "rename-file",
         Favorite = "favorite",
         Unfavorite = "unfavorite",
@@ -109,6 +111,7 @@ named_enum! {
         EditEnd = "edit-end",
         EditSelectAll = "edit-select-all",
         EditInvert = "edit-invert",
+        EditPaste = "edit-paste",
         EditUndo = "edit-undo",
         EditRedo = "edit-redo",
         EditPreview = "edit-preview",

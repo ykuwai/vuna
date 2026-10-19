@@ -327,6 +327,12 @@ impl App {
         });
     }
 
+    /// Whether the video editor shows and the pointer is over its band: the wheel with Ctrl
+    /// zooms the strip there, not the window.
+    pub fn video_edit_pointer_on_band(&self) -> bool {
+        self.video_editing() && self.pointer_over_band()
+    }
+
     /// Whether the pointer is over the editor's band (where a dropped video is placed over the
     /// picture rather than opened).
     fn pointer_over_band(&self) -> bool {
