@@ -1450,6 +1450,12 @@ component EditStrip inherits Rectangle {
                 KeyFocus.focus();
                 root.menu-request(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
+            // The playhead was dragged along the ruler (the picture followed by keyframes, which
+            // are seconds apart): it ends exactly where the pointer was let go.
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag == 1 {
+                root.drag = 0;
+                VideoEditState.pick(root.t-of(self.mouse-x), 0);
+            }
             if ((e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel) && root.drag == 2 {
                 // A range was dragged: the playhead goes to its start, whichever way it went
                 // (a press taken away by the system ends the drag the same way).
@@ -2043,17 +2049,25 @@ export component EditPanel inherits Rectangle {
         // their empty part goes there and lets go of what was chosen, and a drag moves the
         // playhead, as on the other rows; the bars take their own presses.
         lanes-ta := TouchArea {
+            property <bool> moved-since-press;
             function t-at() -> float {
                 return VideoEditState.view-start + clamp(self.mouse-x / max(1px, self.width), 0, 1) * max(0.001, VideoEditState.view-end - VideoEditState.view-start);
             }
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    self.moved-since-press = false;
                     VideoEditState.pick(self.t-at(), 0);
                     KeyFocus.focus();
+                }
+                // A drag moved the picture by keyframes (seconds apart): it ends exactly where
+                // the pointer was let go.
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.moved-since-press {
+                    VideoEditState.pick(self.t-at(), 0);
                 }
             }
             moved => {
                 if self.pressed {
+                    self.moved-since-press = true;
                     VideoEditState.scrub(self.t-at());
                 }
             }

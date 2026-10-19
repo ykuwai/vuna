@@ -29,6 +29,8 @@ mod home;
 mod instance;
 mod keymap;
 mod keys;
+#[cfg(test)]
+mod lane_drag_tests;
 mod language;
 mod marks;
 mod mcp_host;
