@@ -143,9 +143,32 @@ fn query_global(_window: &winit::window::Window) -> Option<(f64, f64)> {
     None
 }
 
+/// Where the last pointer move of a window was seen, in physical pixels of its client area. For
+/// the systems that cannot be asked where the pointer is (macOS, Wayland-less targets): the
+/// window's own events say.
+static LAST_SEEN: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+
+/// A pointer move or leave in a window (`None`), as winit reports it.
+pub fn note_moved(position: Option<(f64, f64)>) {
+    if let Ok(mut last) = LAST_SEEN.lock() {
+        *last = position;
+    }
+}
+
 #[cfg(any(target_vendor = "apple", target_os = "android", target_arch = "wasm32"))]
 fn query(_window: &winit::window::Window) -> Option<(f64, f64)> {
     None
+}
+
+/// [`in_points`], or where the window's own events last saw the pointer when the system cannot be
+/// asked (macOS): good for a wheel turn, which comes from a pointer that has just moved there.
+pub fn seen_in_points(ui: &crate::AppWindow) -> Option<(f64, f64)> {
+    use slint::ComponentHandle;
+    in_points(ui).or_else(|| {
+        let (x, y) = LAST_SEEN.lock().ok().and_then(|last| *last)?;
+        let scale = f64::from(ui.window().scale_factor());
+        Some((x / scale, y / scale))
+    })
 }
 
 /// How tall the system's mouse pointer is, in physical pixels (32 unless the user made it bigger

@@ -43,6 +43,12 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     ui.on_key(move |text, ctrl, shift, alt, meta| {
         keys::handle(&mut a.borrow_mut(), &text, ctrl, shift, alt, meta)
     });
+    let a = app.clone();
+    ui.on_key_up(move || {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.video_edit_key_up();
+        }
+    });
     // Command palette (Ctrl+K).
     let palette = ui.global::<PaletteState>();
     palette.on_own_key(|text, ctrl, shift, alt, meta| {

@@ -330,7 +330,14 @@ impl App {
     /// Whether the video editor shows and the pointer is over its band: the wheel with Ctrl
     /// zooms the strip there, not the window.
     pub fn video_edit_pointer_on_band(&self) -> bool {
-        self.video_editing() && self.pointer_over_band()
+        if !self.video_editing() {
+            return false;
+        }
+        let ui = self.ui();
+        let inset = f64::from(ui.get_edit_inset());
+        let height = f64::from(ui.window().size().height) / f64::from(ui.window().scale_factor());
+        // (Where the window's own events saw the pointer last, where the system cannot say.)
+        inset > 0.0 && crate::pointer::seen_in_points(&ui).is_some_and(|(_, y)| y >= height - inset)
     }
 
     /// Whether the pointer is over the editor's band (where a dropped video is placed over the

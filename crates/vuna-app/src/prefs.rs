@@ -78,7 +78,7 @@ impl ListColumns {
     pub fn sane(self) -> Self {
         let d = ListColumns::default();
         let pick = |w: f32, fallback: f32| {
-            if w.is_finite() && (40.0..=700.0).contains(&w) {
+            if w.is_finite() && (40.0..=1600.0).contains(&w) {
                 w
             } else {
                 fallback

@@ -4995,6 +4995,10 @@ msgctxt "SettingsMenu"
 msgid "Loop"
 msgstr "ループ再生"
 
+msgctxt "SettingsMenu"
+msgid "Speed while . is held"
+msgstr "「.」長押しの再生速度"
+
 msgctxt "ContextMenu"
 msgid "Loop"
 msgstr "ループ再生"
@@ -6783,3 +6787,4 @@ msgstr "縁取りの太さ"
 msgctxt "TextRows"
 msgid "How solid the plate is"
 msgstr "板の濃さ"
+

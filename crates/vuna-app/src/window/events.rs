@@ -182,6 +182,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
         // Ctrl (⌘) + wheel zooms, like a browser (the thumbnails, on a folder page that shows
         // photos). Slint would scroll the page instead.
         match event {
+            E::CursorMoved { position, .. } => crate::pointer::note_moved(Some((position.x, position.y))),
+            E::CursorLeft { .. } => crate::pointer::note_moved(None),
+            _ => {}
+        }
+        match event {
             E::ModifiersChanged(m) => {
                 zoom_modifier.set(m.state().control_key() || m.state().super_key())
             }

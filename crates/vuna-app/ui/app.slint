@@ -546,6 +546,8 @@ export component AppWindow inherits Window {
     out property <bool> scrubbing: video-controls.scrubbing;
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
+    // A key went up (the video editor's held period plays until then).
+    callback key-up();
     callback sync-tick <=> side-panel.rows-moved;
     callback open-queue-ready;
     // Settings (appearance, AI assistants)
@@ -664,6 +666,7 @@ export component AppWindow inherits Window {
             if e.text == root.last-key-text {
                 root.key-up-count += 1;
             }
+            root.key-up();
             if PhotoEditState.compare && e.text == "\\" {
                 PhotoEditState.compare = false;
                 return accept;

@@ -145,6 +145,8 @@ pub enum SettingsPage {
     Speed,
     Audio,
     Subtitles,
+    /// The video editor's speed for a held period (page 4 is the devices, not listed here).
+    HoldSpeed,
 }
 
 impl SettingsPage {
@@ -154,6 +156,7 @@ impl SettingsPage {
             1 => Some(SettingsPage::Speed),
             2 => Some(SettingsPage::Audio),
             3 => Some(SettingsPage::Subtitles),
+            5 => Some(SettingsPage::HoldSpeed),
             _ => None,
         }
     }
@@ -164,6 +167,7 @@ impl SettingsPage {
             SettingsPage::Speed => 1,
             SettingsPage::Audio => 2,
             SettingsPage::Subtitles => 3,
+            SettingsPage::HoldSpeed => 5,
         }
     }
 }
@@ -327,6 +331,7 @@ mod tests {
             assert_eq!(SettingsPage::from_i32(n).map(SettingsPage::to_i32), Some(n));
         }
         assert_eq!(SettingsPage::from_i32(4), None);
+        assert_eq!(SettingsPage::from_i32(5), Some(SettingsPage::HoldSpeed));
         assert_eq!(ResizeEdge::from_i32(7), Some(ResizeEdge::West));
         assert_eq!(ResizeEdge::from_i32(8), None);
     }

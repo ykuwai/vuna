@@ -56,6 +56,9 @@ export global VideoView {
     in property <string> speed-value;
     in property <string> audio-value;
     in property <string> subtitle-value;
+    in property <bool> hold-available;
+    in property <string> hold-value;
+    in property <[MenuItem]> hold-items;
     in property <[MenuItem]> speed-items;
     in property <[MenuItem]> audio-items;
     in property <[MenuItem]> subtitle-items;
@@ -325,6 +328,9 @@ export component VideoControls inherits Rectangle {
         audio-tracks: VideoView.audio-items;
         subtitle-tracks: VideoView.subtitle-items;
         loop-file: VideoView.loop-file;
+        hold-available: VideoView.hold-available;
+        hold-value: VideoView.hold-value;
+        hold-speeds: VideoView.hold-items;
         toggle-loop => {
             VideoActions.toggle-loop();
             KeyFocus.focus();
