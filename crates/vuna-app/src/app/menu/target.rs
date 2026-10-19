@@ -305,9 +305,7 @@ impl App {
             },
             MenuKind::Tree => Target::Tree(self.view.tree_rows.borrow().get(first)?.clone()),
             // A subfolder tile on a folder page: the same actions as in the tree.
-            MenuKind::Subfolder => {
-                Target::Tree(self.view.tile_paths.borrow().get(first)?.clone())
-            }
+            MenuKind::Subfolder => Target::Tree(self.view.tile_paths.borrow().get(first)?.clone()),
             MenuKind::VideoEdit => Target::VideoEdit(self.video_edit_listed(a)?),
             MenuKind::Playlist => Target::Playlist(self.playlist_at(first)?),
             MenuKind::Mix => {
@@ -551,10 +549,8 @@ impl App {
             }
             Target::Queued(_) => {
                 let Some(path) = path else { return Vec::new() };
-                let mut items = super::resume::play_items(
-                    self.resume_point(&path),
-                    &[MenuAction::Play],
-                );
+                let mut items =
+                    super::resume::play_items(self.resume_point(&path), &[MenuAction::Play]);
                 items.extend([
                     item(MenuAction::Unqueue),
                     item(MenuAction::ClearQueue),
@@ -621,16 +617,16 @@ impl App {
                 let open = (!self.video_edit_missing(video)).then(|| item(MenuAction::OpenEdit));
                 open.into_iter()
                     .chain([
-                    item(if archived {
-                        MenuAction::UnarchiveEdit
-                    } else {
-                        MenuAction::ArchiveEdit
-                    }),
-                    item(MenuAction::ForgetEdit),
-                    item(MenuAction::DiscardEdit),
-                    after_line(MenuAction::Reveal),
-                    item(MenuAction::CopyPath),
-                ])
+                        item(if archived {
+                            MenuAction::UnarchiveEdit
+                        } else {
+                            MenuAction::ArchiveEdit
+                        }),
+                        item(MenuAction::ForgetEdit),
+                        item(MenuAction::DiscardEdit),
+                        after_line(MenuAction::Reveal),
+                        item(MenuAction::CopyPath),
+                    ])
                     .collect()
             }
             Target::Mix(_) => vec![

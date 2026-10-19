@@ -76,7 +76,12 @@ pub(super) fn extend(
     let audio = options.audio.as_ref().filter(|a| a.changes_sound());
     let end = audio
         .map_or(0.0, sound_end)
-        .max(crate::overlay::picture_end(&options.overlays));
+        .max(crate::overlay::picture_end(&options.overlays))
+        .max(if options.hold_until.is_finite() {
+            options.hold_until
+        } else {
+            0.0
+        });
     if end <= 0.0 {
         return Ok(plan);
     }

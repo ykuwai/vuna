@@ -218,6 +218,20 @@ fn audio_of(edl: &EditList) -> Option<AudioTimeline> {
 fn write_layers(extra: &mut Map<String, Value>, edl: &EditList) {
     crate::overlay::write(extra, edl.overlays());
     crate::mask::write(extra, edl.masks());
+    // How long the last picture is held; left out when it is not.
+    if edl.hold() > 0.0 {
+        extra.insert(HOLD_KEY.to_string(), Value::from(edl.hold()));
+    } else {
+        extra.remove(HOLD_KEY);
+    }
+}
+
+/// The sidecar's key for how long the last picture is held after the end of the video, seconds.
+const HOLD_KEY: &str = "hold";
+
+/// The hold under [`HOLD_KEY`] (0 when there is none or it is no number).
+fn read_hold(extra: &Map<String, Value>) -> f64 {
+    extra.get(HOLD_KEY).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
 /// The folder of `video`'s own files (recorded takes): `.<video file name>.vuna-edit` next to
@@ -527,6 +541,7 @@ impl Sidecar {
                 .with_overlays(crate::overlay::read(&self.extra))
                 .with_masks(crate::mask::read(&self.extra))
                 .with_tail_mode(self.tail.unwrap_or_default())
+                .with_hold(read_hold(&self.extra))
         })
     }
 
@@ -535,7 +550,7 @@ impl Sidecar {
     pub fn kept_secs(&self) -> f64 {
         let audio = self.audio.clone().unwrap_or_default();
         let overlays = crate::overlay::read(&self.extra);
-        let tail = crate::tail::tail_secs(&audio, &overlays, self.duration);
+        let tail = crate::tail::tail_secs(&audio, &overlays, self.duration, read_hold(&self.extra));
         self.segments
             .iter()
             .filter(|s| s.kept)
@@ -1167,5 +1182,19 @@ mod tests {
         let mut want: Value = serde_json::from_str(input).unwrap();
         want["modified"] = got["modified"].clone();
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_hold_is_remembered_and_left_out_when_there_is_none() {
+        let mut e = cut().with_hold(5.5);
+        let sc = Sidecar::new(&e, EditState::Editing);
+        assert!(!sc.is_empty_edit());
+        let back: Sidecar = serde_json::from_str(&serde_json::to_string(&sc).unwrap()).unwrap();
+        assert_eq!(back.edit_list().unwrap().hold(), 5.5);
+        assert!((back.kept_secs() - sc.kept_secs()).abs() < 1e-9);
+        e = e.with_hold(0.0);
+        let none = sc.updated(&e, EditState::Editing);
+        assert!(!serde_json::to_string(&none).unwrap().contains("\"hold\":"));
+        assert_eq!(none.edit_list().unwrap().hold(), 0.0);
     }
 }

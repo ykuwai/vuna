@@ -238,6 +238,11 @@ pub struct AudioTimeline {
     /// Older first: where clips of one track overlap, the later one is heard.
     #[serde(default)]
     pub clips: Vec<AudioClip>,
+    /// Where the timeline ends when that is past the end of its sound (an overlay, or a held
+    /// picture, runs on), media seconds: never stored. It is part of what a rendered mix was
+    /// made from, so a mix is made again when only that changes.
+    #[serde(skip)]
+    pub run_to: f64,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

@@ -15,8 +15,8 @@ use crate::{keymap, windows};
 use muda::accelerator::{Key, KeyAccelerator, Modifiers};
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use objc2::rc::Retained;
-use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability, sel};
 use objc2::runtime::{AnyObject, Sel};
+use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability, sel};
 use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSEventType};
 use objc2_foundation::{MainThreadMarker, NSAppleEventManager, NSObject, NSObjectProtocol};
 use std::cell::RefCell;
@@ -161,18 +161,17 @@ pub fn install() {
             Route::Swallow => return,
             Route::Run => {}
         }
-        let pressed = keyed
-            .and_then(|mods| {
-                BAR.with(|b| {
-                    let b = b.try_borrow().ok()?;
-                    match b.as_ref()?.sources.get(&id)? {
-                        // Only the item's own key: Return in the Help menu's search, or the
-                        // arrows and Return that walk the menu, also come as key presses.
-                        Source::Keymap(chord) if mods_match(chord.mods, mods) => Some(*chord),
-                        Source::Keymap(_) | Source::Fixed => None,
-                    }
-                })
-            });
+        let pressed = keyed.and_then(|mods| {
+            BAR.with(|b| {
+                let b = b.try_borrow().ok()?;
+                match b.as_ref()?.sources.get(&id)? {
+                    // Only the item's own key: Return in the Help menu's search, or the
+                    // arrows and Return that walk the menu, also come as key presses.
+                    Source::Keymap(chord) if mods_match(chord.mods, mods) => Some(*chord),
+                    Source::Keymap(_) | Source::Fixed => None,
+                }
+            })
+        });
         let _ = slint::invoke_from_event_loop(move || super::run(id, pressed));
     }));
 
@@ -525,7 +524,10 @@ mod tests {
         assert!(mods_match(cmd_z, held(true, false, false, false)));
         // Return in the Help menu's search, the arrows walking the menu: no Command.
         assert!(!mods_match(cmd_z, held(false, false, false, false)));
-        assert!(!mods_match(cmd_z, held(true, false, true, false)), "Shift+Cmd+Z is Redo");
+        assert!(
+            !mods_match(cmd_z, held(true, false, true, false)),
+            "Shift+Cmd+Z is Redo"
+        );
         assert!(!mods_match(cmd_z, held(true, false, false, true)));
         assert!(!mods_match(cmd_z, held(true, true, false, false)));
     }
@@ -545,9 +547,19 @@ mod tests {
             assert_eq!(route(open, keyed, true), Route::Run);
         }
         // A file sheet or another app's window has it.
-        assert_eq!(route(undo, true, false), Route::FirstResponder(EditOp::Undo));
-        assert_eq!(route(undo, false, false), Route::FirstResponder(EditOp::Undo));
+        assert_eq!(
+            route(undo, true, false),
+            Route::FirstResponder(EditOp::Undo)
+        );
+        assert_eq!(
+            route(undo, false, false),
+            Route::FirstResponder(EditOp::Undo)
+        );
         assert_eq!(route(open, true, false), Route::Swallow);
-        assert_eq!(route(open, false, false), Route::Run, "a click still runs the item");
+        assert_eq!(
+            route(open, false, false),
+            Route::Run,
+            "a click still runs the item"
+        );
     }
 }

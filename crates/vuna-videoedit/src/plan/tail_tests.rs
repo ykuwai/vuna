@@ -204,3 +204,28 @@ fn the_span_rounds_up_to_frames() {
     assert!(span(&p, 10.0, 10.04, 0.1).is_none());
     assert!(span(&p, 10.0, 9.0, 0.1).is_none());
 }
+
+#[test]
+fn a_hold_alone_adds_the_held_picture_and_a_silent_sound_after_the_original() {
+    let ix = index(300, "h264");
+    let end = ix.duration_secs;
+    let o = PlanOptions {
+        precision: Precision::Fast,
+        hold_until: end + 4.0,
+        ..PlanOptions::default()
+    };
+    let p = plan(&ix, &[(0.0, end)], &o).unwrap();
+    assert!(!p.identity, "a held end is no plain copy");
+    let (at, frames, secs, out_start, black) = tail_of(&p);
+    assert!(!black);
+    assert!((at - end).abs() < 1e-9 && (out_start - end).abs() < 1e-6);
+    assert_eq!(frames, (4.0 / FRAME).ceil() as usize);
+    assert!((p.duration - (end + secs)).abs() < 1e-6);
+    // The sound is made again to run on, silent after the original.
+    let m = p.audio_mix.as_ref().expect("the sound runs on");
+    assert_eq!(m.original_end, Some(end));
+    assert!((m.duration - (end + secs)).abs() < 1e-9);
+    // Not asked: no tail.
+    let plain = plan(&ix, &[(0.0, end)], &PlanOptions::default()).unwrap();
+    assert!(plain.identity);
+}

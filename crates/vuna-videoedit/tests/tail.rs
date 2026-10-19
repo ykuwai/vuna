@@ -131,6 +131,47 @@ fn the_last_frame_is_held_while_the_take_runs_on_and_the_video_is_still_copied()
 }
 
 #[test]
+fn a_hold_stretches_the_last_picture_with_no_sound_added() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(&ff, dir.path(), 6, "mp4");
+    let out = tempfile::tempdir().unwrap();
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(0.0, 6.0)],
+        Precision::Fast,
+        &[],
+        |opt| {
+            opt.hold_until = 6.0 + 2.0;
+        },
+    );
+    assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
+    assert_eq!(tail_frames(&case.plan), 60);
+    assert!((case.plan.duration - 8.0).abs() < 1e-6);
+    let v = span_of(&case.index, StreamKind::Video);
+    assert!((v - 8.0).abs() < 1.5 / FPS, "picture {v} s");
+    let a = span_of(&case.index, StreamKind::Audio);
+    assert!((a - v).abs() < 0.03, "sound {a} s against picture {v} s");
+    assert_eq!(decode_errors(&ff, &case.result.path), "");
+    // The original sound stops where the video did; the stretch is silent.
+    let x = samples(&ff, &case.result.path);
+    assert_original(&x, 2.0);
+    let rate = x.len() as f64 / 8.0;
+    let quiet = &x[(6.3 * rate) as usize..(7.8 * rate) as usize];
+    assert!(
+        quiet.iter().all(|s| s.abs() < 0.01),
+        "the stretch is silent"
+    );
+    let (a, b) = (frames(&ff, &src), frames(&ff, &case.result.path));
+    assert_eq!(b.len(), 240);
+    for f in &b[180..] {
+        assert!(mean_abs_diff(&a[179], f) < 1.0);
+    }
+}
+
+#[test]
 fn black_after_a_cut_end_in_a_transport_stream() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();

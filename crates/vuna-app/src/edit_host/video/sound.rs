@@ -207,7 +207,15 @@ impl Sound {
 /// again to run on too, so the preview plays through that tail.
 pub(super) fn plan_audio(e: &Editor) -> Option<AudioTimeline> {
     let a = e.edl.audio();
-    (a.changes_sound() || e.edl.tail() > 0.0).then(|| a.sound_only().resolved(&e.dir()))
+    (a.changes_sound() || e.edl.tail() > 0.0).then(|| {
+        let mut t = a.sound_only().resolved(&e.dir());
+        t.run_to = if e.edl.tail() > 0.0 {
+            e.edl.timeline_end()
+        } else {
+            0.0
+        };
+        t
+    })
 }
 
 /// Where the preview's mix files go: the app's cache, never next to the video.

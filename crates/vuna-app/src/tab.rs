@@ -381,7 +381,11 @@ impl Tab {
     /// `false` when nothing was sent (no player, or it is waking up): the caller must not count
     /// the sound as playing.
     #[cfg_attr(not(feature = "edit"), allow(dead_code))]
-    pub fn play_external_audio(&self, path: Option<&std::path::Path>, restore: Option<i64>) -> bool {
+    pub fn play_external_audio(
+        &self,
+        path: Option<&std::path::Path>,
+        restore: Option<i64>,
+    ) -> bool {
         if let (Some(p), None) = (&self.player, &self.waking) {
             p.play_external_audio(path, restore);
             true

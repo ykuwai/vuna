@@ -21,6 +21,26 @@ pub enum TrimEdge {
     End,
 }
 
+/// The hold as stored: a finite number of seconds from 0 to [`MAX_HOLD`], none when it is
+/// shorter than a millisecond.
+fn clean_hold(secs: f64) -> f64 {
+    if secs.is_finite() && secs >= 0.001 {
+        secs.min(MAX_HOLD)
+    } else {
+        0.0
+    }
+}
+
+/// Where the run of removed parts at the end starts (`duration` when the end is kept).
+fn trim_end_of(segments: &[Segment], duration: f64) -> f64 {
+    segments
+        .iter()
+        .rev()
+        .take_while(|s| !s.kept)
+        .last()
+        .map_or(duration, |s| s.start)
+}
+
 /// `segments` (covering `[0, duration)`) with the run of removed segments at the end moved to
 /// start at `t`: inward more is removed, outward what that run held comes back as the kept part
 /// before it went on. Parts removed elsewhere stay as they are, also when the drag crosses them
@@ -110,7 +130,13 @@ pub struct Layers {
     pub overlays: Vec<OverlayClip>,
     /// In drawing order ([`mask::sort`]), kept so after every change.
     pub masks: Vec<Mask>,
+    /// How long the last picture is held after the end of the video at least, seconds (0: not
+    /// held). A tail the sound or an overlay asks for may be longer ([`EditList::tail`]).
+    pub hold: f64,
 }
+
+/// The longest the last picture can be held: an hour.
+pub const MAX_HOLD: f64 = 3600.0;
 
 /// What one undo step brings back.
 #[derive(Clone, Debug, PartialEq)]
@@ -260,7 +286,31 @@ impl EditList {
     /// How long a clip that is heard, or an overlay, runs on past the end of the video, seconds
     /// (0: none).
     pub fn tail(&self) -> f64 {
-        tail::tail_secs(&self.layers.audio, &self.layers.overlays, self.duration)
+        tail::tail_secs(
+            &self.layers.audio,
+            &self.layers.overlays,
+            self.duration,
+            self.layers.hold,
+        )
+    }
+
+    /// How long the last picture is held after the end of the video at least (0: not held).
+    pub fn hold(&self) -> f64 {
+        self.layers.hold
+    }
+
+    /// This list with the last picture held `secs` (no undo step; for lists read back from a
+    /// file).
+    pub fn with_hold(mut self, secs: f64) -> EditList {
+        self.layers.hold = clean_hold(secs);
+        self
+    }
+
+    /// Holds the last picture for `secs` after the end of the video (0 takes the hold away), as
+    /// one undo step. `false` when it was that already.
+    pub fn set_hold(&mut self, secs: f64) -> bool {
+        let secs = clean_hold(secs);
+        self.edit(|l| crate::change(&mut l.hold, secs))
     }
 
     /// The end of the timeline: the video's, or the end of the tail.
@@ -297,6 +347,7 @@ impl EditList {
             || self.layers.audio.has_content()
             || !self.layers.overlays.is_empty()
             || !self.layers.masks.is_empty()
+            || self.layers.hold > 0.0
     }
 
     /// Something to export: a part is removed, the sound differs from the original, or a video
@@ -306,6 +357,7 @@ impl EditList {
             || self.layers.audio.changes_sound()
             || self.layers.overlays.iter().any(OverlayClip::is_valid)
             || !self.layers.masks.is_empty()
+            || self.layers.hold > 0.0
     }
 
     /// Remembers the state now as one undo step and forgets the redo steps, for a change made
@@ -601,18 +653,37 @@ impl EditList {
         if self.held.is_none() {
             return false;
         }
-        let Some(base) = self.undo.last().map(|s| s.segments.clone()) else {
+        let Some((base, hold)) = self
+            .undo
+            .last()
+            .map(|s| (s.segments.clone(), s.layers.hold))
+        else {
             return false;
         };
         let d = self.duration;
-        let next = match edge {
-            TrimEdge::End => trimmed_end(&base, d, t),
-            TrimEdge::Start => mirrored(&trimmed_end(&mirrored(&base, d), d, d - t), d),
+        let (next, held) = match edge {
+            TrimEdge::End => {
+                // The end of an untrimmed video dragged on past it holds the last picture; the
+                // end of a trimmed one dragged past the video's end gives the cut back and holds.
+                let untrimmed = (trim_end_of(&base, d) - d).abs() < MIN_SEGMENT;
+                if t > d + MIN_SEGMENT {
+                    (trimmed_end(&base, d, d), clean_hold(t - d))
+                } else if untrimmed {
+                    (trimmed_end(&base, d, t), 0.0)
+                } else {
+                    (trimmed_end(&base, d, t), hold)
+                }
+            }
+            TrimEdge::Start => (
+                mirrored(&trimmed_end(&mirrored(&base, d), d, d - t), d),
+                hold,
+            ),
         };
-        if next == self.segments {
+        if next == self.segments && (held - self.layers.hold).abs() < 1e-9 {
             return false;
         }
         self.segments = next;
+        self.layers.hold = held;
         true
     }
 
@@ -1162,5 +1233,56 @@ mod tests {
         // Muting the clip takes the tail away.
         e.edit_audio(|a| a.set_muted(id, true));
         assert_eq!(e.tail(), 0.0);
+    }
+
+    #[test]
+    fn the_end_dragged_past_the_video_holds_the_last_picture_as_one_step() {
+        let mut e = EditList::new(10.0);
+        assert_eq!((e.hold(), e.tail()), (0.0, 0.0));
+        e.checkpoint();
+        assert!(e.trim_to(TrimEdge::End, 12.0));
+        assert!(e.trim_to(TrimEdge::End, 14.5));
+        assert!((e.hold() - 4.5).abs() < 1e-9);
+        assert!((e.tail() - 4.5).abs() < 1e-9);
+        assert!((e.timeline_end() - 14.5).abs() < 1e-9);
+        assert_eq!(e.kept_ranges_with_tail(), vec![(0.0, 14.5)]);
+        assert!(!e.drop_checkpoint_if_unchanged());
+        assert!(e.has_work() && e.has_changes());
+        // Dragged back to the video's end it holds nothing; further in, it trims.
+        e.checkpoint();
+        assert!(e.trim_to(TrimEdge::End, 10.0));
+        assert_eq!(e.hold(), 0.0);
+        assert!(e.trim_to(TrimEdge::End, 8.0));
+        assert_eq!(e.kept_ranges(), vec![(0.0, 8.0)]);
+        assert_eq!(e.hold(), 0.0);
+        assert!(!e.drop_checkpoint_if_unchanged());
+        // Undo gives the hold back, in one step each.
+        assert!(e.undo());
+        assert!((e.hold() - 4.5).abs() < 1e-9);
+        assert_eq!(e.kept_ranges(), vec![(0.0, 10.0)]);
+        assert!(e.undo());
+        assert_eq!(e.hold(), 0.0);
+        // Typed in, and longer sound wins over a shorter hold.
+        assert!(e.set_hold(3.0));
+        assert!(!e.set_hold(3.0));
+        assert_eq!(e.tail(), 3.0);
+        assert!(e.set_hold(f64::NAN));
+        assert_eq!(e.hold(), 0.0);
+    }
+
+    #[test]
+    fn a_trimmed_end_dragged_past_the_video_untrims_and_holds() {
+        let mut e = EditList::new(10.0);
+        e.checkpoint();
+        e.trim_to(TrimEdge::End, 7.0);
+        e.drop_checkpoint_if_unchanged();
+        assert_eq!(e.trim_bound(TrimEdge::End), 7.0);
+        e.checkpoint();
+        assert!(e.trim_to(TrimEdge::End, 13.0));
+        assert_eq!(e.kept_ranges(), vec![(0.0, 10.0)]);
+        assert!((e.hold() - 3.0).abs() < 1e-9);
+        assert!(e.trim_to(TrimEdge::End, 6.0));
+        assert_eq!(e.kept_ranges(), vec![(0.0, 6.0)]);
+        assert_eq!(e.hold(), 0.0, "the hold the press had was none");
     }
 }
