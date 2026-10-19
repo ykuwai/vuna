@@ -24,11 +24,16 @@ impl Ffmpeg {
         if let Some(&n) = cache.lock().ok().and_then(|c| c.get(&rate).copied()).as_ref() {
             return n;
         }
-        let n = self.measure_latency(rate, cancel).unwrap_or(0);
-        if let Ok(mut c) = cache.lock() {
-            c.insert(rate, n);
+        // Only a measurement is kept: a cancelled or failed one is tried again next time.
+        match self.measure_latency(rate, cancel) {
+            Some(n) => {
+                if let Ok(mut c) = cache.lock() {
+                    c.insert(rate, n);
+                }
+                n
+            }
+            None => 0,
         }
-        n
     }
 
     fn measure_latency(&self, rate: u32, cancel: &CancelFlag) -> Option<u32> {

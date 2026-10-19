@@ -128,6 +128,10 @@ fn fx_stage(g: &mut String, mix: &AudioMix, layer: Layer, input: &str, tag: &str
         denoise_latency: mix.fx_latency,
     };
     let start = format!("{tag}x0");
+    let mid = format!("{tag}x1");
+    // The graph first: when it comes to nothing (a layout the plosive repair does not handle),
+    // nothing of the stage is written.
+    let graph = fx.graph(&start, &mid, &ctx, &format!("{tag}x"))?;
     let _ = write!(g, "[{input}]");
     if clip.is_some() {
         // A file's own times start at 0 (the places are in seconds of the file).
@@ -140,10 +144,16 @@ fn fx_stage(g: &mut String, mix: &AudioMix, layer: Layer, input: &str, tag: &str
         g,
         "aresample={rate},aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts={layout}[{start}];"
     );
-    let end = format!("{tag}x1");
-    let graph = fx.graph(&start, &end, &ctx, &format!("{tag}x"))?;
     g.push_str(&graph);
-    Some(end)
+    // The noise filter's delay was taken out by moving the times earlier: the first moments fall
+    // before 0. A clip's piece starts from the first frame it is given, so they are cut off here
+    // (the original's pieces are cut by time from the source's own start, which does it).
+    if clip.is_some() && fx.denoise.is_some() && mix.fx_latency > 0 {
+        let end = format!("{tag}x2");
+        let _ = write!(g, "[{mid}]atrim=start=0,asetpts=PTS-STARTPTS[{end}];");
+        return Some(end);
+    }
+    Some(mid)
 }
 
 /// The pieces of `mix`'s timeline, the original's ending where the source does when the

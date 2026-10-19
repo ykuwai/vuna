@@ -284,14 +284,15 @@ fn find_noise(full: &[f32]) -> Option<NoiseEstimate> {
         .iter()
         .map(|d| if *d <= SILENT_DB { 0.0 } else { 10f32.powf(d / 10.0) })
         .collect();
-    // Window means by a running sum.
+    // Window means by a running sum (in f64: over an hour of frames a f32 sum drifts, and a loud
+    // passage leaves an error as big as a quiet floor).
     let mut best: Option<(usize, f32)> = None;
-    let mut sum: f32 = power[..NOISE_HOPS].iter().sum();
+    let mut sum: f64 = power[..NOISE_HOPS].iter().map(|p| f64::from(*p)).sum();
     for i in 0..=power.len() - NOISE_HOPS {
         if i > 0 {
-            sum += power[i + NOISE_HOPS - 1] - power[i - 1];
+            sum += f64::from(power[i + NOISE_HOPS - 1]) - f64::from(power[i - 1]);
         }
-        let mean = sum / NOISE_HOPS as f32;
+        let mean = (sum.max(0.0) / NOISE_HOPS as f64) as f32;
         // A window with digital silence in it is no noise.
         let silent = power[i..i + NOISE_HOPS].contains(&0.0);
         if !silent && best.is_none_or(|(_, m)| mean < m) {

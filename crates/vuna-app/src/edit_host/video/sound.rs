@@ -172,6 +172,7 @@ impl Sound {
         if self.fx.target.take().is_some() {
             self.stamp += 1;
         }
+        self.fx.reset();
         self.mic.stop();
         if self.record.is_none() {
             self.ticker = None;
@@ -197,6 +198,7 @@ impl Sound {
         self.drag = None;
         self.armed = None;
         self.fx.target = None;
+        self.fx.reset();
         self.message = None;
         self.preview.failed = None;
         self.missing_for = None;
