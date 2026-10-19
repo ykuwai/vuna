@@ -11,6 +11,7 @@ mod budget;
 mod cast;
 mod chapter_thumbs;
 mod clipboard;
+mod cloud;
 mod codes;
 mod crashlog;
 mod dialog;
