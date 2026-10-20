@@ -6644,6 +6644,10 @@ msgctxt "Strings"
 msgid "Showing the picture on the clipboard"
 msgstr "クリップボードの画像を表示しています"
 
+msgctxt "Strings"
+msgid "Close the videos open from this folder first"
+msgstr "このフォルダの動画を開いている場合は、先に閉じてください"
+
 
 msgctxt "EditStrip"
 msgid "Volume of this part of {0}"
@@ -7236,4 +7240,3 @@ msgstr " 秒"
 msgctxt "TransitionPanel"
 msgid "The result gets shorter by the length at each join. A part shorter than twice the length gets a shorter effect."
 msgstr "つなぎ目ごとに、この長さだけ全体が短くなります。長さの2倍より短いパーツでは、効果が短くなります。"
-

@@ -205,7 +205,7 @@ export component ContextMenu inherits Rectangle {
         if action == "show-in-folder" { return @tr("Show in its folder"); }
         if action == "locations" { return @tr("Show locations…"); }
         if action == "locations-heading" { return @tr("This video is in these places"); }
-        if action == "rename" || action == "rename-playlist" || action == "rename-file" { return @tr("Rename"); }
+        if action == "rename" || action == "rename-playlist" || action == "rename-file" || action == "rename-folder" { return @tr("Rename"); }
         if action == "open-playlist" { return @tr("Open"); }
         if action == "play-all" { return @tr("Play all"); }
         if action == "open-edit" { return @tr("Open and carry on editing"); }
@@ -328,7 +328,7 @@ export component ContextMenu inherits Rectangle {
         if action == "open-device" { return Icons.usb; }
         if action == "eject" { return Icons.eject; }
         if action == "open-playlist-row" { return Icons.playlist; }
-        if action == "rename" || action == "rename-playlist" || action == "rename-file" { return Icons.edit; }
+        if action == "rename" || action == "rename-playlist" || action == "rename-file" || action == "rename-folder" { return Icons.edit; }
         if action == "open-playlist" { return Icons.playlist; }
         if action == "play-all" { return Icons.play; }
         if action == "open-edit" { return Icons.edit-video; }

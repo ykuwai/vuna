@@ -108,6 +108,8 @@ pub enum Input {
     NewPlaylistFor(Vec<(PathBuf, crate::selection::Kind)>),
     /// A new folder inside this folder.
     NewFolder(PathBuf),
+    /// A new name for this folder.
+    RenameFolder(PathBuf),
 }
 
 pub(super) fn item(action: MenuAction) -> ContextItem {
@@ -607,7 +609,8 @@ impl App {
                     items.push(item(MenuAction::SaveFolder));
                 }
                 items.push(item(MenuAction::HideFolder));
-                items.push(after_line(MenuAction::CopyPath));
+                items.push(after_line(MenuAction::RenameFolder));
+                items.push(item(MenuAction::CopyPath));
                 items.push(item(MenuAction::Reveal));
                 items
             }
@@ -643,7 +646,8 @@ impl App {
                     item(MenuAction::OpenFolderNewTab),
                 ];
                 items.push(item(self.save_toggle(&dir)));
-                items.push(after_line(MenuAction::CopyPath));
+                items.push(after_line(MenuAction::RenameFolder));
+                items.push(item(MenuAction::CopyPath));
                 items.push(item(MenuAction::Reveal));
                 items
             }

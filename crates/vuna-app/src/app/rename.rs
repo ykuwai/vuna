@@ -14,6 +14,7 @@ impl App {
             RenameError::Exists => strings.get_name_exists().to_string(),
             RenameError::Missing => strings.get_rename_missing().to_string(),
             RenameError::Denied => strings.get_rename_denied().to_string(),
+            RenameError::InUse => strings.get_folder_in_use().to_string(),
             RenameError::Io(e) => e.clone(),
         }
     }
@@ -42,6 +43,60 @@ impl App {
             return Ok(new);
         }
         self.move_file(old, &new)
+    }
+
+    /// Renames the folder `old` to `typed` (a name without a path), in the same place. Nothing is
+    /// replaced; a folder with a video open from it is left alone (an open file would keep a
+    /// system from renaming it, and the tab would lose its file). The library, the saved folders,
+    /// the pages of the tabs and the lists follow.
+    pub fn rename_folder(&mut self, old: &Path, typed: &str) -> Result<PathBuf, RenameError> {
+        let name = renamed_file_name(Path::new("name"), typed, cfg!(windows))?;
+        let new = old.with_file_name(&name);
+        if new == old {
+            return Ok(new);
+        }
+        // Only a change of case may name what is there already.
+        let same_place = new.to_string_lossy().to_lowercase() == old.to_string_lossy().to_lowercase();
+        if !same_place && std::fs::symlink_metadata(&new).is_ok() {
+            return Err(RenameError::Exists);
+        }
+        let old_real = crate::folder::canonical(old);
+        let inside = |p: &Path| p.starts_with(old) || p.starts_with(&old_real);
+        let open = self.tabs.iter().any(|t| {
+            t.path.as_deref().is_some_and(&inside) || t.mpv_path.as_deref().is_some_and(&inside)
+        }) || self
+            .overlay_video
+            .as_ref()
+            .and_then(|ov| ov.tab.path.as_deref())
+            .is_some_and(&inside);
+        if open {
+            return Err(RenameError::InUse);
+        }
+        if let Err(e) = std::fs::rename(old, &new) {
+            return Err(RenameError::from_io(&e));
+        }
+        if let Some(lib) = &self.library {
+            let new_real = crate::folder::canonical(&new);
+            for (from, to) in [(old, new.as_path()), (old_real.as_path(), new_real.as_path())] {
+                if let Err(e) = lib.rename_folder(from, to) {
+                    tracing::warn!("rename_folder: {e}");
+                }
+            }
+        }
+        for tab in &mut self.browse {
+            tab.folder_renamed(old, &new);
+        }
+        if let crate::home::Page::Folder(p) = &mut self.page
+            && let Ok(rest) = p.strip_prefix(old)
+        {
+            *p = new.join(rest);
+        }
+        crate::folder::media_tree::shared().forget_under(old);
+        self.tree_children.locked().clear();
+        *self.folder.locked() = None;
+        self.refresh_history();
+        self.sync();
+        Ok(new)
     }
 
     /// Moves a video or photo file to `new` (another name, or another folder on the same
@@ -283,6 +338,8 @@ pub enum RenameError {
     Missing,
     /// The folder or the file may not be changed.
     Denied,
+    /// A folder with a video open from it (a tab, the video over a page).
+    InUse,
     Io(String),
 }
 

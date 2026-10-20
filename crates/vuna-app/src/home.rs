@@ -37,8 +37,8 @@ pub const LIBRARY_STRIP: usize = 12;
 /// How long a folder page may spend finding out which subfolders hold media (D-081). A
 /// folder still unknown after it is shown.
 const PAGE_SCAN_TIME: Duration = Duration::from_millis(1500);
-/// Columns of a subfolder tile's name; a longer chain is cut in the middle.
-const TILE_LABEL_WIDTH: usize = 40;
+/// Columns of a subfolder tile's name; the window wraps and elides what does not fit, so only an absurd chain is cut here.
+const TILE_LABEL_WIDTH: usize = 400;
 /// The subfolder tiles of a folder page on a removable volume whose contents are read.
 const DEVICE_TILE_LIMIT: usize = 60;
 /// How many tiles of the Library's photo folders look for a cover.
