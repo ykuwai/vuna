@@ -89,8 +89,10 @@ the player, and the export is made again in full (slower than a plain cut). Do t
 
 ### Fixing the sound
 
-`edit_set_sound` `{target, volume_db?, muted?}` sets the volume (0 dB is unchanged, -6 half as
-loud, +6 twice) or mutes. `target` is `original` (the video's own sound) or a clip id.
+`edit_set_sound` `{target, volume_db?, muted?, fade_in?, fade_out?}` sets the volume (0 dB is unchanged, -6 half as
+loud, +6 twice) or mutes. `target` is `original` (the video's own sound) or a clip id. `fade_in` and `fade_out` (seconds) fade the sound in and out: for `original` at the
+start and end of the result (wherever cuts put them), for a clip at its own start and end. Use them
+when music plays under the voice.
 
 `edit_sound_fix` `{target, compressor?, noise?, plosives?, clipping?, off?}` turns fixes on, sets
 them and turns them off:

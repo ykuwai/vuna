@@ -6272,6 +6272,10 @@ msgctxt "VolumePopover"
 msgid "Sound fixes: compressor, noise, plosives, clipping"
 msgstr "音質の補正: コンプレッサー、ノイズ、ポップノイズ、音割れ"
 
+msgctxt "VolumePopover"
+msgid "Fades and sound fixes (compressor, noise, plosives, clipping)"
+msgstr "フェードと音質の補正(コンプレッサー、ノイズ、ポップノイズ、音割れ)"
+
 msgctxt "EditPanel"
 msgid "Cancel the recording"
 msgstr "録音を取りやめる"
@@ -7129,6 +7133,30 @@ msgctxt "SoundFxPanel"
 msgid "No quiet stretch was found to measure the noise on. Drag a range over a pause and use it, or set the level by hand."
 msgstr "ノイズを測れる静かな部分が見つかりませんでした。間(ま)の部分をドラッグして選ぶか、ノイズの大きさを手で設定してください。"
 
+msgctxt "SoundFxPanel"
+msgid "Fade in and out (start and end of the result)"
+msgstr "フェードイン・フェードアウト(完成した動画の最初と最後)"
+
+msgctxt "SoundFxPanel"
+msgid "Fade in and out (start and end of this sound)"
+msgstr "フェードイン・フェードアウト(この音の最初と最後)"
+
+msgctxt "SoundFxPanel"
+msgid "Fade in"
+msgstr "フェードイン"
+
+msgctxt "SoundFxPanel"
+msgid "Fade out"
+msgstr "フェードアウト"
+
+msgctxt "SoundFxPanel"
+msgid "The sound rises from silence over this time. 0 is off."
+msgstr "無音からこの時間をかけて音が大きくなります。0で無効です。"
+
+msgctxt "SoundFxPanel"
+msgid "The sound falls to silence over this time. 0 is off."
+msgstr "この時間をかけて音が小さくなり、無音になります。0で無効です。"
+
 
 msgctxt "TransitionPanel"
 msgid "Transition between parts"
@@ -7209,3 +7237,4 @@ msgstr " 秒"
 msgctxt "TransitionPanel"
 msgid "The result gets shorter by the length at each join. A part shorter than twice the length gets a shorter effect."
 msgstr "つなぎ目ごとに、この長さだけ全体が短くなります。長さの2倍より短いパーツでは、効果が短くなります。"
+

@@ -231,8 +231,30 @@ pub struct OriginalAudio {
     /// Clipping, plosives and noise taken out, and the volume levelled ([`AudioFx`]).
     #[serde(default, skip_serializing_if = "AudioFx::is_empty")]
     pub fx: AudioFx,
+    /// Fades at the start and end of the *result* (seconds, 0: none): the first kept moment and
+    /// the last one, wherever the cuts put them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_in: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_out: f64,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// The longest fade that can be set, seconds.
+pub const MAX_FADE: f64 = 60.0;
+
+/// A fade length kept within its range (0 when it is not a number).
+pub fn clean_fade(secs: f64) -> f64 {
+    if secs.is_finite() && secs >= 0.01 {
+        (secs.min(MAX_FADE) * 100.0).round() / 100.0
+    } else {
+        0.0
+    }
 }
 
 /// The sound of an edit.
@@ -317,6 +339,7 @@ impl AudioTimeline {
             || (0..self.clips.len()).any(|i| self.clip_heard(i))
             || self.regions_change_sound()
             || (self.original_heard() && self.original.fx.changes_sound())
+            || (self.original_heard() && (self.original.fade_in > 0.0 || self.original.fade_out > 0.0))
             || (0..self.clips.len()).any(|i| self.clip_heard(i) && self.clips[i].fx.changes_sound())
     }
 
@@ -331,6 +354,8 @@ impl AudioTimeline {
             || self.original.gain_db.abs() > 1e-9
             || !self.original.regions.is_empty()
             || !self.original.fx.is_empty()
+            || self.original.fade_in > 0.0
+            || self.original.fade_out > 0.0
             || self.tracks.iter().any(|t| !t.is_plain())
     }
 
@@ -518,6 +543,24 @@ impl AudioTimeline {
     /// The original sound's volume, dB.
     pub fn set_original_gain(&mut self, db: f64) -> bool {
         change_gain(&mut self.original.gain_db, db)
+    }
+
+    /// The fades at the start and end of the result for the original sound, seconds.
+    pub fn set_original_fades(&mut self, fade_in: f64, fade_out: f64) -> bool {
+        let (i, o) = (clean_fade(fade_in), clean_fade(fade_out));
+        let a = change(&mut self.original.fade_in, i);
+        let b = change(&mut self.original.fade_out, o);
+        a || b
+    }
+
+    /// The fades at the start and end of a clip, seconds.
+    pub fn set_clip_fades(&mut self, id: u64, fade_in: f64, fade_out: f64) -> bool {
+        let (i, o) = (clean_fade(fade_in), clean_fade(fade_out));
+        self.clip_mut(id).is_some_and(|c| {
+            let a = change(&mut c.fade_in, i);
+            let b = change(&mut c.fade_out, o);
+            a || b
+        })
     }
 
     /// The fixes of the original sound ([`AudioFx`]), kept within their ranges.

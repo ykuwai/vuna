@@ -781,3 +781,35 @@ fn a_region_is_undone_and_redone() {
     assert!(e.redo());
     assert_eq!(e.audio().regions(None)[0].gain_db, -6.0);
 }
+
+#[test]
+fn the_originals_fades_sit_at_the_start_and_end_of_the_result_whatever_is_cut() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let src = tone_source(&ff, dir.path(), "320x180", 12, "mp4", true);
+    let out = tempfile::tempdir().unwrap();
+    // The first 2 s and the last 2 s are cut away: the result is 2 s..10 s of the source.
+    let mut t = AudioTimeline::default();
+    assert!(t.set_original_fades(1.0, 1.5));
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(2.0, 10.0)],
+        Precision::Exact,
+        &[],
+        |opt| opt.audio = Some(t.clone()),
+    );
+    assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
+    let x = samples(&ff, &case.result.path);
+    let level = |at: f64| amplitude(&x, 440.0, at, 0.05);
+    let full = level(4.0);
+    assert!(full > 0.1, "the middle is heard: {full}");
+    // Rising over the first second, falling over the last second and a half.
+    assert!(level(0.1) < full * 0.3, "{} against {full}", level(0.1));
+    assert!(level(0.5) > full * 0.3 && level(0.5) < full * 0.7);
+    assert!((level(1.5) - full).abs() < full * 0.1);
+    assert!(level(7.9) < full * 0.1, "{} against {full}", level(7.9));
+    assert!(level(7.5) < full * 0.5 && level(7.5) > full * 0.1);
+    assert!((level(5.0) - full).abs() < full * 0.1);
+}

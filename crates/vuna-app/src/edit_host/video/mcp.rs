@@ -150,8 +150,24 @@ fn set_sound(e: &mut Editor, args: &Value) -> Result<Value, String> {
     {
         return Err("`volume_db` must be a number".into());
     }
+    let secs = |k: &str| args.get(k).and_then(Value::as_f64);
+    if let Some(v) = secs("fade_in").into_iter().chain(secs("fade_out")).find(|v| !v.is_finite() || *v < 0.0) {
+        return Err(format!("a fade must be 0 or more seconds, not {v}"));
+    }
+    let (fade_in, fade_out) = (secs("fade_in"), secs("fade_out"));
     let done = e.edl.edit_audio(|a| {
         let mut any = false;
+        if fade_in.is_some() || fade_out.is_some() {
+            let (i, o) = match t {
+                FxOf::Original => (a.original.fade_in, a.original.fade_out),
+                FxOf::Clip(id) => a.clip(id).map_or((0.0, 0.0), |c| (c.fade_in, c.fade_out)),
+            };
+            let (i, o) = (fade_in.unwrap_or(i), fade_out.unwrap_or(o));
+            any |= match t {
+                FxOf::Original => a.set_original_fades(i, o),
+                FxOf::Clip(id) => a.set_clip_fades(id, i, o),
+            };
+        }
         match t {
             FxOf::Original => {
                 if let Some(v) = volume {
@@ -283,6 +299,8 @@ fn status(e: &Editor) -> Value {
                 "length": round(c.len()),
                 "volume_db": c.gain_db,
                 "muted": c.muted,
+                "fade_in": c.fade_in,
+                "fade_out": c.fade_out,
                 "file": c.file.file_name().map(|n| n.to_string_lossy().into_owned()),
                 "fixes": fx(&c.fx),
             })
@@ -340,6 +358,8 @@ fn status(e: &Editor) -> Value {
             "original": {
                 "volume_db": a.original.gain_db,
                 "muted": a.original.muted,
+                "fade_in": a.original.fade_in,
+                "fade_out": a.original.fade_out,
                 "fixes": fx(&a.original.fx),
             },
             "clips": clips,
