@@ -689,6 +689,7 @@ fn exact_audio(plan: &ExportPlan) -> Vec<Option<usize>> {
 
 /// The full argument list of an exact export: one run that decodes, trims, joins and encodes.
 /// Subtitles of the plan are copied with their bitstream filters.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn exact_args(
     plan: &ExportPlan,
     index: &MediaIndex,

@@ -412,6 +412,8 @@ impl EditList {
             || !self.layers.overlays.is_empty()
             || !self.layers.masks.is_empty()
             || self.layers.hold > 0.0
+            || !self.layers.speeds.is_empty()
+            || self.layers.transition.is_some()
     }
 
     /// Something to export: a part is removed, the sound differs from the original, or a video
@@ -422,6 +424,7 @@ impl EditList {
             || self.layers.overlays.iter().any(OverlayClip::is_drawable)
             || !self.layers.masks.is_empty()
             || self.layers.hold > 0.0
+            || !self.layers.speeds.is_empty()
     }
 
     /// Remembers the state now as one undo step and forgets the redo steps, for a change made

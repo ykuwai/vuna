@@ -27,6 +27,13 @@ export struct EditSegment {
     selected: bool,
 }
 
+// A part of the video played faster or slower, in seconds of the source.
+export struct SpeedPart {
+    start: float,
+    end: float,
+    factor: float,
+}
+
 // A frame of the strip, covering `start` to `end` seconds.
 export struct EditThumb {
     start: float,
@@ -62,6 +69,10 @@ export global VideoEditState {
     // The range dragged on the strip, in seconds; below 0 when there is none.
     in property <float> range-start: -1;
     in property <float> range-end: -1;
+    // The parts played faster or slower, and the speed of the dragged range (1: as it is; 0 when
+    // the range holds parts of several speeds).
+    in property <[SpeedPart]> speeds;
+    in property <float> range-speed: 1;
     // The in-point set with I, in seconds; below 0 when none is set.
     in property <float> mark-in: -1;
     // Where the output is cut (a short text).
@@ -110,6 +121,11 @@ export global VideoEditState {
     in property <string> codec;
     // The advanced option to make the whole video again is on.
     in property <bool> reencode-all;
+    // The picture's quality (0 as it is, 1 high, 2 standard, 3 small), the height it is scaled
+    // down to (0: as it is) and the source's own height.
+    in property <int> quality;
+    in property <int> height;
+    in property <int> src-height;
     // Leave the location tags (GPS) out of the result.
     in property <bool> strip-location;
     // The video says where it was recorded: only then is leaving that out offered.
@@ -179,6 +195,9 @@ export global VideoEditState {
     callback close();
     callback split();
     callback toggle-selected();
+    // The dragged range plays at this speed (1 puts it back); a click on a part's band chooses it.
+    callback set-speed(float);
+    callback pick-speed(int);
     // One frame back or on.
     callback prev-frame();
     callback next-frame();
@@ -234,6 +253,7 @@ export global VideoEditState {
     callback open-sheet();
     callback close-sheet();
     callback set-reencode-all(bool);
+    callback set-export-look(int, int);
     callback set-strip-location(bool);
     callback export();
     callback cancel();
@@ -438,7 +458,7 @@ component Note inherits Text {
 component ExportSheet inherits Inspector {
     pad: Theme.gap-xl;
     gap: Theme.gap-m;
-    width: 384px;
+    width: 440px;
 
     function size-text(mb: float) -> string {
         if mb < 1 {
@@ -463,7 +483,7 @@ component ExportSheet inherits Inspector {
     }
     // The advanced options, folded away until asked for (or while one is on).
     property <bool> more-open;
-    property <bool> more: root.more-open || VideoEditState.reencode-all || (VideoEditState.has-location && VideoEditState.strip-location) || VideoEditState.dest-kind != 0 || VideoEditState.out-named || VideoEditState.move-on || VideoEditState.trash-on || VideoEditState.out-problem != 0;
+    property <bool> more: root.more-open || (VideoEditState.has-location && VideoEditState.strip-location) || VideoEditState.dest-kind != 0 || VideoEditState.out-named || VideoEditState.move-on || VideoEditState.trash-on || VideoEditState.out-problem != 0;
     // The settings are shown (nothing exported yet, or it failed or was stopped); the file is
     // made.
     property <bool> asking: VideoEditState.job == 0 || VideoEditState.job >= 4;
@@ -502,7 +522,7 @@ component ExportSheet inherits Inspector {
     Text {
         text: VideoEditState.job == 1 ? @tr("Exporting") : root.done ? @tr("Exported") : @tr("Export settings");
         color: Theme.text;
-        font-size: Theme.font-lead;
+        font-size: Theme.font-title;
         font-weight: 600;
     }
 
@@ -512,55 +532,115 @@ component ExportSheet inherits Inspector {
         Text {
             text: VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.result-length, VideoEditState.full-length) : @tr("Length: {0}", VideoEditState.result-length);
             color: Theme.text;
-            font-size: Theme.font-body;
-        }
-        if VideoEditState.cut-points != "": Note {
-            text: @tr("Cut at {0}", VideoEditState.cut-points);
-            width: root.width - 32px;
-        }
-    }
-
-    // ---- how it is made: decided by itself, said in one line ----
-    if root.asking: VerticalLayout {
-        spacing: 2px;
-        Note {
-            text: VideoEditState.precision == 0 && VideoEditState.cuts-move ? @tr("The picture is copied as it is. This ffmpeg cannot make parts of it again, so the cuts may move a little.")
-                : VideoEditState.precision == 0 && !VideoEditState.modified ? @tr("The picture is copied as it is. Only the sound is made again.")
-                : VideoEditState.precision == 0 ? @tr("The picture is copied as it is.")
-                : VideoEditState.precision == 1 ? @tr("Only the parts around the cuts are made again, the rest is copied.")
-                : VideoEditState.reencode-why == 1 ? @tr("The whole video is made again because its picture is {0}, not H.264. It takes longer.", VideoEditState.codec)
-                : VideoEditState.reencode-why == 2 ? @tr("The whole video is made again because it is interlaced. It takes longer.")
-                : VideoEditState.reencode-why == 3 ? @tr("The whole video is made again because it has Dolby Vision. It takes longer.")
-                : VideoEditState.reencode-why == 4 ? @tr("The whole video is made again because it is shown mirrored. It takes longer.")
-                : VideoEditState.reencode-why == 5 ? @tr("The whole video is made again because of how its picture is stored. It takes longer.")
-                : VideoEditState.reencode-why == 6 ? @tr("The whole video is made again because this ffmpeg cannot make parts of it. It takes longer.")
-                : @tr("The whole video is made again. It takes longer, and the picture changes slightly.");
-            width: root.width - 32px;
-        }
-        if VideoSoundState.sound-changed && VideoEditState.modified: Note {
-            text: @tr("The sound is made again from the original and the sounds under the picture.");
-            width: root.width - 32px;
+            font-size: Theme.font-lead;
+            font-weight: 500;
         }
         Text {
             text: root.estimate(VideoEditState.precision);
-            color: Theme.text-faint;
-            font-size: Theme.font-small;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
         }
     }
-    if root.asking && VideoEditState.precision != 2 && MaskState.count > 0: Note {
-        text: @tr("The moments with a hidden part of the picture are made again too.");
-        width: root.width - 32px;
-    }
-    if root.asking && VideoEditState.precision != 2 && OverlayState.count > 0: Note {
-        text: @tr("The moments with a video over the picture are made again too.");
-        width: root.width - 32px;
+
+    // ---- the picture's quality and size ----
+    if root.asking: VerticalLayout {
+        spacing: Theme.gap-xs;
+        Text {
+            text: @tr("Quality");
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-xs;
+            alignment: start;
+            ChipChoice {
+                text: @tr("As it is");
+                tip: @tr("The picture is not changed. It is copied when it can be, which is fast.");
+                on: VideoEditState.quality == 0;
+                clicked => {
+                    VideoEditState.set-export-look(0, VideoEditState.height);
+                }
+            }
+            ChipChoice {
+                text: @tr("High");
+                tip: @tr("The whole video is made again, very close to the original. Big files.");
+                on: VideoEditState.quality == 1;
+                clicked => {
+                    VideoEditState.set-export-look(1, VideoEditState.height);
+                }
+            }
+            ChipChoice {
+                text: @tr("Standard");
+                tip: @tr("The whole video is made again. Looks fine, about half the size.");
+                on: VideoEditState.quality == 2;
+                clicked => {
+                    VideoEditState.set-export-look(2, VideoEditState.height);
+                }
+            }
+            ChipChoice {
+                text: @tr("Small");
+                tip: @tr("The whole video is made again. Small files, for sharing or slow connections.");
+                on: VideoEditState.quality == 3;
+                clicked => {
+                    VideoEditState.set-export-look(3, VideoEditState.height);
+                }
+            }
+        }
+        if VideoEditState.src-height > 480: Text {
+            text: @tr("Size");
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: 600;
+        }
+        if VideoEditState.src-height > 480: HorizontalLayout {
+            spacing: Theme.gap-xs;
+            alignment: start;
+            ChipChoice {
+                text: @tr("As it is ({0} px)", VideoEditState.src-height);
+                on: VideoEditState.height == 0;
+                clicked => {
+                    VideoEditState.set-export-look(VideoEditState.quality, 0);
+                }
+            }
+            if VideoEditState.src-height > 1080: ChipChoice {
+                text: "1080p";
+                on: VideoEditState.height == 1080;
+                clicked => {
+                    VideoEditState.set-export-look(VideoEditState.quality, 1080);
+                }
+            }
+            if VideoEditState.src-height > 720: ChipChoice {
+                text: "720p";
+                on: VideoEditState.height == 720;
+                clicked => {
+                    VideoEditState.set-export-look(VideoEditState.quality, 720);
+                }
+            }
+            if VideoEditState.src-height > 480: ChipChoice {
+                text: "480p";
+                on: VideoEditState.height == 480;
+                clicked => {
+                    VideoEditState.set-export-look(VideoEditState.quality, 480);
+                }
+            }
+        }
+        Note {
+            text: VideoEditState.precision == 2 && (VideoEditState.quality != 0 || VideoEditState.height > 0 || VideoEditState.reencode-all) ? @tr("The whole video is made again. It takes longer.")
+                : VideoEditState.precision == 0 && VideoEditState.cuts-move ? @tr("The picture is copied as it is. This ffmpeg cannot make parts of it again, so the cuts may move a little.")
+                : VideoEditState.precision == 0 ? @tr("The picture is copied as it is.")
+                : VideoEditState.precision == 1 ? @tr("Only the parts around the cuts are made again, the rest is copied.")
+                : @tr("The whole video is made again here (a transition, a change of speed or its format needs it). It takes longer.");
+            font-size: Theme.font-label;
+            width: root.width - 2 * Theme.gap-xl;
+        }
     }
     if root.asking: Text {
         text: VideoEditState.dest-kind == 0 ? @tr("A copy is written as {0} next to the original. The original is never changed or overwritten.", VideoEditState.out-name)
             : @tr("A copy is written as {0} in {1}. The original is never changed or overwritten.", VideoEditState.out-name, VideoEditState.dest-dir);
-        color: Theme.text;
-        font-size: Theme.font-small;
-        width: root.width - 32px;
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        width: root.width - 2 * Theme.gap-xl;
         wrap: word-wrap;
     }
     // The one real tradeoff, kept out of the way.
@@ -706,14 +786,6 @@ component ExportSheet inherits Inspector {
         checked: VideoEditState.move-ask;
         toggled => {
             VideoEditState.set-move-ask(!VideoEditState.move-ask);
-        }
-    }
-    if root.asking && VideoEditState.exact-ok && root.more: AdvancedRow {
-        title: @tr("Re-encode the whole video");
-        explain: @tr("Every frame is made again, not only the parts around the cuts. It takes longer, and the picture changes slightly.");
-        checked: VideoEditState.reencode-all;
-        toggled => {
-            VideoEditState.set-reencode-all(!VideoEditState.reencode-all);
         }
     }
     if root.asking && root.more && VideoEditState.has-location: AdvancedRow {
@@ -1298,6 +1370,14 @@ component EditStrip inherits Rectangle {
     // The right-click menu, at these window coordinates.
     callback menu-request(length, length);
     property <float> span: max(0.001, VideoEditState.view-end - VideoEditState.view-start);
+    // The speed choices of the dragged range are shown.
+    in-out property <bool> speed-open;
+    property <bool> has-range: VideoEditState.range-start >= 0;
+    changed has-range => {
+        if !self.has-range {
+            self.speed-open = false;
+        }
+    }
     // The sound has a track of its own under the picture's (the Original), and the clip tracks
     // (takes, dropped files) one lane each under that. The picture, the ruler along its top and
     // the Original stay where they are; the clip tracks scroll when they do not all fit
@@ -1454,6 +1534,31 @@ component EditStrip inherits Rectangle {
             width: 9px;
             height: 12px;
             background: Theme.accent;
+        }
+    }
+
+    // The parts played faster or slower, as bands along the top of the strip.
+    for part[i] in VideoEditState.speeds: Rectangle {
+        x: root.x-of(part.start);
+        width: max(6px, root.x-of(part.end) - root.x-of(part.start));
+        y: 0;
+        height: 16px;
+        border-radius: 3px;
+        background: part.factor > 1 ? Theme.accent-fill : Theme.star-ink;
+        Text {
+            text: "\{round(part.factor * 100) / 100}×";
+            color: Theme.on-accent;
+            font-size: Theme.font-caption;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        band-ta := ClickArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                VideoEditState.pick-speed(i);
+            }
         }
     }
 
@@ -1727,6 +1832,35 @@ component EditStrip inherits Rectangle {
         }
     }
 
+    // The speeds to choose for the dragged range.
+    if VideoEditState.range-start >= 0 && root.speed-open: Rectangle {
+        property <length> mid: (root.x-of(VideoEditState.range-start) + root.x-of(VideoEditState.range-end)) / 2;
+        width: speed-row.preferred-width + 16px;
+        height: 40px;
+        x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
+        y: 58px;
+        border-radius: self.height / 2;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.outline;
+        speed-row := HorizontalLayout {
+            x: 8px;
+            alignment: center;
+            spacing: 4px;
+            padding: 6px;
+            for f[i] in [0.5, 1, 1.5, 2, 3, 4, 8]: ChipChoice {
+                text: f == 1 ? @tr("Normal") : "\{f}×";
+                tip: f < 1 ? @tr("Slower") : f > 1 ? @tr("Faster, the sound keeps its pitch") : @tr("Back to normal speed");
+                on: abs(VideoEditState.range-speed - f) < 0.001;
+                clicked => {
+                    VideoEditState.set-speed(f);
+                    root.speed-open = false;
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+
     // What can be done with the dragged range: remove it, or record it again. Above the range,
     // inside the strip, and kept clear of the strip's ends.
     if VideoEditState.range-start >= 0: Rectangle {
@@ -1776,6 +1910,15 @@ component EditStrip inherits Rectangle {
                     VideoSoundState.volume-y = self.absolute-position.y;
                     VideoSoundState.volume-pin = true;
                     VideoSoundState.range-volume();
+                    KeyFocus.focus();
+                }
+            }
+            // The part played faster or slower.
+            Tool {
+                icon: Icons.speed;
+                tip: @tr("Speed of this part");
+                clicked => {
+                    root.speed-open = !root.speed-open;
                     KeyFocus.focus();
                 }
             }

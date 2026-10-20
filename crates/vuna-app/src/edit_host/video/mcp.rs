@@ -51,6 +51,7 @@ pub(crate) fn run(
         "redo" => Ok(json!({ "ok": e.redo_step() })),
         "set_sound" => set_sound(e, args),
         "transition" => transition(e, args),
+        "speed" => speed(e, args),
         "sound_fix" => sound_fix(e, args),
         "add_mask" => add_mask(e, args),
         "export" => return export(app, args),
@@ -238,6 +239,27 @@ fn export(app: &mut App, args: &Value) -> Result<Value, String> {
             e.export.out_name = None;
         }
     }
+    // The picture's quality and size: as the arguments say, else as it is.
+    let quality = match args.get("quality").and_then(Value::as_str) {
+        None | Some("as_is") => 0,
+        Some("high") => 1,
+        Some("standard") => 2,
+        Some("small") => 3,
+        Some(other) => {
+            return Err(format!("`quality` is as_is, high, standard or small, not `{other}`"));
+        }
+    };
+    let height = args
+        .get("max_height")
+        .and_then(Value::as_u64)
+        .map_or(0, |h| h.min(8640) as u32);
+    if height == 1 {
+        return Err("`max_height` is a height in pixels such as 1080, 720 or 480".into());
+    }
+    e.export.quality = quality;
+    e.export.height = height;
+    e.export.job = super::job::Job::Idle;
+    e.pushed.forget();
     // An export the assistant starts leaves the original and the tabs alone.
     e.export.assistant = true;
     e.export.move_to = None;
@@ -255,6 +277,30 @@ fn export(app: &mut App, args: &Value) -> Result<Value, String> {
             "the export did not start (state {state}); edit_status says why, or the user must look at the export sheet"
         ))
     }
+}
+
+fn speed(e: &mut Editor, args: &Value) -> Result<Value, String> {
+    let (a, b) = (time(args, "start")?, time(args, "end")?);
+    if b <= a {
+        return Err(format!("the part must end after it starts ({a} to {b})"));
+    }
+    let factor = args
+        .get("factor")
+        .and_then(Value::as_f64)
+        .filter(|f| f.is_finite() && *f > 0.0)
+        .ok_or("give `factor`: 2 is twice as fast, 0.5 half as fast, 1 puts the part back to normal")?;
+    let done = e.edl.set_speed(a, b, factor);
+    if done {
+        e.changed_keeping_range();
+    }
+    Ok(json!({
+        "ok": true,
+        "changed": done,
+        "speeds": e.edl.speeds().iter().map(|s| json!({
+            "start": round(s.start), "end": round(s.end), "factor": s.factor,
+        })).collect::<Vec<_>>(),
+        "result_duration": round(e.edl.output_duration()),
+    }))
 }
 
 fn transition(e: &mut Editor, args: &Value) -> Result<Value, String> {
@@ -349,6 +395,7 @@ fn status(e: &Editor) -> Value {
         "kept_ranges": ranges(e),
         "kept_duration": round(e.edl.kept_duration()),
         "result_duration": round(e.edl.output_duration()),
+        "speeds": e.edl.speeds().iter().map(|s| json!({ "start": round(s.start), "end": round(s.end), "factor": s.factor })).collect::<Vec<_>>(),
         "transition": e.edl.transition().map(|t| json!({ "kind": t.kind.id(), "seconds": t.secs })),
         "cut_points": e.edl.cut_points().iter().map(|t| round(*t)).collect::<Vec<_>>(),
         "has_changes": e.edl.has_changes(),
@@ -374,6 +421,22 @@ fn status(e: &Editor) -> Value {
 mod tests {
     use super::super::testing::editor;
     use super::*;
+
+    #[test]
+    fn a_part_is_sped_up_and_the_result_gets_shorter() {
+        let mut e = editor();
+        let before = status(&e)["result_duration"].as_f64().unwrap();
+        speed(&mut e, &json!({ "start": 10.0, "end": 20.0, "factor": 2.0 })).unwrap();
+        let after = status(&e)["result_duration"].as_f64().unwrap();
+        assert!((before - after - 5.0).abs() < 1e-6, "{before} {after}");
+        assert_eq!(status(&e)["speeds"].as_array().unwrap().len(), 1);
+        assert!(e.edl.has_changes());
+        // Put back to normal, it is gone.
+        speed(&mut e, &json!({ "start": 10.0, "end": 20.0, "factor": 1.0 })).unwrap();
+        assert!(status(&e)["speeds"].as_array().unwrap().is_empty());
+        assert!(speed(&mut e, &json!({ "start": 5.0, "end": 4.0, "factor": 2.0 })).is_err());
+        assert!(speed(&mut e, &json!({ "start": 1.0, "end": 4.0 })).is_err());
+    }
 
     #[test]
     fn a_transition_is_set_by_kind_and_length_and_taken_back() {

@@ -63,6 +63,17 @@ impl Job {
     }
 }
 
+/// The quality the sheet's number stands for.
+pub(super) fn quality_of(n: u8) -> vuna_videoedit::Quality {
+    use vuna_videoedit::Quality;
+    match n {
+        1 => Quality::High,
+        2 => Quality::Standard,
+        3 => Quality::Small,
+        _ => Quality::Keep,
+    }
+}
+
 /// An editor's export: how it is made, its plans, its sheet and its job.
 pub(super) struct Export {
     /// How the export is made is chosen by itself (see [`Editor::effective`]). Only the
@@ -70,6 +81,10 @@ pub(super) struct Export {
     pub(super) reencode_all: bool,
     /// The advanced choice to leave the location tags (GPS) out of the result.
     pub(super) strip_location: bool,
+    /// The picture's quality (0 as it is: a copy when it can be one) and the height it is scaled
+    /// down to (0: its own). Either one makes the whole video again.
+    pub(super) quality: u8,
+    pub(super) height: u32,
     pub(super) smart_ok: bool,
     pub(super) exact_ok: bool,
     /// Why the video cannot be made again in pieces (`VideoEditState.reencode-why`, 0 when it
@@ -226,6 +241,8 @@ impl Default for Export {
         Export {
             reencode_all: false,
             strip_location: false,
+            quality: super::settings::Settings::load().export_quality(),
+            height: super::settings::Settings::load().export_height(),
             smart_ok: false,
             exact_ok: false,
             smart_why: 0,
@@ -278,6 +295,13 @@ pub(super) fn push_sheet(e: &mut Editor, st: &VideoEditState<'_>, detail: String
     st.set_exact_ok(e.export.exact_ok);
     st.set_reencode_all(e.export.reencode_all && e.export.exact_ok);
     st.set_strip_location(e.export.strip_location);
+    st.set_quality(i32::from(e.export.quality));
+    st.set_height(e.export.height as i32);
+    st.set_src_height(e.index.as_ref().map_or(0, |i| {
+        i.main_video().map_or(0, |v| {
+            vuna_videoedit::mask::Picture::displayed(&i.streams[v]).height as i32
+        })
+    }));
     st.set_has_location(e.index.as_ref().is_some_and(|i| i.has_location()));
     let mut mb = [0f32; 3];
     let mut secs = [0f32; 3];
@@ -288,6 +312,21 @@ pub(super) fn push_sheet(e: &mut Editor, st: &VideoEditState<'_>, detail: String
                 secs[i] = vuna_videoedit::plan::estimate_seconds(p, index) as f32;
             }
         }
+    }
+    // A lower quality and a smaller picture make a smaller file (a rough guess).
+    if precision == Precision::Exact {
+        let q = quality_of(e.export.quality).size_factor();
+        let src = e.index.as_ref().map_or(0, |i| {
+            i.main_video().map_or(0, |v| {
+                vuna_videoedit::mask::Picture::displayed(&i.streams[v]).height
+            })
+        });
+        let scale = if e.export.height >= 2 && src > e.export.height {
+            (f64::from(e.export.height) / f64::from(src)).powi(2)
+        } else {
+            1.0
+        };
+        mb[2] *= (q * scale) as f32;
     }
     st.set_est_mb(ModelRc::new(VecModel::from(mb.to_vec())));
     st.set_est_secs(ModelRc::new(VecModel::from(secs.to_vec())));
@@ -568,7 +607,12 @@ impl Editor {
     /// move is only the last resort, for an ffmpeg that cannot make the picture at all. Making the
     /// whole video again is also the advanced option.
     pub(super) fn effective(&self) -> Precision {
-        if self.export.reencode_all && self.export.exact_ok {
+        let looks = self.export.quality != 0 || self.export.height > 0;
+        // A transition or a part played faster makes the planner choose it already.
+        let forced = self
+            .plan(Precision::Fast)
+            .is_some_and(|p| p.precision == Precision::Exact);
+        if (self.export.reencode_all || looks || forced) && self.export.exact_ok {
             Precision::Exact
         } else if self.copy_is_exact() {
             Precision::Fast
@@ -613,6 +657,7 @@ impl Editor {
                 0.0
             },
             transition: self.edl.transition(),
+            speeds: self.edl.speeds().to_vec(),
             ..PlanOptions::default()
         }
     }
@@ -949,6 +994,24 @@ impl App {
         self.video_edit_sync();
     }
 
+    /// The export sheet's picture quality (0 as it is, 1 high, 2 standard, 3 small) and size (the
+    /// height in pixels, 0 as it is); remembered for the next export.
+    pub(super) fn video_edit_export_look(&mut self, quality: i32, height: i32) {
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        if e.exporting() {
+            return;
+        }
+        let (quality, height) = (quality.clamp(0, 3) as u8, height.max(0) as u32);
+        e.export.quality = quality;
+        e.export.height = height;
+        e.export.job = Job::Idle;
+        e.pushed.forget();
+        super::settings::Settings::change(|s| s.set_export_look(quality, height));
+        self.video_edit_sync();
+    }
+
     /// The advanced choice of the export sheet: make the whole video again.
     pub(super) fn video_edit_reencode_all(&mut self, on: bool) {
         let Some(e) = self.front_editor_mut() else {
@@ -1051,6 +1114,8 @@ impl App {
         };
         let options = vuna_videoedit::ExportOptions {
             strip_location: e.export.strip_location,
+            quality: quality_of(e.export.quality),
+            max_height: e.export.height,
         };
         match ExportJob::start_with(tools, request, options, wake) {
             Ok(job) => {

@@ -65,7 +65,9 @@ the status, change, read the status, export.
 3. Change things with the tools below. Every change is one step the user can undo with Ctrl or
    Cmd and Z in vuna, and you can undo with `edit_undo`.
 4. `edit_export` and poll `edit_status` until `export.state` is `done` (`export.path` is the new
-   file) or `failed` (`export.error` says why).
+   file) or `failed` (`export.error` says why). `edit_export` takes `quality` (`as_is` copies when it
+   can and is fast; `high`, `standard`, `small` make the video again) and `max_height` (1080, 720...
+   scales the picture down) for a smaller file, e.g. `standard` and 1080 for an online course.
 
 ### Cutting
 
@@ -77,6 +79,13 @@ the status, change, read the status, export.
 To cut out silence or a mistake, you need to know where it is: ask the user, or use the times
 they give. Do not invent cut points. Cut from the end of the video backwards if you give several
 ranges one call at a time; one `edit_cut` call with all the ranges is simpler and safe.
+
+### Speed
+
+`edit_speed` `{start, end, factor}` plays a part faster or slower in the result: `factor` 2 is twice
+as fast, 4 four times, 0.5 slow motion (0.25 to 8), 1 puts the part back. The sound keeps its pitch.
+Use it for a long, quiet stretch of a screen recording. The result gets shorter (`result_duration`
+and `speeds` in `edit_status`). A new part replaces what it covers. The export is made again in full.
 
 ### Transitions
 

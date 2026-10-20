@@ -99,6 +99,10 @@ pub(super) struct Settings {
     move_on: Lenient<bool>,
     /// `false`: the original is moved at once after an export, with no window asking first.
     move_ask: Lenient<bool>,
+    /// The export's picture quality (0 as it is, 1 high, 2 standard, 3 small) and the height it is
+    /// scaled down to (0: the size it has).
+    export_quality: Lenient<u8>,
+    export_height: Lenient<u32>,
     /// The original goes to the trash after an export (instead of another folder).
     trash_original: Lenient<bool>,
     /// `false`: the new file is not opened after an export (it is by default).
@@ -342,6 +346,19 @@ impl Settings {
     }
 
     /// Whether the move of the original is asked about first (yes when unset).
+    pub fn export_quality(&self) -> u8 {
+        self.export_quality.0.filter(|q| *q <= 3).unwrap_or(0)
+    }
+
+    pub fn export_height(&self) -> u32 {
+        self.export_height.0.filter(|h| (2..=8640).contains(h)).unwrap_or(0)
+    }
+
+    pub fn set_export_look(&mut self, quality: u8, height: u32) {
+        self.export_quality.0 = (quality != 0).then_some(quality.min(3));
+        self.export_height.0 = (height != 0).then_some(height);
+    }
+
     pub fn move_ask(&self) -> bool {
         self.move_ask.0.unwrap_or(true)
     }

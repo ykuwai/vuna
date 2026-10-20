@@ -340,6 +340,7 @@ async fn tools_over_mcp() {
         "edit_cut",
         "edit_keep_only",
         "edit_split",
+        "edit_speed",
         "edit_transition",
         "edit_undo",
         "edit_redo",

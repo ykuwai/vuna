@@ -41,6 +41,7 @@ mod record;
 /// The clips under the picture, the take's controls, hearing the edited sound.
 mod sound;
 /// The time after the end of the video while a clip runs on.
+mod speed;
 mod tail;
 mod transition;
 /// The sound tracks: their header column and menu.
@@ -1028,6 +1029,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_mark_in(e.parts.mark_in.map_or(-1.0, |t| t as f32));
     st.set_range_start(e.parts.range.map_or(-1.0, |r| r.0 as f32));
     st.set_range_end(e.parts.range.map_or(-1.0, |r| r.1 as f32));
+    speed::push(e, &st);
     st.set_mark_in_text(e.parts.mark_in.map(fine_clock).unwrap_or_default().into());
     st.set_can_undo(e.edl.can_undo());
     st.set_can_redo(e.edl.can_redo());
@@ -1105,6 +1107,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     stills::wire(ui, app);
     tail::wire(ui, app);
     transition::wire(ui, app);
+    speed::wire(ui, app);
     page::wire(ui, app);
     close_ask::wire(ui, app);
     on!(app, st.on_zoom, |a, factor, anchor| {
@@ -1138,6 +1141,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     // The band's layout, remembered (0: the default again).
     st.on_split_saved(|px| settings::Settings::change(|s| s.set_strip_split(f64::from(px))));
     st.on_head_saved(|px| settings::Settings::change(|s| s.set_head_w(f64::from(px))));
+    on!(app, st.on_set_export_look, |a, q, h| a
+        .video_edit_export_look(q, h));
     on!(app, st.on_set_reencode_all, |a, on| a
         .video_edit_reencode_all(on));
     on!(app, st.on_set_strip_location, |a, on| a
