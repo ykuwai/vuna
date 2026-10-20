@@ -171,7 +171,33 @@ fn heard_pieces(mix: &AudioMix) -> Vec<Piece> {
             !p.is_empty()
         });
     }
+    anchor_original_fades(mix, &mut pieces);
     pieces
+}
+
+/// The original's fades belong to the start and the end of the result: the first kept moment
+/// and the last one, wherever the cuts put them. What lies outside is never heard, so the pieces
+/// are cut there and the fades sit on their new edges.
+fn anchor_original_fades(mix: &AudioMix, pieces: &mut Vec<Piece>) {
+    let (fi, fo) = (mix.timeline.original.fade_in, mix.timeline.original.fade_out);
+    let (Some(first), Some(last)) = (mix.cuts.first(), mix.cuts.last()) else {
+        return;
+    };
+    let (lo, hi) = (first.0, last.1);
+    for p in pieces.iter_mut().filter(|p| p.layer == Layer::Original) {
+        if fi > 0.0 && p.from <= lo + 1e-9 && p.to > lo {
+            p.source_from += lo - p.from;
+            p.from = lo;
+            p.fade_in = p.fade_in.max(fi);
+        }
+        if fo > 0.0 && p.to >= hi - 1e-9 && p.from < hi {
+            p.to = hi;
+            p.fade_out = p.fade_out.max(fo);
+        }
+        let half = p.len() / 2.0;
+        p.fade_in = p.fade_in.min(half);
+        p.fade_out = p.fade_out.min(half);
+    }
 }
 
 /// Whether the pieces can sum above full scale: two of them play at the same time, or one is

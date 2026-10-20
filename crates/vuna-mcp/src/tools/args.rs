@@ -298,6 +298,14 @@ pub(super) struct EditSoundArgs {
     pub(super) volume_db: Option<f64>,
     #[schemars(description = "true to mute it, false to turn it on again.")]
     pub(super) muted: Option<bool>,
+    #[schemars(
+        description = "Fade in, seconds (0 to 60; 0 takes it away): the sound rises from silence. \
+        For `original` it is at the start of the result, wherever the cuts put it; for a clip, at \
+        the start of the clip."
+    )]
+    pub(super) fade_in: Option<f64>,
+    #[schemars(description = "Fade out, seconds (0 to 60): the sound falls to silence at the end of the result (`original`) or of the clip.")]
+    pub(super) fade_out: Option<f64>,
     #[schemars(description = TAB_DESCRIPTION)]
     pub(super) tab: Option<TabId>,
 }

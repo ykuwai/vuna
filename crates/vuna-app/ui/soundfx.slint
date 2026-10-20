@@ -19,6 +19,9 @@ export global SoundFxState {
     in property <bool> scanning;
     in property <float> scan-progress;
     in property <bool> scan-failed;
+    // The fades at the start and the end of the result, seconds.
+    in property <float> fade-in;
+    in property <float> fade-out;
     // The compressor: on, the values, and which ready-made setting they are (-1: none).
     in property <bool> comp-on;
     in property <float> comp-threshold: -18;
@@ -312,6 +315,41 @@ export component SoundFxPanel inherits Inspector {
         color: Theme.danger-text;
         font-size: Theme.font-small;
         wrap: word-wrap;
+    }
+    FxDivider { }
+
+    // ---- the fades ----
+    Text {
+        text: SoundFxState.kind == 0 ? @tr("Fade in and out (start and end of the result)") : @tr("Fade in and out (start and end of this sound)");
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+    }
+    FxSlider {
+        label: @tr("Fade in");
+        unit: " s";
+        min-value: 0;
+        max-value: 10;
+        step: 0.1;
+        decimals: 1;
+        value: SoundFxState.fade-in;
+        tip: @tr("The sound rises from silence over this time. 0 is off.");
+        changed(v, done) => {
+            SoundFxState.set(30, v, done);
+        }
+    }
+    FxSlider {
+        label: @tr("Fade out");
+        unit: " s";
+        min-value: 0;
+        max-value: 10;
+        step: 0.1;
+        decimals: 1;
+        value: SoundFxState.fade-out;
+        tip: @tr("The sound falls to silence over this time. 0 is off.");
+        changed(v, done) => {
+            SoundFxState.set(31, v, done);
+        }
     }
     FxDivider { }
 

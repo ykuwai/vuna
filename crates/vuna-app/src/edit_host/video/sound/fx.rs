@@ -106,6 +106,8 @@ mod field {
     pub const POP_CUTOFF: i32 = 20;
     pub const POP_SENSITIVITY: i32 = 21;
     pub const POP_DEPTH: i32 = 22;
+    pub const FADE_IN: i32 = 30;
+    pub const FADE_OUT: i32 = 31;
 }
 
 impl Editor {
@@ -116,6 +118,30 @@ impl Editor {
             FxOf::Original => Some(a.original.fx.clone()),
             FxOf::Clip(id) => a.clip(id).map(|c| c.fx.clone()),
         }
+    }
+
+    /// The fades of `target`: in, out, seconds.
+    pub(in crate::edit_host::video) fn fades_of(&self, target: FxOf) -> (f64, f64) {
+        let a = self.edl.audio();
+        match target {
+            FxOf::Original => (a.original.fade_in, a.original.fade_out),
+            FxOf::Clip(id) => a.clip(id).map_or((0.0, 0.0), |c| (c.fade_in, c.fade_out)),
+        }
+    }
+
+    /// Sets one of the fades of `target` (in when `fade_in`), as one undo step.
+    pub(in crate::edit_host::video) fn set_fade(&mut self, target: FxOf, fade_in: bool, secs: f64) -> bool {
+        let (i, o) = self.fades_of(target);
+        let (i, o) = if fade_in { (secs, o) } else { (i, secs) };
+        let done = self.edl.edit_audio(|a| match target {
+            FxOf::Original => a.set_original_fades(i, o),
+            FxOf::Clip(id) => a.set_clip_fades(id, i, o),
+        });
+        if done {
+            self.changed_keeping_range();
+            self.sound.stamp += 1;
+        }
+        done
     }
 
     /// Changes the fixes of `target` as one undo step. `true` when something changed.
@@ -386,6 +412,10 @@ impl Editor {
         if !done {
             return;
         }
+        if which == field::FADE_IN || which == field::FADE_OUT {
+            self.set_fade(target, which == field::FADE_IN, value);
+            return;
+        }
         if which == field::POP_SENSITIVITY {
             self.sound.fx.sensitivity = value.clamp(0.0, 1.0);
             // Fewer or more plosives are marked: the places are searched again in the reading
@@ -637,6 +667,9 @@ pub(in crate::edit_host::video) fn push(e: &mut Editor, ui: &AppWindow) {
             .map_or(-1, |i| i as i32),
     );
     let n = fx.denoise;
+    let (fade_in, fade_out) = e.fades_of(target);
+    st.set_fade_in(fade_in as f32);
+    st.set_fade_out(fade_out as f32);
     st.set_noise_on(n.is_some());
     let nv = n.unwrap_or_default();
     st.set_noise_amount(nv.amount_db as f32);

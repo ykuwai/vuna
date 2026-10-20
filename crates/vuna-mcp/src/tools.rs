@@ -513,18 +513,28 @@ impl VunaServer {
     }
 
     #[tool(
-        description = "Change the volume or mute of the video's own sound (`original`) or of a \
-        recorded or dropped sound clip, in the result. Give volume_db, muted, or both.",
+        description = "Change the volume, mute or fades (in and out) of the video's own sound (`original`) or of \
+        a recorded or dropped sound clip, in the result. Give any of volume_db, muted, fade_in, fade_out.",
         annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     async fn edit_set_sound(&self, Parameters(args): Parameters<EditSoundArgs>) -> CallToolResult {
-        if args.volume_db.is_none() && args.muted.is_none() {
-            return respond(Err("give volume_db, muted, or both".into()));
+        if args.volume_db.is_none()
+            && args.muted.is_none()
+            && args.fade_in.is_none()
+            && args.fade_out.is_none()
+        {
+            return respond(Err("give volume_db, muted, fade_in or fade_out".into()));
         }
         self.edit(
             args.tab,
             "set_sound",
-            json!({ "target": args.target, "volume_db": args.volume_db, "muted": args.muted }),
+            json!({
+                "target": args.target,
+                "volume_db": args.volume_db,
+                "muted": args.muted,
+                "fade_in": args.fade_in,
+                "fade_out": args.fade_out,
+            }),
         )
         .await
     }
