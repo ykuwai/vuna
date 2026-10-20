@@ -6377,6 +6377,14 @@ msgctxt "ControlBar"
 msgid "Jump to the start"
 msgstr "先頭へ移動"
 
+msgctxt "ControlBar"
+msgid "Show the time left"
+msgstr "残り時間を表示"
+
+msgctxt "ControlBar"
+msgid "Show the time played"
+msgstr "再生時間を表示"
+
 msgctxt "EditPanel"
 msgid "{0} plays the edit, {1} the original"
 msgstr "{0} で編集結果、{1} で元の動画を再生"
@@ -7228,3 +7236,4 @@ msgstr " 秒"
 msgctxt "TransitionPanel"
 msgid "The result gets shorter by the length at each join. A part shorter than twice the length gets a shorter effect."
 msgstr "つなぎ目ごとに、この長さだけ全体が短くなります。長さの2倍より短いパーツでは、効果が短くなります。"
+

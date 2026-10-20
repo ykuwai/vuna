@@ -34,6 +34,13 @@ export component ControlBar inherits Rectangle {
     in property <bool> has-next;
     in property <float> progress;
     in property <string> time-text;
+    // The time as one string per character ("1:05 / 2:03"), and with the time left ("-0:58 / 2:03"):
+    // each digit gets a cell of one width, so the clock does not shift as the digits change.
+    in property <[string]> time-chars;
+    in property <[string]> time-chars-left;
+    // The clock shows the time left (a click on it changes that, as on YouTube).
+    in property <bool> show-left;
+    callback toggle-left;
     in property <string> chapter-title;
     in property <[Segment]> segments;
     in property <[float]> favorite-marks;
@@ -300,13 +307,44 @@ export component ControlBar inherits Rectangle {
                 padding-left: 16px;
                 padding-right: root.chapter-shown ? 6px : 16px;
                 spacing: 0px;
-                Text {
+                // The widths of the digits are one, so the numbers stay where they are.
+                Rectangle {
                     horizontal-stretch: 0;
-                    text: root.time-text;
-                    color: Theme.over-time;
-                    font-size: Theme.font-body;
-                    font-weight: 500;
-                    vertical-alignment: center;
+                    preferred-width: clock-row.preferred-width;
+                    digit := Text {
+                        visible: false;
+                        text: "0";
+                        font-size: Theme.font-body;
+                        font-weight: 500;
+                    }
+                    clock-row := HorizontalLayout {
+                        spacing: 0px;
+                        for c in root.show-left ? root.time-chars-left : root.time-chars: Rectangle {
+                            width: c.is-float() ? digit.preferred-width : glyph.preferred-width;
+                            glyph := Text {
+                                x: (parent.width - self.width) / 2;
+                                text: c;
+                                color: Theme.over-time;
+                                font-size: Theme.font-body;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    clock-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        accessible-role: button;
+                        accessible-label: root.show-left ? @tr("Show the time played") : @tr("Show the time left");
+                        clicked => {
+                            root.toggle-left();
+                            KeyFocus.focus();
+                        }
+                    }
+                    Tip {
+                        hover: clock-ta.has-hover;
+                        pressed: clock-ta.pressed;
+                        text: root.show-left ? @tr("Show the time played") : @tr("Show the time left");
+                    }
                 }
                 if root.chapter-shown: Rectangle {
                     horizontal-stretch: 0;
