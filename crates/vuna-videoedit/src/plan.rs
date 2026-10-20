@@ -119,6 +119,10 @@ pub struct PlanOptions {
     /// end of the video and the edit's hold ([`crate::EditList::hold`]).
     #[serde(default)]
     pub hold_until: f64,
+    /// What is made at every join of kept parts. With one and more than one part kept, the whole
+    /// video is made again ([`Precision::Exact`]) and each join overlaps the parts.
+    #[serde(default)]
+    pub transition: Option<crate::transition::Transition>,
 }
 
 impl Default for PlanOptions {
@@ -133,6 +137,7 @@ impl Default for PlanOptions {
             tail_mode: TailMode::Hold,
             overlays: Vec::new(),
             hold_until: 0.0,
+            transition: None,
         }
     }
 }
@@ -390,6 +395,10 @@ pub struct ExportPlan {
     /// Drawn over the picture after the masks, like them (and over the tail).
     #[serde(default)]
     pub overlays: Vec<OverlayClip>,
+    /// Exact mode: how each kept part is joined to the next (`kept.len() - 1` entries; `None`
+    /// is a plain cut). Empty without a transition.
+    #[serde(default)]
+    pub joins: Vec<Option<crate::transition::Join>>,
 }
 
 /// Plans an export of `keep` (media seconds, sorted, not overlapping; adjacent ranges are merged
@@ -1119,6 +1128,8 @@ fn plan_impl(
         && ranges[0].1 >= index.duration_secs - hf_secs;
     let precision = if identity {
         Precision::Fast
+    } else if options.transition.is_some() && ranges.len() > 1 {
+        Precision::Exact
     } else {
         options.precision
     };
@@ -1139,6 +1150,23 @@ fn plan_impl(
     if side.vr.is_empty() {
         return Err(PlanError::NothingKept);
     }
+    // Transitions overlap the parts: everything after a join lands earlier.
+    let mut side = side;
+    let mut duration = duration;
+    let joins = match options.transition {
+        Some(t) if precision == Precision::Exact && ranges.len() > 1 => {
+            let lens: Vec<f64> = ranges.iter().map(|r| r.1 - r.0).collect();
+            let joins = crate::transition::joins(t, &lens);
+            let mut shift = 0.0;
+            for (k, kept) in side.kept.iter_mut().enumerate().skip(1) {
+                shift += joins[k - 1].map_or(0.0, |j| j.secs);
+                kept.out_start -= shift;
+            }
+            duration -= shift;
+            joins
+        }
+        _ => Vec::new(),
+    };
 
     // The other streams. The sound made again replaces the first kept audio stream (or is a
     // new track).
@@ -1203,6 +1231,7 @@ fn plan_impl(
         warnings: side.warnings,
         identity,
         audio_mix,
+        joins,
         ..ExportPlan::default()
     };
     plan.estimated_bytes = estimate_bytes(index, v, &plan);

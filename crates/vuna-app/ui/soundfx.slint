@@ -125,7 +125,7 @@ component FxHead inherits Rectangle {
 
 // A slider with its name and value above it, in the units it has. `changed(v, done)`: while it is
 // dragged (`false`, at most every 40 ms) and when it is let go (`true`).
-component FxSlider inherits Rectangle {
+export component FxSlider inherits Rectangle {
     in property <string> label;
     in property <string> unit;
     in property <float> value;

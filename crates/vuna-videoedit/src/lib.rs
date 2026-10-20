@@ -54,6 +54,7 @@ mod span;
 pub mod store;
 pub mod tail;
 pub mod time;
+pub mod transition;
 pub mod wav;
 
 /// A new id: one more than the largest of `ids` (1 with none), so none is reused while a larger
@@ -95,3 +96,4 @@ pub use sidecar::{EditState, Sidecar};
 pub use store::{EditStore, IndexEntry, Listed};
 pub use tail::TailMode;
 pub use time::TimeBase;
+pub use transition::Transition;

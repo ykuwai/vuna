@@ -6453,6 +6453,10 @@ msgctxt "EditPanel"
 msgid "Zoom in on part of the picture"
 msgstr "映像の一部を拡大する"
 
+msgctxt "EditPanel"
+msgid "Transition between parts"
+msgstr "パーツのつなぎ目の効果"
+
 
 msgctxt "RecordChip"
 msgid "→ plays from {0} s before"
@@ -7124,3 +7128,84 @@ msgstr "音声を読み取り直す"
 msgctxt "SoundFxPanel"
 msgid "No quiet stretch was found to measure the noise on. Drag a range over a pause and use it, or set the level by hand."
 msgstr "ノイズを測れる静かな部分が見つかりませんでした。間(ま)の部分をドラッグして選ぶか、ノイズの大きさを手で設定してください。"
+
+
+msgctxt "TransitionPanel"
+msgid "Transition between parts"
+msgstr "パーツのつなぎ目の効果"
+
+msgctxt "TransitionPanel"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "TransitionPanel"
+msgid "Used at all {0} joins of the kept parts. Shown when you export, not while playing."
+msgstr "残したパーツのつなぎ目 {0} か所すべてに付きます。再生中ではなく、書き出したときに反映されます。"
+
+msgctxt "TransitionPanel"
+msgid "Cut out a part and the kept parts get a join; the effect is made there. Shown when you export, not while playing."
+msgstr "途中をカットすると、残したパーツの間につなぎ目ができ、そこに効果が付きます。再生中ではなく、書き出したときに反映されます。"
+
+msgctxt "TransitionPanel"
+msgid "None (plain cut)"
+msgstr "なし(そのままつなぐ)"
+
+msgctxt "TransitionPanel"
+msgid "Dissolve"
+msgstr "クロスフェード"
+
+msgctxt "TransitionPanel"
+msgid "Through black"
+msgstr "暗転"
+
+msgctxt "TransitionPanel"
+msgid "Through white"
+msgstr "白フラッシュ"
+
+msgctxt "TransitionPanel"
+msgid "Wipe left"
+msgstr "ワイプ(左へ)"
+
+msgctxt "TransitionPanel"
+msgid "Wipe right"
+msgstr "ワイプ(右へ)"
+
+msgctxt "TransitionPanel"
+msgid "Slide left"
+msgstr "スライド(左へ)"
+
+msgctxt "TransitionPanel"
+msgid "Slide right"
+msgstr "スライド(右へ)"
+
+msgctxt "TransitionPanel"
+msgid "Circle"
+msgstr "円形"
+
+msgctxt "TransitionPanel"
+msgid "Open up"
+msgstr "左右に開く"
+
+msgctxt "TransitionPanel"
+msgid "Zoom in"
+msgstr "ズームイン"
+
+msgctxt "TransitionPanel"
+msgid "Pixelate"
+msgstr "モザイク"
+
+msgctxt "TransitionPanel"
+msgid "Clock sweep"
+msgstr "時計回り"
+
+msgctxt "TransitionPanel"
+msgid "Length"
+msgstr "長さ"
+
+msgctxt "TransitionPanel"
+msgid " s"
+msgstr " 秒"
+
+msgctxt "TransitionPanel"
+msgid "The result gets shorter by the length at each join. A part shorter than twice the length gets a shorter effect."
+msgstr "つなぎ目ごとに、この長さだけ全体が短くなります。長さの2倍より短いパーツでは、効果が短くなります。"

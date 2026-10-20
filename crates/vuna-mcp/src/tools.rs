@@ -8,7 +8,7 @@ mod json;
 use crate::Host;
 use args::{
     AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
-    EditSoundArgs, EditSoundFixArgs, EditSplitArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs,
+    EditSoundArgs, EditSoundFixArgs, EditTransitionArgs, EditSplitArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs,
     SpeedArgs, SubtitleArgs, TabArgs, VolumeArgs,
 };
 use json::{bookmark_json, browse_tab_json, hit_json, tab_json};
@@ -482,6 +482,17 @@ impl VunaServer {
     )]
     async fn edit_split(&self, Parameters(args): Parameters<EditSplitArgs>) -> CallToolResult {
         self.edit(args.tab, "split", json!({ "time": args.time })).await
+    }
+
+    #[tool(
+        description = "Set the transition made where kept parts meet (after cuts): a dissolve, a \
+        wipe, a slide... one effect and length for every join, `none` for plain cuts. Seen in \
+        the exported file, not in the player. Needs two or more kept parts to do anything.",
+        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+    )]
+    async fn edit_transition(&self, Parameters(args): Parameters<EditTransitionArgs>) -> CallToolResult {
+        self.edit(args.tab, "transition", json!({ "kind": args.kind, "seconds": args.seconds }))
+            .await
     }
 
     #[tool(
