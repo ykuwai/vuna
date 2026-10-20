@@ -271,6 +271,23 @@ pub(super) struct EditSplitArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct EditTransitionArgs {
+    #[schemars(
+        description = "The effect at every join of kept parts: `none`, `fade` (cross dissolve), \
+        `fade_black`, `fade_white`, `wipe_left`, `wipe_right`, `slide_left`, `slide_right`, \
+        `circle`, `vertical_open`, `zoom_in`, `pixelize` or `radial`."
+    )]
+    pub(super) kind: String,
+    #[schemars(
+        description = "How long it lasts, seconds (0.1 to 5; 0.6 when never set). Each join makes the \
+        result this much shorter; a part shorter than twice this gets a shorter effect."
+    )]
+    pub(super) seconds: Option<f64>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct EditSoundArgs {
     #[schemars(
         description = "Whose sound: `original` (the video's own sound) or the id of a clip \

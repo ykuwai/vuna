@@ -36,6 +36,20 @@ pub fn plan_with_masks(
     options: &PlanOptions,
     masks: &[Mask],
 ) -> Result<ExportPlan, PlanError> {
+    // A blended join is made again in full, whatever precision was asked.
+    let forced;
+    let options = if options.transition.is_some()
+        && options.precision != Precision::Exact
+        && super::normalize(keep, index.duration_secs).len() > 1
+    {
+        forced = PlanOptions {
+            precision: Precision::Exact,
+            ..options.clone()
+        };
+        &forced
+    } else {
+        options
+    };
     let p = masks_only(index, keep, options, masks)?;
     super::tail::extend(index, keep, options, p)
 }

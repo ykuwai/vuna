@@ -50,6 +50,7 @@ pub(crate) fn run(
         "undo" => Ok(json!({ "ok": e.undo_step() })),
         "redo" => Ok(json!({ "ok": e.redo_step() })),
         "set_sound" => set_sound(e, args),
+        "transition" => transition(e, args),
         "sound_fix" => sound_fix(e, args),
         "add_mask" => add_mask(e, args),
         "export" => return export(app, args),
@@ -240,6 +241,35 @@ fn export(app: &mut App, args: &Value) -> Result<Value, String> {
     }
 }
 
+fn transition(e: &mut Editor, args: &Value) -> Result<Value, String> {
+    use vuna_videoedit::transition::{DEFAULT_SECS, Kind, Transition};
+    let id = args.get("kind").and_then(Value::as_str).ok_or("give `kind`")?;
+    let t = if id == "none" {
+        None
+    } else {
+        let kind = Kind::from_id(id).ok_or_else(|| {
+            let all: Vec<&str> = Kind::ALL.iter().map(|k| k.id()).collect();
+            format!("unknown `kind` `{id}`; use none or one of {}", all.join(", "))
+        })?;
+        let secs = args
+            .get("seconds")
+            .and_then(Value::as_f64)
+            .or_else(|| e.edl.transition().map(|t| t.secs))
+            .unwrap_or(DEFAULT_SECS);
+        Some(Transition::new(kind, secs))
+    };
+    let done = e.edl.set_transition(t);
+    if done {
+        e.changed_keeping_range();
+    }
+    Ok(json!({
+        "ok": true,
+        "changed": done,
+        "joins": e.edl.kept_ranges().len().saturating_sub(1),
+        "result_duration": round(e.edl.output_duration()),
+    }))
+}
+
 fn status(e: &Editor) -> Value {
     let a = e.edl.audio();
     let fx = |f: &vuna_videoedit::fx::AudioFx| serde_json::to_value(f).unwrap_or(Value::Null);
@@ -300,6 +330,8 @@ fn status(e: &Editor) -> Value {
         "duration": round(e.edl.duration()),
         "kept_ranges": ranges(e),
         "kept_duration": round(e.edl.kept_duration()),
+        "result_duration": round(e.edl.output_duration()),
+        "transition": e.edl.transition().map(|t| json!({ "kind": t.kind.id(), "seconds": t.secs })),
         "cut_points": e.edl.cut_points().iter().map(|t| round(*t)).collect::<Vec<_>>(),
         "has_changes": e.edl.has_changes(),
         "can_undo": e.edl.can_undo(),
@@ -322,6 +354,21 @@ fn status(e: &Editor) -> Value {
 mod tests {
     use super::super::testing::editor;
     use super::*;
+
+    #[test]
+    fn a_transition_is_set_by_kind_and_length_and_taken_back() {
+        let mut e = editor();
+        cut(&mut e, &json!({ "ranges": [{ "start": 10.0, "end": 20.0 }] })).unwrap();
+        let r = transition(&mut e, &json!({ "kind": "wipe_left", "seconds": 1.5 })).unwrap();
+        assert_eq!(r["joins"], 1);
+        assert_eq!(status(&e)["transition"], json!({ "kind": "wipe_left", "seconds": 1.5 }));
+        // A kind alone keeps the length.
+        transition(&mut e, &json!({ "kind": "fade" })).unwrap();
+        assert_eq!(status(&e)["transition"]["seconds"], 1.5);
+        assert!(transition(&mut e, &json!({ "kind": "swirl" })).is_err());
+        transition(&mut e, &json!({ "kind": "none" })).unwrap();
+        assert!(status(&e)["transition"].is_null());
+    }
 
     #[test]
     fn cutting_ranges_changes_the_kept_parts_and_can_be_undone() {

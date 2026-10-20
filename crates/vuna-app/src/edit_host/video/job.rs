@@ -612,6 +612,7 @@ impl Editor {
             } else {
                 0.0
             },
+            transition: self.edl.transition(),
             ..PlanOptions::default()
         }
     }
@@ -1596,6 +1597,7 @@ mod tests {
             audio_mix: None,
             masks: Vec::new(),
             overlays: Vec::new(),
+            joins: Vec::new(),
         }
     }
 

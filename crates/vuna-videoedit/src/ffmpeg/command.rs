@@ -579,12 +579,6 @@ fn exact_graph(
             let _ = write!(g, "[{from}]{}[{name}t{i}];", graph::trim(is_audio, a, b));
         }
     }
-    for i in 0..n {
-        g.push_str(&format!("[vt{i}]"));
-        for k in 0..audio.len() {
-            g.push_str(&format!("[a{k}t{i}]"));
-        }
-    }
     // A tail: the joined picture is padded, the mixed sound gets its last cut (`a<k>t<n>`).
     let tail = plan.video_pieces.iter().find_map(|p| match p {
         VideoPiece::Tail { frames, black, .. } => Some((*frames, *black)),
@@ -593,13 +587,37 @@ fn exact_graph(
     let mixed = audio.iter().position(Option::is_none);
     let tailed = |k: usize| tail.is_some() && plan.audio_mix.is_some() && mixed == Some(k);
     let vname = if tail.is_some() { "vbody" } else { "v" };
-    g.push_str(&format!("concat=n={n}:v=1:a={}[{vname}]", audio.len()));
-    for k in 0..audio.len() {
-        if tailed(k) {
-            g.push_str(&format!("[a{k}body]"));
-        } else {
-            g.push_str(&format!("[a{k}]"));
+    if plan.joins.is_empty() {
+        for i in 0..n {
+            g.push_str(&format!("[vt{i}]"));
+            for k in 0..audio.len() {
+                g.push_str(&format!("[a{k}t{i}]"));
+            }
         }
+        g.push_str(&format!("concat=n={n}:v=1:a={}[{vname}]", audio.len()));
+        for k in 0..audio.len() {
+            if tailed(k) {
+                g.push_str(&format!("[a{k}body]"));
+            } else {
+                g.push_str(&format!("[a{k}]"));
+            }
+        }
+    } else {
+        // Blended joins: the parts overlap, picture and sound alike.
+        let lens: Vec<f64> = plan.kept.iter().map(|k| k.effective.1 - k.effective.0).collect();
+        let outs: Vec<(String, String)> = (0..audio.len())
+            .map(|k| {
+                let out = if tailed(k) { format!("a{k}body") } else { format!("a{k}") };
+                (format!("a{k}"), out)
+            })
+            .collect();
+        g.push_str(&crate::transition::join_graph(
+            &plan.joins,
+            &lens,
+            Some(("v", vname)),
+            &outs,
+        ));
+        g.pop(); // the trailing `;`
     }
     if let Some((frames, black)) = tail {
         let pad = if black {

@@ -1,0 +1,128 @@
+// The video editor's transitions (edit_host/video/transition.rs fills `TransitionState`): what
+// is shown where two kept parts meet. One effect and one length for the whole edit; the panel
+// over the band picks it.
+
+import { Theme, KeyFocus } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+import { ClickArea, RoundIconButton } from "buttons.slint";
+import { Inspector } from "videolanes.slint";
+import { FxSlider } from "soundfx.slint";
+
+export global TransitionState {
+    in-out property <bool> open;
+    // The effect: -1 none (plain cuts), else the position in `vuna_videoedit::transition::Kind::ALL`.
+    in property <int> kind: -1;
+    in property <float> secs: 0.6;
+    // How many joins the kept parts have now.
+    in property <int> joins;
+
+    callback close();
+    callback set-kind(int);
+    // The length; `true` when it was let go.
+    callback set-secs(float, bool);
+}
+
+export component TransitionPanel inherits Inspector {
+    width: 360px;
+    pad: Theme.gap-m;
+    gap: Theme.gap-s;
+    HorizontalLayout {
+        spacing: Theme.gap-s;
+        height: 28px;
+        Icon {
+            source: Icons.transition;
+            size: 18px;
+            y: (parent.height - 18px) / 2;
+            colorize: Theme.accent-ink;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: @tr("Transition between parts");
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        RoundIconButton {
+            icon: Icons.close;
+            size: 26px;
+            icon-size: 14px;
+            tip: @tr("Close");
+            clicked => {
+                TransitionState.close();
+                KeyFocus.focus();
+            }
+        }
+    }
+    Text {
+        text: TransitionState.joins > 0 ? @tr("Used at all {0} joins of the kept parts. Shown when you export, not while playing.", TransitionState.joins) : @tr("Cut out a part and the kept parts get a join; the effect is made there. Shown when you export, not while playing.");
+        color: Theme.text-muted;
+        font-size: Theme.font-caption;
+        wrap: word-wrap;
+    }
+    // None, then the effects, three to a row.
+    for row in 5: HorizontalLayout {
+        spacing: Theme.gap-xs;
+        alignment: start;
+        for col in (row == 0 ? 1 : 3): Rectangle {
+            property <int> index: row == 0 ? -1 : (row - 1) * 3 + col;
+            property <bool> on: TransitionState.kind == self.index;
+            property <string> name: self.index == -1 ? @tr("None (plain cut)")
+                : self.index == 0 ? @tr("Dissolve")
+                : self.index == 1 ? @tr("Through black")
+                : self.index == 2 ? @tr("Through white")
+                : self.index == 3 ? @tr("Wipe left")
+                : self.index == 4 ? @tr("Wipe right")
+                : self.index == 5 ? @tr("Slide left")
+                : self.index == 6 ? @tr("Slide right")
+                : self.index == 7 ? @tr("Circle")
+                : self.index == 8 ? @tr("Open up")
+                : self.index == 9 ? @tr("Zoom in")
+                : self.index == 10 ? @tr("Pixelate")
+                : @tr("Clock sweep");
+            width: row == 0 ? 160px : 104px;
+            height: 30px;
+            border-radius: self.height / 2;
+            border-width: 1px;
+            border-color: self.on ? Theme.accent-fill : Theme.outline;
+            background: self.on ? Theme.accent-fill : ta.has-hover ? Theme.hover-strong : transparent;
+            Text {
+                text: parent.name;
+                color: parent.on ? Theme.on-accent : Theme.text;
+                font-size: Theme.font-small;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+                width: parent.width - 8px;
+                x: 4px;
+            }
+            ta := ClickArea {
+                accessible-role: button;
+                accessible-label: parent.name;
+                clicked => {
+                    TransitionState.set-kind(parent.index);
+                }
+            }
+        }
+    }
+    if TransitionState.kind >= 0: FxSlider {
+        label: @tr("Length");
+        unit: @tr(" s");
+        value: TransitionState.secs;
+        min-value: 0.1;
+        max-value: 3;
+        step: 0.1;
+        decimals: 1;
+        changed(v, done) => {
+            TransitionState.set-secs(v, done);
+        }
+    }
+    if TransitionState.kind >= 0: Text {
+        text: @tr("The result gets shorter by the length at each join. A part shorter than twice the length gets a shorter effect.");
+        color: Theme.text-muted;
+        font-size: Theme.font-caption;
+        wrap: word-wrap;
+    }
+}

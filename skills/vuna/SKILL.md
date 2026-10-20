@@ -78,6 +78,15 @@ To cut out silence or a mistake, you need to know where it is: ask the user, or 
 they give. Do not invent cut points. Cut from the end of the video backwards if you give several
 ranges one call at a time; one `edit_cut` call with all the ranges is simpler and safe.
 
+### Transitions
+
+`edit_transition` `{kind, seconds?}` sets the effect made where kept parts meet after cuts: `fade`
+(cross dissolve, the usual choice), `fade_black`, `fade_white`, `wipe_left`, `wipe_right`,
+`slide_left`, `slide_right`, `circle`, `vertical_open`, `zoom_in`, `pixelize`, `radial`, or `none`.
+One effect and length (0.1 to 5 s, 0.6 by default) for every join. Each join makes the result
+that much shorter (`result_duration` in `edit_status`). It is seen in the exported file, not in
+the player, and the export is made again in full (slower than a plain cut). Do the cuts first.
+
 ### Fixing the sound
 
 `edit_set_sound` `{target, volume_db?, muted?}` sets the volume (0 dB is unchanged, -6 half as

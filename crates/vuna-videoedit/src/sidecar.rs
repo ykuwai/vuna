@@ -224,6 +224,28 @@ fn write_layers(extra: &mut Map<String, Value>, edl: &EditList) {
     } else {
         extra.remove(HOLD_KEY);
     }
+    match edl.transition() {
+        Some(t) => {
+            extra.insert(
+                TRANSITION_KEY.to_string(),
+                serde_json::to_value(t).unwrap_or(Value::Null),
+            );
+        }
+        None => {
+            extra.remove(TRANSITION_KEY);
+        }
+    }
+}
+
+/// The sidecar's key for what is made at the joins of kept parts.
+const TRANSITION_KEY: &str = "transition";
+
+/// The transition under [`TRANSITION_KEY`], its length put within range (`None` when there is
+/// none or it cannot be read).
+fn read_transition(extra: &Map<String, Value>) -> Option<crate::transition::Transition> {
+    let t: crate::transition::Transition =
+        serde_json::from_value(extra.get(TRANSITION_KEY)?.clone()).ok()?;
+    Some(crate::transition::Transition::new(t.kind, t.secs))
 }
 
 /// The sidecar's key for how long the last picture is held after the end of the video, seconds.
@@ -542,12 +564,16 @@ impl Sidecar {
                 .with_masks(crate::mask::read(&self.extra))
                 .with_tail_mode(self.tail.unwrap_or_default())
                 .with_hold(read_hold(&self.extra))
+                .with_transition(read_transition(&self.extra))
         })
     }
 
     /// The length of the result, seconds: the kept parts and the tail after the end of the
     /// video, when a clip or an overlay runs on past it.
     pub fn kept_secs(&self) -> f64 {
+        if let Some(e) = self.edit_list() {
+            return e.output_duration();
+        }
         let audio = self.audio.clone().unwrap_or_default();
         let overlays = crate::overlay::read(&self.extra);
         let tail = crate::tail::tail_secs(&audio, &overlays, self.duration, read_hold(&self.extra));
@@ -1196,5 +1222,26 @@ mod tests {
         let none = sc.updated(&e, EditState::Editing);
         assert!(!serde_json::to_string(&none).unwrap().contains("\"hold\":"));
         assert_eq!(none.edit_list().unwrap().hold(), 0.0);
+    }
+
+    #[test]
+    fn a_transition_is_remembered_shortens_the_result_and_is_left_out_when_there_is_none() {
+        use crate::transition::{Kind, Transition};
+        let mut e = cut();
+        let plain = Sidecar::new(&e, EditState::Editing).kept_secs();
+        assert!(e.set_transition(Some(Transition::new(Kind::WipeLeft, 1.0))));
+        assert!(!e.set_transition(Some(Transition::new(Kind::WipeLeft, 1.0))), "no change");
+        let sc = Sidecar::new(&e, EditState::Editing);
+        let back: Sidecar = serde_json::from_str(&serde_json::to_string(&sc).unwrap()).unwrap();
+        assert_eq!(
+            back.edit_list().unwrap().transition(),
+            Some(Transition::new(Kind::WipeLeft, 1.0))
+        );
+        // Two joins... one: 0-20 and 40-100 are kept.
+        assert!((sc.kept_secs() - (plain - 1.0)).abs() < 1e-9);
+        assert!(e.undo());
+        assert_eq!(e.transition(), None);
+        let none = sc.updated(&e, EditState::Editing);
+        assert!(!serde_json::to_string(&none).unwrap().contains("\"transition\""));
     }
 }

@@ -42,6 +42,7 @@ mod record;
 mod sound;
 /// The time after the end of the video while a clip runs on.
 mod tail;
+mod transition;
 /// The sound tracks: their header column and menu.
 mod tracks;
 use crate::app::App;
@@ -928,6 +929,7 @@ impl App {
             self.apply(PlayerCommand::Pause);
         }
         self.tail_sync(position);
+        self.transition_sync();
         self.masks_sync();
         self.overlays_sync();
         self.motion_sync();
@@ -1102,6 +1104,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     overlays::wire(ui, app);
     stills::wire(ui, app);
     tail::wire(ui, app);
+    transition::wire(ui, app);
     page::wire(ui, app);
     close_ask::wire(ui, app);
     on!(app, st.on_zoom, |a, factor, anchor| {

@@ -133,6 +133,8 @@ pub struct Layers {
     /// How long the last picture is held after the end of the video at least, seconds (0: not
     /// held). A tail the sound or an overlay asks for may be longer ([`EditList::tail`]).
     pub hold: f64,
+    /// What is made at every join of kept parts (`None`: a plain cut).
+    pub transition: Option<crate::transition::Transition>,
 }
 
 /// The longest the last picture can be held: an hour.
@@ -313,6 +315,23 @@ impl EditList {
         self.edit(|l| crate::change(&mut l.hold, secs))
     }
 
+    /// What is made at the joins of kept parts, if anything.
+    pub fn transition(&self) -> Option<crate::transition::Transition> {
+        self.layers.transition
+    }
+
+    /// This list with `t` at its joins (no undo step; for lists read back from a file).
+    pub fn with_transition(mut self, t: Option<crate::transition::Transition>) -> EditList {
+        self.layers.transition = t;
+        self
+    }
+
+    /// Sets what is made at the joins (`None`: plain cuts), as one undo step. `false` when it
+    /// was that already.
+    pub fn set_transition(&mut self, t: Option<crate::transition::Transition>) -> bool {
+        self.edit(|l| crate::change(&mut l.transition, t))
+    }
+
     /// The end of the timeline: the video's, or the end of the tail.
     pub fn timeline_end(&self) -> f64 {
         self.duration + self.tail()
@@ -320,7 +339,16 @@ impl EditList {
 
     /// The length of the result: the kept parts plus the tail.
     pub fn output_duration(&self) -> f64 {
-        self.kept_duration() + self.tail()
+        self.kept_duration() + self.tail() - self.join_overlap()
+    }
+
+    /// How much shorter the transitions at the joins make the result, seconds (0 without one).
+    pub fn join_overlap(&self) -> f64 {
+        let Some(t) = self.layers.transition else {
+            return 0.0;
+        };
+        let lens: Vec<f64> = self.kept_ranges().iter().map(|r| r.1 - r.0).collect();
+        crate::transition::overlap(&crate::transition::joins(t, &lens))
     }
 
     /// [`EditList::kept_ranges`] with the tail as the last range (joined to the last kept part

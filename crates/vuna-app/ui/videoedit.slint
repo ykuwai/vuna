@@ -14,6 +14,7 @@ import { SoundLanes, RecordTools, RecordChip, SoundMessage, SoundSettings, Volum
 import { TrackHeads, TrackMenu } from "videotracks.slint";
 import { MaskState, MaskInspector } from "masks.slint";
 import { SoundFxState, SoundFxPanel } from "soundfx.slint";
+import { TransitionState, TransitionPanel } from "transition.slint";
 import { OverlayState, OverlayInspector } from "overlays.slint";
 import { Inspector, LaneBars } from "videolanes.slint";
 import { Hatched, PartLabel, TailRegion, VideoTailState } from "videotail.slint";
@@ -1873,6 +1874,15 @@ export component EditPanel inherits Rectangle {
                 KeyFocus.focus();
             }
         }
+        Tool {
+            icon: Icons.transition;
+            tip: @tr("Transition between parts");
+            enabled: VideoEditState.ready;
+            clicked => {
+                TransitionState.open = !TransitionState.open;
+                KeyFocus.focus();
+            }
+        }
         Rectangle {
             width: 10px;
             ToolDivider { }
@@ -2202,6 +2212,11 @@ export component EditPanel inherits Rectangle {
     }
     // The sound fixes of the original sound or a clip.
     if SoundFxState.open && !VideoEditState.sheet-open: SoundFxPanel {
+        max-h: root.panel-max;
+        x: 12px;
+        y: -self.height - 8px;
+    }
+    if TransitionState.open && !VideoEditState.sheet-open: TransitionPanel {
         max-h: root.panel-max;
         x: 12px;
         y: -self.height - 8px;
