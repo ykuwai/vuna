@@ -525,8 +525,14 @@ fn exact_graph(
         );
         g.push_str(&mg.graph);
         let k = audio.iter().position(Option::is_none).unwrap_or(0);
-        let (cut, _) = mix::cut_graph(m, "mix", &format!("a{k}t"));
+        // Each cut of the mix is sped up (or slowed) as the picture of its part is, then
+        // named `a<k>t<i>` like the sound that is copied from the source.
+        let (cut, labels) = mix::cut_graph(m, "mix", &format!("a{k}c"));
         g.push_str(&cut);
+        for (i, label) in labels.iter().enumerate() {
+            let f = plan.kept.get(i).map_or(1.0, |kp| kp.speed);
+            let _ = write!(g, "[{label}]{}[a{k}t{i}];", crate::speed::atempo(f));
+        }
     }
     // Masks are drawn on the whole video first. ffmpeg has turned the frames upright, and with
     // `-copyts` their time is the source's own: media seconds plus the start.
@@ -576,7 +582,21 @@ fn exact_graph(
         let from = fan_out(&mut g, split, &input, n, &format!("{name}s"));
         for (i, (k, from)) in plan.kept.iter().zip(&from).enumerate() {
             let (a, b) = (k.effective.0 + offset, k.effective.1 + offset);
-            let _ = write!(g, "[{from}]{}[{name}t{i}];", graph::trim(is_audio, a, b));
+            // A part played faster or slower: its picture's times are divided, its sound's tempo
+            // changed (the pitch stays).
+            let sped = if (k.speed - 1.0).abs() < 1e-9 {
+                String::new()
+            } else if is_audio {
+                format!(",{}", crate::speed::atempo(k.speed))
+            } else {
+                // The frames are put on the source's own rate again (a fast part drops frames, a
+                // slow one repeats them), so the parts join into a steady picture.
+                let fps = index
+                    .frame_duration()
+                    .map_or(String::new(), |d| format!(",fps={}", graph::num(1.0 / d)));
+                format!(",setpts=PTS/{}{fps}", graph::num(k.speed))
+            };
+            let _ = write!(g, "[{from}]{}{sped}[{name}t{i}];", graph::trim(is_audio, a, b));
         }
     }
     // A tail: the joined picture is padded, the mixed sound gets its last cut (`a<k>t<n>`).
@@ -604,7 +624,11 @@ fn exact_graph(
         }
     } else {
         // Blended joins: the parts overlap, picture and sound alike.
-        let lens: Vec<f64> = plan.kept.iter().map(|k| k.effective.1 - k.effective.0).collect();
+        let lens: Vec<f64> = plan
+            .kept
+            .iter()
+            .map(|k| (k.effective.1 - k.effective.0) / k.speed)
+            .collect();
         let outs: Vec<(String, String)> = (0..audio.len())
             .map(|k| {
                 let out = if tailed(k) { format!("a{k}body") } else { format!("a{k}") };
@@ -673,10 +697,16 @@ pub(super) fn exact_args(
     out: &Path,
     container: &Container,
     chapters: Option<&Path>,
+    options: &crate::backend::ExportOptions,
 ) -> Result<Vec<OsString>, String> {
     let video = index.main_video().ok_or("the file has no video")?;
     let info = &index.streams[video];
     let encoder = exact_video_encoder(info, container, caps)?;
+    let shown = crate::mask::Picture::displayed(info);
+    // The picture is made smaller when it is taller than asked (never larger).
+    let scaled_to = (options.max_height >= 2 && shown.height > options.max_height)
+        .then_some(options.max_height & !1);
+    let quality = options.quality;
     let audio_count = exact_audio(plan).len();
     let (sound, has_sound) = sound_encoder(container, caps);
     if audio_count > 0 && !has_sound {
@@ -688,14 +718,12 @@ pub(super) fn exact_args(
     let overlays = exact_overlays(plan, index, video, first_clip + clips.len());
     push(&mut args, &["-copyts"]);
     inputs(&mut args, 0, source, None, chapters, &clips, &overlays.args);
-    push(
-        &mut args,
-        &[
-            "-filter_complex",
-            &exact_graph(plan, index, video, first_clip, &overlays)?,
-        ],
-    );
-    push(&mut args, &["-map", "[v]"]);
+    let mut graph = exact_graph(plan, index, video, first_clip, &overlays)?;
+    if let Some(h) = scaled_to {
+        graph.push_str(&format!(";[v]scale=-2:{h}:flags=lanczos[vscaled]"));
+    }
+    push(&mut args, &["-filter_complex", &graph]);
+    push(&mut args, &["-map", if scaled_to.is_some() { "[vscaled]" } else { "[v]" }]);
     for k in 0..audio_count {
         push(&mut args, &["-map", &format!("[a{k}]")]);
     }
@@ -709,12 +737,12 @@ pub(super) fn exact_args(
     match encoder {
         VideoEncoder::X264 => push(
             &mut args,
-            &["-c:v", "libx264", "-preset", "medium", "-crf", "18"],
+            &["-c:v", "libx264", "-preset", "medium", "-crf", &(18 + quality.crf_offset()).to_string()],
         ),
         VideoEncoder::X265 => {
             push(
                 &mut args,
-                &["-c:v", "libx265", "-preset", "medium", "-crf", "20"],
+                &["-c:v", "libx265", "-preset", "medium", "-crf", &(20 + quality.crf_offset()).to_string()],
             );
             if container.mp4_like {
                 push(&mut args, &["-tag:v", "hvc1"]);
@@ -722,7 +750,7 @@ pub(super) fn exact_args(
         }
         VideoEncoder::Vp9 => push(
             &mut args,
-            &["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0"],
+            &["-c:v", "libvpx-vp9", "-crf", &(30 + quality.crf_offset()).to_string(), "-b:v", "0"],
         ),
         VideoEncoder::VideoToolbox => push(
             &mut args,
@@ -730,7 +758,13 @@ pub(super) fn exact_args(
                 "-c:v",
                 "h264_videotoolbox",
                 "-b:v",
-                &target_bit_rate(index, video).to_string(),
+                &((target_bit_rate(index, video) as f64
+                    * quality.size_factor()
+                    * scaled_to.map_or(1.0, |h| {
+                        (f64::from(h) / f64::from(shown.height.max(1))).powi(2)
+                    }))
+                .max(5e5) as u64)
+                    .to_string(),
                 "-profile:v",
                 "high",
             ],

@@ -51,6 +51,7 @@ pub mod portable_path;
 pub mod scan;
 pub mod sidecar;
 mod span;
+pub mod speed;
 pub mod store;
 pub mod tail;
 pub mod time;
@@ -77,7 +78,8 @@ pub use audio::{
     OriginalAudio, Piece, REGION_FADE, Track, TrackKind, db_to_percent, percent_to_db,
 };
 pub use backend::{
-    Backend, CancelFlag, ExportError, ExportOptions, ExportRequest, ExportResult, Progress, Stage,
+    Backend, CancelFlag, ExportError, ExportOptions, ExportRequest, ExportResult, Progress, Quality,
+    Stage,
     VerifyProblem, VerifyReport,
 };
 pub use edl::{EditList, Layers, MAX_HOLD, Segment, TrimEdge};
@@ -96,4 +98,5 @@ pub use sidecar::{EditState, Sidecar};
 pub use store::{EditStore, IndexEntry, Listed};
 pub use tail::TailMode;
 pub use time::TimeBase;
+pub use speed::SpeedRange;
 pub use transition::Transition;

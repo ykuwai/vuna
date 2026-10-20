@@ -189,6 +189,7 @@ fn masks_and_a_tail_go_together() {
 fn the_span_rounds_up_to_frames() {
     let p = ExportPlan {
         kept: vec![crate::plan::KeptPlan {
+            speed: 1.0,
             requested: (0.0, 10.0),
             effective: (0.0, 10.0),
             out_start: 0.0,

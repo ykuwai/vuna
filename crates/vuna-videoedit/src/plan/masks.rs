@@ -38,9 +38,15 @@ pub fn plan_with_masks(
 ) -> Result<ExportPlan, PlanError> {
     // A blended join is made again in full, whatever precision was asked.
     let forced;
-    let options = if options.transition.is_some()
-        && options.precision != Precision::Exact
-        && super::normalize(keep, index.duration_secs).len() > 1
+    let kept = super::normalize(keep, index.duration_secs);
+    let sped = kept.iter().any(|r| {
+        options
+            .speeds
+            .iter()
+            .any(|s| s.end > r.0 && s.start < r.1 && (s.factor - 1.0).abs() > 1e-9)
+    });
+    let options = if options.precision != Precision::Exact
+        && (sped || (options.transition.is_some() && kept.len() > 1))
     {
         forced = PlanOptions {
             precision: Precision::Exact,

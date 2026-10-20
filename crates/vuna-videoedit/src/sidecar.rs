@@ -218,6 +218,7 @@ fn audio_of(edl: &EditList) -> Option<AudioTimeline> {
 fn write_layers(extra: &mut Map<String, Value>, edl: &EditList) {
     crate::overlay::write(extra, edl.overlays());
     crate::mask::write(extra, edl.masks());
+    crate::speed::write(extra, edl.speeds());
     // How long the last picture is held; left out when it is not.
     if edl.hold() > 0.0 {
         extra.insert(HOLD_KEY.to_string(), Value::from(edl.hold()));
@@ -565,6 +566,7 @@ impl Sidecar {
                 .with_tail_mode(self.tail.unwrap_or_default())
                 .with_hold(read_hold(&self.extra))
                 .with_transition(read_transition(&self.extra))
+                .with_speeds(crate::speed::read(&self.extra))
         })
     }
 

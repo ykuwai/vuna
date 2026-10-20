@@ -51,6 +51,7 @@ fn plan_of(streams: Vec<StreamPlan>) -> ExportPlan {
     ExportPlan {
         precision: Precision::Fast,
         kept: vec![KeptPlan {
+            speed: 1.0,
             requested: (0.0, 1.0),
             effective: (0.0, 1.0),
             out_start: 0.0,
@@ -414,11 +415,13 @@ fn exact_fixture() -> (MediaIndex, ExportPlan) {
     plan.precision = Precision::Exact;
     plan.kept = vec![
         KeptPlan {
+            speed: 1.0,
             requested: (0.0, 2.0),
             effective: (0.0, 2.0),
             out_start: 0.0,
         },
         KeptPlan {
+            speed: 1.0,
             requested: (5.0, 7.0),
             effective: (5.0, 7.0),
             out_start: 2.0,
@@ -452,8 +455,7 @@ fn exact_command_line() {
             Path::new("in.mkv"),
             Path::new("o"),
             &naming::container_for(Path::new("a.mkv"), ""),
-            None,
-        )
+            None, &Default::default())
         .unwrap(),
     );
     let at = |flag: &str| {
@@ -513,8 +515,7 @@ fn exact_single_range_and_encoder_choice() {
             Path::new("a"),
             Path::new("o"),
             &mp4c,
-            None,
-        )
+            None, &Default::default())
         .unwrap(),
     );
     let graph = args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1].clone();
@@ -534,8 +535,7 @@ fn exact_single_range_and_encoder_choice() {
             Path::new("a"),
             Path::new("o"),
             &mp4c,
-            None,
-        )
+            None, &Default::default())
         .unwrap(),
     );
     let line = args.join(" ");
@@ -553,8 +553,7 @@ fn exact_single_range_and_encoder_choice() {
             Path::new("a"),
             Path::new("o"),
             &mp4c,
-            None
-        )
+            None, &Default::default())
         .is_err()
     );
     // WebM needs VP9 and Opus, else the container becomes MKV.
@@ -591,8 +590,7 @@ fn exact_falls_back_to_videotoolbox_and_draws_masks_first() {
             Path::new("in.mkv"),
             Path::new("o"),
             &naming::container_for(Path::new("a.mkv"), ""),
-            None,
-        )
+            None, &Default::default())
     };
     let args = strings(&run(&no_x264).unwrap());
     let at = |flag: &str| args.iter().position(|a| a == flag).unwrap();

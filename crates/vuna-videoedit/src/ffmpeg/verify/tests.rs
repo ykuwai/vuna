@@ -48,6 +48,7 @@ fn plan(precision: Precision, duration: f64, audio: usize) -> ExportPlan {
     ExportPlan {
         precision,
         kept: vec![KeptPlan {
+            speed: 1.0,
             requested: (0.0, duration),
             effective: (0.0, duration),
             out_start: 0.0,

@@ -1580,6 +1580,7 @@ mod tests {
             kept: kept
                 .iter()
                 .map(|&(requested, effective)| vuna_videoedit::plan::KeptPlan {
+                    speed: 1.0,
                     requested,
                     effective,
                     out_start: 0.0,
