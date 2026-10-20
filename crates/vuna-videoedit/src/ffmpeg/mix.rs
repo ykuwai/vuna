@@ -178,7 +178,7 @@ fn heard_pieces(mix: &AudioMix) -> Vec<Piece> {
 /// The original's fades belong to the start and the end of the result: the first kept moment
 /// and the last one, wherever the cuts put them. What lies outside is never heard, so the pieces
 /// are cut there and the fades sit on their new edges.
-fn anchor_original_fades(mix: &AudioMix, pieces: &mut Vec<Piece>) {
+fn anchor_original_fades(mix: &AudioMix, pieces: &mut [Piece]) {
     let (fi, fo) = (mix.timeline.original.fade_in, mix.timeline.original.fade_out);
     let (Some(first), Some(last)) = (mix.cuts.first(), mix.cuts.last()) else {
         return;
