@@ -123,6 +123,10 @@ pub struct PlanOptions {
     /// video is made again ([`Precision::Exact`]) and each join overlaps the parts.
     #[serde(default)]
     pub transition: Option<crate::transition::Transition>,
+    /// Parts played faster or slower ([`crate::speed`]). Where one touches a kept part, the whole
+    /// video is made again ([`Precision::Exact`]) and the kept part is cut there.
+    #[serde(default)]
+    pub speeds: Vec<crate::speed::SpeedRange>,
 }
 
 impl Default for PlanOptions {
@@ -138,6 +142,7 @@ impl Default for PlanOptions {
             overlays: Vec::new(),
             hold_until: 0.0,
             transition: None,
+            speeds: Vec::new(),
         }
     }
 }
@@ -223,6 +228,10 @@ pub struct AudioMix {
     pub limit: bool,
 }
 
+fn one() -> f64 {
+    1.0
+}
+
 fn yes() -> bool {
     true
 }
@@ -298,6 +307,9 @@ pub fn preview_mix_to(index: &MediaIndex, timeline: &AudioTimeline, end: f64) ->
 /// One requested range and where it really lands (video).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KeptPlan {
+    /// How fast this part is played (1: as it is). Exact mode only.
+    #[serde(default = "one")]
+    pub speed: f64,
     /// As asked, media seconds.
     pub requested: (f64, f64),
     /// Where it really starts and ends (a fast copy starts on a keyframe and ends on a clean
@@ -758,8 +770,8 @@ fn chapters_for(index: &MediaIndex, kept: &[KeptPlan]) -> Vec<Chapter> {
         for k in kept {
             let (s, e) = (c.start.max(k.effective.0), c.end.min(k.effective.1));
             if e > s {
-                first.get_or_insert(k.out_start + (s - k.effective.0));
-                last = k.out_start + (e - k.effective.0);
+                first.get_or_insert(k.out_start + (s - k.effective.0) / k.speed);
+                last = k.out_start + (e - k.effective.0) / k.speed;
             }
         }
         if let Some(start) = first
@@ -871,6 +883,7 @@ impl VideoSide {
             at_end: edges.1,
         });
         self.kept.push(KeptPlan {
+            speed: 1.0,
             requested,
             effective,
             out_start: out_secs,
@@ -1076,15 +1089,19 @@ fn plan_smart(m: &Main<'_>, ranges: &[(f64, f64)]) -> VideoSide {
     s
 }
 
-/// Exact mode: the ranges as asked, everything made again.
-fn plan_exact(m: &Main<'_>, ranges: &[(f64, f64)]) -> (VideoSide, f64) {
+/// Exact mode: the ranges as asked, everything made again. A part with a speed other than 1 is
+/// that much shorter (or longer) in the output.
+fn plan_exact(m: &Main<'_>, ranges: &[(f64, f64, f64)]) -> (VideoSide, f64) {
     let mut s = VideoSide::default();
     let mut secs = 0.0;
-    for &(a, b) in ranges {
+    for &(a, b, f) in ranges {
         let (ta, tbk) = (m.ticks(a), m.ticks(b));
         s.land((ta, tbk), s.out, (false, false), (a, b), (a, b), secs);
-        s.out += (tbk - ta).max(0);
-        secs += b - a;
+        if let Some(k) = s.kept.last_mut() {
+            k.speed = f;
+        }
+        s.out += (((tbk - ta).max(0)) as f64 / f).round() as i64;
+        secs += (b - a) / f;
     }
     (s, secs)
 }
@@ -1122,16 +1139,29 @@ fn plan_impl(
         return Err(PlanError::NoKeyframe);
     }
     let hf_secs = vtb.secs(m.vid.hf);
+    let sped = !options.speeds.is_empty()
+        && ranges.iter().any(|r| {
+            options
+                .speeds
+                .iter()
+                .any(|s| s.end > r.0 && s.start < r.1 && (s.factor - 1.0).abs() > 1e-9)
+        });
     let identity = allow_identity
+        && !sped
         && ranges.len() == 1
         && ranges[0].0 <= hf_secs
         && ranges[0].1 >= index.duration_secs - hf_secs;
     let precision = if identity {
         Precision::Fast
-    } else if options.transition.is_some() && ranges.len() > 1 {
+    } else if sped || (options.transition.is_some() && ranges.len() > 1) {
         Precision::Exact
     } else {
         options.precision
+    };
+    let exact_ranges: Vec<(f64, f64, f64)> = if sped {
+        crate::speed::split(&ranges, &options.speeds)
+    } else {
+        ranges.iter().map(|r| (r.0, r.1, 1.0)).collect()
     };
     let (side, duration) = match precision {
         _ if identity => (plan_identity(&m, ranges[0]), index.duration_secs),
@@ -1145,7 +1175,7 @@ fn plan_impl(
             let d = vtb.secs(s.out);
             (s, d)
         }
-        Precision::Exact => plan_exact(&m, &ranges),
+        Precision::Exact => plan_exact(&m, &exact_ranges),
     };
     if side.vr.is_empty() {
         return Err(PlanError::NothingKept);
@@ -1155,8 +1185,26 @@ fn plan_impl(
     let mut duration = duration;
     let joins = match options.transition {
         Some(t) if precision == Precision::Exact && ranges.len() > 1 => {
-            let lens: Vec<f64> = ranges.iter().map(|r| r.1 - r.0).collect();
-            let joins = crate::transition::joins(t, &lens);
+            // The joins are those between the kept parts; the edges of speed parts inside one are
+            // plain cuts of the same shot.
+            let part_of = |sub: &(f64, f64, f64)| ranges.iter().position(|r| sub.0 >= r.0 - 1e-9 && sub.1 <= r.1 + 1e-9);
+            let mut lens = vec![0.0; ranges.len()];
+            for sub in &exact_ranges {
+                if let Some(p) = part_of(sub) {
+                    lens[p] += (sub.1 - sub.0) / sub.2;
+                }
+            }
+            let real = crate::transition::joins(t, &lens);
+            let joins: Vec<Option<crate::transition::Join>> = exact_ranges
+                .windows(2)
+                .map(|w| {
+                    let (a, b) = (part_of(&w[0]), part_of(&w[1]));
+                    match (a, b) {
+                        (Some(a), Some(b)) if a != b => real[a],
+                        _ => None,
+                    }
+                })
+                .collect();
             let mut shift = 0.0;
             for (k, kept) in side.kept.iter_mut().enumerate().skip(1) {
                 shift += joins[k - 1].map_or(0.0, |j| j.secs);
@@ -1197,7 +1245,7 @@ fn plan_impl(
             },
         });
     }
-    for p in subtitle_positions(index, options) {
+    for p in subtitle_positions(index, options).into_iter().filter(|_| !sped) {
         streams.push(StreamPlan {
             stream: index.streams[p].index,
             kind: StreamKind::Subtitle,

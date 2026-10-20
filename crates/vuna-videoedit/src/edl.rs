@@ -135,6 +135,8 @@ pub struct Layers {
     pub hold: f64,
     /// What is made at every join of kept parts (`None`: a plain cut).
     pub transition: Option<crate::transition::Transition>,
+    /// Parts played faster or slower ([`crate::speed`]): sorted, not overlapping.
+    pub speeds: Vec<crate::speed::SpeedRange>,
 }
 
 /// The longest the last picture can be held: an hour.
@@ -339,7 +341,24 @@ impl EditList {
 
     /// The length of the result: the kept parts plus the tail.
     pub fn output_duration(&self) -> f64 {
-        self.kept_duration() + self.tail() - self.join_overlap()
+        self.part_lengths().iter().sum::<f64>() + self.tail() - self.join_overlap()
+    }
+
+    /// How long each kept part is in the result, seconds: its length, as fast or slow as the
+    /// speed parts make it.
+    pub fn part_lengths(&self) -> Vec<f64> {
+        let kept = self.kept_ranges();
+        if self.layers.speeds.is_empty() {
+            return kept.iter().map(|r| r.1 - r.0).collect();
+        }
+        kept.iter()
+            .map(|&r| {
+                crate::speed::split(&[r], &self.layers.speeds)
+                    .iter()
+                    .map(|&(a, b, f)| (b - a) / f)
+                    .sum()
+            })
+            .collect()
     }
 
     /// How much shorter the transitions at the joins make the result, seconds (0 without one).
@@ -347,8 +366,25 @@ impl EditList {
         let Some(t) = self.layers.transition else {
             return 0.0;
         };
-        let lens: Vec<f64> = self.kept_ranges().iter().map(|r| r.1 - r.0).collect();
-        crate::transition::overlap(&crate::transition::joins(t, &lens))
+        crate::transition::overlap(&crate::transition::joins(t, &self.part_lengths()))
+    }
+
+    /// The parts played faster or slower.
+    pub fn speeds(&self) -> &[crate::speed::SpeedRange] {
+        &self.layers.speeds
+    }
+
+    /// This list with `speeds` (no undo step; for lists read back from a file).
+    pub fn with_speeds(mut self, speeds: Vec<crate::speed::SpeedRange>) -> EditList {
+        self.layers.speeds = crate::speed::tidy(&speeds);
+        self
+    }
+
+    /// Plays `[start, end)` at `factor` times the speed (1 puts it back), as one undo step.
+    /// `false` when nothing changed.
+    pub fn set_speed(&mut self, start: f64, end: f64, factor: f64) -> bool {
+        let (start, end) = (start.max(0.0), end.min(self.duration));
+        self.edit(|l| crate::speed::set(&mut l.speeds, start, end, factor))
     }
 
     /// [`EditList::kept_ranges`] with the tail as the last range (joined to the last kept part

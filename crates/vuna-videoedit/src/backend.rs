@@ -137,9 +137,49 @@ pub enum ExportError {
     OverlayMissing(PathBuf),
 }
 
+/// How much the picture is squeezed when it is made again (exact mode).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Quality {
+    /// Whatever the export needs: a copy when it can be one, else the high setting.
+    #[default]
+    Keep,
+    /// Close to the original: big files.
+    High,
+    /// Looks fine, smaller files.
+    Standard,
+    /// Small files, for sharing or slow connections.
+    Small,
+}
+
+impl Quality {
+    /// How the size of the file compares with the high setting (for a size estimate).
+    pub fn size_factor(self) -> f64 {
+        match self {
+            Quality::Keep | Quality::High => 1.0,
+            Quality::Standard => 0.55,
+            Quality::Small => 0.3,
+        }
+    }
+
+    /// What is added to the encoder's high-quality `-crf` (libx264, libx265, libvpx-vp9): a
+    /// higher number is a smaller file.
+    pub fn crf_offset(self) -> u32 {
+        match self {
+            Quality::Keep | Quality::High => 0,
+            Quality::Standard => 5,
+            Quality::Small => 10,
+        }
+    }
+}
+
 /// Choices for one export beyond its plan.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExportOptions {
+    /// How much the picture is squeezed when it is made again.
+    pub quality: Quality,
+    /// The picture is scaled down to this height (pixels) when it is taller; 0 leaves the size.
+    /// Needs the picture to be made again (exact mode).
+    pub max_height: u32,
     /// Leave out the container's location tags (the place a phone recorded the video, GPS
     /// coordinates: `location`, `com.apple.quicktime.location.*`), for a video masked for privacy
     /// or shared. Off by default: the export keeps the source's tags.

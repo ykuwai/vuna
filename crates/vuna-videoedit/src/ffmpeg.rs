@@ -499,6 +499,7 @@ impl Ffmpeg {
                     job.out,
                     job.container,
                     job.chapters,
+                    job.options,
                 )
                 .map_err(ExportError::Unsupported)?,
                 Stage::Encode { piece: 1, of: 1 },
