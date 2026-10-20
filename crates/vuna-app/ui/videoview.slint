@@ -33,6 +33,10 @@ export global VideoView {
     // 0..1
     in property <float> progress;
     in property <string> time-text;
+    in property <[string]> time-chars;
+    in property <[string]> time-chars-left;
+    // The clock shows the time left; a click on it changes that.
+    in-out property <bool> show-left;
     in property <string> chapter-title;
     in property <[Segment]> segments: [{ start: 0, end: 1 }];
     // The favorite scenes on the seek bar, 0..1.
@@ -232,6 +236,12 @@ export component VideoControls inherits Rectangle {
         has-next: root.has-next;
         progress: VideoView.progress;
         time-text: VideoView.time-text;
+        time-chars: VideoView.time-chars;
+        time-chars-left: VideoView.time-chars-left;
+        show-left: VideoView.show-left;
+        toggle-left => {
+            VideoView.show-left = !VideoView.show-left;
+        }
         chapter-title: VideoView.chapter-title;
         segments: VideoView.segments;
         favorite-marks: VideoView.favorite-marks;

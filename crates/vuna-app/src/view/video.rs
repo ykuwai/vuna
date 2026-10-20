@@ -27,6 +27,13 @@ pub(crate) struct Shown<'a> {
     pub ends: Option<(bool, bool)>,
 }
 
+/// A string as one model row per character.
+fn chars(text: &str) -> slint::ModelRc<slint::SharedString> {
+    slint::ModelRc::new(slint::VecModel::from(
+        text.chars().map(|c| c.to_string().into()).collect::<Vec<slint::SharedString>>(),
+    ))
+}
+
 pub(crate) fn publish_video(ui: &AppWindow, strings: &Strings<'_>, autoplay: bool, shown: &Shown) {
     let v = ui.global::<VideoView>();
     let (tab, st) = (shown.tab, shown.described);
@@ -65,7 +72,12 @@ pub(crate) fn publish_video(ui: &AppWindow, strings: &Strings<'_>, autoplay: boo
     } else {
         0.0
     });
-    v.set_time_text(format!("{} / {}", Clock(position), Clock(duration)).into());
+    let played = format!("{} / {}", Clock(position), Clock(duration));
+    // The time left, as YouTube shows it after a click on the clock: -1:30 / 2:00.
+    let left = format!("-{} / {}", Clock((duration - position).max(0.0)), Clock(duration));
+    v.set_time_text(played.clone().into());
+    v.set_time_chars(chars(&played));
+    v.set_time_chars_left(chars(&left));
     v.set_volume(tab.state.volume as f32);
     v.set_muted(tab.state.muted);
 
