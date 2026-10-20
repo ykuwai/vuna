@@ -4120,10 +4120,6 @@ msgid "This ffmpeg is too old to export. Version 5.1 or later is needed."
 msgstr "この ffmpeg は古いため書き出しに使えません。5.1 以降が要ります。"
 
 msgctxt "BandMessage"
-msgid "On Linux the ffmpeg package works, on a Mac the one from Homebrew, and on Windows a build from ffmpeg.org placed next to vuna."
-msgstr "Linux ではパッケージの ffmpeg、Mac では Homebrew の ffmpeg、Windows では ffmpeg.org で入手したものを vuna の隣に置くと使えます。"
-
-msgctxt "BandMessage"
 msgid "Where ffmpeg is"
 msgstr "ffmpeg の場所"
 
@@ -4160,10 +4156,6 @@ msgid "The place entered below has no ffmpeg and ffprobe in it. Clear it to let 
 msgstr "下の欄に入力された場所には、ffmpeg と ffprobe がありません。欄を空にすると、ふつうの場所から探します。"
 
 msgctxt "ExportSheet"
-msgid "Cut at {0}"
-msgstr "カット位置 {0}"
-
-msgctxt "ExportSheet"
 msgid "under 1 MB"
 msgstr "1 MB 未満"
 
@@ -4190,10 +4182,6 @@ msgstr "約 {0} 分"
 msgctxt "ExportSheet"
 msgid "{0}, {1}"
 msgstr "{0}、{1}"
-
-msgctxt "ExportSheet"
-msgid "The whole video is made again. It takes longer, and the picture changes slightly."
-msgstr "動画全体を作り直します。時間がかかり、画質がわずかに変わります。"
 
 msgctxt "ExportSheet"
 msgid "There is not enough free space in the folder."
@@ -5615,14 +5603,6 @@ msgctxt "SoundSettings"
 msgid "Hear the video while recording"
 msgstr "録音中も動画の音を鳴らす"
 
-msgctxt "ExportSheet"
-msgid "The picture is copied as it is. Only the sound is made again."
-msgstr "映像はそのまま使い、音声だけを作り直します。"
-
-msgctxt "ExportSheet"
-msgid "The sound is made again from the original and the sounds under the picture."
-msgstr "音声は、元の音声と追加した音声を合わせて作り直します。"
-
 msgctxt "EditPanel"
 msgid "Split at the playhead"
 msgstr "再生位置で分割"
@@ -5758,10 +5738,6 @@ msgstr "編集と録音 ({0} 件) を削除しますか?"
 msgctxt "EditPanel"
 msgid "Hide part of the picture"
 msgstr "画面の一部を隠す"
-
-msgctxt "ExportSheet"
-msgid "The moments with a hidden part of the picture are made again too."
-msgstr "画面の一部を隠した場面も作り直します。"
 
 msgctxt "MaskOverlay"
 msgid "Click the colour to use"
@@ -6117,10 +6093,6 @@ msgid "Zoom"
 msgstr "表示の拡大・縮小"
 
 msgctxt "ExportSheet"
-msgid "The moments with a video over the picture are made again too."
-msgstr "動画を重ねた場面も作り直します。"
-
-msgctxt "ExportSheet"
 msgid "A video placed over the picture is missing: {0}"
 msgstr "重ねる動画 {0} が見つかりません。"
 
@@ -6269,10 +6241,6 @@ msgid "Turn on"
 msgstr "ミュートを解除"
 
 msgctxt "VolumePopover"
-msgid "Sound fixes: compressor, noise, plosives, clipping"
-msgstr "音質の補正: コンプレッサー、ノイズ、ポップノイズ、音割れ"
-
-msgctxt "VolumePopover"
 msgid "Fades and sound fixes (compressor, noise, plosives, clipping)"
 msgstr "フェードと音質の補正(コンプレッサー、ノイズ、ポップノイズ、音割れ)"
 
@@ -6333,16 +6301,8 @@ msgid "Overlay {0}"
 msgstr "重ねる動画 {0}"
 
 msgctxt "ExportSheet"
-msgid "Every frame is made again, not only the parts around the cuts. It takes longer, and the picture changes slightly."
-msgstr "切れ目の前後だけでなく、すべてのコマを作り直します。時間がかかり、画質がわずかに変わります。"
-
-msgctxt "ExportSheet"
 msgid "Only the parts around the cuts are made again, the rest is copied."
 msgstr "切れ目の前後だけを作り直し、残りはそのまま使います。"
-
-msgctxt "ExportSheet"
-msgid "Re-encode the whole video"
-msgstr "動画全体を作り直す"
 
 msgctxt "ExportSheet"
 msgid "The picture is copied as it is."
@@ -6351,30 +6311,6 @@ msgstr "映像はそのまま使います。"
 msgctxt "ExportSheet"
 msgid "The picture is copied as it is. This ffmpeg cannot make parts of it again, so the cuts may move a little."
 msgstr "映像はそのまま使います。この ffmpeg では映像を作り直せないため、切れ目が少しずれることがあります。"
-
-msgctxt "ExportSheet"
-msgid "The whole video is made again because it has Dolby Vision. It takes longer."
-msgstr "Dolby Vision の動画なので、動画全体を作り直します。時間がかかります。"
-
-msgctxt "ExportSheet"
-msgid "The whole video is made again because it is interlaced. It takes longer."
-msgstr "インターレースの動画なので、動画全体を作り直します。時間がかかります。"
-
-msgctxt "ExportSheet"
-msgid "The whole video is made again because it is shown mirrored. It takes longer."
-msgstr "左右反転して表示される動画なので、動画全体を作り直します。時間がかかります。"
-
-msgctxt "ExportSheet"
-msgid "The whole video is made again because its picture is {0}, not H.264. It takes longer."
-msgstr "映像が H.264 ではなく {0} なので、動画全体を作り直します。時間がかかります。"
-
-msgctxt "ExportSheet"
-msgid "The whole video is made again because of how its picture is stored. It takes longer."
-msgstr "映像の記録形式の都合で、動画全体を作り直します。時間がかかります。"
-
-msgctxt "ExportSheet"
-msgid "The whole video is made again because this ffmpeg cannot make parts of it. It takes longer."
-msgstr "この ffmpeg では一部だけを作り直せないため、動画全体を作り直します。時間がかかります。"
 
 msgctxt "OverlayInspector"
 msgid "Keep it still. Click to make it move: moving it at another moment then adds a motion point."
@@ -6479,11 +6415,6 @@ msgctxt "SoundSettings"
 msgid "{0} (not connected)"
 msgstr "{0} (未接続)"
 
-
-msgctxt "TrimHandle"
-msgid "Drag to trim the end"
-msgstr "ドラッグして末尾を削る"
-
 msgctxt "TrimHandle"
 msgid "Drag to trim the start"
 msgstr "ドラッグして冒頭を削る"
@@ -6538,10 +6469,6 @@ msgid "This cannot be a file name."
 msgstr "この名前はファイル名に使えません。"
 
 msgctxt "ExportSheet"
-msgid "To {0}, with its edit. Asked first, and only when the export went well. Nothing is replaced there."
-msgstr "{0} へ編集内容ごと移動します。書き出しが成功したときだけ、確認してから移動します。移動先のファイルが置き換わることはありません。"
-
-msgctxt "ExportSheet"
 msgid "{0} cannot be written to. Choose another folder."
 msgstr "{0} には書き込めません。別のフォルダを選んでください。"
 
@@ -6577,9 +6504,57 @@ msgctxt "ExportSheet"
 msgid "The edited video opens in a tab of its own, to watch it at once. Turn it off to go on with the original."
 msgstr "編集後の動画を別のタブで開き、すぐに見られます。元の動画で作業を続けたいときはオフにします。"
 
-msgctxt "MoveOriginalConfirm"
-msgid "From: {0}"
-msgstr "移動元 {0}"
+msgctxt "ExportSheet"
+msgid "Quality"
+msgstr "画質"
+
+msgctxt "ExportSheet"
+msgid "Size"
+msgstr "サイズ"
+
+msgctxt "ExportSheet"
+msgid "As it is"
+msgstr "そのまま"
+
+msgctxt "ExportSheet"
+msgid "High"
+msgstr "高画質"
+
+msgctxt "ExportSheet"
+msgid "Standard"
+msgstr "標準"
+
+msgctxt "ExportSheet"
+msgid "Small"
+msgstr "軽量"
+
+msgctxt "ExportSheet"
+msgid "The picture is not changed. It is copied when it can be, which is fast."
+msgstr "画質を変えません。できるときはコピーするので速く書き出せます。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again, very close to the original. Big files."
+msgstr "全体を作り直します。元とほぼ同じ画質で、ファイルは大きめです。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again. Looks fine, about half the size."
+msgstr "全体を作り直します。きれいなまま、サイズは約半分です。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again. Small files, for sharing or slow connections."
+msgstr "全体を作り直します。ファイルが小さく、共有や遅い回線向けです。"
+
+msgctxt "ExportSheet"
+msgid "As it is ({0} px)"
+msgstr "そのまま({0}px)"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again. It takes longer."
+msgstr "全体を作り直します。時間がかかります。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again here (a transition, a change of speed or its format needs it). It takes longer."
+msgstr "全体を作り直します(トランジション、速度の変更、動画の形式のためです)。時間がかかります。"
 
 msgctxt "MoveOriginalConfirm"
 msgid "Keep it here"
@@ -6596,10 +6571,6 @@ msgstr "元の動画を移動しますか？"
 msgctxt "MoveOriginalConfirm"
 msgid "The original video moves, with its edit (its cuts and recordings). The new file stays where it was made. Nothing is deleted or replaced."
 msgstr "元の動画を編集内容 (カットと録音) ごと移動します。書き出したファイルはそのままです。削除や置き換えは行いません。"
-
-msgctxt "MoveOriginalConfirm"
-msgid "To: {0}"
-msgstr "移動先 {0}"
 
 msgctxt "MoveOriginalConfirm"
 msgid "From"
@@ -6673,6 +6644,26 @@ msgstr "{0} のこの部分の音量"
 msgctxt "EditStrip"
 msgid "Volume of this part of the original sound"
 msgstr "元の音のこの部分の音量"
+
+msgctxt "EditStrip"
+msgid "Speed of this part"
+msgstr "この部分の速度"
+
+msgctxt "EditStrip"
+msgid "Normal"
+msgstr "通常"
+
+msgctxt "EditStrip"
+msgid "Slower"
+msgstr "遅くします"
+
+msgctxt "EditStrip"
+msgid "Faster, the sound keeps its pitch"
+msgstr "速くします(音の高さは変わりません)"
+
+msgctxt "EditStrip"
+msgid "Back to normal speed"
+msgstr "通常の速度に戻します"
 
 msgctxt "RegionBand"
 msgid "Volume of this part: right click to change it, Delete removes it"
@@ -7237,4 +7228,3 @@ msgstr " 秒"
 msgctxt "TransitionPanel"
 msgid "The result gets shorter by the length at each join. A part shorter than twice the length gets a shorter effect."
 msgstr "つなぎ目ごとに、この長さだけ全体が短くなります。長さの2倍より短いパーツでは、効果が短くなります。"
-

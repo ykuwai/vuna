@@ -400,7 +400,33 @@ pub(super) struct EditMaskArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct EditSpeedArgs {
+    #[schemars(description = "Start of the part, seconds from the start of the video.")]
+    pub(super) start: f64,
+    #[schemars(description = "End of the part, seconds from the start of the video.")]
+    pub(super) end: f64,
+    #[schemars(
+        description = "How fast it is played: 2 is twice as fast, 4 four times (0.25 to 8; 0.5 is \
+        slow motion), 1 puts the part back to normal. The sound keeps its pitch."
+    )]
+    pub(super) factor: f64,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct EditExportArgs {
+    #[schemars(
+        description = "The picture's quality: `as_is` (the default: copied when it can be, \
+        fast), `high` (made again, close to the original), `standard` (about half the size) or \
+        `small`. Anything but `as_is` makes the whole video again, which takes longer."
+    )]
+    pub(super) quality: Option<String>,
+    #[schemars(
+        description = "Scale the picture down to this height in pixels (1080, 720, 480...) when \
+        it is taller; omit to keep its size. Makes the whole video again."
+    )]
+    pub(super) max_height: Option<u32>,
     #[schemars(
         description = "The name of the new file without its extension. Omit for the usual name \
         (the original's with `_cut` added). Nothing is ever overwritten: a taken name gets a number."

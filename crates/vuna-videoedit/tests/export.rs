@@ -1273,6 +1273,7 @@ fn location_tags_can_be_left_out() {
         );
         let options = vuna_videoedit::ExportOptions {
             strip_location: true,
+            ..Default::default()
         };
         let stripped = ff
             .export_with(&request, &options, &mut |_| {}, &CancelFlag::new())

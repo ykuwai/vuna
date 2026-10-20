@@ -8,7 +8,7 @@ mod json;
 use crate::Host;
 use args::{
     AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
-    EditSoundArgs, EditSoundFixArgs, EditTransitionArgs, EditSplitArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs,
+    EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditTransitionArgs, EditSplitArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs,
     SpeedArgs, SubtitleArgs, TabArgs, VolumeArgs,
 };
 use json::{bookmark_json, browse_tab_json, hit_json, tab_json};
@@ -485,6 +485,23 @@ impl VunaServer {
     }
 
     #[tool(
+        description = "Play a part of the video faster or slower in the result (sped-up screen \
+        work, slow motion): `start`, `end` and `factor` (2 is twice as fast; 1 puts it back). \
+        The sound keeps its pitch. The result gets shorter (`result_duration` in edit_status). \
+        Parts do not overlap: a new one replaces what it covers. The export is made again in \
+        full. Can be undone with edit_undo.",
+        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+    )]
+    async fn edit_speed(&self, Parameters(args): Parameters<EditSpeedArgs>) -> CallToolResult {
+        self.edit(
+            args.tab,
+            "speed",
+            json!({ "start": args.start, "end": args.end, "factor": args.factor }),
+        )
+        .await
+    }
+
+    #[tool(
         description = "Set the transition made where kept parts meet (after cuts): a dissolve, a \
         wipe, a slide... one effect and length for every join, `none` for plain cuts. Seen in \
         the exported file, not in the player. Needs two or more kept parts to do anything.",
@@ -598,7 +615,8 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn edit_export(&self, Parameters(args): Parameters<EditExportArgs>) -> CallToolResult {
-        self.edit(args.tab, "export", json!({ "name": args.name })).await
+        self.edit(args.tab, "export", json!({ "name": args.name, "quality": args.quality, "max_height": args.max_height }))
+            .await
     }
 }
 
