@@ -70,6 +70,27 @@ impl App {
                     }
                 }
             }
+            Input::RenameFolder(dir) => {
+                if let Err(e) = self.rename_folder(&dir, text) {
+                    let message = self.rename_error_text(&e);
+                    self.menu_input = Some(Input::RenameFolder(dir));
+                    match self.menu_target.clone() {
+                        Some(target) => self.reopen_menu(
+                            target,
+                            vec![
+                                ContextItem {
+                                    kind: 3,
+                                    checked: true,
+                                    text: message.into(),
+                                    ..Default::default()
+                                },
+                                field(MenuAction::NameFolder, text),
+                            ],
+                        ),
+                        None => self.note_error(message),
+                    }
+                }
+            }
             Input::RenameFile(path) => {
                 if let Err(e) = self.rename_file(&path, text) {
                     // The menu opens again with the name as typed and what went wrong above it.
@@ -180,6 +201,16 @@ impl App {
             // A card or row of a list: its title turns into the field, in place. Where there is
             // nothing to edit in place (the playing video, a tab, a photo tile) the menu itself
             // shows the field.
+            (MenuAction::RenameFolder, _) => {
+                if let Some(dir) = path {
+                    let name = dir
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    self.menu_input = Some(Input::RenameFolder(dir));
+                    self.reopen_menu(target, vec![field(MenuAction::NameFolder, &name)]);
+                }
+            }
             (MenuAction::RenameFile, _) => match route(&target, path) {
                 Some(Route::Inline { section, path }) => self.begin_inline_rename(section, path),
                 Some(Route::MenuField(p)) => {

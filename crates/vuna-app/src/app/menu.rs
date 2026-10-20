@@ -57,6 +57,8 @@ named_enum! {
         // The folder the file is in, shown as a page of the app.
         ShowInFolder = "show-in-folder",
         RenameFile = "rename-file",
+        // A folder card, row or sidebar folder: a name field in the menu.
+        RenameFolder = "rename-folder",
         Favorite = "favorite",
         Unfavorite = "unfavorite",
         NotInterested = "not-interested",

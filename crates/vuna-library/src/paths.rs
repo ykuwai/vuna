@@ -66,6 +66,42 @@ impl Library {
         })
     }
 
+    /// A folder was renamed inside vuna: everything the library knows under `old` (files of the
+    /// media, photo scans, the order of a folder's files, saved, hidden and speed-set folders)
+    /// moves under `new`. Missing rows are not an error.
+    pub fn rename_folder(&self, old: &Path, new: &Path) -> Result<()> {
+        let (old, new) = (path_to_db(old), path_to_db(new));
+        let old = old.trim_end_matches(is_separator).to_owned();
+        let new = new.trim_end_matches(is_separator).to_owned();
+        if old == new || old.is_empty() {
+            return Ok(());
+        }
+        let len = old.chars().count() as i64;
+        self.write(|tx| {
+            for (table, column) in [
+                ("media_path", "path"),
+                ("image_scan", "path"),
+                ("image_scan", "folder"),
+                ("file_scan", "path"),
+                ("photo_hash", "path"),
+                ("folder_order", "path"),
+                ("folder_order", "folder"),
+                ("channel", "path"),
+                ("hidden_folder", "path"),
+                ("folder_speed", "path"),
+            ] {
+                // Whole path or a path below it: the next character is a separator.
+                let sql = format!(
+                    "UPDATE OR REPLACE {table} SET {column} = ?2 || substr({column}, ?3 + 1)
+                     WHERE substr({column}, 1, ?3) = ?1
+                       AND (length({column}) = ?3 OR substr({column}, ?3 + 1, 1) IN ('/', char(92)))"
+                );
+                tx.execute(&sql, params![old, new, len]).db()?;
+            }
+            Ok(())
+        })
+    }
+
     /// Forgets recorded paths whose file now has a different size than the media recorded
     /// for it (the file was replaced, or the path was attached to the wrong media). Missing
     /// files are kept: the drive may just be disconnected. Returns how many were removed.

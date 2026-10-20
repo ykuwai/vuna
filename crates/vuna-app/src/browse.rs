@@ -83,6 +83,18 @@ pub struct BrowseTab {
 }
 
 impl BrowseTab {
+    /// A folder was renamed: the pages of this tab's history that show it, or a folder below
+    /// it, show it under its new name.
+    pub fn folder_renamed(&mut self, old: &std::path::Path, new: &std::path::Path) {
+        for entry in &mut self.history {
+            if let Page::Folder(p) = &mut entry.page
+                && let Ok(rest) = p.strip_prefix(old)
+            {
+                *p = new.join(rest);
+            }
+        }
+    }
+
     pub fn new(id: TabId, page: Page) -> Self {
         BrowseTab {
             id,
