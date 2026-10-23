@@ -42,6 +42,12 @@ export struct EditThumb {
     image: image,
 }
 
+// A mark of the time ruler along the top of the strip: `label` is empty for a small one.
+export struct EditTick {
+    t: float,
+    label: string,
+}
+
 // Something the check after exporting found. `kind`: 0 the length differs (a is the length, b
 // the planned one), 1 the sound starts a seconds late, 2 a seconds early, 3 time stamps out of
 // order, 4 a break around a, 5 no picture, 6 sound missing, 7 subtitles missing, 8 the file
@@ -68,6 +74,7 @@ export global VideoEditState {
     in property <[float]> wave-bars;
     in property <float> wave-buckets;
     // The range dragged on the strip, in seconds; below 0 when there is none.
+    in property <[EditTick]> ticks;
     in property <float> range-start: -1;
     in property <float> range-end: -1;
     // What the tools over the strip act on: the dragged range, else the chosen parts when they
@@ -226,6 +233,9 @@ export global VideoEditState {
     callback pick(float, int);
     // A double click below the ruler: goes there and plays the result from it.
     callback play-at(float);
+    // The time ruler: pressed, and let go (the playhead follows the pointer between).
+    callback ruler-press(float);
+    callback ruler-release(float);
     // Dragged along the strip.
     callback scrub(float);
     // A range dragged on the strip, from this second to that one (either way round). One of its
@@ -1451,6 +1461,35 @@ component EditStrip inherits Rectangle {
         opacity: 0.9;
     }
 
+    // The time ruler along the top: a press on it goes there, a double click plays from there.
+    Rectangle {
+        y: 0;
+        height: 16px;
+        background: Theme.video.darker(40%).transparentize(25%);
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.over-fg;
+            opacity: 0.25;
+        }
+    }
+    for tick in VideoEditState.ticks: Rectangle {
+        x: root.x-of(tick.t);
+        width: 1px;
+        y: tick.label == "" ? 10px : 4px;
+        height: tick.label == "" ? 6px : 12px;
+        background: Theme.over-fg;
+        opacity: tick.label == "" ? 0.35 : 0.6;
+        if tick.label != "": Text {
+            x: 4px;
+            y: -3px;
+            text: tick.label;
+            color: Theme.over-fg;
+            font-size: 10px;
+            opacity: 0.85;
+        }
+    }
+
     // The sound's track.
     if root.lane > 0: Rectangle {
         y: root.picture-h;
@@ -1616,13 +1655,16 @@ component EditStrip inherits Rectangle {
         y: 0;
         height: root.height;
         background: Theme.accent;
-        Rectangle {
-            x: -4px;
+        // The head on the ruler, a triangle pointing down at the place, as in other editors.
+        Path {
+            x: -6px;
             y: 0;
-            width: 10px;
-            height: 5px;
-            border-radius: 2px;
-            background: Theme.accent;
+            width: 14px;
+            height: 14px;
+            viewbox-width: 14;
+            viewbox-height: 14;
+            commands: "M 0 0 L 14 0 L 14 6 L 7 14 L 0 6 Z";
+            fill: Theme.accent;
         }
     }
 
@@ -1662,7 +1704,7 @@ component EditStrip inherits Rectangle {
             // are seconds apart): it ends exactly where the pointer was let go.
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag == 1 {
                 root.drag = 0;
-                VideoEditState.pick(root.t-of(self.mouse-x), 0);
+                VideoEditState.ruler-release(root.t-of(self.mouse-x));
             }
             if ((e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel) && root.drag == 2 {
                 // A range was dragged: the playhead goes to its start, whichever way it went
@@ -1688,7 +1730,11 @@ component EditStrip inherits Rectangle {
                 // Below the ruler a press chooses the part there and starts a range; only the
                 // ruler moves the playhead (a double click plays from the place).
                 root.drag-from = root.drag == 2 ? SnapState.near(root.t-of(self.mouse-x), root.secs-per-px, -1, -1) : root.t-of(self.mouse-x);
-                VideoEditState.pick(root.t-of(self.mouse-x), e.modifiers.shift ? 2 : root.choosing ? 1 : self.mouse-y < 16px ? 0 : 4);
+                if !root.choosing && self.mouse-y < 16px {
+                    VideoEditState.ruler-press(root.t-of(self.mouse-x));
+                } else {
+                    VideoEditState.pick(root.t-of(self.mouse-x), e.modifiers.shift ? 2 : root.choosing ? 1 : 4);
+                }
                 KeyFocus.focus();
             }
         }
@@ -1702,7 +1748,7 @@ component EditStrip inherits Rectangle {
             }
         }
         double-clicked => {
-            if self.mouse-y >= 16px {
+            if self.mouse-y < 16px {
                 VideoEditState.play-at(root.t-of(self.mouse-x));
             }
         }
@@ -2337,8 +2383,7 @@ export component EditPanel inherits Rectangle {
         height: clamp(root.lane-rows * strip.track-h - strip.scroll, 0px, strip.tracks-h);
         clip: true;
         // The wheel over these rows scrolls the tracks too (the lanes pass it on). A press on
-        // their empty part lets go of what was chosen (the playhead stays; a double click
-        // plays from there); the bars take their own presses.
+        // their empty part lets go of what was chosen (the playhead stays); the bars take their own presses.
         lanes-ta := TouchArea {
             function t-at() -> float {
                 return VideoEditState.view-start + clamp(self.mouse-x / max(1px, self.width), 0, 1) * max(0.001, VideoEditState.view-end - VideoEditState.view-start);
@@ -2349,9 +2394,6 @@ export component EditPanel inherits Rectangle {
                     VideoEditState.pick(self.t-at(), 4);
                     KeyFocus.focus();
                 }
-            }
-            double-clicked => {
-                VideoEditState.play-at(self.t-at());
             }
             scroll-event(e) => {
                 if strip.max-scroll > 0 && e.delta-y != 0 && abs(e.delta-y) >= abs(e.delta-x) {
@@ -2472,6 +2514,17 @@ export component EditPanel inherits Rectangle {
                 VideoEditState.head-saved(0px);
             }
         }
+    }
+
+    // The tools after the microphone's wait during a take: they are dimmed and take no press,
+    // so one is not pressed by mistake while Stop is being reached for.
+    if VideoSoundState.rec-stage != 0: Rectangle {
+        x: tools.x + mic.x + mic.width;
+        y: tools.y;
+        width: max(0px, tools.x + tools.width - self.x);
+        height: tools.height;
+        background: Theme.surface.transparentize(30%);
+        BlockArea { }
     }
 
     // The take's chip, right of the microphone button (over the tools after it, which wait

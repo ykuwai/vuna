@@ -107,8 +107,8 @@ pub(crate) fn publish_video(ui: &AppWindow, strings: &Strings<'_>, autoplay: boo
     set_rows(v.get_audio_items(), menu.audio_items, |m| {
         v.set_audio_items(m)
     });
-    // The row for a held period's speed shows while the video editor is open.
-    v.set_hold_available(ui.global::<crate::VideoEditState>().get_open());
+    // The row for the speed of a held period or comma shows in the viewer and the editor alike.
+    v.set_hold_available(true);
     let hold = crate::edit_host::hold_index(crate::edit_host::hold_speed());
     let hold_items: Vec<crate::MenuItem> = crate::edit_host::HOLD_SPEEDS
         .iter()
