@@ -94,6 +94,9 @@ pub(super) struct Sound {
     pub(super) fx: FxPanel,
     /// The track the next take goes to (`None`: the first free one, or a new one).
     pub armed: Option<u64>,
+    /// The track made when a take began that had no track to go to: the take is placed on it,
+    /// and it goes again if the take leaves nothing.
+    pub(super) take_track: Option<u64>,
     /// The microphone test before a take.
     pub mic: MicTest,
     /// The meter of a running take.
@@ -517,9 +520,22 @@ impl LiveWave {
         true
     }
 
+    /// How many steps a bar holds: a power of two, so the bars already drawn are joined in pairs
+    /// when there are too many and never regrouped at each new step (that shook the whole take).
+    fn per(&self) -> usize {
+        self.steps.len().div_ceil(LIVE_BARS).max(1).next_power_of_two()
+    }
+
+    /// The time the bars cover, seconds: a whole number of bars, so each keeps its width and
+    /// place while the take grows.
+    pub(super) fn covered_secs(&self) -> f64 {
+        let per = self.per();
+        (self.steps.len().div_ceil(per) * per) as f64 * LIVE_STEP.as_secs_f64()
+    }
+
     /// The bars to draw.
     pub(super) fn bars(&self) -> Vec<f32> {
-        let per = self.steps.len().div_ceil(LIVE_BARS).max(1);
+        let per = self.per();
         self.steps
             .chunks(per)
             .map(|c| c.iter().fold(0f32, |m, v| m.max(*v)))
@@ -558,17 +574,32 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
                 } else {
                     r.range.0 + 1.0
                 };
-                let id = e
+                let mut id = e
                     .sound
                     .armed
                     .filter(|&id| a.track(id).is_some())
                     .or_else(|| a.free_track(r.range.0, end));
+                // Nothing to go to: the take's track is made now, so it grows on a track of its
+                // own from the start instead of on the row for a new one.
+                if id.is_none() {
+                    let made = e
+                        .edl
+                        .untracked()
+                        .audio
+                        .add_track(vuna_videoedit::TrackKind::Voice, usize::MAX);
+                    e.sound.take_track = Some(made);
+                    e.version += 1;
+                    e.sound.stamp += 1;
+                    id = Some(made);
+                }
+                let a = e.edl.audio();
                 e.sound.live.row = id
                     .and_then(|id| a.track_index(id))
                     .unwrap_or(a.tracks.len()) as i32;
             }
             if recording && e.sound.live.push(e.sound.rec_meter.bar(), now) {
-                let end = r.timeline_at(now).unwrap_or(r.range.0).max(r.range.0);
+                // Over exactly the bars drawn, so none of them moves as the take grows.
+                let end = r.range.0 + e.sound.live.covered_secs();
                 st.set_live_on(true);
                 st.set_live_row(e.sound.live.row);
                 st.set_live_start(r.range.0 as f32);
@@ -1474,6 +1505,8 @@ mod live_tests {
             w.bars().len()
         );
         assert!(w.bars().contains(&1.0));
+        // Bars are joined in pairs, never regrouped: the first bar covers a power of two steps.
+        assert!(((w.covered_secs() / LIVE_STEP.as_secs_f64()).round() as usize).is_multiple_of(32));
         assert!(w.bars().iter().all(|b| (0.0..=1.0).contains(b)));
     }
 }

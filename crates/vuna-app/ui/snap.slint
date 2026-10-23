@@ -1,4 +1,4 @@
-// Dragged ends and bars stop on the playhead, the cuts and the ends of other bars and clips
+// Dragged ends and bars (not with Alt held) stop on the playhead, the cuts and the ends of other bars and clips
 // when they come near (the places are kept by the editor). `shown` is where a stop is drawn
 // while one holds (-1: none).
 export global SnapState {
@@ -8,4 +8,6 @@ export global SnapState {
     // How much to move a bar from `start` to `end` to stop one of its ends on a place (0: none).
     pure callback move-by(float, float, float, int, int) -> float;
     in-out property <float> shown: -1;
+    // Alt is held: nothing stops on anything.
+    in-out property <bool> off;
 }
