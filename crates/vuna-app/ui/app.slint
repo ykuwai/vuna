@@ -332,6 +332,8 @@ export component AppWindow inherits Window {
     // The folder page's grid is this wide and this much of it is in view: Rust answers with the
     // cards to draw (`photo-slots`).
     callback grid-viewport(length, length, length);
+    // The folder page as a list: the rows in view (the first, and the one after the last).
+    callback list-visible(int, int);
     // A background scan of a folder's photos wrote its records: the folder is the argument.
     callback photo-scan-done(string);
     // The frame timer of the grid's tiles gliding to their new places; Rust runs it only while they move.
@@ -865,6 +867,9 @@ export component AppWindow inherits Window {
         }
         grid-viewport(w, above, h) => {
             root.grid-viewport(w, above, h);
+        }
+        list-visible(a, b) => {
+            root.list-visible(a, b);
         }
         open-crumb(i) => {
             root.open-crumb(i);

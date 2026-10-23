@@ -63,6 +63,7 @@ export component StartScreen inherits Rectangle {
     in property <[RecentItem]> photo-ghosts;
     callback set-kinds(int);
     callback grid-viewport(length, length, length);
+    callback list-visible(int, int);
     // The Library page opened from the sidebar's photos entry.
     in property <bool> library-photos;
     in property <bool> page-justified;
@@ -606,6 +607,9 @@ export component StartScreen inherits Rectangle {
                     }
                     grid-viewport(w, above, h) => {
                         root.grid-viewport(w, above, h);
+                    }
+                    list-visible(a, b) => {
+                        root.list-visible(a, b);
                     }
                     open-subfolder(i) => {
                         root.open-subfolder(i);
