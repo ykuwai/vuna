@@ -17,6 +17,7 @@ import { SoundFxState, SoundFxPanel } from "soundfx.slint";
 import { TransitionState, TransitionPanel } from "transition.slint";
 import { OverlayState, OverlayInspector } from "overlays.slint";
 import { Inspector, LaneBars } from "videolanes.slint";
+import { SnapState } from "snap.slint";
 import { Hatched, PartLabel, TailRegion, VideoTailState } from "videotail.slint";
 
 // A part of the timeline, in seconds of the source.
@@ -223,6 +224,8 @@ export global VideoEditState {
     // part there and go there), 1 with Ctrl or Command (add it to the choice or take it out),
     // 2 with Shift (choose everything from the last one chosen).
     callback pick(float, int);
+    // A double click below the ruler: goes there and plays the result from it.
+    callback play-at(float);
     // Dragged along the strip.
     callback scrub(float);
     // A range dragged on the strip, from this second to that one (either way round). One of its
@@ -1230,6 +1233,7 @@ component TrimHandle inherits TouchArea {
         }
         if root.active && ((e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel) {
             root.active = false;
+            SnapState.shown = -1;
             VideoEditState.trim-done();
             KeyFocus.focus();
         }
@@ -1375,6 +1379,7 @@ component EditStrip inherits Rectangle {
     // The right-click menu, at these window coordinates.
     callback menu-request(length, length);
     property <float> span: max(0.001, VideoEditState.view-end - VideoEditState.view-start);
+    property <float> secs-per-px: root.span / max(1, root.width / 1px);
     // The speed choices of the dragged range are shown.
     in-out property <bool> speed-open;
     property <bool> has-range: VideoEditState.range-start >= 0;
@@ -1663,6 +1668,7 @@ component EditStrip inherits Rectangle {
                 // A range was dragged: the playhead goes to its start, whichever way it went
                 // (a press taken away by the system ends the drag the same way).
                 root.drag = 0;
+                SnapState.shown = -1;
                 if VideoEditState.range-start >= 0 {
                     VideoEditState.range-done();
                 }
@@ -1679,8 +1685,10 @@ component EditStrip inherits Rectangle {
                 }
                 root.choosing = e.modifiers.control || e.modifiers.meta || e.modifiers.shift;
                 root.drag = root.choosing ? 0 : self.mouse-y < 16px ? 1 : 2;
-                root.drag-from = root.t-of(self.mouse-x);
-                VideoEditState.pick(root.t-of(self.mouse-x), e.modifiers.shift ? 2 : root.choosing ? 1 : 0);
+                // Below the ruler a press chooses the part there and starts a range; only the
+                // ruler moves the playhead (a double click plays from the place).
+                root.drag-from = root.drag == 2 ? SnapState.near(root.t-of(self.mouse-x), root.secs-per-px, -1, -1) : root.t-of(self.mouse-x);
+                VideoEditState.pick(root.t-of(self.mouse-x), e.modifiers.shift ? 2 : root.choosing ? 1 : self.mouse-y < 16px ? 0 : 4);
                 KeyFocus.focus();
             }
         }
@@ -1688,7 +1696,14 @@ component EditStrip inherits Rectangle {
             if self.pressed && root.drag == 1 {
                 VideoEditState.scrub(root.t-of(self.mouse-x));
             } else if self.pressed && root.drag == 2 && abs(self.mouse-x - root.x-of(root.drag-from)) > 4px {
-                VideoEditState.range(root.drag-from, root.t-of(self.mouse-x));
+                let t = SnapState.near(root.t-of(self.mouse-x), root.secs-per-px, -1, -1);
+                SnapState.shown = t != root.t-of(self.mouse-x) ? t : -1;
+                VideoEditState.range(root.drag-from, t);
+            }
+        }
+        double-clicked => {
+            if self.mouse-y >= 16px {
+                VideoEditState.play-at(root.t-of(self.mouse-x));
             }
         }
         scroll-event(e) => {
@@ -1729,6 +1744,15 @@ component EditStrip inherits Rectangle {
         height: max(4px, root.lane - 2px);
     }
 
+    // Where a dragged end or bar has stopped on a place (the playhead, a cut, another bar's end).
+    if SnapState.shown >= VideoEditState.view-start && SnapState.shown <= VideoEditState.view-end: Rectangle {
+        x: root.x-of(SnapState.shown) - 0.5px;
+        width: 1px;
+        y: 0;
+        height: root.height;
+        background: Theme.accent;
+    }
+
     // The playhead over the clips too.
     Rectangle {
         x: root.x-of(VideoEditState.position) - 1px;
@@ -1752,7 +1776,9 @@ component EditStrip inherits Rectangle {
         height: root.picture-h;
         edge-x: root.x-of(self.at);
         to(px) => {
-            VideoEditState.trim-drag(abs(px - root.x-of(VideoEditState.position)) < 6px ? VideoEditState.position : root.t-of(px));
+            let t = SnapState.near(root.t-of(px), root.secs-per-px, -1, -1);
+            SnapState.shown = t != root.t-of(px) ? t : -1;
+            VideoEditState.trim-drag(t);
         }
     }
 
@@ -1765,9 +1791,12 @@ component EditStrip inherits Rectangle {
         height: root.height;
         edge-x: root.x-of(VideoEditState.range-start);
         to(px) => {
-            VideoEditState.range-edge(1, root.t-of(px));
+            let t = SnapState.near(root.t-of(px), root.secs-per-px, -1, -1);
+            SnapState.shown = t != root.t-of(px) ? t : -1;
+            VideoEditState.range-edge(1, t);
         }
         done => {
+            SnapState.shown = -1;
             VideoEditState.range-done();
             KeyFocus.focus();
         }
@@ -1780,9 +1809,12 @@ component EditStrip inherits Rectangle {
         height: root.height;
         edge-x: root.x-of(VideoEditState.range-end);
         to(px) => {
-            VideoEditState.range-edge(2, root.t-of(px));
+            let t = SnapState.near(root.t-of(px), root.secs-per-px, -1, -1);
+            SnapState.shown = t != root.t-of(px) ? t : -1;
+            VideoEditState.range-edge(2, t);
         }
         done => {
+            SnapState.shown = -1;
             VideoEditState.range-done();
             KeyFocus.focus();
         }
@@ -2305,30 +2337,21 @@ export component EditPanel inherits Rectangle {
         height: clamp(root.lane-rows * strip.track-h - strip.scroll, 0px, strip.tracks-h);
         clip: true;
         // The wheel over these rows scrolls the tracks too (the lanes pass it on). A press on
-        // their empty part goes there and lets go of what was chosen, and a drag moves the
-        // playhead, as on the other rows; the bars take their own presses.
+        // their empty part lets go of what was chosen (the playhead stays; a double click
+        // plays from there); the bars take their own presses.
         lanes-ta := TouchArea {
-            property <bool> moved-since-press;
             function t-at() -> float {
                 return VideoEditState.view-start + clamp(self.mouse-x / max(1px, self.width), 0, 1) * max(0.001, VideoEditState.view-end - VideoEditState.view-start);
             }
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    self.moved-since-press = false;
-                    VideoEditState.pick(self.t-at(), 0);
+                    // Empty room beside the bars: lets go of what was chosen; the playhead stays.
+                    VideoEditState.pick(self.t-at(), 4);
                     KeyFocus.focus();
                 }
-                // A drag moved the picture by keyframes (seconds apart): it ends exactly where
-                // the pointer was let go.
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.moved-since-press {
-                    VideoEditState.pick(self.t-at(), 0);
-                }
             }
-            moved => {
-                if self.pressed {
-                    self.moved-since-press = true;
-                    VideoEditState.scrub(self.t-at());
-                }
+            double-clicked => {
+                VideoEditState.play-at(self.t-at());
             }
             scroll-event(e) => {
                 if strip.max-scroll > 0 && e.delta-y != 0 && abs(e.delta-y) >= abs(e.delta-x) {

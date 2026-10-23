@@ -10,7 +10,8 @@ use std::time::Duration;
 
 slint::slint! {
     import { PictureBoxes, LaneBars, LaneState, PictureBox, LaneBar } from "ui/videolanes.slint";
-    export { LaneState }
+    import { SnapState } from "ui/snap.slint";
+    export { LaneState, SnapState }
     export component Harness inherits Window {
         width: 800px;
         height: 450px;
@@ -161,6 +162,10 @@ fn the_start_of_a_bar_dragged_gives_new_ends() {
         let g = h.global::<LaneState>();
         g.on_set_span(move |_, _, s, e| spans.borrow_mut().push((s, e)));
         g.on_edge_preview(move |_, t| previews.borrow_mut().push(t));
+        // Nothing to stop on in this window.
+        let snap = h.global::<SnapState>();
+        snap.on_near(|t, _, _, _| t);
+        snap.on_move_by(|_, _, _, _, _| 0.0);
     }
     h.show().unwrap();
     let win = h.window();

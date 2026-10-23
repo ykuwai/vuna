@@ -1,0 +1,11 @@
+// Dragged ends and bars stop on the playhead, the cuts and the ends of other bars and clips
+// when they come near (the places are kept by the editor). `shown` is where a stop is drawn
+// while one holds (-1: none).
+export global SnapState {
+    // The place nearest `t` within a few pixels (`secs-per-px` seconds to a pixel), else `t`.
+    // `kind` and `id` name the bar being dragged, whose own ends are no place (-1: none).
+    pure callback near(float, float, int, int) -> float;
+    // How much to move a bar from `start` to `end` to stop one of its ends on a place (0: none).
+    pure callback move-by(float, float, float, int, int) -> float;
+    in-out property <float> shown: -1;
+}
