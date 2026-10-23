@@ -1029,6 +1029,9 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_mark_in(e.parts.mark_in.map_or(-1.0, |t| t as f32));
     st.set_range_start(e.parts.range.map_or(-1.0, |r| r.0 as f32));
     st.set_range_end(e.parts.range.map_or(-1.0, |r| r.1 as f32));
+    let tools = e.tool_span();
+    st.set_tool_start(tools.map_or(-1.0, |r| r.0 as f32));
+    st.set_tool_end(tools.map_or(-1.0, |r| r.1 as f32));
     speed::push(e, &st);
     st.set_mark_in_text(e.parts.mark_in.map(fine_clock).unwrap_or_default().into());
     st.set_can_undo(e.edl.can_undo());
@@ -1053,6 +1056,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, ui.on_toggle_edit, |a| a.video_edit_toggle());
     on!(app, st.on_close, |a| a.video_edit_close());
     on!(app, st.on_split, |a| a.video_edit_key(EditKey::Split));
+    on!(app, st.on_split_range, |a| a.video_edit_split_range());
     on!(app, st.on_toggle_selected, |a| a
         .video_edit_key(EditKey::Remove));
     on!(app, st.on_prev_frame, |a| a

@@ -6662,6 +6662,10 @@ msgid "Speed of this part"
 msgstr "この部分の速度"
 
 msgctxt "EditStrip"
+msgid "Split at both ends of the range"
+msgstr "範囲の両端で分割します"
+
+msgctxt "EditStrip"
 msgid "Normal"
 msgstr "通常"
 

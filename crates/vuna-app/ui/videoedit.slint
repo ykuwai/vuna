@@ -69,6 +69,10 @@ export global VideoEditState {
     // The range dragged on the strip, in seconds; below 0 when there is none.
     in property <float> range-start: -1;
     in property <float> range-end: -1;
+    // What the tools over the strip act on: the dragged range, else the chosen parts when they
+    // lie side by side (-1: none).
+    in property <float> tool-start: -1;
+    in property <float> tool-end: -1;
     // The parts played faster or slower, and the speed of the dragged range (1: as it is; 0 when
     // the range holds parts of several speeds).
     in property <[SpeedPart]> speeds;
@@ -194,6 +198,7 @@ export global VideoEditState {
 
     callback close();
     callback split();
+    callback split-range();
     callback toggle-selected();
     // The dragged range plays at this speed (1 puts it back); a click on a part's band chooses it.
     callback set-speed(float);
@@ -1833,8 +1838,8 @@ component EditStrip inherits Rectangle {
     }
 
     // The speeds to choose for the dragged range.
-    if VideoEditState.range-start >= 0 && root.speed-open: Rectangle {
-        property <length> mid: (root.x-of(VideoEditState.range-start) + root.x-of(VideoEditState.range-end)) / 2;
+    if VideoEditState.tool-start >= 0 && root.speed-open: Rectangle {
+        property <length> mid: (root.x-of(VideoEditState.tool-start) + root.x-of(VideoEditState.tool-end)) / 2;
         width: speed-row.preferred-width + 16px;
         height: 40px;
         x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
@@ -1863,8 +1868,8 @@ component EditStrip inherits Rectangle {
 
     // What can be done with the dragged range: remove it, or record it again. Above the range,
     // inside the strip, and kept clear of the strip's ends.
-    if VideoEditState.range-start >= 0: Rectangle {
-        property <length> mid: (root.x-of(VideoEditState.range-start) + root.x-of(VideoEditState.range-end)) / 2;
+    if VideoEditState.tool-start >= 0: Rectangle {
+        property <length> mid: (root.x-of(VideoEditState.tool-start) + root.x-of(VideoEditState.tool-end)) / 2;
         width: range-row.preferred-width + 8px;
         height: 36px;
         x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
@@ -1881,11 +1886,20 @@ component EditStrip inherits Rectangle {
             padding-right: 3px;
             // Only this part, with the edited sound (to hear a take over it); pauses it while
             // it plays.
-            Tool {
+            if VideoEditState.range-start >= 0: Tool {
                 icon: VideoEditState.range-playing ? Icons.pause : Icons.play;
                 tip: VideoEditState.range-playing ? @tr("Pause") : @tr("Play only this part");
                 clicked => {
                     VideoEditState.play-range();
+                    KeyFocus.focus();
+                }
+            }
+            // The range made a part of its own: split at both its ends.
+            if VideoEditState.range-start >= 0: Tool {
+                icon: Icons.split-range;
+                tip: @tr("Split at both ends of the range");
+                clicked => {
+                    VideoEditState.split-range();
                     KeyFocus.focus();
                 }
             }
@@ -1922,10 +1936,10 @@ component EditStrip inherits Rectangle {
                     KeyFocus.focus();
                 }
             }
-            ToolDivider {
+            if VideoEditState.range-start >= 0: ToolDivider {
                 y: (parent.height - self.height) / 2;
             }
-            RecordTools {
+            if VideoEditState.range-start >= 0: RecordTools {
             }
         }
     }

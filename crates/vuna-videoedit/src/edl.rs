@@ -536,6 +536,20 @@ impl EditList {
         self.split_raw(t)
     }
 
+    /// Splits at both ends of `[a, b)` as one step, so the range becomes a part of its own.
+    /// An end that is already a boundary (or an end of the video) is left as it is; `false`
+    /// when neither end needed a split (nothing changes, no undo step).
+    pub fn split_range(&mut self, a: f64, b: f64) -> bool {
+        let needs = |l: &EditList, t: f64| l.inside(t) && l.boundary_near(t).is_none();
+        if !needs(self, a) && !needs(self, b) {
+            return false;
+        }
+        self.step();
+        self.split_raw(a);
+        self.split_raw(b);
+        true
+    }
+
     /// Marks segment `i` kept or removed. `false` when nothing changed.
     pub fn set_kept(&mut self, i: usize, kept: bool) -> bool {
         match self.segments.get(i) {
@@ -950,6 +964,23 @@ mod tests {
 
     fn kept_flags(e: &EditList) -> Vec<bool> {
         e.segments().iter().map(|s| s.kept).collect()
+    }
+
+    #[test]
+    fn a_range_is_split_at_both_ends_in_one_step() {
+        let mut e = EditList::new(100.0);
+        assert!(e.split_range(20.0, 40.0));
+        let cuts: Vec<_> = e.segments().iter().map(|s| (s.start, s.end)).collect();
+        assert_eq!(cuts, [(0.0, 20.0), (20.0, 40.0), (40.0, 100.0)]);
+        assert_eq!(e.undo_steps(), 1);
+        // Both ends are boundaries already: nothing happens.
+        assert!(!e.split_range(20.0, 40.0));
+        assert_eq!(e.undo_steps(), 1);
+        // One end at the start of the video: one split.
+        assert!(e.split_range(0.0, 60.0));
+        assert_eq!(e.segments().len(), 4);
+        assert!(e.undo());
+        assert_eq!(e.segments().len(), 3);
     }
 
     #[test]

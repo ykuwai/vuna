@@ -250,7 +250,7 @@ impl Editor {
     /// (or the one there already, exactly over it), whose volume the popover then shows. A
     /// region left at 100% when the popover closes goes again, leaving no step.
     pub(in crate::edit_host::video) fn range_region(&mut self) -> Option<u64> {
-        let (a, b) = self.parts.range?;
+        let (a, b) = self.tool_span()?;
         if self.sound.recording() {
             return None;
         }

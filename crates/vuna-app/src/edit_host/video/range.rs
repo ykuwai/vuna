@@ -201,6 +201,34 @@ impl Editor {
         self.changed();
     }
 
+    /// What the tools over the strip (volume, speed, split) act on: the dragged range, else the
+    /// chosen parts when they lie side by side, from the start of the first to the end of the
+    /// last.
+    pub(super) fn tool_span(&self) -> Option<(f64, f64)> {
+        if self.parts.range.is_some() {
+            return self.parts.range;
+        }
+        let sel = &self.parts.selected;
+        let (&first, &last) = (sel.iter().min()?, sel.iter().max()?);
+        if last - first + 1 != sel.len() {
+            return None;
+        }
+        let segs = self.edl.segments();
+        Some((segs.get(first)?.start, segs.get(last)?.end))
+    }
+
+    /// Splits at both ends of the dragged range, which then is a part of its own (chosen).
+    pub(super) fn split_range(&mut self) {
+        let Some((a, b)) = self.parts.range else {
+            return;
+        };
+        if self.edl.split_range(a, b) {
+            self.select(vec![self.edl.segment_at((a + b) / 2.0)]);
+            self.parts.range = None;
+            self.changed();
+        }
+    }
+
     /// The range dragged on the strip, ends swapped when needed, exactly where it was dragged.
     /// A range too short to see is no range.
     pub(super) fn set_range(&mut self, a: f64, b: f64) {
@@ -724,5 +752,24 @@ mod tests {
         assert_eq!(k.parts.range, Some((10.0, 19.95)));
         k.set_range_edge(1, 10.05);
         assert_eq!(k.parts.range, Some((10.05, 19.95)));
+    }
+
+    #[test]
+    fn the_tools_act_on_the_range_or_on_parts_side_by_side() {
+        let mut e = editor();
+        assert_eq!(e.tool_span(), None);
+        e.set_range(10.0, 20.0);
+        assert_eq!(e.tool_span(), Some((10.0, 20.0)));
+        // Split at both ends: the range is a part of its own, chosen.
+        e.split_range();
+        assert_eq!(e.parts.range, None);
+        assert_eq!(e.tool_span(), Some((10.0, 20.0)));
+        assert_eq!(e.edl.undo_steps(), 1);
+        // Parts side by side make one span; parts apart make none.
+        e.edl.split(30.0);
+        e.select(vec![1, 2]);
+        assert_eq!(e.tool_span(), Some((10.0, 30.0)));
+        e.select(vec![0, 2]);
+        assert_eq!(e.tool_span(), None);
     }
 }
