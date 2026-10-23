@@ -1727,13 +1727,14 @@ component EditStrip inherits Rectangle {
                 }
                 root.choosing = e.modifiers.control || e.modifiers.meta || e.modifiers.shift;
                 root.drag = root.choosing ? 0 : self.mouse-y < 16px ? 1 : 2;
-                // Below the ruler a press chooses the part there and starts a range; only the
-                // ruler moves the playhead (a double click plays from the place).
+                // The ruler holds the video while the pointer is down and plays on when it is let
+                // go; anywhere else a press goes there and chooses the part (it starts a range
+                // too). A double click on the ruler plays from the place.
                 root.drag-from = root.drag == 2 ? SnapState.near(root.t-of(self.mouse-x), root.secs-per-px, -1, -1) : root.t-of(self.mouse-x);
                 if !root.choosing && self.mouse-y < 16px {
                     VideoEditState.ruler-press(root.t-of(self.mouse-x));
                 } else {
-                    VideoEditState.pick(root.t-of(self.mouse-x), e.modifiers.shift ? 2 : root.choosing ? 1 : 4);
+                    VideoEditState.pick(root.t-of(self.mouse-x), e.modifiers.shift ? 2 : root.choosing ? 1 : 0);
                 }
                 KeyFocus.focus();
             }
@@ -2383,16 +2384,30 @@ export component EditPanel inherits Rectangle {
         height: clamp(root.lane-rows * strip.track-h - strip.scroll, 0px, strip.tracks-h);
         clip: true;
         // The wheel over these rows scrolls the tracks too (the lanes pass it on). A press on
-        // their empty part lets go of what was chosen (the playhead stays); the bars take their own presses.
+        // their empty part goes there and lets go of what was chosen, and a drag moves the
+        // playhead, as on the other rows; the bars take their own presses.
         lanes-ta := TouchArea {
+            property <bool> moved-since-press;
             function t-at() -> float {
                 return VideoEditState.view-start + clamp(self.mouse-x / max(1px, self.width), 0, 1) * max(0.001, VideoEditState.view-end - VideoEditState.view-start);
             }
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    // Empty room beside the bars: lets go of what was chosen; the playhead stays.
-                    VideoEditState.pick(self.t-at(), 4);
+                    // Empty room beside the bars: goes there and lets go of what was chosen.
+                    self.moved-since-press = false;
+                    VideoEditState.pick(self.t-at(), 0);
                     KeyFocus.focus();
+                }
+                // A drag moved the picture by keyframes (seconds apart): it ends exactly where
+                // the pointer was let go.
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.moved-since-press {
+                    VideoEditState.pick(self.t-at(), 0);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    self.moved-since-press = true;
+                    VideoEditState.scrub(self.t-at());
                 }
             }
             scroll-event(e) => {

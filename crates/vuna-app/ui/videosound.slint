@@ -261,6 +261,8 @@ export global VideoSoundState {
     callback clip-press(int, int, float);
     callback clip-drag(float, int);
     callback clip-release();
+    // A click on a clip that did not drag: the playhead goes to the place (seconds).
+    callback go-to(float);
     // The volume popover of the original sound (0), a clip (1) or a track (2) with this id.
     callback show-volume(int, int);
     // The sound fixes of the popover's sound (the original or a clip).
@@ -579,6 +581,7 @@ component ClipBox inherits Rectangle {
     in property <length> track-h;
     property <length> grab: min(8px, self.width / 4);
     property <length> press-x;
+    property <float> press-t;
     property <int> edge;
     property <bool> wide: self.width >= 30px;
     border-radius: Theme.radius-tiny;
@@ -607,6 +610,7 @@ component ClipBox inherits Rectangle {
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.press-x = self.absolute-position.x + self.mouse-x;
+                root.press-t = root.item.start + self.mouse-x / 1px * root.secs-per-px;
                 root.edge = self.mouse-x < root.grab ? 1 : self.mouse-x > root.width - root.grab ? 2 : 0;
                 VideoSoundState.clip-press(root.item.id, root.edge, 0);
                 KeyFocus.focus();
@@ -615,6 +619,10 @@ component ClipBox inherits Rectangle {
             // it): the drag ends either way, so it never stays half done.
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel {
                 VideoSoundState.clip-release();
+                // A click that did not drag goes to the place clicked, as on the other rows.
+                if e.kind == PointerEventKind.up && root.edge == 0 && abs(self.absolute-position.x + self.mouse-x - root.press-x) < 3px {
+                    VideoSoundState.go-to(root.press-t);
+                }
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 // Its volume, next to the pointer.
