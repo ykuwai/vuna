@@ -1002,8 +1002,7 @@ export component VolumePopover inherits PopupSurface {
     property <length> track-len: self.zone-h - 16px;
     function pct-at(y: length) -> float {
         let p = clamp(round(200 * (1 - (y - 8px) / max(1px, root.track-len))), 0, 200);
-        // A hair either side of 100% is 100%.
-        return abs(p - 100) <= 2 ? 100 : p;
+        return p;
     }
     function y-of(p: float) -> length {
         return 8px + root.track-len * (1 - clamp(p, 0, 200) / 200);

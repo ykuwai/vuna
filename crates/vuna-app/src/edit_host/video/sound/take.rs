@@ -62,6 +62,7 @@ pub(in crate::edit_host::video) fn finish_take(e: &mut Editor, ended: Ended) -> 
     let mut rewind = None;
     e.sound.record = None;
     e.sound.ticker = None;
+    let take_track = e.sound.take_track.take();
     match ended {
         Ended::Clip {
             clip,
@@ -69,7 +70,7 @@ pub(in crate::edit_host::video) fn finish_take(e: &mut Editor, ended: Ended) -> 
             gaps,
         } => {
             // On the armed track, else the first track free over it, else a new one.
-            let (mut id, armed) = (0, e.sound.armed);
+            let (mut id, armed) = (0, e.sound.armed.or(take_track));
             e.edl.edit_audio(|a| {
                 id = a.place(clip, armed);
                 true
@@ -106,6 +107,14 @@ pub(in crate::edit_host::video) fn finish_take(e: &mut Editor, ended: Ended) -> 
             };
             e.sound.say(message_for(&err), detail)
         }
+    }
+    // The track made for the take stays only with a clip on it.
+    if let Some(track) = take_track
+        && !e.edl.audio().clips.iter().any(|c| c.track == track)
+        && e.edl.untracked().audio.remove_track(track)
+    {
+        e.version += 1;
+        e.sound.stamp += 1;
     }
     e.pushed.forget();
     rewind

@@ -79,6 +79,7 @@ export { MaskState } from "masks.slint";
 export { SoundFxState } from "soundfx.slint";
 export { TransitionState } from "transition.slint";
 export { LaneState } from "videolanes.slint";
+import { SnapState } from "snap.slint";
 export { SnapState } from "snap.slint";
 export { OverlayState } from "overlays.slint";
 export { LaneBar, PictureBox } from "videolanes.slint";
@@ -669,6 +670,7 @@ export component AppWindow inherits Window {
     keys := FocusScope {
         // The photo editor's 比較 lasts while its key is held.
         key-released(e) => {
+            SnapState.off = e.modifiers.alt;
             if e.text == root.last-key-text {
                 root.key-up-count += 1;
             }
@@ -680,6 +682,7 @@ export component AppWindow inherits Window {
             reject
         }
         key-pressed(e) => {
+            SnapState.off = e.modifiers.alt;
             TipState.hide();
             root.key-repeat = e.repeat;
             if !e.repeat {

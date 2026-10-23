@@ -94,11 +94,21 @@ pub(super) fn move_by(start: f64, end: f64, secs_per_px: f64, kind: i32, id: i64
 /// Connects the window's questions.
 pub(super) fn wire(ui: &AppWindow) {
     let st = ui.global::<SnapState>();
-    st.on_near(|t, spp, kind, id| {
+    // Alt held: nothing stops on anything.
+    let weak = ui.as_weak();
+    let off = move || weak.upgrade().is_some_and(|ui| ui.global::<SnapState>().get_off());
+    let is_off = off.clone();
+    st.on_near(move |t, spp, kind, id| {
         let t = f64::from(t);
+        if is_off() {
+            return t as f32;
+        }
         near(t, f64::from(spp), kind, i64::from(id)).unwrap_or(t) as f32
     });
-    st.on_move_by(|s, e, spp, kind, id| {
+    st.on_move_by(move |s, e, spp, kind, id| {
+        if off() {
+            return 0.0;
+        }
         move_by(f64::from(s), f64::from(e), f64::from(spp), kind, i64::from(id)) as f32
     });
 }
