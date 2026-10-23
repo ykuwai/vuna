@@ -463,6 +463,23 @@ export component DetailList inherits VerticalLayout {
     in property <int> sort-index;
     callback open(int);
     callback menu(int, length, length);
+    // The rows in view, as the page's first row and the one after the last (the pictures of
+    // photos are made for those, as the grid's are for its tiles).
+    in property <length> view-top;
+    in property <length> view-height;
+    callback rows-seen(int, int);
+    property <length> above: root.view-top - rows.absolute-position.y;
+    property <int> seen-first: root.first > 0 ? 0 : clamp(floor(root.above / root.row-h), 0, root.count);
+    property <int> seen-end: root.first > 0 ? 0 : clamp(ceil((root.above + root.view-height) / root.row-h), 0, root.count);
+    changed seen-first => {
+        root.rows-seen(root.seen-first, root.seen-end);
+    }
+    changed seen-end => {
+        root.rows-seen(root.seen-first, root.seen-end);
+    }
+    changed count => {
+        root.rows-seen(root.seen-first, root.seen-end);
+    }
     // The keyboard focus moved (see TileFocus): where the focused row is, for the page to
     // scroll to.
     callback reveal(length, length);
@@ -594,6 +611,7 @@ export component DetailList inherits VerticalLayout {
 
     // Rust walks over the rows with the arrow keys as over a single column of cards.
     init => {
+        root.rows-seen(root.seen-first, root.seen-end);
         TileFocus.columns = 1;
         TileFocus.row-pitch = root.row-h;
     }

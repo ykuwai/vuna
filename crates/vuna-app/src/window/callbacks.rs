@@ -380,6 +380,12 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         latest.set((width, above, height));
         place_grid(&a, &latest);
     });
+    // The list's rows in view: the pictures of its photos are asked for.
+    let a = app.clone();
+    ui.on_list_visible(move |first, end| {
+        let (first, end) = (first.max(0) as usize, end.max(0) as usize);
+        when_free(&a, Rc::new(move |app| app.list_visible(first, end)));
+    });
     // The tiles of the grid glide to their new places: one step per frame while they do.
     let a = app.clone();
     ui.on_photo_anim(move || {
