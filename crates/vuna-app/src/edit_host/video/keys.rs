@@ -331,6 +331,25 @@ impl App {
         self.video_edit_sync();
     }
 
+    /// A click on a bar or a clip: the playhead goes to the place, and a result that plays
+    /// plays on from it.
+    pub(super) fn video_edit_go_to(&mut self, t: f64) {
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        if e.sound.recording() {
+            return;
+        }
+        let t = t.clamp(0.0, e.edl.duration());
+        e.expect_at(t);
+        if e.preview.on {
+            e.preview.seek = None;
+            e.preview.since = Some((Instant::now(), true));
+        }
+        self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
+        self.video_edit_sync();
+    }
+
     /// A double click on the ruler: goes there and plays the result from it.
     pub(super) fn video_edit_play_at(&mut self, t: f64) {
         self.video_edit_pick(t, 0);

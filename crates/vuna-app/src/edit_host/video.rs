@@ -1084,6 +1084,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<VideoEditState>();
     on!(app, ui.on_toggle_edit, |a| a.video_edit_toggle());
     on!(app, st.on_close, |a| a.video_edit_close());
+    let sound = ui.global::<crate::VideoSoundState>();
+    on!(app, sound.on_go_to, |a, t| a.video_edit_go_to(f64::from(t)));
     on!(app, st.on_ruler_press, |a, t| a.video_edit_ruler_press(f64::from(t)));
     on!(app, st.on_ruler_release, |a, t| a.video_edit_ruler_release(f64::from(t)));
     on!(app, st.on_play_at, |a, t| a.video_edit_play_at(f64::from(t)));

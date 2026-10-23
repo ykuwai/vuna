@@ -453,7 +453,11 @@ impl App {
             Goes::Start => Some(start),
             Goes::To(t) => Some(t.clamp(start, (end - e.frame * 0.5).max(start))),
         };
-        let seek = target.filter(|_| !(start..end).contains(&position) && start < e.edl.duration());
+        // A click on the bar (`To`) goes to the place clicked; a box chosen on the picture goes
+        // to the bar only when the playhead is outside it.
+        let click = matches!(at, Goes::To(_));
+        let seek = target
+            .filter(|_| (click || !(start..end).contains(&position)) && start < e.edl.duration());
         e.choose(kind, Some(id));
         if let Some(t) = seek {
             self.apply(vuna_core::PlayerCommand::Seek(
