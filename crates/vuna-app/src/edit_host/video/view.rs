@@ -172,7 +172,9 @@ pub(super) fn push_wave(e: &mut Editor, ui: &AppWindow) {
         e.strip.view.0.to_bits(),
         e.strip.view.1.to_bits(),
         e.strip.px as u64,
-        super::sound::regions_key(regions),
+        super::sound::regions_key(regions)
+            .wrapping_mul(1_000_003)
+            .wrapping_add(e.edl.audio().original.gain_db.to_bits()),
     );
     if !e.strip.wave.pushed.changed(key) {
         return;
@@ -182,7 +184,10 @@ pub(super) fn push_wave(e: &mut Editor, ui: &AppWindow) {
             // A bar every 2 px: the finer the peaks (a hundred a second), the more of them show.
             let n = ((e.strip.px / 2.0) as usize).clamp(50, 1600);
             let mut bars = p.bars(e.strip.view.0, e.strip.view.1, n);
-            // As loud as the parts turned down or up make it, none where it is muted.
+            // As loud as the lane's volume makes it (the bars grow and shrink with the slider),
+            // then as the parts turned down or up make it, none where it is muted.
+            let gain = vuna_videoedit::audio::db_to_percent(e.edl.audio().original.gain_db) as f32 / 100.0;
+            bars.iter_mut().for_each(|v| *v = (*v * gain).min(1.0));
             super::sound::under_regions(&mut bars, e.strip.view, regions, 1.0);
             bars
         }

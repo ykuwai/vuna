@@ -29,7 +29,7 @@ impl Editor {
     /// The speed of the dragged range: 1 where nothing is set, the part's speed when the range
     /// lies in one part (or is exactly it), 0 when it holds several speeds.
     pub(super) fn range_speed(&self) -> f64 {
-        let Some((a, b)) = self.parts.range else {
+        let Some((a, b)) = self.tool_span() else {
             return 1.0;
         };
         let pieces = vuna_videoedit::speed::split(&[(a, b)], self.edl.speeds());
@@ -41,7 +41,7 @@ impl Editor {
 
     /// Plays the dragged range at `factor` (1 puts it back to normal), as one undo step.
     pub(super) fn set_range_speed(&mut self, factor: f64) {
-        let Some((a, b)) = self.parts.range else {
+        let Some((a, b)) = self.tool_span() else {
             return;
         };
         if self.edl.set_speed(a, b, factor) {
@@ -57,6 +57,16 @@ impl App {
             && !e.exporting()
         {
             e.set_range_speed(f64::from(factor));
+        }
+        self.video_edit_sync();
+    }
+
+    pub(super) fn video_edit_split_range(&mut self) {
+        if let Some(e) = self.front_editor_mut()
+            && !e.sound.recording()
+            && !e.exporting()
+        {
+            e.split_range();
         }
         self.video_edit_sync();
     }
