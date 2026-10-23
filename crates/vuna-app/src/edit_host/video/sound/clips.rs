@@ -128,6 +128,24 @@ impl Editor {
                 return;
             };
             let by = t - d.from;
+            // An end (or the clip) stops on the playhead, a cut or an end of another bar.
+            let spp = (e.strip.view.1 - e.strip.view.0) / e.strip.px.max(1.0);
+            let id = d.id as i64;
+            let by = match d.edge {
+                1 => super::super::snap::near(d.start + by, spp, super::super::snap::CLIP, id)
+                    .map_or(by, |p| p - d.start),
+                2 => super::super::snap::near(d.end + by, spp, super::super::snap::CLIP, id)
+                    .map_or(by, |p| p - d.end),
+                _ => {
+                    by + super::super::snap::move_by(
+                        d.at + by,
+                        d.end + by,
+                        spp,
+                        super::super::snap::CLIP,
+                        id,
+                    )
+                }
+            };
             let current = e.edl.audio().clip(d.id).map(|c| c.track);
             let wanted = if d.edge == 0 && row >= 0 {
                 let rows = &e.edl.audio().tracks;

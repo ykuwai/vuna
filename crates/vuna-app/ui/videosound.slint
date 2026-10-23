@@ -14,6 +14,7 @@ import { PopupSurface, CheckRow, Select } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
 import { Inspector } from "videolanes.slint";
 import { TailChoice, Hatched } from "videotail.slint";
+import { SnapState } from "snap.slint";
 
 // A stretch of the timeline, seconds of the source.
 export struct ClipSpan {
@@ -345,8 +346,9 @@ export component RegionBand inherits Rectangle {
     property <int> mode;
     property <length> press-x;
     property <length> dx;
-    property <float> s: root.region.start + (root.mode == 1 ? root.dx / max(1px, root.lane-w) * root.span : 0);
-    property <float> e: root.region.end + (root.mode == 2 ? root.dx / max(1px, root.lane-w) * root.span : 0);
+    property <float> spp: root.span / max(1, root.lane-w / 1px);
+    property <float> s: root.mode == 1 ? SnapState.near(root.region.start + root.dx / max(1px, root.lane-w) * root.span, root.spp, -1, -1) : root.region.start;
+    property <float> e: root.mode == 2 ? SnapState.near(root.region.end + root.dx / max(1px, root.lane-w) * root.span, root.spp, -1, -1) : root.region.end;
     function x-of(t: float) -> length {
         return (t - root.view-start) / max(0.001, root.span) * root.lane-w;
     }

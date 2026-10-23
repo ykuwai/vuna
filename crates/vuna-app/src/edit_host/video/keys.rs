@@ -288,9 +288,18 @@ impl App {
         self.video_edit_sync();
     }
 
+    /// A double click below the ruler: goes there and plays the result from it.
+    pub(super) fn video_edit_play_at(&mut self, t: f64) {
+        self.video_edit_pick(t, 0);
+        if self.front_editor().is_some_and(|e| !e.preview.on) {
+            self.video_edit_play_result();
+        }
+    }
+
     /// A press on the strip. `mode` 0 chooses the segment there and goes there, 1 (Ctrl or
     /// Command) adds it to or takes it out of the choice, 2 (Shift) chooses everything from the
-    /// last one chosen to it. The last two leave the playhead where it is.
+    /// last one chosen to it. The last two leave the playhead where it is, as 4 does (a press
+    /// below the ruler: the part there is chosen, nothing moves, a result playing plays on).
     pub(super) fn video_edit_pick(&mut self, t: f64, mode: i32) {
         let Some(e) = self.front_editor_mut() else {
             return;
@@ -315,7 +324,7 @@ impl App {
         e.parts.range = range;
         e.sound.volume = None;
         // Going to a place while the result plays goes on playing the result from there.
-        let keep_previewing = e.preview.on && (mode == 0 || mode == 3);
+        let keep_previewing = e.preview.on && matches!(mode, 0 | 3 | 4);
         match mode {
             1 => {
                 match e.parts.selected.binary_search(&i) {
@@ -340,7 +349,7 @@ impl App {
             _ => e.select(vec![i]),
         }
         e.preview.on = keep_previewing;
-        if keep_previewing {
+        if keep_previewing && mode != 4 {
             // The playing check starts over: the seek is no pause.
             e.preview.seek = None;
             e.preview.since = Some((Instant::now(), true));

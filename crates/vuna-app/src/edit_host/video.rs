@@ -41,6 +41,7 @@ mod record;
 /// The clips under the picture, the take's controls, hearing the edited sound.
 mod sound;
 /// The time after the end of the video while a clip runs on.
+mod snap;
 mod speed;
 mod tail;
 mod transition;
@@ -947,6 +948,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     }
     let st = ui.global::<VideoEditState>();
     st.set_position(position as f32);
+    snap::refresh(e, position);
     // A write that failed (a read-only folder, a name too long) is said while it lasts.
     let save_error = e
         .store
@@ -1052,9 +1054,11 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
 
 /// Connects the editor's callbacks of a window.
 pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    snap::wire(ui);
     let st = ui.global::<VideoEditState>();
     on!(app, ui.on_toggle_edit, |a| a.video_edit_toggle());
     on!(app, st.on_close, |a| a.video_edit_close());
+    on!(app, st.on_play_at, |a, t| a.video_edit_play_at(f64::from(t)));
     on!(app, st.on_split, |a| a.video_edit_key(EditKey::Split));
     on!(app, st.on_split_range, |a| a.video_edit_split_range());
     on!(app, st.on_toggle_selected, |a| a
