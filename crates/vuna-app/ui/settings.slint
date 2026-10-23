@@ -117,7 +117,7 @@ component SwitchRow inherits Rectangle {
 
 export component SettingsMenu inherits Rectangle {
     in property <bool> open;
-    in-out property <int> page;       // 0 = main, 1 = speed, 2 = audio, 3 = subtitles, 4 = the devices to play on, 5 = the editor's held-period speed
+    in-out property <int> page;       // 0 = main, 1 = speed, 2 = audio, 3 = subtitles, 4 = the devices to play on, 5 = the speed of a held period or comma
     in property <string> speed-value;
     in property <string> audio-value;
     in property <string> subtitle-value;
@@ -125,7 +125,7 @@ export component SettingsMenu inherits Rectangle {
     in property <[MenuItem]> audio-tracks;
     in property <[MenuItem]> subtitle-tracks;
     in property <bool> loop-file;
-    // The video editor is open: a row for the speed a held period plays at (page 5).
+    // A row for the speed a held period or comma plays at (page 5).
     in property <bool> hold-available;
     in property <string> hold-value;
     in property <[MenuItem]> hold-speeds;
@@ -133,7 +133,7 @@ export component SettingsMenu inherits Rectangle {
     callback pick(int, int);          // page, index
 
     property <[MenuItem]> choices: root.page == 1 ? root.speeds : root.page == 2 ? root.audio-tracks : root.page == 5 ? root.hold-speeds : root.subtitle-tracks;
-    property <string> title: root.page == 1 ? @tr("Playback speed") : root.page == 2 ? @tr("Audio") : root.page == 5 ? @tr("Speed while . is held") : @tr("Subtitles");
+    property <string> title: root.page == 1 ? @tr("Playback speed") : root.page == 2 ? @tr("Audio") : root.page == 5 ? @tr("Speed while . or , is held") : @tr("Subtitles");
 
     // The list of devices is on screen: Rust looks for devices only while it is.
     property <bool> cast-shown: root.open && root.page == 4;
@@ -187,10 +187,10 @@ export component SettingsMenu inherits Rectangle {
                     root.page = 3;
                 }
             }
-            // In the video editor: how fast a held period (frame step) plays.
+            // How fast a held period plays on, and a held comma plays back (the frame steps).
             if root.hold-available: MainRow {
                 icon: Icons.speed;
-                label: @tr("Speed while . is held");
+                label: @tr("Speed while . or , is held");
                 value: root.hold-value;
                 clicked => {
                     root.page = 5;

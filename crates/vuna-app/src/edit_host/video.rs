@@ -157,6 +157,11 @@ struct Editor {
     /// back to its start within moments of that (a player that was woken or loaded again) is
     /// taken back to the place it was at.
     entered: Option<(f64, bool, Instant)>,
+    /// Where a seek by key (the arrows) was sent: the playhead shows it until the player reports
+    /// the place (while it decodes up to the frame it may show the keyframe before it).
+    expected: Option<(f64, Instant)>,
+    /// The playhead as the strip last followed it: a move of it scrolls the strip to it.
+    followed: f64,
     /// A `.` held down plays the video on; the count of key releases at the last frame-step press
     /// tells a held key from a new press.
     hold: Option<hold::Holding>,
@@ -329,6 +334,8 @@ impl Editor {
             parts: Parts::default(),
             preview: Preview::default(),
             entered: None,
+            expected: None,
+            followed: -1.0,
             hold: None,
             step_ups: None,
             edl,
@@ -473,6 +480,11 @@ impl Editor {
             return (None, true);
         }
         (None, false)
+    }
+
+    /// A seek by key was sent to `t`: the playhead shows it at once.
+    pub(super) fn expect_at(&mut self, t: f64) {
+        self.expected = Some((t.clamp(0.0, self.edl.duration()), Instant::now()));
     }
 
     /// Undo: the last change of the cuts, the sound, the tracks, the overlays or the masks (one
@@ -911,9 +923,22 @@ impl App {
             pause = true;
             seek = seek.or(e.parts.range.map(|r| r.1));
         }
-        if !paused || e.sound.recording() {
+        // A seek by key shows its target until the player is there (a long-GOP video reports
+        // the keyframe before the frame meanwhile, which showed as a jolt).
+        let position = match e.expected {
+            Some((t, at)) if paused && (position - t).abs() > 0.05 && at.elapsed() < Duration::from_millis(1500) => t,
+            Some(_) => {
+                e.expected = None;
+                position
+            }
+            None => position,
+        };
+        // The strip scrolls to a playhead that moved out of view, also when it is paused (the
+        // arrows); one left alone does not pull the view back from where it was scrolled.
+        if !paused || e.sound.recording() || (position - e.followed).abs() > 1e-6 {
             e.follow(position);
         }
+        e.followed = position;
         let window_open = !state.get_open();
         if window_open {
             tracks::reset_ui(&ui);
@@ -984,6 +1009,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     // shows (cheap, `ChapterThumbs` keeps the images it made).
     push_frames(e, ui);
     push_wave(e, ui);
+    view::push_ticks(e, ui);
     sound::push(e, ui, !same);
     if same {
         return;
@@ -1058,6 +1084,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<VideoEditState>();
     on!(app, ui.on_toggle_edit, |a| a.video_edit_toggle());
     on!(app, st.on_close, |a| a.video_edit_close());
+    on!(app, st.on_ruler_press, |a, t| a.video_edit_ruler_press(f64::from(t)));
+    on!(app, st.on_ruler_release, |a, t| a.video_edit_ruler_release(f64::from(t)));
     on!(app, st.on_play_at, |a, t| a.video_edit_play_at(f64::from(t)));
     on!(app, st.on_split, |a| a.video_edit_key(EditKey::Split));
     on!(app, st.on_split_range, |a| a.video_edit_split_range());

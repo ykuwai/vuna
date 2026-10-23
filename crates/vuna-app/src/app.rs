@@ -172,6 +172,7 @@ pub struct App {
     /// press (see `holdplay`).
     play_hold: Option<holdplay::PlayHold>,
     play_hold_ups: Option<i32>,
+    play_hold_timer: slint::Timer,
     /// Whether the last press of the previous button restarted the video (`vuna_core::previous`).
     previous_memo: std::cell::RefCell<vuna_core::PreviousMemo>,
     /// The hold the ring beside the end hint last swept for, and the counter the window sees.
@@ -422,6 +423,7 @@ impl App {
             end_press_mark: 0,
             play_hold: None,
             play_hold_ups: None,
+            play_hold_timer: slint::Timer::default(),
             previous_memo: Default::default(),
             end_ring_key: None,
             end_ring_seq: 0,

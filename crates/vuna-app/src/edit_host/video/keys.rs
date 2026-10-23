@@ -288,7 +288,50 @@ impl App {
         self.video_edit_sync();
     }
 
-    /// A double click below the ruler: goes there and plays the result from it.
+    /// A press on the time ruler: the part there is chosen, and the playhead follows the pointer
+    /// as the player's seek bar does: a video that plays is held while the pointer is down and
+    /// plays on from where it is let go (`ruler_release`).
+    pub(super) fn video_edit_ruler_press(&mut self, t: f64) {
+        let past_end = self
+            .front_editor()
+            .is_some_and(|e| t > e.edl.duration() || e.sound.recording());
+        if past_end {
+            self.video_edit_pick(t, 0);
+            return;
+        }
+        self.video_edit_pick(t, 4);
+        if let Some(e) = self.front_editor_mut() {
+            // The pause of the hold is no end of the preview.
+            if e.preview.on {
+                e.preview.seek = None;
+                e.preview.since = Some((Instant::now(), false));
+            }
+        }
+        let t = t.clamp(0.0, self.front_editor().map_or(t, |e| e.edl.duration()));
+        if let Some(e) = self.front_editor_mut() {
+            e.expect_at(t);
+        }
+        self.tab().scrub_begin(t);
+        self.video_edit_sync();
+    }
+
+    /// The pointer let go of the ruler at `t`: the playhead stays there, and the video plays on
+    /// if it played before the press.
+    pub(super) fn video_edit_ruler_release(&mut self, t: f64) {
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        let t = t.clamp(0.0, e.edl.duration());
+        e.expect_at(t);
+        if e.preview.on {
+            e.preview.seek = None;
+            e.preview.since = Some((Instant::now(), false));
+        }
+        self.tab().scrub_end(Some(t));
+        self.video_edit_sync();
+    }
+
+    /// A double click on the ruler: goes there and plays the result from it.
     pub(super) fn video_edit_play_at(&mut self, t: f64) {
         self.video_edit_pick(t, 0);
         if self.front_editor().is_some_and(|e| !e.preview.on) {
@@ -356,6 +399,9 @@ impl App {
         }
         e.pushed.forget();
         if mode == 0 || mode == 3 {
+            if let Some(e) = self.front_editor_mut() {
+                e.expect_at(t);
+            }
             self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
         }
         self.video_edit_sync();

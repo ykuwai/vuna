@@ -4984,8 +4984,8 @@ msgid "Loop"
 msgstr "ループ再生"
 
 msgctxt "SettingsMenu"
-msgid "Speed while . is held"
-msgstr "「.」長押しの再生速度"
+msgid "Speed while . or , is held"
+msgstr "「.」「,」長押しの再生速度"
 
 msgctxt "ContextMenu"
 msgid "Loop"
@@ -5800,8 +5800,12 @@ msgid "Zoom in on this part of the picture"
 msgstr "この部分を拡大する"
 
 msgctxt "MaskInspector"
-msgid "The picture is magnified to fill the box. Move or resize the box at another moment to pan and zoom between the two."
-msgstr "枠の中が画面いっぱいに拡大されます。別の時点で枠を動かしたり大きさを変えたりすると、その間で移動・拡大縮小します。"
+msgid "Zoom in on part of the picture"
+msgstr "映像の一部を拡大します"
+
+msgctxt "MaskInspector"
+msgid "1. Drag the box on the picture to the part to magnify. The smaller the box, the more it is magnified.\n2. Go to another moment inside the bar and move the box again: the picture moves smoothly between the two places.\n3. The magnified picture shows in the exported video, not in this preview."
+msgstr "1. 映像の上の枠を、拡大したい部分へドラッグします。枠が小さいほど大きく拡大されます。\n2. バーの中の別の時刻へ移って枠をもう一度動かすと、2つの位置の間をなめらかに動きます。\n3. 拡大した映像は書き出したときに反映されます。このプレビューには出ません。"
 
 msgctxt "MaskInspector"
 msgid "Copy this mask (paste it at the playhead with Ctrl or Cmd and V)"
@@ -6403,7 +6407,7 @@ msgstr "映像の一部を拡大する"
 
 msgctxt "EditPanel"
 msgid "Transition between parts"
-msgstr "パーツのつなぎ目の効果"
+msgstr "トランジション"
 
 
 msgctxt "RecordChip"
@@ -7167,7 +7171,7 @@ msgstr "この時間をかけて音が小さくなり、無音になります。
 
 msgctxt "TransitionPanel"
 msgid "Transition between parts"
-msgstr "パーツのつなぎ目の効果"
+msgstr "トランジション"
 
 msgctxt "TransitionPanel"
 msgid "Close"
@@ -7244,3 +7248,7 @@ msgstr " 秒"
 msgctxt "TransitionPanel"
 msgid "The result gets shorter by the length at each join. A part shorter than twice the length gets a shorter effect."
 msgstr "つなぎ目ごとに、この長さだけ全体が短くなります。長さの2倍より短いパーツでは、効果が短くなります。"
+
+msgctxt "MaskOverlay"
+msgid "This part is magnified"
+msgstr "ここが拡大されます"

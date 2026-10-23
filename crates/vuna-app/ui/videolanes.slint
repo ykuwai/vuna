@@ -281,6 +281,8 @@ export component PictureBoxes inherits Rectangle {
     in property <float> aspect: 1.7778;
     // The chosen one's outline and handles.
     in property <color> edge: Theme.accent;
+    // What the chosen box is for, said on it (empty: nothing).
+    in property <string> label;
     // Off while a click on the picture means something else (the masks' colour picker).
     in property <bool> enabled: true;
     // The picture inside the video's place: fitted, centred.
@@ -329,6 +331,23 @@ export component PictureBoxes inherits Rectangle {
         y: root.py + min(self.top, self.bottom);
         width: max(6px, abs(self.right - self.left));
         height: max(6px, abs(self.bottom - self.top));
+
+        if b.selected && root.label != "": Rectangle {
+            x: 4px;
+            y: 4px;
+            width: min(box-label.preferred-width + 12px, parent.width - 8px);
+            height: 18px;
+            border-radius: 9px;
+            background: root.edge;
+            clip: true;
+            box-label := Text {
+                x: 6px;
+                text: root.label;
+                color: Theme.on-accent-bright;
+                font-size: Theme.font-caption;
+                vertical-alignment: center;
+            }
+        }
 
         function start(m: int, x: length, y: length, shift: bool) {
             self.id0 = b.id;

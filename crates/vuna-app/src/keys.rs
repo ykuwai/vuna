@@ -409,7 +409,7 @@ fn perform(app: &mut App, action: Action) {
         A::AudioTrackNext => app.cycle_audio_with_bezel(),
         // In the video editor the frame steps also end a preview (the editor's own step).
         A::FrameBack if app.video_editing() => {
-            if !app.video_edit_hold_press(false) {
+            if !app.video_edit_hold_press(false) && !app.hold_play_press(false) {
                 app.video_edit_key(EditKey::FramePrev)
             }
         }

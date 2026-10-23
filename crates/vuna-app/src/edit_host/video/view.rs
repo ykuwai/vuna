@@ -24,6 +24,8 @@ pub(super) struct Strip {
     /// stopped when the editor goes. Nothing is shown (and nothing said) when there is no audio
     /// or no ffmpeg.
     pub(super) wave: Wave,
+    /// What the time ruler was last given: the view and the strip's width.
+    pub(super) ticks: Last<(u64, u64, u64)>,
 }
 
 impl Strip {
@@ -38,6 +40,7 @@ impl Strip {
             thumbs_width: 0,
             thumbs_prev: None,
             wave: Wave::default(),
+            ticks: Last::default(),
         }
     }
 }
@@ -104,6 +107,67 @@ pub(super) fn nice_step(raw: f64) -> f64 {
         600.0, 900.0, 1200.0, 1800.0, 3600.0, 7200.0,
     ];
     STEPS.iter().copied().find(|s| *s >= raw).unwrap_or(raw)
+}
+
+/// The marks of the time ruler for the view `(a, b)` over `px` pixels: a labelled mark every
+/// round step (at least ~80 px apart), and a small one halfway between.
+pub(super) fn ruler_ticks(view: (f64, f64), px: f64) -> Vec<(f64, String)> {
+    let (a, b) = view;
+    let span = b - a;
+    if span <= 0.0 || px <= 0.0 {
+        return Vec::new();
+    }
+    let step = nice_step(span / (px / 80.0).max(1.0));
+    let mut out = Vec::new();
+    let first = (a / step).floor() as i64;
+    let last = (b / step).ceil() as i64;
+    for k in first..=last {
+        let t = k as f64 * step;
+        for (half, at) in [(false, t), (true, t + step / 2.0)] {
+            if at >= a - 1e-9 && at <= b + 1e-9 {
+                out.push((at, if half { String::new() } else { tick_label(at, step) }));
+            }
+        }
+    }
+    out
+}
+
+/// `t` as the ruler says it: m:ss, h:mm:ss from an hour, with tenths when the step is under a
+/// second.
+fn tick_label(t: f64, step: f64) -> String {
+    let t = t.max(0.0);
+    if step < 1.0 {
+        let tenths = (t * 10.0).round() as u64;
+        let (s, d) = (tenths / 10, tenths % 10);
+        return format!("{}:{:02}.{}", s / 60, s % 60, d);
+    }
+    let s = t.round() as u64;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// Gives the window the ruler's marks, when the view or the strip's width changed.
+pub(super) fn push_ticks(e: &mut Editor, ui: &AppWindow) {
+    let key = (
+        e.strip.view.0.to_bits(),
+        e.strip.view.1.to_bits(),
+        e.strip.px as u64,
+    );
+    if !e.strip.ticks.changed(key) {
+        return;
+    }
+    let ticks: Vec<crate::EditTick> = ruler_ticks(e.strip.view, e.strip.px)
+        .into_iter()
+        .map(|(t, label)| crate::EditTick {
+            t: t as f32,
+            label: label.into(),
+        })
+        .collect();
+    ui.global::<VideoEditState>()
+        .set_ticks(ModelRc::new(VecModel::from(ticks)));
 }
 
 /// The strip's frames: every tile of the view, with its picture once made.
@@ -311,7 +375,11 @@ impl App {
         if t > end && self.video_edit_tail_pick(t) {
             return;
         }
-        self.tab().scrub(t.clamp(0.0, end));
+        let t = t.clamp(0.0, end);
+        if let Some(e) = self.front_editor_mut() {
+            e.expect_at(t);
+        }
+        self.tab().scrub(t);
     }
 
     pub(super) fn video_edit_zoom(&mut self, factor: f64, anchor: f64) {
@@ -400,5 +468,29 @@ mod tests {
         assert_eq!(nice_step(11.0), 15.0);
         assert_eq!(nice_step(5000.0), 7200.0);
         assert_eq!(nice_step(9000.0), 9000.0);
+    }
+}
+
+#[cfg(test)]
+mod ruler_tests {
+    use super::*;
+
+    #[test]
+    fn the_ruler_marks_round_steps_with_small_marks_between() {
+        let t = ruler_ticks((0.0, 60.0), 800.0);
+        let big: Vec<_> = t.iter().filter(|x| !x.1.is_empty()).collect();
+        // 800 px / 80 px = 10 marks: a step of 10 s from the list.
+        assert_eq!(big.first().map(|x| x.1.as_str()), Some("0:00"));
+        assert_eq!(big.get(1).map(|x| x.1.as_str()), Some("0:10"));
+        assert!(t.iter().any(|x| x.1.is_empty() && (x.0 - 5.0).abs() < 1e-9));
+        assert_eq!(tick_label(3725.0, 5.0), "1:02:05");
+        assert_eq!(tick_label(2.5, 0.5), "0:02.5");
+    }
+
+    #[test]
+    fn a_zoomed_view_marks_inside_itself() {
+        let t = ruler_ticks((100.0, 104.0), 800.0);
+        assert!(t.iter().all(|x| x.0 >= 100.0 - 1e-9 && x.0 <= 104.0 + 1e-9));
+        assert!(!t.is_empty());
     }
 }

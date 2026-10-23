@@ -57,6 +57,7 @@ export component MaskOverlay inherits Rectangle {
         boxes: MaskState.boxes;
         aspect: MaskState.aspect;
         enabled: !MaskState.picking;
+        label: MaskState.kind == 3 ? @tr("This part is magnified") : "";
         kind: 0;
     }
     if MaskState.picking: TouchArea {
@@ -89,8 +90,21 @@ export component MaskOverlay inherits Rectangle {
 
 // The chosen mask's panel, above the band: its style, its shape, how strong it is or its colour.
 export component MaskInspector inherits Inspector {
+    // A zoom is no mask: only its steps, to copy or remove it.
+    if MaskState.kind == 3: Text {
+        text: @tr("Zoom in on part of the picture");
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+    }
+    if MaskState.kind == 3: Text {
+        text: @tr("1. Drag the box on the picture to the part to magnify. The smaller the box, the more it is magnified.\n2. Go to another moment inside the bar and move the box again: the picture moves smoothly between the two places.\n3. The magnified picture shows in the exported video, not in this preview.");
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
     ChoiceRow {
-        Choices {
+        if MaskState.kind != 3: Choices {
             items: [
                 { icon: Icons.mask-mosaic, tip: @tr("Mosaic") },
                 { icon: Icons.mask-blur, tip: @tr("Blur") },
@@ -114,7 +128,7 @@ export component MaskInspector inherits Inspector {
                 MaskState.set-shape(i);
             }
         }
-        ChoiceDivider { }
+        if MaskState.kind != 3: ChoiceDivider { }
         Choice {
             icon: Icons.copy;
             tip: @tr("Copy this mask (paste it at the playhead with Ctrl or Cmd and V)");
@@ -205,12 +219,6 @@ export component MaskInspector inherits Inspector {
             MaskState.set-opacity(v);
             KeyFocus.focus();
         }
-    }
-    if MaskState.kind == 3: Text {
-        text: @tr("The picture is magnified to fill the box. Move or resize the box at another moment to pan and zoom between the two.");
-        color: Theme.text-muted;
-        font-size: Theme.font-small;
-        wrap: word-wrap;
     }
     MotionRow {
         kind: 0;

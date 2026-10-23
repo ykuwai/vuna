@@ -88,3 +88,16 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_set_speed, |a, f| a.video_edit_set_speed(f));
     on!(app, st.on_pick_speed, |a, i| a.video_edit_pick_speed(i));
 }
+
+impl App {
+    /// A skip by `secs` in the editor: where it lands (from where the last skip was sent while
+    /// the player is on its way, else from the playhead). The playhead shows it at once.
+    pub fn video_edit_skip_target(&mut self, secs: f64) -> Option<f64> {
+        let position = self.state().position;
+        let e = self.front_editor_mut()?;
+        let base = e.expected.map_or(position, |(t, _)| t);
+        let target = (base + secs).clamp(0.0, e.edl.duration());
+        e.expect_at(target);
+        Some(target)
+    }
+}
