@@ -418,8 +418,12 @@ fn perform(app: &mut App, action: Action) {
                 app.video_edit_key(EditKey::FrameNext)
             }
         }
-        A::FrameBack => apply_in_front(app, PlayerCommand::FrameStep { forward: false }),
-        A::FrameForward => apply_in_front(app, PlayerCommand::FrameStep { forward: true }),
+        A::FrameBack | A::FrameForward => {
+            let forward = action == A::FrameForward;
+            if !app.hold_play_press(forward) {
+                apply_in_front(app, PlayerCommand::FrameStep { forward });
+            }
+        }
         A::SpeedDown => app.step_speed_with_bezel(false),
         A::SpeedUp => app.step_speed_with_bezel(true),
         A::SpeedNormal => app.normal_speed_with_bezel(),
