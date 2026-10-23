@@ -16,6 +16,7 @@ pub mod filters;
 mod flat;
 pub(crate) mod folder_tools;
 pub(crate) mod frames;
+mod holdplay;
 mod hover;
 mod keyfeedback;
 mod language;
@@ -167,6 +168,10 @@ pub struct App {
     /// The window's count of key releases when the last forward press at a video's end was
     /// taken; a press with the same count came from a key that is still down (see `endhold`).
     end_press_mark: i32,
+    /// A `.` held over a video of the viewer, and the window's count of key releases at its last
+    /// press (see `holdplay`).
+    play_hold: Option<holdplay::PlayHold>,
+    play_hold_ups: Option<i32>,
     /// Whether the last press of the previous button restarted the video (`vuna_core::previous`).
     previous_memo: std::cell::RefCell<vuna_core::PreviousMemo>,
     /// The hold the ring beside the end hint last swept for, and the counter the window sees.
@@ -415,6 +420,8 @@ impl App {
             input: Default::default(),
             last_input: Default::default(),
             end_press_mark: 0,
+            play_hold: None,
+            play_hold_ups: None,
             previous_memo: Default::default(),
             end_ring_key: None,
             end_ring_seq: 0,

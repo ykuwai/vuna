@@ -47,6 +47,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     ui.on_key_up(move || {
         if let Ok(mut app) = a.try_borrow_mut() {
             app.video_edit_key_up();
+            app.hold_play_end();
         }
     });
     // Command palette (Ctrl+K).
