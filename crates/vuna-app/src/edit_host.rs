@@ -30,10 +30,15 @@ mod photo;
 #[cfg(feature = "edit")]
 mod export;
 
+/// The sheet that joins the videos picked on a page.
+#[cfg(feature = "edit")]
+mod join;
+
 #[cfg(feature = "edit")]
 pub fn wire_photo_edit(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<crate::app::App>>) {
     photo::wire(ui, app);
     export::wire(ui, app);
+    join::wire(ui, app);
 }
 
 /// The photo editor and the export sheet of one window. Empty in a build without the `edit`
@@ -44,6 +49,8 @@ pub struct PhotoEditSlot {
     inner: photo::Slot,
     #[cfg(feature = "edit")]
     export: export::Slot,
+    #[cfg(feature = "edit")]
+    join: join::Slot,
 }
 
 /// Without the editor the window has no callbacks to connect.
@@ -126,6 +133,13 @@ impl crate::app::App {
         false
     }
     pub fn photo_export_escape(&mut self) -> bool {
+        false
+    }
+    pub(crate) fn join_open(&mut self, _inputs: Vec<std::path::PathBuf>) {}
+    pub fn join_showing(&self) -> bool {
+        false
+    }
+    pub fn join_escape(&mut self) -> bool {
         false
     }
 }
@@ -376,6 +390,7 @@ pub fn sync_features(ui: &AppWindow) {
     let features = ui.global::<crate::Features>();
     features.set_edit_available(any_edit_available());
     features.set_video_edit(video_edit_available());
+    features.set_video_join(video_join_available());
     features.set_photo_edit(photo_edit_available());
     features.set_photo_adjust(photo_edit_available() && edit_available(Feature::ImageAdjust));
     features
@@ -386,6 +401,11 @@ pub fn sync_features(ui: &AppWindow) {
 /// Whether the video editor can be opened: cutting and exporting are both allowed.
 pub fn video_edit_available() -> bool {
     edit_available(Feature::VideoTrim) && edit_available(Feature::VideoExport)
+}
+
+/// Whether the videos picked on a page can be joined into one.
+pub fn video_join_available() -> bool {
+    edit_available(Feature::VideoJoin)
 }
 
 /// Checks a licence key against the official public key and, if it is valid for this build's

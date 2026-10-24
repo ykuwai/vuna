@@ -65,6 +65,14 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         }
         return true;
     }
+    // The sheet that joins picked videos does the same.
+    if app.join_showing() {
+        if modal_chord(text, ctrl, shift, alt, meta).is_some_and(|(c, _)| c.key == keymap::Key::Esc)
+        {
+            app.join_escape();
+        }
+        return true;
+    }
     if app.photo_editing() {
         return photo_edit_key(app, text, ctrl, shift, alt, meta);
     }

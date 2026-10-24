@@ -293,6 +293,7 @@ export component RecentCard inherits Rectangle {
             list: root.section;
             index: root.index;
             on: root.picked;
+            file: root.item.path;
             shown: root.pickable && (root.hovered || Selection.picking(root.section));
         }
         // The preview's seek bar (see bar-inset).
@@ -620,6 +621,7 @@ export component RelatedRow inherits Rectangle {
                 list: root.section;
                 index: root.index;
                 on: root.picked;
+                file: root.item.path;
                 shown: root.pickable && (root.hovered || Selection.picking(root.section));
             }
         }
@@ -985,6 +987,7 @@ export component SearchRow inherits Rectangle {
                 list: -2;
                 index: root.index;
                 on: root.picked;
+                file: root.item.path;
                 shown: root.pickable && (root.hovered || Selection.picking(-2));
             }
         }

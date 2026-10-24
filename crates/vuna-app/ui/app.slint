@@ -42,6 +42,7 @@ import { Toasts } from "toasts.slint";
 import { PhotoViewer, PhotoState } from "photoview.slint";
 import { PhotoEditState } from "photoedit.slint";
 import { PhotoExportSheet, PhotoExportState } from "photoexport.slint";
+import { JoinSheet, JoinState } from "joinsheet.slint";
 import { ScrollKeys } from "scrollkeys.slint";
 import { EditPanel, ExportStopConfirm, MoveOriginalConfirm, VideoEditState, EditTick, EditSegment, EditThumb } from "videoedit.slint";
 import { MaskOverlay, MaskState } from "masks.slint";
@@ -87,6 +88,7 @@ export { VideoEditsState, VideoEditRow } from "videoeditsstate.slint";
 export { EditKeepState } from "videoeditkeep.slint";
 export { PhotoEditState } from "photoedit.slint";
 export { PhotoExportState } from "photoexport.slint";
+export { JoinState } from "joinsheet.slint";
 export { PipState } from "pip.slint";
 export { CastState, CastDevice } from "cast.slint";
 
@@ -1675,6 +1677,10 @@ export component AppWindow inherits Window {
 
     // ---- a photo saved at another size (サイズを変更して保存) ----
     PhotoExportSheet {
+    }
+
+    // ---- the videos picked on a page, joined into one (結合) ----
+    JoinSheet {
     }
 
     // ---- keyboard shortcuts (?) ----

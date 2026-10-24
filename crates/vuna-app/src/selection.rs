@@ -60,6 +60,9 @@ pub struct Selection {
     /// What was picked when the anchor was set. A Shift+click picks this and the span, so a
     /// second Shift+click moves the end of the span instead of adding to it.
     base: HashMap<PathBuf, Kind>,
+    /// The picked files in the order they were picked (a span adds its cards in the order shown),
+    /// which is the order a join plays them in and the numbers the cards wear.
+    order: Vec<PathBuf>,
 }
 
 impl Selection {
@@ -90,11 +93,40 @@ impl Selection {
         self.videos = 0;
         self.anchor = None;
         self.base.clear();
+        self.order.clear();
     }
 
-    fn set(&mut self, picked: HashMap<PathBuf, Kind>) {
+    /// Replaces what is picked. The files already in the order keep their places; `fresh` are
+    /// the ones added now, in the order they go after them.
+    fn set(&mut self, picked: HashMap<PathBuf, Kind>, fresh: impl IntoIterator<Item = PathBuf>) {
         self.videos = picked.values().filter(|k| **k == Kind::Video).count();
+        self.order.retain(|p| picked.contains_key(p));
+        for p in fresh {
+            if picked.contains_key(&p) && !self.order.contains(&p) {
+                self.order.push(p);
+            }
+        }
+        // Anything picked that is not in the order yet (never, but the numbers must not skip).
+        let mut rest: Vec<&PathBuf> = picked.keys().filter(|p| !self.order.contains(p)).collect();
+        rest.sort();
+        self.order.extend(rest.into_iter().cloned());
         self.picked = picked;
+    }
+
+    /// The place of the file among the picked ones, counted from 1; 0 when it is not picked.
+    pub fn number(&self, path: &Path) -> usize {
+        self.order
+            .iter()
+            .position(|p| p == path)
+            .map_or(0, |n| n + 1)
+    }
+
+    /// The picked files in the order they were picked.
+    pub fn in_pick_order(&self) -> Vec<(PathBuf, Kind)> {
+        self.order
+            .iter()
+            .filter_map(|p| Some((p.clone(), *self.picked.get(p)?)))
+            .collect()
     }
 
     fn anchor_at(&mut self, path: Option<PathBuf>) {
@@ -111,11 +143,13 @@ impl Selection {
             if card.kind() == Kind::Video {
                 self.videos -= 1;
             }
+            self.order.retain(|p| p != &path);
         } else {
             if card.kind() == Kind::Video {
                 self.videos += 1;
             }
             self.picked.insert(path.clone(), card.kind());
+            self.order.push(path.clone());
         }
         self.anchor_at(Some(path));
     }
@@ -124,7 +158,7 @@ impl Selection {
     pub fn only<T: Listed>(&mut self, list: &[T], at: usize) {
         let Some(card) = list.get(at) else { return };
         let path = card.path().to_path_buf();
-        self.set(HashMap::from([(path.clone(), card.kind())]));
+        self.set(HashMap::from([(path.clone(), card.kind())]), [path.clone()]);
         self.anchor_at(Some(path));
     }
 
@@ -151,7 +185,10 @@ impl Selection {
                 .iter()
                 .map(|e| (e.path().to_path_buf(), e.kind())),
         );
-        self.set(picked);
+        // A span picked again from the same anchor starts over: the cards it took before go.
+        let base: Vec<PathBuf> = self.base.keys().cloned().collect();
+        self.order.retain(|p| base.contains(p));
+        self.set(picked, list[lo..=hi].iter().map(|e| e.path().to_path_buf()));
     }
 
     /// Shift+arrow: the span from the card the focus was on (`from`) to the card it moved to
@@ -184,11 +221,13 @@ impl Selection {
     /// Ctrl+A: every card in view.
     pub fn all<T: Listed>(&mut self, list: &[T], visible: usize) {
         let visible = visible.min(list.len());
+        self.order.clear();
         self.set(
             list[..visible]
                 .iter()
                 .map(|e| (e.path().to_path_buf(), e.kind()))
                 .collect(),
+            list[..visible].iter().map(|e| e.path().to_path_buf()),
         );
         self.anchor_at(None);
     }
@@ -217,7 +256,7 @@ impl Selection {
         {
             self.anchor = None;
         }
-        self.set(seen);
+        self.set(seen, []);
         true
     }
 
@@ -389,6 +428,51 @@ mod tests {
             .iter()
             .map(|(p, _)| list.iter().position(|c| c.0 == *p).unwrap())
             .collect()
+    }
+
+    fn numbers(s: &Selection, list: &[Card]) -> Vec<usize> {
+        list.iter().map(|c| s.number(&c.0)).collect()
+    }
+
+    #[test]
+    fn cards_are_numbered_in_the_order_they_were_picked() {
+        let l = list("vvvvv");
+        let mut s = Selection::default();
+        s.toggle(&l, 3);
+        s.toggle(&l, 0);
+        s.toggle(&l, 4);
+        assert_eq!(numbers(&s, &l), [2, 0, 0, 1, 3]);
+        // Leaving one closes the gap; taking it again puts it last.
+        s.toggle(&l, 0);
+        assert_eq!(numbers(&s, &l), [0, 0, 0, 1, 2]);
+        s.toggle(&l, 0);
+        assert_eq!(numbers(&s, &l), [3, 0, 0, 1, 2]);
+        let order: Vec<_> = s.in_pick_order().into_iter().map(|(p, _)| p).collect();
+        assert_eq!(order, [l[3].0.clone(), l[4].0.clone(), l[0].0.clone()]);
+    }
+
+    #[test]
+    fn a_span_and_select_all_number_in_the_order_shown() {
+        let l = list("vvvvv");
+        let mut s = Selection::default();
+        s.toggle(&l, 3);
+        s.extend(&l, 5, 1);
+        assert_eq!(numbers(&s, &l), [0, 2, 3, 1, 0]);
+        s.all(&l, 5);
+        assert_eq!(numbers(&s, &l), [1, 2, 3, 4, 5]);
+        s.clear();
+        assert_eq!(numbers(&s, &l), [0; 5]);
+    }
+
+    #[test]
+    fn a_card_that_leaves_the_list_closes_the_gap() {
+        let l = list("vvv");
+        let mut s = Selection::default();
+        s.toggle(&l, 2);
+        s.toggle(&l, 0);
+        s.toggle(&l, 1);
+        s.retain_listed(&l[1..]);
+        assert_eq!(numbers(&s, &l), [0, 2, 1]);
     }
 
     #[test]

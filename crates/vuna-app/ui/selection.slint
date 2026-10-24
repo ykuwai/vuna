@@ -34,6 +34,9 @@ export global Selection {
     in-out property <int> queue-block;
     // Whether the file is picked; `rev` is passed so the answer is asked for again.
     pure callback has(string, int) -> bool;
+    // The place of the file among the picked ones, by the order they were picked, from 1; 0 when
+    // it is not picked.
+    pure callback number(string, int) -> int;
     // A card of the list `list` (its section) at `index` was clicked to pick: 0 takes it or
     // leaves it, 1 picks the span from the last card clicked.
     callback pick(int, int, int);
@@ -114,10 +117,13 @@ export component FocusRing inherits Rectangle {
 // or on every card while picking. A click takes the card or leaves it (with Shift, the span).
 export component PickCheck inherits Rectangle {
     in property <bool> on;
+    // The picked card's file: the circle wears its number among the picked cards.
+    in property <string> file;
     in property <bool> shown;
     in property <int> list;
     in property <int> index;
     out property <bool> hovered: ta.has-hover;
+    property <int> number: root.on ? Selection.number(root.file, Selection.rev) : 0;
     width: 22px;
     height: 22px;
     opacity: root.shown || root.on ? 1 : 0;
@@ -129,10 +135,18 @@ export component PickCheck inherits Rectangle {
         border-width: root.on ? 0px : 1.5px;
         border-color: Theme.over-fg.transparentize(ta.has-hover ? 10% : 35%);
         animate background { duration: Theme.quick; }
-        if root.on: Icon {
+        if root.on && root.number <= 0: Icon {
             source: Icons.check;
             size: 16px;
             colorize: Theme.on-accent;
+        }
+        if root.on && root.number > 0: Text {
+            text: root.number;
+            color: Theme.on-accent;
+            font-size: root.number > 99 ? 9px : root.number > 9 ? 11px : 13px;
+            font-weight: Theme.weight-title;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
     ta := ClickArea {
@@ -340,10 +354,19 @@ export component SelectionBar inherits Rectangle {
         font-weight: Theme.weight-medium;
     }
     property <bool> has-history: Selection.history > 0;
+    property <bool> can-join: Features.video-join && Selection.videos >= 2;
+    join-label := Text {
+        visible: false;
+        text: @tr("Join...");
+        font-size: Theme.font-label;
+        font-weight: Theme.weight-medium;
+    }
+    property <length> join-full: root.can-join ? 20px + Theme.gap-m + 28px + join-label.preferred-width + Theme.gap-xs : 0px;
+    property <length> join-icon: root.can-join ? trash-btn.icon-width + Theme.gap-xs : 0px;
     property <length> history-full: root.has-history ? 20px + Theme.gap-m + 28px + history-label.preferred-width + Theme.gap-xs : 0px;
     property <length> history-icon: root.has-history ? trash-btn.icon-width + Theme.gap-xs : 0px;
-    property <bool> compact: root.room < root.fixed-part + playlist-btn.full-width + root.queue-full + favorite-btn.full-width + root.history-full + trash-btn.full-width;
-    property <bool> tiny: root.room < root.fixed-part + 5 * trash-btn.icon-width + root.history-icon;
+    property <bool> compact: root.room < root.fixed-part + playlist-btn.full-width + root.queue-full + favorite-btn.full-width + root.join-full + root.history-full + trash-btn.full-width;
+    property <bool> tiny: root.room < root.fixed-part + 5 * trash-btn.icon-width + root.history-icon + root.join-icon;
     height: 52px;
     border-radius: Theme.radius-sheet;
     background: Theme.menu;
@@ -462,6 +485,16 @@ export component SelectionBar inherits Rectangle {
             compact: true;
             clicked => {
                 Selection.act("resize", self.absolute-position.x, self.absolute-position.y);
+            }
+        }
+        // Two or more videos picked can be joined into one, in the order they were picked.
+        if root.can-join: BarButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.join;
+            text: @tr("Join...");
+            compact: root.compact;
+            clicked => {
+                Selection.act("join", self.absolute-position.x, self.absolute-position.y);
             }
         }
         // The picked cards that have a history entry lose it (the resume position goes with it;
