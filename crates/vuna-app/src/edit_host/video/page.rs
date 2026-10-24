@@ -371,7 +371,6 @@ impl App {
         match action {
             EditRowAction::Open => self.open_edit_of(path),
             EditRowAction::Archive => self.archive_edit_of(path),
-            EditRowAction::Forget => self.forget_edit_of(path),
             EditRowAction::Discard => self.discard_edit_of(path),
         }
     }
@@ -535,33 +534,6 @@ impl App {
         });
     }
 
-    /// Takes the video off the list. Its cuts stay next to it.
-    fn video_edits_forget(&mut self, row: i32) {
-        if let Some(path) = self.listed_edit(row) {
-            self.forget_edit_of(&path);
-        }
-    }
-
-    fn forget_edit_of(&mut self, path: &Path) {
-        if self.refuse_while_exporting(path) {
-            return;
-        }
-        if let Some(store) = edit_store() {
-            store.forget(path);
-            // Only a row went: said, with "undo" for a few seconds.
-            self.offer_unforget(path.to_path_buf());
-        }
-        self.video_edits_refresh();
-    }
-
-    /// "Undo" after a row was taken off the page: it comes back as it was, when the edit is
-    /// still saved next to the video.
-    pub(crate) fn video_edits_unforget(&mut self, path: &Path) {
-        if edit_store().is_some_and(|s| s.relist(path)) {
-            self.video_edits_refresh();
-        }
-    }
-
     /// The trash of a row: the question "delete the edit (and its N recordings)?" opens on it.
     fn video_edits_ask_discard(&mut self, row: i32) {
         let Some(path) = self.listed_edit(row) else {
@@ -714,7 +686,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     pages.set_archive_open(app.borrow().prefs.borrow().video_edits_archive_open);
     on!(app, pages.on_open, |a, row| a.video_edits_open(row));
     on!(app, pages.on_archive, |a, row| a.video_edits_archive(row));
-    on!(app, pages.on_forget, |a, row| a.video_edits_forget(row));
     on!(app, pages.on_discard, |a, row| a.video_edits_discard(row));
     on!(app, pages.on_ask_discard, |a, row| a
         .video_edits_ask_discard(row));
