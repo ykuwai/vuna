@@ -323,7 +323,6 @@ impl crate::app::App {
     pub fn video_edit_drop_overlay(&mut self, _path: &std::path::Path) -> bool {
         false
     }
-    pub fn video_edits_unforget(&mut self, _path: &std::path::Path) {}
 }
 
 fn state() -> &'static RwLock<Entitlements> {

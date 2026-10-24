@@ -5643,10 +5643,6 @@ msgctxt "ContextMenu"
 msgid "Open and carry on editing"
 msgstr "開いて編集を続ける"
 
-msgctxt "ContextMenu"
-msgid "Remove from this list"
-msgstr "一覧から外す"
-
 msgctxt "EditList"
 msgid "Kept / whole"
 msgstr "残す長さ / 全体"
@@ -6363,14 +6359,6 @@ msgstr "これをコピー(Ctrl または Cmd と V で再生位置に貼り付�
 msgctxt "EditActions"
 msgid "Delete the edit?"
 msgstr "編集を削除しますか?"
-
-msgctxt "EditActions"
-msgid "Remove from this list (the edit stays saved)"
-msgstr "一覧から外す(編集は保存されたまま)"
-
-msgctxt "Strings"
-msgid "Removed from the list. The edit is still saved next to the video."
-msgstr "一覧から外しました。編集は動画の隣に保存されたままです。"
 
 msgctxt "EditActions"
 msgid "Delete the edit and its recordings ({0})?"
