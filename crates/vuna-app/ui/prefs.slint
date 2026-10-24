@@ -570,7 +570,7 @@ export component Preferences inherits ModalSheet {
     callback set-key-feedback(int);
     in property <int> end-stop;               // 0 Off, 1 Short, 2 Standard, 3 Slow, by how long it holds (D-131)
     callback set-end-stop(int);
-    in property <int> resume-mode;            // 0 Continue, 1 Ask, 2 Beginning
+    in property <int> resume-mode;            // 0 Continue, 1 Beginning
     callback set-resume-mode(int);
     in property <int> zoom-percent: 100;
     callback zoom-step(int);
@@ -1020,8 +1020,8 @@ export component Preferences inherits ModalSheet {
                                 text: @tr("When a video has a saved position");
                                 wrap: word-wrap;
                             }
-                            // One chip a row: the three long labels do not fit side by side
-                            // in the narrower cards (in English nor in Japanese).
+                            // One chip a row: the long labels do not fit side by side in the
+                            // narrower cards (in English nor in Japanese).
                             VerticalLayout {
                                 spacing: Theme.gap-s;
                                 alignment: start;
@@ -1038,26 +1038,16 @@ export component Preferences inherits ModalSheet {
                                 HorizontalLayout {
                                     alignment: start;
                                     ChipChoice {
-                                        label: @tr("Continue and let me start over");
+                                        label: @tr("Always start from the beginning");
                                         selected: root.resume-mode == 1;
                                         picked => {
                                             root.set-resume-mode(1);
                                         }
                                     }
                                 }
-                                HorizontalLayout {
-                                    alignment: start;
-                                    ChipChoice {
-                                        label: @tr("Always start from the beginning");
-                                        selected: root.resume-mode == 2;
-                                        picked => {
-                                            root.set-resume-mode(2);
-                                        }
-                                    }
-                                }
                             }
                             Note {
-                                text: @tr("What opening a video you have watched part of does, from a folder, a playlist, Recent or the command line. The right-click menu of such a video offers both ways whatever you choose here. Videos in the editor are not affected.");
+                                text: @tr("What opening a video you have watched part of does, from a folder, a playlist, Recent or the command line. A note at the bottom left says which way it went and offers the other. A click on the \"Continue\" time of a card always continues, and the right-click menu offers both ways. Videos in the editor are not affected.");
                             }
 
                             Divider { }

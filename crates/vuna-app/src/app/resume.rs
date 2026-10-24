@@ -4,7 +4,7 @@
 //! "Ask me", and the position the menu's two rows lead to.
 
 use super::*;
-use vuna_core::{Clock, PlayerCommand, ResumeMode, SeekTarget};
+use vuna_core::{Clock, PlayerCommand, ResumeCue, ResumeMode, SeekTarget};
 
 impl App {
     /// Settings, Playback, "When a video has a saved position".
@@ -17,7 +17,11 @@ impl App {
             return;
         }
         crate::prefs::update(&self.prefs, |p| p.resume_mode = mode);
-        crate::windows::each_ui(|ui| ui.set_resume_mode(mode.to_index()));
+        crate::windows::each_ui(|ui| {
+            ui.set_resume_mode(mode.to_index());
+            ui.global::<crate::ResumeNote>()
+                .set_mode_beginning(mode == ResumeMode::Beginning);
+        });
     }
 
     /// Where the file at `path` would resume (the same rule as every other place), for the
@@ -65,14 +69,59 @@ impl App {
         self.resume_override = None;
     }
 
-    /// "Ask me": the video in tab `tab` started at `at`; the window says so for a few seconds
-    /// and offers "Start over". Playback is never held up for the answer.
-    pub(super) fn offer_start_over(&mut self, tab: TabId, at: f64) {
+    /// The video in tab `tab` has a saved position: the corner says for a few seconds how it
+    /// started and offers the other way ("Start over" after a continued one, "Continue from
+    /// 12:34" after one from the beginning). Playback is never held up for the answer.
+    pub(super) fn offer_start_over(&mut self, tab: TabId, cue: ResumeCue) {
+        let (from_start, at) = match cue {
+            ResumeCue::Continued(at) => (false, at),
+            ResumeCue::Beginning(at) => (true, at),
+        };
         let ui = self.ui();
         let note = ui.global::<crate::ResumeNote>();
         note.set_tab(tab as i32);
+        note.set_from_start(from_start);
+        note.set_at(at as f32);
         note.set_time(Clock(at).to_string().into());
         note.set_seq(note.get_seq().wrapping_add(1));
+    }
+
+    /// "Continue from 12:34" on the corner after a video began from the start: on to the saved
+    /// position (only for the tab in front, as "Start over" is).
+    pub fn continue_from(&mut self, tab: i32, at: f32) {
+        self.dismiss_resume_offer();
+        if !resume_cue_shows(Some(tab as TabId), self.front_tab_id()) {
+            return;
+        }
+        if let Some(tab) = self.video_by_id_mut(tab as TabId) {
+            tab.apply(PlayerCommand::Seek(SeekTarget::Absolute(f64::from(at))));
+        }
+        self.poke();
+    }
+
+    /// A click on "From the start" of a card: that video opens from its start whatever the
+    /// setting says.
+    pub fn start_card(&mut self, section: Section, index: usize) {
+        let Some(path) = self.home_video(section, index) else {
+            return;
+        };
+        self.resume_override = Some((canonical(&path), 0.0));
+        self.open_card(section, index);
+        self.resume_override = None;
+    }
+
+    /// A click on the "Continue 12:34" of a card: that video opens at its saved position
+    /// whatever the setting says.
+    pub fn resume_card(&mut self, section: Section, index: usize) {
+        let Some(entry) = self.home_entry(section, index) else {
+            return;
+        };
+        let Some(at) = entry.resume else {
+            return self.open_card(section, index);
+        };
+        self.resume_override = Some((canonical(&entry.path), at));
+        self.open_card(section, index);
+        self.resume_override = None;
     }
 
     /// The cue is over: another video is opening, or the answer was given.

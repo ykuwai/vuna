@@ -8,6 +8,7 @@ import { CardLayout, Ease, Theme, WindowResize } from "theme.slint";
 import { FavoriteMark, SceneMark } from "favoritemark.slint";
 import { Icon, Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
+import { ResumeNote } from "resumenote.slint";
 import { FocusRing, PickCheck, PickRing, Selection, TileFocus } from "selection.slint";
 import { VideoThumb } from "thumb.slint";
 import { ShuffleFade } from "shuffle.slint";
@@ -483,11 +484,41 @@ export component RecentCard inherits Rectangle {
     if root.show-text && root.renaming: RenameField {
         path: root.item.path;
     }
-    if root.show-text: Text {
-        text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
-        color: root.renaming && CardEdit.error != "" ? Theme.danger-text : Theme.text-muted;
-        font-size: Theme.font-small;
-        overflow: elide;
+    if root.show-text: HorizontalLayout {
+        height: detail-text.preferred-height;
+        spacing: Theme.gap-m;
+        Rectangle {
+            horizontal-stretch: 1;
+            detail-text := Text {
+                text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
+                color: root.renaming && CardEdit.error != "" ? Theme.danger-text : resume-ta.has-hover ? Theme.accent-ink : Theme.text-muted;
+                font-size: Theme.font-small;
+                overflow: elide;
+            }
+            // A click on the saved position continues there, whatever the setting says.
+            resume-ta := TouchArea {
+                enabled: root.item.has-resume && !root.renaming && root.interactive;
+                mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                clicked => {
+                    ResumeNote.resume-card(root.section, root.index);
+                }
+            }
+        }
+        // The other way, when a click on the card goes to the saved position: from the start.
+        if root.item.has-resume && !ResumeNote.mode-beginning && !root.renaming && root.interactive: Rectangle {
+            width: from-start.preferred-width;
+            from-start := Text {
+                text: @tr("From the start");
+                color: start-ta.has-hover ? Theme.accent-ink : Theme.text-muted;
+                font-size: Theme.font-small;
+            }
+            start-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    ResumeNote.start-card(root.section, root.index);
+                }
+            }
+        }
     }
     }
 }

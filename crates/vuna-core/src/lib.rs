@@ -21,7 +21,7 @@ pub use command::{PlayerCommand, TrackSelection};
 pub use media::MediaId;
 pub use previous::{PREVIOUS_AGAIN_WINDOW, PREVIOUS_RESTART_AFTER, PreviousMemo, PreviousPress};
 pub use records::{
-    Bookmark, BookmarkKind, FavoriteScene, PlaybackRecord, ResumeMode, ResumePlan, resume_position,
+    Bookmark, BookmarkKind, FavoriteScene, PlaybackRecord, ResumeCue, ResumeMode, ResumePlan, resume_position,
 };
 pub use seek::{Clock, SeekTarget};
 pub use state::{
