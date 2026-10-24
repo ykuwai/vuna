@@ -78,6 +78,8 @@ impl App {
             self.preview_left_at
                 .get(&entry.path)
                 .copied()
+                // A spot of 0 is no spot left (the preview never played): the saved position wins.
+                .filter(|t| *t > 0.5)
                 .or(entry.resume)
                 .unwrap_or(0.0)
         };

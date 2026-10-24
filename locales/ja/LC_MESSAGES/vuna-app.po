@@ -7260,3 +7260,7 @@ msgstr "ここが拡大されます"
 msgctxt "RecentCard"
 msgid "From the start"
 msgstr "最初から"
+
+msgctxt "RecentCard"
+msgid "Continue"
+msgstr "続きから"
