@@ -34,7 +34,7 @@ export component ResumeNoteView inherits Rectangle {
     // Where the video sits, so the note stays centered on it.
     in property <length> left-shown;
     in property <length> panel-shown;
-    in property <length> bottom-inset: 132px;
+    in property <length> bottom-inset: 78px;
     // The window's size.
     in property <length> area-width;
     in property <length> area-height;
@@ -47,7 +47,7 @@ export component ResumeNoteView inherits Rectangle {
     visible: self.opacity > 0;
     opacity: self.on ? 1 : 0;
     animate opacity { duration: self.on ? 80ms : 400ms; easing: Ease.decelerate; }
-    x: root.left-shown + 20px;
+    x: root.left-shown + 16px;
     y: root.area-height - root.bottom-inset - self.height;
     width: row.preferred-width;
     height: 44px;
