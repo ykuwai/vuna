@@ -50,7 +50,10 @@ export component RecentCard inherits Rectangle {
     property <bool> picked: root.pickable && Selection.on(root.item.path, root.section);
     // Every touch area of the card: moving between them keeps the preview going. Also read by
     // CardGrid, which fades a card marked "not interested" until it is pointed at.
-    out property <bool> hovered: card-ta.has-hover || remove-btn.hovered || bar-ta.has-hover || mute-btn.hovered || cc-btn.hovered || check.hovered;
+    // The pointer is on the folder or the resume link under the title (they are set by those).
+    property <bool> folder-hot;
+    property <bool> other-hot;
+    out property <bool> hovered: card-ta.has-hover || remove-btn.hovered || bar-ta.has-hover || mute-btn.hovered || cc-btn.hovered || check.hovered || root.folder-hot || root.other-hot;
     // The pointer is on the preview's seek bar: it thickens and the mini window shows.
     property <bool> bar-hot: root.previewing && bar-ta.has-hover;
     // Like YouTube: while the preview just plays, a thin translucent line flush with the bottom
@@ -503,8 +506,16 @@ export component RecentCard inherits Rectangle {
         folder-ta := TouchArea {
             x: 0px;
             width: min(detail-text.preferred-width, parent.width);
-            enabled: root.item.detail != "" && !root.renaming && root.interactive;
+            changed has-hover => {
+                root.folder-hot = self.has-hover;
+            }
+            enabled: root.item.detail != "" && !root.renaming && root.interactive && !Selection.picking(root.section);
             mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
             clicked => {
                 ResumeNote.open-folder(root.section, root.index);
             }
@@ -525,7 +536,16 @@ export component RecentCard inherits Rectangle {
         other-ta := TouchArea {
             x: 0px;
             width: min(other-label.preferred-width, parent.width);
+            changed has-hover => {
+                root.other-hot = self.has-hover;
+            }
+            enabled: !Selection.picking(root.section);
             mouse-cursor: MouseCursor.pointer;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
             clicked => {
                 if ResumeNote.mode-beginning {
                     ResumeNote.resume-card(root.section, root.index);

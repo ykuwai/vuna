@@ -5,9 +5,8 @@
 // was last changed, and how much is kept of the whole. A click opens the video with its edit.
 // Archived edits are folded away at the bottom, in a section of their own.
 //
-// The icons on a card or a row put the work away (archive), take it off the list (the cuts stay
-// next to the video) or throw the cuts away (asks once, in place). The video itself is never
-// changed by any of them.
+// The icons on a card or a row put the work away (archive) or throw the cuts away (asks once, in
+// place). The video itself is never changed by either.
 //
 // The rows come from Rust (`VideoEditsState`, the edit store); this file only draws them.
 
@@ -79,28 +78,9 @@ component EditActions inherits HorizontalLayout {
                 }
             }
         }
-        VerticalLayout {
-            alignment: center;
-            RoundIconButton {
-                over: root.over;
-                changed hovered => {
-                    root.hovered = self.hovered;
-                }
-                icon: Icons.close;
-                tip: @tr("Remove from this list (the edit stays saved)");
-                clicked => {
-                    VideoEditsState.forget(root.index);
-                }
-            }
-        }
-        // The one that deletes stands apart from the two that only move the row.
+        // The one that deletes stands apart from the one that only moves the row: room, no line.
         Rectangle {
-            width: 13px;
-            Rectangle {
-                width: 1px;
-                height: 18px;
-                background: root.over ? Theme.over-fg.transparentize(60%) : Theme.divider;
-            }
+            width: 12px;
         }
         VerticalLayout {
             alignment: center;

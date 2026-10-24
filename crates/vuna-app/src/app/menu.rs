@@ -150,7 +150,6 @@ named_enum! {
         OpenEdit = "open-edit",
         ArchiveEdit = "archive-edit",
         UnarchiveEdit = "unarchive-edit",
-        ForgetEdit = "forget-edit",
         DiscardEdit = "discard-edit",
         AskDiscardEdit = "ask-discard-edit",
         DiscardEditConfirm = "discard-edit-confirm",

@@ -627,7 +627,6 @@ impl App {
                         } else {
                             MenuAction::ArchiveEdit
                         }),
-                        item(MenuAction::ForgetEdit),
                         item(MenuAction::DiscardEdit),
                         after_line(MenuAction::Reveal),
                         item(MenuAction::CopyPath),

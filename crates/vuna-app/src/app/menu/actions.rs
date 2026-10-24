@@ -163,9 +163,6 @@ impl App {
             (MenuAction::ArchiveEdit | MenuAction::UnarchiveEdit, Target::VideoEdit(p)) => {
                 self.video_edit_row_do(EditRowAction::Archive, p);
             }
-            (MenuAction::ForgetEdit, Target::VideoEdit(p)) => {
-                self.video_edit_row_do(EditRowAction::Forget, p);
-            }
             // Throwing the cuts away asks once, with "Cancel" first so that the click that
             // asked cannot answer it.
             (MenuAction::DiscardEdit, Target::VideoEdit(_)) => {

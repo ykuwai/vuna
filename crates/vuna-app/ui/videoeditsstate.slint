@@ -37,7 +37,6 @@ export global VideoEditsState {
     in property <int> flash: -1;
     callback open(int);
     callback archive(int);        // archives, or brings an archived one back
-    callback forget(int);
     callback discard(int);
     // The trash of a row: its recordings are counted, then the question opens (`confirm`).
     callback ask-discard(int);

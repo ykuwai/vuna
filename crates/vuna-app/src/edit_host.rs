@@ -186,8 +186,6 @@ pub enum EditRowAction {
     Open,
     /// Archive the edit, or bring an archived one back.
     Archive,
-    /// Take the video off the list; its cuts stay next to it.
-    Forget,
     /// Throw the cuts away.
     Discard,
 }
