@@ -51,7 +51,7 @@ export component EditKeepConfirm inherits ConfirmSheet {
         padding-top: 6px;
         spacing: Theme.gap-l;
         PillButton {
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             text: @tr("Cancel");
             focused: EditKeepState.focus == 2;
             clicked => {
@@ -59,7 +59,7 @@ export component EditKeepConfirm inherits ConfirmSheet {
             }
         }
         PillButton {
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             dim-disabled: true;
             text: EditKeepState.takes > 0 ? @tr("Delete the edit and its recordings ({0})", EditKeepState.takes) : @tr("Discard the edit");
             focused: EditKeepState.focus == 1;
@@ -70,7 +70,7 @@ export component EditKeepConfirm inherits ConfirmSheet {
         }
         PillButton {
             kind: PillKind.filled;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             focused: EditKeepState.focus == 0;
             text: EditKeepState.save-error != "" ? @tr("Keep anyway") : @tr("Keep the edit");
             clicked => {

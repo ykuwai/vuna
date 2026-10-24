@@ -427,7 +427,7 @@ component AdvancedRow inherits Rectangle {
             text: root.title;
             color: Theme.text;
             font-size: Theme.font-body;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
         }
         Text {
             text: root.explain;
@@ -440,7 +440,7 @@ component AdvancedRow inherits Rectangle {
             text: root.path;
             color: Theme.text;
             font-size: Theme.font-small;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             width: root.width - 52px;
             wrap: word-wrap;
         }
@@ -551,7 +551,7 @@ component ExportSheet inherits Inspector {
             text: VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.result-length, VideoEditState.full-length) : @tr("Length: {0}", VideoEditState.result-length);
             color: Theme.text;
             font-size: Theme.font-lead;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
         }
         Text {
             text: root.estimate(VideoEditState.precision);
@@ -685,7 +685,7 @@ component ExportSheet inherits Inspector {
             text: @tr("Save to");
             color: Theme.text;
             font-size: Theme.font-body;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
         }
         HorizontalLayout {
             spacing: Theme.gap-xs;
@@ -724,7 +724,7 @@ component ExportSheet inherits Inspector {
             text: @tr("File name");
             color: Theme.text;
             font-size: Theme.font-body;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
         }
         HorizontalLayout {
             spacing: Theme.gap-xs;
@@ -977,7 +977,7 @@ export component ExportStopConfirm inherits ConfirmSheet {
         padding-top: Theme.gap-s;
         spacing: Theme.gap-l;
         PillButton {
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             dim-disabled: true;
             text: @tr("Keep exporting");
             focused: VideoEditState.stop-confirm-focus == 0;
@@ -986,7 +986,7 @@ export component ExportStopConfirm inherits ConfirmSheet {
             }
         }
         PillButton {
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             dim-disabled: true;
             text: @tr("Stop and close");
             focused: VideoEditState.stop-confirm-focus == 1;
@@ -1040,7 +1040,7 @@ export component MoveOriginalConfirm inherits ConfirmSheet {
                 text: VideoEditState.move-to;
                 color: Theme.text;
                 font-size: Theme.font-small;
-                font-weight: 500;
+                font-weight: Theme.weight-medium;
                 wrap: word-wrap;
             }
             HorizontalLayout {
@@ -1070,7 +1070,7 @@ export component MoveOriginalConfirm inherits ConfirmSheet {
         padding-top: Theme.gap-s;
         spacing: Theme.gap-l;
         PillButton {
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             text: @tr("Keep it here");
             focused: true;
             clicked => {
@@ -1079,7 +1079,7 @@ export component MoveOriginalConfirm inherits ConfirmSheet {
         }
         PillButton {
             kind: PillKind.filled;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             dim-disabled: true;
             text: VideoEditState.trash-on ? @tr("Move to the trash") : @tr("Move");
             enabled: root.armed;

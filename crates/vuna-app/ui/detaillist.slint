@@ -325,7 +325,7 @@ component DetailRow inherits Rectangle {
             text: root.item.name;
             color: Theme.text;
             font-size: Theme.font-body;
-            font-weight: 500;
+            font-weight: Theme.weight-title;
             vertical-alignment: center;
             // A long name takes a second line when the row has room for it, then is cut.
             wrap: word-wrap;
@@ -676,7 +676,7 @@ component FolderRow inherits Rectangle {
         text: root.tile.name;
         color: Theme.text;
         font-size: Theme.font-body;
-        font-weight: 500;
+        font-weight: Theme.weight-title;
         vertical-alignment: center;
         // A long name takes a second line before it is cut (and the column can be pulled wide).
         wrap: word-wrap;

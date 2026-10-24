@@ -116,6 +116,8 @@ pub struct Preview {
     pub path: Option<PathBuf>,
     /// Where the preview started; the card shows it once playback moved past it.
     start: f64,
+    /// The player was sent to `start` again because the file began somewhere else (once).
+    start_fixed: bool,
     /// The player's position when this preview was asked for. mpv doesn't report a position
     /// going away (between files), so until it changes it still describes the last file.
     stale: f64,
@@ -165,6 +167,7 @@ impl Preview {
             key: None,
             path: None,
             start: 0.0,
+            start_fixed: false,
             stale: 0.0,
             size: (1, 1),
             shown: false,
@@ -239,6 +242,7 @@ impl Preview {
         self.key = Some(key);
         self.path = Some(path.clone());
         self.start = start;
+        self.start_fixed = false;
         self.stale = self.player.state().position;
         self.size = (width.max(1), height.max(1));
         self.shown = false;
@@ -257,6 +261,9 @@ impl Preview {
             path,
             start: Some(start),
         });
+        // A load puts the loop out again: the preview loops (a saved position near the end would
+        // otherwise play a few seconds and stop).
+        self.player.set_looping(true);
         self.player.apply(PlayerCommand::Play);
     }
 
@@ -497,6 +504,13 @@ impl Preview {
             .media
             .as_ref()
             .is_some_and(|m| Some(&m.path) == self.path.as_ref());
+        // The file opened and began well before the place asked for (the start option did not
+        // hold): go there, once.
+        if same && !self.start_fixed && self.start > 2.0 && st.position < self.start - 2.0 && st.position != self.stale {
+            self.start_fixed = true;
+            self.player
+                .apply(PlayerCommand::Seek(vuna_core::SeekTarget::Absolute(self.start)));
+        }
         if same && st.position != self.stale && st.position > self.start + 0.05 {
             self.shown = true;
         }

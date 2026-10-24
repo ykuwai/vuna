@@ -214,7 +214,7 @@ export component UndoToast inherits Rectangle {
             text: HistoryUndo.text;
             color: Theme.text;
             font-size: Theme.font-label;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             vertical-alignment: center;
         }
         Rectangle {
@@ -269,7 +269,7 @@ component BarButton inherits Rectangle {
         visible: false;
         text: root.text;
         font-size: Theme.font-label;
-        font-weight: 500;
+        font-weight: Theme.weight-medium;
     }
     row := HorizontalLayout {
         alignment: center;
@@ -284,7 +284,7 @@ component BarButton inherits Rectangle {
             text: root.text;
             color: root.ink;
             font-size: Theme.font-label;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             vertical-alignment: center;
         }
     }
@@ -323,13 +323,13 @@ export component SelectionBar inherits Rectangle {
         visible: false;
         text: @tr("Play next");
         font-size: Theme.font-label;
-        font-weight: 500;
+        font-weight: Theme.weight-medium;
     }
     queue-label := Text {
         visible: false;
         text: @tr("Add to queue");
         font-size: Theme.font-label;
-        font-weight: 500;
+        font-weight: Theme.weight-medium;
     }
     property <length> queue-full: 2 * (20px + Theme.gap-m + 28px) + next-label.preferred-width + queue-label.preferred-width;
     // The history button comes only while something picked has an entry there.
@@ -337,7 +337,7 @@ export component SelectionBar inherits Rectangle {
         visible: false;
         text: @tr("Remove from history");
         font-size: Theme.font-label;
-        font-weight: 500;
+        font-weight: Theme.weight-medium;
     }
     property <bool> has-history: Selection.history > 0;
     property <length> history-full: root.has-history ? 20px + Theme.gap-m + 28px + history-label.preferred-width + Theme.gap-xs : 0px;

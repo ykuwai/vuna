@@ -144,7 +144,7 @@ component CopyRow inherits Rectangle {
                     text: root.item.name;
                     color: Theme.text;
                     font-size: Theme.font-body;
-                    font-weight: 500;
+                    font-weight: Theme.weight-medium;
                     overflow: elide;
                 }
                 if root.item.kept: Text {
@@ -252,7 +252,7 @@ component PhotoTile inherits Rectangle {
                         text: root.item.name;
                         color: Theme.text;
                         font-size: Theme.font-label;
-                        font-weight: 500;
+                        font-weight: Theme.weight-medium;
                         overflow: elide;
                     }
                     Text {
@@ -411,7 +411,7 @@ component GroupBlock inherits Rectangle {
                 padding-left: Theme.pad-control;
                 alignment: start;
                 PillButton {
-                font-weight: 500;
+                font-weight: Theme.weight-medium;
                 dim-disabled: true;
                     text: root.item.victims == 1 ? @tr("Move the other copy to the trash…") : @tr("Move the other {} copies to the trash…", root.item.victims);
                     enabled: root.item.can-trash;
@@ -491,7 +491,7 @@ component PhotoGroupBlock inherits Rectangle {
             padding-top: 2px;
             alignment: start;
             PillButton {
-                font-weight: 500;
+                font-weight: Theme.weight-medium;
                 dim-disabled: true;
                 text: root.item.victims == 1 ? @tr("Move the other copy to the trash…") : @tr("Move the other {} copies to the trash…", root.item.victims);
                 enabled: root.item.can-trash;
@@ -872,7 +872,7 @@ export component DupeConfirm inherits ConfirmSheet {
         padding-top: 6px;
         spacing: Theme.gap-l;
         PillButton {
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             dim-disabled: true;
             text: @tr("Cancel");
             focused: DupeState.confirm-focus == 0;
@@ -881,7 +881,7 @@ export component DupeConfirm inherits ConfirmSheet {
             }
         }
         PillButton {
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             dim-disabled: true;
             text: @tr("Move to the trash");
             focused: DupeState.confirm-focus == 1;

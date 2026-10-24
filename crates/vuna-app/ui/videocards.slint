@@ -256,7 +256,7 @@ export component RecentCard inherits Rectangle {
                 text: root.item.title;
                 color: Theme.over-fg;
                 font-size: Theme.font-small;
-                font-weight: 700;
+                font-weight: Theme.weight-title;
                 overflow: elide;
             }
         }
@@ -477,7 +477,7 @@ export component RecentCard inherits Rectangle {
         text: root.item.title;
         color: Theme.text;
         font-size: Theme.font-body;
-        font-weight: 700;
+        font-weight: Theme.weight-title;
         // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
         // every font run of the last line, wherever Japanese meets Latin.
         wrap: word-wrap;
@@ -487,45 +487,50 @@ export component RecentCard inherits Rectangle {
     if root.show-text && root.renaming: RenameField {
         path: root.item.path;
     }
-    if root.show-text: HorizontalLayout {
-        height: max(detail-text.preferred-height, root.item.has-resume && !root.renaming && root.interactive ? 22px : 0px);
-        spacing: Theme.gap-m;
-        Rectangle {
-            horizontal-stretch: 1;
-            detail-text := Text {
-                text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
-                color: root.renaming && CardEdit.error != "" ? Theme.danger-text : Theme.text-muted;
-                font-size: Theme.font-small;
-                vertical-alignment: center;
-                height: parent.height;
-                overflow: elide;
+    // Under the title, flush left: where it is (a click goes to that folder), and, for a video
+    // left part-way, the other way to start than a click on the card takes (text only).
+    if root.show-text: Rectangle {
+        height: detail-text.preferred-height;
+        detail-text := Text {
+            x: 0px;
+            width: parent.width;
+            text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
+            color: root.renaming && CardEdit.error != "" ? Theme.danger-text : folder-ta.has-hover && folder-ta.enabled ? Theme.accent-ink : Theme.text-muted;
+            font-size: Theme.font-small;
+            horizontal-alignment: left;
+            overflow: elide;
+        }
+        folder-ta := TouchArea {
+            x: 0px;
+            width: min(detail-text.preferred-width, parent.width);
+            enabled: root.item.detail != "" && !root.renaming && root.interactive;
+            mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+            clicked => {
+                ResumeNote.open-folder(root.section, root.index);
             }
         }
-        // A click on the card goes the way the setting says (to the saved position, or to the
-        // start); this button is the other way, so both are one click away.
-        if root.item.has-resume && !root.renaming && root.interactive: Rectangle {
-            width: other-label.preferred-width + 18px;
-            height: 22px;
-            border-radius: 11px;
-            border-width: 1px;
-            border-color: Theme.outline;
-            background: other-ta.has-hover ? Theme.hover-strong : transparent;
-            other-label := Text {
-                text: ResumeNote.mode-beginning ? @tr("Continue") : @tr("From the start");
-                color: Theme.text;
-                font-size: Theme.font-caption;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            other-ta := TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => {
-                    if ResumeNote.mode-beginning {
-                        ResumeNote.resume-card(root.section, root.index);
-                    } else {
-                        ResumeNote.start-card(root.section, root.index);
-                    }
+    }
+    if root.show-text && root.item.has-resume && !root.renaming && root.interactive: Rectangle {
+        height: other-label.preferred-height;
+        other-label := Text {
+            x: 0px;
+            width: parent.width;
+            text: ResumeNote.mode-beginning ? root.item.resume-label : @tr("From the start");
+            color: other-ta.has-hover ? Theme.accent-ink : Theme.text-muted;
+            font-size: Theme.font-small;
+            font-weight: 600;
+            horizontal-alignment: left;
+            overflow: elide;
+        }
+        other-ta := TouchArea {
+            x: 0px;
+            width: min(other-label.preferred-width, parent.width);
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                if ResumeNote.mode-beginning {
+                    ResumeNote.resume-card(root.section, root.index);
+                } else {
+                    ResumeNote.start-card(root.section, root.index);
                 }
             }
         }
@@ -605,7 +610,7 @@ export component RelatedRow inherits Rectangle {
                 text: root.item.title;
                 color: Theme.text;
                 font-size: Theme.font-body;
-                font-weight: 700;
+                font-weight: Theme.weight-title;
                 // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
                 // every font run of the last line, wherever Japanese meets Latin.
                 wrap: word-wrap;
@@ -975,7 +980,7 @@ export component SearchRow inherits Rectangle {
                 text: root.item.title;
                 color: Theme.text;
                 font-size: Theme.font-title;
-                font-weight: 500;
+                font-weight: Theme.weight-medium;
                 // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
                 // every font run of the last line, wherever Japanese meets Latin.
                 wrap: word-wrap;

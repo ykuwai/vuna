@@ -128,7 +128,7 @@ export component Chip inherits Rectangle {
             text: root.text;
             color: root.selected ? Theme.chip-selected-text : root.detail != "" ? Theme.text-muted : Theme.text;
             font-size: root.font-size;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             vertical-alignment: center;
         }
         if root.detail != "": Text {

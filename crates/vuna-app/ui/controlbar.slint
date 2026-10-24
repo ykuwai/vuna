@@ -178,7 +178,7 @@ export component ControlBar inherits Rectangle {
         visible: false;
         text: root.time-text;
         font-size: Theme.font-body;
-        font-weight: 500;
+        font-weight: Theme.weight-medium;
     }
 
     height: root.compact ? min(root.bar-height, 64px) : root.bar-height;
@@ -315,7 +315,7 @@ export component ControlBar inherits Rectangle {
                         visible: false;
                         text: "0";
                         font-size: Theme.font-body;
-                        font-weight: 500;
+                        font-weight: Theme.weight-medium;
                     }
                     clock-row := HorizontalLayout {
                         spacing: 0px;
@@ -326,7 +326,7 @@ export component ControlBar inherits Rectangle {
                                 text: c;
                                 color: Theme.over-time;
                                 font-size: Theme.font-body;
-                                font-weight: 500;
+                                font-weight: Theme.weight-medium;
                                 vertical-alignment: center;
                             }
                         }

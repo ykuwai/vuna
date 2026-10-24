@@ -244,6 +244,10 @@ export global Theme {
     // Type scale, by role. The mini windows of the tour draw their own small text.
     out property <length> font-caption: 11px;    // badges, key hints
     out property <length> font-small: 12px;      // detail lines, hints
+    // The weights: the names of cards, tiles and rows are strong (macOS draws a weight of 500
+    // as the plain one, so these are not left to each text), other emphasis is medium.
+    out property <int> weight-title: 700;
+    out property <int> weight-medium: 600;
     out property <length> font-label: 13px;      // labels, secondary text, counts
     out property <length> font-body: 14px;       // titles of cards, buttons, chips
     out property <length> font-lead: 15px;       // headings inside a sheet, notes over video

@@ -111,6 +111,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     let resume_note = ui.global::<crate::ResumeNote>();
     on!(app, resume_note.on_start_over, |a, tab| a.start_over(tab));
     on!(app, resume_note.on_continue_from, |a, tab, at| a.continue_from(tab, at));
+    on!(app, resume_note.on_open_folder, |a, s, i| if let Some(section) = crate::codes::Section::from_i32(s) {
+        a.open_card_folder(section, i.max(0) as usize);
+    });
     on!(app, resume_note.on_start_card, |a, s, i| if let Some(section) = crate::codes::Section::from_i32(s) {
         a.start_card(section, i.max(0) as usize);
     });
