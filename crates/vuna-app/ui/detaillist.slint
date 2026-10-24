@@ -434,6 +434,7 @@ component DetailRow inherits Rectangle {
         list: root.section;
         index: root.index;
         on: root.picked;
+        file: root.item.path;
         shown: root.pickable;
     }
     // The same menu as a right click, for when there is no right button.

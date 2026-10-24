@@ -173,6 +173,7 @@ component PhotoTile inherits Rectangle {
         list: root.list;
         index: root.index;
         on: root.picked;
+        file: root.item.path;
         shown: root.pickable && (root.hovered || Selection.picking(root.list));
     }
     // The name field, over the foot of the picture, with the reason a name was refused above it.

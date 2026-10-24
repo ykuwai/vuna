@@ -74,6 +74,16 @@ mod job;
 mod hold;
 pub(crate) mod mcp;
 pub(crate) use hold::{hold_speed, set_hold_speed_index};
+
+/// The ffmpeg the editor uses, found once (the join of picked videos runs with it too).
+pub(crate) fn find_ffmpeg() -> Option<Arc<Ffmpeg>> {
+    index::find_tools().ok()
+}
+
+/// The app's folders (settings of the join are kept next to the editor's).
+pub(crate) fn app_profile() -> Option<vuna_library::profile::Profile> {
+    profile()
+}
 mod keys;
 /// What masks and videos over the picture share in the window.
 mod lanes;
