@@ -99,6 +99,16 @@ impl App {
         self.poke();
     }
 
+    /// A click on the folder under a card: that folder opens as a page.
+    pub fn open_card_folder(&mut self, section: Section, index: usize) {
+        let Some(entry) = self.home_entry(section, index) else {
+            return;
+        };
+        if let Some(dir) = entry.path.parent() {
+            self.show_page(crate::home::Page::Folder(dir.to_path_buf()));
+        }
+    }
+
     /// A click on "From the start" of a card: that video opens from its start whatever the
     /// setting says.
     pub fn start_card(&mut self, section: Section, index: usize) {

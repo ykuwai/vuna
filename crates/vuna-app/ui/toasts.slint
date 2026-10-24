@@ -156,7 +156,7 @@ export component Toasts inherits Rectangle {
             text: root.bezel-text;
             color: Theme.over-fg;
             font-size: Theme.font-lead;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
         }
     }
     // ---- a video held at its end: the hint stays until the hold is over ----
@@ -205,7 +205,7 @@ export component Toasts inherits Rectangle {
             text: end-hint-label.shown;
             color: Theme.over-fg;
             font-size: Theme.font-lead;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
         }
     }
     changed end-ring-seq => {

@@ -410,6 +410,15 @@ fn justified_page(app: &App, home: &HomeData, loaded: bool) -> bool {
         }
 }
 
+/// What a card with a saved position offers: the words of the link that continues there.
+fn mark_resume(item: &mut RecentItem, strings: &Strings<'_>, e: &VideoEntry) {
+    item.resume_label = e
+        .resume
+        .map(|t| resume_text(strings, t))
+        .unwrap_or_default()
+        .into();
+}
+
 /// The card of `e`, with `detail` as its second line.
 fn card(images: &mut ImageCache, e: &VideoEntry, detail: String) -> RecentItem {
     card_with(images, e, detail, true)
@@ -584,16 +593,9 @@ fn page_video_card(
         return item;
     }
     let d = match (page, e.resume) {
-        (Page::Folder(_), Some(t)) if flat && !caption.is_empty() => {
-            format!("{caption} · {}", resume_text(strings, t))
-        }
-        (Page::Folder(_), None) if flat => caption,
-        // Search results say where each one is (and where it was left off).
-        (Page::Search(..), Some(t)) => {
-            format!("{} · {}", e.folder, resume_text(strings, t))
-        }
-        (Page::Search(..), None) => e.folder.clone(),
-        (_, Some(t)) => resume_text(strings, t),
+        (Page::Folder(_), _) if flat => caption,
+        // Search results say where each one is.
+        (Page::Search(..), _) => e.folder.clone(),
         (
             Page::History
             | Page::Favorites
@@ -607,6 +609,7 @@ fn page_video_card(
         _ => String::new(),
     };
     let mut item = card_with(images, e, d, picture);
+    mark_resume(&mut item, strings, e);
     item.rel = rel.into();
     if list {
         list_facts(&mut item, e);
@@ -622,14 +625,16 @@ fn build_cards(
     images: &mut ImageCache,
     photos: &mut PhotoView,
 ) -> Cards {
-    let resume_detail = |e: &VideoEntry| match e.resume {
-        Some(t) => resume_text(strings, t),
-        None => e.folder.clone(),
-    };
+    // A card says which folder the video is in (a click goes there), and, when it was left
+    // part-way, offers the other way to start (see `mark_resume`).
     let recent: Vec<RecentItem> = home
         .recent
         .iter()
-        .map(|e| card(images, e, resume_detail(e)))
+        .map(|e| {
+            let mut item = card(images, e, e.folder.clone());
+            mark_resume(&mut item, strings, e);
+            item
+        })
         .collect();
     // The next episode says which series it is (the folder), not where it was left off.
     let next_up: Vec<RecentItem> = home
@@ -660,8 +665,9 @@ fn build_cards(
                 f.videos
                     .iter()
                     .map(|e| {
-                        let d = e.resume.map(|t| resume_text(strings, t));
-                        card(images, e, d.unwrap_or_default())
+                        let mut item = card(images, e, String::new());
+                        mark_resume(&mut item, strings, e);
+                        item
                     })
                     .collect::<Vec<_>>(),
             )),

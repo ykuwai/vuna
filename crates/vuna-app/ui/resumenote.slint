@@ -26,6 +26,8 @@ export global ResumeNote {
     callback resume-card(int, int);
     // The same, from the start: the other way when the setting is to continue.
     callback start-card(int, int);
+    // A click on the folder under a card: that folder opens (the card's section and index).
+    callback open-folder(int, int);
     // Settings says to start from the beginning (else to continue): the card offers the other.
     in-out property <bool> mode-beginning;
 }
@@ -47,7 +49,7 @@ export component ResumeNoteView inherits Rectangle {
     visible: self.opacity > 0;
     opacity: self.on ? 1 : 0;
     animate opacity { duration: self.on ? 80ms : 400ms; easing: Ease.decelerate; }
-    x: root.left-shown + 16px;
+    x: root.left-shown + 12px;
     y: root.area-height - root.bottom-inset - self.height;
     width: row.preferred-width;
     height: 44px;
@@ -78,7 +80,7 @@ export component ResumeNoteView inherits Rectangle {
             text: ResumeNote.from-start ? @tr("Playing from the beginning") : @tr("Continued from {}", ResumeNote.time);
             color: Theme.over-fg;
             font-size: Theme.font-body;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             vertical-alignment: center;
             overflow: elide;
             max-width: root.max-text;
