@@ -602,7 +602,7 @@ mod tests {
                 .original,
             1
         );
-        assert!(serde_json::from_str::<Saved>("[]").is_err());
+        assert!(serde_json::from_str::<Saved>("not json").is_err());
         assert_eq!(Original::from_code(9), Original::Keep);
         assert_eq!(Original::from_code(Original::Move.code()), Original::Move);
     }

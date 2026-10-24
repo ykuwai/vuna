@@ -180,6 +180,11 @@ impl Player {
                 tracing::debug!("mpv profile high-quality unavailable ({e}), trying gpu-hq");
                 set_optional(&init, "profile", "gpu-hq");
             }
+            // macOS: mpv registers with the system's media keys and Now Playing (MediaPlayer
+            // framework), which makes macOS ask whether vuna may use the Music library. vuna does
+            // not use either, so mpv is told not to. Only macOS builds know the option.
+            #[cfg(target_os = "macos")]
+            set_optional(&init, "input-media-keys", "no");
             set_optional(&init, "hwdec", "auto-safe");
             set_optional(&init, "sub-auto", "fuzzy");
             set_optional(&init, "volume-max", 100);

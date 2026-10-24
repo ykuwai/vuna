@@ -54,6 +54,8 @@ pub fn probe(path: &Path) -> Option<VideoProbe> {
             ("osc", "no"),
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
+            // macOS: no media keys or Now Playing, which would ask for the Music library.
+            ("input-media-keys", "no"),
             ("msg-level", "all=no"),
         ] {
             let _ = init.set_option(name, value.to_owned());
