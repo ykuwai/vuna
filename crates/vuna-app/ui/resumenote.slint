@@ -1,7 +1,7 @@
-// The cue of Settings, Playback, "Continue and let me start over": a video with a saved position
-// has started there, and for a few seconds the window says so and offers "Start over". Playback
-// is never held up. Like the note after a saved frame it takes input, so it sits low over the
-// video, above the control bar.
+// The cue of a video with a saved position: for a few seconds the window says how it started
+// (from the saved position, or, with Settings, Playback on "start from the beginning", from the
+// start) and offers the other way. Playback is never held up. Like the note after a saved
+// frame it takes input, so it sits low at the left of the video, above the control bar.
 
 import { Theme, Ease } from "theme.slint";
 
@@ -15,6 +15,19 @@ export global ResumeNote {
     // Goes up when the offer is over (another video opens): the note goes down at once.
     in-out property <int> dismiss-seq;
     callback start-over(int);
+    // The video began from the start: "Continue from 12:34" goes to the saved position (tab,
+    // seconds).
+    callback continue-from(int, float);
+    // The video began from its saved position (false) or from the start (true), and the position.
+    in-out property <bool> from-start;
+    in-out property <float> at;
+    // A click on the "Continue 12:34" of a card: that video opens at its saved position
+    // (the card's section and index).
+    callback resume-card(int, int);
+    // The same, from the start: the other way when the setting is to continue.
+    callback start-card(int, int);
+    // Settings says to start from the beginning (else to continue): the card offers the other.
+    in-out property <bool> mode-beginning;
 }
 
 export component ResumeNoteView inherits Rectangle {
@@ -34,7 +47,7 @@ export component ResumeNoteView inherits Rectangle {
     visible: self.opacity > 0;
     opacity: self.on ? 1 : 0;
     animate opacity { duration: self.on ? 80ms : 400ms; easing: Ease.decelerate; }
-    x: root.left-shown + (root.area-width - root.left-shown - root.panel-shown - self.width) / 2;
+    x: root.left-shown + 20px;
     y: root.area-height - root.bottom-inset - self.height;
     width: row.preferred-width;
     height: 44px;
@@ -62,7 +75,7 @@ export component ResumeNoteView inherits Rectangle {
         spacing: 12px;
         alignment: center;
         Text {
-            text: @tr("Continued from {}", ResumeNote.time);
+            text: ResumeNote.from-start ? @tr("Playing from the beginning") : @tr("Continued from {}", ResumeNote.time);
             color: Theme.over-fg;
             font-size: Theme.font-body;
             font-weight: 500;
@@ -80,7 +93,7 @@ export component ResumeNoteView inherits Rectangle {
                 border-width: 1px;
                 border-color: Theme.over-hover;
                 label := Text {
-                    text: @tr("Start over");
+                    text: ResumeNote.from-start ? @tr("Continue from {}", ResumeNote.time) : @tr("Start over");
                     color: Theme.over-fg;
                     font-size: Theme.font-small;
                     font-weight: 600;
@@ -92,7 +105,11 @@ export component ResumeNoteView inherits Rectangle {
                     clicked => {
                         root.on = false;
                         timer.running = false;
-                        ResumeNote.start-over(ResumeNote.tab);
+                        if ResumeNote.from-start {
+                            ResumeNote.continue-from(ResumeNote.tab, ResumeNote.at);
+                        } else {
+                            ResumeNote.start-over(ResumeNote.tab);
+                        }
                     }
                 }
             }

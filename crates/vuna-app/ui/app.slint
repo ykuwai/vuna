@@ -174,7 +174,7 @@ export component AppWindow inherits Window {
     in property <int> end-ring-seq;         // goes up for each new hold
     in-out property <int> end-stop;         // 0 Off, 1 Short, 2 Standard, 3 Slow (D-131)
     callback set-end-stop(int);
-    in-out property <int> resume-mode;      // 0 Continue, 1 Ask, 2 Beginning (Settings, Playback)
+    in-out property <int> resume-mode;      // 0 Continue, 1 Beginning (Settings, Playback)
     callback set-resume-mode(int);
     // The skip cue (J / L, arrows) on each side; an empty label means it is off (see skipcue.slint)
     in property <string> skip-left-label;
@@ -1808,7 +1808,7 @@ export component AppWindow inherits Window {
         area-height: root.height;
     }
 
-    // ---- "Continued from 12:34 - Start over" (Settings, Playback, "Ask me") ----
+    // ---- "Continued from 12:34 - Start over" / "Playing from the beginning - Continue from 12:34" ----
     ResumeNoteView {
         left-shown: root.left-shown;
         panel-shown: root.panel-shown;

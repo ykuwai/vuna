@@ -8,8 +8,8 @@ pub struct OpenReady {
     path: PathBuf,
     media: Option<MediaId>,
     start: Option<f64>,
-    /// `start` is a saved position under "Ask me": the window says so and offers "Start over".
-    offer: bool,
+    /// The video has a saved position: the corner says how it started and offers the other way.
+    offer: Option<vuna_core::ResumeCue>,
     bookmarks: Vec<Bookmark>,
     favorite_scenes: Vec<vuna_core::FavoriteScene>,
     /// Scene detection ran with the current rules (it is offered once per video).
@@ -258,7 +258,7 @@ impl App {
             let mut ready = prepare_open(tab_id, path, library.as_deref(), mode);
             if start.is_some() {
                 ready.start = start;
-                ready.offer = false;
+                ready.offer = None;
             }
             pending.locked().push(ready);
             notify::tick(&ui);
@@ -329,9 +329,7 @@ impl App {
                 Some((id, t)) if id == tab.id => Some(t),
                 _ => r.start,
             };
-            let offered = (r.offer && !forced && !tab.open_paused)
-                .then_some(start)
-                .flatten();
+            let offered = r.offer.filter(|_| !forced && !tab.open_paused);
             tab.opening = None;
             tab.media = r.media;
             tab.bookmarks = r.bookmarks;
@@ -358,10 +356,10 @@ impl App {
                 });
             }
             let id = tab.id;
-            if let Some(at) = offered
+            if let Some(cue) = offered
                 && in_front
             {
-                self.offer_start_over(id, at);
+                self.offer_start_over(id, cue);
             }
             if matches!(pending_start, Some((p, _)) if p == id) {
                 self.pending_start = None;
@@ -405,7 +403,7 @@ fn prepare_open(
         path,
         media: None,
         start: None,
-        offer: false,
+        offer: None,
         bookmarks: Vec::new(),
         favorite_scenes: Vec::new(),
         scenes_done: false,
@@ -435,7 +433,7 @@ fn prepare_open(
     }
     let plan = mode.plan(lib.playback(&id).ok().flatten().as_ref());
     ready.start = plan.start;
-    ready.offer = plan.offer;
+    ready.offer = plan.cue;
     ready.bookmarks = lib.bookmarks(&id).unwrap_or_default();
     ready.favorite_scenes = lib.favorite_scenes(&id).unwrap_or_default();
     ready.scenes_outdated = lib.scenes_outdated(&id).unwrap_or(false);

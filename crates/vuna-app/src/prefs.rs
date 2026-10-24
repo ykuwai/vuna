@@ -586,10 +586,10 @@ mod tests {
         // A setting changed here replaces what the file had.
         let mut changed = prefs.clone();
         changed.theme = vuna_core::Theme::Dark;
-        changed.resume_mode = vuna_core::ResumeMode::Ask;
+        changed.resume_mode = vuna_core::ResumeMode::Beginning;
         let back = saved(&changed);
         assert_eq!(back["theme"], "dark");
-        assert_eq!(back["resume_mode"], "ask");
+        assert_eq!(back["resume_mode"], "beginning");
         assert_eq!(back["accent"], 42, "the others still as they were");
     }
 
@@ -670,8 +670,13 @@ mod tests {
             ResumeMode::Continue
         );
         assert_eq!(
-            parse(r#"{"resume_mode":"ask"}"#).resume_mode,
-            ResumeMode::Ask
+            parse(r#"{"resume_mode":"beginning"}"#).resume_mode,
+            ResumeMode::Beginning
+        );
+        // The name of the choice that was dropped reads as the default.
+        assert_eq!(
+            parse(r#"{"resume_mode":"ask"}"#).resume_mode.resolved(),
+            ResumeMode::Continue
         );
         let odd = parse(r#"{"resume_mode":"tomorrow","theme":"dark"}"#);
         assert_eq!(odd.resume_mode.resolved(), ResumeMode::Continue);

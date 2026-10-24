@@ -5860,16 +5860,12 @@ msgid "Continue where I left off"
 msgstr "前回の続きから再生"
 
 msgctxt "Preferences"
-msgid "Continue and let me start over"
-msgstr "続きから再生し、最初に戻せるようにする"
-
-msgctxt "Preferences"
 msgid "Always start from the beginning"
 msgstr "常に最初から再生"
 
 msgctxt "Preferences"
-msgid "What opening a video you have watched part of does, from a folder, a playlist, Recent or the command line. The right-click menu of such a video offers both ways whatever you choose here. Videos in the editor are not affected."
-msgstr "途中まで見た動画を、フォルダ、プレイリスト、最近見た動画、コマンドラインから開いたときの動作です。そのような動画の右クリックメニューには、ここでの選択に関わらず両方の再生方法が表示されます。編集画面の動画には影響しません。"
+msgid "What opening a video you have watched part of does, from a folder, a playlist, Recent or the command line. A note at the bottom left says which way it went and offers the other. A click on the \"Continue\" time of a card always continues, and the right-click menu offers both ways. Videos in the editor are not affected."
+msgstr "途中まで見た動画を、フォルダ、プレイリスト、最近見た動画、コマンドラインから開いたときの動作です。左下の表示で、どちらで始まったかを知らせ、もう一方に切り替えられます。カードの「続きから」の時刻をクリックすると、必ず続きから再生します。右クリックメニューからも両方を選べます。編集画面の動画には影響しません。"
 
 msgctxt "ContextMenu"
 msgid "Play from the beginning"
@@ -5894,6 +5890,14 @@ msgstr "{} から再生しています"
 msgctxt "ResumeNoteView"
 msgid "Start over"
 msgstr "最初から"
+
+msgctxt "ResumeNoteView"
+msgid "Playing from the beginning"
+msgstr "最初から再生しています"
+
+msgctxt "ResumeNoteView"
+msgid "Continue from {}"
+msgstr "{} から続ける"
 
 msgctxt "MicLevel"
 msgid "Check the level before recording."
@@ -7252,3 +7256,7 @@ msgstr "つなぎ目ごとに、この長さだけ全体が短くなります。
 msgctxt "MaskOverlay"
 msgid "This part is magnified"
 msgstr "ここが拡大されます"
+
+msgctxt "RecentCard"
+msgid "From the start"
+msgstr "最初から"

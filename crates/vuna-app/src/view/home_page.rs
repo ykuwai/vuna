@@ -428,6 +428,7 @@ fn card_with(images: &mut ImageCache, e: &VideoEntry, detail: String, picture: b
         title: e.title.as_str().into(),
         detail: detail.into(),
         progress: e.progress,
+        has_resume: e.resume.is_some(),
         has_thumb: thumb.is_some(),
         thumb: thumb.unwrap_or_default(),
         duration: e
