@@ -289,6 +289,8 @@ impl Editor {
             }
             if let Some(old) = old.filter(|f| {
                 f.starts_with(pictures_dir())
+                    // A sidecar's own path may climb out of the folder with `..`.
+                    && !f.components().any(|c| matches!(c, std::path::Component::ParentDir))
                     && Some(f) != made.as_ref().map(|d| &d.path)
                     && !self.edl.overlays().iter().any(|o| o.file == *f)
             }) {

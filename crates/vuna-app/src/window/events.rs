@@ -177,6 +177,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
                 // Menus and dropdowns do not outlast the window's focus: they would be waiting,
                 // open, when the user comes back.
                 weak.upgrade().inspect(|ui| ui.invoke_dismiss_popups());
+                // A held `.` or `,` ends with the focus: its key-up goes to the other window.
+                if let Ok(mut app) = app.try_borrow_mut() {
+                    app.video_edit_key_up();
+                    app.hold_play_end();
+                }
             }
         }
         // Ctrl (⌘) + wheel zooms, like a browser (the thumbnails, on a folder page that shows

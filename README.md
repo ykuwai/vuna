@@ -29,7 +29,8 @@ It plays almost any format at full quality, with the video drawn in the same win
 
 - The same keys and layout as YouTube, with a seek bar that previews the frame under the pointer.
 - Chapters from the file, ones you add, rename, move and delete, or ones found from scene changes and fades to black, always starting at 0:00. Favorite scenes are marked apart from the chapters, with a bookmark on the seek bar. Plus subtitles, audio tracks, speed and frame stepping.
-- Playback resumes where you stopped, and autoplay follows the folder, playlist or search results you came from.
+- Playback resumes where you stopped (or always starts from the beginning, as you choose in the settings; a note at the bottom left offers the other way), and autoplay follows the folder, playlist or search results you came from.
+- The play, pause, next and previous keys of a keyboard or headset work, and vuna shows what is playing in the system's media controls (Control Center, the Windows media overlay, MPRIS on Linux).
 - Picture in picture (`Ctrl` + `Shift` + `P`, or the button on the control bar) turns the window into a small one that stays above the others, with the seek bar, previous and next, volume and a close button. It is the same window and the same player, so playback does not break, and leaving it brings the window back as it was. On X11, Windows and macOS the window stays on top. Wayland offers applications no way to ask for that, so there it is a small window that the compositor places and stacks like any other; keep it above the others with the compositor's own window menu if it has one.
 
 ### Browse videos and photos together
@@ -41,6 +42,7 @@ It plays almost any format at full quality, with the video drawn in the same win
 
 ### Stay organized, make it yours
 
+- Pick several videos (they are numbered in the order you pick them) and choose "Join..." to make one file. Videos with the same picture and sound are joined without being made again; others become one MP4. The originals can stay, go to the trash or move to a folder, and the sheet remembers your choices.
 - Chapters you edit, favorite scenes, favorites and resume positions follow a fingerprint of the file, so they survive a move or a rename. The duplicates page finds identical videos and photos, and near-identical photos, and suggests which to keep.
 - vuna never deletes anything for good. Removing a file sends it to the system trash: `Delete` does it at once and offers "Undo" for a few seconds (put back where it was, on Windows and Linux), and the right-click menu asks first.
 - Every shortcut can be changed. Light and dark themes, accent colours, UI zoom, and an English or Japanese interface.

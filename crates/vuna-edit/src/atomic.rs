@@ -105,7 +105,7 @@ pub fn publish_new_file(tmp: &Path, dest: &Path) -> io::Result<()> {
 
 fn reserve_and_rename(tmp: &Path, dest: &Path) -> io::Result<()> {
     OpenOptions::new().write(true).create_new(true).open(dest)?;
-    fs::rename(tmp, dest).inspect_err(|_| {
+    rename_over(tmp, dest).inspect_err(|_| {
         let _ = fs::remove_file(dest);
     })
 }

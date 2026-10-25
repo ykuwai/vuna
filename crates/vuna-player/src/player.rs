@@ -174,6 +174,8 @@ impl Player {
             init.set_property("osc", "no")?;
             init.set_property("ytdl", "no")?;
             init.set_property("config", "no")?;
+            // No scripts of the user's mpv folder, whatever it holds.
+            set_optional(&init, "load-scripts", "no");
             // Nice to have: a libmpv that rejects one of these still plays, so only warn.
             // `high-quality` is mpv 0.37's name for the deprecated `gpu-hq` alias.
             if let Err(e) = init.set_property("profile", "high-quality") {

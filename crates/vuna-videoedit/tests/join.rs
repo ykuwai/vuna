@@ -119,3 +119,92 @@ fn a_taken_name_gets_a_number_and_nothing_is_replaced() {
         .collect();
     assert_eq!(names.len(), 4, "{names:?}");
 }
+
+#[test]
+fn a_stopped_join_leaves_nothing_and_fewer_than_two_videos_are_refused() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let a = clip(&ff, dir.path(), "a.mp4", "320x240", 30, true);
+    let b = clip(&ff, dir.path(), "b.mp4", "320x240", 30, true);
+    let cancel = CancelFlag::new();
+    cancel.cancel();
+    let request = JoinRequest {
+        inputs: vec![a.clone(), b],
+        dest_dir: dir.path().to_path_buf(),
+        name: None,
+    };
+    let err = ff.join(&request, &mut |_| {}, &cancel).unwrap_err();
+    assert!(
+        matches!(err, vuna_videoedit::ExportError::Cancelled),
+        "{err:?}"
+    );
+    let alone = JoinRequest {
+        inputs: vec![a],
+        dest_dir: dir.path().to_path_buf(),
+        name: None,
+    };
+    assert!(ff.join(&alone, &mut |_| {}, &CancelFlag::new()).is_err());
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+}
+
+#[test]
+fn a_name_with_a_line_break_is_refused() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let a = clip(&ff, dir.path(), "a.mp4", "320x240", 30, true);
+    let odd = dir.path().join("b\nfile 'x'.mp4");
+    std::fs::copy(&a, &odd).unwrap();
+    let request = JoinRequest {
+        inputs: vec![a, odd],
+        dest_dir: dir.path().to_path_buf(),
+        name: None,
+    };
+    assert!(ff.join(&request, &mut |_| {}, &CancelFlag::new()).is_err());
+}
+
+#[test]
+fn a_video_with_a_second_sound_is_reported_as_losing_it() {
+    let Some(ff) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let plain = clip(&ff, dir.path(), "a.mp4", "320x240", 30, true);
+    let two = dir.path().join("two.mp4");
+    ffmpeg(
+        &ff,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=30:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:sample_rate=48000:duration=2",
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-map",
+            "2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            s(&two),
+        ],
+    );
+    let look = ff.inspect_join(&[plain.clone(), plain.clone()], &CancelFlag::new());
+    assert!(look.copy && !look.drops);
+    let look = ff.inspect_join(&[plain, two], &CancelFlag::new());
+    assert!(look.drops);
+}

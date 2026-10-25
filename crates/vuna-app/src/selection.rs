@@ -60,9 +60,11 @@ pub struct Selection {
     /// What was picked when the anchor was set. A Shift+click picks this and the span, so a
     /// second Shift+click moves the end of the span instead of adding to it.
     base: HashMap<PathBuf, Kind>,
-    /// The picked files in the order they were picked (a span adds its cards in the order shown),
-    /// which is the order a join plays them in and the numbers the cards wear.
-    order: Vec<PathBuf>,
+    /// When each picked file was picked, as a growing count (a span adds its cards in the order
+    /// shown): the order a join plays them in and the numbers the cards wear. A map, so picking
+    /// all of 50,000 files costs a pass and not a scan per file.
+    rank: HashMap<PathBuf, u64>,
+    next_rank: u64,
 }
 
 impl Selection {
@@ -93,39 +95,52 @@ impl Selection {
         self.videos = 0;
         self.anchor = None;
         self.base.clear();
-        self.order.clear();
+        self.rank.clear();
     }
 
     /// Replaces what is picked. The files already in the order keep their places; `fresh` are
     /// the ones added now, in the order they go after them.
     fn set(&mut self, picked: HashMap<PathBuf, Kind>, fresh: impl IntoIterator<Item = PathBuf>) {
         self.videos = picked.values().filter(|k| **k == Kind::Video).count();
-        self.order.retain(|p| picked.contains_key(p));
+        self.rank.retain(|p, _| picked.contains_key(p));
         for p in fresh {
-            if picked.contains_key(&p) && !self.order.contains(&p) {
-                self.order.push(p);
+            if picked.contains_key(&p) && !self.rank.contains_key(&p) {
+                self.take_rank(p);
             }
         }
-        // Anything picked that is not in the order yet (never, but the numbers must not skip).
-        let mut rest: Vec<&PathBuf> = picked.keys().filter(|p| !self.order.contains(p)).collect();
-        rest.sort();
-        self.order.extend(rest.into_iter().cloned());
+        // Anything picked that has no place yet (never, but the numbers must not skip).
+        if self.rank.len() < picked.len() {
+            let mut rest: Vec<&PathBuf> = picked
+                .keys()
+                .filter(|p| !self.rank.contains_key(*p))
+                .collect();
+            rest.sort();
+            for p in rest.into_iter().cloned().collect::<Vec<_>>() {
+                self.take_rank(p);
+            }
+        }
         self.picked = picked;
+    }
+
+    fn take_rank(&mut self, path: PathBuf) {
+        self.rank.insert(path, self.next_rank);
+        self.next_rank += 1;
     }
 
     /// The place of the file among the picked ones, counted from 1; 0 when it is not picked.
     pub fn number(&self, path: &Path) -> usize {
-        self.order
-            .iter()
-            .position(|p| p == path)
-            .map_or(0, |n| n + 1)
+        self.rank
+            .get(path)
+            .map_or(0, |at| self.rank.values().filter(|r| *r < at).count() + 1)
     }
 
     /// The picked files in the order they were picked.
     pub fn in_pick_order(&self) -> Vec<(PathBuf, Kind)> {
-        self.order
-            .iter()
-            .filter_map(|p| Some((p.clone(), *self.picked.get(p)?)))
+        let mut order: Vec<(&PathBuf, &u64)> = self.rank.iter().collect();
+        order.sort_by_key(|(_, at)| **at);
+        order
+            .into_iter()
+            .filter_map(|(p, _)| Some((p.clone(), *self.picked.get(p)?)))
             .collect()
     }
 
@@ -143,13 +158,13 @@ impl Selection {
             if card.kind() == Kind::Video {
                 self.videos -= 1;
             }
-            self.order.retain(|p| p != &path);
+            self.rank.remove(&path);
         } else {
             if card.kind() == Kind::Video {
                 self.videos += 1;
             }
             self.picked.insert(path.clone(), card.kind());
-            self.order.push(path.clone());
+            self.take_rank(path.clone());
         }
         self.anchor_at(Some(path));
     }
@@ -186,8 +201,8 @@ impl Selection {
                 .map(|e| (e.path().to_path_buf(), e.kind())),
         );
         // A span picked again from the same anchor starts over: the cards it took before go.
-        let base: Vec<PathBuf> = self.base.keys().cloned().collect();
-        self.order.retain(|p| base.contains(p));
+        let base = &self.base;
+        self.rank.retain(|p, _| base.contains_key(p));
         self.set(picked, list[lo..=hi].iter().map(|e| e.path().to_path_buf()));
     }
 
@@ -221,7 +236,7 @@ impl Selection {
     /// Ctrl+A: every card in view.
     pub fn all<T: Listed>(&mut self, list: &[T], visible: usize) {
         let visible = visible.min(list.len());
-        self.order.clear();
+        self.rank.clear();
         self.set(
             list[..visible]
                 .iter()
@@ -449,6 +464,23 @@ mod tests {
         assert_eq!(numbers(&s, &l), [3, 0, 0, 1, 2]);
         let order: Vec<_> = s.in_pick_order().into_iter().map(|(p, _)| p).collect();
         assert_eq!(order, [l[3].0.clone(), l[4].0.clone(), l[0].0.clone()]);
+    }
+
+    #[test]
+    fn picking_everything_of_a_big_folder_is_a_pass_and_not_a_scan_per_file() {
+        let l = list(&"v".repeat(30_000));
+        let mut s = Selection::default();
+        let start = std::time::Instant::now();
+        s.all(&l, l.len());
+        s.toggle(&l, 5);
+        s.extend(&l, l.len(), 20_000);
+        assert_eq!(s.len(), 30_000);
+        assert!(s.number(&l[29_999].0) > 0);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

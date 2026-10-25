@@ -23,6 +23,8 @@ export global JoinState {
     in property <string> move-text;
     // 0 looking, 1 the videos fit each other and are copied as they are, 2 they are made again.
     in property <int> kind;
+    // Some video has other sounds or subtitles that the join leaves out.
+    in property <bool> drops;
     // 0 choosing, 1 joining, 2 joined, 3 failed.
     in property <int> job;
     in property <float> progress;
@@ -152,6 +154,13 @@ export component JoinSheet inherits ModalSheet {
                     font-size: Theme.font-small;
                     wrap: word-wrap;
                 }
+            }
+
+            if JoinState.drops: Text {
+                text: @tr("Only the first picture and the first sound of each video are kept. Other sounds and subtitles are left out.");
+                color: Theme.star-ink;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
             }
 
             // ---- the new file ----

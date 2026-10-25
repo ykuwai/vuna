@@ -35,6 +35,16 @@ pub struct Joined {
     pub mode: JoinMode,
 }
 
+/// What looking at the videos found, for the sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JoinLook {
+    /// The pictures and sounds fit each other: the join only copies them.
+    pub copy: bool,
+    /// Some video has more sounds than one, or subtitles; the join keeps the first picture and
+    /// the first sound of each.
+    pub drops: bool,
+}
+
 /// A join to make.
 #[derive(Clone, Debug)]
 pub struct JoinRequest {
@@ -53,6 +63,9 @@ struct Look {
     audio: Option<AudioLook>,
     seconds: f64,
     format: String,
+    /// The video has more than the first picture and the first sound (other sounds, subtitles):
+    /// a join keeps only those two.
+    extra: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +86,8 @@ struct VideoLook {
 #[derive(Clone, Debug, PartialEq)]
 struct AudioLook {
     codec: String,
+    /// `LC`, `HE-AACv2` ...: copied next to each other they would play wrong.
+    profile: String,
     sample_rate: u32,
     channels: u32,
 }
@@ -193,10 +208,20 @@ fn look_of(probe: Probe) -> Look {
         .find(|s| s.codec_type == "audio")
         .map(|s| AudioLook {
             codec: s.codec_name.clone(),
+            profile: s.profile.clone(),
             sample_rate: s.sample_rate.parse().unwrap_or(0),
             channels: s.channels,
         });
+    let count = |kind: &str| {
+        probe
+            .streams
+            .iter()
+            .filter(|s| s.codec_type == kind && s.disposition.attached_pic == 0)
+            .count()
+    };
+    let extra = count("video") > 1 || count("audio") > 1 || count("subtitle") > 0;
     Look {
+        extra,
         video,
         audio,
         seconds: probe
@@ -209,15 +234,27 @@ fn look_of(probe: Probe) -> Look {
     }
 }
 
+/// The same picture: everything equal, the frame rate within one percent (a phone's variable
+/// frame rate averages a thousandth differently from one clip to the next).
+fn alike(a: &VideoLook, b: &VideoLook) -> bool {
+    let near = (a.rate_milli - b.rate_milli).abs() * 100 <= a.rate_milli.max(b.rate_milli);
+    near && VideoLook {
+        rate_milli: b.rate_milli,
+        ..a.clone()
+    } == *b
+}
+
 /// Whether the videos can be joined by copying: the same picture and the same sound in each.
 fn same_streams(looks: &[Look]) -> bool {
     let Some(first) = looks.first() else {
         return false;
     };
-    first.video.is_some()
-        && looks
-            .iter()
-            .all(|l| l.video == first.video && l.audio == first.audio)
+    let Some(picture) = &first.video else {
+        return false;
+    };
+    looks
+        .iter()
+        .all(|l| l.audio == first.audio && l.video.as_ref().is_some_and(|v| alike(picture, v)))
 }
 
 fn probe(ffmpeg: &Ffmpeg, path: &Path, cancel: &CancelFlag) -> Result<Look, ExportError> {
@@ -241,10 +278,14 @@ fn probe(ffmpeg: &Ffmpeg, path: &Path, cancel: &CancelFlag) -> Result<Look, Expo
 
 /// A line of a concat list: the path in single quotes, a quote inside it as `'\''`.
 fn list_line(path: &Path) -> String {
-    let text = path
-        .to_string_lossy()
-        .replace('\\', "/")
-        .replace('\'', "'\\''");
+    let text = path.to_string_lossy();
+    // Windows paths are read with forward slashes; on other systems a backslash is a letter.
+    let text = if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.into_owned()
+    };
+    let text = text.replace('\'', "'\\''");
     format!("file '{text}'\n")
 }
 
@@ -282,7 +323,7 @@ fn filter_graph(looks: &[Look]) -> String {
     let mut joined = String::new();
     for (n, look) in looks.iter().enumerate() {
         graph.push_str(&format!(
-            "[{n}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,\
+            "[{n}:V:0]scale={w}:{h}:force_original_aspect_ratio=decrease,\
              pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={rate},format=yuv420p[v{n}];"
         ));
         joined.push_str(&format!("[v{n}]"));
@@ -330,12 +371,22 @@ impl Drop for Scratch {
 }
 
 impl Ffmpeg {
-    /// Whether `inputs` have the same picture and sound, so that a join only copies them. A video
-    /// that cannot be read counts as different (the join then reports it).
-    pub fn joins_by_copy(&self, inputs: &[PathBuf], cancel: &CancelFlag) -> bool {
+    /// What the sheet should say before the join: whether the videos only need copying, and
+    /// whether the join leaves out streams of some of them. A video that cannot be read counts as
+    /// different (the join then reports it).
+    pub fn inspect_join(&self, inputs: &[PathBuf], cancel: &CancelFlag) -> JoinLook {
         let looks: Result<Vec<Look>, ExportError> =
             inputs.iter().map(|p| probe(self, p, cancel)).collect();
-        looks.is_ok_and(|l| same_streams(&l))
+        match looks {
+            Ok(l) => JoinLook {
+                copy: same_streams(&l),
+                drops: l.iter().any(|l| l.extra),
+            },
+            Err(_) => JoinLook {
+                copy: false,
+                drops: false,
+            },
+        }
     }
 
     /// Joins `request.inputs` into one new file and publishes it. `progress` gets 0 to 1.
@@ -349,6 +400,17 @@ impl Ffmpeg {
             return Err(ExportError::Unsupported(
                 "joining needs at least two videos".into(),
             ));
+        }
+        // A line break in a name would end its line of the concat list and start another.
+        if let Some(p) = request
+            .inputs
+            .iter()
+            .find(|p| p.to_string_lossy().contains(['\n', '\r']))
+        {
+            return Err(ExportError::Unsupported(format!(
+                "{} has a line break in its name",
+                p.display()
+            )));
         }
         let mut looks = Vec::with_capacity(request.inputs.len());
         for path in &request.inputs {
@@ -407,18 +469,42 @@ impl Ffmpeg {
             Err(e) => return Err(io_error("create a temporary file in", dir, e)),
         };
 
+        // Copying needs about the size of the videos; making them again at most a good deal more.
+        let sizes: u64 = request
+            .inputs
+            .iter()
+            .filter_map(|p| fs::metadata(p).ok())
+            .map(|m| m.len())
+            .sum();
+        let needed = if copy { sizes } else { sizes.saturating_mul(2) } + (1 << 20);
+        if let Some(available) = crate::ffmpeg::free_space(dir)
+            && available < needed
+        {
+            return Err(ExportError::NoSpace { needed, available });
+        }
+
         let mut cmd = command(&self.ffmpeg);
         cmd.args(["-hide_banner", "-y", "-nostdin", "-loglevel", "error"]);
         cmd.args(["-progress", "pipe:1", "-nostats"]);
         if copy {
             let list = crate::ffmpeg::scratch_path("join", "txt");
             scratch.0.push(list.clone());
-            fs::write(&list, list_text(&request.inputs))
-                .map_err(|e| io_error("write", &list, e))?;
+            // A new file only: a name someone else put there first is never written through.
+            let written = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&list)
+                .and_then(|mut f| {
+                    io::Write::write_all(&mut f, list_text(&request.inputs).as_bytes())
+                });
+            written.map_err(|e| io_error("write", &list, e))?;
+            // Only files and pipes: a "video" that is really a playlist cannot fetch addresses.
+            cmd.args(["-protocol_whitelist", "file,pipe"]);
             cmd.args(["-f", "concat", "-safe", "0", "-i"]).arg(&list);
-            cmd.args(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy"]);
+            cmd.args(["-map", "0:V:0", "-map", "0:a:0?", "-c", "copy"]);
         } else {
             for path in &request.inputs {
+                cmd.args(["-protocol_whitelist", "file,pipe"]);
                 cmd.arg("-i").arg(path);
             }
             cmd.arg("-filter_complex").arg(filter_graph(&looks));
@@ -441,6 +527,15 @@ impl Ffmpeg {
         run_ffmpeg(&mut cmd, cancel, &mut |secs| {
             progress((secs / total).clamp(0.0, 0.99));
         })?;
+        // ffmpeg may end well on a video it could not read to the end: the file must be about as
+        // long as the videos together before it is published (and the originals dealt with).
+        let made = probe(self, &tmp, cancel)?;
+        if made.video.is_none() || made.seconds < total * 0.95 - 0.5 {
+            return Err(ExportError::Unsupported(format!(
+                "the joined video is {:.1} s long, the videos together {:.1} s",
+                made.seconds, total
+            )));
+        }
         let mut published = None;
         for n in 1..=9999 {
             let dest = dir.join(naming::named_file(&stem, &container.extension, n));
@@ -488,11 +583,13 @@ mod tests {
             }),
             audio: audio.map(|r| AudioLook {
                 codec: "aac".into(),
+                profile: "LC".into(),
                 sample_rate: r,
                 channels: 2,
             }),
             seconds: 2.0,
             format: "mov,mp4,m4a,3gp,3g2,mj2".into(),
+            extra: false,
         }
     }
 
@@ -512,13 +609,32 @@ mod tests {
         ]));
         assert!(!same_streams(&[
             look(1920, 30000, Some(48000)),
-            look(1920, 29970, Some(48000))
+            look(1920, 25000, Some(48000))
         ]));
         assert!(!same_streams(&[
             look(1920, 30000, Some(48000)),
             look(1920, 30000, None)
         ]));
         assert!(!same_streams(&[]));
+    }
+
+    #[test]
+    fn a_frame_rate_within_one_percent_is_the_same_rate() {
+        assert!(same_streams(&[
+            look(1920, 29970, Some(48000)),
+            look(1920, 29971, Some(48000))
+        ]));
+        assert!(!same_streams(&[
+            look(1920, 30000, Some(48000)),
+            look(1920, 25000, Some(48000))
+        ]));
+    }
+
+    #[test]
+    fn another_aac_profile_is_another_sound() {
+        let mut other = look(1920, 30000, Some(48000));
+        other.audio.as_mut().unwrap().profile = "HE-AACv2".into();
+        assert!(!same_streams(&[look(1920, 30000, Some(48000)), other]));
     }
 
     #[test]
@@ -534,6 +650,16 @@ mod tests {
         assert_eq!(
             list_line(Path::new("/a/it's.mp4")),
             "file '/a/it'\\''s.mp4'\n"
+        );
+        // A backslash is part of the name except on Windows, where it is a separator.
+        let line = list_line(Path::new("a\\b.mp4"));
+        assert_eq!(
+            line,
+            if cfg!(windows) {
+                "file 'a/b.mp4'\n"
+            } else {
+                "file 'a\\b.mp4'\n"
+            }
         );
     }
 
