@@ -66,6 +66,13 @@ component FolderLine inherits HorizontalLayout {
     in property <bool> shown;
     callback browse();
     spacing: Theme.gap-m;
+    // Always there: a layout whose only children are conditional has no width limit of its own
+    // when they are all absent, and Slint then caps the whole window's width at that of the
+    // sheet's padding (the window came up a narrow strip).
+    Rectangle {
+        horizontal-stretch: 0;
+        width: 0px;
+    }
     if root.shown: Text {
         horizontal-stretch: 1;
         text: root.folder;
