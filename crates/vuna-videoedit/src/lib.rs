@@ -87,7 +87,7 @@ pub use edl::{EditList, Layers, MAX_HOLD, Segment, TrimEdge};
 pub use ffmpeg::{Ffmpeg, RgbFrame};
 pub use index::{Chapter, IndexError, MediaIndex, NO_TS, Packet, StreamInfo, StreamKind};
 pub use job::ExportJob;
-pub use join::{JoinMode, JoinRequest, Joined};
+pub use join::{JoinLook, JoinMode, JoinRequest, Joined};
 pub use leftovers::TempLedger;
 pub use mask::{Mask, MaskKey, MaskKind, MaskShape, Picture};
 pub use overlay::{Fit, OverlayClip, OverlayMedia};

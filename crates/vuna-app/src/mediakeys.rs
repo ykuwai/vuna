@@ -51,6 +51,10 @@ struct Shown {
 struct Controls {
     controls: MediaControls,
     shown: Shown,
+    /// The window it was made with: Windows ties the overlay to that window's handle.
+    owner: vuna_core::WindowId,
+    /// The position last sent and when, to tell a seek from the clock running.
+    sent: Option<(f64, std::time::Instant)>,
 }
 
 thread_local! {
@@ -106,7 +110,7 @@ fn hwnd_of(_ui: &AppWindow) -> Option<*mut std::ffi::c_void> {
     None
 }
 
-fn create(ui: &AppWindow) -> Option<Controls> {
+fn create(ui: &AppWindow, owner: vuna_core::WindowId) -> Option<Controls> {
     let hwnd = hwnd_of(ui);
     // Windows cannot show the overlay without a window to attach it to.
     if cfg!(windows) && hwnd.is_none() {
@@ -139,6 +143,8 @@ fn create(ui: &AppWindow) -> Option<Controls> {
     Some(Controls {
         controls,
         shown: Shown::default(),
+        owner,
+        sent: None,
     })
 }
 
@@ -217,10 +223,20 @@ fn shown_of(app: &App) -> (Shown, f64) {
 /// Keeps the system's view of "now playing" in step with the window used last. Called from
 /// every window's sync; only the window used last speaks.
 pub fn sync(app: &App) {
+    // The window the controls were made with is gone: made again with this one's handle.
+    let orphaned = CONTROLS.with(|c| {
+        c.borrow()
+            .as_ref()
+            .is_some_and(|c| !crate::windows::is_open(c.owner))
+    });
+    if orphaned {
+        CONTROLS.set(None);
+        TRIED.set(false);
+    }
     if !TRIED.get() {
         TRIED.set(true);
         let ui = app.ui();
-        CONTROLS.set(create(&ui));
+        CONTROLS.set(create(&ui, app.window));
     }
     if crate::windows::last_active().is_none_or(|e| e.id != app.window) {
         return;
@@ -229,10 +245,23 @@ pub fn sync(app: &App) {
     CONTROLS.with(|c| {
         let mut c = c.borrow_mut();
         let Some(c) = c.as_mut() else { return };
-        if c.shown == now {
+        // Playing, the clock runs by itself on the other side; a jump from where it should be
+        // (a seek) is told.
+        let drifted = c.sent.is_some_and(|(at, when)| {
+            let expected = at
+                + if now.status == 2 {
+                    when.elapsed().as_secs_f64()
+                } else {
+                    0.0
+                };
+            (position - expected).abs() > 1.5
+        });
+        if c.shown == now && !drifted {
             return;
         }
-        let progress = Some(MediaPosition(Duration::from_secs_f64(position)));
+        let progress = Some(MediaPosition(Duration::from_secs_f64(
+            if position.is_finite() { position } else { 0.0 },
+        )));
         if c.shown.title != now.title || c.shown.duration_ms != now.duration_ms {
             let _ = c.controls.set_metadata(MediaMetadata {
                 title: now.title.as_deref(),
@@ -246,6 +275,7 @@ pub fn sync(app: &App) {
             _ => MediaPlayback::Stopped,
         };
         let _ = c.controls.set_playback(playback);
+        c.sent = Some((position, std::time::Instant::now()));
         c.shown = now;
     });
 }

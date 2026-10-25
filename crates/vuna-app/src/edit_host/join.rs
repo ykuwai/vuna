@@ -70,8 +70,8 @@ struct Sheet {
     dest_dir: Option<PathBuf>,
     original: Original,
     move_dir: Option<PathBuf>,
-    /// 0 looking, 1 copy, 2 made again.
-    kind: Arc<Mutex<i32>>,
+    /// 0 looking, 1 copy, 2 made again; and whether streams are left out.
+    kind: Arc<Mutex<(i32, bool)>>,
     job: Option<Running>,
     /// How the last try ended: the file, or the error code.
     result: Option<Result<PathBuf, i32>>,
@@ -145,6 +145,20 @@ fn clean_name(typed: &str, fallback: &str) -> String {
         })
         .collect();
     let cleaned = cleaned.trim().trim_matches('.').trim();
+    // The ending is added by the join: "trip.mp4" typed is "trip".
+    let cleaned = match cleaned.rsplit_once('.') {
+        Some((stem, _))
+            if !stem.is_empty() && crate::folder::kinds::is_video_file(Path::new(cleaned)) =>
+        {
+            stem.trim()
+        }
+        _ => cleaned,
+    };
+    // Names Windows keeps for devices.
+    const DEVICES: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "COM1", "LPT1"];
+    if DEVICES.contains(&cleaned.to_ascii_uppercase().as_str()) {
+        return format!("{cleaned}_");
+    }
     if cleaned.is_empty() {
         fallback.to_string()
     } else {
@@ -172,6 +186,27 @@ fn moved_to(original: &Path, dir: &Path) -> PathBuf {
         .map(|n| dir.join(name(n)))
         .find(|p| p.symlink_metadata().is_err())
         .unwrap_or_else(|| dir.join(name(1)))
+}
+
+/// Moves `inputs` into `dir` under free names with `mover(from, to)`; returns how many stayed.
+/// A video already in `dir` stays where it is and is not counted (moving it would only rename it).
+fn move_originals(
+    inputs: &[PathBuf],
+    dir: &Path,
+    mut mover: impl FnMut(&Path, &Path) -> Result<(), String>,
+) -> usize {
+    let mut left = 0;
+    for from in inputs {
+        if from.parent() == Some(dir) {
+            continue;
+        }
+        let to = moved_to(from, dir);
+        if let Err(e) = mover(from, &to) {
+            tracing::warn!("move {}: {e}", from.display());
+            left += 1;
+        }
+    }
+    left
 }
 
 fn error_code(e: &ExportError) -> i32 {
@@ -210,12 +245,17 @@ impl App {
             return;
         }
         let saved = Saved::load();
-        let kind = Arc::new(Mutex::new(0));
+        let kind = Arc::new(Mutex::new((0, false)));
+        // An answer of an earlier sheet's dialog is not for this one.
+        self.photo_edit.join.browsed.locked().take();
         let (probe_inputs, probe_kind, ui) = (inputs.clone(), kind.clone(), self.ui.clone());
         crate::spawn::named("vuna-join-look", move || {
             let found = match super::video::find_ffmpeg() {
-                Some(ff) if ff.joins_by_copy(&probe_inputs, &CancelFlag::new()) => 1,
-                _ => 2,
+                Some(ff) => {
+                    let look = ff.inspect_join(&probe_inputs, &CancelFlag::new());
+                    (if look.copy { 1 } else { 2 }, look.drops)
+                }
+                None => (2, false),
             };
             *probe_kind.locked() = found;
             tell(&ui);
@@ -276,7 +316,13 @@ impl App {
                 .then_some(s.dest_dir.as_ref())
                 .flatten()
                 .map(|d| d.to_string_lossy().into_owned()),
-            original: s.original.code(),
+            // Trash is never the way the sheet opens next time: a join pressed without looking
+            // would send the originals away.
+            original: if s.original == Original::Trash {
+                0
+            } else {
+                s.original.code()
+            },
             move_dir: s
                 .move_dir
                 .as_ref()
@@ -303,7 +349,9 @@ impl App {
         st.set_dest_text(folder_text(s.dest_dir.as_deref()));
         st.set_original(i32::from(s.original.code()));
         st.set_move_text(folder_text(s.move_dir.as_deref()));
-        st.set_kind(*s.kind.locked());
+        let (kind, drops) = *s.kind.locked();
+        st.set_kind(kind);
+        st.set_drops(drops);
         let (job, progress) = match (&s.job, &s.result) {
             (Some(run), _) => (1, run.shared.locked().fraction as f32),
             (None, Some(Ok(path))) => {
@@ -499,13 +547,11 @@ impl App {
                 match (original, move_dir) {
                     (Original::Trash, _) => self.trash_in_background(inputs),
                     (Original::Move, Some(dir)) => {
-                        for from in &inputs {
-                            let to = moved_to(from, &dir);
-                            if let Err(e) = self.move_file(from, &to) {
-                                tracing::warn!("move {}: {e:?}", from.display());
-                                left += 1;
-                            }
-                        }
+                        left = move_originals(&inputs, &dir, |from, to| {
+                            self.move_file(from, to)
+                                .map(|_| ())
+                                .map_err(|e| format!("{e:?}"))
+                        });
                     }
                     _ => {}
                 }
@@ -613,6 +659,40 @@ mod tests {
         assert_eq!(existing(dir.path().to_str()).as_deref(), Some(dir.path()));
         assert_eq!(existing(Some("/no/such/folder/for/join")), None);
         assert_eq!(existing(None), None);
+    }
+
+    #[test]
+    fn originals_move_under_free_names_and_the_ones_that_fail_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("to");
+        std::fs::create_dir(&to).unwrap();
+        let (a, b, c) = (
+            dir.path().join("a.mp4"),
+            dir.path().join("b.mp4"),
+            to.join("c.mp4"),
+        );
+        for f in [&a, &b, &c] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let mut moved = Vec::new();
+        let left = move_originals(&[a.clone(), b.clone(), c.clone()], &to, |from, dest| {
+            if from == b {
+                return Err("busy".into());
+            }
+            moved.push(dest.to_path_buf());
+            std::fs::rename(from, dest).map_err(|e| e.to_string())
+        });
+        // `c` is in the folder already, `b` failed.
+        assert_eq!(left, 1);
+        assert_eq!(moved, [to.join("a.mp4")]);
+        assert!(b.exists() && c.exists() && to.join("a.mp4").exists());
+    }
+
+    #[test]
+    fn a_typed_ending_and_device_names_are_dealt_with() {
+        assert_eq!(clean_name("trip.MP4", "x"), "trip");
+        assert_eq!(clean_name("v1.2", "x"), "v1.2");
+        assert_eq!(clean_name("nul", "x"), "nul_");
     }
 
     #[test]
