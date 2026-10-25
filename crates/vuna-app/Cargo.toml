@@ -73,6 +73,9 @@ notify = "8.2.0"
 # reads the same list to choose its own language, so this adds no code to the build: the one
 # version already in the tree.
 sys-locale = "0.3"
+# The system's media keys and "now playing": macOS Control Center, Windows' media overlay, MPRIS on
+# Linux (MIT). Linux talks D-Bus with zbus, so no libdbus is needed at build or run time.
+souvlaki = { version = "0.8", default-features = false, features = ["use_zbus"] }
 
 # Linux and the BSDs: the desktop's light/dark setting from the XDG portal (Settings → Theme →
 # System). Already in the tree through Slint's winit backend, so nothing new is built.

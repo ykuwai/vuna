@@ -155,12 +155,9 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
                 .arg(&path),
         )?;
     }
-    // The designated requirement names the app (its identifier), not this build's hash: an ad hoc
-    // signature otherwise identifies the app by its code hash, which changes with every build, so
-    // macOS forgot what the user allowed (folders, media library) and asked again at each start.
     util::run(
         Command::new("codesign")
-            .args(["--force", "-s", "-", "-r=designated => identifier \"dev.vuna.player\""])
+            .args(["--force", "--deep", "-s", "-"])
             .arg(&app),
     )?;
     // A zip that keeps what a browser download would lose (links, modes).
@@ -274,7 +271,7 @@ fn info_plist(version: &str) -> String {
   <key>NSBonjourServices</key>
   <array><string>_googlecast._tcp</string></array>
   <key>NSAppleMusicUsageDescription</key>
-  <string>vuna does not use your music library. A player component may ask anyway; you can decline.</string>
+  <string>vuna answers the media keys of your keyboard and headset (play, pause, next, previous). It does not read your music library.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>vuna records your voice when you re-record part of a video.</string>
   <key>CFBundleDocumentTypes</key>
