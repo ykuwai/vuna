@@ -83,8 +83,6 @@ impl Engine {
                 ("osd-level", "0"),
                 ("input-default-bindings", "no"),
                 ("input-vo-keyboard", "no"),
-                // macOS: no media keys or Now Playing, which would ask for the Music library.
-                ("input-media-keys", "no"),
                 ("msg-level", "all=error"),
             ] {
                 if let Err(e) = init.set_option(name, value.to_owned()) {
