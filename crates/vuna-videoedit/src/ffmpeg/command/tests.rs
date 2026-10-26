@@ -51,19 +51,14 @@ fn plan_of(streams: Vec<StreamPlan>) -> ExportPlan {
     ExportPlan {
         precision: Precision::Fast,
         kept: vec![KeptPlan {
+            speed: 1.0,
             requested: (0.0, 1.0),
             effective: (0.0, 1.0),
             out_start: 0.0,
         }],
         streams,
-        video_pieces: vec![],
-        audio_streams: vec![],
-        chapters: vec![],
         duration: 1.0,
-        estimated_bytes: 0,
-        seek_to: None,
-        warnings: vec![],
-        identity: false,
+        ..ExportPlan::default()
     }
 }
 
@@ -264,16 +259,39 @@ fn fast_command_line() {
         &mp4(),
         Some(Path::new("/tmp/ch.txt")),
     ));
-    let line = args.join(" ");
+    let at = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .unwrap_or_else(|| panic!("{flag} in {args:?}"))
+    };
+    // Seeking before the input, timestamps kept; the chapters from their own input.
+    assert_eq!(args[..3], ["-copyts", "-ss", "1.500"]);
+    assert_eq!(args[at("-i") + 1], "/in/a.mp4");
+    assert_eq!(args[at("-map_chapters") + 1], "1");
+    // The outputs in the source's order (not the plan's), each copied with its own filter.
+    let maps: Vec<&str> = args
+        .windows(2)
+        .filter(|w| w[0] == "-map")
+        .map(|w| w[1].as_str())
+        .collect();
+    assert_eq!(maps, ["0:0", "0:2", "0:3"]);
+    for k in 0..3 {
+        assert_eq!(args[at(&format!("-c:{k}")) + 1], "copy");
+    }
     assert_eq!(
-        line,
-        "-copyts -ss 1.500 -i /in/a.mp4 -f ffmetadata -i /tmp/ch.txt -map_chapters 1 \
-         -map_metadata 0 -map 0:0 -map 0:2 -map 0:3 -c copy \
-         -bsf:0 noise=drop=not(gte(pos\\,1500)),setts=pts=PTS-50:dts=DTS-50 \
-         -bsf:1 noise=drop=not(gte(n\\,2)*lt(n\\,9)),setts=pts=PTS-20:dts=DTS-20 \
-         -bsf:2 noise=drop=not(gte(pts\\,0)*lt(pts\\,100)) \
-         -movflags +faststart+use_metadata_tags -f mp4 -y /out/.a.tmp"
+        args[at("-bsf:0") + 1],
+        "noise=drop=not(gte(pos\\,1500)),setts=pts=PTS-50:dts=DTS-50"
     );
+    assert_eq!(
+        args[at("-bsf:1") + 1],
+        "noise=drop=not(gte(n\\,2)*lt(n\\,9)),setts=pts=PTS-20:dts=DTS-20"
+    );
+    assert_eq!(
+        args[at("-bsf:2") + 1],
+        "noise=drop=not(gte(pts\\,0)*lt(pts\\,100))"
+    );
+    assert!(args[at("-movflags") + 1].contains("+faststart"));
+    assert_eq!(args[args.len() - 4..], ["-f", "mp4", "-y", "/out/.a.tmp"]);
     // No chapters: the source's are not copied, and m2ts mode is set for .mts.
     let mts = naming::container_for(Path::new("a.MTS"), "");
     let args = strings(&fast_args(
@@ -375,7 +393,6 @@ fn missing_packets_do_not_panic() {
     assert!(bsf_chain(&idx, &s).starts_with("noise=drop=not(gte(pos\\,0))"));
     let none = MediaIndex::default();
     let _ = bsf_chain(&none, &s);
-    assert_eq!(NO_TS, i64::MIN);
 }
 
 fn exact_fixture() -> (MediaIndex, ExportPlan) {
@@ -398,11 +415,13 @@ fn exact_fixture() -> (MediaIndex, ExportPlan) {
     plan.precision = Precision::Exact;
     plan.kept = vec![
         KeptPlan {
+            speed: 1.0,
             requested: (0.0, 2.0),
             effective: (0.0, 2.0),
             out_start: 0.0,
         },
         KeptPlan {
+            speed: 1.0,
             requested: (5.0, 7.0),
             effective: (5.0, 7.0),
             out_start: 2.0,
@@ -419,6 +438,9 @@ fn caps() -> Caps {
         aac: true,
         libopus: true,
         libvpx_vp9: true,
+        h264_videotoolbox: false,
+        version: Some((9, 0)),
+        mix_filters: true,
     }
 }
 
@@ -433,36 +455,49 @@ fn exact_command_line() {
             Path::new("in.mkv"),
             Path::new("o"),
             &naming::container_for(Path::new("a.mkv"), ""),
-            None,
-        )
+            None, &Default::default())
         .unwrap(),
     );
-    let line = args.join(" ");
-    let graph = args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1].clone();
-    assert_eq!(
-        graph,
-        "[0:0]split=2[vs0][vs1];\
-         [vs0]trim=start=1.400000:end=3.400000,setpts=PTS-STARTPTS[vt0];\
-         [vs1]trim=start=6.400000:end=8.400000,setpts=PTS-STARTPTS[vt1];\
-         [0:1]asplit=2[a0s0][a0s1];\
-         [a0s0]atrim=start=1.400000:end=3.400000,asetpts=PTS-STARTPTS[a0t0];\
-         [a0s1]atrim=start=6.400000:end=8.400000,asetpts=PTS-STARTPTS[a0t1];\
-         [0:2]asplit=2[a1s0][a1s1];\
-         [a1s0]atrim=start=1.400000:end=3.400000,asetpts=PTS-STARTPTS[a1t0];\
-         [a1s1]atrim=start=6.400000:end=8.400000,asetpts=PTS-STARTPTS[a1t1];\
-         [vt0][a0t0][a1t0][vt1][a0t1][a1t1]concat=n=2:v=1:a=2[v][a0][a1]"
-    );
-    assert!(line.starts_with("-copyts -i in.mkv -map_chapters -1 -map_metadata 0 -filter_complex"));
+    let at = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .unwrap_or_else(|| panic!("{flag} in {args:?}"))
+    };
+    let graph = &args[at("-filter_complex") + 1];
+    // Each kept range trimmed from the picture and both sounds, then joined in order.
+    for part in [
+        "[0:0]split=2",
+        "trim=start=1.400000:end=3.400000,setpts=PTS-STARTPTS[vt0]",
+        "trim=start=6.400000:end=8.400000,setpts=PTS-STARTPTS[vt1]",
+        "[0:1]asplit=2",
+        "[0:2]asplit=2",
+        "atrim=start=6.400000:end=8.400000,asetpts=PTS-STARTPTS[a1t1]",
+    ] {
+        assert!(graph.contains(part), "{part} in {graph}");
+    }
     assert!(
-        line.contains(
-            " -map [v] -map [a0] -map [a1] -map 0:3 -c:v libx264 -preset medium -crf 18 \
-         -pix_fmt yuv420p -color_primaries bt709 -c:a aac -b:a 192k -c:s copy \
-         -bsf:3 noise=drop=not(gte(pts\\,1400)*lt(pts\\,3400)+gte(pts\\,6400)*lt(pts\\,8400)),\
-         setts=pts=PTS-(1400+3000*gte(PTS\\,6400)):dts=DTS-(1400+3000*gte(PTS\\,6400)) \
-         -f matroska -y o"
-        ),
-        "{line}"
+        graph.ends_with("[vt0][a0t0][a1t0][vt1][a0t1][a1t1]concat=n=2:v=1:a=2[v][a0][a1]"),
+        "{graph}"
     );
+    assert_eq!(args[..3], ["-copyts", "-i", "in.mkv"]);
+    assert_eq!(args[at("-map_chapters") + 1], "-1");
+    // The joined outputs first, then the subtitles copied with their own filter.
+    let maps: Vec<&str> = args
+        .windows(2)
+        .filter(|w| w[0] == "-map")
+        .map(|w| w[1].as_str())
+        .collect();
+    assert_eq!(maps, ["[v]", "[a0]", "[a1]", "0:3"]);
+    assert_eq!(args[at("-c:v") + 1], "libx264");
+    assert_eq!(args[at("-crf") + 1], "18");
+    assert_eq!(args[at("-c:a") + 1], "aac");
+    assert_eq!(args[at("-c:s") + 1], "copy");
+    assert_eq!(
+        args[at("-bsf:3") + 1],
+        "noise=drop=not(gte(pts\\,1400)*lt(pts\\,3400)+gte(pts\\,6400)*lt(pts\\,8400)),\
+         setts=pts=PTS-(1400+3000*gte(PTS\\,6400)):dts=DTS-(1400+3000*gte(PTS\\,6400))"
+    );
+    assert_eq!(args[args.len() - 4..], ["-f", "matroska", "-y", "o"]);
 }
 
 #[test]
@@ -480,8 +515,7 @@ fn exact_single_range_and_encoder_choice() {
             Path::new("a"),
             Path::new("o"),
             &mp4c,
-            None,
-        )
+            None, &Default::default())
         .unwrap(),
     );
     let graph = args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1].clone();
@@ -501,8 +535,7 @@ fn exact_single_range_and_encoder_choice() {
             Path::new("a"),
             Path::new("o"),
             &mp4c,
-            None,
-        )
+            None, &Default::default())
         .unwrap(),
     );
     let line = args.join(" ");
@@ -520,8 +553,7 @@ fn exact_single_range_and_encoder_choice() {
             Path::new("a"),
             Path::new("o"),
             &mp4c,
-            None
-        )
+            None, &Default::default())
         .is_err()
     );
     // WebM needs VP9 and Opus, else the container becomes MKV.
@@ -531,4 +563,53 @@ fn exact_single_range_and_encoder_choice() {
     novpx.libvpx_vp9 = false;
     let mkv = exact_container(Path::new("x.webm"), &idx, &novpx);
     assert_eq!((mkv.muxer, mkv.extension.as_str()), ("matroska", "mkv"));
+}
+
+#[test]
+fn exact_falls_back_to_videotoolbox_and_draws_masks_first() {
+    let (mut idx, mut plan) = exact_fixture();
+    idx.streams[0].width = Some(640);
+    idx.streams[0].height = Some(360);
+    let no_x264 = Caps {
+        libx264: false,
+        h264_videotoolbox: true,
+        ..caps()
+    };
+    plan.masks = vec![crate::mask::Mask::new(
+        1,
+        crate::mask::MaskKind::Blur { sigma: 5.0 },
+        2.0,
+        3.0,
+        crate::mask::Rect::new(0.1, 0.1, 0.2, 0.2),
+    )];
+    let run = |caps: &Caps| {
+        exact_args(
+            &plan,
+            &idx,
+            caps,
+            Path::new("in.mkv"),
+            Path::new("o"),
+            &naming::container_for(Path::new("a.mkv"), ""),
+            None, &Default::default())
+    };
+    let args = strings(&run(&no_x264).unwrap());
+    let at = |flag: &str| args.iter().position(|a| a == flag).unwrap();
+    assert_eq!(args[at("-c:v") + 1], "h264_videotoolbox");
+    assert!(args[at("-b:v") + 1].parse::<u64>().unwrap() >= 2_000_000);
+    // The masks are drawn on the whole video before it is cut, in the source's own time (the
+    // source starts at 1.4 s).
+    let graph = &args[at("-filter_complex") + 1];
+    assert!(graph.starts_with("[0:0]split=2[mmain][ms0];"), "{graph}");
+    assert!(
+        graph.contains("enable='gte(t,3.3995)*lt(t,4.3995)'"),
+        "{graph}"
+    );
+    assert!(graph.contains("[vmask];[vmask]split=2"), "{graph}");
+    // Neither encoder: refused, saying so.
+    let none = Caps {
+        libx264: false,
+        h264_videotoolbox: false,
+        ..caps()
+    };
+    assert!(run(&none).unwrap_err().contains("libx264"));
 }

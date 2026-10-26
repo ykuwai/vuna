@@ -268,6 +268,64 @@ pub fn run_ffmpeg(
     }
 }
 
+/// Runs `cmd` and hands its stdout to `sink` in blocks as it arrives (for decoded audio).
+/// Cancel is checked between blocks and at least every 100 ms while ffmpeg is quiet; a cancelled
+/// child is killed and waited for.
+pub fn run_stream(
+    cmd: &mut Command,
+    cancel: &CancelFlag,
+    sink: &mut dyn FnMut(&[u8]),
+) -> Result<(), ExportError> {
+    if cancel.is_cancelled() {
+        return Err(ExportError::Cancelled);
+    }
+    let mut child = spawn(cmd)?;
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let tail = LogTail::start(stderr);
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(8);
+    let reader = thread::spawn(move || {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match stdout.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    loop {
+        if cancel.is_cancelled() {
+            kill_and_wait(&mut child);
+            // The reader may be blocked handing over a block: let it go before waiting for it.
+            drop(rx);
+            let _ = reader.join();
+            let _ = tail.finish();
+            return Err(ExportError::Cancelled);
+        }
+        match rx.recv_timeout(POLL) {
+            Ok(block) => sink(&block),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let _ = reader.join();
+    let status = child.wait().map_err(|source| ExportError::Io {
+        op: "wait for",
+        path: cmd.get_program().into(),
+        source,
+    })?;
+    let log = tail.finish();
+    if status.success() {
+        Ok(())
+    } else {
+        Err(failure(status, log))
+    }
+}
+
 /// Runs `program args`, returns its stdout. For ffprobe. Cancel is checked at least every
 /// 100 ms. A failing run is an [`ExportError::Ffmpeg`] with the end of stderr.
 pub fn run_capture(
@@ -318,6 +376,15 @@ pub fn run_capture(
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// A failed probe: everything but a cancel is [`ExportError::Probe`].
+pub(super) fn probe_error(e: ExportError) -> ExportError {
+    match e {
+        ExportError::Cancelled => e,
+        ExportError::Ffmpeg { log, .. } => ExportError::Probe(log),
+        other => ExportError::Probe(other.to_string()),
+    }
+}
+
 /// Reads the packet index of `path` with two ffprobe runs (see [`MediaIndex::from_ffprobe`]).
 /// Failures other than cancel are [`ExportError::Probe`].
 pub(super) fn probe_index(
@@ -325,39 +392,31 @@ pub(super) fn probe_index(
     path: &Path,
     cancel: &CancelFlag,
 ) -> Result<MediaIndex, ExportError> {
-    // Everything except a cancel is a probe failure.
-    let to_probe = |e: ExportError| match e {
-        ExportError::Cancelled => e,
-        ExportError::Ffmpeg { log, .. } => ExportError::Probe(log),
-        other => ExportError::Probe(other.to_string()),
-    };
-    let show: Vec<OsString> = [
-        "-v",
-        "error",
-        "-show_format",
-        "-show_streams",
-        "-show_chapters",
-        "-of",
-        "json",
-    ]
-    .iter()
-    .map(OsString::from)
-    .chain([path.into()])
-    .collect();
-    let json = run_capture(ffprobe, &show, cancel).map_err(to_probe)?;
-    let packets: Vec<OsString> = [
-        "-v",
-        "error",
-        "-show_entries",
-        "packet=stream_index,pts,dts,duration,size,pos,flags",
-        "-of",
-        "compact=p=0",
-    ]
-    .iter()
-    .map(OsString::from)
-    .chain([path.into()])
-    .collect();
-    let packets = run_capture(ffprobe, &packets, cancel).map_err(to_probe)?;
+    let show = super::probe_args(
+        &[
+            "-v",
+            "error",
+            "-show_format",
+            "-show_streams",
+            "-show_chapters",
+            "-of",
+            "json",
+        ],
+        path,
+    );
+    let json = run_capture(ffprobe, &show, cancel).map_err(probe_error)?;
+    let packets = super::probe_args(
+        &[
+            "-v",
+            "error",
+            "-show_entries",
+            "packet=stream_index,pts,dts,duration,size,pos,flags",
+            "-of",
+            "compact=p=0",
+        ],
+        path,
+    );
+    let packets = run_capture(ffprobe, &packets, cancel).map_err(probe_error)?;
     MediaIndex::from_ffprobe(&json, &packets).map_err(|e| ExportError::Probe(e.to_string()))
 }
 
@@ -416,6 +475,29 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_stream_cancelled_while_its_reader_waits_to_hand_over_stops() {
+        // The reader fills the channel while the sink is slow; then the read is cancelled.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let cancel = CancelFlag::new();
+            let mut first = true;
+            let mut cmd = sh("exec cat /dev/zero");
+            let r = run_stream(&mut cmd, &cancel, &mut |_| {
+                if first {
+                    first = false;
+                    thread::sleep(Duration::from_millis(300));
+                    cancel.cancel();
+                }
+            });
+            let _ = done_tx.send(matches!(r, Err(ExportError::Cancelled)));
+        });
+        let cancelled = done_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the cancelled read never returned");
+        assert!(cancelled);
     }
 
     #[test]

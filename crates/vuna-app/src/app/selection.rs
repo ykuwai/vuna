@@ -119,6 +119,12 @@ pub(crate) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             .try_borrow()
             .is_ok_and(|p| p.contains(Path::new(path.as_str())))
     });
+    let picked = app.borrow().selection.picked.clone();
+    global.on_number(move |path, _rev| {
+        picked
+            .try_borrow()
+            .map_or(0, |p| p.number(Path::new(path.as_str())) as i32)
+    });
     let a = app.clone();
     global.on_pick(move |list, index, how| a.borrow_mut().pick_card(list, index, how));
     let a = app.clone();
@@ -549,6 +555,19 @@ impl App {
             "queue" => self.selection_menu_action(MenuAction::Queue, 0, &target),
             "favorite" => self.selection_menu_action(MenuAction::Favorite, 0, &target),
             "history" => self.remove_history_in_background(found),
+            // The videos in the order they were picked, not the order the page shows.
+            "join" => {
+                let order: Vec<PathBuf> = self
+                    .selection
+                    .picked
+                    .borrow()
+                    .in_pick_order()
+                    .into_iter()
+                    .filter(|(_, k)| *k == Kind::Video)
+                    .map(|(p, _)| p)
+                    .collect();
+                self.join_open(order);
+            }
             // The picked photos, each saved smaller as a copy (the videos are left out).
             "resize" => {
                 let Target::Selection(picked) = target else {
@@ -830,7 +849,7 @@ impl App {
 
     /// Moves the files to the OS trash on a worker: never one that is open in a tab or on a
     /// removable drive, and never for good (see `dupes::TrashCan`).
-    fn trash_in_background(&self, paths: Vec<PathBuf>) {
+    pub(crate) fn trash_in_background(&self, paths: Vec<PathBuf>) {
         let done = self.selection.done.clone();
         let ui = self.ui.clone();
         crate::spawn::named("vuna-trash", move || {

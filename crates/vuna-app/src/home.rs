@@ -37,8 +37,8 @@ pub const LIBRARY_STRIP: usize = 12;
 /// How long a folder page may spend finding out which subfolders hold media (D-081). A
 /// folder still unknown after it is shown.
 const PAGE_SCAN_TIME: Duration = Duration::from_millis(1500);
-/// Columns of a subfolder tile's name; a longer chain is cut in the middle.
-const TILE_LABEL_WIDTH: usize = 40;
+/// Columns of a subfolder tile's name; the window wraps and elides what does not fit, so only an absurd chain is cut here.
+const TILE_LABEL_WIDTH: usize = 400;
 /// The subfolder tiles of a folder page on a removable volume whose contents are read.
 const DEVICE_TILE_LIMIT: usize = 60;
 /// How many tiles of the Library's photo folders look for a cover.
@@ -64,6 +64,9 @@ pub enum Page {
     /// Every mix list suggestion, opened from Home's "See all" (D-190). The suggestions are in
     /// `HomeData::mixes`.
     Mixes,
+    /// The videos with an edit in progress, opened from the sidebar's "Video editing". Its rows
+    /// come from the edit store (`edit_host`), not from `HomeData`.
+    VideoEdits,
     /// All the videos of one mix list suggestion (its word, lower case), opened from its card.
     /// The members come from the suggestion itself, as the card counts them.
     MixDetail(String),
@@ -85,6 +88,7 @@ impl Page {
             Page::Library => BrowseKind::Library,
             Page::Duplicates => BrowseKind::Duplicates,
             Page::Mixes | Page::MixDetail(_) => BrowseKind::Mixes,
+            Page::VideoEdits => BrowseKind::VideoEdits,
             Page::Search(..) => BrowseKind::Search,
         }
     }
@@ -109,6 +113,7 @@ impl Page {
             10 => Page::Mixes,
             11 => Page::FavoriteVideos,
             12 => Page::FavoriteScenes,
+            13 => Page::VideoEdits,
             _ => Page::Home,
         }
     }
@@ -451,6 +456,14 @@ pub struct SubfolderEntry {
     /// Videos and photos in the whole subtree, when the census finished within its bounds (so
     /// a folder whose files are all deeper still says what it holds). `None` while unknown.
     pub below: Option<(usize, usize)>,
+    /// How many bytes and seconds the videos of the whole subtree add up to. `None` until a
+    /// worker has walked it (see `folder::totals`).
+    pub totals: Option<media_tree::Totals>,
+    /// When the folder itself last changed, for the date orders (`None`: not looked at).
+    pub modified: Option<std::time::SystemTime>,
+    /// The tile's place in name order, as the folder listing gave the tiles: every order starts
+    /// from it (ties keep it), and A to Z / Z to A are it either way.
+    pub rank: usize,
     /// Whether `videos` and `cover` were read. A folder page on a removable volume reads only
     /// the first [`DEVICE_TILE_LIMIT`] subfolders, so a slow drive with hundreds of folders
     /// stays quick (D-085); the others are listed by name.
@@ -578,6 +591,8 @@ pub struct Patch {
     /// Some of the cards are laid out differently now (a photo's size became known): the rows
     /// of the page are laid out again, which is far cheaper than building every card again.
     pub relayout: bool,
+    /// The subfolder tiles changed in place (their totals came in).
+    pub tiles: bool,
 }
 
 /// Where [`HomeData::replace_entry`] and [`HomeData::set_length`] changed something.
@@ -872,7 +887,7 @@ impl HomeData {
                 }
             }
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
-            Page::Duplicates | Page::Mixes | Page::MixDetail(_) => Vec::new(),
+            Page::Duplicates | Page::Mixes | Page::MixDetail(_) | Page::VideoEdits => Vec::new(),
             Page::Library => {
                 // The strip lists videos and photos together (the photos scope shows folders).
                 let listed = crate::favorites::list(lib, MediaKinds::ALL_VISUAL, LIST_PAGE, &|p| {
@@ -911,6 +926,9 @@ impl HomeData {
                                 folders: chain.folders,
                                 cover: None,
                                 below: None,
+                                totals: None,
+                                modified: None,
+                                rank: n,
                                 path: chain.deepest,
                                 counted: false,
                             };
@@ -941,6 +959,9 @@ impl HomeData {
                             folders: chain.folders,
                             cover,
                             below: census.complete.then_some((census.videos, census.photos)),
+                            totals: media_tree::shared().cached_totals(&chain.deepest),
+                            modified: folder_modified(&chain.deepest),
+                            rank: n,
                             path: chain.deepest,
                             counted: true,
                         }
@@ -991,6 +1012,7 @@ impl HomeData {
             version: 0,
             patch: Patch::default(),
         };
+        data.order_folders(sort);
         crate::dupes::annotate(data.all_entries_mut());
         // A folder page lists the copies inside it once (D-069).
         if let Page::Folder(_) = page
@@ -1111,8 +1133,67 @@ impl HomeData {
         self.bump_patch(rows, true);
     }
 
+    /// Gives the tile of `path` its totals. True when the tile is on the page and they differ.
+    pub fn set_totals(&mut self, path: &Path, totals: media_tree::Totals) -> bool {
+        match self.page_folders.iter_mut().find(|f| f.path == path) {
+            Some(f) if f.totals != Some(totals) => {
+                f.totals = Some(totals);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The totals of subfolder tiles came in: the window may rewrite just the tiles.
+    pub fn bump_tiles(&mut self) {
+        self.bump_patch(Vec::new(), false);
+        self.patch.tiles = true;
+    }
+
+    /// Puts the subfolder tiles in the order of a Size or Length sort, by what their videos add
+    /// up to (those not known yet last, ties by name as before); any other order keeps them
+    /// by name. The sort is stable.
+    pub fn order_folders(&mut self, sort: FolderSort) {
+        let (key, dir) = sort.parts();
+        let by = |f: &SubfolderEntry| -> Option<f64> {
+            match key {
+                SortKey::Size => Some(f.totals?.bytes as f64),
+                SortKey::Length => Some(f.totals?.seconds),
+                // A folder has no date taken: its own date stands in.
+                SortKey::Date | SortKey::Taken => Some(
+                    f.modified?
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()?
+                        .as_secs_f64(),
+                ),
+                SortKey::Name | SortKey::Shuffle => None,
+            }
+        };
+        if key == SortKey::Shuffle {
+            return;
+        }
+        // Name order first: every other order starts from it (ties keep it).
+        self.page_folders.sort_by_key(|f| f.rank);
+        if key == SortKey::Name {
+            if dir == SortDir::Descending {
+                self.page_folders.reverse();
+            }
+            return;
+        }
+        self.page_folders.sort_by(|a, b| match (by(a), by(b)) {
+            (Some(x), Some(y)) => match dir {
+                SortDir::Descending => y.total_cmp(&x),
+                SortDir::Ascending => x.total_cmp(&y),
+            },
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        });
+    }
+
     fn bump_patch(&mut self, rows: Vec<usize>, relayout: bool) {
-        if self.patch.expected == self.version && !self.patch.rows.is_empty() {
+        if self.patch.expected == self.version && (!self.patch.rows.is_empty() || self.patch.tiles)
+        {
             self.patch.rows.extend(rows);
             self.patch.relayout |= relayout;
         } else {
@@ -1121,6 +1202,7 @@ impl HomeData {
                 expected: self.version,
                 rows,
                 relayout,
+                tiles: false,
             };
         }
         self.version += 1;
@@ -1190,8 +1272,8 @@ impl HomeData {
         (self.patch.base == applied
             && self.patch.expected == self.version
             && self.version != applied
-            && !self.patch.rows.is_empty())
-        .then_some(self.patch.rows.as_slice())
+            && (!self.patch.rows.is_empty() || self.patch.tiles))
+            .then_some(self.patch.rows.as_slice())
     }
 
     /// A video was watched up to `position` of `duration` seconds while this page lay under it:
@@ -1559,6 +1641,9 @@ fn photo_folder_tiles(
             folders: chain.folders,
             cover,
             below: None,
+            totals: None,
+            modified: folder_modified(&chain.deepest),
+            rank: tiles.len(),
             // Without a count there is nothing to say yet.
             counted: count > 0,
             path: chain.deepest,
@@ -1795,6 +1880,11 @@ pub enum Picture {
 /// made, and kept when not.
 pub fn complete_picture(lib: &Library, e: &mut VideoEntry, attempt: usize) -> Picture {
     // An eject waits for this read to end.
+    // A file still in the cloud is not read: that would download it, and a picture maker that
+    // gives up cancels the download. It is looked at again later (see `folder::background`).
+    if e.thumbnail.is_none() && crate::cloud::is_placeholder(&e.path) {
+        return Picture::Missing;
+    }
     let _reading = crate::volumes::read_guard(&e.path);
     // An id read from the library names the file that was at this path when it was last seen. A
     // file of another size is another file (replaced, overwritten, a name taken over): its
@@ -1875,6 +1965,9 @@ pub fn ensure_length(lib: &Library, e: &mut VideoEntry) -> bool {
     let info = match lib.probed_info(&e.path) {
         Ok(Some(info)) => info,
         Ok(None) => {
+            if crate::cloud::is_placeholder(&e.path) {
+                return false;
+            }
             let _reading = crate::volumes::read_guard(&e.path);
             let probe = vuna_player::probe(&e.path).unwrap_or_default();
             let info = vuna_library::FileInfo {
@@ -1898,6 +1991,11 @@ pub fn ensure_length(lib: &Library, e: &mut VideoEntry) -> bool {
 pub fn thumbnail_aspect(path: &Path) -> Option<f32> {
     let (w, h) = crate::png_cache::size(path)?;
     Some(w as f32 / h as f32)
+}
+
+/// When the folder `dir` itself last changed (a file added, removed or renamed in it).
+fn folder_modified(dir: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(dir).and_then(|m| m.modified()).ok()
 }
 
 #[cfg(test)]

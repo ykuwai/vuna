@@ -14,9 +14,7 @@ mod store;
 mod tests;
 
 pub use action::{Action, Ctx, Family, Group, Row, Scope, rows};
-#[cfg(test)]
-pub use chord::Mods;
-pub use chord::{Key, KeyChord, is_modifier_only};
+pub use chord::{Key, KeyChord, Mods, is_modifier_only};
 pub use store::{Keymap, Reserved, reserved};
 
 use slint::platform::Key as SlintKey;
@@ -180,11 +178,15 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         hints.set_edit_invert(label(Action::EditInvert).into());
         hints.set_edit_start(label(Action::EditStartHere).into());
         hints.set_edit_end(label(Action::EditEndHere).into());
-        hints.set_edit_key_prev(label(Action::EditKeyframePrev).into());
-        hints.set_edit_key_next(label(Action::EditKeyframeNext).into());
+        // The frame steps (`,` and `.`) are the editor's own while editing (keys.rs).
+        hints.set_edit_frame_prev(label(Action::FrameBack).into());
+        hints.set_edit_frame_next(label(Action::FrameForward).into());
         hints.set_edit_undo(label(Action::EditUndo).into());
         hints.set_edit_redo(label(Action::EditRedo).into());
         hints.set_edit_preview(label(Action::EditPreview).into());
+        hints.set_edit_play_original(label(Action::EditPlayOriginal).into());
+        hints.set_seek_start(label(Action::SeekStart).into());
+        hints.set_seek_end(label(Action::SeekEnd).into());
     });
 }
 

@@ -1,0 +1,670 @@
+// The video editor's sound fixes (edit_host/video/sound/fx.rs fills `SoundFxState`): a panel
+// over the band for the original sound or a clip, with four fixes, each a switch with its own
+// controls: the compressor (with ready-made settings), noise reduction (the hiss under the
+// voice), plosives (the low "boof" of a breath on the microphone) and clipping. Where the
+// plosives and the clipping were found is drawn on the strip while the panel is open.
+
+import { Theme, KeyFocus, Ease } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
+import { Inspector } from "videolanes.slint";
+
+export global SoundFxState {
+    in-out property <bool> open;
+    // Whose sound: the original (0) or a clip (1), and the name shown on top.
+    in property <int> kind;
+    in property <string> title;
+    // The sound is being read for clipping, plosives and noise (0 to 1), or was read.
+    in property <bool> scanning;
+    in property <float> scan-progress;
+    in property <bool> scan-failed;
+    // The fades at the start and the end of the result, seconds.
+    in property <float> fade-in;
+    in property <float> fade-out;
+    // The compressor: on, the values, and which ready-made setting they are (-1: none).
+    in property <bool> comp-on;
+    in property <float> comp-threshold: -18;
+    in property <float> comp-ratio: 3;
+    in property <float> comp-attack: 10;
+    in property <float> comp-release: 190;
+    in property <float> comp-makeup: 5;
+    in property <bool> comp-limiter: true;
+    in property <int> comp-preset: -1;
+    // Noise reduction: on, how much, the noise level (dBFS), whether it follows changes, and
+    // where the level came from: 0 not measured, 1 found by itself, 2 a stretch the user chose.
+    in property <bool> noise-on;
+    in property <float> noise-amount: 12;
+    in property <float> noise-floor: -50;
+    in property <bool> noise-follow;
+    in property <int> noise-source;
+    // Plosives: on, how many were found, how sure the search is, and the repair's cutoff (Hz)
+    // and depth (dB).
+    in property <bool> pops-on;
+    in property <int> pops-count;
+    in property <float> pops-sensitivity: 0.5;
+    in property <float> pops-cutoff: 150;
+    in property <float> pops-depth: 24;
+    // Clipping: on, and how many places were found.
+    in property <bool> clip-on;
+    in property <int> clip-count;
+    // A range is dragged on the strip (it can be the noise sample).
+    in property <bool> has-range;
+    // The sound has been read (the counts are real).
+    in property <bool> scanned;
+
+    callback close();
+    // A fix on or off: 0 clipping, 1 plosives, 2 noise, 3 compressor.
+    callback toggle(int, bool);
+    // A value (see `fx.rs` for the numbers); `true` when it was let go.
+    callback set(int, float, bool);
+    callback preset(int);
+    // Read the sound again, and measure the noise on its quietest stretch / on the dragged range.
+    callback rescan();
+    callback noise-auto();
+    callback noise-from-range();
+}
+
+// A switch with a title and a line under it.
+component FxHead inherits Rectangle {
+    in property <string> title;
+    in property <string> explain;
+    in property <bool> on;
+    callback toggled();
+    height: col.preferred-height + 12px;
+    border-radius: Theme.radius-control;
+    background: ta.has-hover ? Theme.hover-soft : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 6px;
+        spacing: Theme.gap-m;
+        col := VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                font-weight: 600;
+            }
+            Text {
+                text: root.explain;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+        }
+        Rectangle {
+            width: 36px;
+            Rectangle {
+                y: 6px;
+                width: 36px;
+                height: 20px;
+                border-radius: 10px;
+                background: root.on ? Theme.accent-fill : Theme.well;
+                animate background { duration: Theme.quick; }
+                Rectangle {
+                    x: root.on ? parent.width - self.width - 2px : 2px;
+                    y: 2px;
+                    width: 16px;
+                    height: 16px;
+                    border-radius: 8px;
+                    background: root.on ? Theme.on-accent : Theme.text-muted;
+                    animate x { duration: Theme.hover; easing: Ease.standard; }
+                }
+            }
+        }
+    }
+    ta := ClickArea {
+        accessible-role: checkbox;
+        accessible-checked: root.on;
+        accessible-label: root.title;
+        clicked => {
+            root.toggled();
+        }
+    }
+}
+
+// A slider with its name and value above it, in the units it has. `changed(v, done)`: while it is
+// dragged (`false`, at most every 40 ms) and when it is let go (`true`).
+export component FxSlider inherits Rectangle {
+    in property <string> label;
+    in property <string> unit;
+    in property <float> value;
+    in property <float> min-value: 0;
+    in property <float> max-value: 100;
+    in property <float> step: 1;
+    in property <int> decimals: 0;
+    in property <string> tip;
+    callback changed(float, bool);
+    property <bool> dragging;
+    property <float> drag;
+    property <float> sent: -1000000;
+    property <float> shown: self.dragging ? self.drag : self.value;
+    property <float> fraction: clamp((self.shown - self.min-value) / max(0.0001, self.max-value - self.min-value), 0, 1);
+    height: 40px;
+    Timer {
+        interval: 40ms;
+        running: root.dragging;
+        triggered => {
+            if abs(root.drag - root.sent) > root.step * 0.4 {
+                root.sent = root.drag;
+                root.changed(root.drag, false);
+            }
+        }
+    }
+    function text-of(v: float) -> string {
+        if root.decimals > 0 {
+            return "\{Math.round(v * 10) / 10}\{root.unit}";
+        }
+        return "\{Math.round(v)}\{root.unit}";
+    }
+    function value-at(x: length) -> float {
+        let f = clamp((x - 8px) / max(1px, track.width), 0, 1);
+        let raw = root.min-value + f * (root.max-value - root.min-value);
+        return clamp(Math.round(raw / root.step) * root.step, root.min-value, root.max-value);
+    }
+    HorizontalLayout {
+        y: 0;
+        height: 16px;
+        padding-left: 4px;
+        padding-right: 4px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+        }
+        Text {
+            text: root.text-of(root.shown);
+            color: Theme.text;
+            font-size: Theme.font-small;
+            font-weight: 600;
+        }
+    }
+    track := Rectangle {
+        x: 8px;
+        width: root.width - 16px;
+        y: 26px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.well;
+        Rectangle {
+            width: parent.width * root.fraction;
+            border-radius: 2px;
+            background: Theme.accent-ink;
+        }
+    }
+    Rectangle {
+        x: track.x + track.width * root.fraction - 7px;
+        y: 21px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.accent-ink;
+    }
+    ta := TouchArea {
+        y: 14px;
+        height: 26px;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(ev) => {
+            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                root.dragging = true;
+                root.drag = root.value-at(self.mouse-x);
+                root.sent = root.drag;
+                root.changed(root.drag, false);
+            }
+            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up && root.dragging {
+                root.dragging = false;
+                root.changed(root.drag, true);
+                KeyFocus.focus();
+            }
+            if ev.kind == PointerEventKind.cancel && root.dragging {
+                root.dragging = false;
+                root.changed(root.drag, true);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.drag = root.value-at(self.mouse-x);
+            }
+        }
+    }
+    Tip {
+        hover: ta.has-hover && !ta.pressed && root.tip != "";
+        text: root.tip;
+    }
+}
+
+// A chip of a ready-made setting.
+component FxChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <string> tip;
+    callback clicked <=> ta.clicked;
+    height: 28px;
+    width: label.preferred-width + 20px;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: root.on ? Theme.accent-ink : Theme.outline;
+    background: root.on ? Theme.chip-selected : ta.has-hover ? Theme.chip-hover : Theme.chip;
+    label := Text {
+        text: root.text;
+        color: root.on ? Theme.chip-selected-text : Theme.text;
+        font-size: Theme.font-small;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.text;
+    }
+    Tip {
+        hover: ta.has-hover && root.tip != "";
+        text: root.tip;
+    }
+}
+
+component FxDivider inherits Rectangle {
+    height: 1px;
+    background: Theme.divider;
+}
+
+export component SoundFxPanel inherits Inspector {
+    width: 360px;
+    pad: Theme.gap-m;
+    gap: Theme.gap-xs;
+    HorizontalLayout {
+        spacing: Theme.gap-s;
+        height: 28px;
+        Icon {
+            source: Icons.tune;
+            size: 18px;
+            y: (parent.height - 18px) / 2;
+            colorize: Theme.accent-ink;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: SoundFxState.title;
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        RoundIconButton {
+            icon: Icons.close;
+            size: 26px;
+            icon-size: 14px;
+            tip: @tr("Close");
+            clicked => {
+                SoundFxState.close();
+                KeyFocus.focus();
+            }
+        }
+    }
+    // What the sound was read for.
+    if SoundFxState.scanning: Text {
+        text: @tr("Reading the sound… {0}%", Math.round(SoundFxState.scan-progress * 100));
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+    }
+    if SoundFxState.scan-failed: Text {
+        text: @tr("The sound could not be read, so nothing could be found in it.");
+        color: Theme.danger-text;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+    FxDivider { }
+
+    // ---- the fades ----
+    Text {
+        text: SoundFxState.kind == 0 ? @tr("Fade in and out (start and end of the result)") : @tr("Fade in and out (start and end of this sound)");
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+    }
+    FxSlider {
+        label: @tr("Fade in");
+        unit: " s";
+        min-value: 0;
+        max-value: 10;
+        step: 0.1;
+        decimals: 1;
+        value: SoundFxState.fade-in;
+        tip: @tr("The sound rises from silence over this time. 0 is off.");
+        changed(v, done) => {
+            SoundFxState.set(30, v, done);
+        }
+    }
+    FxSlider {
+        label: @tr("Fade out");
+        unit: " s";
+        min-value: 0;
+        max-value: 10;
+        step: 0.1;
+        decimals: 1;
+        value: SoundFxState.fade-out;
+        tip: @tr("The sound falls to silence over this time. 0 is off.");
+        changed(v, done) => {
+            SoundFxState.set(31, v, done);
+        }
+    }
+    FxDivider { }
+
+    // ---- the compressor ----
+    FxHead {
+        title: @tr("Compressor");
+        explain: @tr("Evens out the volume: loud words are turned down toward the quiet ones.");
+        on: SoundFxState.comp-on;
+        toggled => {
+            SoundFxState.toggle(3, !SoundFxState.comp-on);
+        }
+    }
+    if SoundFxState.comp-on: VerticalLayout {
+        spacing: Theme.gap-xs;
+        padding-left: 4px;
+        padding-right: 4px;
+        Text {
+            text: @tr("Ready-made settings");
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            FxChip {
+                text: @tr("Gentle");
+                tip: @tr("Smooths the louder words a little. Safe for any speech.");
+                on: SoundFxState.comp-preset == 0;
+                clicked => {
+                    SoundFxState.preset(0);
+                }
+            }
+            FxChip {
+                text: @tr("Voice");
+                tip: @tr("The usual choice for a voice: even, and still natural.");
+                on: SoundFxState.comp-preset == 1;
+                clicked => {
+                    SoundFxState.preset(1);
+                }
+            }
+            FxChip {
+                text: @tr("Lecture");
+                tip: @tr("A steady level for listening on a phone or in a car.");
+                on: SoundFxState.comp-preset == 2;
+                clicked => {
+                    SoundFxState.preset(2);
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            FxChip {
+                text: @tr("Strong");
+                tip: @tr("A very even level: a loud and a soft speaker together, a noisy room.");
+                on: SoundFxState.comp-preset == 3;
+                clicked => {
+                    SoundFxState.preset(3);
+                }
+            }
+            FxChip {
+                text: @tr("Peaks only");
+                tip: @tr("Not a compressor: only keeps the peaks from going over (a shout, a laugh).");
+                on: SoundFxState.comp-preset == 4;
+                clicked => {
+                    SoundFxState.preset(4);
+                }
+            }
+        }
+        FxSlider {
+            label: @tr("Threshold");
+            unit: " dB";
+            min-value: -50;
+            max-value: -3;
+            step: 1;
+            value: SoundFxState.comp-threshold;
+            tip: @tr("Above this level the sound is turned down. Lower: more of the sound is compressed.");
+            changed(v, done) => {
+                SoundFxState.set(0, v, done);
+            }
+        }
+        FxSlider {
+            label: @tr("Ratio");
+            unit: " : 1";
+            min-value: 1;
+            max-value: 20;
+            step: 0.5;
+            decimals: 1;
+            value: SoundFxState.comp-ratio;
+            tip: @tr("How much: at 3 : 1, 3 dB over the threshold comes out 1 dB over.");
+            changed(v, done) => {
+                SoundFxState.set(1, v, done);
+            }
+        }
+        FxSlider {
+            label: @tr("Attack");
+            unit: " ms";
+            min-value: 1;
+            max-value: 100;
+            step: 1;
+            value: SoundFxState.comp-attack;
+            tip: @tr("How fast it reacts to a loud part. Too fast makes the start of words dull.");
+            changed(v, done) => {
+                SoundFxState.set(2, v, done);
+            }
+        }
+        FxSlider {
+            label: @tr("Release");
+            unit: " ms";
+            min-value: 20;
+            max-value: 1000;
+            step: 10;
+            value: SoundFxState.comp-release;
+            tip: @tr("How fast it lets go after a loud part. Too fast makes the sound pump.");
+            changed(v, done) => {
+                SoundFxState.set(3, v, done);
+            }
+        }
+        FxSlider {
+            label: @tr("Make-up gain");
+            unit: " dB";
+            min-value: 0;
+            max-value: 24;
+            step: 0.5;
+            decimals: 1;
+            value: SoundFxState.comp-makeup;
+            tip: @tr("Brings the level back up after it was turned down.");
+            changed(v, done) => {
+                SoundFxState.set(4, v, done);
+            }
+        }
+        FxHead {
+            title: @tr("Keep peaks under -1 dB");
+            explain: @tr("A ceiling after the compressor, so nothing goes over full scale.");
+            on: SoundFxState.comp-limiter;
+            toggled => {
+                SoundFxState.set(5, SoundFxState.comp-limiter ? 0 : 1, true);
+            }
+        }
+    }
+    FxDivider { }
+
+    // ---- noise ----
+    FxHead {
+        title: @tr("Noise reduction");
+        explain: @tr("Takes out steady hiss (white noise): a fan, a room, the microphone's own.");
+        on: SoundFxState.noise-on;
+        toggled => {
+            SoundFxState.toggle(2, !SoundFxState.noise-on);
+        }
+    }
+    if SoundFxState.noise-on: VerticalLayout {
+        spacing: Theme.gap-xs;
+        padding-left: 4px;
+        padding-right: 4px;
+        Text {
+            text: SoundFxState.noise-source == 1 ? @tr("Noise level found by itself: {0} dB", Math.round(SoundFxState.noise-floor))
+                : SoundFxState.noise-source == 2 ? @tr("Noise level of the stretch you chose: {0} dB", Math.round(SoundFxState.noise-floor))
+                : SoundFxState.noise-source == 3 ? @tr("No quiet stretch was found to measure the noise on. Drag a range over a pause and use it, or set the level by hand.")
+                : @tr("Noise level: {0} dB (not measured)", Math.round(SoundFxState.noise-floor));
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            PillButton {
+                text: @tr("Find it automatically");
+                pill-height: 26px;
+                pad: 16px;
+                font-size: Theme.font-small;
+                tip: @tr("Measures the noise on the quietest steady stretch of the sound.");
+                clicked => {
+                    SoundFxState.noise-auto();
+                }
+            }
+            PillButton {
+                text: @tr("Use the dragged range");
+                pill-height: 26px;
+                pad: 16px;
+                font-size: Theme.font-small;
+                enabled: SoundFxState.has-range;
+                tip: SoundFxState.has-range ? @tr("Measures the noise on the range you dragged on the strip: pick a stretch with no one speaking.")
+                    : @tr("Drag a range on the strip over a stretch with no one speaking first.");
+                clicked => {
+                    SoundFxState.noise-from-range();
+                }
+            }
+        }
+        FxSlider {
+            label: @tr("Reduction");
+            unit: " dB";
+            min-value: 3;
+            max-value: 40;
+            step: 1;
+            value: SoundFxState.noise-amount;
+            tip: @tr("How much quieter the noise is made. Too much makes the voice sound watery.");
+            changed(v, done) => {
+                SoundFxState.set(10, v, done);
+            }
+        }
+        FxSlider {
+            label: @tr("Noise level");
+            unit: " dB";
+            min-value: -80;
+            max-value: -20;
+            step: 1;
+            value: SoundFxState.noise-floor;
+            tip: @tr("How loud the noise is. Found from the sound; change it by hand when it is wrong.");
+            changed(v, done) => {
+                SoundFxState.set(11, v, done);
+            }
+        }
+        FxHead {
+            title: @tr("Follow changes in the noise");
+            explain: @tr("For noise that changes (a fan that starts, a window opened).");
+            on: SoundFxState.noise-follow;
+            toggled => {
+                SoundFxState.set(12, SoundFxState.noise-follow ? 0 : 1, true);
+            }
+        }
+    }
+    FxDivider { }
+
+    // ---- plosives ----
+    FxHead {
+        title: @tr("Plosives (breath pops)");
+        explain: @tr("Turns down the low thump of \"p\" and \"b\" breathing on the microphone, only where it is found.");
+        on: SoundFxState.pops-on;
+        toggled => {
+            SoundFxState.toggle(1, !SoundFxState.pops-on);
+        }
+    }
+    if SoundFxState.pops-on: VerticalLayout {
+        spacing: Theme.gap-xs;
+        padding-left: 4px;
+        padding-right: 4px;
+        Text {
+            text: !SoundFxState.scanned ? @tr("Looking for them…")
+                : SoundFxState.pops-count == 0 ? @tr("None found. A higher sensitivity looks for fainter ones.")
+                : @tr("Found {0} (marked on the strip)", SoundFxState.pops-count);
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        FxSlider {
+            label: @tr("Sensitivity");
+            unit: " %";
+            min-value: 0;
+            max-value: 100;
+            step: 5;
+            value: SoundFxState.pops-sensitivity * 100;
+            tip: @tr("Higher finds fainter ones, and may mark a word by mistake.");
+            changed(v, done) => {
+                SoundFxState.set(21, v / 100, done);
+            }
+        }
+        FxSlider {
+            label: @tr("Cut below");
+            unit: " Hz";
+            min-value: 60;
+            max-value: 300;
+            step: 5;
+            value: SoundFxState.pops-cutoff;
+            tip: @tr("The low sound below this is turned down inside a plosive.");
+            changed(v, done) => {
+                SoundFxState.set(20, v, done);
+            }
+        }
+        FxSlider {
+            label: @tr("Turn down by");
+            unit: " dB";
+            min-value: 6;
+            max-value: 40;
+            step: 1;
+            value: SoundFxState.pops-depth;
+            tip: @tr("How much of the low sound is taken out.");
+            changed(v, done) => {
+                SoundFxState.set(22, v, done);
+            }
+        }
+    }
+    FxDivider { }
+
+    // ---- clipping ----
+    FxHead {
+        title: @tr("Clipping repair");
+        explain: @tr("Rebuilds peaks that were flattened because the sound was too loud when it was recorded.");
+        on: SoundFxState.clip-on;
+        toggled => {
+            SoundFxState.toggle(0, !SoundFxState.clip-on);
+        }
+    }
+    if SoundFxState.clip-on: Text {
+        x: 4px;
+        text: !SoundFxState.scanned ? @tr("Looking for them…")
+            : SoundFxState.clip-count == 0 ? @tr("No clipped places found.")
+            : @tr("Found {0} clipped places (marked on the strip)", SoundFxState.clip-count);
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+    FxDivider { }
+    HorizontalLayout {
+        alignment: end;
+        PillButton {
+            text: @tr("Read the sound again");
+            pill-height: 26px;
+            pad: 16px;
+            font-size: Theme.font-small;
+            enabled: !SoundFxState.scanning;
+            clicked => {
+                SoundFxState.rescan();
+            }
+        }
+    }
+}

@@ -1,0 +1,1478 @@
+// The video editor's sound (edit_host/video/sound.rs and tracks.rs fill `VideoSoundState`): the
+// lanes under the picture (the Original track, then the clip tracks with recorded takes and
+// dropped files, scrolled when they do not fit), the microphone beside a dragged range with its
+// replace / layer switch, the red bar while a take runs (with the input level meter), and the
+// small settings sheet (microphone with its level test, the timing, what the picture shows past
+// the end). The input level is shown nowhere else. The track headers beside the lanes are in
+// videotracks.slint.
+
+import { Theme, KeyFocus } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
+import { PopupSurface, CheckRow, Select } from "menuparts.slint";
+import { BlockArea } from "blocker.slint";
+import { Inspector } from "videolanes.slint";
+import { TailChoice, Hatched } from "videotail.slint";
+import { SnapState } from "snap.slint";
+
+// A stretch of the timeline, seconds of the source.
+export struct ClipSpan {
+    start: float,
+    end: float,
+}
+
+// Where a sound fix found something, drawn on the strip while the fixes' panel is open: the row
+// (-1 the Original, else a clip track's), the seconds on the timeline, and what: 0 clipping,
+// 1 a plosive, 2 the stretch the noise was measured on.
+export struct EditMark {
+    row: int,
+    start: float,
+    end: float,
+    kind: int,
+}
+
+// A clip track (the Original is not one of these).
+export struct EditTrack {
+    id: int,
+    // The name the user gave it; empty for the default one ("Voice 2", "Audio 1").
+    name: string,
+    // Made for a recorded take (else for a sound file, or by hand).
+    voice: bool,
+    // The number in the default name.
+    number: int,
+    muted: bool,
+    solo: bool,
+    // It is heard (not muted, and soloed when any track is).
+    heard: bool,
+    db: float,
+    // How many clips are on it.
+    clips: int,
+    // The next take goes to it.
+    armed: bool,
+}
+
+// A clip on a sound track, in seconds of the source.
+export struct EditClip {
+    id: int,
+    start: float,
+    end: float,
+    muted: bool,
+    selected: bool,
+    // Recorded in vuna (else a dropped file).
+    recording: bool,
+    // Its waveform as bars across the clip, each 0 to 1 high, scaled by the parts of its track
+    // turned down or up (-1 in a muted one); empty until read.
+    bars: [float],
+    // Its volume as a factor of the sound (1 at 0 dB): the bars are drawn this much higher.
+    gain: float,
+    // The track's row, 0 for the first clip track.
+    row: int,
+    // It is heard (not muted, its track heard).
+    heard: bool,
+    // Where a later clip of its track is heard instead.
+    covered: [ClipSpan],
+    // Its file is not there (moved, deleted): drawn struck through, and not heard.
+    missing: bool,
+}
+
+// A part of a lane turned down, muted or made louder (a gain region): row -1 the Original, else
+// the clip track's row; its volume in dB; silent (muted or at 0%).
+export struct EditRegion {
+    id: int,
+    row: int,
+    start: float,
+    end: float,
+    db: float,
+    muted: bool,
+    selected: bool,
+}
+
+export struct MicDevice {
+    name: string,
+    chosen: bool,
+}
+
+export global VideoSoundState {
+    in property <[EditClip]> clips;
+    in property <[EditTrack]> tracks;
+    // The video has a sound of its own, and it is muted.
+    in property <bool> has-original: true;
+    in property <bool> original-muted;
+    in property <bool> original-solo;
+    // The Original is heard (not muted, and soloed when any track is).
+    in property <bool> original-heard: true;
+    // Where replacing clips silence the Original.
+    in property <[ClipSpan]> silenced;
+    // The lanes' vertical scroll (the strip keeps it within what there is to scroll).
+    in-out property <length> lanes-scroll;
+    // A track's menu is open (its id, -1 the Original; -2 none) at this window y.
+    in-out property <int> track-menu: -2;
+    in-out property <length> track-menu-y;
+    // The row of the track whose menu is open.
+    in-out property <int> track-menu-row;
+    // The track being renamed (-2 none), its row, and the text typed so far.
+    in-out property <int> renaming: -2;
+    in-out property <int> renaming-row;
+    in-out property <string> rename-text;
+    // The name shown when the editing began.
+    property <string> rename-from;
+    // The sound differs from the original (the export makes it again).
+    in property <bool> sound-changed;
+    // The volume popover: whose it is (-2 closed, -1 the original sound, -3 the track
+    // `volume-track`, else a clip's id) and its volume in dB (the window says it in percent,
+    // 100% being the sound as it is). The chosen clip's volume, and the original's, show on
+    // their own too.
+    in property <int> volume-target: -2;
+    // (-4: the gain region `volume-track`.)
+    in property <int> volume-track: -1;
+    in property <float> volume-db;
+    // The popover's sound is muted (its switch at the bottom of the popover).
+    in property <bool> volume-muted;
+    in property <float> clip-db;
+    in property <float> original-db;
+    // Where the popover hangs: the middle of the top edge of the button (or the pointer) that
+    // asked for it, in window coordinates. It opens above that point.
+    in-out property <length> volume-x;
+    in-out property <length> volume-y;
+    // It was opened by a click (or a right click): it stays until the pointer has been away a
+    // while, else it goes a moment after the pointer leaves the button and the popover.
+    in-out property <bool> volume-pin;
+    // Ticks while the pointer is on a volume button (its row may be remade under the pointer, so
+    // the popover reads the beat instead of asking where the pointer is).
+    in-out property <int> volume-beat;
+    // The chosen clip (-1: none), and its switch and mute.
+    in property <int> selected-clip: -1;
+    in property <bool> clip-replace: true;
+    in property <bool> clip-muted;
+    // The switch for the next take: replace (else layer on top).
+    in property <bool> take-replace: true;
+    // A take: 0 none, 1 getting the microphone ready, 2 counting in, 3 recording.
+    in property <int> rec-stage;
+    // How long the take has run (from its range's start), as a time.
+    in property <string> rec-elapsed: "0:00";
+    // Beeps still to come during the count-in.
+    in property <int> rec-count;
+    // The microphone's level during a take, 0 to 1 on the meter's dB scale, its held peak, and
+    // whether it reached the red.
+    in property <float> rec-level;
+    in property <float> rec-hold;
+    in property <bool> rec-clip;
+    // The take as it records, growing on its track (row `live-row`) from `live-start` to
+    // `live-end` (seconds), its level as bars (0 to 1, on the meter's scale).
+    in property <bool> live-on;
+    in property <int> live-row;
+    in property <float> live-start;
+    in property <float> live-end;
+    in property <[float]> live-bars;
+    // The microphone test before a take: 0 off, 1 opening, 2 measuring; the level as above; a
+    // word about it (0 none, 1 only silence, 2 very quiet, 3 too loud); the microphone's name;
+    // why it could not open (a `message` number, 0 none).
+    in property <int> mic-stage;
+    in property <float> mic-level;
+    in property <float> mic-hold;
+    in property <bool> mic-clip;
+    in property <int> mic-hint;
+    in property <string> mic-device;
+    in property <int> mic-failed;
+    // The video's own sound plays during the take (this take; `hear-video` is the setting).
+    in property <bool> rec-hear: true;
+    in property <bool> hear-video: true;
+    // A take is the loudest input channel (else the mean of all of them).
+    in property <bool> loudest: false;
+    // The take's run-up: after the beeps the video plays this many seconds before the part.
+    in property <float> rec-run-up: 2;
+    // The user's adjustment of where takes are placed, milliseconds added to the player's own
+    // delay (positive: the take lands earlier, for a video that is heard late).
+    in property <int> delay-ms: 0;
+    // The chosen microphone's name; empty for the system's default one.
+    in property <string> mic-name;
+    in property <[MicDevice]> mics;
+    // The same, their names only, and the chosen one's row (-1 the system's default, -2 one
+    // that is not connected: `mic-name` says which).
+    in property <[string]> mic-names;
+    in property <int> mic-chosen: -1;
+    // The line under the strip: 0 nothing, 1 no microphone, 2 not allowed, 3 in use elsewhere,
+    // 4 disconnected, 5 the chosen microphone is not connected, 6 only silence, 7 failed (see
+    // the detail), 8 a dropped file without usable sound (its name), 9 the sound being made.
+    in property <int> message;
+    in property <string> message-detail;
+    // 0 macOS, 1 Windows, 2 Linux: where the microphone is allowed.
+    in property <int> platform;
+    // The result waits for its sound to be made before it plays.
+    in property <bool> preparing;
+    // The strip's left edge in the window, for a file dropped on it.
+    in-out property <length> strip-left;
+    in-out property <bool> settings-open;
+
+    // A volume in dB as a percent of the sound as it is: 0 dB is 100, +6 dB 200, -60 dB (the
+    // lowest, silent) 0.
+    pure public function pct(db: float) -> float {
+        return db <= -59.5 ? 0 : round(100 * pow(10, db / 20));
+    }
+
+    // "120%".
+    pure public function pct-text(db: float) -> string {
+        return @tr("{0}%", pct(db));
+    }
+
+    // Which volume button or clip the popover belongs to: -1 the original sound, a clip's id,
+    // or -1000 minus a track's id; -2 when it is closed.
+    pure public function volume-code() -> int {
+        return root.volume-target == -3 ? -1000 - root.volume-track : root.volume-target == -4 ? -2000 - root.volume-track : root.volume-target;
+    }
+
+    // A track's name: the one given, else "Voice 2" or "Audio 1".
+    pure public function track-name(t: EditTrack) -> string {
+        return t.name != "" ? t.name : t.voice ? @tr("Voice {0}", t.number) : @tr("Audio {0}", t.number);
+    }
+
+    // The volume popover of the original sound (kind 0), a clip (1), a track (2) or a gain
+    // region (3) with `id`,
+    // hanging above window point (`x`, `y`); `pin`: opened by a click, it stays a while.
+    public function show-volume-at(kind: int, id: int, x: length, y: length, pin: bool) {
+        root.volume-x = x;
+        root.volume-y = y;
+        root.volume-pin = pin;
+        root.show-volume(kind, id);
+    }
+
+    // Track `t` (at `row`) gets its name edited, starting from the one it shows.
+    public function start-rename(t: EditTrack, row: int) {
+        root.rename-text = root.track-name(t);
+        root.rename-from = root.rename-text;
+        root.renaming-row = row;
+        root.renaming = t.id;
+    }
+
+    // The edited name is kept, unless it is still the one shown (a numbered "Voice 2" stays
+    // unnamed, so it is numbered again with the others, and no undo step is made of it).
+    public function commit-rename(text: string) {
+        if root.renaming >= 0 && text != root.rename-from {
+            root.track-rename(root.renaming, text);
+        }
+        root.renaming = -2;
+    }
+
+    // A press on a clip: its id, the part pressed (0 the clip, 1 its start edge, 2 its end
+    // edge). Then the pointer moved by this many seconds from the press, and it was let go.
+    // The drag also says which track's lane the pointer is over (0 the first clip track, past
+    // the last one a new track; -1 none).
+    callback clip-press(int, int, float);
+    callback clip-drag(float, int);
+    callback clip-release();
+    // A click on a clip that did not drag: the playhead goes to the place (seconds).
+    callback go-to(float);
+    // The volume popover of the original sound (0), a clip (1) or a track (2) with this id.
+    callback show-volume(int, int);
+    // The sound fixes of the popover's sound (the original or a clip).
+    callback fx-open();
+    in property <[EditMark]> fx-marks;
+    callback close-volume();
+    // The slider of the popover: pressed, moved to this many percent, let go. Reset puts back
+    // 100%.
+    callback volume-begin();
+    callback volume-set(float);
+    callback volume-end();
+    callback volume-reset();
+    // The mute switch at the bottom of the popover: the popover's own sound.
+    callback volume-mute();
+    callback clip-set-replace(bool);
+    callback clip-delete();
+    callback record();
+    // Pick a sound file and put it at the playhead.
+    callback add-sound();
+    callback stop-recording();
+    callback set-take-replace(bool);
+    callback set-hear-video(bool);
+    callback set-delay-ms(int);
+    callback open-settings();
+    callback mics-ready();
+    // A row of `mics`, or -1 for the system's default microphone.
+    callback choose-mic(int);
+    callback dismiss-message();
+    // Takes a stopped vuna left, mended (their lengths), offered until they are added as clips
+    // at the playhead; the line stays whatever else is said.
+    in property <string> recovered;
+    callback add-recovered();
+    callback set-loudest(bool);
+    // The microphone test on or off (only the settings sheet has it).
+    callback mic-test(bool);
+    // The tracks, by id (-1 the Original): mute, solo (with `true`: this one alone), a new name, delete with its clips, a new empty track at this row, move by this
+    // many rows, the track for the next take (the armed one again: back to automatic).
+    callback track-mute(int);
+    callback track-solo(int, bool);
+    callback track-rename(int, string);
+    callback track-delete(int);
+    callback track-add(int);
+    callback track-move(int, int);
+    callback track-arm(int);
+    // The parts of the lanes turned down, muted or made louder.
+    in property <[EditRegion]> regions;
+    // The button over the dragged range: a region over it and its volume in the popover (placed
+    // where `volume-x` and `volume-y` say). The region goes on the lane last pressed on (its
+    // header, its row, a clip on it, its arm button), else the armed track, else the Original:
+    // that lane's row in `tracks` (-1 the Original). A press on a region's band chooses it; its
+    // edges dragged and let go at these seconds.
+    in property <int> range-lane: -1;
+    callback range-volume();
+    // A press on the track headers' column: a sound track's header (its id, -1 the Original),
+    // or an empty part of the column or a mask's or overlay's row (-2). Everything chosen is let
+    // go; nothing else happens.
+    callback head-press(int);
+    // A left press on the strip's sound lanes (a track's id, -1 the Original), before the
+    // strip's own press.
+    callback lane-touched(int);
+    callback region-press(int);
+    callback region-span(int, float, float);
+    // A panel the window opened by itself (a track's menu): the editor closes the others.
+    callback panel-opened();
+    // Another floating panel of the editor than a volume slider is open (the export sheet, an
+    // inspector): the volume buttons open on a click only. The microphone settings and a
+    // track's menu are looked at here directly (`settings-open`, `track-menu`).
+    in property <bool> panel-open;
+}
+
+// A gain region on its lane: a tinted band (hatched when silent) with its percent; a press
+// chooses it, its edges are dragged (let go: one undo step), a right click opens its volume.
+export component RegionBand inherits Rectangle {
+    in property <EditRegion> region;
+    // Seconds across the band's lane.
+    in property <float> view-start;
+    in property <float> span: 1;
+    in property <length> lane-w;
+    // Over a clip track the band covers the lane, but only its top this high is pressed (the
+    // clips under it keep their drags); 0: all of it.
+    in property <length> grip-h: 0px;
+    // 0 nothing, 1 its start edge, 2 its end edge.
+    property <int> mode;
+    property <length> press-x;
+    property <length> dx;
+    property <float> spp: root.span / max(1, root.lane-w / 1px);
+    property <float> s: root.mode == 1 ? SnapState.near(root.region.start + root.dx / max(1px, root.lane-w) * root.span, root.spp, -1, -1) : root.region.start;
+    property <float> e: root.mode == 2 ? SnapState.near(root.region.end + root.dx / max(1px, root.lane-w) * root.span, root.spp, -1, -1) : root.region.end;
+    function x-of(t: float) -> length {
+        return (t - root.view-start) / max(0.001, root.span) * root.lane-w;
+    }
+    x: root.x-of(min(self.s, self.e));
+    width: max(4px, abs(root.x-of(self.e) - root.x-of(self.s)));
+    border-radius: 2px;
+    background: root.region.muted ? Theme.over-shade-soft : root.region.db > 0 ? Theme.accent.transparentize(70%) : Theme.star-ink.transparentize(75%);
+    border-width: root.region.selected ? 2px : 1px;
+    border-color: root.region.selected ? Theme.accent : Theme.over-text-soft;
+    clip: true;
+    if root.region.muted: Hatched {
+        width: parent.width;
+        height: parent.height;
+        ink-opacity: 0.6;
+    }
+    if root.width >= 34px: HorizontalLayout {
+        x: 3px;
+        height: min(16px, root.height);
+        spacing: 2px;
+        alignment: start;
+        Icon {
+            y: (parent.height - 11px) / 2;
+            source: root.region.muted ? Icons.volume-off : Icons.volume-up;
+            size: 11px;
+            colorize: Theme.over-fg;
+        }
+        if root.width >= 60px: Text {
+            text: VideoSoundState.pct-text(root.region.muted ? -60 : root.region.db);
+            color: Theme.over-fg;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+        }
+    }
+    band-ta := TouchArea {
+        y: 0;
+        height: root.grip-h > 0 ? min(root.grip-h, root.height) : root.height;
+        mouse-cursor: self.mouse-x < 6px || self.mouse-x > self.width - 6px ? MouseCursor.ew-resize : MouseCursor.pointer;
+        pointer-event(ev) => {
+            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                root.mode = self.mouse-x < 6px ? 1 : self.mouse-x > self.width - 6px ? 2 : 0;
+                root.press-x = self.absolute-position.x + self.mouse-x;
+                root.dx = 0;
+                VideoSoundState.region-press(root.region.id);
+                KeyFocus.focus();
+            }
+            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
+                if root.mode != 0 && abs(root.dx) > 2px {
+                    VideoSoundState.region-span(root.region.id, min(root.s, root.e), max(root.s, root.e));
+                }
+                root.mode = 0;
+                root.dx = 0;
+            }
+            if ev.kind == PointerEventKind.cancel {
+                root.mode = 0;
+                root.dx = 0;
+            }
+            if ev.button == PointerEventButton.right && ev.kind == PointerEventKind.down {
+                VideoSoundState.show-volume-at(3, root.region.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y - 6px, true);
+                KeyFocus.focus();
+            }
+        }
+        moved => {
+            if self.pressed && root.mode != 0 {
+                root.dx = self.absolute-position.x + self.mouse-x - root.press-x;
+            }
+        }
+    }
+    Tip {
+        hover: band-ta.has-hover && !band-ta.pressed;
+        text: @tr("Volume of this part: right click to change it, Delete removes it");
+    }
+}
+
+// The volume of a track, a clip or the original sound: a speaker and the percent (100% is the
+// sound as it is), one button. The pointer on it opens the slider above it (`VolumePopover`) a
+// moment later, and it stays while the pointer is on the button or the slider; a click keeps it
+// open (for a touch pad), another click closes it. It never mutes: the mute is the popover's
+// (at its bottom) and the track header's M.
+export component VolumeButton inherits Rectangle {
+    in property <float> db;
+    in property <bool> muted;
+    // 0 the original sound, 1 a clip, 2 a track; and the clip's or track's id.
+    in property <int> kind;
+    in property <int> target;
+    in property <string> tip;
+    // A pill (the clip's tools) instead of a small square.
+    in property <bool> round;
+    property <int> code: root.kind == 0 ? -1 : root.kind == 2 ? -1000 - root.target : root.target;
+    property <bool> mine: VideoSoundState.volume-code() == root.code;
+    // Its popover, above the middle of the button.
+    function open(pin: bool) {
+        VideoSoundState.show-volume-at(root.kind, root.target, ta.absolute-position.x + ta.width / 2, ta.absolute-position.y, pin);
+    }
+    border-radius: root.round ? self.height / 2 : 4px;
+    background: ta.has-hover || root.mine ? Theme.hover-strong : root.round ? transparent : Theme.well;
+    // Says the pointer is here, while it is, for the popover to stay.
+    Timer {
+        interval: 100ms;
+        running: ta.has-hover && root.mine;
+        triggered => {
+            VideoSoundState.volume-beat = mod(VideoSoundState.volume-beat + 1, 1000);
+        }
+    }
+    Timer {
+        interval: 140ms;
+        running: ta.has-hover && !root.mine && VideoSoundState.rec-stage == 0 && !VideoSoundState.panel-open && !VideoSoundState.settings-open && VideoSoundState.track-menu == -2;
+        triggered => {
+            root.open(false);
+        }
+    }
+    HorizontalLayout {
+        padding-left: root.round ? 6px : 2px;
+        padding-right: root.round ? 6px : 2px;
+        spacing: 1px;
+        alignment: center;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            source: root.muted ? Icons.volume-off : Icons.volume-up;
+            size: 13px;
+            colorize: root.muted ? Theme.danger-text : Theme.text-muted;
+        }
+        Text {
+            text: VideoSoundState.pct-text(root.db);
+            color: root.muted ? Theme.text-faint : abs(root.db) > 0.04 ? Theme.accent-ink : root.round ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-caption;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.tip;
+        clicked => {
+            if root.mine && VideoSoundState.volume-pin {
+                VideoSoundState.close-volume();
+            } else {
+                root.open(true);
+            }
+            KeyFocus.focus();
+        }
+    }
+    Tip {
+        hover: ta.has-hover && !root.mine;
+        pressed: ta.pressed;
+        text: root.tip;
+    }
+}
+
+// Replace / layer on top: two small sides, the chosen one filled.
+export component ModeSwitch inherits Rectangle {
+    in property <bool> replace: true;
+    callback changed-to(bool);
+    height: 26px;
+    width: row.preferred-width + 4px;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: Theme.outline;
+    row := HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        for side[i] in [true, false]: Rectangle {
+            property <bool> on: side == root.replace;
+            width: label.preferred-width + 18px;
+            border-radius: self.height / 2;
+            background: self.on ? Theme.accent-fill : ta.has-hover ? Theme.hover-strong : transparent;
+            label := Text {
+                text: side ? @tr("Replace") : @tr("Layer");
+                color: parent.on ? Theme.on-accent : Theme.text-muted;
+                font-size: Theme.font-caption;
+                font-weight: parent.on ? 600 : 400;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+            ta := ClickArea {
+                accessible-role: button;
+                accessible-label: label.text;
+                clicked => {
+                    root.changed-to(side);
+                }
+            }
+            Tip {
+                hover: ta.has-hover;
+                pressed: ta.pressed;
+                text: side ? @tr("The new sound replaces the original here") : @tr("The new sound plays on top of the original");
+            }
+        }
+    }
+}
+
+// What goes beside the dragged range's tools: record this part, how the take goes in, and the
+// settings.
+export component RecordTools inherits HorizontalLayout {
+    spacing: 2px;
+    alignment: center;
+    RoundIconButton {
+        size: 34px;
+        icon-size: 20px;
+        icon: Icons.mic;
+        tint: Theme.danger-text;
+        tip: @tr("Record this part again");
+        enabled: VideoSoundState.rec-stage == 0;
+        clicked => {
+            VideoSoundState.settings-open = false;
+            VideoSoundState.record();
+            KeyFocus.focus();
+        }
+    }
+    ModeSwitch {
+        y: (parent.height - self.height) / 2;
+        replace: VideoSoundState.take-replace;
+        changed-to(on) => {
+            VideoSoundState.set-take-replace(on);
+            KeyFocus.focus();
+        }
+    }
+}
+
+// A clip: its waveform, a speaker, dragged to move (also onto another track) and by its edges
+// to trim. Where a later clip of its track is heard instead it is shaded.
+component ClipBox inherits Rectangle {
+    in property <EditClip> item;
+    // Seconds per pixel of the strip.
+    in property <float> secs-per-px;
+    // The first clip track's top in the window, and a track's height: which lane the pointer
+    // is over while the clip is dragged.
+    in property <length> rows-top;
+    in property <length> track-h;
+    property <length> grab: min(8px, self.width / 4);
+    property <length> press-x;
+    property <float> press-t;
+    property <int> edge;
+    property <bool> wide: self.width >= 30px;
+    border-radius: Theme.radius-tiny;
+    clip: true;
+    background: (root.item.recording ? Theme.accent : Theme.lane-sound).transparentize(!root.item.heard ? 82% : 45%);
+    border-width: root.item.selected || root.item.missing ? 2px : 1px;
+    border-color: root.item.missing ? Theme.danger-text : root.item.selected ? Theme.over-fg : (root.item.recording ? Theme.accent : Theme.lane-sound);
+    // (A bar under 0 is in a muted part of its track: none is drawn.)
+    for v[i] in root.item.bars: Rectangle {
+        visible: v >= 0;
+        property <length> bar-w: root.width / max(1, root.item.bars.length);
+        x: i * self.bar-w;
+        width: self.bar-w >= 4px ? self.bar-w - 1px : self.bar-w + 0.5px;
+        height: max(1px, min(1.0, v * root.item.gain) * (root.height - 4px));
+        y: root.height / 2 - self.height / 2;
+        background: Theme.over-fg.transparentize(!root.item.heard ? 75% : 35%);
+    }
+    // Under a later clip of the same track: not heard there.
+    for c in root.item.covered: Rectangle {
+        x: (c.start - root.item.start) / max(0.000001, root.secs-per-px) * 1px;
+        width: max(1px, (c.end - c.start) / max(0.000001, root.secs-per-px) * 1px);
+        background: Theme.over-button;
+    }
+    ta := TouchArea {
+        mouse-cursor: self.mouse-x < root.grab || self.mouse-x > root.width - root.grab ? MouseCursor.ew-resize : MouseCursor.move;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.press-x = self.absolute-position.x + self.mouse-x;
+                root.press-t = root.item.start + self.mouse-x / 1px * root.secs-per-px;
+                root.edge = self.mouse-x < root.grab ? 1 : self.mouse-x > root.width - root.grab ? 2 : 0;
+                VideoSoundState.clip-press(root.item.id, root.edge, 0);
+                KeyFocus.focus();
+            }
+            // Let go, or taken away (the window lost the pointer, the clips were remade under
+            // it): the drag ends either way, so it never stays half done.
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel {
+                VideoSoundState.clip-release();
+                // A click that did not drag goes to the place clicked, as on the other rows.
+                if e.kind == PointerEventKind.up && root.edge == 0 && abs(self.absolute-position.x + self.mouse-x - root.press-x) < 3px {
+                    VideoSoundState.go-to(root.press-t);
+                }
+            }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                // Its volume, next to the pointer.
+                VideoSoundState.show-volume-at(1, root.item.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y - 6px, true);
+                KeyFocus.focus();
+            }
+        }
+        moved => {
+            if self.pressed {
+                VideoSoundState.clip-drag(
+                    (self.absolute-position.x + self.mouse-x - root.press-x) / 1px * root.secs-per-px,
+                    root.edge == 0 ? max(0, floor((self.absolute-position.y + self.mouse-y - root.rows-top) / max(1px, root.track-h))) : -1);
+            }
+        }
+    }
+    // Its volume, when it is not the sound as it is.
+    if root.width >= 76px && abs(root.item.gain - 1) > 0.004: Rectangle {
+        x: root.width - self.width - 4px;
+        y: 3px;
+        width: badge.preferred-width + 8px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.over-button;
+        badge := Text {
+            text: @tr("{0}%", round(root.item.gain * 100));
+            color: Theme.over-fg;
+            font-size: Theme.font-caption;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    // A muted clip says so (its mute is in its volume's popover).
+    if root.wide && root.item.muted: Rectangle {
+        x: 3px;
+        y: (parent.height - self.height) / 2;
+        width: min(18px, parent.height - 4px);
+        height: self.width;
+        border-radius: self.height / 2;
+        background: Theme.over-shadow;
+        Icon {
+            source: Icons.volume-off;
+            size: parent.width * 0.7;
+            colorize: Theme.over-danger;
+        }
+    }
+}
+
+// The chosen clip's tools, over it: its volume (the mute is in the volume's popover), replace or
+// layer, remove.
+component ClipTools inherits Rectangle {
+    height: 36px;
+    width: row.preferred-width + 8px;
+    border-radius: self.height / 2;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.outline;
+    BlockArea { }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: Theme.gap-xs;
+        padding-left: Theme.gap-xs;
+        padding-right: Theme.gap-xs;
+        VolumeButton {
+            y: (parent.height - self.height) / 2;
+            width: 64px;
+            height: 28px;
+            round: true;
+            kind: 1;
+            target: VideoSoundState.selected-clip;
+            db: VideoSoundState.clip-db;
+            muted: VideoSoundState.clip-muted;
+            tip: @tr("Volume of this sound");
+        }
+        ModeSwitch {
+            y: (parent.height - self.height) / 2;
+            replace: VideoSoundState.clip-replace;
+            changed-to(on) => {
+                VideoSoundState.clip-set-replace(on);
+                KeyFocus.focus();
+            }
+        }
+        RoundIconButton {
+            y: (parent.height - self.height) / 2;
+            size: 30px;
+            icon-size: 18px;
+            icon: Icons.delete;
+            tint: Theme.text-soft;
+            tip: @tr("Remove this sound");
+            clicked => {
+                VideoSoundState.clip-delete();
+                KeyFocus.focus();
+            }
+        }
+    }
+}
+
+// The lanes under the picture: the Original's (where replacing clips silence it, darkened; all
+// of it when it is not heard), then one lane per clip track with its clips, scrolled by
+// `scroll` inside `tracks-y`..`tracks-y + tracks-h`. Placed over the strip, which draws the
+// original's waveform itself. The headers beside the lanes are videotracks.slint's.
+export component SoundLanes inherits Rectangle {
+    in property <float> view-start;
+    in property <float> span: 1;
+    // The Original's lane, from the strip's top.
+    in property <length> original-y;
+    in property <length> original-h;
+    // The clip tracks' window on the strip, a track's height, and how far they are scrolled.
+    in property <length> tracks-y;
+    in property <length> tracks-h;
+    in property <length> track-h: 40px;
+    in property <length> scroll;
+    // The rows of the masks and the videos over the picture above the sound's tracks, in the
+    // same scrolled window (drawn by masks.slint and overlays.slint).
+    in property <length> visual-h;
+    property <length> audio-top: root.visual-h - root.scroll;
+    function x-of(t: float) -> length {
+        return (t - root.view-start) / max(0.001, root.span) * root.width;
+    }
+
+    // Under a replacing clip the original is silent.
+    for c in VideoSoundState.silenced: Rectangle {
+        visible: root.original-h > 0;
+        x: root.x-of(c.start);
+        width: max(1px, root.x-of(c.end) - root.x-of(c.start));
+        y: root.original-y;
+        height: root.original-h;
+        background: Theme.over-button;
+    }
+    if !VideoSoundState.original-heard && root.original-h > 0: Rectangle {
+        y: root.original-y;
+        height: root.original-h;
+        background: Theme.over-button;
+    }
+    // Where the sound fixes found something, on the Original's lane (the clips' are below).
+    for m in VideoSoundState.fx-marks: Rectangle {
+        visible: m.row < 0 && root.original-h > 0;
+        x: root.x-of(m.start);
+        width: max(3px, root.x-of(m.end) - root.x-of(m.start));
+        y: root.original-y;
+        height: root.original-h;
+        background: m.kind == 0 ? Theme.danger-text.transparentize(45%) : m.kind == 1 ? Theme.star-ink.transparentize(35%) : Theme.accent.transparentize(78%);
+        border-width: m.kind == 2 ? 1px : 0px;
+        border-color: Theme.accent;
+    }
+
+    lanes := Rectangle {
+        y: root.tracks-y;
+        height: root.tracks-h;
+        clip: true;
+        background: Theme.video.darker(45%);
+        for t[i] in VideoSoundState.tracks: Rectangle {
+            y: i * root.track-h + root.audio-top;
+            height: root.track-h;
+            background: t.armed ? Theme.rec.transparentize(88%) : mod(i, 2) == 1 ? #ffffff08 : transparent;
+            Rectangle {
+                height: 1px;
+                y: 0;
+                background: Theme.over-fg;
+                opacity: 0.18;
+            }
+            // A track that is not heard is dimmed with its clips (drawn over them below).
+        }
+        for c in VideoSoundState.clips: ClipBox {
+            item: c;
+            x: root.x-of(c.start);
+            width: max(4px, root.x-of(c.end) - root.x-of(c.start));
+            y: c.row * root.track-h + root.audio-top + 2px;
+            height: root.track-h - 4px;
+            secs-per-px: root.span / max(1, root.width / 1px);
+            rows-top: lanes.absolute-position.y + root.audio-top;
+            track-h: root.track-h;
+        }
+        for m in VideoSoundState.fx-marks: Rectangle {
+            visible: m.row >= 0;
+            x: root.x-of(m.start);
+            width: max(3px, root.x-of(m.end) - root.x-of(m.start));
+            y: max(0, m.row) * root.track-h + root.audio-top + 1px;
+            height: root.track-h - 2px;
+            background: m.kind == 0 ? Theme.danger-text.transparentize(45%) : m.kind == 1 ? Theme.star-ink.transparentize(35%) : Theme.accent.transparentize(78%);
+            border-width: m.kind == 2 ? 1px : 0px;
+            border-color: Theme.accent;
+        }
+        for r in VideoSoundState.regions: RegionBand {
+            visible: r.row >= 0;
+            region: r;
+            view-start: root.view-start;
+            span: root.span;
+            lane-w: root.width;
+            // As on the Original: the whole lane, the clips' waveform scaled under it.
+            y: max(0, r.row) * root.track-h + root.audio-top + 1px;
+            height: max(4px, root.track-h - 2px);
+            grip-h: 14px;
+        }
+        // The take as it comes in.
+        if VideoSoundState.live-on: Rectangle {
+            x: root.x-of(VideoSoundState.live-start);
+            width: max(2px, root.x-of(VideoSoundState.live-end) - root.x-of(VideoSoundState.live-start));
+            y: VideoSoundState.live-row * root.track-h + root.audio-top + 2px;
+            height: root.track-h - 4px;
+            border-radius: 3px;
+            background: Theme.rec.transparentize(60%);
+            border-width: 1px;
+            border-color: Theme.rec;
+            clip: true;
+            for v[i] in VideoSoundState.live-bars: Rectangle {
+                property <length> w: parent.width / max(1, VideoSoundState.live-bars.length);
+                x: i * self.w;
+                width: self.w >= 3px ? self.w - 1px : self.w;
+                height: max(1px, v * (parent.height - 4px));
+                y: (parent.height - self.height) / 2;
+                background: Theme.over-fg;
+                opacity: 0.85;
+            }
+        }
+        for t[i] in VideoSoundState.tracks: Rectangle {
+            visible: !t.heard;
+            y: i * root.track-h + root.audio-top;
+            height: root.track-h;
+            background: Theme.over-shade-soft;
+        }
+    }
+    // Over the chosen clip, above its lane; under it when the rows of the masks and the videos
+    // are above it (they are drawn over the strip and would take the tools' clicks).
+    for c in VideoSoundState.clips: ClipTools {
+        property <length> mid: (root.x-of(c.start) + root.x-of(c.end)) / 2;
+        property <length> top: root.tracks-y + c.row * root.track-h + root.audio-top;
+        property <bool> under: root.visual-h > root.scroll && self.top - self.height - 6px < root.tracks-y + root.audio-top;
+        visible: c.selected && VideoSoundState.rec-stage == 0 && self.top >= root.tracks-y - 2px && self.top < root.tracks-y + root.tracks-h - 8px;
+        x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
+        y: self.under ? self.top + root.track-h + 2px : max(2px, self.top - self.height - 6px);
+    }
+}
+
+// A level meter on a decibel scale (-60 to 0 dBFS): green, yellow from -12 dB, red from -3 dB,
+// with the held peak as a thin mark.
+export component LevelBar inherits Rectangle {
+    in property <float> level;
+    in property <float> hold;
+    in property <bool> clipping;
+    // Over the red recording bar (white track) or on the band (themed track).
+    in property <bool> over;
+    property <float> hot: 0.8;
+    property <float> top: 0.95;
+    height: 6px;
+    border-radius: self.height / 2;
+    background: root.over ? Theme.over-track-soft : Theme.well;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.level, 0, 1);
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: root.width * root.hot;
+            background: #3fb950;
+        }
+        Rectangle {
+            x: root.width * root.hot;
+            width: root.width * (root.top - root.hot);
+            background: #f2c94c;
+        }
+        Rectangle {
+            x: root.width * root.top;
+            width: root.width * (1 - root.top);
+            background: #f85149;
+        }
+    }
+    if root.hold > 0.01: Rectangle {
+        x: min(root.width - 2px, root.width * clamp(root.hold, 0, 1));
+        width: 2px;
+        background: root.hold >= root.top || root.clipping ? #f85149 : root.hold >= root.hot ? #f2c94c : (root.over ? Theme.over-fg : Theme.text);
+    }
+}
+
+// The take's chip beside the microphone button (which is its Stop, and its Cancel during the
+// count-in): first a quiet "get ready" with 3 · 2 · 1 (the beep heard lit), then a red dot, the
+// time and the level; and whether the video is heard meanwhile.
+export component RecordChip inherits Rectangle {
+    property <bool> recording: VideoSoundState.rec-stage == 3;
+    height: 30px;
+    width: row.preferred-width;
+    border-radius: self.height / 2;
+    background: root.recording ? #c5221f : Theme.surface;
+    border-width: root.recording ? 0px : 1px;
+    border-color: Theme.rec;
+    BlockArea { }
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 2px;
+        spacing: Theme.gap-m;
+        alignment: start;
+        Rectangle {
+            width: 10px;
+            Rectangle {
+                width: 9px;
+                height: 9px;
+                border-radius: 4.5px;
+                background: root.recording ? Theme.over-fg : Theme.rec;
+                opacity: root.recording ? 1 : 0.6;
+            }
+        }
+        if !root.recording: Text {
+            vertical-alignment: center;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            text: @tr("Get ready");
+        }
+        // 3 · 2 · 1 → the run-up: the beep just heard is lit, the ones to come are faint, then
+        // the video plays its run-up before the part.
+        if !root.recording: HorizontalLayout {
+            spacing: Theme.gap-xs;
+            for n in [3, 2, 1]: Text {
+                property <bool> heard: VideoSoundState.rec-stage == 2 && VideoSoundState.rec-count < n;
+                property <bool> now: VideoSoundState.rec-stage == 2 && VideoSoundState.rec-count == n - 1;
+                vertical-alignment: center;
+                text: n == 1 ? "\{n}" : "\{n} ·";
+                color: self.now ? Theme.rec : self.heard ? Theme.text-muted : Theme.text-faint;
+                font-size: self.now ? Theme.font-body : Theme.font-label;
+                font-weight: self.now ? 700 : 500;
+            }
+            if VideoSoundState.rec-run-up > 0.05: Text {
+                property <bool> now: VideoSoundState.rec-stage == 2 && VideoSoundState.rec-count == 0;
+                vertical-alignment: center;
+                text: @tr("→ plays from {0} s before", round(VideoSoundState.rec-run-up * 10) / 10);
+                color: self.now ? Theme.rec : Theme.text-faint;
+                font-size: Theme.font-label;
+                font-weight: self.now ? 700 : 500;
+            }
+        }
+        if root.recording: Text {
+            vertical-alignment: center;
+            color: Theme.over-fg;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            text: VideoSoundState.rec-elapsed;
+        }
+        // The level, during the count-in too: check it before the take starts.
+        Rectangle {
+            width: 72px;
+            LevelBar {
+                y: (parent.height - self.height) / 2;
+                over: root.recording;
+                level: VideoSoundState.rec-level;
+                hold: VideoSoundState.rec-hold;
+                clipping: VideoSoundState.rec-clip;
+            }
+        }
+        RoundIconButton {
+            y: (parent.height - self.height) / 2;
+            size: 26px;
+            icon-size: 16px;
+            over: root.recording;
+            icon: VideoSoundState.rec-hear ? Icons.volume-up : Icons.volume-off;
+            tint: root.recording ? Theme.over-fg : Theme.text-soft;
+            tip: VideoSoundState.rec-hear ? @tr("Mute the video while recording") : @tr("Hear the video while recording");
+            clicked => {
+                VideoSoundState.set-hear-video(!VideoSoundState.rec-hear);
+                KeyFocus.focus();
+            }
+        }
+    }
+}
+
+// The volume of a clip, a track or the original sound: a vertical slider from 0% to 200% with a
+// mark at 100% (the sound as it is), opened above the button or the pointer that asked for it.
+// It stays while the pointer is on it or on its button, and goes a moment after. A double click
+// on the slider, or a click on the readout, puts it back to 100%.
+export component VolumePopover inherits PopupSurface {
+    property <bool> dragging;
+    // The percent while dragging, else the model's.
+    property <float> drag;
+    property <float> shown: self.dragging ? self.drag : VideoSoundState.pct(VideoSoundState.volume-db);
+    property <bool> hot: bg.has-hover || ta.has-hover || read-ta.has-hover || mute-ta.has-hover;
+    // The slider's track inside its zone: 8 px from either end.
+    property <length> zone-h: 130px;
+    property <length> track-len: self.zone-h - 16px;
+    function pct-at(y: length) -> float {
+        let p = clamp(round(200 * (1 - (y - 8px) / max(1px, root.track-len))), 0, 200);
+        return p;
+    }
+    function y-of(p: float) -> length {
+        return 8px + root.track-len * (1 - clamp(p, 0, 200) / 200);
+    }
+    width: 58px;
+    height: 34px + root.zone-h + 40px + (root.can-fix ? 34px : 0px);
+    drop-shadow-offset-y: 4px;
+    // The original sound and a clip have sound fixes (a track and a part of a lane do not).
+    property <bool> can-fix: VideoSoundState.volume-target == -1 || VideoSoundState.volume-target >= 0;
+    bg := BlockArea { }
+    // Goes when the pointer has been on neither it nor its button for a while (a click, or a
+    // right click, keeps it longer).
+    property <int> seen-beat;
+    property <int> quiet;
+    Timer {
+        interval: 120ms;
+        running: true;
+        triggered => {
+            if root.hot || root.dragging || VideoSoundState.volume-beat != root.seen-beat {
+                root.quiet = 0;
+            } else {
+                root.quiet += 1;
+            }
+            root.seen-beat = VideoSoundState.volume-beat;
+            if root.quiet * 120 >= (VideoSoundState.volume-pin ? 1800 : 400) {
+                VideoSoundState.close-volume();
+            }
+        }
+    }
+    // The readout: a click puts the volume back to 100%.
+    Rectangle {
+        x: 4px;
+        y: 6px;
+        width: parent.width - 8px;
+        height: 24px;
+        border-radius: 6px;
+        background: read-ta.has-hover && abs(root.shown - 100) > 0.5 ? Theme.hover-strong : transparent;
+        Text {
+            text: @tr("{0}%", root.shown);
+            color: abs(root.shown - 100) < 0.5 ? Theme.text-muted : Theme.accent-ink;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        read-ta := ClickArea {
+            accessible-role: button;
+            accessible-label: @tr("Back to 100%");
+            clicked => {
+                root.dragging = false;
+                VideoSoundState.volume-reset();
+                KeyFocus.focus();
+            }
+        }
+        Tip {
+            hover: read-ta.has-hover && abs(root.shown - 100) > 0.5;
+            pressed: read-ta.pressed;
+            text: @tr("Back to 100%");
+        }
+    }
+    zone := Rectangle {
+        y: 34px;
+        height: root.zone-h;
+        // The rail, and what is above 100%.
+        Rectangle {
+            x: (parent.width - 4px) / 2;
+            y: 8px;
+            width: 4px;
+            height: root.track-len;
+            border-radius: 2px;
+            background: Theme.well;
+        }
+        // From the bottom up to the thumb.
+        Rectangle {
+            x: (parent.width - 4px) / 2;
+            y: root.y-of(root.shown);
+            width: 4px;
+            height: 8px + root.track-len - root.y-of(root.shown);
+            border-radius: 2px;
+            background: Theme.accent-fill;
+        }
+        // 100%.
+        Rectangle {
+            x: (parent.width - 18px) / 2;
+            y: root.y-of(100) - 1px;
+            width: 18px;
+            height: 2px;
+            background: Theme.text-faint;
+        }
+        Rectangle {
+            x: (parent.width - 16px) / 2;
+            y: root.y-of(root.shown) - 8px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: Theme.accent-ink;
+            border-width: 2px;
+            border-color: Theme.menu;
+        }
+        ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            pointer-event(ev) => {
+                if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                    root.dragging = true;
+                    root.drag = root.pct-at(self.mouse-y);
+                    VideoSoundState.volume-begin();
+                    VideoSoundState.volume-set(root.drag);
+                }
+                if ((ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up) || ev.kind == PointerEventKind.cancel) && root.dragging {
+                    root.dragging = false;
+                    VideoSoundState.volume-end();
+                    KeyFocus.focus();
+                }
+            }
+            moved => {
+                if self.pressed && root.dragging {
+                    root.drag = root.pct-at(self.mouse-y);
+                    VideoSoundState.volume-set(root.drag);
+                }
+            }
+            double-clicked => {
+                root.dragging = false;
+                VideoSoundState.volume-reset();
+                KeyFocus.focus();
+            }
+        }
+    }
+    // The sound fixes (compressor, noise, plosives, clipping) of this sound.
+    if root.can-fix: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 34px + root.zone-h + 4px + 34px;
+        width: 32px;
+        height: 30px;
+        border-radius: 6px;
+        background: fix-ta.has-hover ? Theme.hover-strong : transparent;
+        Icon {
+            source: Icons.tune;
+            size: 18px;
+            colorize: Theme.text-soft;
+        }
+        fix-ta := ClickArea {
+            accessible-role: button;
+            accessible-label: fix-tip.text;
+            clicked => {
+                VideoSoundState.fx-open();
+            }
+        }
+        fix-tip := Tip {
+            hover: fix-ta.has-hover;
+            pressed: fix-ta.pressed;
+            text: @tr("Fades and sound fixes (compressor, noise, plosives, clipping)");
+        }
+    }
+    // The mute of this sound, at the bottom.
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 34px + root.zone-h + 4px;
+        width: 32px;
+        height: 30px;
+        border-radius: 6px;
+        background: VideoSoundState.volume-muted ? Theme.danger-text : mute-ta.has-hover ? Theme.hover-strong : transparent;
+        Icon {
+            source: Icons.volume-off;
+            size: 18px;
+            colorize: VideoSoundState.volume-muted ? Theme.over-fg : Theme.text-soft;
+        }
+        mute-ta := ClickArea {
+            accessible-role: button;
+            accessible-label: mute-tip.text;
+            clicked => {
+                VideoSoundState.volume-mute();
+                KeyFocus.focus();
+            }
+        }
+        mute-tip := Tip {
+            hover: mute-ta.has-hover;
+            pressed: mute-ta.pressed;
+            text: VideoSoundState.volume-muted ? @tr("Turn on") : @tr("Mute");
+        }
+    }
+}
+
+// The line under the strip when something about the sound needs saying.
+export component SoundMessage inherits Rectangle {
+    function text-of(m: int) -> string {
+        if m == 1 {
+            return @tr("No microphone was found.");
+        }
+        if m == 2 {
+            if VideoSoundState.platform == 0 {
+                return @tr("vuna may not use the microphone. Allow it in System Settings > Privacy & Security > Microphone.");
+            }
+            if VideoSoundState.platform == 1 {
+                return @tr("vuna may not use the microphone. Turn on microphone access for desktop apps in Settings > Privacy & security > Microphone.");
+            }
+            return @tr("vuna may not use the microphone. Check that the sound server allows recording.");
+        }
+        if m == 3 {
+            return @tr("The microphone is in use by another app.");
+        }
+        if m == 4 {
+            return @tr("The microphone was disconnected.");
+        }
+        if m == 5 {
+            return @tr("The chosen microphone is not connected.");
+        }
+        if m == 6 {
+            return @tr("Only silence was recorded. Check that the microphone is on.");
+        }
+        if m == 8 {
+            return @tr("{0} has no sound that can be used.", VideoSoundState.message-detail);
+        }
+        if m == 9 {
+            return @tr("Preparing the sound…");
+        }
+        if m == 10 {
+            return @tr("{0} has no picture that can be placed over the video.", VideoSoundState.message-detail);
+        }
+        if m == 11 {
+            return @tr("The edited sound could not be made. The result plays with the video's own sound.");
+        }
+        if m == 12 {
+            return @tr("{0} is missing. Put it back or delete its clip.", VideoSoundState.message-detail);
+        }
+        if m == 13 {
+            return @tr("The take was saved, but it stopped early: {0}", VideoSoundState.message-detail);
+        }
+        if m == 14 {
+            return @tr("The take was saved with {0} s of silence where the microphone sent nothing.", VideoSoundState.message-detail);
+        }
+        if m == 15 {
+            return @tr("The take could not be saved under its name. It is kept as {0}", VideoSoundState.message-detail);
+        }
+        if m == 16 {
+            return @tr("Recordings cut short when vuna stopped were recovered ({0}).", VideoSoundState.recovered);
+        }
+        return @tr("The recording failed.");
+    }
+    property <int> shown: VideoSoundState.preparing ? 9 : VideoSoundState.message != 0 ? VideoSoundState.message : VideoSoundState.recovered != "" ? 16 : 0;
+    visible: self.shown != 0;
+    HorizontalLayout {
+        spacing: Theme.gap-s;
+        Text {
+            horizontal-stretch: 1;
+            text: root.text-of(root.shown);
+            color: root.shown == 9 || root.shown == 16 ? Theme.text-muted : Theme.danger-text;
+            font-size: Theme.font-small;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if root.shown == 16: PillButton {
+            kind: PillKind.ghost;
+            text: @tr("Add");
+            pill-height: 22px;
+            pad: Theme.gap-l;
+            clicked => {
+                VideoSoundState.add-recovered();
+            }
+        }
+        if root.shown != 9 && root.shown != 16: Rectangle {
+            width: 16px;
+            Icon {
+                source: Icons.close;
+                size: 12px;
+                colorize: close-ta.has-hover ? Theme.text : Theme.text-muted;
+            }
+            close-ta := ClickArea {
+                clicked => {
+                    VideoSoundState.dismiss-message();
+                }
+            }
+        }
+    }
+}
+
+// The microphone test: a button to start and stop it, the meter, and a word on what it hears.
+// Nothing is recorded and nothing is played while it runs.
+component MicLevel inherits HorizontalLayout {
+    function says() -> string {
+        if VideoSoundState.mic-failed == 2 {
+            return @tr("vuna may not use the microphone.");
+        }
+        if VideoSoundState.mic-failed != 0 {
+            return @tr("The microphone could not be opened.");
+        }
+        if VideoSoundState.mic-stage == 0 {
+            return @tr("Check the level before recording.");
+        }
+        if VideoSoundState.mic-stage == 1 {
+            return @tr("Opening the microphone…");
+        }
+        if VideoSoundState.mic-hint == 1 {
+            return @tr("No sound comes in. Is the microphone on and not muted?");
+        }
+        if VideoSoundState.mic-hint == 2 {
+            return @tr("Very quiet. Move closer or turn the input up.");
+        }
+        if VideoSoundState.mic-hint == 3 {
+            return @tr("Too loud. Turn the input down or move back.");
+        }
+        return @tr("Speak: the bar shows {0}.", VideoSoundState.mic-device);
+    }
+    spacing: Theme.gap-m;
+    padding-top: 2px;
+    padding-bottom: Theme.gap-xs;
+    RoundIconButton {
+        y: (parent.height - self.height) / 2;
+        size: 30px;
+        icon-size: 18px;
+        icon: VideoSoundState.mic-stage > 0 ? Icons.stop : Icons.mic;
+        tint: VideoSoundState.mic-stage > 0 ? Theme.danger-text : Theme.accent-ink;
+        outlined: true;
+        tip: VideoSoundState.mic-stage > 0 ? @tr("Stop the test") : @tr("Test the microphone");
+        clicked => {
+            VideoSoundState.mic-test(VideoSoundState.mic-stage == 0);
+        }
+    }
+    VerticalLayout {
+        spacing: Theme.gap-xs;
+        alignment: center;
+        LevelBar {
+            height: 8px;
+            level: VideoSoundState.mic-level;
+            hold: VideoSoundState.mic-hold;
+            clipping: VideoSoundState.mic-clip;
+            opacity: VideoSoundState.mic-stage == 2 ? 1 : 0.4;
+        }
+        Text {
+            text: root.says();
+            color: VideoSoundState.mic-failed != 0 || (VideoSoundState.mic-stage == 2 && VideoSoundState.mic-hint != 0) ? Theme.danger-text : Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// The microphone to record from, how takes are timed, and the picture after the end. A take is
+// always three beeps a second apart, then the video from two seconds before the part (the
+// run-up), then the recording from the part's start.
+export component SoundSettings inherits Inspector {
+    pad: Theme.gap-l;
+    gap: Theme.gap-s;
+    width: 300px;
+    Text {
+        text: @tr("Microphone");
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+    }
+    Select {
+        label: @tr("Microphone");
+        lead: @tr("The system's default");
+        items: VideoSoundState.mic-names;
+        current: VideoSoundState.mic-chosen;
+        fallback: @tr("{0} (not connected)", VideoSoundState.mic-name);
+        picked(i) => {
+            VideoSoundState.choose-mic(i);
+        }
+    }
+    MicLevel { }
+    // Kept for every video (video-edit.json), as are the timing and the end below.
+    CheckRow {
+        text: @tr("Hear the video while recording");
+        icon: VideoSoundState.hear-video ? Icons.volume-up : Icons.volume-off;
+        selected: VideoSoundState.hear-video;
+        clicked => {
+            VideoSoundState.set-hear-video(!VideoSoundState.hear-video);
+        }
+    }
+    // Which signal of a device with several inputs (an audio interface) is recorded.
+    Text {
+        text: @tr("Input channels");
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+    }
+    Text {
+        text: @tr("If your audio interface has several inputs, choose which signal is recorded.");
+        color: Theme.text-muted;
+        font-size: Theme.font-caption;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: Theme.gap-xs;
+        alignment: start;
+        for loud[i] in [false, true]: Rectangle {
+            property <bool> on: VideoSoundState.loudest == loud;
+            width: ch-text.preferred-width + 24px;
+            height: 28px;
+            border-radius: self.height / 2;
+            border-width: 1px;
+            border-color: self.on ? Theme.accent-fill : Theme.outline;
+            background: self.on ? Theme.accent-fill : ch-ta.has-hover ? Theme.hover-strong : transparent;
+            ch-text := Text {
+                text: loud ? @tr("Loudest one") : @tr("Mix all");
+                color: parent.on ? Theme.on-accent : Theme.text;
+                font-size: Theme.font-small;
+            }
+            ch-ta := ClickArea {
+                accessible-role: button;
+                accessible-label: ch-text.text;
+                clicked => {
+                    VideoSoundState.set-loudest(loud);
+                }
+            }
+            Tip {
+                hover: ch-ta.has-hover;
+                pressed: ch-ta.pressed;
+                text: loud ? @tr("Only the input that is loudest at each moment, for one microphone on one of several inputs") : @tr("All inputs together, at their average level");
+            }
+        }
+    }
+    Text {
+        text: @tr("A take: three beeps, then the video plays from 2 s before your part, and recording starts with your part.");
+        color: Theme.text-muted;
+        font-size: Theme.font-caption;
+        wrap: word-wrap;
+    }
+    Text {
+        text: @tr("Timing correction");
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+    }
+    HorizontalLayout {
+        spacing: Theme.gap-xs;
+        alignment: start;
+        for step[i] in [-10, 0, 10]: Rectangle {
+            property <bool> middle: step == 0;
+            width: self.middle ? 72px : 32px;
+            height: 28px;
+            border-radius: self.height / 2;
+            border-width: self.middle ? 0px : 1px;
+            border-color: Theme.outline;
+            background: !self.middle && delay-ta.has-hover ? Theme.hover-strong : transparent;
+            Text {
+                text: parent.middle ? @tr("{0} ms", VideoSoundState.delay-ms) : step < 0 ? "−" : "+";
+                color: Theme.text;
+                font-size: Theme.font-small;
+            }
+            delay-ta := ClickArea {
+                enabled: !parent.middle;
+                clicked => {
+                    VideoSoundState.set-delay-ms(VideoSoundState.delay-ms + step);
+                }
+            }
+        }
+        Text {
+            text: @tr("Shift recordings earlier or later if your voice lands a bit off the picture.");
+            color: Theme.text-muted;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+    TailChoice { }
+    HorizontalLayout {
+        alignment: end;
+        padding-top: Theme.gap-xs;
+        PillButton {
+            kind: PillKind.ghost;
+            text: @tr("Close");
+            pill-height: 28px;
+            pad: 24px;
+            clicked => {
+                VideoSoundState.settings-open = false;
+                KeyFocus.focus();
+            }
+        }
+    }
+    
+}

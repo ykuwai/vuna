@@ -311,6 +311,13 @@ impl App {
         crate::view::photo_grid::push_layout(self);
     }
 
+    /// The folder page shown as a list reports the rows in view: their photos get pictures just
+    /// as the grid's tiles do.
+    pub fn list_visible(&self, first: usize, end: usize) {
+        self.sync_thumb_scale();
+        self.photo_visible(first, end);
+    }
+
     /// The grid reports the cards in view (`first`, and the one after the last).
     pub fn photo_visible(&self, first: usize, end: usize) {
         let range = first..end.max(first);

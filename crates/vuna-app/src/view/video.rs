@@ -27,6 +27,13 @@ pub(crate) struct Shown<'a> {
     pub ends: Option<(bool, bool)>,
 }
 
+/// A string as one model row per character.
+fn chars(text: &str) -> slint::ModelRc<slint::SharedString> {
+    slint::ModelRc::new(slint::VecModel::from(
+        text.chars().map(|c| c.to_string().into()).collect::<Vec<slint::SharedString>>(),
+    ))
+}
+
 pub(crate) fn publish_video(ui: &AppWindow, strings: &Strings<'_>, autoplay: bool, shown: &Shown) {
     let v = ui.global::<VideoView>();
     let (tab, st) = (shown.tab, shown.described);
@@ -65,7 +72,12 @@ pub(crate) fn publish_video(ui: &AppWindow, strings: &Strings<'_>, autoplay: boo
     } else {
         0.0
     });
-    v.set_time_text(format!("{} / {}", Clock(position), Clock(duration)).into());
+    let played = format!("{} / {}", Clock(position), Clock(duration));
+    // The time left, as YouTube shows it after a click on the clock: -1:30 / 2:00.
+    let left = format!("-{} / {}", Clock((duration - position).max(0.0)), Clock(duration));
+    v.set_time_text(played.clone().into());
+    v.set_time_chars(chars(&played));
+    v.set_time_chars_left(chars(&left));
     v.set_volume(tab.state.volume as f32);
     v.set_muted(tab.state.muted);
 
@@ -95,6 +107,23 @@ pub(crate) fn publish_video(ui: &AppWindow, strings: &Strings<'_>, autoplay: boo
     set_rows(v.get_audio_items(), menu.audio_items, |m| {
         v.set_audio_items(m)
     });
+    // The row for the speed of a held period or comma shows in the viewer and the editor alike.
+    v.set_hold_available(true);
+    let hold = crate::edit_host::hold_index(crate::edit_host::hold_speed());
+    let hold_items: Vec<crate::MenuItem> = crate::edit_host::HOLD_SPEEDS
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| crate::MenuItem {
+            label: if (s - 1.0).abs() < 1e-6 {
+                strings.get_normal_speed().to_string().into()
+            } else {
+                format!("{s}x").into()
+            },
+            selected: i == hold,
+        })
+        .collect();
+    v.set_hold_value(hold_items[hold].label.clone());
+    set_rows(v.get_hold_items(), hold_items, |m| v.set_hold_items(m));
     v.set_subtitle_value(menu.subtitle_value.into());
     set_rows(v.get_subtitle_items(), menu.subtitle_items, |m| {
         v.set_subtitle_items(m)

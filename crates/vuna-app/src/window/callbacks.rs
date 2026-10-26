@@ -24,6 +24,13 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(80);
 
 /// UI callbacks.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    // A click on a control anywhere gives the keyboard back to the player.
+    let weak = ui.as_weak();
+    ui.global::<crate::KeyFocus>().on_focus(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.invoke_focus_keys();
+        }
+    });
     app::selection::wire(ui, app);
     app::folder_tools::wire(ui, app);
     // A tip sits below its button: with a big mouse pointer it needs more room to be read.
@@ -35,6 +42,13 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     ui.on_key(move |text, ctrl, shift, alt, meta| {
         keys::handle(&mut a.borrow_mut(), &text, ctrl, shift, alt, meta)
+    });
+    let a = app.clone();
+    ui.on_key_up(move || {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.video_edit_key_up();
+            app.hold_play_end();
+        }
     });
     // Command palette (Ctrl+K).
     let palette = ui.global::<PaletteState>();
@@ -96,13 +110,19 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             app.last_click = None;
             // The video in front: a tab's, or the one in the viewer over the page (applied to
             // the tab behind it, the pause would show its icon and change nothing).
-            app.video_apply(PlayerCommand::TogglePause);
+            if app.video_editing() {
+                // In the editor a click plays the result, as Space does (the edited sound).
+                app.video_edit_play_result();
+            } else {
+                app.video_apply(PlayerCommand::TogglePause);
+            }
             app.poke();
         });
     });
     let saved = ui.global::<crate::SavedFrame>();
     on_ref!(app, saved.on_reveal, |a, path| a.reveal_saved_frame(&path));
     on_ref!(app, ui.on_open_file, |a| a.open_dialog());
+    on!(app, ui.on_paste_clipboard, |a| a.paste_from_clipboard());
     let a = app.clone();
     // The strip names tabs by id: a closed tab keeps its row while it shrinks away, so
     // strip positions don't map to tab indices. A tab already gone is ignored.
@@ -360,6 +380,12 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         latest.set((width, above, height));
         place_grid(&a, &latest);
     });
+    // The list's rows in view: the pictures of its photos are asked for.
+    let a = app.clone();
+    ui.on_list_visible(move |first, end| {
+        let (first, end) = (first.max(0) as usize, end.max(0) as usize);
+        when_free(&a, Rc::new(move |app| app.list_visible(first, end)));
+    });
     // The tiles of the grid glide to their new places: one step per frame while they do.
     let a = app.clone();
     ui.on_photo_anim(move || {
@@ -430,6 +456,8 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     on!(app, ui.on_set_thumb_level, |a, l| a.set_thumb_level(l));
     on!(app, ui.on_home_nav, |a, p| a.show_nav(p));
+    on!(app, ui.on_sidebar_move, |a, id, more, at| a
+        .sidebar_move(id, more, at));
     // The duplicates page (D-069).
     {
         let state = ui.global::<crate::DupeState>();

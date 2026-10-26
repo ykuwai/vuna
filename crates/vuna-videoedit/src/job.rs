@@ -5,7 +5,9 @@
 //! little ([`STOP_WAIT`]); a worker that is still busy after that leaves its temporary files on
 //! the ledger, and the next start removes them (see [`crate::leftovers`]).
 
-use crate::backend::{Backend, CancelFlag, ExportError, ExportRequest, ExportResult};
+use crate::backend::{
+    Backend, CancelFlag, ExportError, ExportOptions, ExportRequest, ExportResult,
+};
 use crate::leftovers::{TempLedger, lock};
 use std::io;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -44,6 +46,16 @@ impl ExportJob {
         request: ExportRequest,
         wake: impl Fn() + Send + 'static,
     ) -> io::Result<ExportJob> {
+        ExportJob::start_with(backend, request, ExportOptions::default(), wake)
+    }
+
+    /// [`ExportJob::start`] with export options (leaving the location tags out, ...).
+    pub fn start_with(
+        backend: Arc<dyn Backend>,
+        request: ExportRequest,
+        options: ExportOptions,
+        wake: impl Fn() + Send + 'static,
+    ) -> io::Result<ExportJob> {
         let cancel = CancelFlag::new();
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (tx, exited) = mpsc::channel::<()>();
@@ -53,8 +65,9 @@ impl ExportJob {
             .name("vuna-edit-export".into())
             .spawn(move || {
                 let mut last = Instant::now() - WAKE_EVERY;
-                let result = backend.export(
+                let result = backend.export_with(
                     &request,
+                    &options,
                     &mut |p| {
                         lock(&out).fraction = p.fraction;
                         if last.elapsed() >= WAKE_EVERY {
@@ -164,7 +177,7 @@ mod tests {
             cancel: &CancelFlag,
         ) -> Result<ExportResult, ExportError> {
             let tmp = self.dir.join(format!(
-                ".clip cut.mp4.vuna-tmp-{}-{}",
+                ".clip edit.mp4.vuna-tmp-{}-{}",
                 std::process::id(),
                 self.dir.as_os_str().len()
             ));
@@ -177,7 +190,7 @@ mod tests {
             let started = Instant::now();
             loop {
                 if self.finish.load(Ordering::Relaxed) {
-                    let dest = self.dir.join("clip cut.mp4");
+                    let dest = self.dir.join("clip edit.mp4");
                     std::fs::rename(&tmp, &dest).unwrap();
                     request.temps.forget(&tmp);
                     return Ok(ExportResult {
@@ -202,19 +215,12 @@ mod tests {
             source: dir.join("clip.mp4"),
             index: Arc::new(MediaIndex::default()),
             plan: ExportPlan {
-                precision: Precision::Fast,
-                kept: Vec::new(),
-                streams: Vec::new(),
-                video_pieces: Vec::new(),
-                audio_streams: Vec::new(),
-                chapters: Vec::new(),
                 duration: 1.0,
                 estimated_bytes: 1,
-                seek_to: None,
-                warnings: Vec::new(),
-                identity: false,
+                ..ExportPlan::default()
             },
             dest_dir: None,
+            dest_name: None,
             temps: ledger,
         }
     }

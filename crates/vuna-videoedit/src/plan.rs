@@ -4,11 +4,10 @@
 //! The rules (each one has a unit test with a synthetic packet map):
 //!
 //! **Video, fast mode.** For a kept range `[a, b)` (media seconds):
-//! - The start is a keyframe packet `k`, chosen by [`StartSnap`] among the main video's
-//!   keyframes: `Before` the last keyframe with presentation time `<= a` (plus 1 ms), `After`
-//!   the first with `>= a` (minus 1 ms), `Nearest` the closer of the two. A range that starts at
-//!   or before the first keyframe starts at packet 0 (a file's leading packets are kept, so a
-//!   file trimmed only at its end is identical up to the cut).
+//! - The start is a keyframe packet `k`: the last keyframe of the main video with presentation
+//!   time `<= a` (plus 1 ms). A range that starts at or before the first keyframe starts at
+//!   packet 0 (a file's leading packets are kept, so a file trimmed only at its end is identical
+//!   up to the cut).
 //! - The end is a *clean* boundary: cutting before packet `i` (decode order) is clean when the
 //!   largest presentation time of packets `0..i` is smaller than the smallest of `i..n`, and `n`
 //!   is always clean. Among clean boundaries after `k`, the one whose presentation end (the
@@ -62,10 +61,24 @@
 //! range, the whole range is one `Encode`. The end is handled like fast mode, and if the clean end
 //! is more than half a frame from `b`, an `Encode` of `[clean end, b)` follows. Audio is planned
 //! against the exact requested ranges.
+//!
+//! **Overlays** (`plan/masks.rs`). Videos placed over the picture are drawn exactly as masks are:
+//! only the GOPs their time ranges touch are made again (smart pieces, the rest copied), or the
+//! whole video in exact mode.
+//!
+//! **Tail** (`plan/tail.rs`). When a clip of the sound is heard, or an overlay is shown, past the
+//! end of the video, the output gets that much more picture after its last frame: the last frame
+//! held or black ([`TailMode`]), whole frames ([`VideoPiece::Tail`]), with the overlays drawn
+//! over it, and the mix runs on through it.
 
-use crate::index::{Chapter, MediaIndex, NO_TS, Packet, StreamKind};
+use crate::audio::AudioTimeline;
+use crate::index::{Chapter, MediaIndex, Packet, StreamInfo, StreamKind, median_gap};
+use crate::mask::Mask;
+use crate::overlay::OverlayClip;
+use crate::tail::TailMode;
 use crate::time::TimeBase;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 /// How exact the cut points are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -79,21 +92,9 @@ pub enum Precision {
     Exact,
 }
 
-/// Where a fast mode start goes when the requested time is between keyframes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum StartSnap {
-    /// The keyframe at or before: keeps a little of the removed part, loses nothing kept.
-    #[default]
-    Before,
-    /// The keyframe at or after: loses a little of the kept part.
-    After,
-    Nearest,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlanOptions {
     pub precision: Precision,
-    pub start_snap: StartSnap,
     /// Container indexes of the audio streams to keep. `None` keeps all.
     pub audio_streams: Option<Vec<usize>>,
     pub subtitles: bool,
@@ -101,17 +102,47 @@ pub struct PlanOptions {
     /// More kept ranges than this are refused ([`PlanError::TooManySegments`]): the bitstream
     /// filter expressions must fit on a Windows command line.
     pub max_ranges: usize,
+    /// The edit's sound, with the clips' files as absolute paths
+    /// ([`AudioTimeline::resolved`]). When it changes the sound, the first audio stream is
+    /// rebuilt from it ([`ExportPlan::audio_mix`]) while the picture is planned as always.
+    #[serde(default)]
+    pub audio: Option<AudioTimeline>,
+    /// The picture after the end of the video, when a clip of `audio` or an overlay runs on
+    /// past it.
+    #[serde(default)]
+    pub tail_mode: TailMode,
+    /// Videos placed over the picture, with their files as absolute paths
+    /// ([`crate::overlay::resolved`]): their stretches are made again with them drawn.
+    #[serde(default)]
+    pub overlays: Vec<OverlayClip>,
+    /// Where the picture is asked to be held until at least, media seconds (0: not asked): the
+    /// end of the video and the edit's hold ([`crate::EditList::hold`]).
+    #[serde(default)]
+    pub hold_until: f64,
+    /// What is made at every join of kept parts. With one and more than one part kept, the whole
+    /// video is made again ([`Precision::Exact`]) and each join overlaps the parts.
+    #[serde(default)]
+    pub transition: Option<crate::transition::Transition>,
+    /// Parts played faster or slower ([`crate::speed`]). Where one touches a kept part, the whole
+    /// video is made again ([`Precision::Exact`]) and the kept part is cut there.
+    #[serde(default)]
+    pub speeds: Vec<crate::speed::SpeedRange>,
 }
 
 impl Default for PlanOptions {
     fn default() -> Self {
         PlanOptions {
             precision: Precision::Fast,
-            start_snap: StartSnap::Before,
             audio_streams: None,
             subtitles: true,
             chapters: true,
             max_ranges: 40,
+            audio: None,
+            tail_mode: TailMode::Hold,
+            overlays: Vec::new(),
+            hold_until: 0.0,
+            transition: None,
+            speeds: Vec::new(),
         }
     }
 }
@@ -158,12 +189,131 @@ pub struct StreamPlan {
     pub ranges: Vec<PacketRange>,
 }
 
+/// The sound rebuilt from the edit's [`AudioTimeline`]: mixed over the source's timeline, then
+/// cut at the kept ranges the picture really has (so the two stay together to the sample) and
+/// encoded again (AAC; Opus in WebM). Only the sound is made again: the picture is copied (fast
+/// and smart mode) exactly as without it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AudioMix {
+    /// The container index of the source's audio stream the mix replaces; `None` when the
+    /// source has no sound (the mix is a new track).
+    pub stream: Option<usize>,
+    pub timeline: AudioTimeline,
+    /// The timeline's length: the source's, media seconds (longer with a tail: to its end).
+    pub duration: f64,
+    /// Where the original sound stops on the timeline (the source's length) when `duration`
+    /// runs on past it; `None`: at `duration`.
+    #[serde(default)]
+    pub original_end: Option<f64>,
+    /// The mix's sample rate and channel layout: the source sound's where sane.
+    pub rate: u32,
+    pub layout: String,
+    /// Media time 0 in the source's own timestamps (`-copyts`), seconds.
+    pub start_secs: f64,
+    /// The kept ranges as the picture has them (their effective ends), media seconds, in order.
+    pub cuts: Vec<(f64, f64)>,
+    /// Clip files whose sound is mono, filled in by the backend right before it mixes (the
+    /// planner reads no files): into a stereo mix they go to both sides at their own level
+    /// (`pan`), not 3 dB down as ffmpeg's upmix would put them.
+    #[serde(default)]
+    pub mono_clips: Vec<PathBuf>,
+    /// How many samples the noise filter delays what it makes at `rate`, filled in by the backend
+    /// when a layer uses it (0: none or unknown).
+    #[serde(default)]
+    pub fx_latency: u32,
+    /// Keep the sum below -1 dBFS with a limiter where layers playing together (or a gain above
+    /// 0 dB) can go over full scale. On for every planned mix; with nothing that can go over,
+    /// no limiter is put in and the sound stays sample exact.
+    #[serde(default = "yes")]
+    pub limit: bool,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Bytes per second of a rebuilt sound track (192 kbit/s).
+pub const MIX_BYTES_PER_SEC: f64 = 24_000.0;
+/// How many times faster than real time the sound is decoded, mixed and encoded, for the
+/// estimate.
+const MIX_SPEED: f64 = 150.0;
+
+/// The rate and layout a mix of `stream` (a position in `index.streams`) uses.
+fn mix_format(index: &MediaIndex, stream: Option<usize>) -> (u32, String) {
+    let Some(s) = stream.map(|p| &index.streams[p]) else {
+        return (48_000, "stereo".into());
+    };
+    let rate = s
+        .sample_rate
+        .filter(|r| (8_000..=96_000).contains(r))
+        .unwrap_or(48_000);
+    let layout = match s.channel_layout.as_deref() {
+        Some(l) if !l.is_empty() && l != "unknown" && s.channels.is_none_or(|c| c <= 8) => {
+            l.to_string()
+        }
+        _ => match s.channels {
+            Some(1) => "mono".into(),
+            _ => "stereo".into(),
+        },
+    };
+    (rate, layout)
+}
+
+impl AudioMix {
+    /// A mix of `timeline` replacing the audio stream at `pos` of `index` (a new track when
+    /// `None`), over the source's length, cut at `cuts`.
+    fn of(
+        index: &MediaIndex,
+        pos: Option<usize>,
+        timeline: AudioTimeline,
+        cuts: Vec<(f64, f64)>,
+    ) -> AudioMix {
+        let (rate, layout) = mix_format(index, pos);
+        AudioMix {
+            stream: pos.map(|p| index.streams[p].index),
+            timeline,
+            duration: index.duration_secs,
+            original_end: None,
+            rate,
+            layout,
+            start_secs: index.start_secs,
+            cuts,
+            mono_clips: Vec::new(),
+            fx_latency: 0,
+            limit: true,
+        }
+    }
+}
+
+/// A mix of the whole timeline, uncut, for hearing the result while editing, running on at
+/// least to `end` (media seconds): to the end of the last clip, or of an overlay, when that is
+/// past the end of the video (the tail), silent after the sound.
+pub fn preview_mix_to(index: &MediaIndex, timeline: &AudioTimeline, end: f64) -> AudioMix {
+    let pos = first_audio(index);
+    let mut mix = AudioMix::of(index, pos, timeline.clone(), Vec::new());
+    mix.duration = index
+        .duration_secs
+        .max(crate::tail::sound_end(timeline))
+        .max(if end.is_finite() { end } else { 0.0 });
+    mix.original_end = (mix.duration > index.duration_secs).then_some(index.duration_secs);
+    mix.cuts = vec![(0.0, mix.duration)];
+    mix
+}
+
 /// One requested range and where it really lands (video).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KeptPlan {
+    /// How fast this part is played (1: as it is). Exact mode only.
+    #[serde(default = "one")]
+    pub speed: f64,
     /// As asked, media seconds.
     pub requested: (f64, f64),
-    /// After snapping, media seconds.
+    /// Where it really starts and ends (a fast copy starts on a keyframe and ends on a clean
+    /// boundary), media seconds.
     pub effective: (f64, f64),
     /// Where it starts in the output, seconds.
     pub out_start: f64,
@@ -180,6 +330,21 @@ pub enum VideoPiece {
         start: f64,
         end: f64,
         out_start: f64,
+    },
+    /// After the end of the picture while the sound or an overlay runs on: the frame shown last
+    /// before `at` (media seconds) held, or black (`black`), `frames` frames (`secs` long) placed
+    /// at `out_start` seconds of the output. Its first frame is at `start` on the timeline
+    /// (media seconds; the end of the video, or `at` when the kept part reaches it), where the
+    /// overlays shown over it are placed. Always the last piece. In exact mode it is the only
+    /// piece, telling the backend to pad the picture.
+    Tail {
+        at: f64,
+        frames: usize,
+        secs: f64,
+        out_start: f64,
+        black: bool,
+        #[serde(default)]
+        start: f64,
     },
 }
 
@@ -208,7 +373,7 @@ pub enum PlanError {
     SmartUnavailable(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ExportPlan {
     pub precision: Precision,
     pub kept: Vec<KeptPlan>,
@@ -231,6 +396,21 @@ pub struct ExportPlan {
     pub warnings: Vec<PlanWarning>,
     /// Nothing is removed and the whole file is kept.
     pub identity: bool,
+    /// The sound made again from the edit's audio timeline, when it changes the sound. Its
+    /// stream is then not among the copied `streams` (but still in `audio_streams`).
+    #[serde(default)]
+    pub audio_mix: Option<AudioMix>,
+    /// Drawn on the picture ([`plan_with_masks`]): on the re-encoded pieces in smart mode, on
+    /// everything in exact mode.
+    #[serde(default)]
+    pub masks: Vec<Mask>,
+    /// Drawn over the picture after the masks, like them (and over the tail).
+    #[serde(default)]
+    pub overlays: Vec<OverlayClip>,
+    /// Exact mode: how each kept part is joined to the next (`kept.len() - 1` entries; `None`
+    /// is a plain cut). Empty without a transition.
+    #[serde(default)]
+    pub joins: Vec<Option<crate::transition::Join>>,
 }
 
 /// Plans an export of `keep` (media seconds, sorted, not overlapping; adjacent ranges are merged
@@ -240,7 +420,7 @@ pub fn plan(
     keep: &[(f64, f64)],
     options: &PlanOptions,
 ) -> Result<ExportPlan, PlanError> {
-    plan_impl(index, keep, options)
+    plan_with_masks(index, keep, options, &[])
 }
 
 /// A rough export time in seconds, for the UI: fast mode reads the selected bytes at an assumed
@@ -249,20 +429,29 @@ pub fn plan(
 pub fn estimate_seconds(plan: &ExportPlan, index: &MediaIndex) -> f64 {
     const READ_BYTES_PER_SEC: f64 = 250e6;
     let read = plan.estimated_bytes as f64 / READ_BYTES_PER_SEC;
-    let speed = encode_speed(index);
-    let encoded: f64 = match plan.precision {
+    let encoded = encoded_seconds(plan);
+    let mixed = plan
+        .audio_mix
+        .as_ref()
+        .map_or(0.0, |m| m.duration / MIX_SPEED);
+    read + encoded / encode_speed(index) + mixed
+}
+
+/// The seconds of video a plan makes again (0 for a copy, everything for an exact export).
+pub fn encoded_seconds(plan: &ExportPlan) -> f64 {
+    match plan.precision {
         Precision::Fast => 0.0,
+        Precision::Exact => plan.duration,
         Precision::Smart => plan
             .video_pieces
             .iter()
             .map(|p| match p {
                 VideoPiece::Encode { start, end, .. } => (end - start).max(0.0),
+                VideoPiece::Tail { secs, .. } => *secs,
                 VideoPiece::Copy(_) => 0.0,
             })
             .sum(),
-        Precision::Exact => plan.duration,
-    };
-    read + encoded / speed
+    }
 }
 
 /// Encoding speed as a multiple of real time: 8x for 1080p30, scaled on the pixel rate.
@@ -287,10 +476,7 @@ fn timestamps(pk: &[Packet]) -> Vec<i64> {
     let mut last = 0;
     pk.iter()
         .map(|p| {
-            let t = if p.pts != NO_TS { p.pts } else { p.dts };
-            if t != NO_TS {
-                last = t;
-            }
+            last = p.time().unwrap_or(last);
             last
         })
         .collect()
@@ -316,19 +502,12 @@ fn range_bytes(pk: &[Packet], r: &PacketRange) -> u64 {
 
 /// Sorted, clamped, merged and non-trivial kept ranges.
 fn normalize(keep: &[(f64, f64)], duration: f64) -> Vec<(f64, f64)> {
-    let mut v: Vec<(f64, f64)> = keep
+    let v: Vec<(f64, f64)> = keep
         .iter()
         .map(|&(a, b)| (a.max(0.0), b.min(duration)))
         .filter(|(a, b)| a.is_finite() && b.is_finite() && b > a)
         .collect();
-    v.sort_by(|x, y| x.0.total_cmp(&y.0));
-    let mut out: Vec<(f64, f64)> = Vec::new();
-    for (a, b) in v {
-        match out.last_mut() {
-            Some(last) if a < last.1 + 1e-6 => last.1 = last.1.max(b),
-            _ => out.push((a, b)),
-        }
-    }
+    let mut out = crate::span::merge(v, 1e-6);
     out.retain(|(a, b)| b - a >= 0.001);
     out
 }
@@ -356,17 +535,7 @@ impl<'a> Video<'a> {
         let pts = timestamps(pk);
         let mut sorted = pts.clone();
         sorted.sort_unstable();
-        let mut gaps: Vec<i64> = sorted
-            .windows(2)
-            .map(|w| w[1] - w[0])
-            .filter(|g| *g > 0)
-            .collect();
-        let gap = if gaps.is_empty() {
-            tb.ticks(1.0 / 30.0).max(1)
-        } else {
-            let mid = (gaps.len() - 1) / 2;
-            *gaps.select_nth_unstable(mid).1
-        };
+        let gap = median_gap(&sorted).unwrap_or_else(|| tb.ticks(1.0 / 30.0).max(1));
         let mut pmax = vec![i64::MIN; n + 1];
         for i in 0..n {
             pmax[i + 1] = pmax[i].max(pts[i]);
@@ -416,32 +585,15 @@ impl<'a> Video<'a> {
         }
     }
 
-    /// The start of a range as a packet index: a keyframe, or packet 0 at the file's start.
-    fn start_packet(&self, ta: i64, tbk: i64, snap: StartSnap) -> Option<usize> {
+    /// The start of a range as a packet index: the keyframe at or before `ta`, or packet 0 at
+    /// the file's start.
+    fn start_packet(&self, ta: i64) -> usize {
         let keys = &self.keys;
         if ta <= keys[0].0 + self.ms {
-            return Some(0);
+            return 0;
         }
         let p = keys.partition_point(|x| x.0 <= ta + self.ms);
-        let q = keys.partition_point(|x| x.0 < ta - self.ms);
-        let before = if p == 0 { 0 } else { p - 1 };
-        let after = (q < keys.len()).then_some(q);
-        let pick = match snap {
-            StartSnap::Before => before,
-            StartSnap::After => {
-                let q = after?;
-                if keys[q].0 >= tbk {
-                    return None;
-                }
-                q
-            }
-            StartSnap::Nearest => match after {
-                Some(q) if p > 0 && keys[q].0 < tbk && keys[q].0 - ta < ta - keys[before].0 => q,
-                Some(q) if p == 0 && q == 0 => 0,
-                _ => before,
-            },
-        };
-        Some(keys[pick].1)
+        keys[p.saturating_sub(1)].1
     }
 
     /// The clean end nearest to `tbk` after packet `k`.
@@ -618,8 +770,8 @@ fn chapters_for(index: &MediaIndex, kept: &[KeptPlan]) -> Vec<Chapter> {
         for k in kept {
             let (s, e) = (c.start.max(k.effective.0), c.end.min(k.effective.1));
             if e > s {
-                first.get_or_insert(k.out_start + (s - k.effective.0));
-                last = k.out_start + (e - k.effective.0);
+                first.get_or_insert(k.out_start + (s - k.effective.0) / k.speed);
+                last = k.out_start + (e - k.effective.0) / k.speed;
             }
         }
         if let Some(start) = first
@@ -635,29 +787,42 @@ fn chapters_for(index: &MediaIndex, kept: &[KeptPlan]) -> Vec<Chapter> {
     out
 }
 
-fn check_smart(index: &MediaIndex, v: usize) -> Result<(), PlanError> {
-    let s = &index.streams[v];
-    let no = |why: String| Err(PlanError::SmartUnavailable(why));
+/// Why the main video `s` cannot be made again in pieces joined to copied ones (smart mode),
+/// whatever the tools; `None` when it can.
+pub(crate) fn smart_blocker(s: &StreamInfo) -> Option<String> {
     if s.codec != "h264" {
-        return no(format!(
-            "the video codec is {}, only h264 is supported",
-            s.codec
-        ));
+        Some(format!("the video is {}, smart cut needs h264", s.codec))
+    } else if matches!(s.field_order.as_deref(), Some("tt" | "bb" | "tb" | "bt")) {
+        Some("the video is interlaced".into())
+    } else if s.dolby_vision {
+        Some("the video has Dolby Vision".into())
+    } else if s.has_b_frames > 2 {
+        Some(format!(
+            "the video reorders {} frames, smart cut handles two",
+            s.has_b_frames
+        ))
+    } else if s.mirrored {
+        // The join can only give the pieces a turn (`-display_rotation`), not a mirror.
+        Some("the video is mirrored by its display matrix".into())
+    } else {
+        None
     }
-    if matches!(s.field_order.as_deref(), Some("tt" | "bb" | "tb" | "bt")) {
-        return no("the video is interlaced".into());
-    }
-    if s.dolby_vision {
-        return no("the video has Dolby Vision".into());
-    }
-    if s.has_b_frames > 2 {
-        return no(format!("the video reorders {} frames", s.has_b_frames));
-    }
-    Ok(())
+}
+
+fn check_smart(index: &MediaIndex, v: usize) -> Result<(), PlanError> {
+    smart_blocker(&index.streams[v]).map_or(Ok(()), |why| Err(PlanError::SmartUnavailable(why)))
+}
+
+/// The audio stream a mix replaces when every stream is kept: the first one (a position in
+/// `index.streams`).
+pub fn first_audio(index: &MediaIndex) -> Option<usize> {
+    audio_positions(index, &PlanOptions::default())
+        .first()
+        .copied()
 }
 
 /// Container indexes (positions in `index.streams`) of the audio streams to keep.
-fn audio_positions(index: &MediaIndex, options: &PlanOptions) -> Vec<usize> {
+pub(crate) fn audio_positions(index: &MediaIndex, options: &PlanOptions) -> Vec<usize> {
     (0..index.streams.len())
         .filter(|&i| {
             let s = &index.streams[i];
@@ -685,22 +850,270 @@ fn subtitle_positions(index: &MediaIndex, options: &PlanOptions) -> Vec<usize> {
         .collect()
 }
 
-/// A fast mode range group: one or more requested ranges that became one run of packets.
-struct Group {
-    k: usize,
-    e: usize,
-    src_start: i64,
-    req: (f64, f64),
-    first_req: usize,
-    last_req: usize,
+/// The main video planned: the ranges as they land (for the other streams), what each
+/// requested range became, and the video itself (copied ranges in fast mode, pieces in smart
+/// mode, nothing in exact mode).
+#[derive(Default)]
+struct VideoSide {
+    vr: Vec<VRange>,
+    kept: Vec<KeptPlan>,
+    copied: Vec<PacketRange>,
+    pieces: Vec<VideoPiece>,
+    warnings: Vec<PlanWarning>,
+    /// Ticks of the video stream.
+    out: i64,
+}
+
+impl VideoSide {
+    /// Adds a range of the video as it lands in the output (`src` source ticks from `out`).
+    fn land(
+        &mut self,
+        src: (i64, i64),
+        out: i64,
+        edges: (bool, bool),
+        requested: (f64, f64),
+        effective: (f64, f64),
+        out_secs: f64,
+    ) {
+        self.vr.push(VRange {
+            src_start: src.0,
+            src_end: src.1,
+            out_start: out,
+            at_zero: edges.0,
+            at_end: edges.1,
+        });
+        self.kept.push(KeptPlan {
+            speed: 1.0,
+            requested,
+            effective,
+            out_start: out_secs,
+        });
+    }
+}
+
+/// The ticks of the main video and their conversions, for the planners of the three modes.
+struct Main<'a> {
+    index: &'a MediaIndex,
+    v: usize,
+    vtb: TimeBase,
+    vid: Video<'a>,
+}
+
+impl Main<'_> {
+    fn media(&self, t: i64) -> f64 {
+        self.index.media_secs(self.v, t)
+    }
+
+    fn ticks(&self, s: f64) -> i64 {
+        self.index.source_ticks(self.v, s)
+    }
+
+    /// A copied run of packets `k..e` placed at `out`.
+    fn copy(&self, k: usize, e: usize, src_start: i64, out: i64) -> PacketRange {
+        PacketRange {
+            first: k,
+            end: e,
+            pts_floor: (k != 0).then(|| self.vid.pts[k]),
+            src_start,
+            out_start: out,
+            src_end: self.vid.pend(e),
+        }
+    }
+}
+
+/// The whole file, untouched.
+fn plan_identity(m: &Main<'_>, requested: (f64, f64)) -> VideoSide {
+    let end = m.index.presentation_end(m.v).unwrap_or(m.vid.end_all);
+    let mut s = VideoSide::default();
+    s.copied.push(PacketRange {
+        first: 0,
+        end: m.vid.n(),
+        pts_floor: None,
+        src_start: 0,
+        out_start: 0,
+        src_end: end,
+    });
+    s.land(
+        (0, end),
+        0,
+        (true, true),
+        requested,
+        (0.0, m.index.duration_secs),
+        0.0,
+    );
+    s
+}
+
+/// Fast mode: every range from a keyframe to a clean end; ranges whose packets meet merge.
+fn plan_fast(m: &Main<'_>, ranges: &[(f64, f64)]) -> VideoSide {
+    /// One or more requested ranges that became one run of packets.
+    struct Group {
+        k: usize,
+        e: usize,
+        req: (f64, f64),
+        first_req: usize,
+        last_req: usize,
+    }
+    let mut s = VideoSide::default();
+    let mut groups: Vec<Group> = Vec::new();
+    for (ri, &(a, b)) in ranges.iter().enumerate() {
+        let k = m.vid.start_packet(m.ticks(a));
+        let e = m.vid.end_packet(k, m.ticks(b));
+        match groups.last_mut() {
+            Some(g) if k <= g.e => {
+                s.warnings.push(PlanWarning::MergedCut { at: g.req.1 });
+                g.e = g.e.max(e);
+                g.req.1 = b;
+                g.last_req = ri;
+            }
+            _ => groups.push(Group {
+                k,
+                e,
+                req: (a, b),
+                first_req: ri,
+                last_req: ri,
+            }),
+        }
+    }
+    let hf_secs = m.vtb.secs(m.vid.hf);
+    for g in &groups {
+        let r = m.copy(g.k, g.e, m.vid.start_ticks(g.k), s.out);
+        let effective = (m.media(r.src_start), m.media(r.src_end));
+        let out_secs = m.vtb.secs(s.out);
+        s.land(
+            (r.src_start, r.src_end),
+            s.out,
+            (g.k == 0, g.e == m.vid.n()),
+            g.req,
+            effective,
+            out_secs,
+        );
+        let (start_by, end_by) = (effective.0 - g.req.0, effective.1 - g.req.1);
+        if start_by.abs() > hf_secs {
+            let range = g.first_req;
+            s.warnings.push(PlanWarning::StartMoved {
+                range,
+                by: start_by,
+            });
+        }
+        if end_by.abs() > hf_secs {
+            let range = g.last_req;
+            s.warnings.push(PlanWarning::EndMoved { range, by: end_by });
+        }
+        s.out += (r.src_end - r.src_start).max(0);
+        s.copied.push(r);
+    }
+    s
+}
+
+/// Smart mode: a range starting between keyframes is made again up to the next keyframe, the
+/// rest copied; an end that is not clean is made again from the last clean end.
+fn plan_smart(m: &Main<'_>, ranges: &[(f64, f64)]) -> VideoSide {
+    let vid = &m.vid;
+    let mut s = VideoSide::default();
+    let mut prev_e = 0usize;
+    for &(a, b) in ranges {
+        let mut ta = m.ticks(a);
+        let tbk = m.ticks(b);
+        let at_start = ta <= vid.pmin[0] + vid.hf;
+        if at_start {
+            ta = vid.pmin[0];
+        }
+        if tbk <= ta {
+            continue;
+        }
+        let a_media = if at_start { m.media(ta) } else { a };
+        // The keyframe the copy starts at, and whether a head is made again before it.
+        let kstart: Option<(usize, bool)> = if at_start {
+            Some((0, false))
+        } else {
+            let p = vid.keys.partition_point(|x| x.0 <= ta + vid.hf);
+            match p.checked_sub(1).filter(|&i| vid.keys[i].0 >= ta - vid.hf) {
+                Some(i) => Some((vid.keys[i].1, false)),
+                None if p < vid.keys.len() && vid.keys[p].0 < tbk - vid.hf => {
+                    Some((vid.keys[p].1, true))
+                }
+                None => None,
+            }
+        };
+        let copy = kstart
+            .filter(|&(k, _)| k >= prev_e)
+            .and_then(|(k, head)| vid.end_packet_within(k, tbk).map(|e| (k, head, e)));
+        let first_out = s.out;
+        let encode = |s: &mut VideoSide, start: f64, end: f64, len: i64| {
+            s.pieces.push(VideoPiece::Encode {
+                start,
+                end,
+                out_start: m.vtb.secs(s.out),
+            });
+            s.out += len;
+        };
+        let (src_start, src_end) = match copy {
+            None => {
+                encode(&mut s, a_media, b, tbk - ta);
+                (ta, tbk)
+            }
+            Some((k, head, e)) => {
+                let cs = vid.start_ticks(k);
+                let src_start = if head {
+                    encode(&mut s, a_media, m.media(cs), cs - ta);
+                    ta
+                } else {
+                    cs
+                };
+                let r = m.copy(k, e, cs, s.out);
+                let ce = r.src_end;
+                s.out += ce - cs;
+                s.pieces.push(VideoPiece::Copy(r));
+                prev_e = e;
+                if tbk - ce > vid.hf {
+                    encode(&mut s, m.media(ce), b, tbk - ce);
+                    (src_start, tbk)
+                } else {
+                    (src_start, ce)
+                }
+            }
+        };
+        let effective = (m.media(src_start), m.media(src_end));
+        let out_secs = m.vtb.secs(first_out);
+        let at_end = tbk >= vid.end_all - vid.hf;
+        s.land(
+            (src_start, src_end),
+            first_out,
+            (at_start, at_end),
+            (a, b),
+            effective,
+            out_secs,
+        );
+    }
+    s
+}
+
+/// Exact mode: the ranges as asked, everything made again. A part with a speed other than 1 is
+/// that much shorter (or longer) in the output.
+fn plan_exact(m: &Main<'_>, ranges: &[(f64, f64, f64)]) -> (VideoSide, f64) {
+    let mut s = VideoSide::default();
+    let mut secs = 0.0;
+    for &(a, b, f) in ranges {
+        let (ta, tbk) = (m.ticks(a), m.ticks(b));
+        s.land((ta, tbk), s.out, (false, false), (a, b), (a, b), secs);
+        if let Some(k) = s.kept.last_mut() {
+            k.speed = f;
+        }
+        s.out += (((tbk - ta).max(0)) as f64 / f).round() as i64;
+        secs += (b - a) / f;
+    }
+    (s, secs)
 }
 
 /// Plans an export of `keep` (media seconds, sorted, not overlapping; adjacent ranges are merged
 /// first, and everything is clamped to the file's duration).
+/// `allow_identity`: an untouched file may be planned as a plain copy (not when masks are drawn).
 fn plan_impl(
     index: &MediaIndex,
     keep: &[(f64, f64)],
     options: &PlanOptions,
+    allow_identity: bool,
 ) -> Result<ExportPlan, PlanError> {
     let ranges = normalize(keep, index.duration_secs);
     if ranges.is_empty() {
@@ -716,381 +1129,267 @@ fn plan_impl(
     if options.precision == Precision::Smart {
         check_smart(index, v)?;
     }
-    let vid = Video::new(&index.packets[v], vtb);
-    if options.precision != Precision::Exact && vid.keys.is_empty() {
+    let m = Main {
+        index,
+        v,
+        vtb,
+        vid: Video::new(&index.packets[v], vtb),
+    };
+    if options.precision != Precision::Exact && m.vid.keys.is_empty() {
         return Err(PlanError::NoKeyframe);
     }
-    let hf_secs = vtb.secs(vid.hf);
-    let n = vid.n();
-    let media = |t: i64| index.media_secs(v, t);
-    let audio_pos = audio_positions(index, options);
-    let sub_pos = subtitle_positions(index, options);
-
-    let identity =
-        ranges.len() == 1 && ranges[0].0 <= hf_secs && ranges[0].1 >= index.duration_secs - hf_secs;
+    let hf_secs = vtb.secs(m.vid.hf);
+    let sped = !options.speeds.is_empty()
+        && ranges.iter().any(|r| {
+            options
+                .speeds
+                .iter()
+                .any(|s| s.end > r.0 && s.start < r.1 && (s.factor - 1.0).abs() > 1e-9)
+        });
+    let identity = allow_identity
+        && !sped
+        && ranges.len() == 1
+        && ranges[0].0 <= hf_secs
+        && ranges[0].1 >= index.duration_secs - hf_secs;
     let precision = if identity {
         Precision::Fast
+    } else if sped || (options.transition.is_some() && ranges.len() > 1) {
+        Precision::Exact
     } else {
         options.precision
     };
-
-    // Per mode: the video side.
-    let mut vr: Vec<VRange> = Vec::new();
-    let mut kept: Vec<KeptPlan> = Vec::new();
-    let mut video_ranges: Vec<PacketRange> = Vec::new();
-    let mut pieces: Vec<VideoPiece> = Vec::new();
-    let mut warnings: Vec<PlanWarning> = Vec::new();
-    let duration;
-
-    if identity {
-        let end = index.presentation_end(v).unwrap_or(vid.end_all);
-        video_ranges.push(PacketRange {
-            first: 0,
-            end: n,
-            pts_floor: None,
-            src_start: 0,
-            out_start: 0,
-            src_end: end,
-        });
-        vr.push(VRange {
-            src_start: 0,
-            src_end: end,
-            out_start: 0,
-            at_zero: true,
-            at_end: true,
-        });
-        duration = index.duration_secs;
-        kept.push(KeptPlan {
-            requested: ranges[0],
-            effective: (0.0, duration),
-            out_start: 0.0,
-        });
+    let exact_ranges: Vec<(f64, f64, f64)> = if sped {
+        crate::speed::split(&ranges, &options.speeds)
     } else {
-        match options.precision {
-            Precision::Fast => {
-                let mut groups: Vec<Group> = Vec::new();
-                for (ri, &(a, b)) in ranges.iter().enumerate() {
-                    let (ta, tbk) = (index.source_ticks(v, a), index.source_ticks(v, b));
-                    let Some(k) = vid.start_packet(ta, tbk, options.start_snap) else {
-                        continue;
-                    };
-                    let e = vid.end_packet(k, tbk);
-                    match groups.last_mut() {
-                        Some(g) if k <= g.e => {
-                            warnings.push(PlanWarning::MergedCut { at: g.req.1 });
-                            g.e = g.e.max(e);
-                            g.req.1 = b;
-                            g.last_req = ri;
-                        }
-                        _ => groups.push(Group {
-                            k,
-                            e,
-                            src_start: vid.start_ticks(k),
-                            req: (a, b),
-                            first_req: ri,
-                            last_req: ri,
-                        }),
-                    }
-                }
-                let mut out = 0i64;
-                for g in &groups {
-                    let src_end = vid.pend(g.e);
-                    let len = (src_end - g.src_start).max(0);
-                    video_ranges.push(PacketRange {
-                        first: g.k,
-                        end: g.e,
-                        pts_floor: (g.k != 0).then(|| vid.pts[g.k]),
-                        src_start: g.src_start,
-                        out_start: out,
-                        src_end,
-                    });
-                    vr.push(VRange {
-                        src_start: g.src_start,
-                        src_end,
-                        out_start: out,
-                        at_zero: g.k == 0,
-                        at_end: g.e == n,
-                    });
-                    kept.push(KeptPlan {
-                        requested: g.req,
-                        effective: (media(g.src_start), media(src_end)),
-                        out_start: vtb.secs(out),
-                    });
-                    let by = media(g.src_start) - g.req.0;
-                    if by.abs() > hf_secs {
-                        warnings.push(PlanWarning::StartMoved {
-                            range: g.first_req,
-                            by,
-                        });
-                    }
-                    let by = media(src_end) - g.req.1;
-                    if by.abs() > hf_secs {
-                        warnings.push(PlanWarning::EndMoved {
-                            range: g.last_req,
-                            by,
-                        });
-                    }
-                    out += len;
-                }
-                duration = vtb.secs(out);
-            }
-            Precision::Smart => {
-                let mut out = 0i64;
-                let mut prev_e = 0usize;
-                for &(a, b) in &ranges {
-                    let mut ta = index.source_ticks(v, a);
-                    let tbk = index.source_ticks(v, b);
-                    let at_start = ta <= vid.pmin[0] + vid.hf;
-                    if at_start {
-                        ta = vid.pmin[0];
-                    }
-                    if tbk <= ta {
-                        continue;
-                    }
-                    let a_media = if at_start { media(ta) } else { a };
-                    let kstart: Option<(usize, bool)> = if at_start {
-                        Some((0, false))
-                    } else {
-                        let p = vid.keys.partition_point(|x| x.0 <= ta + vid.hf);
-                        match p.checked_sub(1).filter(|&i| vid.keys[i].0 >= ta - vid.hf) {
-                            Some(i) => Some((vid.keys[i].1, false)),
-                            None if p < vid.keys.len() && vid.keys[p].0 < tbk - vid.hf => {
-                                Some((vid.keys[p].1, true))
-                            }
-                            None => None,
-                        }
-                    };
-                    let copy = kstart.and_then(|(k, head)| {
-                        if k < prev_e {
-                            return None;
-                        }
-                        vid.end_packet_within(k, tbk).map(|e| (k, head, e))
-                    });
-                    let first_out = out;
-                    let (src_start, src_end);
-                    match copy {
-                        None => {
-                            pieces.push(VideoPiece::Encode {
-                                start: a_media,
-                                end: b,
-                                out_start: vtb.secs(out),
-                            });
-                            src_start = ta;
-                            src_end = tbk;
-                            out += tbk - ta;
-                        }
-                        Some((k, head, e)) => {
-                            let cs = vid.start_ticks(k);
-                            if head {
-                                pieces.push(VideoPiece::Encode {
-                                    start: a_media,
-                                    end: media(cs),
-                                    out_start: vtb.secs(out),
-                                });
-                                out += cs - ta;
-                                src_start = ta;
-                            } else {
-                                src_start = cs;
-                            }
-                            let ce = vid.pend(e);
-                            pieces.push(VideoPiece::Copy(PacketRange {
-                                first: k,
-                                end: e,
-                                pts_floor: (k != 0).then(|| vid.pts[k]),
-                                src_start: cs,
-                                out_start: out,
-                                src_end: ce,
-                            }));
-                            out += ce - cs;
-                            if tbk - ce > vid.hf {
-                                pieces.push(VideoPiece::Encode {
-                                    start: media(ce),
-                                    end: b,
-                                    out_start: vtb.secs(out),
-                                });
-                                out += tbk - ce;
-                                src_end = tbk;
-                            } else {
-                                src_end = ce;
-                            }
-                            prev_e = e;
-                        }
-                    }
-                    vr.push(VRange {
-                        src_start,
-                        src_end,
-                        out_start: first_out,
-                        at_zero: at_start,
-                        at_end: tbk >= vid.end_all - vid.hf,
-                    });
-                    kept.push(KeptPlan {
-                        requested: (a, b),
-                        effective: (media(src_start), media(src_end)),
-                        out_start: vtb.secs(first_out),
-                    });
-                }
-                duration = vtb.secs(out);
-            }
-            Precision::Exact => {
-                let mut out = 0i64;
-                let mut secs = 0.0;
-                for &(a, b) in &ranges {
-                    let (ta, tbk) = (index.source_ticks(v, a), index.source_ticks(v, b));
-                    vr.push(VRange {
-                        src_start: ta,
-                        src_end: tbk,
-                        out_start: out,
-                        at_zero: false,
-                        at_end: false,
-                    });
-                    kept.push(KeptPlan {
-                        requested: (a, b),
-                        effective: (a, b),
-                        out_start: secs,
-                    });
-                    out += (tbk - ta).max(0);
-                    secs += b - a;
-                }
-                duration = secs;
-            }
+        ranges.iter().map(|r| (r.0, r.1, 1.0)).collect()
+    };
+    let (side, duration) = match precision {
+        _ if identity => (plan_identity(&m, ranges[0]), index.duration_secs),
+        Precision::Fast => {
+            let s = plan_fast(&m, &ranges);
+            let d = vtb.secs(s.out);
+            (s, d)
         }
-    }
-    if vr.is_empty() {
+        Precision::Smart => {
+            let s = plan_smart(&m, &ranges);
+            let d = vtb.secs(s.out);
+            (s, d)
+        }
+        Precision::Exact => plan_exact(&m, &exact_ranges),
+    };
+    if side.vr.is_empty() {
         return Err(PlanError::NothingKept);
     }
-
-    // Streams.
-    let mut streams: Vec<StreamPlan> = Vec::new();
-    let video_plan = |ranges: Vec<PacketRange>| StreamPlan {
-        stream: index.streams[v].index,
-        kind: StreamKind::Video,
-        selector: selector_of(&index.packets[v]),
-        ranges,
+    // Transitions overlap the parts: everything after a join lands earlier.
+    let mut side = side;
+    let mut duration = duration;
+    let joins = match options.transition {
+        Some(t) if precision == Precision::Exact && ranges.len() > 1 => {
+            // The joins are those between the kept parts; the edges of speed parts inside one are
+            // plain cuts of the same shot.
+            let part_of = |sub: &(f64, f64, f64)| ranges.iter().position(|r| sub.0 >= r.0 - 1e-9 && sub.1 <= r.1 + 1e-9);
+            let mut lens = vec![0.0; ranges.len()];
+            for sub in &exact_ranges {
+                if let Some(p) = part_of(sub) {
+                    lens[p] += (sub.1 - sub.0) / sub.2;
+                }
+            }
+            let real = crate::transition::joins(t, &lens);
+            let joins: Vec<Option<crate::transition::Join>> = exact_ranges
+                .windows(2)
+                .map(|w| {
+                    let (a, b) = (part_of(&w[0]), part_of(&w[1]));
+                    match (a, b) {
+                        (Some(a), Some(b)) if a != b => real[a],
+                        _ => None,
+                    }
+                })
+                .collect();
+            let mut shift = 0.0;
+            for (k, kept) in side.kept.iter_mut().enumerate().skip(1) {
+                shift += joins[k - 1].map_or(0.0, |j| j.secs);
+                kept.out_start -= shift;
+            }
+            duration -= shift;
+            joins
+        }
+        _ => Vec::new(),
     };
+
+    // The other streams. The sound made again replaces the first kept audio stream (or is a
+    // new track).
+    let audio_pos = audio_positions(index, options);
+    let mixing = options.audio.as_ref().filter(|t| t.changes_sound());
+    let mixed_pos = mixing.and(audio_pos.first().copied());
+    let mut streams: Vec<StreamPlan> = Vec::new();
     if precision == Precision::Fast {
-        streams.push(video_plan(video_ranges));
+        streams.push(StreamPlan {
+            stream: index.streams[v].index,
+            kind: StreamKind::Video,
+            selector: selector_of(&index.packets[v]),
+            ranges: side.copied,
+        });
     }
-    let video_selector = selector_of(&index.packets[v]);
     for &p in &audio_pos {
-        let ranges = if identity {
-            identity_ranges(index, p)
-        } else if precision == Precision::Exact {
+        if Some(p) == mixed_pos || (precision == Precision::Exact && !identity) {
             continue;
-        } else {
-            plan_audio(index, p, vtb, &vr)
-        };
+        }
         streams.push(StreamPlan {
             stream: index.streams[p].index,
             kind: StreamKind::Audio,
             selector: selector_of(&index.packets[p]),
-            ranges,
+            ranges: if identity {
+                identity_ranges(index, p)
+            } else {
+                plan_audio(index, p, vtb, &side.vr)
+            },
         });
     }
-    for &p in &sub_pos {
-        let ranges = if identity {
-            identity_ranges(index, p)
-        } else {
-            plan_subtitles(index, p, vtb, &vr)
-        };
+    for p in subtitle_positions(index, options).into_iter().filter(|_| !sped) {
         streams.push(StreamPlan {
             stream: index.streams[p].index,
             kind: StreamKind::Subtitle,
             selector: Selector::Pts,
-            ranges,
+            ranges: if identity {
+                identity_ranges(index, p)
+            } else {
+                plan_subtitles(index, p, vtb, &side.vr)
+            },
         });
     }
     streams.sort_by_key(|s| s.stream);
-    let position = |stream: usize| {
-        index
-            .streams
-            .iter()
-            .position(|s| s.index == stream)
-            .unwrap_or(0)
-    };
-
-    // Size.
-    let total_bytes = |pk: &[Packet]| pk.iter().map(|p| u64::from(p.size)).sum::<u64>() as f64;
-    let mut bytes = 0.0;
-    if precision == Precision::Exact {
-        let mut source = total_bytes(&index.packets[v]);
-        for &p in &audio_pos {
-            source += total_bytes(&index.packets[p]);
-        }
-        bytes = source / index.duration_secs.max(1e-3) * duration;
-    } else {
-        for s in &streams {
-            let pk = &index.packets[position(s.stream)];
-            bytes += s.ranges.iter().map(|r| range_bytes(pk, r)).sum::<u64>() as f64;
-        }
-        for piece in &pieces {
-            match piece {
-                VideoPiece::Copy(r) => bytes += range_bytes(&index.packets[v], r) as f64,
-                VideoPiece::Encode { start, end, .. } => {
-                    bytes += total_bytes(&index.packets[v]) / index.duration_secs.max(1e-3)
-                        * (end - start).max(0.0);
-                }
-            }
-        }
-    }
-    let estimated_bytes = (bytes * 1.01 + OVERHEAD_BYTES) as u64;
-
-    // Seeking to the first needed packet.
-    let mut can_seek = precision != Precision::Exact;
-    let mut earliest: Option<f64> = None;
-    let note = |pk: &[Packet], first: usize| {
-        if let Some(p) = pk.get(first) {
-            let t = if p.dts != NO_TS { p.dts } else { p.pts };
-            if t != NO_TS {
-                return Some(t);
-            }
-        }
-        None
-    };
-    for s in streams.iter().filter(|s| s.kind != StreamKind::Subtitle) {
-        can_seek &= s.selector == Selector::Pos;
-        let pos = position(s.stream);
-        if let Some(r) = s.ranges.first()
-            && let Some(t) = note(&index.packets[pos], r.first)
-        {
-            let m = index.media_secs(pos, t);
-            earliest = Some(earliest.map_or(m, |e: f64| e.min(m)));
-        }
-    }
-    if precision == Precision::Smart {
-        can_seek &= video_selector == Selector::Pos;
-        for piece in &pieces {
-            let m = match piece {
-                VideoPiece::Copy(r) => note(&index.packets[v], r.first).map(media),
-                VideoPiece::Encode { start, .. } => Some(*start),
-            };
-            if let Some(m) = m {
-                earliest = Some(earliest.map_or(m, |e: f64| e.min(m)));
-            }
-        }
-    }
-    let seek_to = earliest
-        .filter(|_| can_seek)
-        .map(|e| e - 2.0)
-        .filter(|s| *s >= 1.0);
 
     let chapters = if options.chapters {
-        chapters_for(index, &kept)
+        chapters_for(index, &side.kept)
     } else {
         Vec::new()
     };
-    Ok(ExportPlan {
+    let audio_mix = mixing.map(|t| {
+        let cuts = side.kept.iter().map(|k| k.effective).collect();
+        AudioMix::of(index, mixed_pos, t.clone(), cuts)
+    });
+    let mut plan = ExportPlan {
         precision,
-        kept,
+        kept: side.kept,
         streams,
-        video_pieces: pieces,
+        video_pieces: side.pieces,
         audio_streams: audio_pos.iter().map(|&p| index.streams[p].index).collect(),
         chapters,
         duration,
-        estimated_bytes,
-        seek_to,
-        warnings,
+        warnings: side.warnings,
         identity,
-    })
+        audio_mix,
+        joins,
+        ..ExportPlan::default()
+    };
+    plan.estimated_bytes = estimate_bytes(index, v, &plan);
+    plan.seek_to = seek_to(index, v, &plan);
+    Ok(plan)
+}
+
+/// The stream at container index `stream`, as a position in `index.streams`.
+fn position(index: &MediaIndex, stream: usize) -> Option<usize> {
+    index.streams.iter().position(|s| s.index == stream)
+}
+
+/// Bytes of the new file: the copied packets, the re-encoded seconds (the tail's too) at the
+/// source's video bit rate, the sound made again, a little overhead. An exact export: the
+/// source's video and sound at their bit rate over the output's length.
+fn estimate_bytes(index: &MediaIndex, v: usize, p: &ExportPlan) -> u64 {
+    let bytes_of = |pos: usize| {
+        index.packets[pos]
+            .iter()
+            .map(|k| u64::from(k.size))
+            .sum::<u64>() as f64
+    };
+    let per_sec = |bytes: f64| bytes / index.duration_secs.max(1e-3);
+    let mut bytes = 0.0;
+    if p.precision == Precision::Exact {
+        let audio: f64 = p
+            .audio_streams
+            .iter()
+            .filter_map(|&s| position(index, s))
+            .map(bytes_of)
+            .sum();
+        bytes += per_sec(bytes_of(v) + audio) * p.duration;
+    } else {
+        let video_rate = per_sec(bytes_of(v));
+        for piece in &p.video_pieces {
+            bytes += match piece {
+                VideoPiece::Copy(r) => range_bytes(&index.packets[v], r) as f64,
+                VideoPiece::Encode { start, end, .. } => video_rate * (end - start).max(0.0),
+                VideoPiece::Tail { secs, .. } => video_rate * secs,
+            };
+        }
+        for s in &p.streams {
+            if let Some(pos) = position(index, s.stream) {
+                let copied: u64 = s
+                    .ranges
+                    .iter()
+                    .map(|r| range_bytes(&index.packets[pos], r))
+                    .sum();
+                bytes += copied as f64;
+            }
+        }
+    }
+    if p.audio_mix.is_some() {
+        // The sound made again is written too (it is not among the copied streams).
+        bytes += MIX_BYTES_PER_SEC * p.duration;
+    }
+    (bytes * 1.01 + OVERHEAD_BYTES) as u64
+}
+
+/// `-ss` before the input: 2 s before the earliest packet needed (media seconds), when every
+/// copied stream is selected by byte position and that is at least 1 s into the file. Never for
+/// an exact export or with a mix (which reads the source's sound from its start).
+fn seek_to(index: &MediaIndex, v: usize, p: &ExportPlan) -> Option<f64> {
+    if p.precision == Precision::Exact || p.audio_mix.is_some() {
+        return None;
+    }
+    let decode_time = |pos: usize, first: usize| {
+        let t = index.packets[pos].get(first)?.decode_time()?;
+        Some(index.media_secs(pos, t))
+    };
+    let mut earliest = f64::INFINITY;
+    for s in p.streams.iter().filter(|s| s.kind != StreamKind::Subtitle) {
+        if s.selector != Selector::Pos {
+            return None;
+        }
+        let pos = position(index, s.stream).unwrap_or(0);
+        if let Some(t) = s.ranges.first().and_then(|r| decode_time(pos, r.first)) {
+            earliest = earliest.min(t);
+        }
+    }
+    if p.precision == Precision::Smart {
+        if selector_of(&index.packets[v]) != Selector::Pos {
+            return None;
+        }
+        for piece in &p.video_pieces {
+            let t = match piece {
+                VideoPiece::Copy(r) => decode_time(v, r.first),
+                VideoPiece::Encode { start, .. } => Some(*start),
+                VideoPiece::Tail { .. } => None,
+            };
+            earliest = earliest.min(t.unwrap_or(f64::INFINITY));
+        }
+    }
+    Some(earliest - 2.0).filter(|s| s.is_finite() && *s >= 1.0)
+}
+
+/// The plan's video as smart mode pieces: a fast plan's copied video ranges become copied
+/// pieces. For the parts made again around masks, overlays and a tail.
+fn into_pieces(p: &mut ExportPlan) -> Result<(), PlanError> {
+    if p.precision == Precision::Fast {
+        let pos = p
+            .streams
+            .iter()
+            .position(|s| s.kind == StreamKind::Video)
+            .ok_or(PlanError::NoVideo)?;
+        let video = p.streams.remove(pos);
+        p.video_pieces = video.ranges.into_iter().map(VideoPiece::Copy).collect();
+        p.precision = Precision::Smart;
+    }
+    Ok(())
 }
 
 /// Every packet of a stream, timestamps untouched.
@@ -1106,5 +1405,11 @@ fn identity_ranges(index: &MediaIndex, pos: usize) -> Vec<PacketRange> {
     }]
 }
 
+mod masks;
+pub use masks::plan_with_masks;
+mod tail;
+
+#[cfg(test)]
+mod fixtures;
 #[cfg(test)]
 mod tests;

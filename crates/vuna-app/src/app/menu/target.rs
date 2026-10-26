@@ -72,6 +72,8 @@ pub enum Target {
     Playlist(i64),
     /// A mix list suggestion on Home or on the mix list page, by its word.
     Mix(String),
+    /// A row of the Video editing page, by its video.
+    VideoEdit(PathBuf),
     /// The sidebar's "add a folder" button: the suggested folders it offered.
     AddFolder(Vec<PathBuf>),
     /// The folder button of the icon rail: the saved folders it listed.
@@ -90,6 +92,8 @@ pub enum Target {
     Selection(Vec<(PathBuf, crate::selection::Kind)>),
     /// The empty part of a folder page, or its new folder button: the folder on show.
     FolderPage(PathBuf),
+    /// A page of the sidebar under Home, or (None) its "More" row.
+    SidebarNav(Option<crate::sidebar_layout::NavId>),
 }
 
 /// What the text typed into the menu is for.
@@ -104,6 +108,8 @@ pub enum Input {
     NewPlaylistFor(Vec<(PathBuf, crate::selection::Kind)>),
     /// A new folder inside this folder.
     NewFolder(PathBuf),
+    /// A new name for this folder.
+    RenameFolder(PathBuf),
 }
 
 pub(super) fn item(action: MenuAction) -> ContextItem {
@@ -301,9 +307,8 @@ impl App {
             },
             MenuKind::Tree => Target::Tree(self.view.tree_rows.borrow().get(first)?.clone()),
             // A subfolder tile on a folder page: the same actions as in the tree.
-            MenuKind::Subfolder => {
-                Target::Tree(self.with_home(|h| h.page_folders.get(first).map(|f| f.path.clone()))?)
-            }
+            MenuKind::Subfolder => Target::Tree(self.view.tile_paths.borrow().get(first)?.clone()),
+            MenuKind::VideoEdit => Target::VideoEdit(self.video_edit_listed(a)?),
             MenuKind::Playlist => Target::Playlist(self.playlist_at(first)?),
             MenuKind::Mix => {
                 Target::Mix(self.with_home(|h| h.mixes.get(first).map(|m| m.key.clone()))?)
@@ -327,6 +332,7 @@ impl App {
                 self.with_home(|h| h.playlists.iter().map(|p| p.id).collect()),
             ),
             MenuKind::CreatePlaylist => Target::CreatePlaylist,
+            MenuKind::SidebarNav => self.sidebar_nav_target(a)?,
             MenuKind::RailFolders => Target::RailFolders(self.saved_dirs()),
             MenuKind::Device => Target::Device(self.device_at(first)?.id),
             MenuKind::RailDevices => {
@@ -354,6 +360,7 @@ impl App {
             | Target::HomeFolder(path)
             | Target::PanelFile(path)
             | Target::Queued(path)
+            | Target::VideoEdit(path)
             | Target::DupeCopy(path)
             | Target::FolderPage(path)
             | Target::Tree(path) => Some(path.clone()),
@@ -374,6 +381,7 @@ impl App {
             | Target::RailPlaylists(_)
             | Target::RailDevices(_)
             | Target::Selection(_)
+            | Target::SidebarNav(_)
             | Target::CreatePlaylist => None,
         }
     }
@@ -390,7 +398,7 @@ impl App {
     }
 
     /// The fingerprint if a tab, Home or the side panel already computed it.
-    fn known_media(&self, path: &std::path::Path) -> Option<MediaId> {
+    pub(in crate::app) fn known_media(&self, path: &std::path::Path) -> Option<MediaId> {
         if let Some(t) = self
             .tabs
             .iter()
@@ -466,7 +474,7 @@ impl App {
 
     /// Actions for a video file: play, queue, favorite, then path actions.
     fn video_items(&self, path: &std::path::Path, play: &[MenuAction]) -> Vec<ContextItem> {
-        let mut items: Vec<ContextItem> = play.iter().map(|&a| item(a)).collect();
+        let mut items = super::resume::play_items(self.resume_point(path), play);
         if (self.has_player() || self.overlay_video_live())
             && self.current_path().as_deref() != Some(path)
         {
@@ -478,6 +486,7 @@ impl App {
         items.push(after_line(MenuAction::RenameFile));
         items.push(item(MenuAction::CopyPath));
         items.push(item(MenuAction::Reveal));
+        items.push(item(MenuAction::ShowInFolder));
         // The same file is in other places too (D-069): they can be listed.
         if crate::dupes::copies_of(path) >= 2 {
             items.push(item(MenuAction::Locations));
@@ -543,8 +552,9 @@ impl App {
             }
             Target::Queued(_) => {
                 let Some(path) = path else { return Vec::new() };
-                vec![
-                    item(MenuAction::Play),
+                let mut items =
+                    super::resume::play_items(self.resume_point(&path), &[MenuAction::Play]);
+                items.extend([
                     item(MenuAction::Unqueue),
                     item(MenuAction::ClearQueue),
                     after_line(self.favorite_action(&path)),
@@ -552,8 +562,10 @@ impl App {
                     after_line(MenuAction::RenameFile),
                     item(MenuAction::CopyPath),
                     item(MenuAction::Reveal),
+                    item(MenuAction::ShowInFolder),
                     self.not_interested_item(&path),
-                ]
+                ]);
+                items
             }
             Target::DupeCopy(_) => {
                 let Some(path) = path else {
@@ -585,6 +597,7 @@ impl App {
             Target::Tab(id) => self.tab_items(*id),
             Target::BrowseTab(_) => self.browse_tab_items(),
             Target::TabBar => self.tab_bar_items(),
+            Target::SidebarNav(id) => self.sidebar_nav_items(*id),
             Target::FolderPage(_) => vec![item(MenuAction::NewFolder), item(MenuAction::Reload)],
             Target::HomeFolder(_) => {
                 let Some(dir) = path else { return Vec::new() };
@@ -596,11 +609,30 @@ impl App {
                     items.push(item(MenuAction::SaveFolder));
                 }
                 items.push(item(MenuAction::HideFolder));
-                items.push(after_line(MenuAction::CopyPath));
+                items.push(after_line(MenuAction::RenameFolder));
+                items.push(item(MenuAction::CopyPath));
                 items.push(item(MenuAction::Reveal));
                 items
             }
             Target::Playlist(id) => self.playlist_menu_items(*id),
+            Target::VideoEdit(video) => {
+                let archived = self.video_edit_archived(video);
+                // A video that is not there (moved, or its drive out) cannot be opened; the
+                // rest of the menu is still what can be done with its edit.
+                let open = (!self.video_edit_missing(video)).then(|| item(MenuAction::OpenEdit));
+                open.into_iter()
+                    .chain([
+                        item(if archived {
+                            MenuAction::UnarchiveEdit
+                        } else {
+                            MenuAction::ArchiveEdit
+                        }),
+                        item(MenuAction::DiscardEdit),
+                        after_line(MenuAction::Reveal),
+                        item(MenuAction::CopyPath),
+                    ])
+                    .collect()
+            }
             Target::Mix(_) => vec![
                 item(MenuAction::Play),
                 item(MenuAction::SaveMix),
@@ -613,7 +645,8 @@ impl App {
                     item(MenuAction::OpenFolderNewTab),
                 ];
                 items.push(item(self.save_toggle(&dir)));
-                items.push(after_line(MenuAction::CopyPath));
+                items.push(after_line(MenuAction::RenameFolder));
+                items.push(item(MenuAction::CopyPath));
                 items.push(item(MenuAction::Reveal));
                 items
             }
@@ -750,6 +783,12 @@ impl App {
         if st.get_modified() {
             items.push(hinted(MenuAction::EditInvert, key(Action::EditInvert)));
             items.push(hinted(MenuAction::EditPreview, key(Action::EditPreview)));
+        }
+        if self.video_edit_can_paste() {
+            items.push(ContextItem {
+                separator: true,
+                ..hinted(MenuAction::EditPaste, key(Action::EditPaste))
+            });
         }
         let mut divider = true;
         if st.get_can_undo() {

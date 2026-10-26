@@ -4,7 +4,7 @@
 // sizes and the estimate and does the saving; this file draws the choices.
 
 import { SmallHeading } from "pageparts.slint";
-import { Theme } from "theme.slint";
+import { Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Chip, PillButton, PillKind } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
@@ -118,7 +118,6 @@ component SizeField inherits Rectangle {
 }
 
 export component PhotoExportSheet inherits ModalSheet {
-    callback focus-keys;
     open: PhotoExportState.open;
     card-width: 520px;
     content-height: body.preferred-height;
@@ -452,7 +451,7 @@ export component PhotoExportSheet inherits ModalSheet {
                 pill-height: 36px;
                 clicked => {
                     PhotoExportState.close();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
             if PhotoExportState.job == 0 || PhotoExportState.job == 3: PillButton {

@@ -20,6 +20,7 @@ export component PhotoFoldersPage inherits VerticalLayout {
     }
     if root.tiles.length > 0: FolderGrid {
         tiles: root.tiles;
+        card-layout: true;
         open(i) => {
             root.open(i);
         }

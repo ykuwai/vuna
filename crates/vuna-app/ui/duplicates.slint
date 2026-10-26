@@ -9,7 +9,7 @@ import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { ClickArea, Chip, PillButton } from "buttons.slint";
 import { VideoThumb } from "thumb.slint";
-import { ModalSheet } from "modal.slint";
+import { ConfirmSheet } from "modal.slint";
 import { Scrollbar } from "scrollbar.slint";
 
 export struct DupeCopyItem {
@@ -144,7 +144,7 @@ component CopyRow inherits Rectangle {
                     text: root.item.name;
                     color: Theme.text;
                     font-size: Theme.font-body;
-                    font-weight: 500;
+                    font-weight: Theme.weight-medium;
                     overflow: elide;
                 }
                 if root.item.kept: Text {
@@ -252,7 +252,7 @@ component PhotoTile inherits Rectangle {
                         text: root.item.name;
                         color: Theme.text;
                         font-size: Theme.font-label;
-                        font-weight: 500;
+                        font-weight: Theme.weight-medium;
                         overflow: elide;
                     }
                     Text {
@@ -411,7 +411,7 @@ component GroupBlock inherits Rectangle {
                 padding-left: Theme.pad-control;
                 alignment: start;
                 PillButton {
-                font-weight: 500;
+                font-weight: Theme.weight-medium;
                 dim-disabled: true;
                     text: root.item.victims == 1 ? @tr("Move the other copy to the trash…") : @tr("Move the other {} copies to the trash…", root.item.victims);
                     enabled: root.item.can-trash;
@@ -491,7 +491,7 @@ component PhotoGroupBlock inherits Rectangle {
             padding-top: 2px;
             alignment: start;
             PillButton {
-                font-weight: 500;
+                font-weight: Theme.weight-medium;
                 dim-disabled: true;
                 text: root.item.victims == 1 ? @tr("Move the other copy to the trash…") : @tr("Move the other {} copies to the trash…", root.item.victims);
                 enabled: root.item.can-trash;
@@ -810,112 +810,84 @@ export component DuplicatesPage inherits VerticalLayout {
 // The confirmation. It names every file that goes and the one that stays. The focus starts on
 // Cancel, and the second button ignores presses for a moment after the dialog opens, so a
 // double click or a held Enter can never trash anything.
-export component DupeConfirm inherits ModalSheet {
-    // The confirming button waits a moment, so a key held down cannot press it.
-    property <bool> armed;
-    Timer {
-        interval: Theme.arm-delay;
-        running: true;
-        triggered => {
-            self.running = false;
-            root.armed = true;
-        }
-    }
-    open: true;
+export component DupeConfirm inherits ConfirmSheet {
     card-width: 560px;
-    card-margin: 48px;
-    content-height: col.preferred-height;
-    radius: Theme.radius-popup;
-    lift: 8px;
-    clip-content: false;
+    title: DupeState.confirm-count == 1 ? @tr("Move this file to the trash?") : @tr("Move these {} files to the trash?", DupeState.confirm-count);
     close => {
         DupeState.confirm-no();
     }
-
-    col := VerticalLayout {
-        padding: 24px;
-        padding-bottom: 20px;
-        spacing: Theme.gap-xl;
+    VerticalLayout {
+        spacing: Theme.gap-xs;
         Text {
-            text: DupeState.confirm-count == 1 ? @tr("Move this file to the trash?") : @tr("Move these {} files to the trash?", DupeState.confirm-count);
-            color: Theme.text;
-            font-size: Theme.font-title;
-            font-weight: 700;
-            wrap: word-wrap;
-        }
-        VerticalLayout {
-            spacing: Theme.gap-xs;
-            Text {
-                text: @tr("The file that stays");
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-            }
-            Text {
-                text: DupeState.confirm-keep;
-                color: Theme.text;
-                font-size: Theme.font-label;
-                wrap: word-wrap;
-            }
-        }
-        VerticalLayout {
-            spacing: Theme.gap-xs;
-            Text {
-                text: @tr("Going to the trash, {} in all", DupeState.confirm-size);
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-            }
-            Rectangle {
-                height: min(list.preferred-height, 168px);
-                confirm-flick := Flickable {
-                    content-height: list.preferred-height;
-                    interactive: false;
-                    list := VerticalLayout {
-                        spacing: Theme.gap-s;
-                        for path in DupeState.confirm-paths: Text {
-                            text: path;
-                            color: Theme.text;
-                            font-size: Theme.font-label;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-                Scrollbar {
-                    x: parent.width - self.width;
-                    height: parent.height;
-                    content-height: confirm-flick.content-height;
-                    content-y <=> confirm-flick.content-y;
-                }
-            }
-        }
-        Text {
-            text: DupeState.confirm-similar ? @tr("These photos look alike but are not the same file. They are moved to the trash, not deleted, and you can put them back from there.")
-                : @tr("They are moved to the trash, not deleted, and the file that stays keeps your bookmarks and place.");
+            text: @tr("The file that stays");
             color: Theme.text-muted;
             font-size: Theme.font-small;
+        }
+        Text {
+            text: DupeState.confirm-keep;
+            color: Theme.text;
+            font-size: Theme.font-label;
             wrap: word-wrap;
         }
-        HorizontalLayout {
-            alignment: end;
-            padding-top: 6px;
-            spacing: Theme.gap-l;
-            PillButton {
-                font-weight: 500;
-                dim-disabled: true;
-                text: @tr("Cancel");
-                focused: DupeState.confirm-focus == 0;
-                clicked => {
-                    DupeState.confirm-no();
+    }
+    VerticalLayout {
+        spacing: Theme.gap-xs;
+        Text {
+            text: @tr("Going to the trash, {} in all", DupeState.confirm-size);
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+        }
+        Rectangle {
+            height: min(list.preferred-height, 168px);
+            confirm-flick := Flickable {
+                content-height: list.preferred-height;
+                interactive: false;
+                list := VerticalLayout {
+                    spacing: Theme.gap-s;
+                    for path in DupeState.confirm-paths: Text {
+                        text: path;
+                        color: Theme.text;
+                        font-size: Theme.font-label;
+                        wrap: word-wrap;
+                    }
                 }
             }
-            PillButton {
-                font-weight: 500;
-                dim-disabled: true;
-                text: @tr("Move to the trash");
-                focused: DupeState.confirm-focus == 1;
-                enabled: root.armed;
-                clicked => {
-                    DupeState.confirm-yes();
-                }
+            Scrollbar {
+                x: parent.width - self.width;
+                height: parent.height;
+                content-height: confirm-flick.content-height;
+                content-y <=> confirm-flick.content-y;
+            }
+        }
+    }
+    Text {
+        text: DupeState.confirm-similar ? @tr("These photos look alike but are not the same file. They are moved to the trash, not deleted, and you can put them back from there.")
+            : @tr("They are moved to the trash, not deleted, and the file that stays keeps your bookmarks and place.");
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end;
+        padding-top: 6px;
+        spacing: Theme.gap-l;
+        PillButton {
+            font-weight: Theme.weight-medium;
+            dim-disabled: true;
+            text: @tr("Cancel");
+            focused: DupeState.confirm-focus == 0;
+            clicked => {
+                DupeState.confirm-no();
+            }
+        }
+        PillButton {
+            font-weight: Theme.weight-medium;
+            dim-disabled: true;
+            text: @tr("Move to the trash");
+            focused: DupeState.confirm-focus == 1;
+            enabled: root.armed;
+            clicked => {
+                DupeState.confirm-yes();
             }
         }
     }

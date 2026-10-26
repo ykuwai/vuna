@@ -1,0 +1,799 @@
+// What the video editor places on the picture for a stretch of time, masks and videos over the
+// picture alike: their bars on lanes above the sound's tracks (`LaneBars`), their rectangles over
+// the video while the playhead is inside them (`PictureBoxes`), and the parts of the chosen one's
+// panel (`Inspector`, `Choice`, `PanelSlider`). masks.slint and overlays.slint give them their
+// state and callbacks.
+
+import { Theme, KeyFocus } from "theme.slint";
+import { PopupSurface } from "menuparts.slint";
+import { Icon, Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+import { RoundIconButton } from "buttons.slint";
+import { BlockArea } from "blocker.slint";
+import { Scrollbar } from "scrollbar.slint";
+import { SnapState } from "snap.slint";
+
+// A bar on a lane, seconds of the source.
+export struct LaneBar {
+    id: int,
+    // Its lane (0 the lowest; a higher lane is drawn over a lower one).
+    lane: int,
+    start: float,
+    end: float,
+    selected: bool,
+    // Its motion points (動きの点), seconds; a double click removes one. The chosen one's index
+    // (-1 none).
+    keys: [float],
+    key: int,
+    // A name and a small picture to show in it, if any.
+    name: string,
+    has-thumb: bool,
+    thumb: image,
+    // Its sound is left out; its file is not where the edit says.
+    muted: bool,
+    missing: bool,
+    // What it shows: 0 a video (or a mask), 1 a picture, 2 a text, 3 a zoom. The bar's colour follows.
+    kind: int,
+}
+
+// A rectangle over the picture at the playhead, as fractions of the picture.
+export struct PictureBox {
+    id: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    selected: bool,
+    // Its corners' radius as a fraction of its shorter side (0.5: an ellipse).
+    radius: float,
+    // A still of it to show in it (a video over the picture after the end of the video).
+    has-frame: bool,
+    frame: image,
+}
+
+// The lanes, one row each with the highest on top, and a bar per item. A bar is dragged to move
+// it in time and up or down to another lane (above the top one is a new lane), by its ends to
+// change them; a right click asks for its panel at the pointer.
+export component LaneBars inherits Rectangle {
+    // Whose bars: the masks' (0) or the videos' over the picture (1), as `LaneState` says it.
+    in property <int> kind;
+    in property <[LaneBar]> bars;
+    in property <int> lanes;
+    in property <float> view-start;
+    in property <float> view-end: 1;
+    in property <length> lane-h: 16px;
+    // The bars' colour.
+    in property <color> fill: Theme.accent;
+    // A right click: its panel at these window coordinates.
+    callback context(int, length, length);
+    property <float> span: max(0.001, root.view-end - root.view-start);
+    function x-of(t: float) -> length {
+        return (t - root.view-start) / root.span * root.width;
+    }
+    function secs(dx: length) -> float {
+        return dx / max(1px, root.width) * root.span;
+    }
+    clip: true;
+
+    // The lanes as rows, a faint band each, so a free lane reads as a place to drop a bar.
+    for i in root.lanes: Rectangle {
+        y: i * root.lane-h;
+        height: root.lane-h;
+        background: Math.mod(i, 2) == 0 ? Theme.over-plate : transparent;
+    }
+
+    for bar in root.bars: bar-rect := Rectangle {
+        // 0 nothing, 1 moving, 2 its start, 3 its end.
+        property <int> mode;
+        property <length> press-x;
+        property <length> press-y;
+        // Where on the strip it was pressed (seconds), and whether it was chosen before.
+        property <float> press-t;
+        property <bool> was-chosen;
+        property <length> dx;
+        property <length> dy;
+        property <float> spp: root.span / max(1, root.width / 1px);
+        // Moved, or an end dragged, it stops on the playhead, a cut or another bar's end.
+        property <float> by: self.mode == 1 ? root.secs(self.dx) + SnapState.move-by(bar.start + root.secs(self.dx), bar.end + root.secs(self.dx), self.spp, root.kind, bar.id) : 0;
+        property <float> s: self.mode == 1 ? bar.start + self.by : bar.start + (self.mode == 2 ? SnapState.near(bar.start + root.secs(self.dx), self.spp, root.kind, bar.id) - bar.start : 0);
+        property <float> e: self.mode == 1 ? bar.end + self.by : bar.end + (self.mode == 3 ? SnapState.near(bar.end + root.secs(self.dx), self.spp, root.kind, bar.id) - bar.end : 0);
+        // Where it stops, while it does (drawn along the strip).
+        property <float> stop: self.mode == 0 ? -1 : self.mode == 3 ? (self.e != bar.end + root.secs(self.dx) ? self.e : -1) : (self.s != bar.start + root.secs(self.dx) ? self.s : (self.mode == 1 && self.e != bar.end + root.secs(self.dx) ? self.e : -1));
+        changed stop => {
+            SnapState.shown = self.stop;
+        }
+        property <float> lo: min(self.s, self.e);
+        // Up the strip is a higher lane, one more than there are at most.
+        property <int> lane: self.mode == 1 ? clamp(bar.lane + round(-self.dy / root.lane-h), 0, root.lanes) : bar.lane;
+        // How far in from an end a press takes the end (not more than a third of a short bar).
+        property <length> grip: min(9px, self.width / 3);
+        property <length> thumb-w: bar.has-thumb ? min(self.width, self.height * 1.6) : 0px;
+        property <color> tint: bar.kind == 3 ? Theme.lane-zoom : bar.kind == 2 ? Theme.lane-text : bar.kind == 1 ? Theme.lane-image : root.fill;
+        function end-drag() {
+            SnapState.shown = -1;
+            self.mode = 0;
+            self.dx = 0;
+            self.dy = 0;
+        }
+        x: root.x-of(self.lo);
+        width: max(8px, abs(root.x-of(self.e) - root.x-of(self.s)));
+        y: max(0px, (root.lanes - 1 - self.lane) * root.lane-h) + 1px;
+        height: root.lane-h - 2px;
+        border-radius: Theme.radius-tiny;
+        background: bar.selected ? self.tint : self.tint.transparentize(40%);
+        border-width: bar.missing ? 2px : 1px;
+        border-color: bar.missing ? Theme.danger-text : bar.selected ? Theme.over-fg : transparent;
+        clip: true;
+
+        // While an end is dragged the picture shows the frame there.
+        Timer {
+            interval: 60ms;
+            running: (bar-rect.mode == 2 || bar-rect.mode == 3) && abs(bar-rect.dx) > 2px;
+            triggered => {
+                LaneState.edge-preview(root.kind, bar-rect.mode == 2 ? bar-rect.s : bar-rect.e);
+            }
+        }
+        if bar.has-thumb: Image {
+            x: 0;
+            width: bar-rect.thumb-w;
+            height: bar-rect.height;
+            source: bar.thumb;
+            image-fit: cover;
+        }
+        if bar.muted && bar-rect.width > bar-rect.thumb-w + 24px: Icon {
+            x: bar-rect.thumb-w + 3px;
+            y: (bar-rect.height - 12px) / 2;
+            size: 12px;
+            source: Icons.volume-off;
+            colorize: Theme.over-text-soft;
+        }
+        if bar.name != "": Text {
+            x: bar-rect.thumb-w + (bar.muted ? 18px : 5px);
+            width: max(0px, bar-rect.width - self.x - 4px);
+            height: bar-rect.height;
+            text: bar.name;
+            color: Theme.over-fg;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        TouchArea {
+            mouse-cursor: self.mouse-x < bar-rect.grip || self.mouse-x > self.width - bar-rect.grip ? MouseCursor.ew-resize : MouseCursor.move;
+            pointer-event(ev) => {
+                if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                    bar-rect.mode = self.mouse-x < bar-rect.grip ? 2 : self.mouse-x > self.width - bar-rect.grip ? 3 : 1;
+                    bar-rect.press-x = self.absolute-position.x + self.mouse-x;
+                    bar-rect.press-y = self.absolute-position.y + self.mouse-y;
+                    bar-rect.dx = 0;
+                    bar-rect.dy = 0;
+                    bar-rect.press-t = root.view-start + root.secs(bar-rect.x + self.mouse-x);
+                    bar-rect.was-chosen = bar.selected;
+                    // Chosen, not gone to: the playhead stays where it was left (a click that
+                    // does not drag goes there when it lets go, so the box shows over the video).
+                    if !bar.selected {
+                        LaneState.select-at(root.kind, bar.id, -1);
+                    }
+                    KeyFocus.focus();
+                }
+                if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
+                    if bar-rect.mode == 1 && (abs(bar-rect.dx) > 2px || bar-rect.lane != bar.lane) {
+                        LaneState.move-time(root.kind, bar.id, abs(bar-rect.dx) > 2px ? bar-rect.by : 0, bar-rect.lane != bar.lane ? bar-rect.lane : -1);
+                    } else if bar-rect.mode == 1 && !bar-rect.was-chosen {
+                        LaneState.select-at(root.kind, bar.id, bar-rect.press-t);
+                    } else if bar-rect.mode > 1 && abs(bar-rect.dx) > 2px {
+                        LaneState.set-span(root.kind, bar.id, bar-rect.s, bar-rect.e);
+                    }
+                    bar-rect.end-drag();
+                }
+                // Taken away (the window lost the pointer, the bars were remade): nothing moves.
+                if ev.kind == PointerEventKind.cancel {
+                    bar-rect.end-drag();
+                }
+                if ev.button == PointerEventButton.right && ev.kind == PointerEventKind.down {
+                    if !bar.selected {
+                        LaneState.select(root.kind, bar.id);
+                    }
+                    root.context(bar.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    KeyFocus.focus();
+                }
+            }
+            moved => {
+                if self.pressed && bar-rect.mode != 0 {
+                    bar-rect.dx = self.absolute-position.x + self.mouse-x - bar-rect.press-x;
+                    bar-rect.dy = self.absolute-position.y + self.mouse-y - bar-rect.press-y;
+                }
+            }
+        }
+
+        for k[i] in bar.keys: diamond := Rectangle {
+            property <bool> on: bar.key == i;
+            // Dragged along the strip: how far, while it is.
+            property <length> dx;
+            property <length> press-x;
+            property <bool> held;
+            property <float> moved-to: k + root.secs(self.dx);
+            x: (self.moved-to - bar-rect.lo) / root.span * root.width - (self.on ? 7px : 5px);
+            y: (bar-rect.height - self.height) / 2;
+            width: self.on ? 14px : 10px;
+            height: self.width;
+            visible: k >= bar.start - 0.0001 && k <= bar.end + 0.0001;
+            Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                commands: "M 5 0 L 10 5 L 5 10 L 0 5 Z";
+                fill: diamond.on ? Theme.accent : bar.selected ? Theme.on-accent-bright : Theme.over-fg;
+                stroke: diamond.on ? Theme.over-fg : bar-rect.tint.darker(40%);
+                stroke-width: 1px;
+            }
+            key-ta := TouchArea {
+                mouse-cursor: MouseCursor.ew-resize;
+                pointer-event(ev) => {
+                    if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                        diamond.held = true;
+                        diamond.dx = 0;
+                        diamond.press-x = self.absolute-position.x + self.mouse-x;
+                        LaneState.key-press(root.kind, bar.id, i);
+                        KeyFocus.focus();
+                    }
+                    if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up && diamond.held {
+                        if abs(diamond.dx) > 2px {
+                            LaneState.move-key(root.kind, bar.id, i, diamond.moved-to);
+                        }
+                        diamond.held = false;
+                        diamond.dx = 0;
+                    }
+                    if ev.kind == PointerEventKind.cancel {
+                        diamond.held = false;
+                        diamond.dx = 0;
+                    }
+                }
+                moved => {
+                    if self.pressed && diamond.held {
+                        diamond.dx = self.absolute-position.x + self.mouse-x - diamond.press-x;
+                    }
+                }
+                double-clicked => {
+                    diamond.held = false;
+                    diamond.dx = 0;
+                    LaneState.remove-key(root.kind, bar.id, i);
+                    KeyFocus.focus();
+                }
+            }
+            Tip {
+                hover: key-ta.has-hover && !key-ta.pressed;
+                text: @tr("Motion point: click to go to it, drag to move it in time, double click or Delete to remove it");
+            }
+        }
+    }
+}
+
+// The rectangles over the video: dragged to move, by a corner or an edge to change the size
+// (Shift held when a corner is taken keeps the proportions). A change at another moment of one
+// that moves adds a motion point there.
+export component PictureBoxes inherits Rectangle {
+    // Whose boxes, as [`LaneBars`]'s `kind`.
+    in property <int> kind;
+    in property <[PictureBox]> boxes;
+    // Width over height of the picture as it is shown.
+    in property <float> aspect: 1.7778;
+    // The chosen one's outline and handles.
+    in property <color> edge: Theme.accent;
+    // What the chosen box is for, said on it (empty: nothing).
+    in property <string> label;
+    // Off while a click on the picture means something else (the masks' colour picker).
+    in property <bool> enabled: true;
+    // The picture inside the video's place: fitted, centred.
+    out property <length> pw: min(root.width, root.height * root.aspect);
+    out property <length> ph: root.pw / max(0.01, root.aspect);
+    out property <length> px: (root.width - root.pw) / 2;
+    out property <length> py: (root.height - root.ph) / 2;
+
+    for b in root.boxes: box := Rectangle {
+        // 0 nothing, 1 moving, 2 to 5 the corners (top left, top right, bottom left, bottom
+        // right), 6 to 9 the edges (top, bottom, left, right).
+        property <int> mode;
+        property <bool> keep;
+        property <length> ax;
+        property <length> ay;
+        property <length> dx;
+        property <length> dy;
+        // The box taken at the press, its id and place: choosing it puts the chosen box last
+        // (drawn on top), so this row may show another box before the drag ends.
+        property <int> id0;
+        property <length> cap-left;
+        property <length> cap-top;
+        property <length> cap-right;
+        property <length> cap-bottom;
+        property <length> left0: self.mode != 0 ? self.cap-left : b.x * root.pw;
+        property <length> top0: self.mode != 0 ? self.cap-top : b.y * root.ph;
+        property <length> right0: self.mode != 0 ? self.cap-right : (b.x + b.w) * root.pw;
+        property <length> bottom0: self.mode != 0 ? self.cap-bottom : (b.y + b.h) * root.ph;
+        property <length> w0: max(1px, self.right0 - self.left0);
+        property <length> h0: max(1px, self.bottom0 - self.top0);
+        property <bool> corner: self.mode >= 2 && self.mode <= 5;
+        property <bool> mv-left: self.mode == 1 || self.mode == 2 || self.mode == 4 || self.mode == 8;
+        property <bool> mv-right: self.mode == 1 || self.mode == 3 || self.mode == 5 || self.mode == 9;
+        property <bool> mv-top: self.mode == 1 || self.mode == 2 || self.mode == 3 || self.mode == 6;
+        property <bool> mv-bottom: self.mode == 1 || self.mode == 4 || self.mode == 5 || self.mode == 7;
+        // With Shift on a corner: one scale for both sides, the larger of the two moves.
+        property <float> sx: (self.mv-right ? self.w0 + self.dx : self.w0 - self.dx) / self.w0;
+        property <float> sy: (self.mv-bottom ? self.h0 + self.dy : self.h0 - self.dy) / self.h0;
+        property <float> scale: max(0.05, max(self.sx, self.sy));
+        property <bool> uniform: self.corner && self.keep;
+        property <length> left: self.uniform ? (self.mv-left ? self.right0 - self.w0 * self.scale : self.left0) : self.left0 + (self.mv-left ? self.dx : 0);
+        property <length> right: self.uniform ? (self.mv-right ? self.left0 + self.w0 * self.scale : self.right0) : self.right0 + (self.mv-right ? self.dx : 0);
+        property <length> top: self.uniform ? (self.mv-top ? self.bottom0 - self.h0 * self.scale : self.top0) : self.top0 + (self.mv-top ? self.dy : 0);
+        property <length> bottom: self.uniform ? (self.mv-bottom ? self.top0 + self.h0 * self.scale : self.bottom0) : self.bottom0 + (self.mv-bottom ? self.dy : 0);
+        x: root.px + min(self.left, self.right);
+        y: root.py + min(self.top, self.bottom);
+        width: max(6px, abs(self.right - self.left));
+        height: max(6px, abs(self.bottom - self.top));
+
+        if b.selected && root.label != "": Rectangle {
+            x: 4px;
+            y: 4px;
+            width: min(box-label.preferred-width + 12px, parent.width - 8px);
+            height: 18px;
+            border-radius: 9px;
+            background: root.edge;
+            clip: true;
+            box-label := Text {
+                x: 6px;
+                text: root.label;
+                color: Theme.on-accent-bright;
+                font-size: Theme.font-caption;
+                vertical-alignment: center;
+            }
+        }
+
+        function start(m: int, x: length, y: length, shift: bool) {
+            self.id0 = b.id;
+            self.cap-left = b.x * root.pw;
+            self.cap-top = b.y * root.ph;
+            self.cap-right = (b.x + b.w) * root.pw;
+            self.cap-bottom = (b.y + b.h) * root.ph;
+            self.mode = m;
+            self.keep = shift;
+            self.ax = x;
+            self.ay = y;
+            self.dx = 0;
+            self.dy = 0;
+            if !b.selected {
+                LaneState.select(root.kind, b.id);
+            }
+            KeyFocus.focus();
+        }
+        function follow(x: length, y: length) {
+            if self.mode != 0 {
+                self.dx = x - self.ax;
+                self.dy = y - self.ay;
+            }
+        }
+        // A mask follows the box while it is dragged: the picture shows it there.
+        Timer {
+            interval: 40ms;
+            running: root.kind == 0 && box.mode != 0 && (abs(box.dx) > 2px || abs(box.dy) > 2px);
+            triggered => {
+                LaneState.live-moved(root.kind, box.id0, min(box.left, box.right) / root.pw, min(box.top, box.bottom) / root.ph, abs(box.right - box.left) / root.pw, abs(box.bottom - box.top) / root.ph);
+            }
+        }
+        function finish(cancelled: bool) {
+            if cancelled && root.kind == 0 && self.mode != 0 {
+                LaneState.live-ended(root.kind);
+            }
+            if !cancelled && self.mode != 0 && (abs(self.dx) > 2px || abs(self.dy) > 2px) {
+                LaneState.moved(root.kind, self.id0, min(self.left, self.right) / root.pw, min(self.top, self.bottom) / root.ph, abs(self.right - self.left) / root.pw, abs(self.bottom - self.top) / root.ph);
+            }
+            self.mode = 0;
+            self.dx = 0;
+            self.dy = 0;
+        }
+
+        if b.has-frame: Image {
+            width: parent.width;
+            height: parent.height;
+            source: b.frame;
+            image-fit: contain;
+        }
+        // An ellipse is drawn as one (a rectangle's round corners would make a pill of it).
+        // Only the chosen one has an outline: the others stay clickable but unseen.
+        if b.selected && b.radius >= 0.5: Path {
+            property <float> w: parent.width / 1px;
+            property <float> h: parent.height / 1px;
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: self.w;
+            viewbox-height: self.h;
+            commands: "M 1 \{self.h / 2} A \{self.w / 2 - 1} \{self.h / 2 - 1} 0 1 0 \{self.w - 1} \{self.h / 2} A \{self.w / 2 - 1} \{self.h / 2 - 1} 0 1 0 1 \{self.h / 2} Z";
+            stroke: b.selected ? root.edge : Theme.over-text-soft;
+            stroke-width: b.selected ? 2px : 1px;
+        }
+        if b.selected && b.radius < 0.5: Rectangle {
+            border-width: b.selected ? 2px : 1px;
+            border-color: b.selected ? root.edge : Theme.over-text-soft;
+            border-radius: b.radius * min(parent.width, parent.height);
+            // No drop shadow: Slint fills a shape without a background with it (a see-through
+            // black box over the picture). A thin dark line inside keeps the outline seen.
+            Rectangle {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                border-width: 1px;
+                border-color: Theme.over-shade-soft;
+                border-radius: max(0px, parent.border-radius - 1px);
+            }
+        }
+
+        TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: MouseCursor.move;
+            pointer-event(ev) => {
+                if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                    box.start(1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+                }
+                if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
+                    box.finish(false);
+                }
+                if ev.kind == PointerEventKind.cancel {
+                    box.finish(true);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    box.follow(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+
+        // The chosen one's eight handles: the corners, then the middles of the edges.
+        // (An `if` around a `for` over a fixed count: a `for` over a count that depends on the
+        // row would make its handles again at every change of the row, which lets go of a
+        // handle being dragged.)
+        if b.selected && root.enabled: Rectangle {
+            for h in 8: Rectangle {
+                property <length> cx: h < 4 ? (h == 0 || h == 2 ? 0px : box.width) : h < 6 ? box.width / 2 : (h == 6 ? 0px : box.width);
+                property <length> cy: h < 4 ? (h < 2 ? 0px : box.height) : h < 6 ? (h == 4 ? 0px : box.height) : box.height / 2;
+                x: self.cx - 6px;
+                y: self.cy - 6px;
+                width: 12px;
+                height: 12px;
+                border-radius: h < 4 ? 3px : 6px;
+                background: root.edge;
+                border-width: 1px;
+                border-color: Theme.over-fg;
+                TouchArea {
+                    mouse-cursor: h == 0 || h == 3 ? MouseCursor.nwse-resize : h < 4 ? MouseCursor.nesw-resize : h < 6 ? MouseCursor.ns-resize : MouseCursor.ew-resize;
+                    pointer-event(ev) => {
+                        if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                            box.start(h + 2, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, ev.modifiers.shift);
+                        }
+                        if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
+                            box.finish(false);
+                        }
+                        if ev.kind == PointerEventKind.cancel {
+                            box.finish(true);
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            box.follow(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A floating panel of the editor (an item's tools, the export sheet, the microphone's settings,
+// a track's menu): a surface that keeps clicks from the video, its rows in a column. No taller
+// than `max-h` (the room above the band, at least 160 px): past it the rows scroll, with the
+// wheel and the thin bar at the right.
+export component Inspector inherits PopupSurface {
+    in property <length> pad: Theme.gap-m;
+    in property <length> gap: Theme.gap-s;
+    in property <length> max-h: 100000px;
+    width: 300px;
+    height: min(col.preferred-height, max(160px, root.max-h));
+    drop-shadow-offset-y: 6px;
+    BlockArea { }
+    flick := Flickable {
+        width: parent.width;
+        height: parent.height;
+        // Only the wheel and the bar scroll it: a drag stays a slider's or a field's.
+        interactive: false;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            width: flick.width;
+            height: self.preferred-height;
+            padding: root.pad;
+            spacing: root.gap;
+            @children
+        }
+    }
+    Scrollbar {
+        x: parent.width - self.width;
+        height: parent.height;
+        content-height: flick.content-height;
+        content-y <=> flick.content-y;
+    }
+}
+
+// A row of the panel's choices.
+export component ChoiceRow inherits HorizontalLayout {
+    spacing: 2px;
+    alignment: start;
+}
+
+// A choice among a few, as an icon: the chosen one is ringed in the accent.
+export component Choice inherits RoundIconButton {
+    in property <bool> on;
+    size: 30px;
+    icon-size: 18px;
+    outlined: root.on;
+    tint: root.on ? Theme.accent-ink : Theme.text-muted;
+}
+
+// What the window asks of a bar or a box of the masks (kind 0) or of the videos over the picture
+// (kind 1); edit_host/video/lanes.rs answers.
+export global LaneState {
+    callback select(int, int);
+    // A bar was pressed at this second (the playhead goes there when it is outside the bar; -1:
+    // an edge was taken, and the playhead stays).
+    callback select-at(int, int, float);
+    // An edge of a bar is being dragged: the picture shows the frame at this second.
+    callback edge-preview(int, float);
+    // A box of a mask is being dragged: where it is now (fractions of the picture), so the
+    // picture shows the mask there; `live-ended` when the drag was taken away.
+    callback live-moved(int, int, float, float, float, float);
+    callback live-ended(int);
+    // Moved along the strip by this many seconds and to this lane (-1: its own), or given new
+    // ends.
+    callback move-time(int, int, float, int);
+    callback set-span(int, int, float, float);
+    // Dragged on the video to this rectangle (fractions of the picture) at the playhead.
+    callback moved(int, int, float, float, float, float);
+    // A double click on a motion point (the item, which point) removes it.
+    callback remove-key(int, int, int);
+    // The chosen one goes.
+    callback delete(int);
+    // The chosen one is copied (it is pasted at the playhead with Ctrl or Cmd with V).
+    callback copy();
+    // Motion points: one pressed (the item, which point: it is chosen and the playhead goes to
+    // it), one dragged along the strip to this second and let go, the playhead to the point
+    // before (-1) or after (1), and 0 one added at the playhead, 1 the chosen one (or the one
+    // at the playhead) removed, 2 the motion cleared.
+    callback key-press(int, int, int);
+    callback move-key(int, int, int, float);
+    callback key-step(int, int);
+    callback key-edit(int, int);
+    // The chosen item's motion points: how many, the chosen one (-1 none), and whether the
+    // playhead is on one.
+    in property <int> motion-points;
+    in property <int> motion-key: -1;
+    in property <bool> motion-on-key;
+}
+
+// One of a row of choices.
+export struct ChoiceItem {
+    icon: image,
+    tip: string,
+}
+
+// A row of choices, `chosen` ringed (-1: none of them); `picked` says which was clicked.
+export component Choices inherits HorizontalLayout {
+    in property <[ChoiceItem]> items;
+    in property <int> chosen: -1;
+    callback picked(int);
+    spacing: 2px;
+    for c[i] in root.items: Choice {
+        icon: c.icon;
+        tip: c.tip;
+        on: i == root.chosen;
+        clicked => {
+            root.picked(i);
+            KeyFocus.focus();
+        }
+    }
+}
+
+// Between groups of choices.
+export component ChoiceDivider inherits Rectangle {
+    width: 9px;
+    Rectangle {
+        width: 1px;
+        height: 18px;
+        background: Theme.divider;
+    }
+}
+
+// A value from 0 to 1, set when the drag ends: an icon says what it is, the tip says it in words.
+// With `live`, `moving` says the value while it is dragged too, at most every 30 ms.
+export component PanelSlider inherits Rectangle {
+    in property <float> value;
+    in property <image> icon;
+    in property <string> tip;
+    in property <bool> live;
+    // A small field after the track with the value as 0 to 100 (or from `unit-min` to
+    // `unit-max`), to type it (Enter keeps it).
+    in property <bool> numeric;
+    in property <float> unit-min: 0;
+    in property <float> unit-max: 100;
+    in property <int> decimals: 0;
+    function shown-text(v: float) -> string {
+        if root.decimals > 0 {
+            return "\{Math.round((root.unit-min + v * (root.unit-max - root.unit-min)) * 10) / 10}";
+        }
+        return "\{Math.round(root.unit-min + v * (root.unit-max - root.unit-min))}";
+    }
+    callback changed(float);
+    callback moving(float);
+    property <bool> dragging;
+    property <float> drag;
+    property <float> sent: -1;
+    Timer {
+        interval: 30ms;
+        running: root.live && root.dragging;
+        triggered => {
+            if abs(root.drag - root.sent) > 0.0005 {
+                root.sent = root.drag;
+                root.moving(root.drag);
+            }
+        }
+    }
+    property <float> shown: self.dragging ? self.drag : clamp(self.value, 0, 1);
+    height: 28px;
+    Icon {
+        x: 4px;
+        y: (root.height - 16px) / 2;
+        source: root.icon;
+        size: 16px;
+        colorize: Theme.text-muted;
+    }
+    track := Rectangle {
+        x: 30px;
+        width: root.width - 40px - (root.numeric ? 44px : 0px);
+        y: (root.height - 4px) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.well;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.shown;
+            border-radius: 2px;
+            background: Theme.accent-ink;
+        }
+    }
+    Rectangle {
+        x: track.x + track.width * root.shown - 7px;
+        y: (root.height - 14px) / 2;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.accent-ink;
+    }
+    ta := TouchArea {
+        x: track.x - 8px;
+        width: track.width + 16px;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(ev) => {
+            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                root.dragging = true;
+                root.drag = clamp((self.mouse-x - 8px) / max(1px, track.width), 0, 1);
+            }
+            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up && root.dragging {
+                root.dragging = false;
+                root.sent = -1;
+                root.changed(root.drag);
+            }
+            if ev.kind == PointerEventKind.cancel {
+                root.dragging = false;
+                root.sent = -1;
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.drag = clamp((self.mouse-x - 8px) / max(1px, track.width), 0, 1);
+            }
+        }
+    }
+    if root.numeric: Rectangle {
+        x: root.width - 42px;
+        y: (root.height - 22px) / 2;
+        width: 40px;
+        height: 22px;
+        border-radius: Theme.radius-tiny;
+        background: Theme.field;
+        border-width: 1px;
+        border-color: num.has-focus ? Theme.accent-ink : Theme.field-border;
+        num := TextInput {
+            x: 4px;
+            width: parent.width - 8px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            text: root.shown-text(root.shown);
+            color: Theme.text;
+            font-size: Theme.font-small;
+            single-line: true;
+            input-type: number;
+            accessible-label: root.tip;
+            accepted => {
+                if self.text.is-float() {
+                    root.changed(clamp((self.text.to-float() - root.unit-min) / max(0.001, root.unit-max - root.unit-min), 0, 1));
+                }
+                self.text = root.shown-text(root.shown);
+                KeyFocus.focus();
+            }
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.tip;
+    }
+}
+
+// The motion points of the chosen mask or overlay (`kind` as `LaneBars`'): how many, the
+// previous and next one (also [ and ], keys.rs), one added at the playhead, the chosen one
+// removed, the motion cleared.
+export component MotionRow inherits HorizontalLayout {
+    in property <int> kind;
+    spacing: 2px;
+    alignment: start;
+    Text {
+        text: LaneState.motion-points <= 1 ? @tr("Motion: none") : @tr("Motion: {0} points", LaneState.motion-points);
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        vertical-alignment: center;
+        min-width: 96px;
+    }
+    Choice {
+        icon: Icons.chevron-left;
+        tip: @tr("Previous motion point ([)");
+        enabled: LaneState.motion-points > 1;
+        clicked => {
+            LaneState.key-step(root.kind, -1);
+            KeyFocus.focus();
+        }
+    }
+    Choice {
+        icon: Icons.chevron-right;
+        tip: @tr("Next motion point (])");
+        enabled: LaneState.motion-points > 1;
+        clicked => {
+            LaneState.key-step(root.kind, 1);
+            KeyFocus.focus();
+        }
+    }
+    Choice {
+        icon: Icons.add;
+        tip: @tr("Add a motion point here");
+        enabled: !LaneState.motion-on-key;
+        clicked => {
+            LaneState.key-edit(root.kind, 0);
+            KeyFocus.focus();
+        }
+    }
+    Choice {
+        icon: Icons.remove;
+        tip: @tr("Remove this motion point");
+        enabled: LaneState.motion-points > 1 && (LaneState.motion-key >= 0 || LaneState.motion-on-key);
+        clicked => {
+            LaneState.key-edit(root.kind, 1);
+            KeyFocus.focus();
+        }
+    }
+    Choice {
+        icon: Icons.close;
+        tip: @tr("Clear the motion: keep the place at the playhead");
+        enabled: LaneState.motion-points > 1;
+        clicked => {
+            LaneState.key-edit(root.kind, 2);
+            KeyFocus.focus();
+        }
+    }
+}

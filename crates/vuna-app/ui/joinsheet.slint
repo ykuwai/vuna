@@ -1,0 +1,352 @@
+// The sheet that joins the videos picked on a page into one (結合): their order as picked, the
+// name and the folder of the new file, and what becomes of the originals. Rust
+// (`edit_host/join.rs`) tells whether the videos can be copied as they are, runs the join and
+// remembers the last choices; this file draws them.
+
+import { SmallHeading } from "pageparts.slint";
+import { Theme, KeyFocus } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Chip, PillButton, PillKind } from "buttons.slint";
+import { ModalSheet } from "modal.slint";
+
+export global JoinState {
+    in property <bool> open;
+    // The names of the videos, in the order they play.
+    in property <[string]> files;
+    // The new file's name without its ending.
+    in-out property <string> name;
+    // 0 next to the first video, 1 in the folder chosen (`dest-text`).
+    in property <int> dest;
+    in property <string> dest-text;
+    // 0 keep the originals, 1 move them to the trash, 2 move them to the folder `move-text`.
+    in property <int> original;
+    in property <string> move-text;
+    // 0 looking, 1 the videos fit each other and are copied as they are, 2 they are made again.
+    in property <int> kind;
+    // Some video has other sounds or subtitles that the join leaves out.
+    in property <bool> drops;
+    // 0 choosing, 1 joining, 2 joined, 3 failed.
+    in property <int> job;
+    in property <float> progress;
+    in property <string> result-name;
+    // What went wrong: 1 the folder cannot be written, 2 no space, 3 another failure.
+    in property <int> error;
+    // How many originals could not be moved or trashed after the join.
+    in property <int> left;
+
+    callback close();
+    callback set-dest(int);
+    callback set-original(int);
+    // 0 the folder of the new file, 1 the folder the originals go to.
+    callback browse(int);
+    callback start();
+    callback reveal();
+    callback poll();
+}
+
+component NameField inherits Rectangle {
+    in-out property <string> text;
+    height: 36px;
+    border-radius: Theme.radius-control;
+    background: Theme.well;
+    border-width: input.has-focus ? 2px : 0px;
+    border-color: Theme.accent-ink;
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        text <=> root.text;
+        color: Theme.text;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        single-line: true;
+    }
+}
+
+// A line of the folder choice: the chip, and the folder it stands for with a button to change it.
+component FolderLine inherits HorizontalLayout {
+    in property <string> folder;
+    in property <bool> shown;
+    callback browse();
+    spacing: Theme.gap-m;
+    // Always there: a layout whose only children are conditional has no width limit of its own
+    // when they are all absent, and Slint then caps the whole window's width at that of the
+    // sheet's padding (the window came up a narrow strip).
+    Rectangle {
+        horizontal-stretch: 0;
+    }
+    if root.shown: Text {
+        horizontal-stretch: 1;
+        text: root.folder;
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.shown: PillButton {
+        text: @tr("Choose a folder");
+        pill-height: 30px;
+        pad: 16px;
+        font-size: Theme.font-label;
+        clicked => {
+            root.browse();
+        }
+    }
+}
+
+export component JoinSheet inherits ModalSheet {
+    open: JoinState.open;
+    card-width: 540px;
+    content-height: body.preferred-height;
+
+    close => {
+        if JoinState.job != 1 {
+            JoinState.close();
+        }
+    }
+
+    body := VerticalLayout {
+        padding: 24px;
+        spacing: Theme.gap-l;
+
+        Text {
+            text: @tr("Join videos");
+            color: Theme.text;
+            font-size: Theme.font-title;
+            font-weight: 600;
+        }
+
+        if JoinState.job == 0 || JoinState.job == 3: VerticalLayout {
+            spacing: Theme.gap-l;
+            // ---- the order ----
+            VerticalLayout {
+                spacing: Theme.gap-s;
+                SmallHeading {
+                    text: @tr("Order");
+                }
+                for f[i] in JoinState.files: HorizontalLayout {
+                    spacing: Theme.gap-m;
+                    height: 22px;
+                    Text {
+                        width: 24px;
+                        text: i + 1;
+                        color: Theme.accent-ink;
+                        font-size: Theme.font-label;
+                        font-weight: Theme.weight-title;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: f;
+                        color: Theme.text;
+                        font-size: Theme.font-body;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                Text {
+                    text: JoinState.kind == 1
+                        ? @tr("These fit each other, so they are joined as they are, without making the pictures again.")
+                        : JoinState.kind == 2
+                        ? @tr("Their pictures or sounds differ, so they are made again as one MP4. This takes a while.")
+                        : @tr("Looking at the videos");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+
+            if JoinState.drops: Text {
+                text: @tr("Only the first picture and the first sound of each video are kept. Other sounds and subtitles are left out.");
+                color: Theme.star-ink;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+
+            // ---- the new file ----
+            VerticalLayout {
+                spacing: Theme.gap-s;
+                SmallHeading {
+                    text: @tr("New file");
+                }
+                NameField {
+                    text <=> JoinState.name;
+                }
+                HorizontalLayout {
+                    spacing: Theme.gap-s;
+                    alignment: start;
+                    Chip {
+                        text: @tr("Next to the first video");
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: JoinState.dest == 0;
+                        clicked => {
+                            JoinState.set-dest(0);
+                        }
+                    }
+                    Chip {
+                        text: @tr("Another folder");
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: JoinState.dest == 1;
+                        clicked => {
+                            JoinState.set-dest(1);
+                        }
+                    }
+                }
+                FolderLine {
+                    shown: JoinState.dest == 1;
+                    folder: JoinState.dest-text;
+                    browse => {
+                        JoinState.browse(0);
+                    }
+                }
+            }
+
+            // ---- the originals ----
+            VerticalLayout {
+                spacing: Theme.gap-s;
+                SmallHeading {
+                    text: @tr("The original videos");
+                }
+                HorizontalLayout {
+                    spacing: Theme.gap-s;
+                    alignment: start;
+                    Chip {
+                        text: @tr("Keep them");
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: JoinState.original == 0;
+                        clicked => {
+                            JoinState.set-original(0);
+                        }
+                    }
+                    Chip {
+                        text: @tr("Move to the trash");
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: JoinState.original == 1;
+                        clicked => {
+                            JoinState.set-original(1);
+                        }
+                    }
+                    Chip {
+                        text: @tr("Move to a folder");
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: JoinState.original == 2;
+                        clicked => {
+                            JoinState.set-original(2);
+                        }
+                    }
+                }
+                FolderLine {
+                    shown: JoinState.original == 2;
+                    folder: JoinState.move-text;
+                    browse => {
+                        JoinState.browse(1);
+                    }
+                }
+                Text {
+                    text: @tr("Your choices are remembered for the next time.");
+                    color: Theme.text-faint;
+                    font-size: Theme.font-small;
+                }
+            }
+
+            if JoinState.job == 3: Text {
+                text: JoinState.error == 1 ? @tr("It could not be joined. The folder cannot be written to.")
+                    : JoinState.error == 2 ? @tr("It could not be joined. There is not enough free space.")
+                    : @tr("It could not be joined. The original videos are unchanged.");
+                color: Theme.danger-text;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+        }
+
+        if JoinState.job == 1: VerticalLayout {
+            spacing: Theme.gap-m;
+            Text {
+                text: JoinState.kind == 2 ? @tr("Joining and making the pictures again") : @tr("Joining");
+                color: Theme.text;
+                font-size: Theme.font-body;
+            }
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.well;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * max(0, min(1, JoinState.progress));
+                    border-radius: 3px;
+                    background: Theme.accent-ink;
+                }
+            }
+        }
+        if JoinState.job == 2: VerticalLayout {
+            spacing: Theme.gap-s;
+            Text {
+                text: @tr("Joined as {0}.", JoinState.result-name);
+                color: Theme.text;
+                font-size: Theme.font-body;
+                wrap: word-wrap;
+            }
+            if JoinState.original == 1: Text {
+                text: @tr("The original videos were moved to the trash.");
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            if JoinState.original == 2 && JoinState.left == 0: Text {
+                text: @tr("The original videos were moved to {0}.", JoinState.move-text);
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            if JoinState.left > 0: Text {
+                text: @tr("{0} of the original videos could not be moved and stay where they were.", JoinState.left);
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+        }
+
+        HorizontalLayout {
+            padding-top: Theme.gap-s;
+            spacing: Theme.gap-m;
+            alignment: end;
+            if JoinState.job == 2: PillButton {
+                text: @tr("Show in folder");
+                pill-height: 36px;
+                clicked => {
+                    JoinState.reveal();
+                }
+            }
+            if JoinState.job != 1: PillButton {
+                kind: PillKind.ghost;
+                text: JoinState.job == 2 ? @tr("Close") : @tr("Cancel");
+                pill-height: 36px;
+                clicked => {
+                    JoinState.close();
+                    KeyFocus.focus();
+                }
+            }
+            if JoinState.job == 1: PillButton {
+                kind: PillKind.ghost;
+                text: @tr("Stop");
+                pill-height: 36px;
+                clicked => {
+                    JoinState.close();
+                }
+            }
+            if JoinState.job == 0 || JoinState.job == 3: PillButton {
+                kind: PillKind.filled;
+                text: @tr("Join");
+                pill-height: 36px;
+                clicked => {
+                    JoinState.start();
+                }
+            }
+        }
+    }
+}

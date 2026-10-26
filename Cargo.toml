@@ -19,10 +19,16 @@ vuna-volumes = { path = "crates/vuna-volumes" }
 vuna-image = { path = "crates/vuna-image" }
 vuna-edit = { path = "crates/vuna-edit" }
 vuna-videoedit = { path = "crates/vuna-videoedit" }
+vuna-text = { path = "crates/vuna-text" }
 # New dependencies of vuna-cast (D-205), all permissive (MIT or Apache-2.0, ring is Apache-2.0 and ISC):
 # rustls with the ring provider for the TLS of Google Cast, mdns-sd for discovery (no async runtime),
 # getrandom for the token of a send. rust_cast was not used (aws-lc-rs, exact protobuf pin, no tracks).
 vuna-cast = { path = "crates/vuna-cast" }
+vuna-record = { path = "crates/vuna-record" }
+# Microphone capture and the count-in beeps of vuna-record. cpal is Apache-2.0 (compatible with
+# GPL-3.0, not with GPL-2.0-only). On Linux it links ALSA (libasound2-dev to build); no optional
+# backends (JACK, PulseAudio, PipeWire, ASIO) are enabled.
+cpal = "0.18.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -43,10 +49,20 @@ dbg_macro = "warn"
 [patch.crates-io]
 i-slint-backend-winit = { path = "third_party/i-slint-backend-winit" }
 
+# The debug build was 55 GB in target/: most of it is debug info (and the incremental cache that
+# grows with it). Line tables keep backtraces readable; the dependencies get none.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "fat"
 codegen-units = 1
-strip = true
+# Function names stay (debug information goes): a crash report of the release app then names the
+# functions it was in, which a fully stripped binary cannot.
+strip = "debuginfo"
 
 # The Slint generated code (about a third of .text) and the app glue are not hot paths: the
 # renderer, text shaping and the image codecs are dependencies and keep opt-level 3. Optimising
@@ -55,4 +71,4 @@ strip = true
 # inherit `strip`, so it is repeated here (the binary is vuna-app's).
 [profile.release.package.vuna-app]
 opt-level = 2
-strip = true
+strip = "debuginfo"

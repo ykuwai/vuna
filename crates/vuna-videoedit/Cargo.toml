@@ -27,6 +27,7 @@ windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Securit
 
 [dev-dependencies]
 tempfile.workspace = true
+vuna-core.workspace = true
 
 [lints]
 workspace = true

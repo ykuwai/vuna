@@ -425,10 +425,6 @@ msgid "Play next"
 msgstr ""
 
 msgctxt "ContextMenu"
-msgid "Play the result"
-msgstr ""
-
-msgctxt "ContextMenu"
 msgid "Playlist name"
 msgstr ""
 
@@ -835,47 +831,11 @@ msgid "Close the editor"
 msgstr ""
 
 msgctxt "EditPanel"
-msgid "Next keyframe"
-msgstr ""
-
-msgctxt "EditPanel"
-msgid "Opens the details first. A new file is written next to the original, which is never overwritten."
-msgstr ""
-
-msgctxt "EditPanel"
-msgid "Play the result, skipping the unused parts"
-msgstr ""
-
-msgctxt "EditPanel"
 msgid "Press {0} and {1} to mark the part to use. Shift or Ctrl click chooses several parts."
 msgstr ""
 
 msgctxt "EditPanel"
-msgid "Previous keyframe"
-msgstr ""
-
-msgctxt "EditPanel"
 msgid "Redo"
-msgstr ""
-
-msgctxt "EditPanel"
-msgid "Split at the playhead, so each side can be used or not on its own"
-msgstr ""
-
-msgctxt "EditPanel"
-msgid "Stop playing the result"
-msgstr ""
-
-msgctxt "EditPanel"
-msgid "Swap the used and the unused parts"
-msgstr ""
-
-msgctxt "EditPanel"
-msgid "The part to use ends at the playhead"
-msgstr ""
-
-msgctxt "EditPanel"
-msgid "The part to use starts at the playhead"
 msgstr ""
 
 msgctxt "EditPanel"
@@ -884,20 +844,6 @@ msgstr ""
 
 msgctxt "EditPanel"
 msgid "Undo"
-msgstr ""
-
-msgctxt "EditPanel"
-msgid "Use only this part and skip all the others"
-msgstr ""
-
-msgctxt "EditPanel"
-msgid "Using {0} part, {1} in all (the original is {2})"
-msgid_plural "Using {0} parts, {1} in all (the original is {2})"
-msgstr[0] ""
-msgstr[1] ""
-
-msgctxt "EditPanel"
-msgid "Write a copy…"
 msgstr ""
 
 msgctxt "EditPanel"
@@ -914,10 +860,6 @@ msgstr ""
 
 msgctxt "EditStrip"
 msgid "Do not use"
-msgstr ""
-
-msgctxt "EditStrip"
-msgid "Use"
 msgstr ""
 
 msgctxt "ExportSheet"
@@ -937,15 +879,7 @@ msgid "Close"
 msgstr ""
 
 msgctxt "ExportSheet"
-msgid "Copy written"
-msgstr ""
-
-msgctxt "ExportSheet"
 msgid "Cut at {0}"
-msgstr ""
-
-msgctxt "ExportSheet"
-msgid "Cuts land exactly where you put them, even in a video that cannot be copied. It takes longer, and the picture changes slightly."
 msgstr ""
 
 msgctxt "ExportSheet"
@@ -954,10 +888,6 @@ msgstr ""
 
 msgctxt "ExportSheet"
 msgid "It may skip around {0}."
-msgstr ""
-
-msgctxt "ExportSheet"
-msgid "Make the whole video again"
 msgstr ""
 
 msgctxt "ExportSheet"
@@ -1009,14 +939,6 @@ msgid "The new file could not be read back to check it."
 msgstr ""
 
 msgctxt "ExportSheet"
-msgid "The picture is copied as it is. Only the moments around cuts that miss a keyframe are made again."
-msgstr ""
-
-msgctxt "ExportSheet"
-msgid "The picture is copied as it is. The cuts move a little, to the nearest keyframes."
-msgstr ""
-
-msgctxt "ExportSheet"
 msgid "The picture is missing."
 msgstr ""
 
@@ -1045,24 +967,6 @@ msgid "There is not enough free space in the folder."
 msgstr ""
 
 msgctxt "ExportSheet"
-msgid "Using {0} part, {1} in all"
-msgid_plural "Using {0} parts, {1} in all"
-msgstr[0] ""
-msgstr[1] ""
-
-msgctxt "ExportSheet"
-msgid "Write a copy"
-msgstr ""
-
-msgctxt "ExportSheet"
-msgid "Write the copy"
-msgstr ""
-
-msgctxt "ExportSheet"
-msgid "Writing the copy"
-msgstr ""
-
-msgctxt "ExportSheet"
 msgid "a moment"
 msgstr ""
 
@@ -1088,10 +992,6 @@ msgstr ""
 
 msgctxt "ExportSheet"
 msgid "under 1 MB"
-msgstr ""
-
-msgctxt "ExportSheet"
-msgid "{0} of the unused parts are shorter than the distance between keyframes and stay in."
 msgstr ""
 
 msgctxt "ExportSheet"
@@ -1426,7 +1326,7 @@ msgctxt "FolderPage"
 msgid "Videos and photos"
 msgstr ""
 
-msgctxt "FolderToolbar"
+msgctxt "SortChip"
 msgid "Change the order"
 msgstr ""
 
@@ -1434,7 +1334,7 @@ msgctxt "FolderToolbar"
 msgid "Include subfolders"
 msgstr ""
 
-msgctxt "FolderToolbar"
+msgctxt "ThumbSize"
 msgid "Larger thumbnails"
 msgstr ""
 
@@ -1446,7 +1346,7 @@ msgctxt "FolderToolbar"
 msgid "Show the folder in a random order"
 msgstr ""
 
-msgctxt "FolderToolbar"
+msgctxt "ThumbSize"
 msgid "Smaller thumbnails"
 msgstr ""
 
@@ -1454,7 +1354,7 @@ msgctxt "FolderToolbar"
 msgid "Sort"
 msgstr ""
 
-msgctxt "FolderToolbar"
+msgctxt "ThumbSize"
 msgid "Thumbnail size"
 msgstr ""
 
@@ -2031,10 +1931,6 @@ msgid "Add a folder to the sidebar"
 msgstr ""
 
 msgctxt "PaletteState"
-msgid "Add or remove a favorite scene here"
-msgstr ""
-
-msgctxt "PaletteState"
 msgid "Add to or remove from favorites"
 msgstr ""
 
@@ -2328,14 +2224,6 @@ msgstr ""
 
 msgctxt "PanelRow"
 msgid "Rename"
-msgstr ""
-
-msgctxt "PartToggle"
-msgid "Do not use"
-msgstr ""
-
-msgctxt "PartToggle"
-msgid "Use"
 msgstr ""
 
 msgctxt "PhotoEditState"
@@ -2962,14 +2850,6 @@ msgctxt "PhotoView"
 msgid "vuna cannot show this format yet"
 msgstr ""
 
-msgctxt "PipLayer"
-msgid "Back to the window"
-msgstr ""
-
-msgctxt "PipLayer"
-msgid "Pause and go back to the window"
-msgstr ""
-
 msgctxt "PlaylistCard"
 msgid "More actions"
 msgstr ""
@@ -3463,10 +3343,6 @@ msgid "Add a chapter here"
 msgstr ""
 
 msgctxt "ShortcutState"
-msgid "Add or remove a favorite scene here"
-msgstr ""
-
-msgctxt "ShortcutState"
 msgid "Add the photo to or remove it from the favorites"
 msgstr ""
 
@@ -3612,14 +3488,6 @@ msgstr ""
 
 msgctxt "ShortcutState"
 msgid "Go to the end"
-msgstr ""
-
-msgctxt "ShortcutState"
-msgid "Go to the next keyframe"
-msgstr ""
-
-msgctxt "ShortcutState"
-msgid "Go to the previous keyframe"
 msgstr ""
 
 msgctxt "ShortcutState"
@@ -3772,10 +3640,6 @@ msgstr ""
 
 msgctxt "ShortcutState"
 msgid "Play and pause an animated photo"
-msgstr ""
-
-msgctxt "ShortcutState"
-msgid "Play the result, skipping the removed parts"
 msgstr ""
 
 msgctxt "ShortcutState"
@@ -4144,10 +4008,6 @@ msgstr ""
 
 msgctxt "SidePanel"
 msgid "Put the videos in a random order"
-msgstr ""
-
-msgctxt "SidePanel"
-msgid "Queue"
 msgstr ""
 
 msgctxt "SidePanel"
@@ -5027,10 +4887,6 @@ msgid "All shortcuts"
 msgstr ""
 
 msgctxt "Tour"
-msgid "B puts a star on the seek bar where you are. Chapters are separate, and you can rename, move and delete them."
-msgstr ""
-
-msgctxt "Tour"
 msgid "Chapters from scene changes"
 msgstr ""
 
@@ -5145,6 +5001,7 @@ msgstr ""
 msgctxt "WaitingPill"
 msgid "Press a key"
 msgstr ""
+
 msgctxt "AppSidebar"
 msgid "Mix lists"
 msgstr "Listas mixtas"

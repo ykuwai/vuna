@@ -44,12 +44,13 @@ product code is the Rust crate `crates/vuna-videoedit`, whose tests repeat the i
   fast mode is bound by reading the file once: roughly file size divided by disk throughput.
 - **Precision.** In fast mode a kept segment can only start on a keyframe; with B frames it can
   only end where the decode order and the display order agree (every 1 to 3 frames, section 4.1).
-  The planner shows where the cut really lands. "Smart cut" (re-encode only from the cut to the
-  next keyframe, copy the rest) worked for H.264 on this machine [V] but depends on decoders
-  accepting a second set of parameter sets inside the stream, which must be checked on Apple and
-  Windows players; for HEVC it needs `hev1`, which Apple players do not accept, so HEVC falls back
-  to fast or full re-encode. Full re-encode is exact to the frame and is the fallback for
-  everything.
+  "Smart cut" (re-encode only from the cut to the next keyframe, copy the rest) worked for H.264
+  on this machine [V] but depends on decoders accepting a second set of parameter sets inside the
+  stream, which must be checked on Apple and Windows players; for HEVC it needs `hev1`, which
+  Apple players do not accept, so HEVC falls back to a full re-encode. Full re-encode is exact to
+  the frame and is the fallback for everything. The editor shows no keyframes: cuts are exactly
+  where they are put, and the export chooses a plain copy when that is exact, else smart, else the
+  whole video made again (or the whole video when the user asks for it).
 - **Owner decisions** (section 8): whether to bundle FFmpeg in the downloads and which build
   (an LGPL remux only build is enough for fast mode), whether the precise modes rely on
   libx264 (GPL, patent licensed codec) or on the OS encoders, and whether video editing sits in
@@ -130,12 +131,12 @@ rename where hard links do not exist, such as exFAT SD cards).
 ## 4.1 The hard facts of stream copy editing
 
 - **Starts land on keyframes.** A kept segment must begin with a keyframe (IDR, or a CRA or
-  open GOP I frame whose leading pictures are dropped). The planner offers the keyframe before the
-  requested start (keeps a little of the removed part, loses nothing wanted; the default), after
-  it, or the nearest. Phones use a keyframe every 0.5 to 2 s; camcorders 0.5 s (AVCHD) to 1 s;
-  screen recorders and some action cameras up to 10 s [I]. When a segment's snapped start falls
-  inside the previous kept segment, the two merge and the removed part between them cannot be cut
-  in fast mode; the planner says so.
+  open GOP I frame whose leading pictures are dropped). A fast copy starts at the keyframe before
+  the requested start (it keeps a little of the removed part and loses nothing wanted). Phones use
+  a keyframe every 0.5 to 2 s; camcorders 0.5 s (AVCHD) to 1 s; screen recorders and some action
+  cameras up to 10 s [I]. When a segment's keyframe falls inside the previous kept segment, the two
+  merge and the removed part between them cannot be cut in fast mode; the plan says so
+  (`PlanWarning::MergedCut`), and the export then makes the parts around the cuts again instead.
 - **Ends land where the decode order is complete.** With B frames, packets are stored out of
   display order. A copy can end after packet `i` only if every frame shown before the cut has been
   stored before it and no frame stored before it is shown after it: the largest presentation time
@@ -261,7 +262,6 @@ Verified here [V]: everything marked so above, on synthetic clips. Needs real fi
    encoders (VideoToolbox, Media Foundation; quality varies, licensing with the OS vendor).
 3. Video editing in the paid tier: the gate exists (`video.trim`, `video.export`), and a source
    build has everything, as for photos.
-4. Default start snapping in fast mode: keyframe before (keeps a little extra) or nearest.
 
 ## 9. After implementing (2026-10-03)
 
@@ -278,3 +278,137 @@ Verified here [V]: everything marked so above, on synthetic clips. Needs real fi
   time and lets extra B frames through [V].
 - Known small gap: in smart mode a chapter boundary at a cut can land one frame after the cut
   (the video itself is exact) [V].
+
+## 10. Videos placed over the picture (2026-10-16)
+
+The model, the export and the preview of overlays (`crates/vuna-videoedit/src/overlay.rs`,
+`plan/masks.rs`, `ffmpeg/smart.rs`, `ffmpeg/command.rs`, `vuna-player/src/player/composite.rs`).
+Measured with FFmpeg 9.0.2 and mpv 0.41 on macOS (Apple Silicon), synthetic clips only.
+
+- **Export.** An overlay is one more input of the run that makes a piece again (`-noautorotate`,
+  `-noaccurate_seek -ss` a little before the part needed): its frames keep their times relative
+  to the seek point, so `setpts` places them exactly, and the frame before the seek point is
+  there. With `-noaccurate_seek` an input `-t` counts from the keyframe decoding starts at, not
+  from the seek point, and cut the overlay short; the graph's `trim=end` ends the input instead
+  [V]. Accurate seeking drops the frame that a screen recording holds through a still stretch
+  (no frame for seconds); `overlay` holds the latest frame by itself [V]. The frames of `tpad`
+  after `concat` come a few microseconds short of their nominal times, so an overlay placed
+  exactly showed one frame late in an exact export's tail: overlays are placed 1 ms early [V].
+  `alphamerge` keeps using a single alpha frame (made once by `geq` on a `color` source) for every
+  frame, also with negative times [V]. Only the GOPs an overlay touches are made again; the
+  copied ones decode to identical frames [V, `tests/overlays.rs`].
+- **Preview: a `movie=` source in the `vf` graph** is exact (mpv rebuilds the graph on every
+  seek) but decodes the overlay from its start (or a fixed seek point) after every seek: 2.0 s
+  for a 150 s seek into an 886x1920 60 fps clip [V]. Not used.
+- **Preview: an extra video track and `lavfi-complex` (used).** The overlay is added with
+  `video-add edl://...,start=<source_in - at>,length=...` (a negative start lines its source time
+  up with the main timeline), and the graph is `[vid1]...[vidN]...overlay...[vo]`. Seeks cost what
+  a seek costs (0.66 s for the whole run against 0.63 s without), frame for frame the same as the
+  export (a constant difference of about 2 levels in mid gray from mpv's own conversion) [V],
+  real time playback of a long overlay drops no frame [V], a Japanese path with a space works
+  (the EDL length is in bytes) [V], a TS main video with a start time of 2.8 s lines up [V].
+  mpv's precise seek drops each track's frames before the target, so after a seek into a still
+  stretch the overlay was missing until its next frame; the track runs 4 s ahead (and the graph
+  moves its frames back), which holds still stretches up to that long for 40 to 80 ms more per
+  seek [V]. Setting `lavfi-complex` to empty leaves no video selected: `vid` is set again [V].
+  `--vf` runs after `lavfi-complex`, so while overlays are shown the masks move into the graph,
+  before the overlays [V]. Hardware decoding with `lavfi-complex` in the app's own video output
+  could not be checked here (no window); the player switches to `hwdec=auto-copy` while a graph is
+  set.
+- **Not here.** HDR overlays are converted to 8 bit without tone mapping. After the end of the
+  video the player has no picture to draw over: the editor shows a still of the overlay there.
+
+## 11. Review fixes in the backend (2026-10-16)
+
+Measured with FFmpeg 9.0.2 and mpv 0.41 on macOS (Apple Silicon), synthetic clips only.
+
+- **Smart pieces in MPEG-TS.** ffmpeg's input seek in a transport stream lands on the first
+  keyframe *after* the asked time [V]: a piece seeked to just before its first frame decoded the
+  wrong frames (masked moments came out unmasked, a held tail held a frame from the removed
+  part). A re-encoded piece now reads with `-copyts` from a GOP and a second before the keyframe
+  it needs (`-noaccurate_seek`), keeps its frames with `trim` on their own source times, and is
+  counted after writing (`ffprobe -count_packets`): a piece without exactly its frames fails the
+  export [V, `tests/masks.rs`, `tests/tail.rs`].
+- **Mirrored display matrices** (negative determinant, front cameras): ffprobe reports a plain
+  left-right mirror as rotation -180. `StreamInfo::mirrored` is read from the matrix; smart (and
+  fast with masks) is refused (`SmartUnavailable`), exact draws the masks right [V]. mpv shows
+  such a video mirrored, but turned half a turn instead as soon as any `vf` is set (`--vo=image`)
+  [V]: the masks' preview of a mirrored video cannot match its picture.
+- **Many masks.** Masks that each split the previous one's output and overlay onto it made
+  libavfilter's frame requests double with every mask: 14 masks took 68 s before the first
+  frame, 30 never finished [V]. Every mask now takes its copy from one `split` of the input.
+- **The preview's time.** The editor's `vf` is timed in media seconds with no offset, also for a
+  transport stream that starts a second or more in: the app's player gives its filters `t` from
+  0 at the start of the file [V, `mpv_draws_a_transport_streams_masks_at_their_time` in the app].
+  (An earlier note here said the opposite, from a run of the mpv command line with `--vo=image`;
+  the offset it led to is gone.)
+- **The preview with hardware decoding.** Frames on the GPU are refused by `crop`, `geq`,
+  `overlay`: the masks did not show (and a refused `set vf` kept the previous filter). The player
+  now sets the `vf` on a thread of its own, with `hwdec` of the copy-back kind while a filter is
+  set (shared with the composite), clears a refused filter and keeps its error
+  (`Player::video_filter_status`). Not checked with the app's own GPU output here (no window).
+- **Long graphs** go to ffmpeg in files: `-/filter_complex <file>` (FFmpeg 7 and later; 9 has
+  no `-filter_complex_script` any more [V]), `-filter_complex_script` before 7 (not run here).
+- **Location tags.** `ExportOptions::strip_location` (off by default) leaves out `location`,
+  `location-eng` and `com.apple.quicktime.location.*`; other tags stay [V]. Pass it with
+  `Backend::export_with` / `ExportJob::start_with`.
+- **Sound.** 0 percent is silence (it was -60 dB, audible); a mono take into a stereo mix goes to
+  both sides at its own level (ffmpeg's upmix put it 3 dB down) [V]; `alimiter` at -1 dBFS (level
+  off, delay compensated, sample exact [V]) only where layers can sum over full scale.
+
+## 12. The code as it is (2026-10-17)
+
+After a clean-up pass, where each concept lives:
+
+- `vuna-videoedit`: `edl.rs` (segments and the `Layers` over them: sound, overlays and masks,
+  with one undo history for all of it), `lane.rs` (the lanes masks and overlays sit on: one
+  allocator, one rule for a move onto a busy lane), `audio.rs`
+  and `audio/track.rs` (the sound's clips and tracks, `AudioTimeline::pieces`), `mask.rs` and
+  `overlay.rs` (with `overlay/filter.rs`) for the pictures drawn over the video, `keyframe.rs`
+  (the moving rectangle both use), `span.rs` (merging and cutting time ranges, trimming a part
+  of a file placed on the timeline), `graph.rs` (numbers, keyframe expressions, `enable`, pixel
+  formats, the `split` fan-out of every filter graph), `sidecar.rs` (the edit file; masks and
+  overlays are `{"version", "items"}` blocks read and written by one pair of functions that keep
+  what this build cannot read), `plan.rs` (one planner per precision: `plan_fast`, `plan_smart`,
+  `plan_exact`, then streams, `estimate_bytes` and `seek_to`; `plan/masks.rs` and `plan/tail.rs`
+  turn a plan into pieces made again), `ffmpeg.rs` (checks, the temporary file, one run or the
+  smart pieces, verify, publish) with `ffmpeg/{command, smart, mix, script, run, still, verify,
+  waveform, locate}.rs`.
+- `vuna-record`: everything private but `fake`; the root exports what a take, the monitor and
+  the meter need. The input callback's sink without rings only measures the level (the monitor).
+- `vuna-player`: `player/latest.rs` applies the latest video filter or composite on a thread of
+  its own; `player/hwhold.rs` holds copy-back decoding per holder.
+- `vuna-app`, `edit_host/video`: the `Editor` keeps a part of its state per concern (`Export` in
+  `job.rs`, `Strip` in `view.rs`, `Parts` in `range.rs`, the preview, `Sound`, `Masks`,
+  `Overlays`, `Tail`); `lanes.rs` holds what masks and overlays share in the window (the chosen
+  one, select, move, trim, the box over the picture, delete), so `masks.rs` and `overlays.rs`
+  only add their inspectors and their preview (the player's `vf` or composite). Undo and Redo
+  are the edit list's own.
+- Tests: `vuna-videoedit/tests/common` makes the clips, exports and reads pictures and sound
+  back for every end to end test; `vuna-player/src/test_support.rs` does the same for the
+  player's unit tests. A source clip takes 0.2 to 0.3 s to make, so the end to end tests' time is
+  the exports themselves (the longest about 6 s each), not the clips.
+
+## 13. Running every test, ffmpeg and mpv included (2026-10-17)
+
+The end-to-end tests of the editor (vuna-videoedit's `tests/`, the player's `vf_tests` and
+`composite_tests`, a few in vuna-app) make clips with the `ffmpeg` on `PATH`, export them and
+read them back, and some play them in mpv. Where a tool or an encoder is missing they print
+`SKIPPED: ...` and pass, so a machine without them (the Windows CI runner installs no ffmpeg)
+runs none of them. To make sure they run, set `VUNA_REQUIRE_TOOLS=1`: every such skip is then a
+failure (`vuna_core::tools_missing`).
+
+- macOS: `brew install ffmpeg mpv`.
+- Linux (Debian, Ubuntu): `sudo apt install ffmpeg mpv libmpv-dev`.
+- Windows: an ffmpeg build from ffmpeg.org (with libx264 and aac) and mpv's `mpv.exe` on `PATH`;
+  libmpv as for building vuna (`cargo xtask libmpv`).
+
+Then, one build at a time:
+
+    VUNA_REQUIRE_TOOLS=1 cargo test -p vuna-core -p vuna-record -p vuna-edit -p vuna-player \
+        -p vuna-videoedit -p vuna-app -p xtask
+
+(PowerShell: `$env:VUNA_REQUIRE_TOOLS=1` first.) The two heaviest tests, a whole take into the
+previewed mix (vuna-app `sound/preview_tests.rs`) and the masks of a transport stream in mpv
+(vuna-app `masks.rs`), are `#[ignore]`: `cargo test -p vuna-app -- --ignored` runs them, with
+the same variable.

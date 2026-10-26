@@ -10,11 +10,11 @@ mod render;
 mod scene;
 mod sw_core;
 #[cfg(test)]
-mod test_data;
+mod test_support;
 mod thumbnail;
 
 pub use frame::Frame;
-pub use player::{LoadFailure, OpenOptions, Player};
+pub use player::{Composite, LoadFailure, OpenOptions, Player};
 pub use probe::{VideoProbe, probe};
 pub use render::{GetProcAddress, VideoRenderer};
 pub use scene::{SceneDetector, SceneEvent};
@@ -76,6 +76,11 @@ impl AutoDeinterlace {
             }
         }
     }
+}
+
+/// Locks `m`, taking a poisoned mutex's data as it is (nothing here is left half-updated).
+pub(crate) fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[derive(Debug, thiserror::Error)]

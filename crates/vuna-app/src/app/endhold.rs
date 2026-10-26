@@ -52,6 +52,10 @@ impl App {
     /// A forward seek (arrow, L, End, next chapter, the skip buttons) is about to run. While the
     /// video waits at its end this takes the press instead: true when it did.
     pub fn forward_key_at_end(&mut self) -> bool {
+        // The editor has no next video: its end is only the end of the timeline.
+        if self.video_editing() {
+            return false;
+        }
         let keyboard = self.input == Input::Keyboard;
         let ui = self.ui();
         let ups = ui.get_key_up_count();
@@ -202,7 +206,11 @@ impl App {
         let mut text = slint::SharedString::default();
         let mut again = None;
         let mut ring = None;
-        let front = self.end_front().filter(|f| f.overlay || !self.showing_home);
+        // Nor is any said over the editor (its end is only the end of the timeline, and the
+        // pointer moving there must not bring it up).
+        let front = self
+            .end_front()
+            .filter(|f| f.overlay || (!self.showing_home && !self.video_editing()));
         if let (Some(waits), Some(front)) = (waits, front)
             && let Some((_, since_press)) = front.player.end_hold_times()
         {

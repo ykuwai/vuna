@@ -215,7 +215,7 @@ export component CastConsent inherits ModalSheet {
             padding-top: 6px;
             spacing: Theme.gap-l;
             PillButton {
-                font-weight: 500;
+                font-weight: Theme.weight-medium;
                 text: @tr("Cancel");
                 clicked => {
                     CastState.consent-cancel();
@@ -273,7 +273,7 @@ export component CastCard inherits Rectangle {
                 kind: PillKind.over;
                 text: @tr("Stop playing on the device");
                 pill-height: 40px;
-                font-weight: 500;
+                font-weight: Theme.weight-medium;
                 clicked => {
                     CastState.stop();
                 }
@@ -303,7 +303,7 @@ export component CastBadge inherits Rectangle {
             text: CastState.device-name;
             color: Theme.over-fg;
             font-size: Theme.font-small;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             vertical-alignment: center;
             overflow: elide;
             max-width: 180px;

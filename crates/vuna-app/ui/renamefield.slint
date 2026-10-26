@@ -9,33 +9,33 @@
 
 import { Theme } from "theme.slint";
 import { CardEdit } from "preview.slint";
+import { CaretInput } from "caretinput.slint";
 
 export component RenameField inherits Rectangle {
     // The file of the card or row this field is on.
     in property <string> path;
     in property <length> font-size: Theme.font-body;
-    in property <int> font-weight: 500;
+    in property <int> font-weight: Theme.weight-medium;
     height: 32px;
     border-radius: Theme.radius-small;
     border-width: 1.5px;
     border-color: CardEdit.error != "" ? Theme.danger-text : Theme.accent-ink;
     background: Theme.field;
-    input := TextInput {
+    input := CaretInput {
         x: 8px;
         width: parent.width - 16px;
+        height: parent.height;
         // The text lives in CardEdit, so a card that is built again (the page was refreshed)
         // shows what was typed so far.
         text <=> CardEdit.text;
         color: Theme.text;
         font-size: root.font-size;
         font-weight: root.font-weight;
-        single-line: true;
-        vertical-alignment: center;
         selection-background-color: Theme.selection;
         // The text keeps its color under the selection (black on the dark selection is faint).
         selection-foreground-color: Theme.text;
         init => {
-            self.focus();
+            self.focus-input();
             // The text is the name without its extension, which Rust puts back.
             self.select-all();
         }

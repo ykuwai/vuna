@@ -191,6 +191,7 @@ pub(super) fn sync_history(app: &App) {
             .patch_since(app.view.home_applied.get())
             .map(<[usize]>::to_vec)
         && patch_cards(app, &home, &strings, &rows)
+        && (!home.patch.tiles || patch_tiles(app, &home, &strings, library_photos))
     {
         app.view.home_applied.set(home.version);
         let relayout = home.patch.relayout;
@@ -225,6 +226,11 @@ pub(super) fn sync_history(app: &App) {
     let cards = build_cards(app, &home, &strings, loaded, &mut images, &mut photos);
     let (page_folders, playlist_tiles) =
         build_page_tiles(&home, &strings, loaded, library_photos, &mut images);
+    *app.view.tile_paths.borrow_mut() = if loaded {
+        home.page_folders.iter().map(|f| f.path.clone()).collect()
+    } else {
+        Vec::new()
+    };
     // The justified rows of the folder page: the cards to lay out (the ones folded away as "not
     // interested" are not in them), and where the photos' pictures go.
     let on_folder = loaded && matches!(app.page, Page::Folder(_));
@@ -268,6 +274,17 @@ pub(super) fn sync_history(app: &App) {
         _ => (0, 0),
     };
     let identity = page_identity(app, &home);
+    if matches!(app.page, Page::VideoEdits) {
+        crate::edit_host::sync_video_edits_page(app);
+    } else {
+        // An archive opened the archived edits for that visit only: another page puts back
+        // what the user chose for the section.
+        let open = app.prefs.borrow().video_edits_archive_open;
+        let state = ui.global::<crate::VideoEditsState>();
+        if state.get_archive_open() != open {
+            state.set_archive_open(open);
+        }
+    }
     let suggested = home
         .suggested
         .iter()
@@ -393,6 +410,15 @@ fn justified_page(app: &App, home: &HomeData, loaded: bool) -> bool {
         }
 }
 
+/// What a card with a saved position offers: the words of the link that continues there.
+fn mark_resume(item: &mut RecentItem, strings: &Strings<'_>, e: &VideoEntry) {
+    item.resume_label = e
+        .resume
+        .map(|t| resume_text(strings, t))
+        .unwrap_or_default()
+        .into();
+}
+
 /// The card of `e`, with `detail` as its second line.
 fn card(images: &mut ImageCache, e: &VideoEntry, detail: String) -> RecentItem {
     card_with(images, e, detail, true)
@@ -411,6 +437,7 @@ fn card_with(images: &mut ImageCache, e: &VideoEntry, detail: String, picture: b
         title: e.title.as_str().into(),
         detail: detail.into(),
         progress: e.progress,
+        has_resume: e.resume.is_some(),
         has_thumb: thumb.is_some(),
         thumb: thumb.unwrap_or_default(),
         duration: e
@@ -424,6 +451,29 @@ fn card_with(images: &mut ImageCache, e: &VideoEntry, detail: String, picture: b
         path: e.path.to_string_lossy().as_ref().into(),
         ..RecentItem::default()
     }
+}
+
+/// Writes the subfolder tiles again, in place, row by row where they differ (their totals came
+/// in). `false` when the window's tiles are not the page's.
+fn patch_tiles(app: &App, home: &HomeData, strings: &Strings<'_>, photos: bool) -> bool {
+    use slint::Model;
+    let ui = app.ui();
+    let model = ui.get_page_folders();
+    let Some(vec) = model.as_any().downcast_ref::<VecModel<crate::FolderTile>>() else {
+        return false;
+    };
+    if vec.row_count() != home.page_folders.len() {
+        return false;
+    }
+    let mut images = app.view.thumb_images.borrow_mut();
+    let (tiles, _) = build_page_tiles(home, strings, true, photos, &mut images);
+    *app.view.tile_paths.borrow_mut() = home.page_folders.iter().map(|f| f.path.clone()).collect();
+    for (row, tile) in tiles.into_iter().enumerate() {
+        if vec.row_data(row).as_ref() != Some(&tile) {
+            vec.set_row_data(row, tile);
+        }
+    }
+    true
 }
 
 /// Writes the cards of `rows` of the page's list again, in place. `false` when the window's list
@@ -543,16 +593,9 @@ fn page_video_card(
         return item;
     }
     let d = match (page, e.resume) {
-        (Page::Folder(_), Some(t)) if flat && !caption.is_empty() => {
-            format!("{caption} · {}", resume_text(strings, t))
-        }
-        (Page::Folder(_), None) if flat => caption,
-        // Search results say where each one is (and where it was left off).
-        (Page::Search(..), Some(t)) => {
-            format!("{} · {}", e.folder, resume_text(strings, t))
-        }
-        (Page::Search(..), None) => e.folder.clone(),
-        (_, Some(t)) => resume_text(strings, t),
+        (Page::Folder(_), _) if flat => caption,
+        // Search results say where each one is.
+        (Page::Search(..), _) => e.folder.clone(),
         (
             Page::History
             | Page::Favorites
@@ -566,6 +609,7 @@ fn page_video_card(
         _ => String::new(),
     };
     let mut item = card_with(images, e, d, picture);
+    mark_resume(&mut item, strings, e);
     item.rel = rel.into();
     if list {
         list_facts(&mut item, e);
@@ -581,14 +625,16 @@ fn build_cards(
     images: &mut ImageCache,
     photos: &mut PhotoView,
 ) -> Cards {
-    let resume_detail = |e: &VideoEntry| match e.resume {
-        Some(t) => resume_text(strings, t),
-        None => e.folder.clone(),
-    };
+    // A card says which folder the video is in (a click goes there), and, when it was left
+    // part-way, offers the other way to start (see `mark_resume`).
     let recent: Vec<RecentItem> = home
         .recent
         .iter()
-        .map(|e| card(images, e, resume_detail(e)))
+        .map(|e| {
+            let mut item = card(images, e, e.folder.clone());
+            mark_resume(&mut item, strings, e);
+            item
+        })
         .collect();
     // The next episode says which series it is (the folder), not where it was left off.
     let next_up: Vec<RecentItem> = home
@@ -619,8 +665,9 @@ fn build_cards(
                 f.videos
                     .iter()
                     .map(|e| {
-                        let d = e.resume.map(|t| resume_text(strings, t));
-                        card(images, e, d.unwrap_or_default())
+                        let mut item = card(images, e, String::new());
+                        mark_resume(&mut item, strings, e);
+                        item
                     })
                     .collect::<Vec<_>>(),
             )),
@@ -714,7 +761,10 @@ fn build_page_tiles(
                 (_, Some(own), 0) => (own, String::new()),
                 (_, Some(own), n) => (own, count_text(n, &folders_unit)),
             };
+            let (length, size) = totals_text(f.totals.as_ref());
             crate::FolderTile {
+                length: length.into(),
+                size: size.into(),
                 name: f.name.as_str().into(),
                 badge: badge.into(),
                 detail: detail.into(),
@@ -742,6 +792,24 @@ fn build_page_tiles(
         })
         .collect();
     (page_folders, tiles)
+}
+
+/// What a folder's videos add up to as text: their length ("2:41:05", with a "+" when some
+/// have no known length yet) and their size on disk ("3.4 GB"). Empty until known, and for a
+/// folder without videos.
+pub(crate) fn totals_text(totals: Option<&crate::folder::media_tree::Totals>) -> (String, String) {
+    match totals {
+        Some(t) if t.videos > 0 => {
+            let length = if t.seconds >= 1.0 {
+                let plus = if t.unknown > 0 { "+" } else { "" };
+                format!("{}{plus}", vuna_core::Clock(t.seconds))
+            } else {
+                String::new()
+            };
+            (length, crate::dupes::format_size(t.bytes))
+        }
+        _ => (String::new(), String::new()),
+    }
 }
 
 /// A playlist's tile, and the one of a mix list suggestion: the name, how many videos, and the
@@ -806,6 +874,7 @@ fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
         Page::Library => (5, String::new(), false),
         Page::Duplicates => (7, String::new(), false),
         Page::Mixes => (8, String::new(), false),
+        Page::VideoEdits => (12, String::new(), false),
         Page::MixDetail(key) => (
             11,
             home.mixes
@@ -1052,4 +1121,36 @@ pub(super) fn sync_tree(app: &App) {
         AppWindow::set_saved_folders,
         rows,
     );
+}
+
+#[cfg(test)]
+mod totals_text_tests {
+    use super::totals_text;
+    use crate::folder::media_tree::Totals;
+
+    #[test]
+    fn a_folders_totals_read_as_a_length_and_a_size() {
+        let t = |videos, bytes, seconds, unknown| Totals {
+            videos,
+            bytes,
+            seconds,
+            unknown,
+        };
+        assert_eq!(totals_text(None), (String::new(), String::new()));
+        assert_eq!(
+            totals_text(Some(&t(9, 3_400_000_000, 9665.0, 0))),
+            ("2:41:05".to_string(), "3.4 GB".to_string())
+        );
+        // Some lengths not known yet: the length is a lower bound.
+        assert_eq!(totals_text(Some(&t(2, 5_000, 90.0, 1))).0, "1:30+");
+        // Nothing known of the lengths: the size alone.
+        assert_eq!(
+            totals_text(Some(&t(1, 2_000_000, 0.0, 1))),
+            (String::new(), "2.0 MB".to_string())
+        );
+        assert_eq!(
+            totals_text(Some(&t(0, 0, 0.0, 0))),
+            (String::new(), String::new())
+        );
+    }
 }

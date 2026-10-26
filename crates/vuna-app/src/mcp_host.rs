@@ -29,6 +29,13 @@ pub enum Request {
         Option<String>,
         Sender<Result<Bookmark, String>>,
     ),
+    /// A step of the video editor: the operation, its arguments, and the answer as JSON.
+    Edit(
+        Option<TabId>,
+        String,
+        serde_json::Value,
+        Sender<Result<serde_json::Value, String>>,
+    ),
 }
 
 impl Request {
@@ -37,7 +44,8 @@ impl Request {
         match self {
             Request::Apply(tab, ..)
             | Request::Bookmarks(tab, _)
-            | Request::AddBookmark(tab, ..) => *tab,
+            | Request::AddBookmark(tab, ..)
+            | Request::Edit(tab, ..) => *tab,
         }
     }
 
@@ -47,6 +55,7 @@ impl Request {
             Request::Apply(.., tx) => drop(tx.send(Err(why.into()))),
             Request::Bookmarks(_, tx) => drop(tx.send(Err(why.into()))),
             Request::AddBookmark(.., tx) => drop(tx.send(Err(why.into()))),
+            Request::Edit(.., tx) => drop(tx.send(Err(why.into()))),
         }
     }
 }
@@ -188,6 +197,15 @@ impl Host for AppHost {
         self.call(|tx| Request::AddBookmark(tab, time, title, tx))
     }
 
+    fn edit(
+        &self,
+        tab: Option<TabId>,
+        op: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.call(|tx| Request::Edit(tab, op.to_string(), args, tx))
+    }
+
     fn search(
         &self,
         query: &str,
@@ -262,6 +280,10 @@ pub fn run(app: &mut App, request: Request) {
         }
         Request::AddBookmark(tab, time, title, tx) => {
             let result = app.mcp_add_bookmark(tab, time, title.as_deref());
+            answer_change(app, tx, result)
+        }
+        Request::Edit(tab, op, args, tx) => {
+            let result = crate::edit_host::mcp_edit(app, tab, &op, &args);
             answer_change(app, tx, result)
         }
     }

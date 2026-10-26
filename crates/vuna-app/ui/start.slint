@@ -15,6 +15,8 @@ import { FolderPage } from "folderpage.slint";
 import { HomePage } from "homepage.slint";
 import { LibraryPage } from "librarypage.slint";
 import { MixesPage } from "mixespage.slint";
+import { VideoEditsPage } from "videoedits.slint";
+import { VideoEditsState } from "videoeditsstate.slint";
 import { FolderSortOverlay } from "listtoolbar.slint";
 import { FilterState } from "filterstate.slint";
 import { PhotoFoldersPage } from "photopages.slint";
@@ -61,6 +63,7 @@ export component StartScreen inherits Rectangle {
     in property <[RecentItem]> photo-ghosts;
     callback set-kinds(int);
     callback grid-viewport(length, length, length);
+    callback list-visible(int, int);
     // The Library page opened from the sidebar's photos entry.
     in property <bool> library-photos;
     in property <bool> page-justified;
@@ -103,6 +106,8 @@ export component StartScreen inherits Rectangle {
     callback reorder-video(int, int);         // a playlist page's videos: from, to
     callback page-menu(length, length);       // the playlist page's more button
     callback open-file;
+    // The clipboard button of the Photos page: a path on the clipboard opens, a picture is shown.
+    callback paste-clipboard;
     callback add-folder;
     callback add-suggested(int);
     callback dismiss-intro;
@@ -320,7 +325,7 @@ export component StartScreen inherits Rectangle {
                     }
                     if root.page != 2: Text {
                         horizontal-stretch: 1;
-                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 9 ? (root.fav-kinds == 1 ? @tr("Favorite videos") : root.fav-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos")) : root.page == 10 ? @tr("Videos with favorite scenes") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists")
+                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 9 ? (root.fav-kinds == 1 ? @tr("Favorite videos") : root.fav-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos")) : root.page == 10 ? @tr("Videos with favorite scenes") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists") : root.page == 12 ? @tr("Video editing")
                             : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
                         color: Theme.text;
                         font-size: Theme.font-heading;
@@ -410,6 +415,18 @@ export component StartScreen inherits Rectangle {
                         text: @tr("Add to sidebar");
                         clicked => {
                             root.save-page-folder();
+                        }
+                    }
+                    // Next to "Open a file", on the Photos page: what is on the clipboard.
+                    if root.page == 5 && root.library-photos: RoundIconButton {
+                        size: 40px;
+                        icon-size: 22px;
+                        tint: Theme.text;
+                        icon: Icons.paste;
+                        label: @tr("Paste from the clipboard");
+                        tip: @tr("Opens the picture or video whose path is on the clipboard, or shows the picture that is on it");
+                        clicked => {
+                            root.paste-clipboard();
                         }
                     }
                     // The empty Home has its own big buttons.
@@ -591,6 +608,9 @@ export component StartScreen inherits Rectangle {
                     grid-viewport(w, above, h) => {
                         root.grid-viewport(w, above, h);
                     }
+                    list-visible(a, b) => {
+                        root.list-visible(a, b);
+                    }
                     open-subfolder(i) => {
                         root.open-subfolder(i);
                     }
@@ -686,6 +706,12 @@ export component StartScreen inherits Rectangle {
                         root.mix-menu(i, x, y);
                     }
                 }
+                if root.page == 12: VideoEditsPage {
+                    thumb-level: root.thumb-level;
+                    set-thumb-level(l) => {
+                        root.set-thumb-level(l);
+                    }
+                }
                 if root.page == 7: DuplicatesPage {
                     wide: root.width > 760px;
                     view-top: flick.absolute-position.y;
@@ -752,6 +778,16 @@ export component StartScreen inherits Rectangle {
     if root.page == 6 && (FilterState.open || FilterState.sort-open): FilterOverlay {
         width: root.width;
         height: root.height;
+    }
+    // The order menu of the video editing page.
+    if root.page == 12 && FilterState.folder-sort-open: FolderSortOverlay {
+        width: root.width;
+        height: root.height;
+        current: VideoEditsState.sort;
+        options: [1, 0, 11];
+        picked(i) => {
+            VideoEditsState.set-sort(i);
+        }
     }
     // The folder page's order menu: only the orders that mean something for what is listed.
     if root.page == 2 && FilterState.folder-sort-open: FolderSortOverlay {

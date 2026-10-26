@@ -601,6 +601,7 @@ impl Session {
     }
 
     /// The file on screen changed on disk (the editor replaced it): it is read again.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub fn reload(&mut self, now: Instant) {
         self.start_over(now);
     }

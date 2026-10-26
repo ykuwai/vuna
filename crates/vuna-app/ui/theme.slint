@@ -224,6 +224,17 @@ export global Theme {
     out property <color> over-shade-soft: #00000073;
     out property <color> over-shadow: #00000080;
     out property <color> over-shadow-soft: root.over-field;
+    // The video editor: what records (the microphone, the armed track, the take's chip), and the
+    // colours of the videos over the picture and of the sound files on the strip.
+    out property <color> rec: #e5484d;
+    out property <color> lane-overlay: #1f9d8b;
+    out property <color> lane-overlay-edge: #2fd1b8;
+    // The bars of pictures and of texts over the video (the videos' are `lane-overlay`).
+    out property <color> lane-image: #7c5cc9;
+    out property <color> lane-text: #c9792b;
+    // The bars of zooms.
+    out property <color> lane-zoom: #2f7fc4;
+    out property <color> lane-sound: #3f9a78;
     // Favorite chapters: a yellow star, apart from the accent so they stand out on the bar.
     out property <color> star: #ffc940;
     out property <color> track: #ffffff33;
@@ -233,6 +244,10 @@ export global Theme {
     // Type scale, by role. The mini windows of the tour draw their own small text.
     out property <length> font-caption: 11px;    // badges, key hints
     out property <length> font-small: 12px;      // detail lines, hints
+    // The weights: the names of cards, tiles and rows are strong (macOS draws a weight of 500
+    // as the plain one, so these are not left to each text), other emphasis is medium.
+    out property <int> weight-title: 700;
+    out property <int> weight-medium: 600;
     out property <length> font-label: 13px;      // labels, secondary text, counts
     out property <length> font-body: 14px;       // titles of cards, buttons, chips
     out property <length> font-lead: 15px;       // headings inside a sheet, notes over video
@@ -336,4 +351,10 @@ export global Ease {
     // Tabs sliding and resizing: a plain ease-out, like Chrome's tab strip (gentler at the
     // start than `standard`, so the motion reads as a slide rather than a jump).
     out property <easing> tab: cubic-bezier(0, 0, 0.58, 1);
+}
+
+// Gives the keyboard back to the window's key handler after a click on a control, from wherever
+// the control is (the app wires it to `AppWindow.focus-keys`).
+export global KeyFocus {
+    callback focus();
 }

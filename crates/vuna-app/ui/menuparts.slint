@@ -163,3 +163,85 @@ export component ListKeys inherits FocusScope {
         reject
     }
 }
+
+// A pull-down: the current choice in a field, and once it is pressed a short list of the choices
+// under it (scrolled past five), the current one ticked. `lead` is a first choice before
+// `items` (its index -1; empty: none); a `current` below -1 shows `fallback` (a choice that is
+// not among them any more). It opens in place, inside the panel that holds it, so it is never
+// cut off by that panel's edge.
+export component Select inherits VerticalLayout {
+    in property <string> lead;
+    in property <[string]> items;
+    in property <int> current: -1;
+    in property <string> fallback;
+    // What it chooses, for the screen reader.
+    in property <string> label;
+    callback picked(int);
+    in-out property <bool> open;
+    property <string> current-text: root.current >= 0 && root.current < root.items.length ? root.items[root.current] : root.current == -1 ? root.lead : root.fallback;
+    property <int> rows: root.items.length + (root.lead != "" ? 1 : 0);
+    spacing: 4px;
+    Rectangle {
+        height: 32px;
+        border-radius: Theme.radius-control;
+        background: field-ta.has-hover ? Theme.hover-soft : Theme.field;
+        border-width: 1px;
+        border-color: root.open ? Theme.accent-ink : Theme.field-border;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 6px;
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.current-text;
+                color: Theme.text;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Icon {
+                y: (parent.height - 18px) / 2;
+                source: root.open ? Icons.expand-less : Icons.expand-more;
+                size: 18px;
+                colorize: Theme.text-muted;
+            }
+        }
+        field-ta := ClickArea {
+            accessible-role: combobox;
+            accessible-label: root.label;
+            accessible-value: root.current-text;
+            accessible-expanded: root.open;
+            clicked => {
+                root.open = !root.open;
+            }
+        }
+    }
+    if root.open: PopupSurface {
+        height: min(list.preferred-height, 5 * 34px + 8px);
+        list-flick := Flickable {
+            interactive: false;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: list-flick.width;
+                height: self.preferred-height;
+                padding: 4px;
+                if root.lead != "": CheckRow {
+                    text: root.lead;
+                    selected: root.current == -1;
+                    clicked => {
+                        root.open = false;
+                        root.picked(-1);
+                    }
+                }
+                for t[i] in root.items: CheckRow {
+                    text: t;
+                    selected: i == root.current;
+                    clicked => {
+                        root.open = false;
+                        root.picked(i);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,138 @@
+// The cue of a video with a saved position: for a few seconds the window says how it started
+// (from the saved position, or, with Settings, Playback on "start from the beginning", from the
+// start) and offers the other way. Playback is never held up. Like the note after a saved
+// frame it takes input, so it sits low at the left of the video, above the control bar.
+
+import { Theme, Ease } from "theme.slint";
+
+export global ResumeNote {
+    // The tab whose video was resumed; -1 when there is nothing to offer.
+    in-out property <int> tab: -1;
+    // The saved position, as a clock ("12:34").
+    in-out property <string> time;
+    // Goes up for each resumed video, which brings the note up.
+    in-out property <int> seq;
+    // Goes up when the offer is over (another video opens): the note goes down at once.
+    in-out property <int> dismiss-seq;
+    callback start-over(int);
+    // The video began from the start: "Continue from 12:34" goes to the saved position (tab,
+    // seconds).
+    callback continue-from(int, float);
+    // The video began from its saved position (false) or from the start (true), and the position.
+    in-out property <bool> from-start;
+    in-out property <float> at;
+    // A click on the "Continue 12:34" of a card: that video opens at its saved position
+    // (the card's section and index).
+    callback resume-card(int, int);
+    // The same, from the start: the other way when the setting is to continue.
+    callback start-card(int, int);
+    // A click on the folder under a card: that folder opens (the card's section and index).
+    callback open-folder(int, int);
+    // Settings says to start from the beginning (else to continue): the card offers the other.
+    in-out property <bool> mode-beginning;
+}
+
+export component ResumeNoteView inherits Rectangle {
+    // Where the video sits, so the note stays at its left edge.
+    in property <length> left-shown;
+    in property <length> panel-shown;
+    in property <length> bottom-inset: 78px;
+    // The editor's band under the video (the note stays above the control bar, not over it).
+    in property <length> edit-inset: 0px;
+    // The window's size.
+    in property <length> area-width;
+    in property <length> area-height;
+
+    property <bool> on: false;
+    property <int> shown-seq: ResumeNote.seq;
+    property <int> shown-dismiss: ResumeNote.dismiss-seq;
+    property <length> max-text: max(120px, min(560px, root.area-width - root.left-shown - root.panel-shown - 230px));
+
+    visible: self.opacity > 0;
+    opacity: self.on ? 1 : 0;
+    animate opacity { duration: self.on ? 80ms : 400ms; easing: Ease.decelerate; }
+    x: root.left-shown + 12px;
+    y: root.area-height - root.edit-inset - root.bottom-inset - self.height;
+    width: row.preferred-width;
+    height: 44px;
+    border-radius: self.height / 2;
+    background: Theme.over-scrim;
+
+    changed shown-seq => {
+        root.on = true;
+        timer.running = false;
+        timer.running = true;
+    }
+    changed shown-dismiss => {
+        root.on = false;
+        timer.running = false;
+    }
+
+    // A press on the note must not fall through to the video (it would pause it).
+    note-ta := TouchArea {
+        enabled: root.on;
+    }
+
+    row := HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 6px;
+        spacing: 12px;
+        alignment: center;
+        Text {
+            text: ResumeNote.from-start ? @tr("Playing from the beginning") : @tr("Continued from {}", ResumeNote.time);
+            color: Theme.over-fg;
+            font-size: Theme.font-body;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: root.max-text;
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: label.preferred-width + 28px;
+                height: 32px;
+                border-radius: self.height / 2;
+                background: over-ta.has-hover ? Theme.over-hover : transparent;
+                border-width: 1px;
+                border-color: Theme.over-hover;
+                label := Text {
+                    text: ResumeNote.from-start ? @tr("Continue from {}", ResumeNote.time) : @tr("Start over");
+                    color: Theme.over-fg;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                over-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.on = false;
+                        timer.running = false;
+                        if ResumeNote.from-start {
+                            ResumeNote.continue-from(ResumeNote.tab, ResumeNote.at);
+                        } else {
+                            ResumeNote.start-over(ResumeNote.tab);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    timer := Timer {
+        interval: 8s;
+        running: false;
+        triggered => {
+            if note-ta.has-hover {
+                // The pointer is on it: it stays, and is looked at again later.
+                return;
+            }
+            root.on = false;
+            self.running = false;
+            // The offer is over: nothing still names the tab (a later seek or sync has no cue
+            // to dismiss).
+            ResumeNote.tab = -1;
+        }
+    }
+}

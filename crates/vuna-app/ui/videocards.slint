@@ -8,6 +8,7 @@ import { CardLayout, Ease, Theme, WindowResize } from "theme.slint";
 import { FavoriteMark, SceneMark } from "favoritemark.slint";
 import { Icon, Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
+import { ResumeNote } from "resumenote.slint";
 import { FocusRing, PickCheck, PickRing, Selection, TileFocus } from "selection.slint";
 import { VideoThumb } from "thumb.slint";
 import { ShuffleFade } from "shuffle.slint";
@@ -49,7 +50,10 @@ export component RecentCard inherits Rectangle {
     property <bool> picked: root.pickable && Selection.on(root.item.path, root.section);
     // Every touch area of the card: moving between them keeps the preview going. Also read by
     // CardGrid, which fades a card marked "not interested" until it is pointed at.
-    out property <bool> hovered: card-ta.has-hover || remove-btn.hovered || bar-ta.has-hover || mute-btn.hovered || cc-btn.hovered || check.hovered;
+    // The pointer is on the folder or the resume link under the title (they are set by those).
+    property <bool> folder-hot;
+    property <bool> other-hot;
+    out property <bool> hovered: card-ta.has-hover || remove-btn.hovered || bar-ta.has-hover || mute-btn.hovered || cc-btn.hovered || check.hovered || root.folder-hot || root.other-hot;
     // The pointer is on the preview's seek bar: it thickens and the mini window shows.
     property <bool> bar-hot: root.previewing && bar-ta.has-hover;
     // Like YouTube: while the preview just plays, a thin translucent line flush with the bottom
@@ -162,6 +166,9 @@ export component RecentCard inherits Rectangle {
 
     VerticalLayout {
     spacing: Theme.gap-m;
+    // The texts sit right under the picture, whatever room the card was given (a title of one
+    // line did not pull the folder up to it).
+    alignment: start;
 
     thumb := VideoThumb {
         height: self.width / root.thumb-aspect;
@@ -252,7 +259,7 @@ export component RecentCard inherits Rectangle {
                 text: root.item.title;
                 color: Theme.over-fg;
                 font-size: Theme.font-small;
-                font-weight: 500;
+                font-weight: Theme.weight-title;
                 overflow: elide;
             }
         }
@@ -286,6 +293,7 @@ export component RecentCard inherits Rectangle {
             list: root.section;
             index: root.index;
             on: root.picked;
+            file: root.item.path;
             shown: root.pickable && (root.hovered || Selection.picking(root.section));
         }
         // The preview's seek bar (see bar-inset).
@@ -473,21 +481,80 @@ export component RecentCard inherits Rectangle {
         text: root.item.title;
         color: Theme.text;
         font-size: Theme.font-body;
-        font-weight: 500;
-        // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
-        // ellipsis after every font run of the last line when the lines below are dropped,
-        // which shows as dots wherever Japanese meets Latin.
-        wrap: no-wrap;
-        overflow: elide;
+        font-weight: Theme.weight-title;
+        // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
+        // every font run of the last line, wherever Japanese meets Latin.
+        wrap: word-wrap;
+        max-lines: 2;
+        overflow: clip;
     }
     if root.show-text && root.renaming: RenameField {
         path: root.item.path;
     }
-    if root.show-text: Text {
-        text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
-        color: root.renaming && CardEdit.error != "" ? Theme.danger-text : Theme.text-muted;
-        font-size: Theme.font-small;
-        overflow: elide;
+    // Under the title, flush left: where it is (a click goes to that folder), and, for a video
+    // left part-way, the other way to start than a click on the card takes (text only).
+    if root.show-text: Rectangle {
+        height: detail-text.preferred-height;
+        detail-text := Text {
+            x: 0px;
+            width: parent.width;
+            text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
+            color: root.renaming && CardEdit.error != "" ? Theme.danger-text : folder-ta.has-hover && folder-ta.enabled ? Theme.accent-ink : Theme.text-muted;
+            font-size: Theme.font-small;
+            horizontal-alignment: left;
+            overflow: elide;
+        }
+        folder-ta := TouchArea {
+            x: 0px;
+            width: min(detail-text.preferred-width, parent.width);
+            changed has-hover => {
+                root.folder-hot = self.has-hover;
+            }
+            enabled: root.item.detail != "" && !root.renaming && root.interactive && !Selection.picking(root.section);
+            mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            clicked => {
+                ResumeNote.open-folder(root.section, root.index);
+            }
+        }
+    }
+    if root.show-text && root.item.has-resume && !root.renaming && root.interactive: Rectangle {
+        height: other-label.preferred-height;
+        other-label := Text {
+            x: 0px;
+            width: parent.width;
+            text: ResumeNote.mode-beginning ? root.item.resume-label : @tr("From the start");
+            color: other-ta.has-hover ? Theme.accent-ink : Theme.text-muted;
+            font-size: Theme.font-small;
+            font-weight: 600;
+            horizontal-alignment: left;
+            overflow: elide;
+        }
+        other-ta := TouchArea {
+            x: 0px;
+            width: min(other-label.preferred-width, parent.width);
+            changed has-hover => {
+                root.other-hot = self.has-hover;
+            }
+            enabled: !Selection.picking(root.section);
+            mouse-cursor: MouseCursor.pointer;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            clicked => {
+                if ResumeNote.mode-beginning {
+                    ResumeNote.resume-card(root.section, root.index);
+                } else {
+                    ResumeNote.start-card(root.section, root.index);
+                }
+            }
+        }
     }
     }
 }
@@ -554,6 +621,7 @@ export component RelatedRow inherits Rectangle {
                 list: root.section;
                 index: root.index;
                 on: root.picked;
+                file: root.item.path;
                 shown: root.pickable && (root.hovered || Selection.picking(root.section));
             }
         }
@@ -564,12 +632,12 @@ export component RelatedRow inherits Rectangle {
                 text: root.item.title;
                 color: Theme.text;
                 font-size: Theme.font-body;
-                font-weight: 500;
-                // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
-                // ellipsis after every font run of the last line when the lines below are dropped,
-                // which shows as dots wherever Japanese meets Latin.
-                wrap: no-wrap;
-                overflow: elide;
+                font-weight: Theme.weight-title;
+                // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
+                // every font run of the last line, wherever Japanese meets Latin.
+                wrap: word-wrap;
+                max-lines: 2;
+                overflow: clip;
             }
             if root.renaming: RenameField {
                 path: root.item.path;
@@ -656,7 +724,7 @@ export component CardGrid inherits Rectangle {
     out property <int> columns: CardLayout.columns(self.width);
     property <length> card-width: CardLayout.card-width(self.width, self.columns);
     property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
-    property <length> card-height: self.card-width * 9 / 16 + 64px;
+    property <length> card-height: self.card-width * 9 / 16 + 84px;
     // With `whole-rows` a last row that would be part empty is left out, but never below
     // `min-shown` cards (Home's recently watched: two full rows when there is the history for them).
     in property <bool> whole-rows;
@@ -919,6 +987,7 @@ export component SearchRow inherits Rectangle {
                 list: -2;
                 index: root.index;
                 on: root.picked;
+                file: root.item.path;
                 shown: root.pickable && (root.hovered || Selection.picking(-2));
             }
         }
@@ -934,12 +1003,12 @@ export component SearchRow inherits Rectangle {
                 text: root.item.title;
                 color: Theme.text;
                 font-size: Theme.font-title;
-                font-weight: 500;
-                // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
-                // ellipsis after every font run of the last line when the lines below are dropped,
-                // which shows as dots wherever Japanese meets Latin.
-                wrap: no-wrap;
-                overflow: elide;
+                font-weight: Theme.weight-medium;
+                // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
+                // every font run of the last line, wherever Japanese meets Latin.
+                wrap: word-wrap;
+                max-lines: 2;
+                overflow: clip;
             }
             HorizontalLayout {
                 spacing: Theme.gap-s;

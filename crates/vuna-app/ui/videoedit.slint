@@ -3,13 +3,22 @@
 // `VideoEditState` (edit_host/video.rs) and answers its callbacks. Removing a part only marks it
 // in the plan; the file itself is never changed.
 
-import { Theme, Ease } from "theme.slint";
-import { PopupSurface } from "menuparts.slint";
+import { Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
+import { CaretInput } from "caretinput.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
-import { ModalSheet } from "modal.slint";
+import { ConfirmSheet } from "modal.slint";
 import { BlockArea } from "blocker.slint";
+import { SoundLanes, RecordTools, RecordChip, SoundMessage, SoundSettings, VolumePopover, VideoSoundState, RegionBand } from "videosound.slint";
+import { TrackHeads, TrackMenu } from "videotracks.slint";
+import { MaskState, MaskInspector } from "masks.slint";
+import { SoundFxState, SoundFxPanel } from "soundfx.slint";
+import { TransitionState, TransitionPanel } from "transition.slint";
+import { OverlayState, OverlayInspector } from "overlays.slint";
+import { Inspector, LaneBars } from "videolanes.slint";
+import { SnapState } from "snap.slint";
+import { Hatched, PartLabel, TailRegion, VideoTailState } from "videotail.slint";
 
 // A part of the timeline, in seconds of the source.
 export struct EditSegment {
@@ -19,6 +28,13 @@ export struct EditSegment {
     selected: bool,
 }
 
+// A part of the video played faster or slower, in seconds of the source.
+export struct SpeedPart {
+    start: float,
+    end: float,
+    factor: float,
+}
+
 // A frame of the strip, covering `start` to `end` seconds.
 export struct EditThumb {
     start: float,
@@ -26,12 +42,10 @@ export struct EditThumb {
     image: image,
 }
 
-// A cut that lands elsewhere than where it was put (when cuts can only land on keyframes): asked for at
-// `from`, really at `at`. `extra`: more is kept than asked for, else a little less.
-export struct EditMark {
-    from: float,
-    at: float,
-    extra: bool,
+// A mark of the time ruler along the top of the strip: `label` is empty for a small one.
+export struct EditTick {
+    t: float,
+    label: string,
 }
 
 // Something the check after exporting found. `kind`: 0 the length differs (a is the length, b
@@ -54,16 +68,26 @@ export global VideoEditState {
     in property <float> view-start;
     in property <float> view-end: 1;
     in property <[EditSegment]> segments;
-    in property <[float]> keyframes;
     in property <[EditThumb]> thumbs;
-    in property <[EditMark]> marks;
-    in property <bool> has-selection;
-    // How many parts are chosen.
-    in property <int> selected-count;
+    // The audio waveform under the strip, as bars across its view, each 0 to 1 high (as loud as
+    // the parts turned down or up make it; -1 in a muted part).
+    in property <[float]> wave-bars;
+    in property <float> wave-buckets;
+    // The range dragged on the strip, in seconds; below 0 when there is none.
+    in property <[EditTick]> ticks;
+    in property <float> range-start: -1;
+    in property <float> range-end: -1;
+    // What the tools over the strip act on: the dragged range, else the chosen parts when they
+    // lie side by side (-1: none).
+    in property <float> tool-start: -1;
+    in property <float> tool-end: -1;
+    // The parts played faster or slower, and the speed of the dragged range (1: as it is; 0 when
+    // the range holds parts of several speeds).
+    in property <[SpeedPart]> speeds;
+    in property <float> range-speed: 1;
     // The in-point set with I, in seconds; below 0 when none is set.
     in property <float> mark-in: -1;
-    // How many separate parts are kept, and where the output is cut (a short text).
-    in property <int> kept-count;
+    // Where the output is cut (a short text).
     in property <string> cut-points;
     // The in-point as a time.
     in property <string> mark-in-text;
@@ -72,9 +96,16 @@ export global VideoEditState {
     in property <bool> can-redo;
     // Something is removed: there is a cut to export.
     in property <bool> modified;
+    // Something to export: a cut, or a sound that differs from the original.
+    in property <bool> changed;
     in property <bool> previewing;
+    // Shift+Space plays the video as it was.
+    in property <bool> playing-original;
+    // The player plays (the result when previewing, the dragged range, or the original).
+    in property <bool> playing;
+    in property <bool> range-playing;
     in property <string> kept-length;
-    // The length the export will really have (cuts at keyframes move it a little).
+    // The length the export will really have.
     in property <string> result-length;
     in property <string> full-length;
     // 0 reading the file, 1 ready, 2 the file could not be read, 3 no ffmpeg, 4 ffmpeg too old.
@@ -82,27 +113,85 @@ export global VideoEditState {
     // A technical detail for states 2 and 4 and for a failed export (ffmpeg's words, untranslated).
     in property <string> detail;
     in property <string> ffmpeg-path;
+    // The computer's system: 0 macOS, 1 Windows, 2 Linux and the others (for the steps that
+    // install ffmpeg).
+    in property <int> os;
 
     // The export sheet.
     in property <bool> sheet-open;
-    // How the export is made, chosen by itself: 0 copy with cuts at keyframes, 1 copy with only
-    // the moments around the cuts made again, 2 everything made again (advanced option).
+    // How the export is made, chosen by itself: 0 the picture copied as it is (nothing needs
+    // making again, or this ffmpeg cannot: `cuts-move`), 1 only the moments around the cuts made
+    // again, 2 everything made again (the advanced option, or a video that cannot be copied in
+    // pieces: `reencode-why`).
     in property <int> precision;
+    // Copied although a cut needs making again (this ffmpeg cannot): the cuts move a little.
+    in property <bool> cuts-move;
+    // Why the whole video is made again when it was not asked for: 0 it was asked for (or it is
+    // not), 1 its picture is not H.264 (`codec`), 2 interlaced, 3 Dolby Vision, 4 mirrored, 5 how
+    // its picture is stored, 6 this ffmpeg cannot copy it in pieces.
+    in property <int> reencode-why;
+    in property <string> codec;
     // The advanced option to make the whole video again is on.
     in property <bool> reencode-all;
-    in property <bool> smart-ok;
+    // The picture's quality (0 as it is, 1 high, 2 standard, 3 small), the height it is scaled
+    // down to (0: as it is) and the source's own height.
+    in property <int> quality;
+    in property <int> height;
+    in property <int> src-height;
+    // Leave the location tags (GPS) out of the result.
+    in property <bool> strip-location;
+    // The video says where it was recorded: only then is leaving that out offered.
+    in property <bool> has-location;
     in property <bool> exact-ok;
     // Estimates per precision, MB and seconds.
     in property <[float]> est-mb: [0, 0, 0];
     in property <[float]> est-secs: [0, 0, 0];
-    // Removed parts too short to cut at keyframes (they stay in fast mode).
-    in property <int> merged;
     in property <string> out-name;
+    // Where the new file goes (More options): 0 the original's folder, 1 the one used last
+    // time (`last-dir`, empty when there is none), 2 one chosen now; the folder itself.
+    in property <int> dest-kind;
+    in property <string> dest-dir;
+    in property <string> last-dir;
+    // Its name in the field, without the extension, and the extension after it; a name was
+    // typed; that name is taken (a number is added); 1 the folder is not there, 2 it cannot be
+    // written to, 3 the name cannot be a file name.
+    in property <string> out-stem;
+    in property <string> out-ext;
+    in property <bool> out-named;
+    in property <bool> out-taken;
+    in property <int> out-problem;
+    // After an export that went well the original moves to `move-dir`.
+    in property <bool> move-on;
+    in property <string> move-dir;
+    callback set-dest(int);
+    callback browse-dest();
+    callback set-out-stem(string);
+    callback set-move(bool);
+    callback browse-move();
+    // The question before the original moves: what moves, from and to.
+    // The move of the original is asked about first (off: it moves at once).
+    in property <bool> move-ask: true;
+    // The original goes to the trash instead (the sheet's second choice), and the new file is
+    // opened after an export.
+    in property <bool> trash-on;
+    callback set-trash(bool);
+    in property <bool> open-new: true;
+    callback set-open-result(bool);
+    callback set-move-ask(bool);
+    // In the question: another folder for the original.
+    callback move-change();
+    in property <bool> move-confirm-open;
+    in property <string> move-from;
+    in property <string> move-to;
+    callback move-yes();
+    callback move-no();
     // 0 idle, 1 exporting, 2 done, 3 done with a warning, 4 failed, 5 cancelled.
     in property <int> job;
     // Why it failed: 0 ffmpeg said so (see detail), 1 no space, 2 the folder is read only,
     // 3 too many parts, 4 nothing kept, 5 no ffmpeg.
     in property <int> job-error;
+    // Why the edit could not be written next to the video (empty while it is saved).
+    in property <string> save-error;
     in property <int> max-parts: 40;
     in property <float> progress;
     // What the check after exporting found (job 3).
@@ -117,40 +206,79 @@ export global VideoEditState {
 
     callback close();
     callback split();
+    callback split-range();
     callback toggle-selected();
-    // Sets the chosen parts to used, or to unused (the toggle of the band).
-    callback use-part();
-    callback skip-part();
-    callback keep-only();
-    callback invert();
-    callback start-here();
-    callback end-here();
-    callback prev-keyframe();
-    callback next-keyframe();
+    // The dragged range plays at this speed (1 puts it back); a click on a part's band chooses it.
+    callback set-speed(float);
+    callback pick-speed(int);
+    // One frame back or on.
+    callback prev-frame();
+    callback next-frame();
     callback undo();
     callback redo();
     callback preview();
     // Zoom by `factor` around the moment at `anchor` (0 to 1 across the strip).
     callback zoom(float, float);
+    // The zoom slider: where it is (0 the whole video, 1 the narrowest view, a log scale), and
+    // a new place for it (the playhead keeps its place in the view).
+    in property <float> zoom-level;
+    // How far the minus and plus buttons move it: a 1.5 times wider or narrower view.
+    in property <float> zoom-step: 0.1;
+    callback zoom-to(float);
     // Move the view by this fraction of its width.
     callback scroll(float);
     // Pressed on the strip at this second. The second value is 0 for a plain press (choose the
     // part there and go there), 1 with Ctrl or Command (add it to the choice or take it out),
     // 2 with Shift (choose everything from the last one chosen).
     callback pick(float, int);
+    // A double click below the ruler: goes there and plays the result from it.
+    callback play-at(float);
+    // The time ruler: pressed, and let go (the playhead follows the pointer between).
+    callback ruler-press(float);
+    callback ruler-release(float);
     // Dragged along the strip.
     callback scrub(float);
+    // A range dragged on the strip, from this second to that one (either way round). One of its
+    // edges (1 the start, 2 the end) dragged to this second. The drag was let go: the playhead
+    // goes to the start of the range, whichever way it was dragged.
+    callback range(float, float);
+    callback range-edge(int, float);
+    // An edge (1 the start, 2 the end) was pressed: what follows (a drag, or a click alone) is
+    // that edge's, so letting go never counts as a new range.
+    callback range-edge-pressed(int);
+    callback range-done();
+    // The ends of the picture's lane: where the video starts and ends once its trimmed ends
+    // are left out (seconds), and the drag of one of them (1 the start, 2 the end) to trim it:
+    // pressed, at this second, let go (one undo step).
+    in property <float> trim-start: 0;
+    in property <float> trim-end: 1;
+    callback trim-press(int);
+    callback trim-drag(float);
+    callback trim-done();
+    // Plays the dragged range with the picture as it is, from its start to its end.
+    callback play-range();
+    // The view's left edge moved to this second (the bar under the strip).
+    callback view-to(float);
     callback strip-resized(length, length);
+    // The picture's height wanted by the divider in the strip (0: the default split), and the
+    // divider being let go, to remember it.
+    in-out property <length> picture-pref: 0px;
+    callback split-saved(length);
+    // The width of the track headers' column the user wants (0: the default), and the border
+    // being let go, to remember it.
+    in-out property <length> head-pref: 0px;
+    callback head-saved(length);
     callback open-sheet();
     callback close-sheet();
     callback set-reencode-all(bool);
+    callback set-export-look(int, int);
+    callback set-strip-location(bool);
     callback export();
     callback cancel();
     callback reveal();
     callback open-result();
     callback set-ffmpeg-path(string);
     callback browse-ffmpeg();
-    callback retry();
 }
 
 // A tool of the band: an icon with its name in the tip.
@@ -160,16 +288,116 @@ component Tool inherits RoundIconButton {
     tint: Theme.text-soft;
 }
 
+// The strip's zoom between its minus and plus buttons: a short track and a knob, like the
+// thumbnail size of a folder's toolbar (listtoolbar.slint) but without steps. Pressed or dragged,
+// it zooms at once; the keys stay with the editor.
+component ZoomSlider inherits Rectangle {
+    in property <float> value;
+    in property <string> label;
+    callback picked(float);
+    property <length> inset: 8px;
+    property <length> span: root.width - 2 * root.inset;
+    width: 96px;
+    height: 34px;
+    function pick-at(x: length) {
+        root.picked(clamp((x - root.inset) / max(1px, root.span), 0, 1));
+    }
+    Rectangle {
+        x: root.inset;
+        y: (parent.height - self.height) / 2;
+        width: root.span;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.outline-strong;
+    }
+    Rectangle {
+        x: root.inset;
+        y: (parent.height - self.height) / 2;
+        width: root.span * clamp(root.value, 0, 1);
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.text-muted;
+    }
+    Rectangle {
+        x: root.inset + root.span * clamp(root.value, 0, 1) - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: ta.has-hover || ta.pressed ? Theme.text : Theme.text-soft;
+    }
+    ta := ClickArea {
+        accessible-role: slider;
+        accessible-label: root.label;
+        accessible-value: round(root.value * 100);
+        accessible-value-minimum: 0;
+        accessible-value-maximum: 100;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.pick-at(self.mouse-x);
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                KeyFocus.focus();
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.pick-at(self.mouse-x);
+            }
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.label;
+    }
+}
+
 component ToolDivider inherits Rectangle {
     width: 1px;
     height: 20px;
     background: Theme.divider;
 }
 
+// A choice of a few, as a small pill: filled when it is the one.
+component ChipChoice inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> on;
+    callback clicked;
+    width: chip-text.preferred-width + 24px;
+    height: 28px;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: root.on ? Theme.accent-fill : Theme.outline;
+    background: root.on ? Theme.accent-fill : chip-ta.has-hover ? Theme.hover-strong : transparent;
+    chip-text := Text {
+        text: root.text;
+        color: root.on ? Theme.on-accent : Theme.text;
+        font-size: Theme.font-small;
+    }
+    chip-ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.text;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: chip-ta.has-hover && root.tip != "";
+        pressed: chip-ta.pressed;
+        text: root.tip;
+    }
+}
+
 // The one advanced choice of the export sheet: a check box with a plain explanation.
 component AdvancedRow inherits Rectangle {
     in property <string> title;
     in property <string> explain;
+    // A line of its own under the words (a folder's path), and a button after it.
+    in property <string> path;
+    in property <string> action;
+    callback acted;
     in property <bool> checked;
     callback toggled;
     height: col.preferred-height + 16px;
@@ -180,7 +408,7 @@ component AdvancedRow inherits Rectangle {
         y: 12px;
         width: 18px;
         height: 18px;
-        border-radius: 4px;
+        border-radius: Theme.radius-tiny;
         border-width: root.checked ? 0px : 1.5px;
         border-color: Theme.outline-strong;
         background: root.checked ? Theme.accent-fill : transparent;
@@ -199,7 +427,7 @@ component AdvancedRow inherits Rectangle {
             text: root.title;
             color: Theme.text;
             font-size: Theme.font-body;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
         }
         Text {
             text: root.explain;
@@ -207,6 +435,26 @@ component AdvancedRow inherits Rectangle {
             font-size: Theme.font-small;
             width: root.width - 52px;
             wrap: word-wrap;
+        }
+        if root.path != "": Text {
+            text: root.path;
+            color: Theme.text;
+            font-size: Theme.font-small;
+            font-weight: Theme.weight-medium;
+            width: root.width - 52px;
+            wrap: word-wrap;
+        }
+        if root.action != "": HorizontalLayout {
+            alignment: start;
+            padding-top: 2px;
+            PillButton {
+                text: root.action;
+                pill-height: 26px;
+                pad: 16px;
+                clicked => {
+                    root.acted();
+                }
+            }
         }
     }
     ta := ClickArea {
@@ -217,108 +465,18 @@ component AdvancedRow inherits Rectangle {
     }
 }
 
-// One side of the used / unused switch.
-component PartSide inherits Rectangle {
-    in property <string> text;
-    in property <image> icon;
-    in property <bool> on;
-    in property <bool> enabled: true;
-    // The fill when this side is the chosen one.
-    in property <color> fill;
-    in property <color> ink;
-    callback clicked <=> ta.clicked;
-    width: row.preferred-width + 24px;
-    border-radius: self.height / 2;
-    background: root.on ? root.fill : root.enabled && ta.has-hover ? Theme.hover-strong : transparent;
-    row := HorizontalLayout {
-        alignment: center;
-        spacing: 5px;
-        Icon {
-            source: root.icon;
-            size: 16px;
-            y: (parent.height - 16px) / 2;
-            colorize: root.on ? root.ink : Theme.text-muted;
-        }
-        Text {
-            text: root.text;
-            color: root.on ? root.ink : Theme.text-muted;
-            font-size: Theme.font-label;
-            font-weight: root.on ? 600 : 400;
-            vertical-alignment: center;
-        }
-    }
-    ta := ClickArea {
-        enabled: root.enabled;
-        accessible-role: button;
-        accessible-label: root.text;
-    }
+// Small print of a panel, wrapped.
+component Note inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-small;
+    wrap: word-wrap;
 }
 
-// Whether the chosen part ends up in the copy. The used side is the accent, as the kept parts of
-// the strip are; the unused side is dark, as the dimmed parts of the strip are.
-component PartToggle inherits Rectangle {
-    in property <bool> enabled: true;
-    in property <bool> used: true;
-    callback use-part;
-    callback skip-part;
-    height: 30px;
-    width: row.preferred-width + 4px;
-    border-radius: self.height / 2;
-    border-width: 1px;
-    border-color: Theme.outline;
-    opacity: root.enabled ? 1 : 0.45;
-    row := HorizontalLayout {
-        padding: 2px;
-        spacing: 2px;
-        PartSide {
-            text: @tr("Use");
-            icon: Icons.check;
-            on: root.used && root.enabled;
-            enabled: root.enabled;
-            fill: Theme.accent-fill;
-            ink: Theme.on-accent;
-            clicked => {
-                root.use-part();
-            }
-        }
-        PartSide {
-            text: @tr("Do not use");
-            icon: Icons.close;
-            on: !root.used && root.enabled;
-            enabled: root.enabled;
-            fill: Theme.chip-selected;
-            ink: Theme.chip-selected-text;
-            clicked => {
-                root.skip-part();
-            }
-        }
-    }
-}
-
-// A label on a part of the strip, on a small dark or accent plate so it reads over any picture.
-component PartLabel inherits Rectangle {
-    in property <string> text;
-    in property <bool> used;
-    height: 18px;
-    width: label.preferred-width + 14px;
-    border-radius: 9px;
-    background: root.used ? Theme.accent : #000000b8;
-    label := Text {
-        text: root.text;
-        color: root.used ? Theme.on-accent-bright : Theme.over-fg;
-        font-size: Theme.font-caption;
-        font-weight: 600;
-        vertical-alignment: center;
-        horizontal-alignment: center;
-    }
-}
-
-// The sheet over the band's right end: how exact the cuts are, then progress and the result.
-component ExportSheet inherits PopupSurface {
-    callback focus-keys;
-    width: 384px;
-    height: body.preferred-height;
-    drop-shadow-offset-y: 6px;
+// The sheet over the band's right end: how the export is made and why, then its progress and result.
+component ExportSheet inherits Inspector {
+    pad: Theme.gap-xl;
+    gap: Theme.gap-m;
+    width: 440px;
 
     function size-text(mb: float) -> string {
         if mb < 1 {
@@ -341,8 +499,13 @@ component ExportSheet inherits PopupSurface {
     function estimate(i: int) -> string {
         return @tr("{0}, {1}", root.size-text(VideoEditState.est-mb[i]), root.time-text(VideoEditState.est-secs[i]));
     }
-    // The advanced option, folded away until asked for (or while it is on).
+    // The advanced options, folded away until asked for (or while one is on).
     property <bool> more-open;
+    property <bool> more: root.more-open || (VideoEditState.has-location && VideoEditState.strip-location) || VideoEditState.dest-kind != 0 || VideoEditState.out-named || VideoEditState.move-on || VideoEditState.trash-on || VideoEditState.out-problem != 0;
+    // The settings are shown (nothing exported yet, or it failed or was stopped); the file is
+    // made.
+    property <bool> asking: VideoEditState.job == 0 || VideoEditState.job >= 4;
+    property <bool> done: VideoEditState.job == 2 || VideoEditState.job == 3;
     function problem-text(p: ExportProblem) -> string {
         if p.kind == 0 {
             return @tr("It is {0} long instead of the planned {1}.", p.a, p.b);
@@ -374,233 +537,421 @@ component ExportSheet inherits PopupSurface {
         return @tr("A track of the original is missing.");
     }
 
-    // Swallows clicks so they do not reach the video.
-    BlockArea { }
+    Text {
+        text: VideoEditState.job == 1 ? @tr("Exporting") : root.done ? @tr("Exported") : @tr("Export settings");
+        color: Theme.text;
+        font-size: Theme.font-title;
+        font-weight: 600;
+    }
 
-    body := VerticalLayout {
-        padding: 16px;
-        spacing: Theme.gap-m;
-
+    // ---- what is kept ----
+    if root.asking: VerticalLayout {
+        spacing: 2px;
         Text {
-            text: VideoEditState.job == 1 ? @tr("Writing the copy") : VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Copy written") : @tr("Write a copy");
+            text: VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.result-length, VideoEditState.full-length) : @tr("Length: {0}", VideoEditState.result-length);
             color: Theme.text;
             font-size: Theme.font-lead;
+            font-weight: Theme.weight-medium;
+        }
+        Text {
+            text: root.estimate(VideoEditState.precision);
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+        }
+    }
+
+    // ---- the picture's quality and size ----
+    if root.asking: VerticalLayout {
+        spacing: Theme.gap-xs;
+        Text {
+            text: @tr("Quality");
+            color: Theme.text;
+            font-size: Theme.font-body;
             font-weight: 600;
         }
-
-        // ---- what is kept ----
-        if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
-            spacing: 2px;
-            Text {
-                text: @tr("Using {0} part, {1} in all" | "Using {0} parts, {1} in all" % VideoEditState.kept-count, VideoEditState.kept-count, VideoEditState.result-length);
-                color: Theme.text;
-                font-size: Theme.font-body;
+        HorizontalLayout {
+            spacing: Theme.gap-xs;
+            alignment: start;
+            ChipChoice {
+                text: @tr("As it is");
+                tip: @tr("The picture is not changed. It is copied when it can be, which is fast.");
+                on: VideoEditState.quality == 0;
+                clicked => {
+                    VideoEditState.set-export-look(0, VideoEditState.height);
+                }
             }
-            if VideoEditState.cut-points != "": Text {
-                text: @tr("Cut at {0}", VideoEditState.cut-points);
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                width: root.width - 32px;
-                wrap: word-wrap;
+            ChipChoice {
+                text: @tr("High");
+                tip: @tr("The whole video is made again, very close to the original. Big files.");
+                on: VideoEditState.quality == 1;
+                clicked => {
+                    VideoEditState.set-export-look(1, VideoEditState.height);
+                }
+            }
+            ChipChoice {
+                text: @tr("Standard");
+                tip: @tr("The whole video is made again. Looks fine, about half the size.");
+                on: VideoEditState.quality == 2;
+                clicked => {
+                    VideoEditState.set-export-look(2, VideoEditState.height);
+                }
+            }
+            ChipChoice {
+                text: @tr("Small");
+                tip: @tr("The whole video is made again. Small files, for sharing or slow connections.");
+                on: VideoEditState.quality == 3;
+                clicked => {
+                    VideoEditState.set-export-look(3, VideoEditState.height);
+                }
             }
         }
-
-        // ---- how it is made: decided by itself, said in one line ----
-        if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
-            spacing: 2px;
-            Text {
-                text: VideoEditState.precision == 1 ? @tr("The picture is copied as it is. Only the moments around cuts that miss a keyframe are made again.")
-                    : VideoEditState.precision == 2 ? @tr("The whole video is made again. It takes longer, and the picture changes slightly.")
-                    : @tr("The picture is copied as it is. The cuts move a little, to the nearest keyframes.");
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                width: root.width - 32px;
-                wrap: word-wrap;
+        if VideoEditState.src-height > 480: Text {
+            text: @tr("Size");
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: 600;
+        }
+        if VideoEditState.src-height > 480: HorizontalLayout {
+            spacing: Theme.gap-xs;
+            alignment: start;
+            ChipChoice {
+                text: @tr("As it is ({0} px)", VideoEditState.src-height);
+                on: VideoEditState.height == 0;
+                clicked => {
+                    VideoEditState.set-export-look(VideoEditState.quality, 0);
+                }
             }
-            Text {
-                text: root.estimate(VideoEditState.precision);
-                color: Theme.text-faint;
-                font-size: Theme.font-small;
+            if VideoEditState.src-height > 1080: ChipChoice {
+                text: "1080p";
+                on: VideoEditState.height == 1080;
+                clicked => {
+                    VideoEditState.set-export-look(VideoEditState.quality, 1080);
+                }
+            }
+            if VideoEditState.src-height > 720: ChipChoice {
+                text: "720p";
+                on: VideoEditState.height == 720;
+                clicked => {
+                    VideoEditState.set-export-look(VideoEditState.quality, 720);
+                }
+            }
+            if VideoEditState.src-height > 480: ChipChoice {
+                text: "480p";
+                on: VideoEditState.height == 480;
+                clicked => {
+                    VideoEditState.set-export-look(VideoEditState.quality, 480);
+                }
             }
         }
-        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision == 0 && VideoEditState.merged > 0: Text {
-            text: @tr("{0} of the unused parts are shorter than the distance between keyframes and stay in.", VideoEditState.merged);
+        Note {
+            text: VideoEditState.precision == 2 && (VideoEditState.quality != 0 || VideoEditState.height > 0 || VideoEditState.reencode-all) ? @tr("The whole video is made again. It takes longer.")
+                : VideoEditState.precision == 0 && VideoEditState.cuts-move ? @tr("The picture is copied as it is. This ffmpeg cannot make parts of it again, so the cuts may move a little.")
+                : VideoEditState.precision == 0 ? @tr("The picture is copied as it is.")
+                : VideoEditState.precision == 1 ? @tr("Only the parts around the cuts are made again, the rest is copied.")
+                : @tr("The whole video is made again here (a transition, a change of speed or its format needs it). It takes longer.");
+            font-size: Theme.font-label;
+            width: root.width - 2 * Theme.gap-xl;
+        }
+    }
+    if root.asking: Text {
+        text: VideoEditState.dest-kind == 0 ? @tr("A copy is written as {0} next to the original. The original is never changed or overwritten.", VideoEditState.out-name)
+            : @tr("A copy is written as {0} in {1}. The original is never changed or overwritten.", VideoEditState.out-name, VideoEditState.dest-dir);
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        width: root.width - 2 * Theme.gap-xl;
+        wrap: word-wrap;
+    }
+    // The one real tradeoff, kept out of the way.
+    if root.asking && !root.more: Rectangle {
+        height: 20px;
+        Text {
+            x: 0;
+            text: @tr("More options");
+            color: more-ta.has-hover ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+        }
+        more-ta := ClickArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                root.more-open = true;
+            }
+        }
+    }
+    // ---- where it goes and its name ----
+    if root.asking && root.more: VerticalLayout {
+        spacing: Theme.gap-xs;
+        Text {
+            text: @tr("Save to");
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: Theme.weight-medium;
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-xs;
+            alignment: start;
+            ChipChoice {
+                text: @tr("Same folder as the original");
+                on: VideoEditState.dest-kind == 0;
+                clicked => {
+                    VideoEditState.set-dest(0);
+                }
+            }
+            if VideoEditState.last-dir != "": ChipChoice {
+                text: @tr("The last folder");
+                tip: VideoEditState.last-dir;
+                on: VideoEditState.dest-kind == 1;
+                clicked => {
+                    VideoEditState.set-dest(1);
+                }
+            }
+            ChipChoice {
+                text: @tr("Choose…");
+                on: VideoEditState.dest-kind == 2;
+                clicked => {
+                    VideoEditState.browse-dest();
+                }
+            }
+        }
+        if VideoEditState.dest-kind != 0 || VideoEditState.out-problem == 1 || VideoEditState.out-problem == 2: Note {
+            text: VideoEditState.out-problem == 1 ? @tr("{0} is not there.", VideoEditState.dest-dir)
+                : VideoEditState.out-problem == 2 ? @tr("{0} cannot be written to. Choose another folder.", VideoEditState.dest-dir)
+                : VideoEditState.dest-dir;
+            color: VideoEditState.out-problem == 1 || VideoEditState.out-problem == 2 ? Theme.danger-text : Theme.text-muted;
+            width: root.width - 32px;
+        }
+        Text {
+            text: @tr("File name");
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: Theme.weight-medium;
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-xs;
+            height: 30px;
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: Theme.radius-control;
+                background: Theme.field;
+                border-width: 1px;
+                border-color: name-input.has-focus ? Theme.accent-ink : VideoEditState.out-problem == 3 ? Theme.danger-text : Theme.field-border;
+                name-input := CaretInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height;
+                    text: VideoEditState.out-stem;
+                    color: Theme.text;
+                    font-size: Theme.font-label;
+                    label: @tr("File name");
+                    selection-background-color: Theme.selection;
+                    selection-foreground-color: Theme.selection-text;
+                    edited => {
+                        VideoEditState.set-out-stem(self.text);
+                    }
+                    accepted => {
+                        VideoEditState.set-out-stem(self.text);
+                        KeyFocus.focus();
+                    }
+                }
+            }
+            Text {
+                text: VideoEditState.out-ext;
+                color: Theme.text-muted;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+            }
+        }
+        if VideoEditState.out-taken || VideoEditState.out-problem == 3: Note {
+            text: VideoEditState.out-problem == 3 ? @tr("This cannot be a file name.")
+                : @tr("A file with this name is there already: a number is added ({0}).", VideoEditState.out-name);
+            color: VideoEditState.out-problem == 3 ? Theme.danger-text : Theme.text-muted;
+            width: root.width - 32px;
+        }
+    }
+    if root.asking && root.more: AdvancedRow {
+        title: @tr("After exporting, move the original to another folder");
+        explain: VideoEditState.move-on ? @tr("With its edit. Asked first, and only when the export went well. Nothing is replaced there.")
+            : @tr("Only the original video moves (with its edit), once the export went well. You are asked first.");
+        path: VideoEditState.move-on ? VideoEditState.move-dir : "";
+        action: VideoEditState.move-on ? @tr("Another folder…") : "";
+        checked: VideoEditState.move-on;
+        toggled => {
+            VideoEditState.set-move(!VideoEditState.move-on);
+        }
+        acted => {
+            VideoEditState.browse-move();
+        }
+    }
+    if root.asking && root.more: AdvancedRow {
+        title: @tr("After exporting, move the original to the trash");
+        explain: @tr("Only the original video goes to the trash (it can be put back from there), once the export went well. You are asked first.");
+        checked: VideoEditState.trash-on;
+        toggled => {
+            VideoEditState.set-trash(!VideoEditState.trash-on);
+        }
+    }
+    if root.asking && root.more: AdvancedRow {
+        title: @tr("Open the new file after exporting");
+        explain: @tr("The edited video opens in a tab of its own, to watch it at once. Turn it off to go on with the original.");
+        checked: VideoEditState.open-new;
+        toggled => {
+            VideoEditState.set-open-result(!VideoEditState.open-new);
+        }
+    }
+    if root.asking && root.more && (VideoEditState.move-on || VideoEditState.trash-on): AdvancedRow {
+        title: @tr("Ask before moving the original");
+        explain: @tr("A window shows where it goes and lets you change the folder. Turned off, the original moves at once.");
+        checked: VideoEditState.move-ask;
+        toggled => {
+            VideoEditState.set-move-ask(!VideoEditState.move-ask);
+        }
+    }
+    if root.asking && root.more && VideoEditState.has-location: AdvancedRow {
+        title: @tr("Remove location info (GPS) from the result");
+        explain: @tr("Where the video was recorded is not written into the new file. The original keeps it.");
+        checked: VideoEditState.strip-location;
+        toggled => {
+            VideoEditState.set-strip-location(!VideoEditState.strip-location);
+        }
+    }
+    // ---- what went wrong last time ----
+    if VideoEditState.job == 4: VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: VideoEditState.job-error == 1 ? @tr("There is not enough free space in the folder.")
+                : VideoEditState.job-error == 2 ? @tr("The folder cannot be written to.")
+                : VideoEditState.job-error == 3 ? @tr("There are too many parts. Up to {0} kept parts can be exported.", VideoEditState.max-parts)
+                : VideoEditState.job-error == 4 ? @tr("Nothing is kept.")
+                : VideoEditState.job-error == 5 ? @tr("ffmpeg was not found.")
+                : VideoEditState.job-error == 6 ? @tr("A video placed over the picture is missing: {0}", VideoEditState.detail)
+                : VideoEditState.job-error == 7 ? @tr("A sound file of the edit is missing: {0}. Put it back or delete its clip.", VideoEditState.detail)
+                : VideoEditState.job-error == 8 ? @tr("{0} masks were made by a newer vuna and cannot be drawn here. Export with that version.", VideoEditState.detail)
+                : @tr("The export failed. No file was made, and the original is unchanged.");
+            color: Theme.danger-text;
+            font-size: Theme.font-small;
+            width: root.width - 32px;
+            wrap: word-wrap;
+        }
+        if VideoEditState.detail != "" && VideoEditState.job-error == 0: Text {
+            text: VideoEditState.detail;
+            color: Theme.text-faint;
+            font-size: Theme.font-caption;
+            width: root.width - 32px;
+            wrap: word-wrap;
+            max-height: 48px;
+            overflow: elide;
+        }
+    }
+    if VideoEditState.job == 5: Text {
+        text: @tr("The export was stopped. No file was made.");
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+    }
+
+    // ---- exporting ----
+    if VideoEditState.job == 1: VerticalLayout {
+        spacing: Theme.gap-s;
+        Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.well;
+            clip: true;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(VideoEditState.progress, 0, 1);
+                border-radius: 3px;
+                background: Theme.accent-ink;
+                animate width { duration: Theme.quick; }
+            }
+        }
+        Text {
+            text: @tr("{0}%", round(clamp(VideoEditState.progress, 0, 1) * 100));
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+        }
+    }
+
+    // ---- done ----
+    if root.done: VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: VideoEditState.out-name;
+            color: Theme.text;
+            font-size: Theme.font-body;
+            overflow: elide;
+        }
+        if VideoEditState.job == 3: Text {
+            text: @tr("The check after exporting found something unusual. Play it once to make sure.");
             color: Theme.star-ink;
             font-size: Theme.font-small;
             width: root.width - 32px;
             wrap: word-wrap;
         }
-        if VideoEditState.job == 0 || VideoEditState.job >= 4: Text {
-            text: @tr("A copy is written as {0} next to the original. The original is never changed or overwritten.", VideoEditState.out-name);
-            color: Theme.text;
-            font-size: Theme.font-small;
+        // Empty unless the check found something (job 3).
+        for p in VideoEditState.problems: Note {
+            text: root.problem-text(p);
+            width: root.width - 32px;
+        }
+        if VideoEditState.job == 3 && VideoEditState.detail != "": Text {
+            text: VideoEditState.detail;
+            color: Theme.text-faint;
+            font-size: Theme.font-caption;
             width: root.width - 32px;
             wrap: word-wrap;
         }
-        // The one real tradeoff, kept out of the way.
-        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.exact-ok && !root.more-open && !VideoEditState.reencode-all: Rectangle {
-            height: 20px;
-            Text {
-                x: 0;
-                text: @tr("More options");
-                color: more-ta.has-hover ? Theme.text : Theme.text-muted;
-                font-size: Theme.font-small;
-                vertical-alignment: center;
-            }
-            more-ta := ClickArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => {
-                    root.more-open = true;
-                }
-            }
-        }
-        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.exact-ok && (root.more-open || VideoEditState.reencode-all): AdvancedRow {
-            title: @tr("Make the whole video again");
-            explain: @tr("Cuts land exactly where you put them, even in a video that cannot be copied. It takes longer, and the picture changes slightly.");
-            checked: VideoEditState.reencode-all;
-            toggled => {
-                VideoEditState.set-reencode-all(!VideoEditState.reencode-all);
-            }
-        }
-        // ---- what went wrong last time ----
-        if VideoEditState.job == 4: VerticalLayout {
-            spacing: 2px;
-            Text {
-                text: VideoEditState.job-error == 1 ? @tr("There is not enough free space in the folder.")
-                    : VideoEditState.job-error == 2 ? @tr("The folder cannot be written to.")
-                    : VideoEditState.job-error == 3 ? @tr("There are too many parts. Up to {0} kept parts can be exported.", VideoEditState.max-parts)
-                    : VideoEditState.job-error == 4 ? @tr("Nothing is kept.")
-                    : VideoEditState.job-error == 5 ? @tr("ffmpeg was not found.")
-                    : @tr("The export failed. No file was made, and the original is unchanged.");
-                color: Theme.danger-text;
-                font-size: Theme.font-small;
-                width: root.width - 32px;
-                wrap: word-wrap;
-            }
-            if VideoEditState.detail != "" && VideoEditState.job-error == 0: Text {
-                text: VideoEditState.detail;
-                color: Theme.text-faint;
-                font-size: Theme.font-caption;
-                width: root.width - 32px;
-                wrap: word-wrap;
-                max-height: 48px;
-                overflow: elide;
-            }
-        }
-        if VideoEditState.job == 5: Text {
-            text: @tr("The export was stopped. No file was made.");
-            color: Theme.text-muted;
-            font-size: Theme.font-small;
-        }
+    }
 
-        // ---- exporting ----
-        if VideoEditState.job == 1: VerticalLayout {
-            spacing: Theme.gap-s;
-            Rectangle {
-                height: 6px;
-                border-radius: 3px;
-                background: Theme.well;
-                clip: true;
-                Rectangle {
-                    x: 0;
-                    width: parent.width * clamp(VideoEditState.progress, 0, 1);
-                    border-radius: 3px;
-                    background: Theme.accent-ink;
-                    animate width { duration: Theme.quick; }
-                }
-            }
-            Text {
-                text: @tr("{0}%", round(clamp(VideoEditState.progress, 0, 1) * 100));
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
+    HorizontalLayout {
+        padding-top: Theme.gap-s;
+        spacing: Theme.gap-m;
+        alignment: end;
+        if root.done: PillButton {
+            text: @tr("Show in folder");
+            pill-height: 32px;
+            pad: 28px;
+            clicked => {
+                VideoEditState.reveal();
+                KeyFocus.focus();
             }
         }
-
-        // ---- done ----
-        if VideoEditState.job == 2 || VideoEditState.job == 3: VerticalLayout {
-            spacing: 2px;
-            Text {
-                text: VideoEditState.out-name;
-                color: Theme.text;
-                font-size: Theme.font-body;
-                overflow: elide;
-            }
-            if VideoEditState.job == 3: Text {
-                text: @tr("The check after exporting found something unusual. Play it once to make sure.");
-                color: Theme.star-ink;
-                font-size: Theme.font-small;
-                width: root.width - 32px;
-                wrap: word-wrap;
-            }
-            // Empty unless the check found something (job 3).
-            for p in VideoEditState.problems: Text {
-                text: root.problem-text(p);
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                width: root.width - 32px;
-                wrap: word-wrap;
-            }
-            if VideoEditState.job == 3 && VideoEditState.detail != "": Text {
-                text: VideoEditState.detail;
-                color: Theme.text-faint;
-                font-size: Theme.font-caption;
-                width: root.width - 32px;
-                wrap: word-wrap;
+        if root.done: PillButton {
+            text: @tr("Open");
+            pill-height: 32px;
+            pad: 28px;
+            clicked => {
+                VideoEditState.open-result();
+                KeyFocus.focus();
             }
         }
-
-        HorizontalLayout {
-            padding-top: Theme.gap-s;
-            spacing: Theme.gap-m;
-            alignment: end;
-            if VideoEditState.job == 2 || VideoEditState.job == 3: PillButton {
-                text: @tr("Show in folder");
-                pill-height: 32px;
-                pad: 28px;
-                clicked => {
-                    VideoEditState.reveal();
-                    root.focus-keys();
-                }
+        if VideoEditState.job != 1: PillButton {
+            kind: PillKind.ghost;
+            text: root.done ? @tr("Close") : @tr("Cancel");
+            pill-height: 32px;
+            pad: 28px;
+            clicked => {
+                VideoEditState.close-sheet();
+                KeyFocus.focus();
             }
-            if VideoEditState.job == 2 || VideoEditState.job == 3: PillButton {
-                text: @tr("Open");
-                pill-height: 32px;
-                pad: 28px;
-                clicked => {
-                    VideoEditState.open-result();
-                    root.focus-keys();
-                }
+        }
+        if VideoEditState.job == 1: PillButton {
+            text: @tr("Stop");
+            pill-height: 32px;
+            pad: 28px;
+            clicked => {
+                VideoEditState.cancel();
+                KeyFocus.focus();
             }
-            if VideoEditState.job != 1: PillButton {
-                kind: PillKind.ghost;
-                text: VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Close") : @tr("Cancel");
-                pill-height: 32px;
-                pad: 28px;
-                clicked => {
-                    VideoEditState.close-sheet();
-                    root.focus-keys();
-                }
-            }
-            if VideoEditState.job == 1: PillButton {
-                text: @tr("Stop");
-                pill-height: 32px;
-                pad: 28px;
-                clicked => {
-                    VideoEditState.cancel();
-                    root.focus-keys();
-                }
-            }
-            if VideoEditState.job == 0 || VideoEditState.job >= 4: PillButton {
-                kind: PillKind.filled;
-                text: @tr("Write the copy");
-                pill-height: 32px;
-                pad: 32px;
-                enabled: VideoEditState.modified && VideoEditState.ready;
-                dim-disabled: true;
-                clicked => {
-                    VideoEditState.export();
-                    root.focus-keys();
-                }
+        }
+        if root.asking: PillButton {
+            kind: PillKind.filled;
+            text: @tr("Export");
+            pill-height: 32px;
+            pad: 32px;
+            enabled: VideoEditState.changed && VideoEditState.ready && VideoEditState.out-problem == 0;
+            dim-disabled: true;
+            clicked => {
+                VideoEditState.export();
+                KeyFocus.focus();
             }
         }
     }
@@ -609,66 +960,131 @@ component ExportSheet inherits PopupSurface {
 // Closing the tab or the window of a running export, or quitting, asks first. The focus starts
 // on Keep exporting, and the stopping button ignores presses for a moment after the question
 // opens, so a held key or a double click cannot stop an export.
-export component ExportStopConfirm inherits ModalSheet {
-    property <bool> armed;
-    Timer {
-        interval: Theme.arm-delay;
-        running: true;
-        triggered => {
-            self.running = false;
-            root.armed = true;
-        }
-    }
-    open: true;
+export component ExportStopConfirm inherits ConfirmSheet {
     card-width: 440px;
-    card-margin: 48px;
-    content-height: col.preferred-height;
-    radius: Theme.radius-popup;
-    lift: 8px;
-    clip-content: false;
+    title: @tr("An export is running");
     close => {
         VideoEditState.stop-confirm-no();
     }
+    Text {
+        text: @tr("Closing stops the export.");
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end;
+        padding-top: Theme.gap-s;
+        spacing: Theme.gap-l;
+        PillButton {
+            font-weight: Theme.weight-medium;
+            dim-disabled: true;
+            text: @tr("Keep exporting");
+            focused: VideoEditState.stop-confirm-focus == 0;
+            clicked => {
+                VideoEditState.stop-confirm-no();
+            }
+        }
+        PillButton {
+            font-weight: Theme.weight-medium;
+            dim-disabled: true;
+            text: @tr("Stop and close");
+            focused: VideoEditState.stop-confirm-focus == 1;
+            enabled: root.armed;
+            clicked => {
+                VideoEditState.stop-confirm-yes();
+            }
+        }
+    }
+}
 
-    col := VerticalLayout {
-        padding: 24px;
-        padding-bottom: 20px;
-        spacing: Theme.gap-xl;
-        Text {
-            text: @tr("An export is running");
-            color: Theme.text;
-            font-size: Theme.font-title;
-            font-weight: 700;
-            wrap: word-wrap;
+// After an export that went well, before the original moves: exactly what goes where. The focus
+// starts on Keep it here, so Enter alone moves nothing.
+export component MoveOriginalConfirm inherits ConfirmSheet {
+    card-width: 480px;
+    title: VideoEditState.trash-on ? @tr("Move the original to the trash?") : @tr("Move the original?");
+    close => {
+        VideoEditState.move-no();
+    }
+    Text {
+        text: VideoEditState.trash-on ? @tr("The original video goes to the trash, and can be put back from there. The new file stays where it was made.")
+            : @tr("The original video moves, with its edit (its cuts and recordings). The new file stays where it was made. Nothing is deleted or replaced.");
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        wrap: word-wrap;
+    }
+    VerticalLayout {
+        spacing: Theme.gap-s;
+        VerticalLayout {
+            spacing: 1px;
+            Text {
+                text: @tr("From");
+                color: Theme.text-muted;
+                font-size: Theme.font-caption;
+            }
+            Text {
+                text: VideoEditState.move-from;
+                color: Theme.text;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
         }
-        Text {
-            text: @tr("Closing stops the export.");
-            color: Theme.text-muted;
-            font-size: Theme.font-label;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            alignment: end;
-            padding-top: 6px;
-            spacing: Theme.gap-l;
-            PillButton {
-                font-weight: 500;
-                dim-disabled: true;
-                text: @tr("Keep exporting");
-                focused: VideoEditState.stop-confirm-focus == 0;
-                clicked => {
-                    VideoEditState.stop-confirm-no();
+        if !VideoEditState.trash-on: VerticalLayout {
+            spacing: 1px;
+            Text {
+                text: @tr("To");
+                color: Theme.text-muted;
+                font-size: Theme.font-caption;
+            }
+            Text {
+                text: VideoEditState.move-to;
+                color: Theme.text;
+                font-size: Theme.font-small;
+                font-weight: Theme.weight-medium;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                padding-top: 2px;
+                PillButton {
+                    text: @tr("Choose another folder…");
+                    pill-height: 26px;
+                    pad: 16px;
+                    clicked => {
+                        VideoEditState.move-change();
+                    }
                 }
             }
-            PillButton {
-                font-weight: 500;
-                dim-disabled: true;
-                text: @tr("Stop and close");
-                focused: VideoEditState.stop-confirm-focus == 1;
-                enabled: root.armed;
-                clicked => {
-                    VideoEditState.stop-confirm-yes();
-                }
+        }
+    }
+    AdvancedRow {
+        title: @tr("Don't ask again");
+        explain: @tr("Next time the original moves at once, to the folder chosen on the export sheet. Ask again: turn it back on there.");
+        checked: !VideoEditState.move-ask;
+        toggled => {
+            VideoEditState.set-move-ask(!VideoEditState.move-ask);
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        padding-top: Theme.gap-s;
+        spacing: Theme.gap-l;
+        PillButton {
+            font-weight: Theme.weight-medium;
+            text: @tr("Keep it here");
+            focused: true;
+            clicked => {
+                VideoEditState.move-no();
+            }
+        }
+        PillButton {
+            kind: PillKind.filled;
+            font-weight: Theme.weight-medium;
+            dim-disabled: true;
+            text: VideoEditState.trash-on ? @tr("Move to the trash") : @tr("Move");
+            enabled: root.armed;
+            clicked => {
+                VideoEditState.move-yes();
             }
         }
     }
@@ -676,7 +1092,6 @@ export component ExportStopConfirm inherits ModalSheet {
 
 // Shown in the band instead of the strip while the file is read or when it cannot be used.
 component BandMessage inherits Rectangle {
-    callback focus-keys;
     property <bool> tool-problem: VideoEditState.state == 3 || VideoEditState.state == 4;
     VerticalLayout {
         x: 16px;
@@ -693,8 +1108,32 @@ component BandMessage inherits Rectangle {
             wrap: word-wrap;
         }
         if root.tool-problem: Text {
-            text: @tr("On Linux the ffmpeg package works, on a Mac the one from Homebrew, and on Windows a build from ffmpeg.org placed next to vuna.");
+            text: VideoEditState.state == 4 ? @tr("Install a newer ffmpeg (5.1 or later, with ffprobe), or enter where one is. The steps for this computer:") : @tr("vuna needs ffmpeg and ffprobe (5.1 or later). It looks in the usual places, so a normal install is found by itself. The steps for this computer:");
             color: Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if root.tool-problem && VideoEditState.os == 0: Text {
+            text: @tr("1. Open Terminal. If brew is not there, install Homebrew first (brew.sh).\n2. Run: brew install ffmpeg\n3. Come back here and press Look again. vuna looks in /opt/homebrew/bin and /usr/local/bin even when it was opened from the Finder.");
+            color: Theme.text;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if root.tool-problem && VideoEditState.os == 1: Text {
+            text: @tr("1. Open PowerShell and run: winget install Gyan.FFmpeg\n   (or download release essentials from gyan.dev/ffmpeg/builds and unzip it).\n2. If you unzipped it, put ffmpeg.exe and ffprobe.exe from its bin folder next to vuna.exe, or enter that bin folder below.\n3. Press Look again. If it still is not found, close vuna and open it again.");
+            color: Theme.text;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if root.tool-problem && VideoEditState.os == 2: Text {
+            text: @tr("1. Open a terminal and install the package of your distribution:\n   Debian, Ubuntu: sudo apt install ffmpeg\n   Fedora: sudo dnf install ffmpeg (RPM Fusion is needed)\n   Arch: sudo pacman -S ffmpeg\n   openSUSE: sudo zypper install ffmpeg\n2. Press Look again. If it is somewhere else, enter its folder below.");
+            color: Theme.text;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        if root.tool-problem && VideoEditState.state == 3 && VideoEditState.ffmpeg-path != "": Text {
+            text: @tr("The place entered below has no ffmpeg and ffprobe in it. Clear it to let vuna look in the usual places.");
+            color: Theme.danger-text;
             font-size: Theme.font-small;
             wrap: word-wrap;
         }
@@ -725,7 +1164,7 @@ component BandMessage inherits Rectangle {
                     selection-foreground-color: Theme.selection-text;
                     accepted => {
                         VideoEditState.set-ffmpeg-path(self.text);
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if path-input.text == "": Text {
@@ -750,19 +1189,243 @@ component BandMessage inherits Rectangle {
                 pad: 24px;
                 clicked => {
                     VideoEditState.set-ffmpeg-path(path-input.text);
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
         }
     }
 }
 
-// The strip: frames, the parts, keyframe ticks, cut marks and the playhead.
+// An edge of the dragged range, taken by the pointer: its place follows the pointer's place in
+// the strip (`to`, in the strip's coordinates, less where in the handle it was taken), so the
+// view moving on during the drag (the playhead paging it) does not throw the edge off.
+component RangeEdge inherits TouchArea {
+    in property <int> edge;
+    // Where the edge is now, in the strip.
+    in property <length> edge-x;
+    callback to(length);
+    callback done();
+    property <bool> active;
+    property <length> grab;
+    mouse-cursor: MouseCursor.ew-resize;
+    pointer-event(e) => {
+        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            root.active = true;
+            root.grab = root.x + root.mouse-x - root.edge-x;
+            VideoEditState.range-edge-pressed(root.edge);
+        }
+        if root.active && ((e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel) {
+            root.active = false;
+            root.done();
+        }
+    }
+    moved => {
+        if self.pressed && root.active {
+            root.to(root.x + root.mouse-x - root.grab);
+        }
+    }
+}
+
+// An end of the picture's lane, taken to trim the video there: its place follows the pointer as
+// the range's edges do. A thin grip shows it under the pointer.
+component TrimHandle inherits TouchArea {
+    in property <int> edge;
+    in property <length> edge-x;
+    callback to(length);
+    property <bool> active;
+    property <length> grab;
+    mouse-cursor: MouseCursor.ew-resize;
+    pointer-event(e) => {
+        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            root.active = true;
+            root.grab = root.x + root.mouse-x - root.edge-x;
+            VideoEditState.trim-press(root.edge);
+        }
+        if root.active && ((e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel) {
+            root.active = false;
+            SnapState.shown = -1;
+            VideoEditState.trim-done();
+            KeyFocus.focus();
+        }
+    }
+    moved => {
+        if self.pressed && root.active {
+            root.to(root.x + root.mouse-x - root.grab);
+        }
+    }
+    Rectangle {
+        x: root.edge-x - root.x - 2px;
+        width: 4px;
+        border-radius: 2px;
+        background: Theme.over-fg;
+        opacity: root.has-hover || root.pressed ? 0.9 : 0;
+    }
+    Tip {
+        hover: root.has-hover && !root.pressed;
+        text: root.edge == 1 ? @tr("Drag to trim the start") : @tr("Drag to trim the end, or past it to hold the last picture longer");
+    }
+}
+
+// A handle dragged to set a length: the length at the press plus how far the pointer went
+// (`sign` -1 when dragging up or left makes it longer). Let go to keep it, a double click for the
+// default.
+component DragHandle inherits TouchArea {
+    in property <bool> horizontal;
+    in property <length> value;
+    in property <float> sign: 1;
+    callback dragged(length);
+    callback released;
+    callback reset;
+    property <length> from-value;
+    property <length> from;
+    property <bool> active;
+    function at() -> length {
+        return root.horizontal ? root.absolute-position.x + root.mouse-x : root.absolute-position.y + root.mouse-y;
+    }
+    mouse-cursor: root.horizontal ? MouseCursor.ew-resize : MouseCursor.ns-resize;
+    pointer-event(e) => {
+        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            root.active = true;
+            root.from-value = root.value;
+            root.from = root.at();
+        }
+        if root.active && ((e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel) {
+            root.active = false;
+            root.released();
+        }
+    }
+    moved => {
+        if self.pressed && root.active {
+            root.dragged(root.from-value + root.sign * (root.at() - root.from));
+        }
+    }
+    double-clicked => {
+        root.active = false;
+        root.reset();
+    }
+}
+
+// A scroll bar, 6 px thick at rest and 12 px under the pointer, in a 14 px strip to take hold
+// of: the thumb is dragged, a click beside it pages, the wheel over it scrolls.
+component ScrollBar inherits Rectangle {
+    in property <bool> vertical;
+    // How much of the whole is shown, and where it is (0 to 1 of what can scroll).
+    in property <float> shown;
+    in property <float> position;
+    in property <length> min-thumb: 24px;
+    // Over the picture (light on dark), else on the band.
+    in property <bool> over;
+    callback scrolled(float);
+    // -1 a page back, 1 a page on.
+    callback paged(int);
+    callback wheel(length);
+    property <length> long: root.vertical ? root.height : root.width;
+    property <length> thumb: min(root.long, max(root.min-thumb, root.shown * root.long));
+    property <length> thumb-at: (root.long - root.thumb) * clamp(root.position, 0, 1);
+    property <length> thick: ta.has-hover || ta.pressed ? 12px : 6px;
+    property <length> grab;
+    property <bool> grabbed;
+    function at() -> length {
+        return root.vertical ? ta.mouse-y : ta.mouse-x;
+    }
+    Rectangle {
+        x: root.vertical ? root.width - self.width - 1px : 0;
+        y: root.vertical ? 0 : (root.height - self.height) / 2;
+        width: root.vertical ? root.thick : root.width;
+        height: root.vertical ? root.height : root.thick;
+        border-radius: root.thick / 2;
+        background: root.over ? Theme.over-field : Theme.well;
+        opacity: root.over && root.thick < 12px ? 0 : 1;
+        animate width, height { duration: 90ms; }
+    }
+    Rectangle {
+        x: root.vertical ? root.width - self.width - 1px : root.thumb-at;
+        y: root.vertical ? root.thumb-at : (root.height - self.height) / 2;
+        width: root.vertical ? root.thick : root.thumb;
+        height: root.vertical ? root.thumb : root.thick;
+        border-radius: root.thick / 2;
+        background: root.over ? Theme.over-fg : root.thick > 6px ? Theme.text-faint : Theme.scroll-thumb;
+        opacity: !root.over ? 1 : root.thick > 6px ? 0.85 : 0.45;
+        animate width, height { duration: 90ms; }
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                KeyFocus.focus();
+                root.grabbed = root.at() >= root.thumb-at && root.at() <= root.thumb-at + root.thumb;
+                root.grab = root.at() - root.thumb-at;
+                if !root.grabbed {
+                    root.paged(root.at() < root.thumb-at ? -1 : 1);
+                }
+            }
+            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                root.grabbed = false;
+            }
+        }
+        moved => {
+            if self.pressed && root.grabbed {
+                root.scrolled((root.at() - root.grab) / max(1px, root.long - root.thumb));
+            }
+        }
+        scroll-event(e) => {
+            if root.vertical && e.delta-y == 0 {
+                return reject;
+            }
+            root.wheel(root.vertical || e.delta-x == 0 ? e.delta-y : e.delta-x);
+            accept
+        }
+    }
+}
+
+// Over the whole window (placed at its corner) while a panel opened at the pointer is up: a click
+// beside the panel closes it.
+component DismissArea inherits TouchArea {
+    width: 10000px;
+    height: 10000px;
+}
+
+// The strip: frames, the parts and the playhead.
 component EditStrip inherits Rectangle {
-    callback focus-keys;
     // The right-click menu, at these window coordinates.
     callback menu-request(length, length);
     property <float> span: max(0.001, VideoEditState.view-end - VideoEditState.view-start);
+    property <float> secs-per-px: root.span / max(1, root.width / 1px);
+    // The speed choices of the dragged range are shown.
+    in-out property <bool> speed-open;
+    property <bool> has-range: VideoEditState.range-start >= 0;
+    changed has-range => {
+        if !self.has-range {
+            self.speed-open = false;
+        }
+    }
+    // The sound has a track of its own under the picture's (the Original), and the clip tracks
+    // (takes, dropped files) one lane each under that. The picture, the ruler along its top and
+    // the Original stay where they are; the clip tracks scroll when they do not all fit
+    // (`VideoSoundState.lanes-scroll`, the wheel over them, the thin bar at the right).
+    // The picture above and the sound under it are divided by a handle the user can drag
+    // (`picture-pref`, 0 until dragged). Left alone the picture stops growing at 140 px and a
+    // taller band gives its height to the sound.
+    property <length> lane-min: VideoEditState.wave-buckets > 0 ? 28px : 0px;
+    property <length> clip-min: VideoEditState.ready ? 32px : 0px;
+    property <length> sound-min: root.lane-min + root.clip-min;
+    property <length> picture-max: max(48px, root.height - root.sound-min);
+    // The rows of the masks and of the videos over the picture: at the top of the scrolled
+    // tracks, before the sound's, so they never cover the frames.
+    in property <int> visual-rows;
+    out property <length> picture-h: root.sound-min == 0px ? root.height : clamp(VideoEditState.picture-pref > 0px ? VideoEditState.picture-pref : min(140px, root.height - 76px), 48px, root.picture-max);
+    property <length> sound-h: root.height - root.picture-h;
+    property <int> rows: VideoSoundState.tracks.length + root.visual-rows;
+    // The masks' and videos' rows' height in the scrolled window (the sound's tracks start under).
+    out property <length> visual-h: root.visual-rows * root.track-h;
+    out property <length> lane: root.lane-min == 0px ? 0px : (root.clip-min == 0px ? root.sound-h : clamp(root.sound-h / (max(1, root.rows) + 1), root.lane-min, min(48px, root.sound-h - root.clip-min)));
+    // The clip tracks' window, a track's height (at least 32 px; tall when there are few), the
+    // room they need (a row for the + under the last), and the scroll kept within it.
+    out property <length> tracks-y: root.picture-h + root.lane;
+    out property <length> tracks-h: root.sound-h - root.lane;
+    out property <length> track-h: root.clip-min == 0px ? 0px : clamp((root.tracks-h - 26px) / max(1, root.rows), 32px, 64px);
+    property <length> content-h: root.rows * root.track-h + 26px;
+    out property <length> max-scroll: max(0px, root.content-h - root.tracks-h);
+    out property <length> scroll: clamp(VideoSoundState.lanes-scroll, 0px, root.max-scroll);
     function x-of(t: float) -> length {
         return (t - VideoEditState.view-start) / root.span * root.width;
     }
@@ -773,84 +1436,107 @@ component EditStrip inherits Rectangle {
     background: Theme.video;
     clip: true;
     changed width => {
-        VideoEditState.strip-resized(self.width, self.height);
+        VideoEditState.strip-resized(self.width, root.picture-h);
+        VideoSoundState.strip-left = self.absolute-position.x;
     }
     changed height => {
-        VideoEditState.strip-resized(self.width, self.height);
+        VideoEditState.strip-resized(self.width, root.picture-h);
+    }
+    // The frames are made for the picture's own height, not the whole strip's.
+    changed picture-h => {
+        VideoEditState.strip-resized(self.width, root.picture-h);
     }
     init => {
-        VideoEditState.strip-resized(self.width, self.height);
+        VideoEditState.strip-resized(self.width, root.picture-h);
+        VideoSoundState.strip-left = self.absolute-position.x;
     }
 
     for th in VideoEditState.thumbs: Image {
         x: root.x-of(th.start);
         width: max(1px, root.x-of(th.end) - root.x-of(th.start));
         y: 0;
-        height: root.height;
+        height: root.picture-h;
         source: th.image;
         image-fit: cover;
         opacity: 0.9;
     }
 
-    // Kept parts, once something is removed: an accent tint and a bar along the bottom.
-    for seg in VideoEditState.segments: Rectangle {
-        visible: seg.kept && VideoEditState.modified;
-        x: root.x-of(seg.start);
-        width: max(1px, root.x-of(seg.end) - root.x-of(seg.start));
+    // The time ruler along the top: a press on it goes there, a double click plays from there.
+    Rectangle {
         y: 0;
-        height: root.height;
-        background: Theme.accent.transparentize(86%);
+        height: 16px;
+        background: Theme.video.darker(40%).transparentize(25%);
         Rectangle {
-            y: parent.height - self.height;
-            height: 4px;
-            background: Theme.accent;
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.over-fg;
+            opacity: 0.25;
         }
-        if parent.width >= 80px: PartLabel {
-            x: 6px;
-            y: 12px;
-            text: @tr("Use");
-            used: true;
+    }
+    for tick in VideoEditState.ticks: Rectangle {
+        x: root.x-of(tick.t);
+        width: 1px;
+        y: tick.label == "" ? 10px : 4px;
+        height: tick.label == "" ? 6px : 12px;
+        background: Theme.over-fg;
+        opacity: tick.label == "" ? 0.35 : 0.6;
+        if tick.label != "": Text {
+            x: 4px;
+            y: -3px;
+            text: tick.label;
+            color: Theme.over-fg;
+            font-size: 10px;
+            opacity: 0.85;
         }
     }
 
+    // The sound's track.
+    if root.lane > 0: Rectangle {
+        y: root.picture-h;
+        height: root.lane;
+        background: Theme.video.darker(30%);
+        Rectangle {
+            height: 1px;
+            background: Theme.over-fg;
+            opacity: 0.25;
+        }
+    }
+    // (A bar under 0 is in a muted part: none is drawn.)
+    for v[i] in VideoEditState.wave-bars: Rectangle {
+        visible: v >= 0;
+        property <length> bar-w: root.width / max(1, VideoEditState.wave-bars.length);
+        x: i * self.bar-w;
+        // A pixel of air between bars that are wide enough to spare it.
+        width: self.bar-w >= 4px ? self.bar-w - 1px : self.bar-w + 0.5px;
+        height: max(1px, v * root.lane * 0.84);
+        y: root.picture-h + root.lane / 2 - self.height / 2;
+        border-radius: self.width >= 3px ? 1px : 0px;
+        background: Theme.accent.transparentize(15%);
+    }
+
     // Removed parts: dimmed and hatched.
-    for seg in VideoEditState.segments: Rectangle {
+    for seg in VideoEditState.segments: Hatched {
         visible: !seg.kept;
         x: root.x-of(seg.start);
         width: max(1px, root.x-of(seg.end) - root.x-of(seg.start));
         y: 0;
         height: root.height;
-        background: #000000a8;
-        clip: true;
-        for i in ceil(self.width / 24px): Image {
-            x: i * 24px;
-            y: 0;
-            width: 24px;
-            height: 96px;
-            source: Icons.hatch;
-            colorize: Theme.over-pressed;
-        }
+        background: Theme.over-button;
+        ink: Theme.over-pressed;
         if parent.width >= 100px: PartLabel {
             x: 6px;
             y: 12px;
             text: @tr("Do not use");
-            used: false;
         }
     }
 
-    // Where a cut really lands, when it is not where it was put.
-    for m in VideoEditState.marks: Rectangle {
-        x: root.x-of(min(m.from, m.at));
-        width: max(2px, abs(root.x-of(m.at) - root.x-of(m.from)));
+    // After the end of the video, while a clip runs on (videotail.slint).
+    if VideoTailState.has-tail: TailRegion {
+        x: root.x-of(VideoTailState.video-end);
+        width: max(0px, root.x-of(VideoEditState.duration) - root.x-of(VideoTailState.video-end));
+        held-width: VideoTailState.held-end > 0 ? max(0px, root.x-of(VideoTailState.held-end) - root.x-of(VideoTailState.video-end)) : 0px;
         y: 0;
-        height: root.height;
-        background: m.extra ? Theme.star-ink.transparentize(78%) : Theme.danger-text.transparentize(80%);
-        Rectangle {
-            x: m.at < m.from ? 0 : parent.width - 2px;
-            width: 2px;
-            background: m.extra ? Theme.star-ink : Theme.danger-text;
-            opacity: 0.8;
-        }
+        height: root.picture-h;
     }
 
     // The boundaries between parts.
@@ -862,16 +1548,6 @@ component EditStrip inherits Rectangle {
         height: root.height;
         background: Theme.over-fg;
         opacity: 0.85;
-    }
-
-    // Keyframes: short ticks along the top edge.
-    for k in VideoEditState.keyframes: Rectangle {
-        x: root.x-of(k);
-        width: 1px;
-        y: 0;
-        height: 7px;
-        background: Theme.over-fg;
-        opacity: 0.45;
     }
 
     // The chosen part.
@@ -910,6 +1586,67 @@ component EditStrip inherits Rectangle {
         }
     }
 
+    // The parts played faster or slower, as bands along the top of the strip.
+    for part[i] in VideoEditState.speeds: Rectangle {
+        x: root.x-of(part.start);
+        width: max(6px, root.x-of(part.end) - root.x-of(part.start));
+        y: 0;
+        height: 16px;
+        border-radius: 3px;
+        background: part.factor > 1 ? Theme.accent-fill : Theme.star-ink;
+        Text {
+            text: "\{round(part.factor * 100) / 100}×";
+            color: Theme.on-accent;
+            font-size: Theme.font-caption;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        band-ta := ClickArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                VideoEditState.pick-speed(i);
+            }
+        }
+    }
+
+    // The range dragged on the strip.
+    if VideoEditState.range-start >= 0: Rectangle {
+        x: root.x-of(VideoEditState.range-start);
+        width: max(2px, root.x-of(VideoEditState.range-end) - root.x-of(VideoEditState.range-start));
+        y: 0;
+        height: root.height;
+        background: Theme.danger-text.transparentize(75%);
+        border-width: 2px;
+        border-color: Theme.danger-text;
+        // The two edges can be taken hold of.
+        for edge in [0, 1]: Rectangle {
+            x: edge == 0 ? -3px : parent.width - 3px;
+            y: (parent.height - self.height) / 2;
+            width: 6px;
+            height: min(28px, parent.height * 0.5);
+            border-radius: 3px;
+            background: Theme.danger-text;
+        }
+    }
+    // The original sound's volume, when it is not the sound as it is.
+    if root.lane >= 18px && abs(VideoSoundState.original-db) > 0.04: Rectangle {
+        x: 6px;
+        y: root.picture-h + 3px;
+        width: orig-badge.preferred-width + 10px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.over-button;
+        orig-badge := Text {
+            text: VideoSoundState.pct-text(VideoSoundState.original-db);
+            color: Theme.over-fg;
+            font-size: Theme.font-caption;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
     // The playhead.
     Rectangle {
         x: root.x-of(VideoEditState.position) - 1px;
@@ -918,58 +1655,398 @@ component EditStrip inherits Rectangle {
         y: 0;
         height: root.height;
         background: Theme.accent;
-        Rectangle {
-            x: -4px;
+        // The head on the ruler, a triangle pointing down at the place, as in other editors.
+        Path {
+            x: -6px;
             y: 0;
-            width: 10px;
-            height: 5px;
-            border-radius: 2px;
-            background: Theme.accent;
+            width: 14px;
+            height: 14px;
+            viewbox-width: 14;
+            viewbox-height: 14;
+            commands: "M 0 0 L 14 0 L 14 6 L 7 14 L 0 6 Z";
+            fill: Theme.accent;
         }
     }
 
     // A press with Ctrl, Command or Shift only changes the choice: it does not move the playhead.
     property <bool> choosing;
+    // 0 nothing, 1 moving the playhead (pressed on the ruler along the top), 2 dragging a range.
+    property <int> drag;
+    property <float> drag-from;
+    // While a range (or the playhead) is dragged to the edge of the strip or past it, the strip
+    // scrolls by itself, faster the further the pointer is out, and the drag goes on with it.
+    Timer {
+        interval: 30ms;
+        running: ta.pressed && (root.drag == 1 || root.drag == 2) && (ta.mouse-x < 28px || ta.mouse-x > root.width - 28px);
+        triggered => {
+            let over = ta.mouse-x < 28px ? ta.mouse-x - 28px : ta.mouse-x - (root.width - 28px);
+            VideoEditState.scroll(clamp(over / max(1px, root.width) * 0.12, -0.04, 0.04));
+            if root.drag == 1 {
+                VideoEditState.scrub(root.t-of(ta.mouse-x));
+            } else {
+                VideoEditState.range(root.drag-from, root.t-of(ta.mouse-x));
+            }
+        }
+    }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         pointer-event(e) => {
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+            // A right click on the original sound's lane: its volume (the menu is for the parts).
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && root.lane > 0 && VideoSoundState.has-original && self.mouse-y >= root.picture-h && self.mouse-y < root.picture-h + root.lane {
+                VideoSoundState.show-volume-at(0, -1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y - 6px, true);
+                KeyFocus.focus();
+            } else if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 VideoEditState.pick(root.t-of(self.mouse-x), 3);
-                root.focus-keys();
+                KeyFocus.focus();
                 root.menu-request(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
+            // The playhead was dragged along the ruler (the picture followed by keyframes, which
+            // are seconds apart): it ends exactly where the pointer was let go.
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag == 1 {
+                root.drag = 0;
+                VideoEditState.ruler-release(root.t-of(self.mouse-x));
+            }
+            if ((e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel) && root.drag == 2 {
+                // A range was dragged: the playhead goes to its start, whichever way it went
+                // (a press taken away by the system ends the drag the same way).
+                root.drag = 0;
+                SnapState.shown = -1;
+                if VideoEditState.range-start >= 0 {
+                    VideoEditState.range-done();
+                }
+            } else if e.kind == PointerEventKind.cancel {
+                root.drag = 0;
+            }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                // Which sound lane was pressed on: "Volume of this part" goes there.
+                let row = Math.floor((self.mouse-y - root.tracks-y - root.visual-h + root.scroll) / max(1px, root.track-h));
+                if root.lane > 0 && self.mouse-y >= root.picture-h && self.mouse-y < root.picture-h + root.lane {
+                    VideoSoundState.lane-touched(-1);
+                } else if self.mouse-y >= root.tracks-y && row >= 0 && row < VideoSoundState.tracks.length {
+                    VideoSoundState.lane-touched(VideoSoundState.tracks[row].id);
+                }
                 root.choosing = e.modifiers.control || e.modifiers.meta || e.modifiers.shift;
-                VideoEditState.pick(root.t-of(self.mouse-x), e.modifiers.shift ? 2 : root.choosing ? 1 : 0);
-                root.focus-keys();
+                root.drag = root.choosing ? 0 : self.mouse-y < 16px ? 1 : 2;
+                // The ruler holds the video while the pointer is down and plays on when it is let
+                // go; anywhere else a press goes there and chooses the part (it starts a range
+                // too). A double click on the ruler plays from the place.
+                root.drag-from = root.drag == 2 ? SnapState.near(root.t-of(self.mouse-x), root.secs-per-px, -1, -1) : root.t-of(self.mouse-x);
+                if !root.choosing && self.mouse-y < 16px {
+                    VideoEditState.ruler-press(root.t-of(self.mouse-x));
+                } else {
+                    VideoEditState.pick(root.t-of(self.mouse-x), e.modifiers.shift ? 2 : root.choosing ? 1 : 0);
+                }
+                KeyFocus.focus();
             }
         }
         moved => {
-            if self.pressed && !root.choosing {
+            if self.pressed && root.drag == 1 {
                 VideoEditState.scrub(root.t-of(self.mouse-x));
+            } else if self.pressed && root.drag == 2 && abs(self.mouse-x - root.x-of(root.drag-from)) > 4px {
+                let t = SnapState.near(root.t-of(self.mouse-x), root.secs-per-px, -1, -1);
+                SnapState.shown = t != root.t-of(self.mouse-x) ? t : -1;
+                VideoEditState.range(root.drag-from, t);
+            }
+        }
+        double-clicked => {
+            if self.mouse-y < 16px {
+                VideoEditState.play-at(root.t-of(self.mouse-x));
             }
         }
         scroll-event(e) => {
+            // Over the clip tracks, an up and down scroll moves them when they do not all fit.
+            if !(e.modifiers.control || e.modifiers.meta || e.modifiers.shift) && root.max-scroll > 0 && e.delta-y != 0 && abs(e.delta-y) >= abs(e.delta-x) && self.mouse-y >= root.tracks-y {
+                VideoSoundState.lanes-scroll = clamp(root.scroll - e.delta-y, 0, root.max-scroll);
+                return accept;
+            }
             if e.modifiers.control || e.modifiers.meta {
-                VideoEditState.zoom(e.delta-y > 0 ? 0.8 : 1.25, clamp(self.mouse-x / max(1px, root.width), 0, 1));
+                VideoEditState.zoom(clamp(Math.exp(-e.delta-y / 1px * 0.0016), 0.8, 1.25), clamp(self.mouse-x / max(1px, root.width), 0, 1));
             } else {
                 VideoEditState.scroll((e.delta-x != 0 ? -e.delta-x : -e.delta-y) / max(1px, root.width) * 0.5);
             }
             accept
         }
     }
+
+    SoundLanes {
+        view-start: VideoEditState.view-start;
+        span: root.span;
+        original-y: root.picture-h;
+        original-h: root.lane;
+        tracks-y: root.tracks-y;
+        tracks-h: root.tracks-h;
+        track-h: root.track-h;
+        visual-h: root.visual-h;
+        scroll: root.scroll;
+    }
+
+    // The parts of the original sound turned down, muted or made louder, on its lane.
+    for r in VideoSoundState.regions: RegionBand {
+        visible: r.row < 0 && root.lane > 0;
+        region: r;
+        view-start: VideoEditState.view-start;
+        span: root.span;
+        lane-w: root.width;
+        y: root.picture-h + 1px;
+        height: max(4px, root.lane - 2px);
+    }
+
+    // Where a dragged end or bar has stopped on a place (the playhead, a cut, another bar's end).
+    if SnapState.shown >= VideoEditState.view-start && SnapState.shown <= VideoEditState.view-end: Rectangle {
+        x: root.x-of(SnapState.shown) - 0.5px;
+        width: 1px;
+        y: 0;
+        height: root.height;
+        background: Theme.accent;
+    }
+
+    // The playhead over the clips too.
+    Rectangle {
+        x: root.x-of(VideoEditState.position) - 1px;
+        visible: VideoEditState.position >= VideoEditState.view-start && VideoEditState.position <= VideoEditState.view-end && root.tracks-h > 0;
+        width: 2px;
+        y: root.tracks-y;
+        height: root.tracks-h;
+        background: Theme.accent;
+        opacity: 0.85;
+    }
+
+    // The ends of the picture's lane: dragged in, they trim the video (the part left out is
+    // hatched at once); near the playhead they stop on it.
+    for edge in VideoEditState.ready && VideoSoundState.rec-stage == 0 ? [1, 2] : []: TrimHandle {
+        property <float> at: edge == 1 ? VideoEditState.trim-start : VideoEditState.trim-end;
+        edge: edge;
+        visible: self.at >= VideoEditState.view-start && self.at <= VideoEditState.view-end;
+        x: root.x-of(self.at) - (edge == 1 ? 2px : 8px);
+        y: 0;
+        width: 10px;
+        height: root.picture-h;
+        edge-x: root.x-of(self.at);
+        to(px) => {
+            let t = SnapState.near(root.t-of(px), root.secs-per-px, -1, -1);
+            SnapState.shown = t != root.t-of(px) ? t : -1;
+            VideoEditState.trim-drag(t);
+        }
+    }
+
+    // The edges of the dragged range, to fine-tune where it starts and ends.
+    if VideoEditState.range-start >= 0: RangeEdge {
+        edge: 1;
+        x: root.x-of(VideoEditState.range-start) - 6px;
+        y: 0;
+        width: 10px;
+        height: root.height;
+        edge-x: root.x-of(VideoEditState.range-start);
+        to(px) => {
+            let t = SnapState.near(root.t-of(px), root.secs-per-px, -1, -1);
+            SnapState.shown = t != root.t-of(px) ? t : -1;
+            VideoEditState.range-edge(1, t);
+        }
+        done => {
+            SnapState.shown = -1;
+            VideoEditState.range-done();
+            KeyFocus.focus();
+        }
+    }
+    if VideoEditState.range-start >= 0: RangeEdge {
+        edge: 2;
+        x: root.x-of(VideoEditState.range-end) - 4px;
+        y: 0;
+        width: 10px;
+        height: root.height;
+        edge-x: root.x-of(VideoEditState.range-end);
+        to(px) => {
+            let t = SnapState.near(root.t-of(px), root.secs-per-px, -1, -1);
+            SnapState.shown = t != root.t-of(px) ? t : -1;
+            VideoEditState.range-edge(2, t);
+        }
+        done => {
+            SnapState.shown = -1;
+            VideoEditState.range-done();
+            KeyFocus.focus();
+        }
+    }
+
+    // The clip tracks' scroll bar, when they do not all fit.
+    if root.max-scroll > 0: ScrollBar {
+        vertical: true;
+        over: true;
+        x: root.width - 14px;
+        width: 14px;
+        y: root.tracks-y;
+        height: root.tracks-h;
+        shown: root.tracks-h / max(1px, root.content-h);
+        position: root.scroll / max(1px, root.max-scroll);
+        scrolled(f) => {
+            VideoSoundState.lanes-scroll = clamp(f * root.max-scroll, 0, root.max-scroll);
+        }
+        paged(d) => {
+            VideoSoundState.lanes-scroll = clamp(root.scroll + d * root.tracks-h * 0.9, 0, root.max-scroll);
+        }
+        wheel(dy) => {
+            VideoSoundState.lanes-scroll = clamp(root.scroll - dy, 0, root.max-scroll);
+        }
+    }
+
+    // The handle between the picture and the sound: drag to give either more height, double
+    // click for the default split.
+    if root.sound-min > 0px: Rectangle {
+        y: root.picture-h - 4px;
+        height: 8px;
+        Rectangle {
+            width: 28px;
+            height: 3px;
+            border-radius: 1.5px;
+            background: Theme.over-fg;
+            opacity: split.has-hover || split.pressed ? 0.9 : 0.35;
+        }
+        split := DragHandle {
+            value: root.picture-h;
+            dragged(h) => {
+                VideoEditState.picture-pref = clamp(h, 48px, root.picture-max);
+            }
+            released => {
+                VideoEditState.split-saved(VideoEditState.picture-pref);
+                KeyFocus.focus();
+            }
+            reset => {
+                VideoEditState.picture-pref = 0px;
+                VideoEditState.split-saved(0px);
+            }
+        }
+    }
+
+    // The speeds to choose for the dragged range.
+    if VideoEditState.tool-start >= 0 && root.speed-open: Rectangle {
+        property <length> mid: (root.x-of(VideoEditState.tool-start) + root.x-of(VideoEditState.tool-end)) / 2;
+        width: speed-row.preferred-width + 16px;
+        height: 40px;
+        x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
+        y: 58px;
+        border-radius: self.height / 2;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.outline;
+        speed-row := HorizontalLayout {
+            x: 8px;
+            alignment: center;
+            spacing: 4px;
+            padding: 6px;
+            for f[i] in [0.5, 1, 1.5, 2, 3, 4, 8]: ChipChoice {
+                text: f == 1 ? @tr("Normal") : "\{f}×";
+                tip: f < 1 ? @tr("Slower") : f > 1 ? @tr("Faster, the sound keeps its pitch") : @tr("Back to normal speed");
+                on: abs(VideoEditState.range-speed - f) < 0.001;
+                clicked => {
+                    VideoEditState.set-speed(f);
+                    root.speed-open = false;
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+
+    // What can be done with the dragged range: remove it, or record it again. Above the range,
+    // inside the strip, and kept clear of the strip's ends.
+    if VideoEditState.tool-start >= 0: Rectangle {
+        property <length> mid: (root.x-of(VideoEditState.tool-start) + root.x-of(VideoEditState.tool-end)) / 2;
+        width: range-row.preferred-width + 8px;
+        height: 36px;
+        x: clamp(self.mid - self.width / 2, 4px, root.width - self.width - 4px);
+        y: 18px;
+        border-radius: self.height / 2;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.outline;
+        range-row := HorizontalLayout {
+            alignment: center;
+            spacing: 2px;
+            padding: 1px;
+            padding-left: 3px;
+            padding-right: 3px;
+            // Only this part, with the edited sound (to hear a take over it); pauses it while
+            // it plays.
+            if VideoEditState.range-start >= 0: Tool {
+                icon: VideoEditState.range-playing ? Icons.pause : Icons.play;
+                tip: VideoEditState.range-playing ? @tr("Pause") : @tr("Play only this part");
+                clicked => {
+                    VideoEditState.play-range();
+                    KeyFocus.focus();
+                }
+            }
+            // The range made a part of its own: split at both its ends.
+            if VideoEditState.range-start >= 0: Tool {
+                icon: Icons.split-range;
+                tip: @tr("Split at both ends of the range");
+                clicked => {
+                    VideoEditState.split-range();
+                    KeyFocus.focus();
+                }
+            }
+            Tool {
+                icon: Icons.delete;
+                tip: @tr("Remove this part");
+                key: KeyHints.edit-remove;
+                clicked => {
+                    VideoEditState.toggle-selected();
+                    KeyFocus.focus();
+                }
+            }
+            // The sound of only this part turned down, muted or made louder: on the lane last
+            // pressed on, else the armed track, else the original sound (the tip says which).
+            range-vol := Tool {
+                property <bool> on-track: VideoSoundState.range-lane >= 0 && VideoSoundState.range-lane < VideoSoundState.tracks.length;
+                icon: Icons.volume-up;
+                tip: self.on-track ? @tr("Volume of this part of {0}", VideoSoundState.track-name(VideoSoundState.tracks[VideoSoundState.range-lane])) : @tr("Volume of this part of the original sound");
+                enabled: self.on-track || VideoSoundState.has-original;
+                clicked => {
+                    VideoSoundState.volume-x = self.absolute-position.x + self.width / 2;
+                    VideoSoundState.volume-y = self.absolute-position.y;
+                    VideoSoundState.volume-pin = true;
+                    VideoSoundState.range-volume();
+                    KeyFocus.focus();
+                }
+            }
+            // The part played faster or slower.
+            Tool {
+                icon: Icons.speed;
+                tip: @tr("Speed of this part");
+                clicked => {
+                    root.speed-open = !root.speed-open;
+                    KeyFocus.focus();
+                }
+            }
+            if VideoEditState.range-start >= 0: ToolDivider {
+                y: (parent.height - self.height) / 2;
+            }
+            if VideoEditState.range-start >= 0: RecordTools {
+            }
+        }
+    }
 }
 
 // The band under the video.
 export component EditPanel inherits Rectangle {
-    callback focus-keys;
     // The band's height is dragged by its top edge: the height wanted, when dragging ends, and a
     // double click puts it back.
     callback resize(length);
     callback resized;
     callback reset-height;
     callback menu-request(length, length);
+    // The room above the band, under the title bar: no panel over it is taller.
+    in property <length> above: 100000px;
+    property <length> panel-max: root.above - 12px;
     background: Theme.surface;
+    // The track headers' column, left of the strip: the width the user dragged it to (150 to
+    // 320 px; 216 by default) and the 4 px between it and the strip.
+    property <length> head-col: clamp(VideoEditState.head-pref > 0px ? VideoEditState.head-pref : 216px, 150px, 320px);
+    property <length> head-w: VideoEditState.state == 1 && VideoEditState.ready ? root.head-col + 4px : 0px;
+    // Closing the microphone settings ends the microphone test it started.
+    property <bool> settings-open: VideoSoundState.settings-open;
+    changed settings-open => {
+        if !self.settings-open && VideoSoundState.mic-stage != 0 {
+            VideoSoundState.mic-test(false);
+        }
+    }
 
     // Clicks on the band never reach the video.
     BlockArea { }
@@ -989,112 +2066,13 @@ export component EditPanel inherits Rectangle {
         alignment: stretch;
 
         Tool {
-            icon: Icons.cut;
-            tip: @tr("Split at the playhead, so each side can be used or not on its own");
-            key: KeyHints.edit-split;
-            enabled: VideoEditState.ready;
-            clicked => {
-                VideoEditState.split();
-                root.focus-keys();
-            }
-        }
-        PartToggle {
-            // With no part chosen it acts on the one under the playhead.
-            enabled: VideoEditState.ready;
-            used: VideoEditState.selected-kept;
-            use-part => {
-                VideoEditState.use-part();
-                root.focus-keys();
-            }
-            skip-part => {
-                VideoEditState.skip-part();
-                root.focus-keys();
-            }
-        }
-        Rectangle {
-            width: 4px;
-        }
-        Tool {
-            icon: Icons.keep-only;
-            tip: @tr("Use only this part and skip all the others");
-            key: KeyHints.edit-keep-only;
-            enabled: VideoEditState.ready && VideoEditState.has-selection;
-            clicked => {
-                VideoEditState.keep-only();
-                root.focus-keys();
-            }
-        }
-        Tool {
-            icon: Icons.invert;
-            tip: @tr("Swap the used and the unused parts");
-            key: KeyHints.edit-invert;
-            enabled: VideoEditState.ready && VideoEditState.modified;
-            clicked => {
-                VideoEditState.invert();
-                root.focus-keys();
-            }
-        }
-        Rectangle {
-            width: 10px;
-            ToolDivider { }
-        }
-        Tool {
-            icon: Icons.trim-start;
-            tint: VideoEditState.mark-in >= 0 ? Theme.accent-ink : Theme.text-soft;
-            tip: @tr("The part to use starts at the playhead");
-            key: KeyHints.edit-start;
-            enabled: VideoEditState.ready;
-            clicked => {
-                VideoEditState.start-here();
-                root.focus-keys();
-            }
-        }
-        Tool {
-            icon: Icons.trim-end;
-            tip: @tr("The part to use ends at the playhead");
-            key: KeyHints.edit-end;
-            enabled: VideoEditState.ready;
-            clicked => {
-                VideoEditState.end-here();
-                root.focus-keys();
-            }
-        }
-        Rectangle {
-            width: 10px;
-            ToolDivider { }
-        }
-        if root.width >= 700px: Tool {
-            icon: Icons.keyframe-prev;
-            tip: @tr("Previous keyframe");
-            key: KeyHints.edit-key-prev;
-            enabled: VideoEditState.ready;
-            clicked => {
-                VideoEditState.prev-keyframe();
-                root.focus-keys();
-            }
-        }
-        if root.width >= 700px: Tool {
-            icon: Icons.keyframe-next;
-            tip: @tr("Next keyframe");
-            key: KeyHints.edit-key-next;
-            enabled: VideoEditState.ready;
-            clicked => {
-                VideoEditState.next-keyframe();
-                root.focus-keys();
-            }
-        }
-        if root.width >= 700px: Rectangle {
-            width: 10px;
-            ToolDivider { }
-        }
-        Tool {
             icon: Icons.undo;
             tip: @tr("Undo");
             key: KeyHints.edit-undo;
             enabled: VideoEditState.can-undo;
             clicked => {
                 VideoEditState.undo();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Tool {
@@ -1104,7 +2082,7 @@ export component EditPanel inherits Rectangle {
             enabled: VideoEditState.can-redo;
             clicked => {
                 VideoEditState.redo();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Rectangle {
@@ -1112,56 +2090,214 @@ export component EditPanel inherits Rectangle {
             ToolDivider { }
         }
         Tool {
-            icon: VideoEditState.previewing ? Icons.pause : Icons.play;
-            tip: VideoEditState.previewing ? @tr("Stop playing the result") : @tr("Play the result, skipping the unused parts");
-            key: KeyHints.edit-preview;
-            enabled: VideoEditState.ready && VideoEditState.modified;
+            icon: Icons.split;
+            tip: @tr("Split at the playhead");
+            key: KeyHints.edit-split;
+            enabled: VideoEditState.ready;
             clicked => {
-                VideoEditState.preview();
-                root.focus-keys();
+                VideoEditState.split();
+                KeyFocus.focus();
+            }
+        }
+        // With no part chosen it acts on the one under the playhead.
+        Tool {
+            icon: Icons.delete;
+            tip: VideoEditState.selected-kept ? @tr("Remove this part") : @tr("Bring this part back");
+            key: KeyHints.edit-remove;
+            enabled: VideoEditState.ready;
+            clicked => {
+                VideoEditState.toggle-selected();
+                KeyFocus.focus();
+            }
+        }
+        Tool {
+            icon: Icons.transition;
+            tip: @tr("Transition between parts");
+            enabled: VideoEditState.ready;
+            clicked => {
+                TransitionState.open = !TransitionState.open;
+                KeyFocus.focus();
+            }
+        }
+        Rectangle {
+            width: 10px;
+            ToolDivider { }
+        }
+        // Sound: record from the microphone (over the dragged range, else from the playhead
+        // until Stop), and add a sound file at the playhead.
+        // During a take it is the take's Stop (its Cancel during the count-in); its chip is
+        // beside it.
+        mic := Tool {
+            icon: VideoSoundState.rec-stage > 0 ? Icons.stop : Icons.mic;
+            tint: Theme.rec;
+            tip: VideoSoundState.rec-stage == 3 ? @tr("Stop recording")
+                : VideoSoundState.rec-stage > 0 ? @tr("Cancel the recording")
+                : VideoEditState.range-start >= 0 ? @tr("Record your voice over the chosen range") : @tr("Record your voice from the playhead");
+            enabled: VideoEditState.ready;
+            clicked => {
+                if VideoSoundState.rec-stage > 0 {
+                    VideoSoundState.stop-recording();
+                } else {
+                    VideoSoundState.settings-open = false;
+                    VideoSoundState.record();
+                }
+                KeyFocus.focus();
+            }
+        }
+        // The microphone's settings, beside it.
+        if VideoSoundState.rec-stage == 0: Tool {
+            icon: Icons.settings-voice;
+            tip: @tr("Microphone settings");
+            enabled: VideoEditState.ready;
+            clicked => {
+                VideoSoundState.settings-open = !VideoSoundState.settings-open;
+                if VideoSoundState.settings-open {
+                    VideoSoundState.open-settings();
+                }
+                KeyFocus.focus();
+            }
+        }
+        Tool {
+            icon: Icons.sound-add;
+            tip: @tr("Add a sound file at the playhead");
+            enabled: VideoEditState.ready;
+            clicked => {
+                VideoSoundState.add-sound();
+                KeyFocus.focus();
+            }
+        }
+        // A video over the picture from the playhead (overlays.slint).
+        Tool {
+            icon: Icons.video-add;
+            tip: @tr("Add a video over the picture at the playhead");
+            enabled: VideoEditState.ready;
+            clicked => {
+                OverlayState.add();
+                KeyFocus.focus();
+            }
+        }
+        // A picture, and a text, over the picture from the playhead.
+        Tool {
+            icon: Icons.image-add;
+            tip: @tr("Add an image over the picture at the playhead");
+            enabled: VideoEditState.ready;
+            clicked => {
+                OverlayState.add-image();
+                KeyFocus.focus();
+            }
+        }
+        Tool {
+            icon: Icons.text-add;
+            tip: @tr("Add a text over the picture at the playhead");
+            enabled: VideoEditState.ready;
+            clicked => {
+                OverlayState.add-text();
+                KeyFocus.focus();
+            }
+        }
+        // A mask over part of the picture, from the playhead (masks.slint).
+        Tool {
+            icon: Icons.mask-mosaic;
+            tip: @tr("Hide part of the picture");
+            enabled: VideoEditState.ready;
+            clicked => {
+                MaskState.add();
+                KeyFocus.focus();
+            }
+        }
+        // A zoom: the picture magnified on one part of it, from the playhead (masks.slint).
+        Tool {
+            icon: Icons.zoom-in;
+            tip: @tr("Zoom in on part of the picture");
+            enabled: VideoEditState.ready;
+            clicked => {
+                MaskState.add-zoom();
+                KeyFocus.focus();
+            }
+        }
+        Rectangle {
+            width: 10px;
+            ToolDivider { }
+        }
+        if root.width >= 760px: Tool {
+            icon: Icons.chevron-left;
+            tip: @tr("Previous frame");
+            key: KeyHints.edit-frame-prev;
+            enabled: VideoEditState.ready;
+            clicked => {
+                VideoEditState.prev-frame();
+                KeyFocus.focus();
+            }
+        }
+        if root.width >= 760px: Tool {
+            icon: Icons.chevron-right;
+            tip: @tr("Next frame");
+            key: KeyHints.edit-frame-next;
+            enabled: VideoEditState.ready;
+            clicked => {
+                VideoEditState.next-frame();
+                KeyFocus.focus();
             }
         }
         Text {
             horizontal-stretch: 1;
             vertical-alignment: center;
-            text: VideoEditState.modified ? @tr("Using {0} part, {1} in all (the original is {2})" | "Using {0} parts, {1} in all (the original is {2})" % VideoEditState.kept-count, VideoEditState.kept-count, VideoEditState.kept-length, VideoEditState.full-length) : "";
-            color: Theme.text-muted;
+            // What is heard is said while it plays: the edit, the chosen part, or the original.
+            text: VideoEditState.playing && VideoEditState.previewing ? @tr("Playing the edit (edited sound)")
+                : VideoEditState.playing && VideoEditState.range-playing ? @tr("Playing the chosen part (edited sound)")
+                : VideoEditState.playing && VideoEditState.playing-original ? @tr("Playing the original")
+                : VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.kept-length, VideoEditState.full-length)
+                : VideoEditState.changed ? @tr("{0} plays the edit, {1} the original", KeyHints.play-pause, KeyHints.edit-play-original) : "";
+            color: VideoEditState.playing && (VideoEditState.previewing || VideoEditState.range-playing) ? Theme.accent : Theme.text-muted;
             font-size: Theme.font-label;
             overflow: elide;
             horizontal-alignment: center;
         }
-        if root.width >= 780px: Tool {
+        if root.width >= 920px: Tool {
             icon: Icons.zoom-out;
             tip: @tr("Zoom out");
-            enabled: VideoEditState.view-end - VideoEditState.view-start < VideoEditState.duration - 0.001;
+            enabled: VideoEditState.zoom-level > 0.001;
             clicked => {
-                VideoEditState.zoom(1.5, 0.5);
-                root.focus-keys();
+                VideoEditState.zoom-to(VideoEditState.zoom-level - VideoEditState.zoom-step);
+                KeyFocus.focus();
             }
         }
-        if root.width >= 780px: Tool {
+        if root.width >= 920px: ZoomSlider {
+            value: VideoEditState.zoom-level;
+            label: @tr("Zoom");
+            picked(v) => {
+                VideoEditState.zoom-to(v);
+            }
+        }
+        if root.width >= 920px: Tool {
             icon: Icons.zoom-in;
             tip: @tr("Zoom in");
+            enabled: VideoEditState.zoom-level < 0.999;
             clicked => {
-                VideoEditState.zoom(1 / 1.5, 0.5);
-                root.focus-keys();
+                VideoEditState.zoom-to(VideoEditState.zoom-level + VideoEditState.zoom-step);
+                KeyFocus.focus();
             }
         }
         Rectangle {
             width: 10px;
         }
+        // While the sheet is open this is the chosen one, not a second green button next to the
+        // sheet's own Export: it only outlines, and a press does nothing.
         PillButton {
-            kind: PillKind.filled;
-            text: @tr("Write a copy…");
-            icon: Icons.copy;
-            tip: @tr("Opens the details first. A new file is written next to the original, which is never overwritten.");
+            kind: VideoEditState.sheet-open ? PillKind.outline : PillKind.filled;
+            strong-outline: VideoEditState.sheet-open;
+            text: @tr("Export…");
+            icon: Icons.export-out;
+            tip: VideoEditState.sheet-open ? "" : @tr("Open the export settings");
             pill-height: 34px;
             pad: 28px;
-            enabled: VideoEditState.ready && (VideoEditState.modified || VideoEditState.job != 0);
+            enabled: VideoEditState.ready && (VideoEditState.changed || VideoEditState.job != 0);
             dim-disabled: true;
             clicked => {
-                VideoEditState.open-sheet();
-                root.focus-keys();
+                if !VideoEditState.sheet-open {
+                    VideoEditState.open-sheet();
+                }
+                KeyFocus.focus();
             }
         }
         Rectangle {
@@ -1173,17 +2309,15 @@ export component EditPanel inherits Rectangle {
             key: KeyHints.edit;
             clicked => {
                 VideoEditState.close();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
 
     // The top edge, a handle for the height. A small grip says so without taking room.
-    handle := Rectangle {
+    Rectangle {
         y: 0;
         height: 8px;
-        property <length> start-height;
-        property <length> start-y;
         Rectangle {
             width: 36px;
             height: 3px;
@@ -1192,56 +2326,280 @@ export component EditPanel inherits Rectangle {
             background: grip.has-hover || grip.pressed ? Theme.accent-ink : Theme.text-faint;
             opacity: grip.has-hover || grip.pressed ? 1 : 0.5;
         }
-        grip := TouchArea {
-            mouse-cursor: MouseCursor.ns-resize;
-            pointer-event(e) => {
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    handle.start-height = root.height;
-                    handle.start-y = self.absolute-position.y + self.mouse-y;
-                }
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
-                    root.resized();
-                }
+        grip := DragHandle {
+            value: root.height;
+            sign: -1;
+            dragged(h) => {
+                root.resize(h);
             }
-            moved => {
-                if self.pressed {
-                    root.resize(handle.start-height + handle.start-y - (self.absolute-position.y + self.mouse-y));
-                }
+            released => {
+                root.resized();
             }
-            double-clicked => {
+            reset => {
                 root.reset-height();
             }
         }
     }
 
-    strip := EditStrip {
+    if root.head-w > 0: TrackHeads {
         x: 12px;
+        y: strip.y;
+        width: root.head-w - 4px;
+        height: strip.height;
+        picture-h: strip.picture-h;
+        original-h: strip.lane;
+        tracks-y: strip.tracks-y;
+        tracks-h: strip.tracks-h;
+        track-h: strip.track-h;
+        scroll: strip.scroll;
+        max-scroll: strip.max-scroll;
+        mask-rows: root.mask-lanes;
+        overlay-rows: root.overlay-lanes;
+    }
+
+    strip := EditStrip {
+        x: 12px + root.head-w;
         y: tools.y + tools.height + 8px;
-        width: parent.width - 24px;
+        width: parent.width - 24px - root.head-w;
         height: parent.height - self.y - 12px - 20px;
         visible: VideoEditState.state == 1;
-        focus-keys => {
-            root.focus-keys();
-        }
+        visual-rows: root.lane-rows;
         menu-request(x, y) => {
             root.menu-request(x, y);
         }
     }
 
-    // A thin bar under the strip showing where the view is when zoomed in.
-    if VideoEditState.state == 1 && VideoEditState.view-end - VideoEditState.view-start < VideoEditState.duration - 0.001: Rectangle {
-        x: strip.x + VideoEditState.view-start / max(0.001, VideoEditState.duration) * strip.width;
-        width: max(12px, (VideoEditState.view-end - VideoEditState.view-start) / max(0.001, VideoEditState.duration) * strip.width);
-        y: strip.y + strip.height + 4px;
-        height: 3px;
-        border-radius: 1.5px;
-        background: Theme.scroll-thumb;
+    // The masks' lanes, then the videos' lanes over the picture: rows at the top of the scrolled
+    // tracks under the picture (before the sound's), as tall as a track and scrolled with them,
+    // so they never cover the frames. Their names are in the header column (videotracks.slint).
+    property <int> mask-lanes: VideoEditState.state == 1 && MaskState.count > 0 ? max(1, MaskState.lanes) : 0;
+    property <int> overlay-lanes: VideoEditState.state == 1 && OverlayState.count > 0 ? max(1, OverlayState.lanes) : 0;
+    property <int> lane-rows: root.mask-lanes + root.overlay-lanes;
+    if root.lane-rows > 0: Rectangle {
+        x: strip.x;
+        y: strip.y + strip.tracks-y;
+        // Short of the strip's scroll bar, which stays usable beside them, and only as tall as
+        // their rows still in view: the sound's tracks under them get their own presses.
+        width: strip.width - (strip.max-scroll > 0 ? 14px : 0px);
+        height: clamp(root.lane-rows * strip.track-h - strip.scroll, 0px, strip.tracks-h);
+        clip: true;
+        // The wheel over these rows scrolls the tracks too (the lanes pass it on). A press on
+        // their empty part goes there and lets go of what was chosen, and a drag moves the
+        // playhead, as on the other rows; the bars take their own presses.
+        lanes-ta := TouchArea {
+            property <bool> moved-since-press;
+            function t-at() -> float {
+                return VideoEditState.view-start + clamp(self.mouse-x / max(1px, self.width), 0, 1) * max(0.001, VideoEditState.view-end - VideoEditState.view-start);
+            }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    // Empty room beside the bars: goes there and lets go of what was chosen.
+                    self.moved-since-press = false;
+                    VideoEditState.pick(self.t-at(), 0);
+                    KeyFocus.focus();
+                }
+                // A drag moved the picture by keyframes (seconds apart): it ends exactly where
+                // the pointer was let go.
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.moved-since-press {
+                    VideoEditState.pick(self.t-at(), 0);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    self.moved-since-press = true;
+                    VideoEditState.scrub(self.t-at());
+                }
+            }
+            scroll-event(e) => {
+                if strip.max-scroll > 0 && e.delta-y != 0 && abs(e.delta-y) >= abs(e.delta-x) {
+                    VideoSoundState.lanes-scroll = clamp(strip.scroll - e.delta-y, 0, strip.max-scroll);
+                    return accept;
+                }
+                reject
+            }
+            if root.mask-lanes > 0: LaneBars {
+                y: -strip.scroll;
+                width: strip.width;
+                lane-h: strip.track-h;
+                height: root.mask-lanes * strip.track-h;
+                view-start: VideoEditState.view-start;
+                view-end: VideoEditState.view-end;
+                bars: MaskState.bars;
+                lanes: MaskState.lanes;
+                kind: 0;
+            }
+            if root.overlay-lanes > 0: LaneBars {
+                y: root.mask-lanes * strip.track-h - strip.scroll;
+                width: strip.width;
+                lane-h: strip.track-h;
+                height: root.overlay-lanes * strip.track-h;
+                view-start: VideoEditState.view-start;
+                view-end: VideoEditState.view-end;
+                bars: OverlayState.bars;
+                lanes: OverlayState.lanes;
+                fill: Theme.lane-overlay;
+                kind: 1;
+                context(id, x, y) => {
+                    OverlayState.menu-x = x;
+                    OverlayState.menu-y = y;
+                    OverlayState.menu-open = true;
+                }
+            }
+        }
+    }
+    // The sound fixes of the original sound or a clip.
+    if SoundFxState.open && !VideoEditState.sheet-open: SoundFxPanel {
+        max-h: root.panel-max;
+        x: 12px;
+        y: -self.height - 8px;
+    }
+    if TransitionState.open && !VideoEditState.sheet-open: TransitionPanel {
+        max-h: root.panel-max;
+        x: 12px;
+        y: -self.height - 8px;
+    }
+    if MaskState.has-selected && !VideoEditState.sheet-open: MaskInspector {
+        max-h: root.panel-max;
+        x: 12px;
+        y: -self.height - 8px;
+    }
+
+    // The chosen video's panel (above the band, or at the pointer after a right click on its bar).
+    if OverlayState.has-selected && OverlayState.menu-open: DismissArea {
+        x: -root.absolute-position.x;
+        y: -root.absolute-position.y;
+        clicked => {
+            OverlayState.menu-open = false;
+        }
+    }
+    if OverlayState.has-selected && (OverlayState.menu-open || !VideoEditState.sheet-open): OverlayInspector {
+        max-h: root.panel-max;
+        x: OverlayState.menu-open ? clamp(OverlayState.menu-x - root.absolute-position.x - 16px, 4px, root.width - self.width - 4px) : 12px;
+        y: OverlayState.menu-open ? max(4px - root.absolute-position.y, OverlayState.menu-y - root.absolute-position.y - self.height - 6px) : -self.height - 8px;
+    }
+
+    // The bar under the strip: where the view is when zoomed in.
+    if VideoEditState.state == 1 && VideoEditState.view-end - VideoEditState.view-start < VideoEditState.duration - 0.001: ScrollBar {
+        property <float> total: max(0.001, VideoEditState.duration);
+        property <float> span: VideoEditState.view-end - VideoEditState.view-start;
+        x: strip.x;
+        width: strip.width;
+        y: strip.y + strip.height + 2px;
+        height: 14px;
+        min-thumb: 28px;
+        shown: self.span / self.total;
+        position: VideoEditState.view-start / max(0.001, self.total - self.span);
+        scrolled(f) => {
+            VideoEditState.view-to(f * (self.total - self.span));
+        }
+        paged(d) => {
+            VideoEditState.scroll(d * 0.9);
+        }
+        wheel(d) => {
+            VideoEditState.scroll(-d / max(1px, strip.width) * 0.5);
+        }
+    }
+
+    // The border between the headers and the strip: dragged to make the column wider or
+    // narrower, a double click for the usual width.
+    if root.head-w > 0: Rectangle {
+        x: 12px + root.head-w - 9px;
+        width: 10px;
+        y: strip.y;
+        height: strip.height;
+        Rectangle {
+            x: 4px;
+            width: 2px;
+            border-radius: 1px;
+            background: Theme.accent-ink;
+            opacity: col.has-hover || col.pressed ? 0.9 : 0;
+        }
+        col := DragHandle {
+            horizontal: true;
+            value: root.head-col;
+            dragged(w) => {
+                VideoEditState.head-pref = clamp(w, 150px, 320px);
+            }
+            released => {
+                VideoEditState.head-saved(VideoEditState.head-pref);
+                KeyFocus.focus();
+            }
+            reset => {
+                VideoEditState.head-pref = 0px;
+                VideoEditState.head-saved(0px);
+            }
+        }
+    }
+
+    // The tools after the microphone's wait during a take: they are dimmed and take no press,
+    // so one is not pressed by mistake while Stop is being reached for.
+    if VideoSoundState.rec-stage != 0: Rectangle {
+        x: tools.x + mic.x + mic.width;
+        y: tools.y;
+        width: max(0px, tools.x + tools.width - self.x);
+        height: tools.height;
+        background: Theme.surface.transparentize(30%);
+        BlockArea { }
+    }
+
+    // The take's chip, right of the microphone button (over the tools after it, which wait
+    // during a take anyway).
+    if VideoSoundState.rec-stage != 0: RecordChip {
+        x: min(tools.x + mic.x + mic.width + 4px, root.width - self.width - 8px);
+        y: tools.y + (tools.height - self.height) / 2;
+    }
+
+    // An edit that cannot be written says so for as long as that lasts.
+    if VideoEditState.state == 1 && VideoEditState.save-error != "": Text {
+        x: strip.x;
+        y: strip.y + strip.height + 15px;
+        width: strip.width;
+        height: 16px;
+        text: @tr("This edit cannot be saved here ({0}). It is kept while vuna runs.", VideoEditState.save-error);
+        color: Theme.danger-text;
+        font-size: Theme.font-small;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+
+    if VideoEditState.state == 1 && VideoEditState.save-error == "" && (VideoSoundState.message != 0 || VideoSoundState.preparing || VideoSoundState.recovered != ""): SoundMessage {
+        x: strip.x;
+        y: strip.y + strip.height + 15px;
+        width: strip.width;
+        height: 16px;
+    }
+
+    // Above the button (or the pointer) that asked for it.
+    if VideoSoundState.volume-target != -2: VolumePopover {
+        x: clamp(VideoSoundState.volume-x - root.absolute-position.x - self.width / 2, 4px, parent.width - self.width - 4px);
+        y: max(4px - root.absolute-position.y, VideoSoundState.volume-y - root.absolute-position.y - self.height - 3px);
+    }
+
+    if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length && VideoSoundState.tracks[VideoSoundState.track-menu-row].id == VideoSoundState.track-menu: DismissArea {
+        x: -root.absolute-position.x;
+        y: -root.absolute-position.y;
+        clicked => {
+            VideoSoundState.track-menu = -2;
+        }
+    }
+    if VideoSoundState.track-menu != -2 && VideoSoundState.track-menu-row >= 0 && VideoSoundState.track-menu-row < VideoSoundState.tracks.length && VideoSoundState.tracks[VideoSoundState.track-menu-row].id == VideoSoundState.track-menu: TrackMenu {
+        max-h: root.panel-max;
+        x: 12px + 24px;
+        y: max(-self.height - 8px, min(VideoSoundState.track-menu-y - root.absolute-position.y, root.height - self.height - 4px));
+    }
+
+    // Above the microphone's buttons, which open it.
+    if VideoSoundState.settings-open: SoundSettings {
+        max-h: root.panel-max;
+        x: clamp(tools.x + mic.x - 12px, 4px, parent.width - self.width - 4px);
+        y: -self.height - 8px;
     }
 
     // What I and O do, and what is pending.
-    if VideoEditState.state == 1: Text {
+    // One line at a time there: a save error first, then the sound's message, then this hint.
+    if VideoEditState.state == 1 && VideoEditState.save-error == "" && VideoSoundState.message == 0 && !VideoSoundState.preparing && VideoSoundState.recovered == "": Text {
         x: strip.x;
-        y: strip.y + strip.height + 10px;
+        y: strip.y + strip.height + 17px;
         width: strip.width;
         height: 14px;
         text: VideoEditState.mark-in >= 0 ? @tr("The part to use starts at {0}. Go to where it ends and press {1}.", VideoEditState.mark-in-text, KeyHints.edit-end)
@@ -1256,16 +2614,11 @@ export component EditPanel inherits Rectangle {
         y: strip.y;
         width: strip.width;
         height: strip.height;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 
     if VideoEditState.sheet-open: ExportSheet {
+        max-h: root.panel-max;
         x: parent.width - self.width - 12px;
         y: -self.height - 8px;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 }

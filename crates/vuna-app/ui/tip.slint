@@ -49,11 +49,16 @@ export global KeyHints {
     in-out property <string> edit-invert;
     in-out property <string> edit-start;
     in-out property <string> edit-end;
-    in-out property <string> edit-key-prev;
-    in-out property <string> edit-key-next;
+    // The video editor's frame steps (the player's , and .).
+    in-out property <string> edit-frame-prev;
+    in-out property <string> edit-frame-next;
     in-out property <string> edit-undo;
     in-out property <string> edit-redo;
     in-out property <string> edit-preview;
+    in-out property <string> edit-play-original;
+    // Home and End: the start and the end of the video (the editor's jump buttons).
+    in-out property <string> seek-start;
+    in-out property <string> seek-end;
 }
 
 export global TipState {

@@ -1,6 +1,7 @@
 //! Files and folders dragged onto the window. Videos play (the first in a new tab, the rest of
 //! the same drop join the queue) or, on a playlist's page, join that playlist; subtitles join
-//! the visible video, folders join the sidebar.
+//! the visible video, folders join the sidebar. With the video editor in front, videos dropped
+//! on its band are placed over the picture (each of a drop on a lane of its own).
 //!
 //! winit tells us what is being dragged (`HoveredFile`, one event per path) but not where the
 //! pointer is, so the whole window is one drop target; the feedback says what will happen.
@@ -11,7 +12,6 @@ use crate::codes::{DropMode, Section, idx};
 use crate::folder::is_video_file;
 use crate::home::Page;
 use slint::ComponentHandle;
-use slint::winit_030::WinitWindowAccessor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -117,15 +117,7 @@ impl App {
         if ui.get_playlist_count() == 0 {
             return false;
         }
-        let scale = f64::from(ui.window().scale_factor());
-        let Some((x, y)) = ui
-            .window()
-            .with_winit_window(|w: &slint::winit_030::winit::window::Window| {
-                crate::pointer::in_window(w)
-            })
-            .flatten()
-            .map(|(x, y)| (x / scale, y / scale))
-        else {
+        let Some((x, y)) = crate::pointer::in_points(&ui) else {
             return false;
         };
         // The sidebar lies between the tab column (D-092) and the page.
@@ -174,6 +166,22 @@ impl App {
     fn drop_path(&mut self, path: &Path) {
         let is_dir = path.is_dir();
         let subtitle = has_extension(path, SUBTITLE_EXTENSIONS);
+        // With the video editor in front, a file that is neither a video, a picture nor a
+        // subtitle may be a sound for its lane (it says so when the file has no sound).
+        if !is_dir
+            && !subtitle
+            && crate::folder::MediaKind::of(path).is_none()
+            && self.video_edit_drop_sound(path)
+        {
+            return;
+        }
+        // With the video editor in front, a video dropped on its band goes over the picture.
+        if !is_dir
+            && (is_video_file(path) || crate::app::photo_view::is_photo(path))
+            && self.video_edit_drop_overlay(path)
+        {
+            return;
+        }
         let action = drop_action(
             is_dir,
             subtitle,
@@ -255,6 +263,12 @@ impl App {
         } else {
             DropMode::Play
         };
+        let videos = self
+            .drop
+            .hovering
+            .iter()
+            .any(|p| is_video_file(p) || crate::app::photo_view::is_photo(p));
+        ui.set_drop_over_band(videos && self.video_edit_takes_videos());
         ui.set_drop_playlist(playlist.map(|(_, n)| n).unwrap_or_default().into());
         ui.set_drop_mode(mode.to_i32());
         ui.set_drop_folders(slint::ModelRc::new(slint::VecModel::from(incoming)));

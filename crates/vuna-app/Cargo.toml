@@ -14,9 +14,10 @@ path = "src/main.rs"
 
 [features]
 default = ["edit"]
-# Photo editing (D-110). Without it the editing code is not built at all. Every `cfg` on it lives
-# in `edit_host.rs` and `edit_entry.rs`.
-edit = ["dep:vuna-edit", "dep:vuna-videoedit"]
+# Photo and video editing (D-110). Without it the editing crates are not built and the app's
+# entry points to them are stubs that do nothing; the editors' windows (Slint) are still part of
+# the interface. The `cfg`s on it live mostly in `edit_host.rs` and `edit_entry.rs`.
+edit = ["dep:vuna-edit", "dep:vuna-videoedit", "dep:vuna-record", "dep:vuna-text"]
 # The official download build: editing starts locked and opens with a signed licence key.
 official-build = ["vuna-core/official-build"]
 # Development and tests only: with `VUNA_CAST_FAKE` set, the device list shows one pretend Cast
@@ -37,6 +38,10 @@ vuna-image.workspace = true
 vuna-edit = { workspace = true, optional = true }
 # Video cutting and lossless export (phase E4), reached only through `edit_host.rs`.
 vuna-videoedit = { workspace = true, optional = true }
+# Re-recording a part of a video from the microphone (the video editor's takes).
+vuna-record = { workspace = true, optional = true }
+# Texts over the picture, drawn to pictures (the video editor's titles and subtitles).
+vuna-text = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 directories.workspace = true
@@ -68,6 +73,9 @@ notify = "8.2.0"
 # reads the same list to choose its own language, so this adds no code to the build: the one
 # version already in the tree.
 sys-locale = "0.3"
+# The system's media keys and "now playing": macOS Control Center, Windows' media overlay, MPRIS on
+# Linux (MIT). Linux talks D-Bus with zbus, so no libdbus is needed at build or run time.
+souvlaki = { version = "0.8", default-features = false, features = ["use_zbus"] }
 
 # Linux and the BSDs: the desktop's light/dark setting from the XDG portal (Settings → Theme →
 # System). Already in the tree through Slint's winit backend, so nothing new is built.

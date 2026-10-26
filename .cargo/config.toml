@@ -1,2 +1,6 @@
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# Several builds at once ran the 24 GB Mac out of memory: keep one build to two jobs.
+[build]
+jobs = 2

@@ -155,6 +155,7 @@ export component ContextMenu inherits Rectangle {
 
     pure function label(action: string) -> string {
         if action == "play" { return @tr("Play"); }
+        if action == "play-from-start" { return @tr("Play from the beginning"); }
         if action == "play-new-tab" { return @tr("Open in a new tab"); }
         if action == "copy-image" { return @tr("Copy the photo as an image"); }
         if action == "copy-name" { return @tr("Copy the file name"); }
@@ -195,16 +196,24 @@ export component ContextMenu inherits Rectangle {
         if action == "edit-end" { return @tr("The part to use ends here"); }
         if action == "edit-select-all" { return @tr("Choose all parts"); }
         if action == "edit-invert" { return @tr("Swap used and unused parts"); }
+        if action == "edit-paste" { return @tr("Paste here"); }
         if action == "edit-undo" { return @tr("Undo"); }
         if action == "edit-redo" { return @tr("Redo"); }
-        if action == "edit-preview" { return @tr("Play the result"); }
+        if action == "edit-preview" { return @tr("Preview the edit"); }
         if action == "copy-path" { return @tr("Copy path"); }
         if action == "reveal" { return FileManager.reveal(); }
+        if action == "show-in-folder" { return @tr("Show in its folder"); }
         if action == "locations" { return @tr("Show locations…"); }
         if action == "locations-heading" { return @tr("This video is in these places"); }
-        if action == "rename" || action == "rename-playlist" || action == "rename-file" { return @tr("Rename"); }
+        if action == "rename" || action == "rename-playlist" || action == "rename-file" || action == "rename-folder" { return @tr("Rename"); }
         if action == "open-playlist" { return @tr("Open"); }
         if action == "play-all" { return @tr("Play all"); }
+        if action == "open-edit" { return @tr("Open and carry on editing"); }
+        if action == "archive-edit" { return @tr("Archive"); }
+        if action == "unarchive-edit" { return @tr("Bring back"); }
+        if action == "discard-edit" { return @tr("Discard the edit…"); }
+        if action == "ask-discard-edit" { return @tr("Discard this edit? The video stays as it is."); }
+        if action == "discard-edit-confirm" { return @tr("Discard the edit"); }
         if action == "save-mix" { return @tr("Save as playlist"); }
         if action == "dismiss-mix" { return @tr("Don't suggest this"); }
         if action == "delete-playlist" { return @tr("Delete playlist"); }
@@ -231,6 +240,9 @@ export component ContextMenu inherits Rectangle {
         if action == "suggested-folders" { return @tr("Add to your folders"); }
         if action == "choose-folder" { return @tr("Choose a folder…"); }
         if action == "saved-folders" { return @tr("Folders"); }
+        if action == "sidebar-to-more" { return @tr("Move to More"); }
+        if action == "sidebar-to-bar" { return @tr("Move to the sidebar"); }
+        if action == "sidebar-reset" { return @tr("Reset the sidebar layout"); }
         if action == "playlists-heading" { return @tr("Playlists"); }
         if action == "add-folder-more" { return @tr("Add a folder"); }
         if action == "open-device" { return @tr("Open"); }
@@ -254,7 +266,7 @@ export component ContextMenu inherits Rectangle {
     }
 
     pure function icon(action: string) -> image {
-        if action == "play" || action == "jump" { return Icons.play; }
+        if action == "play" || action == "jump" || action == "continue-from" || action == "play-from-start" { return Icons.play; }
         if action == "open-folder" { return Icons.open-folder; }
         if action == "play-new-tab" || action == "new-tab" || action == "open-folder-new-tab" || action == "open-playlist-new-tab" { return Icons.add; }
         if action == "play-next" { return Icons.queue; }
@@ -271,6 +283,9 @@ export component ContextMenu inherits Rectangle {
         if action == "move-to-new-window" || action == "move-to-window" { return Icons.open-in-new; }
         if action == "move-to-window-pick" { return Icons.new-window; }
         if action == "tabs-left" { return Icons.tabs-left; }
+        if action == "sidebar-to-more" { return Icons.more-horizontal; }
+        if action == "sidebar-to-bar" { return Icons.menu; }
+        if action == "sidebar-reset" { return Icons.history; }
         if action == "tabs-top" { return Icons.tabs-top; }
         // The same chevrons as the column's own fold button.
         if action == "tab-column-collapse" { return Icons.chevron-left; }
@@ -297,6 +312,7 @@ export component ContextMenu inherits Rectangle {
         if action == "edit-invert" { return Icons.invert; }
         if action == "edit-undo" { return Icons.undo; }
         if action == "edit-redo" { return Icons.redo; }
+        if action == "edit-paste" { return Icons.copy; }
         if action == "edit-preview" { return Icons.play; }
         if action == "edit-photo" { return Icons.edit; }
         if action == "resize-photo" { return Icons.view-fit; }
@@ -305,15 +321,19 @@ export component ContextMenu inherits Rectangle {
         if action == "new-folder" { return Icons.new-folder; }
         if action == "reload" { return Icons.refresh; }
         if action == "locations" { return Icons.duplicates; }
-        if action == "reveal" || action == "reveal-copy" || action == "save-folder" || action == "add-suggested" { return Icons.folder; }
+        if action == "reveal" || action == "show-in-folder" || action == "reveal-copy" || action == "save-folder" || action == "add-suggested" { return Icons.folder; }
         if action == "choose-folder" || action == "add-folder-more" { return Icons.new-folder; }
         if action == "open-saved" { return Icons.folder; }
         if action == "open-device" { return Icons.usb; }
         if action == "eject" { return Icons.eject; }
         if action == "open-playlist-row" { return Icons.playlist; }
-        if action == "rename" || action == "rename-playlist" || action == "rename-file" { return Icons.edit; }
+        if action == "rename" || action == "rename-playlist" || action == "rename-file" || action == "rename-folder" { return Icons.edit; }
         if action == "open-playlist" { return Icons.playlist; }
         if action == "play-all" { return Icons.play; }
+        if action == "open-edit" { return Icons.edit-video; }
+        if action == "archive-edit" { return Icons.archive; }
+        if action == "unarchive-edit" { return Icons.unarchive; }
+        if action == "discard-edit" || action == "discard-edit-confirm" { return Icons.delete; }
         if action == "save-mix" { return Icons.playlist-add; }
         if action == "dismiss-mix" { return Icons.close; }
         if action == "delete-playlist" || action == "delete-playlist-confirm" || action == "remove-chapter" || action == "remove-favorite-scene" { return Icons.delete; }
@@ -363,8 +383,8 @@ export component ContextMenu inherits Rectangle {
             if item.kind == 0: MenuRow {
                 colors: root.colors;
                 icon: root.icon(item.action);
-                label: item.text != "" ? item.text : root.label(item.action);
-                hint: item.hint;
+                label: item.text != "" ? item.text : item.action == "continue-from" ? @tr("Continue from {}", item.hint) : root.label(item.action);
+                hint: item.action == "continue-from" ? "" : item.hint;
                 checked: item.checked;
                 changed hovered => {
                     root.part(self.hovered);

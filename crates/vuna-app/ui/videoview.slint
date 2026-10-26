@@ -6,6 +6,7 @@
 // What the player says (Rust, `view::publish_video`) goes into `VideoView`; what the user does
 // goes out through `VideoActions` (Rust, `window/videoactions.rs`).
 
+import { KeyFocus } from "theme.slint";
 import { ControlBar } from "controlbar.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
 import { Segment } from "seekbar.slint";
@@ -32,6 +33,10 @@ export global VideoView {
     // 0..1
     in property <float> progress;
     in property <string> time-text;
+    in property <[string]> time-chars;
+    in property <[string]> time-chars-left;
+    // The clock shows the time left; a click on it changes that.
+    in-out property <bool> show-left;
     in property <string> chapter-title;
     in property <[Segment]> segments: [{ start: 0, end: 1 }];
     // The favorite scenes on the seek bar, 0..1.
@@ -55,6 +60,9 @@ export global VideoView {
     in property <string> speed-value;
     in property <string> audio-value;
     in property <string> subtitle-value;
+    in property <bool> hold-available;
+    in property <string> hold-value;
+    in property <[MenuItem]> hold-items;
     in property <[MenuItem]> speed-items;
     in property <[MenuItem]> audio-items;
     in property <[MenuItem]> subtitle-items;
@@ -95,7 +103,6 @@ export global VideoActions {
     // The list buttons of a page layer's bar (a tab opens its own panel in Slint).
     callback toggle-list(int);
     callback open-list(int);
-    callback pick-chapter(int);
     callback seek-hover(float);
     callback scrub-press(float);
     callback scrub(float);
@@ -132,13 +139,15 @@ export component VideoStage inherits Rectangle {
     in property <bool> ambient-active;
     // A card with a button to close the tab, as opposed to a layer that has none to close.
     in property <bool> can-close: true;
-    callback focus-keys;
 
+    // Drawn 1:1. For the frame or two after the picture's place grew (entering full screen, the
+    // editor's band going) the texture can still be the smaller one of before: its part is then
+    // shown as it is, never stretched to the new place (which drew it out of proportion).
     if root.drawn: Image {
         x: 0;
         y: 0;
-        width: parent.width;
-        height: parent.height;
+        width: min(parent.width, min(root.frame.width, root.clip-width) * 1phx);
+        height: min(parent.height, min(root.frame.height, root.clip-height) * 1phx);
         source: root.frame;
         source-clip-width: min(root.frame.width, root.clip-width);
         source-clip-height: min(root.frame.height, root.clip-height);
@@ -172,7 +181,7 @@ export component VideoStage inherits Rectangle {
         can-close: root.can-close;
         reveal => {
             VideoActions.reveal-failed();
-            root.focus-keys();
+            KeyFocus.focus();
         }
         close-tab => {
             VideoActions.close-failed();
@@ -200,11 +209,12 @@ export component VideoControls inherits Rectangle {
     // Previous and next stay on a bar that is narrow, and the bar's height (a small window).
     in property <bool> keep-skips: false;
     in property <length> bar-height: 120px;
+    // The video editor is open over this video (see ControlBar.editing).
+    in property <bool> editing;
     out property <bool> hovered: bar.hovered;
     out property <bool> scrubbing: bar.scrubbing;
     out property <float> bar-opacity: bar.opacity;
     // Keys go back to the player after a click on a control.
-    callback focus-keys;
     // A click on the bar's own ground: the host decides what it does to the video.
     callback video-clicked;
     callback toggle-list(int);
@@ -218,6 +228,7 @@ export component VideoControls inherits Rectangle {
         width: parent.width;
         bar-height: root.bar-height;
         keep-skips: root.keep-skips;
+        editing: root.editing;
         controls-visible: root.controls-visible;
         paused: VideoView.paused;
         has-prev: root.has-prev;
@@ -225,6 +236,12 @@ export component VideoControls inherits Rectangle {
         has-next: root.has-next;
         progress: VideoView.progress;
         time-text: VideoView.time-text;
+        time-chars: VideoView.time-chars;
+        time-chars-left: VideoView.time-chars-left;
+        show-left: VideoView.show-left;
+        toggle-left => {
+            VideoView.show-left = !VideoView.show-left;
+        }
         chapter-title: VideoView.chapter-title;
         segments: VideoView.segments;
         favorite-marks: VideoView.favorite-marks;
@@ -244,9 +261,6 @@ export component VideoControls inherits Rectangle {
         panel-tab: root.panel-tab;
         settings-open <=> VideoView.settings-open;
         settings-page <=> VideoView.settings-page;
-        focus-keys => {
-            root.focus-keys();
-        }
         video-clicked => {
             root.video-clicked();
         }
@@ -324,13 +338,16 @@ export component VideoControls inherits Rectangle {
         audio-tracks: VideoView.audio-items;
         subtitle-tracks: VideoView.subtitle-items;
         loop-file: VideoView.loop-file;
+        hold-available: VideoView.hold-available;
+        hold-value: VideoView.hold-value;
+        hold-speeds: VideoView.hold-items;
         toggle-loop => {
             VideoActions.toggle-loop();
-            root.focus-keys();
+            KeyFocus.focus();
         }
         pick(page, index) => {
             VideoActions.settings-pick(page, index);
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
 }

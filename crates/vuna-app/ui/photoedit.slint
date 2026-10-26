@@ -7,7 +7,7 @@
 // frame travels as fractions of the picture shown, so no layout arithmetic is shared.
 
 import { SmallHeading } from "pageparts.slint";
-import { Theme, Ease } from "theme.slint";
+import { Theme, Ease, KeyFocus } from "theme.slint";
 import { PopupSurface } from "menuparts.slint";
 import { Icon, Icons } from "icons.slint";
 import { ClickArea, Chip, PillButton, PillKind, RoundIconButton } from "buttons.slint";
@@ -232,7 +232,7 @@ component EditSlider inherits Rectangle {
             text: root.number(root.shown);
             color: root.shown == 0 ? Theme.text-faint : Theme.text;
             font-size: Theme.font-label;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             vertical-alignment: center;
         }
     }
@@ -345,7 +345,6 @@ component RatioField inherits Rectangle {
 
 // The crop tool's panel.
 component CropPanel inherits VerticalLayout {
-    callback focus-keys;
     property <string> custom-w: "5";
     property <string> custom-h: "4";
 
@@ -374,7 +373,7 @@ component CropPanel inherits VerticalLayout {
             tip: PhotoEditState.portrait ? @tr("Make the ratios wide") : @tr("Make the ratios tall");
             clicked => {
                 PhotoEditState.swap-aspect();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -389,7 +388,7 @@ component CropPanel inherits VerticalLayout {
             selected: PhotoEditState.aspect == i;
             clicked => {
                 PhotoEditState.set-aspect(i);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -400,7 +399,7 @@ component CropPanel inherits VerticalLayout {
             text <=> root.custom-w;
             accepted => {
                 PhotoEditState.custom-aspect(root.custom-w, root.custom-h);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Text {
@@ -412,7 +411,7 @@ component CropPanel inherits VerticalLayout {
             text <=> root.custom-h;
             accepted => {
                 PhotoEditState.custom-aspect(root.custom-w, root.custom-h);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         PillButton {
@@ -421,7 +420,7 @@ component CropPanel inherits VerticalLayout {
             pad: 24px;
             clicked => {
                 PhotoEditState.custom-aspect(root.custom-w, root.custom-h);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -467,7 +466,7 @@ component CropPanel inherits VerticalLayout {
             tip: @tr("Rotate left");
             clicked => {
                 PhotoEditState.rotate(-1);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         RoundIconButton {
@@ -478,7 +477,7 @@ component CropPanel inherits VerticalLayout {
             tip: @tr("Rotate right");
             clicked => {
                 PhotoEditState.rotate(1);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         RoundIconButton {
@@ -489,7 +488,7 @@ component CropPanel inherits VerticalLayout {
             tip: @tr("Flip left to right");
             clicked => {
                 PhotoEditState.flip(true);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         RoundIconButton {
@@ -500,7 +499,7 @@ component CropPanel inherits VerticalLayout {
             tip: @tr("Flip upside down");
             clicked => {
                 PhotoEditState.flip(false);
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -525,7 +524,7 @@ component CropPanel inherits VerticalLayout {
             font-size: Theme.font-label;
             clicked => {
                 PhotoEditState.reset-geometry();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -533,7 +532,6 @@ component CropPanel inherits VerticalLayout {
 
 // The light and colour panel.
 component AdjustPanel inherits VerticalLayout {
-    callback focus-keys;
 
     pure function slider-label(i: int) -> string {
         if i == 0 { return @tr("Brightness"); }
@@ -562,7 +560,7 @@ component AdjustPanel inherits VerticalLayout {
             tip: @tr("Stretch the tones gently to the full range");
             clicked => {
                 PhotoEditState.auto-enhance();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Rectangle {
@@ -576,7 +574,7 @@ component AdjustPanel inherits VerticalLayout {
             font-size: Theme.font-label;
             clicked => {
                 PhotoEditState.reset-adjust();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -678,7 +676,6 @@ component Question inherits Rectangle {
 }
 
 export component PhotoEditor inherits Rectangle {
-    callback focus-keys;
 
     property <length> panel-width: root.width < 720px ? 248px : clamp(288px, root.width * 0.28, 340px);
     property <length> canvas-width: root.width - root.panel-width;
@@ -710,7 +707,7 @@ export component PhotoEditor inherits Rectangle {
     // Nothing under the editor takes the pointer.
     TouchArea {
         clicked => {
-            root.focus-keys();
+            KeyFocus.focus();
         }
         scroll-event(e) => {
             accept
@@ -844,7 +841,7 @@ export component PhotoEditor inherits Rectangle {
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
                 PhotoEditState.frame-end();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         moved => {
@@ -908,7 +905,7 @@ export component PhotoEditor inherits Rectangle {
             enabled: !PhotoEditState.saving;
             clicked => {
                 PhotoEditState.cancel();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         Rectangle {
@@ -929,7 +926,7 @@ export component PhotoEditor inherits Rectangle {
                     enabled: PhotoEditState.can-undo && !PhotoEditState.saving;
                     clicked => {
                         PhotoEditState.undo();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 CanvasButton {
@@ -939,7 +936,7 @@ export component PhotoEditor inherits Rectangle {
                     enabled: PhotoEditState.can-redo && !PhotoEditState.saving;
                     clicked => {
                         PhotoEditState.redo();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 compare-button := CanvasButton {
@@ -957,7 +954,7 @@ export component PhotoEditor inherits Rectangle {
                     enabled: PhotoEditState.modified && !PhotoEditState.saving;
                     clicked => {
                         PhotoEditState.reset-all();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
             }
@@ -974,7 +971,7 @@ export component PhotoEditor inherits Rectangle {
                 right-radius: 4px;
                 clicked => {
                     PhotoEditState.save-copy();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
             Rectangle {
@@ -1036,7 +1033,7 @@ export component PhotoEditor inherits Rectangle {
                 tip: @tr("Close");
                 clicked => {
                     PhotoEditState.dismiss-error();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
         }
@@ -1084,7 +1081,7 @@ export component PhotoEditor inherits Rectangle {
                     selected: PhotoEditState.tool == 0;
                     clicked => {
                         PhotoEditState.set-tool(0);
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if Features.photo-adjust: Chip {
@@ -1093,7 +1090,7 @@ export component PhotoEditor inherits Rectangle {
                     selected: PhotoEditState.tool == 1;
                     clicked => {
                         PhotoEditState.set-tool(1);
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
             }
@@ -1104,16 +1101,10 @@ export component PhotoEditor inherits Rectangle {
                 crop-panel := CropPanel {
                     visible: PhotoEditState.tool == 0;
                     width: flick.width;
-                    focus-keys => {
-                        root.focus-keys();
-                    }
                 }
                 adjust-panel := AdjustPanel {
                     visible: PhotoEditState.tool == 1;
                     width: flick.width;
-                    focus-keys => {
-                        root.focus-keys();
-                    }
                 }
             }
             Rectangle {
@@ -1227,11 +1218,11 @@ export component PhotoEditor inherits Rectangle {
         go: @tr("Discard");
         stayed => {
             PhotoEditState.keep-editing();
-            root.focus-keys();
+            KeyFocus.focus();
         }
         went => {
             PhotoEditState.discard();
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
     if PhotoEditState.confirm-replace: Question {
@@ -1241,11 +1232,11 @@ export component PhotoEditor inherits Rectangle {
         go: @tr("Replace");
         stayed => {
             PhotoEditState.cancel-replace();
-            root.focus-keys();
+            KeyFocus.focus();
         }
         went => {
             PhotoEditState.replace();
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
 }

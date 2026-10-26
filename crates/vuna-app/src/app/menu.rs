@@ -5,6 +5,8 @@ use crate::codes::named_enum;
 
 mod actions;
 mod photo;
+mod resume;
+mod sidebar;
 mod target;
 mod video;
 
@@ -28,6 +30,8 @@ named_enum! {
         Subfolder = "subfolder",
         Playlist = "playlist",
         Mix = "mix",
+        // A row of the Video editing page.
+        VideoEdit = "video-edit",
         ThisPlaylist = "this-playlist",
         AddFolder = "add-folder",
         RailPlaylists = "rail-playlists",
@@ -35,6 +39,8 @@ named_enum! {
         RailFolders = "rail-folders",
         Device = "device",
         RailDevices = "rail-devices",
+        // A page of the sidebar under Home, or its "More" row.
+        SidebarNav = "sidebar-nav",
         // The empty part of a folder page.
         FolderPage = "folder-page",
         // The folder page's "new folder" button: straight to the name field.
@@ -48,7 +54,11 @@ named_enum! {
     MenuAction {
         CopyPath = "copy-path",
         Reveal = "reveal",
+        // The folder the file is in, shown as a page of the app.
+        ShowInFolder = "show-in-folder",
         RenameFile = "rename-file",
+        // A folder card, row or sidebar folder: a name field in the menu.
+        RenameFolder = "rename-folder",
         Favorite = "favorite",
         Unfavorite = "unfavorite",
         NotInterested = "not-interested",
@@ -60,6 +70,8 @@ named_enum! {
         Locations = "locations",
         RevealCopy = "reveal-copy",
         Play = "play",
+        ContinueFrom = "continue-from",
+        PlayFromStart = "play-from-start",
         PlayNewTab = "play-new-tab",
         OpenPhoto = "open-photo",
         CopyImage = "copy-image",
@@ -101,6 +113,7 @@ named_enum! {
         EditEnd = "edit-end",
         EditSelectAll = "edit-select-all",
         EditInvert = "edit-invert",
+        EditPaste = "edit-paste",
         EditUndo = "edit-undo",
         EditRedo = "edit-redo",
         EditPreview = "edit-preview",
@@ -134,6 +147,12 @@ named_enum! {
         NewPlaylist = "new-playlist",
         OpenPlaylist = "open-playlist",
         PlayAll = "play-all",
+        OpenEdit = "open-edit",
+        ArchiveEdit = "archive-edit",
+        UnarchiveEdit = "unarchive-edit",
+        DiscardEdit = "discard-edit",
+        AskDiscardEdit = "ask-discard-edit",
+        DiscardEditConfirm = "discard-edit-confirm",
         SaveMix = "save-mix",
         DismissMix = "dismiss-mix",
         MoveUp = "move-up",
@@ -149,6 +168,9 @@ named_enum! {
         LocationsHeading = "locations-heading",
         PlaylistsHeading = "playlists-heading",
         SavedFolders = "saved-folders",
+        SidebarToMore = "sidebar-to-more",
+        SidebarToBar = "sidebar-to-bar",
+        SidebarReset = "sidebar-reset",
         AskDeletePlaylist = "ask-delete-playlist",
         OpenDevice = "open-device",
         Eject = "eject",
