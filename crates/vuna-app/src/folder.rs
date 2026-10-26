@@ -10,6 +10,7 @@ pub mod flat;
 pub mod flat_page;
 pub mod kinds;
 pub mod media_tree;
+pub mod totals;
 
 pub use kinds::{MediaKind, MediaKinds, active_media_kinds, is_media_file, is_video_file};
 

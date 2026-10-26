@@ -5,6 +5,8 @@ export struct RecentItem {
     title: string,
     detail: string,   // "Continue 12:34" or the folder name
     progress: float,  // 0..1
+    has-resume: bool, // it has a saved position
+    resume-label: string, // "Continue from 12:34", for the link that continues there
     thumb: image,
     has-thumb: bool,
     duration: string, // "12:34"
@@ -55,6 +57,13 @@ export struct SidebarFolder {
     has-children: bool,
 }
 
+// A row of the sidebar's pages under Home (sidebar_layout.rs): a page, or the "More" row.
+export struct SidebarSlot {
+    id: int,             // the page, -1 for the "More" row
+    more: bool,          // listed under "More"
+    pos: int,            // its place in its own list
+}
+
 // A removable volume in the sidebar's Devices section (D-085).
 export struct SidebarDevice {
     name: string,        // the volume's label, or the text for an unnamed one
@@ -73,6 +82,8 @@ export struct FolderTile {
     thumb: image,        // its first video
     has-thumb: bool,
     photo: bool,         // the cover is a photo: shown whole, never cropped
+    length: string,      // the videos inside add up to "2:41:05" ("+": more are of unknown length); empty until known
+    size: string,        // and take "3.4 GB" on disk
 }
 
 // One step of a folder page's breadcrumb. `index` -1 is the "…" standing for hidden steps.

@@ -50,6 +50,7 @@ pub(super) fn video_menu_items(ctx: &VideoMenuCtx) -> Vec<ContextItem> {
     items.push(after_line(MenuAction::RenameFile));
     items.push(hinted(MenuAction::CopyPath, key(Action::CopyPath)));
     items.push(item(MenuAction::Reveal));
+    items.push(item(MenuAction::ShowInFolder));
     if ctx.copies >= 2 {
         items.push(item(MenuAction::Locations));
     }
@@ -83,7 +84,7 @@ mod tests {
     }
 
     #[test]
-    fn video_menu_groups_hold_three_or_four_rows() {
+    fn video_menu_groups_hold_three_to_five_rows() {
         for overlay in [false, true] {
             for copies in [0, 1, 2, 5] {
                 let items = video_menu_items(&ctx(overlay, copies));
@@ -92,7 +93,7 @@ mod tests {
                 assert_eq!(g.len(), 4, "overlay {overlay} copies {copies}");
                 for (n, group) in g.iter().enumerate() {
                     assert!(
-                        (3..=4).contains(&group.len()),
+                        (3..=5).contains(&group.len()),
                         "group {n} of overlay {overlay} copies {copies}: {group:?}"
                     );
                 }
@@ -100,7 +101,7 @@ mod tests {
                 for gone in ["copy-time", "edit-video", "copy-name"] {
                     assert!(!all.contains(&gone.to_owned()), "{gone} is gone");
                 }
-                let expected = 13 + usize::from(overlay) + usize::from(copies >= 2);
+                let expected = 14 + usize::from(overlay) + usize::from(copies >= 2);
                 assert_eq!(items.len(), expected);
                 assert_eq!(all.contains(&"play-new-tab".to_owned()), overlay);
                 assert_eq!(all.contains(&"locations".to_owned()), copies >= 2);
@@ -117,7 +118,13 @@ mod tests {
                 vec!["loop", "chapter", "favorite-scene", "cast"],
                 vec!["copy-frame", "save-frame", "thumbnail"],
                 vec!["favorite", "playlists", "play-new-tab", "not-interested"],
-                vec!["rename-file", "copy-path", "reveal", "locations"],
+                vec![
+                    "rename-file",
+                    "copy-path",
+                    "reveal",
+                    "show-in-folder",
+                    "locations"
+                ],
             ]
         );
         assert_eq!(items[1].hint, "1:23");

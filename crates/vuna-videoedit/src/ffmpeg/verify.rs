@@ -19,20 +19,6 @@ pub fn verify(ffprobe: &Path, out: &Path, plan: &ExportPlan, cancel: &CancelFlag
     }
 }
 
-/// The median distance between neighbouring times, in ticks (0 when there are fewer than two).
-fn median_delta(times: &[i64]) -> i64 {
-    let mut d: Vec<i64> = times
-        .windows(2)
-        .map(|w| w[1] - w[0])
-        .filter(|&d| d > 0)
-        .collect();
-    if d.is_empty() {
-        return 0;
-    }
-    d.sort_unstable();
-    d[d.len() / 2]
-}
-
 /// One stream of the new file, with times in seconds.
 struct Timeline {
     index: usize,
@@ -49,16 +35,30 @@ struct Timeline {
     tick: f64,
 }
 
+/// The median distance between neighbouring times, in ticks (0 when there are fewer than two).
+/// The upper one of an even count (unlike [`crate::index::median_gap`]): with frame steps that
+/// alternate (variable frame rate) the typical step, and so the limits made of it, are the
+/// larger of the two, not the smaller.
+fn median_delta(sorted: &[i64]) -> i64 {
+    let mut gaps: Vec<i64> = sorted
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .filter(|&g| g > 0)
+        .collect();
+    if gaps.is_empty() {
+        return 0;
+    }
+    let mid = gaps.len() / 2;
+    *gaps.select_nth_unstable(mid).1
+}
+
 fn timeline(index: &MediaIndex, stream: usize) -> Option<Timeline> {
     let info = &index.streams[stream];
     let tb = info.time_base?;
     let packets = &index.packets[stream];
     let mut items: Vec<(i64, i64)> = packets
         .iter()
-        .filter_map(|p| {
-            let t = if p.pts != NO_TS { p.pts } else { p.dts };
-            (t != NO_TS).then_some((t, p.duration))
-        })
+        .filter_map(|p| Some((p.time()?, p.duration)))
         .collect();
     if items.is_empty() {
         return None;
@@ -139,7 +139,7 @@ pub(super) fn check(index: &MediaIndex, plan: &ExportPlan) -> VerifyReport {
             .count()
     } else {
         plan.audio_streams.len()
-    };
+    } + usize::from(plan.audio_mix.as_ref().is_some_and(|m| m.stream.is_none()));
     if video.is_empty() {
         problems.push(VerifyProblem::MissingStream(StreamKind::Video));
     }

@@ -149,18 +149,46 @@ impl App {
                 })
                 .collect();
             let mut scan = (std::mem::take(&mut data.photo_todo), data.photo_dir.clone());
-            let keeps_list = {
+            let (keeps_list, totals_todo) = {
                 let mut home = slot.locked();
                 if !latest() {
                     return;
                 }
-                carry_home_lists(&mut data, &home);
+                // The order as the page reads it for what it shows (no Length without videos).
+                let totals_todo = carry_and_order(&mut data, &home, sort.within(kinds));
                 let keeps_list = flat && keep_flat_list(&mut data, &mut home);
                 data.version = home.version + 1;
                 *home = data;
-                keeps_list
+                (keeps_list, totals_todo)
             };
             notify::tick(&ui);
+            // The totals of the subfolder tiles (length, size on disk) are worked out on a
+            // thread of their own: the walk of a big folder is not waited for.
+            if let crate::home::Page::Folder(dir) = &page
+                && !flat
+            {
+                let todo = totals_todo;
+                if !todo.is_empty() {
+                    let (lib, slot, ui, dir, latest) = (
+                        lib.clone(),
+                        slot.clone(),
+                        ui.clone(),
+                        dir.clone(),
+                        latest.clone(),
+                    );
+                    crate::spawn::named("vuna-folder-totals", move || {
+                        crate::folder::totals::run(
+                            &lib,
+                            &slot,
+                            &dir,
+                            todo,
+                            &latest,
+                            &|| notify::tick(&ui),
+                            sort.within(kinds),
+                        );
+                    });
+                }
+            }
             // The page is up; the suggestions follow, as they take a look at every known name.
             // Home reads its few, the mix list page all of them.
             if match &page {
@@ -447,7 +475,7 @@ impl App {
 
     /// A subfolder tile on the folder page.
     pub fn open_subfolder(&mut self, index: usize) {
-        let dir = self.with_home(|h| h.page_folders.get(index).map(|f| f.path.clone()));
+        let dir = self.view.tile_paths.borrow().get(index).cloned();
         if let Some(dir) = dir {
             self.show_page(crate::home::Page::Folder(dir));
         }
@@ -842,6 +870,22 @@ fn keep_flat_list(new: &mut crate::home::HomeData, old: &mut crate::home::HomeDa
     true
 }
 
+/// Carries the old page's lists into the new one (`carry_home_lists`) and puts the tiles in
+/// `sort`'s order. Returns the tiles whose totals must be walked: those the new page did not
+/// know fresh, taken before the old totals are carried over to show meanwhile (a carried total
+/// may be stale, and the walk's last step puts the tiles in their Size or Length order).
+fn carry_and_order(
+    new: &mut crate::home::HomeData,
+    old: &crate::home::HomeData,
+    sort: crate::home::FolderSort,
+) -> Vec<PathBuf> {
+    let todo = crate::folder::totals::todo(new);
+    carry_home_lists(new, old);
+    // The carried totals order the tiles at once, not by name until the walk ends.
+    new.order_folders(sort);
+    todo
+}
+
 /// A folder page and the mix list page do not read Home's cards, so going back to Home shows what
 /// Home last had instead of nothing until it is read again (and the mix list page shows the
 /// suggestions it had until the new ones are worked out).
@@ -855,11 +899,21 @@ fn carry_home_lists(new: &mut crate::home::HomeData, old: &crate::home::HomeData
         new.mixes_ready = old.mixes_ready;
         new.folders = old.folders.clone();
     }
+    // A folder page read again shows the totals it had until the new ones are in.
+    if new.page == old.page {
+        for f in new.page_folders.iter_mut().filter(|f| f.totals.is_none()) {
+            f.totals = old
+                .page_folders
+                .iter()
+                .find(|o| o.path == f.path)
+                .and_then(|o| o.totals);
+        }
+    }
 }
 
 #[cfg(test)]
 mod carry_tests {
-    use super::{carry_home_lists, keep_flat_list};
+    use super::{carry_and_order, carry_home_lists, keep_flat_list};
     use crate::home::{FlatState, HomeData, Page, VideoEntry};
 
     fn flat_page(dir: &str, files: usize) -> HomeData {
@@ -871,6 +925,68 @@ mod carry_tests {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    /// Regression: a page read again after its totals expired (20 s) or a change below it
+    /// showed the carried totals but walked nothing, so a Size order fell back to A to Z.
+    #[test]
+    fn a_page_read_again_walks_its_carried_totals_and_keeps_their_order() {
+        use crate::folder::media_tree::Totals;
+        use crate::home::{FolderSort, SubfolderEntry};
+        let tile = |name: &str, rank: usize, bytes: Option<u64>| SubfolderEntry {
+            path: format!("/v/{name}").into(),
+            name: name.into(),
+            videos: 1,
+            folders: 0,
+            photos: 0,
+            cover: None,
+            below: None,
+            totals: bytes.map(|bytes| Totals {
+                videos: 1,
+                bytes,
+                seconds: 1.0,
+                unknown: 0,
+            }),
+            modified: None,
+            rank,
+            counted: true,
+        };
+        let page = Page::Folder("/v".into());
+        let old = HomeData {
+            page: page.clone(),
+            page_folders: vec![tile("b", 1, Some(900)), tile("a", 0, Some(10))],
+            ..Default::default()
+        };
+        let mut new = HomeData {
+            page,
+            page_folders: vec![tile("a", 0, None), tile("b", 1, None)],
+            ..Default::default()
+        };
+        let todo = carry_and_order(&mut new, &old, FolderSort::Size);
+        assert_eq!(todo.len(), 2, "both are walked again");
+        let names: Vec<_> = new.page_folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["b", "a"], "largest first meanwhile");
+        // The walk finds a changed: it grew. Its last step orders the tiles again.
+        assert!(new.set_totals(
+            std::path::Path::new("/v/a"),
+            Totals {
+                videos: 1,
+                bytes: 5000,
+                seconds: 1.0,
+                unknown: 0,
+            }
+        ));
+        new.order_folders(FolderSort::Size);
+        let names: Vec<_> = new.page_folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["a", "b"]);
+        // Z to A is the name order reversed, the same however often it is applied.
+        new.order_folders(FolderSort::NameDesc);
+        new.order_folders(FolderSort::NameDesc);
+        let names: Vec<_> = new.page_folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["b", "a"]);
+        new.order_folders(FolderSort::Name);
+        let names: Vec<_> = new.page_folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["a", "b"]);
     }
 
     #[test]

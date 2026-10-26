@@ -4,8 +4,10 @@ use crate::seek::SeekTarget;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Playback speeds offered by the `<` / `>` keys and the speed menu (same steps as YouTube).
-pub const SPEED_STEPS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+/// Playback speeds offered by the `<` / `>` keys and the speed menu (YouTube's steps, and on up to triple speed).
+pub const SPEED_STEPS: [f64; 12] = [
+    0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0,
+];
 
 /// Volume change per `↑` / `↓` press, in percent.
 pub const VOLUME_STEP: f64 = 5.0;
@@ -109,7 +111,9 @@ mod tests {
     fn speed_steps() {
         assert_eq!(step_speed(1.0, true), 1.25);
         assert_eq!(step_speed(1.0, false), 0.75);
-        assert_eq!(step_speed(2.0, true), 2.0);
+        assert_eq!(step_speed(2.0, true), 2.25);
+        assert_eq!(step_speed(3.0, true), 3.0);
+        assert_eq!(step_speed(3.0, false), 2.75);
         assert_eq!(step_speed(0.25, false), 0.25);
         assert_eq!(step_speed(1.1, true), 1.25);
         assert_eq!(step_speed(1.1, false), 1.0);

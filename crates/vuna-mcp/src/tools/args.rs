@@ -230,3 +230,208 @@ impl SearchArgs {
         })
     }
 }
+
+// ---- the video editor ----
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct EditRange {
+    #[schemars(description = "Start of the range, seconds from the start of the video.")]
+    pub(super) start: f64,
+    #[schemars(description = "End of the range, seconds from the start of the video.")]
+    pub(super) end: f64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct EditCutArgs {
+    #[schemars(
+        description = "The ranges to cut out of the video, in seconds. Each is removed from the \
+        result (the video file itself is not changed until `edit_export`)."
+    )]
+    pub(super) ranges: Vec<EditRange>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct EditKeepArgs {
+    #[schemars(description = "Start of the part to keep, seconds from the start of the video.")]
+    pub(super) start: f64,
+    #[schemars(description = "End of the part to keep, seconds from the start of the video.")]
+    pub(super) end: f64,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct EditSplitArgs {
+    #[schemars(description = "Where to split the video into two parts, seconds from its start.")]
+    pub(super) time: f64,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct EditTransitionArgs {
+    #[schemars(
+        description = "The effect at every join of kept parts: `none`, `fade` (cross dissolve), \
+        `fade_black`, `fade_white`, `wipe_left`, `wipe_right`, `slide_left`, `slide_right`, \
+        `circle`, `vertical_open`, `zoom_in`, `pixelize` or `radial`."
+    )]
+    pub(super) kind: String,
+    #[schemars(
+        description = "How long it lasts, seconds (0.1 to 5; 0.6 when never set). Each join makes the \
+        result this much shorter; a part shorter than twice this gets a shorter effect."
+    )]
+    pub(super) seconds: Option<f64>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct EditSoundArgs {
+    #[schemars(
+        description = "Whose sound: `original` (the video's own sound) or the id of a clip \
+        (recorded or dropped sound; ids are in `edit_status`)."
+    )]
+    pub(super) target: String,
+    #[schemars(description = "Volume change in dB: 0 is the sound as it is, -6 half as loud, +6 twice. From -60 (silent) to +24.")]
+    pub(super) volume_db: Option<f64>,
+    #[schemars(description = "true to mute it, false to turn it on again.")]
+    pub(super) muted: Option<bool>,
+    #[schemars(
+        description = "Fade in, seconds (0 to 60; 0 takes it away): the sound rises from silence. \
+        For `original` it is at the start of the result, wherever the cuts put it; for a clip, at \
+        the start of the clip."
+    )]
+    pub(super) fade_in: Option<f64>,
+    #[schemars(description = "Fade out, seconds (0 to 60): the sound falls to silence at the end of the result (`original`) or of the clip.")]
+    pub(super) fade_out: Option<f64>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct CompressorArgs {
+    #[schemars(
+        description = "A ready-made setting: `gentle` (light, safe for any speech), `voice` (the \
+        usual choice for a voice), `lecture` (a steady level for phones and cars), `strong` \
+        (very even: two speakers of different loudness, a noisy room) or `peaks_only` (only keeps \
+        peaks from going over). The numbers below, when given, change it."
+    )]
+    pub(super) preset: Option<String>,
+    #[schemars(description = "Above this level (dBFS, -50 to -3) the sound is turned down.")]
+    pub(super) threshold_db: Option<f64>,
+    #[schemars(description = "How much (1 to 20): 3 means 3 dB over the threshold comes out 1 dB over.")]
+    pub(super) ratio: Option<f64>,
+    #[schemars(description = "How fast it reacts to a loud part, milliseconds (1 to 200).")]
+    pub(super) attack_ms: Option<f64>,
+    #[schemars(description = "How fast it lets go, milliseconds (20 to 1000).")]
+    pub(super) release_ms: Option<f64>,
+    #[schemars(description = "Level added back after, dB (0 to 24).")]
+    pub(super) makeup_db: Option<f64>,
+    #[schemars(description = "Keep peaks under -1 dBFS after the compressor.")]
+    pub(super) limiter: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct NoiseArgs {
+    #[schemars(description = "How much quieter the noise is made, dB (3 to 40). Default 12.")]
+    pub(super) amount_db: Option<f64>,
+    #[schemars(
+        description = "How loud the noise is, dBFS (-80 to -20). Omit to let vuna measure it on \
+        the quietest steady stretch of the sound."
+    )]
+    pub(super) floor_db: Option<f64>,
+    #[schemars(description = "Follow noise that changes (a fan that starts, a window opened).")]
+    pub(super) follow: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct PlosiveArgs {
+    #[schemars(description = "How sure the search is before it marks one, 0 to 1 (default 0.5). Higher finds fainter ones.")]
+    pub(super) sensitivity: Option<f64>,
+    #[schemars(description = "The low sound below this is turned down inside a plosive, Hz (60 to 300, default 150).")]
+    pub(super) cutoff_hz: Option<f64>,
+    #[schemars(description = "By how much, dB (6 to 40, default 24).")]
+    pub(super) depth_db: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct EditSoundFixArgs {
+    #[schemars(description = "Whose sound: `original` (the video's own) or a clip id from `edit_status`.")]
+    pub(super) target: String,
+    #[schemars(description = "Turn the compressor on (or change it): evens out loud and soft parts.")]
+    pub(super) compressor: Option<CompressorArgs>,
+    #[schemars(description = "Turn noise reduction on (or change it): takes out steady hiss (white noise).")]
+    pub(super) noise: Option<NoiseArgs>,
+    #[schemars(
+        description = "Turn plosive repair on (or change it): turns down the low thump of \
+        breath on the microphone where it is found automatically."
+    )]
+    pub(super) plosives: Option<PlosiveArgs>,
+    #[schemars(description = "true to repair clipped (flattened) peaks where they are found automatically.")]
+    pub(super) clipping: Option<bool>,
+    #[schemars(
+        description = "Fixes to turn off: any of `compressor`, `noise`, `plosives`, `clipping`."
+    )]
+    pub(super) off: Option<Vec<String>>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct EditMaskArgs {
+    #[schemars(description = "When the mask starts, seconds from the start of the video.")]
+    pub(super) start: f64,
+    #[schemars(description = "When the mask ends, seconds from the start of the video.")]
+    pub(super) end: f64,
+    #[schemars(description = "Left edge of the covered part, as a fraction of the picture's width (0 to 1).")]
+    pub(super) x: f64,
+    #[schemars(description = "Top edge, as a fraction of the picture's height (0 to 1).")]
+    pub(super) y: f64,
+    #[schemars(description = "Width, as a fraction of the picture's width (0 to 1).")]
+    pub(super) width: f64,
+    #[schemars(description = "Height, as a fraction of the picture's height (0 to 1).")]
+    pub(super) height: f64,
+    #[schemars(description = "`mosaic` (default) or `blur`: hides what is in the rectangle.")]
+    pub(super) kind: Option<String>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct EditSpeedArgs {
+    #[schemars(description = "Start of the part, seconds from the start of the video.")]
+    pub(super) start: f64,
+    #[schemars(description = "End of the part, seconds from the start of the video.")]
+    pub(super) end: f64,
+    #[schemars(
+        description = "How fast it is played: 2 is twice as fast, 4 four times (0.25 to 8; 0.5 is \
+        slow motion), 1 puts the part back to normal. The sound keeps its pitch."
+    )]
+    pub(super) factor: f64,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct EditExportArgs {
+    #[schemars(
+        description = "The picture's quality: `as_is` (the default: copied when it can be, \
+        fast), `high` (made again, close to the original), `standard` (about half the size) or \
+        `small`. Anything but `as_is` makes the whole video again, which takes longer."
+    )]
+    pub(super) quality: Option<String>,
+    #[schemars(
+        description = "Scale the picture down to this height in pixels (1080, 720, 480...) when \
+        it is taller; omit to keep its size. Makes the whole video again."
+    )]
+    pub(super) max_height: Option<u32>,
+    #[schemars(
+        description = "The name of the new file without its extension. Omit for the usual name \
+        (the original's with `_cut` added). Nothing is ever overwritten: a taken name gets a number."
+    )]
+    pub(super) name: Option<String>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}

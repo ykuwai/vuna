@@ -144,7 +144,9 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
     for entry in fs::read_dir(&frameworks)? {
         dedupe_rpaths(&entry?.path())?;
     }
-    // Everything inside is signed, then the bundle.
+    // Everything inside is signed, then the bundle. Ad hoc and without the hardened runtime: if
+    // `--options runtime` is ever added, the microphone (vuna-record) also needs the
+    // `com.apple.security.device.audio-input` entitlement.
     for entry in fs::read_dir(&frameworks)? {
         let path = entry?.path();
         util::run(
@@ -268,6 +270,10 @@ fn info_plist(version: &str) -> String {
   <string>vuna looks for Chromecast devices on your home network to play a video on them.</string>
   <key>NSBonjourServices</key>
   <array><string>_googlecast._tcp</string></array>
+  <key>NSAppleMusicUsageDescription</key>
+  <string>vuna answers the media keys of your keyboard and headset (play, pause, next, previous). It does not read your music library.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>vuna records your voice when you re-record part of a video.</string>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
@@ -371,6 +377,8 @@ mod tests {
         let v = workspace_version(&root).unwrap();
         assert!(info_plist(&v).contains(&format!("<string>{v}</string>")));
         assert!(info_plist(&v).contains("_googlecast._tcp"));
+        // Without it macOS ends the app the moment vuna-record opens the microphone.
+        assert!(info_plist(&v).contains("<key>NSMicrophoneUsageDescription</key>"));
     }
 
     fn scratch(name: &str) -> PathBuf {

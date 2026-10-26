@@ -97,6 +97,34 @@ msgid "A tab cannot be moved while its video is exported"
 msgstr "書き出し中のタブは移動できません"
 
 msgctxt "Strings"
+msgid "This edit cannot be changed while its video is exported"
+msgstr "書き出し中の動画の編集は変更できません"
+
+msgctxt "Strings"
+msgid "The video is being exported. Stop the export to close the editor"
+msgstr "動画を書き出し中です。エディターを閉じるには書き出しを停止してください"
+
+msgctxt "Strings"
+msgid "Stop the recording to export"
+msgstr "書き出すには録音を停止してください"
+
+msgctxt "Strings"
+msgid "Another video is being exported. Edit this one when that export is over"
+msgstr "別の動画を書き出し中です。書き出しが終わってから編集してください"
+
+msgctxt "Strings"
+msgid "This video is being edited in another window"
+msgstr "この動画は別のウィンドウで編集中です"
+
+msgctxt "Strings"
+msgid "The video took too long to open. Press E to edit it"
+msgstr "動画を開くのに時間がかかりました。E キーで編集を始められます"
+
+msgctxt "Strings"
+msgid "The preview cannot show the masks on this video. The export still draws them"
+msgstr "この動画ではプレビューにマスクを表示できません。書き出しではマスクがかかります"
+
+msgctxt "Strings"
 msgid "Audio"
 msgstr "音声トラック"
 
@@ -2130,6 +2158,18 @@ msgid "New tab"
 msgstr "新しいタブ"
 
 msgctxt "ContextMenu"
+msgid "Move to More"
+msgstr "「その他」に移動"
+
+msgctxt "ContextMenu"
+msgid "Move to the sidebar"
+msgstr "サイドバーに移動"
+
+msgctxt "ContextMenu"
+msgid "Reset the sidebar layout"
+msgstr "サイドバーの配置を初期状態に戻す"
+
+msgctxt "ContextMenu"
 msgid "Show tabs on the left"
 msgstr "タブを左に表示"
 
@@ -2336,14 +2376,6 @@ msgstr "1 分戻る"
 msgctxt "ShortcutState"
 msgid "Forward 1 minute"
 msgstr "1 分進む"
-
-msgctxt "ShortcutState"
-msgid "Go to the start"
-msgstr "最初へ"
-
-msgctxt "ShortcutState"
-msgid "Go to the end"
-msgstr "最後へ"
 
 msgctxt "ShortcutState"
 msgid "Previous chapter"
@@ -3069,7 +3101,7 @@ msgctxt "FolderToolbar"
 msgid "Sort"
 msgstr "並べ替え"
 
-msgctxt "FolderToolbar"
+msgctxt "SortChip"
 msgid "Change the order"
 msgstr "並べ替え"
 
@@ -3077,15 +3109,15 @@ msgctxt "FolderToolbar"
 msgid "Show the folder in a random order"
 msgstr "順番をランダムにする"
 
-msgctxt "FolderToolbar"
+msgctxt "ThumbSize"
 msgid "Smaller thumbnails"
 msgstr "サムネイルを小さくする"
 
-msgctxt "FolderToolbar"
+msgctxt "ThumbSize"
 msgid "Larger thumbnails"
 msgstr "サムネイルを大きくする"
 
-msgctxt "FolderToolbar"
+msgctxt "ThumbSize"
 msgid "Thumbnail size"
 msgstr "サムネイルの大きさ"
 
@@ -3620,6 +3652,14 @@ msgid "Added {} items to favorites"
 msgstr "{} 件をお気に入りに追加しました"
 
 msgctxt "Strings"
+msgid "The saved edit of this video cannot be opened ({0}). It was left as it is"
+msgstr "この動画の保存された編集を開けません（{0}）。ファイルはそのまま残してあります"
+
+msgctxt "Strings"
+msgid "The saved edit could not be used. It was kept as {0}"
+msgstr "保存された編集を使えませんでした。{0} として残してあります"
+
+msgctxt "Strings"
 msgid "Removed {} from the history"
 msgstr "{} 件を履歴から削除しました"
 
@@ -4024,14 +4064,6 @@ msgid "Keep the range up to here"
 msgstr "ここまでの範囲を残す"
 
 msgctxt "ShortcutState"
-msgid "Go to the previous keyframe"
-msgstr "前のキーフレームへ"
-
-msgctxt "ShortcutState"
-msgid "Go to the next keyframe"
-msgstr "次のキーフレームへ"
-
-msgctxt "ShortcutState"
 msgid "Undo an edit"
 msgstr "編集を元に戻す"
 
@@ -4039,17 +4071,9 @@ msgctxt "ShortcutState"
 msgid "Redo an edit"
 msgstr "編集をやり直す"
 
-msgctxt "ShortcutState"
-msgid "Play the result, skipping the removed parts"
-msgstr "削除した部分を飛ばして仕上がりを再生"
-
 msgctxt "EditPanel"
-msgid "Previous keyframe"
-msgstr "前のキーフレームへ"
-
-msgctxt "EditPanel"
-msgid "Next keyframe"
-msgstr "次のキーフレームへ"
+msgid "This edit cannot be saved here ({0}). It is kept while vuna runs."
+msgstr "この編集はここに保存できません（{0}）。vuna を終了するまでは残ります。"
 
 msgctxt "EditPanel"
 msgid "Undo"
@@ -4058,10 +4082,6 @@ msgstr "元に戻す"
 msgctxt "EditPanel"
 msgid "Redo"
 msgstr "やり直す"
-
-msgctxt "EditPanel"
-msgid "Stop playing the result"
-msgstr "仕上がりの再生をやめる"
 
 msgctxt "EditPanel"
 msgid "Zoom out"
@@ -4074,43 +4094,6 @@ msgstr "拡大"
 msgctxt "EditPanel"
 msgid "Close the editor"
 msgstr "編集を閉じる"
-
-msgctxt "EditPanel"
-msgid "Split at the playhead, so each side can be used or not on its own"
-msgstr "再生位置で分割します。分けた区間ごとに使う、使わないを選べます"
-
-msgctxt "EditPanel"
-msgid "Use only this part and skip all the others"
-msgstr "この区間だけを使い、ほかは使わない"
-
-msgctxt "EditPanel"
-msgid "Swap the used and the unused parts"
-msgstr "使う区間と使わない区間を入れ替える"
-
-msgctxt "EditPanel"
-msgid "The part to use starts at the playhead"
-msgstr "再生位置から使う区間を始める"
-
-msgctxt "EditPanel"
-msgid "The part to use ends at the playhead"
-msgstr "再生位置までを使う区間にする"
-
-msgctxt "EditPanel"
-msgid "Play the result, skipping the unused parts"
-msgstr "使わない区間を飛ばして再生"
-
-msgctxt "EditPanel"
-msgid "Using {0} part, {1} in all (the original is {2})"
-msgid_plural "Using {0} parts, {1} in all (the original is {2})"
-msgstr[0] "{0} 区間を使って合計 {1}（元は {2}）"
-
-msgctxt "EditPanel"
-msgid "Write a copy…"
-msgstr "コピーを書き出す…"
-
-msgctxt "EditPanel"
-msgid "Opens the details first. A new file is written next to the original, which is never overwritten."
-msgstr "まず内容を確かめます。元の動画と同じフォルダに新しいファイルを書き出し、元の動画は上書きしません。"
 
 msgctxt "EditPanel"
 msgid "The part to use starts at {0}. Go to where it ends and press {1}."
@@ -4137,10 +4120,6 @@ msgid "This ffmpeg is too old to export. Version 5.1 or later is needed."
 msgstr "この ffmpeg は古いため書き出しに使えません。5.1 以降が要ります。"
 
 msgctxt "BandMessage"
-msgid "On Linux the ffmpeg package works, on a Mac the one from Homebrew, and on Windows a build from ffmpeg.org placed next to vuna."
-msgstr "Linux ではパッケージの ffmpeg、Mac では Homebrew の ffmpeg、Windows では ffmpeg.org で入手したものを vuna の隣に置くと使えます。"
-
-msgctxt "BandMessage"
 msgid "Where ffmpeg is"
 msgstr "ffmpeg の場所"
 
@@ -4152,9 +4131,29 @@ msgctxt "BandMessage"
 msgid "Look again"
 msgstr "もう一度探す"
 
-msgctxt "ExportSheet"
-msgid "Cut at {0}"
-msgstr "切る位置 {0}"
+msgctxt "BandMessage"
+msgid "Install a newer ffmpeg (5.1 or later, with ffprobe), or enter where one is. The steps for this computer:"
+msgstr "新しい ffmpeg(5.1 以降、ffprobe つき)を入れるか、その場所を入力してください。このパソコンでの手順:"
+
+msgctxt "BandMessage"
+msgid "vuna needs ffmpeg and ffprobe (5.1 or later). It looks in the usual places, so a normal install is found by itself. The steps for this computer:"
+msgstr "vuna には ffmpeg と ffprobe(5.1 以降)が必要です。ふつうの場所は自動で探すので、通常のインストールなら自動で見つかります。このパソコンでの手順:"
+
+msgctxt "BandMessage"
+msgid "1. Open Terminal. If brew is not there, install Homebrew first (brew.sh).\n2. Run: brew install ffmpeg\n3. Come back here and press Look again. vuna looks in /opt/homebrew/bin and /usr/local/bin even when it was opened from the Finder."
+msgstr "1. ターミナルを開きます。brew が無ければ、先に Homebrew(brew.sh)を入れます。\n2. 次を実行します: brew install ffmpeg\n3. ここに戻って「もう一度探す」を押します。Finder から開いた vuna でも、/opt/homebrew/bin と /usr/local/bin を探します。"
+
+msgctxt "BandMessage"
+msgid "1. Open PowerShell and run: winget install Gyan.FFmpeg\n   (or download release essentials from gyan.dev/ffmpeg/builds and unzip it).\n2. If you unzipped it, put ffmpeg.exe and ffprobe.exe from its bin folder next to vuna.exe, or enter that bin folder below.\n3. Press Look again. If it still is not found, close vuna and open it again."
+msgstr "1. PowerShell を開いて次を実行します: winget install Gyan.FFmpeg\n   (または gyan.dev/ffmpeg/builds から release essentials をダウンロードして展開します)。\n2. 展開した場合は、bin フォルダの ffmpeg.exe と ffprobe.exe を vuna.exe と同じフォルダに置くか、その bin フォルダを下の欄に入力します。\n3. 「もう一度探す」を押します。それでも見つからないときは、vuna をいったん閉じて開き直します。"
+
+msgctxt "BandMessage"
+msgid "1. Open a terminal and install the package of your distribution:\n   Debian, Ubuntu: sudo apt install ffmpeg\n   Fedora: sudo dnf install ffmpeg (RPM Fusion is needed)\n   Arch: sudo pacman -S ffmpeg\n   openSUSE: sudo zypper install ffmpeg\n2. Press Look again. If it is somewhere else, enter its folder below."
+msgstr "1. ターミナルを開いて、お使いのディストリビューションのパッケージを入れます:\n   Debian、Ubuntu: sudo apt install ffmpeg\n   Fedora: sudo dnf install ffmpeg(RPM Fusion が必要です)\n   Arch: sudo pacman -S ffmpeg\n   openSUSE: sudo zypper install ffmpeg\n2. 「もう一度探す」を押します。別の場所にあるときは、そのフォルダを下の欄に入力します。"
+
+msgctxt "BandMessage"
+msgid "The place entered below has no ffmpeg and ffprobe in it. Clear it to let vuna look in the usual places."
+msgstr "下の欄に入力された場所には、ffmpeg と ffprobe がありません。欄を空にすると、ふつうの場所から探します。"
 
 msgctxt "ExportSheet"
 msgid "under 1 MB"
@@ -4170,7 +4169,7 @@ msgstr "約 {0} MB"
 
 msgctxt "ExportSheet"
 msgid "a moment"
-msgstr "すぐ"
+msgstr "数秒"
 
 msgctxt "ExportSheet"
 msgid "about {0} s"
@@ -4185,10 +4184,6 @@ msgid "{0}, {1}"
 msgstr "{0}、{1}"
 
 msgctxt "ExportSheet"
-msgid "The whole video is made again. It takes longer, and the picture changes slightly."
-msgstr "動画全体を作り直します。時間がかかり、画質がわずかに変わります。"
-
-msgctxt "ExportSheet"
 msgid "There is not enough free space in the folder."
 msgstr "保存先の空きが足りません。"
 
@@ -4198,11 +4193,11 @@ msgstr "このフォルダには書き込めません。"
 
 msgctxt "ExportSheet"
 msgid "There are too many parts. Up to {0} kept parts can be exported."
-msgstr "分けた部分が多すぎます。残す部分は {0} か所までです。"
+msgstr "区間が多すぎます。使う区間は {0} か所までです。"
 
 msgctxt "ExportSheet"
 msgid "Nothing is kept."
-msgstr "残す部分がありません。"
+msgstr "使う区間がありません。"
 
 msgctxt "ExportSheet"
 msgid "ffmpeg was not found."
@@ -4210,7 +4205,7 @@ msgstr "ffmpeg が見つかりません。"
 
 msgctxt "ExportSheet"
 msgid "The export failed. No file was made, and the original is unchanged."
-msgstr "書き出しに失敗しました。ファイルは作られず、元の動画もそのままです。"
+msgstr "書き出しに失敗しました。ファイルは作られず、元の動画も変わっていません。"
 
 msgctxt "ExportSheet"
 msgid "The export was stopped. No file was made."
@@ -4222,7 +4217,7 @@ msgstr "{0}%"
 
 msgctxt "ExportSheet"
 msgid "The check after exporting found something unusual. Play it once to make sure."
-msgstr "書き出し後の確認で気になる点がありました。一度再生して確かめてください。"
+msgstr "書き出し後の確認で気になる点が見つかりました。一度再生して確かめてください。"
 
 msgctxt "ExportSheet"
 msgid "Show in folder"
@@ -4285,53 +4280,12 @@ msgid "A track of the original is missing."
 msgstr "元の動画にあったトラックの一部が入っていません。"
 
 msgctxt "ExportSheet"
-msgid "Writing the copy"
-msgstr "コピーを書き出しています"
-
-msgctxt "ExportSheet"
-msgid "Copy written"
-msgstr "コピーを書き出しました"
-
-msgctxt "ExportSheet"
-msgid "Write a copy"
-msgstr "コピーを書き出す"
-
-msgctxt "ExportSheet"
-msgid "Using {0} part, {1} in all"
-msgid_plural "Using {0} parts, {1} in all"
-msgstr[0] "{0} 区間を使って、合計 {1}"
-
-msgctxt "ExportSheet"
-msgid "The picture is copied as it is. Only the moments around cuts that miss a keyframe are made again."
-msgstr "映像と音声はそのまま写し、キーフレームに合わない切れ目のまわりだけを作り直します。"
-
-msgctxt "ExportSheet"
-msgid "The picture is copied as it is. The cuts move a little, to the nearest keyframes."
-msgstr "映像と音声をそのまま写します。切れ目は近くのキーフレームへ少しずれます。"
-
-msgctxt "ExportSheet"
-msgid "{0} of the unused parts are shorter than the distance between keyframes and stay in."
-msgstr "使わない区間のうち {0} か所は、キーフレームの間隔より短いため、残ります。"
-
-msgctxt "ExportSheet"
 msgid "A copy is written as {0} next to the original. The original is never changed or overwritten."
-msgstr "元の動画と同じフォルダに {0} として書き出します。元の動画は変更も上書きもしません。"
+msgstr "元の動画と同じフォルダに「{0}」として保存します。元の動画は変更されません。"
 
 msgctxt "ExportSheet"
 msgid "More options"
-msgstr "詳細な設定"
-
-msgctxt "ExportSheet"
-msgid "Make the whole video again"
-msgstr "動画全体を作り直す"
-
-msgctxt "ExportSheet"
-msgid "Cuts land exactly where you put them, even in a video that cannot be copied. It takes longer, and the picture changes slightly."
-msgstr "コピーできない動画でも、指定した位置ぴったりで切れます。時間がかかり、画質がわずかに変わります。"
-
-msgctxt "ExportSheet"
-msgid "Write the copy"
-msgstr "書き出す"
+msgstr "詳細設定"
 
 msgctxt "ExportStopConfirm"
 msgid "An export is running"
@@ -4782,8 +4736,8 @@ msgid "Redo"
 msgstr "やり直す"
 
 msgctxt "ContextMenu"
-msgid "Play the result"
-msgstr "仕上がりを再生"
+msgid "Preview the edit"
+msgstr "編集後をプレビュー"
 
 msgctxt "ShortcutState"
 msgid "Edit the photo"
@@ -4890,18 +4844,6 @@ msgid "Remove from favorites"
 msgstr "お気に入りから外す"
 
 msgctxt "EditStrip"
-msgid "Use"
-msgstr "使う"
-
-msgctxt "EditStrip"
-msgid "Do not use"
-msgstr "使わない"
-
-msgctxt "PartToggle"
-msgid "Use"
-msgstr "使う"
-
-msgctxt "PartToggle"
 msgid "Do not use"
 msgstr "使わない"
 
@@ -5040,6 +4982,10 @@ msgstr "この動画にはチャプターもお気に入りシーンもありま
 msgctxt "SettingsMenu"
 msgid "Loop"
 msgstr "ループ再生"
+
+msgctxt "SettingsMenu"
+msgid "Speed while . or , is held"
+msgstr "「.」「,」長押しの再生速度"
 
 msgctxt "ContextMenu"
 msgid "Loop"
@@ -5348,6 +5294,7 @@ msgstr "キューに{}本"
 msgctxt "SidePanel"
 msgid "Clear the queue"
 msgstr "キューを空にする"
+
 msgctxt "AppSidebar"
 msgid "Mix lists"
 msgstr "ミックスリスト"
@@ -5363,7 +5310,6 @@ msgstr "表示を減らす"
 msgctxt "AppSidebar"
 msgid "Show {} more"
 msgstr "さらに {} 件を表示"
-
 
 msgctxt "DetailList"
 msgid "Date modified"
@@ -5484,3 +5430,1941 @@ msgstr "グリッドで表示"
 msgctxt "ViewSwitch"
 msgid "Show as a list"
 msgstr "リストで表示"
+
+msgctxt "EditStrip"
+msgid "Remove this part"
+msgstr "この部分を削除"
+
+msgctxt "AppSidebar"
+msgid "Video editing"
+msgstr "動画の編集"
+
+msgctxt "StartScreen"
+msgid "Video editing"
+msgstr "動画の編集"
+
+msgctxt "StartScreen"
+msgid "Paste from the clipboard"
+msgstr "クリップボードから貼り付け"
+
+msgctxt "StartScreen"
+msgid "Opens the picture or video whose path is on the clipboard, or shows the picture that is on it"
+msgstr "クリップボードにあるパスの画像や動画を開きます。画像そのものがあれば、その画像を表示します"
+
+msgctxt "Strings"
+msgid "Video editing"
+msgstr "動画の編集"
+
+msgctxt "VideoEditsPage"
+msgid "Videos you have started cutting. Open one to carry on; the original is never changed."
+msgstr "カット編集を始めた動画です。開くと続きから編集できます。元の動画は変更されません。"
+
+msgctxt "VideoEditsPage"
+msgid "Nothing here yet. Cut a video with the editor and it is listed until you are done."
+msgstr "まだありません。エディターで動画をカットすると、終わるまでここに並びます。"
+
+msgctxt "StateTag"
+msgid "Video not found"
+msgstr "動画が見つかりません"
+
+msgctxt "EditActions"
+msgid "Bring back"
+msgstr "元に戻す"
+
+msgctxt "EditActions"
+msgid "Archive"
+msgstr "アーカイブ"
+
+msgctxt "EditActions"
+msgid "Discard the edit"
+msgstr "編集を破棄"
+
+msgctxt "EditActions"
+msgid "Discard"
+msgstr "破棄"
+
+msgctxt "EditActions"
+msgid "Keep"
+msgstr "残す"
+
+msgctxt "ModeSwitch"
+msgid "Replace"
+msgstr "置き換え"
+
+msgctxt "ModeSwitch"
+msgid "Layer"
+msgstr "重ねる"
+
+msgctxt "ModeSwitch"
+msgid "The new sound replaces the original here"
+msgstr "この部分の元の音を新しい音に置き換えます"
+
+msgctxt "ModeSwitch"
+msgid "The new sound plays on top of the original"
+msgstr "新しい音を元の音に重ねて鳴らします"
+
+msgctxt "RecordTools"
+msgid "Record this part again"
+msgstr "この部分を録音し直す"
+
+msgctxt "ClipTools"
+msgid "Remove this sound"
+msgstr "この音を削除"
+
+msgctxt "SoundMessage"
+msgid "No microphone was found."
+msgstr "マイクが見つかりません。"
+
+msgctxt "SoundMessage"
+msgid "vuna may not use the microphone. Allow it in System Settings > Privacy & Security > Microphone."
+msgstr "vuna はマイクを使えません。システム設定 > プライバシーとセキュリティ > マイク で許可してください。"
+
+msgctxt "SoundMessage"
+msgid "vuna may not use the microphone. Turn on microphone access for desktop apps in Settings > Privacy & security > Microphone."
+msgstr "vuna はマイクを使えません。設定 > プライバシーとセキュリティ > マイク で、デスクトップ アプリのマイクへのアクセスをオンにしてください。"
+
+msgctxt "SoundMessage"
+msgid "vuna may not use the microphone. Check that the sound server allows recording."
+msgstr "vuna はマイクを使えません。サウンドサーバーで録音が許可されているか確認してください。"
+
+msgctxt "SoundMessage"
+msgid "The microphone is in use by another app."
+msgstr "マイクは別のアプリが使っています。"
+
+msgctxt "SoundMessage"
+msgid "The microphone was disconnected."
+msgstr "マイクが外されました。"
+
+msgctxt "SoundMessage"
+msgid "The chosen microphone is not connected."
+msgstr "選んだマイクがつながっていません。"
+
+msgctxt "SoundMessage"
+msgid "Only silence was recorded. Check that the microphone is on."
+msgstr "無音しか録音されませんでした。マイクがオンになっているか確認してください。"
+
+msgctxt "SoundMessage"
+msgid "{0} has no sound that can be used."
+msgstr "{0} には使える音がありません。"
+
+msgctxt "SoundMessage"
+msgid "Preparing the sound…"
+msgstr "音を準備中…"
+
+msgctxt "SoundMessage"
+msgid "The recording failed."
+msgstr "録音できませんでした。"
+
+msgctxt "SoundMessage"
+msgid "The edited sound could not be made. The result plays with the video's own sound."
+msgstr "編集した音声を作れませんでした。結果は動画の元の音声で再生されます。"
+
+msgctxt "SoundMessage"
+msgid "{0} is missing. Put it back or delete its clip."
+msgstr "{0} が見つかりません。元の場所に戻すか、そのクリップを削除してください。"
+
+msgctxt "SoundMessage"
+msgid "The take was saved, but it stopped early: {0}"
+msgstr "録音は保存されましたが、途中で止まりました（{0}）"
+
+msgctxt "SoundMessage"
+msgid "The take was saved with {0} s of silence where the microphone sent nothing."
+msgstr "録音は保存されましたが、マイクから音が届かなかった {0} 秒は無音になっています。"
+
+msgctxt "SoundMessage"
+msgid "The take could not be saved under its name. It is kept as {0}"
+msgstr "録音を本来の名前で保存できませんでした。{0} として残してあります"
+
+msgctxt "SoundMessage"
+msgid "Recordings cut short when vuna stopped were recovered ({0})."
+msgstr "vuna が止まったときに途中だった録音を復元しました（{0}）。"
+
+msgctxt "SoundMessage"
+msgid "Add"
+msgstr "追加"
+
+msgctxt "SoundSettings"
+msgid "Microphone"
+msgstr "マイク"
+
+msgctxt "SoundSettings"
+msgid "The system's default"
+msgstr "システムの標準"
+
+msgctxt "SoundSettings"
+msgid "{0} ms"
+msgstr "{0} ミリ秒"
+
+msgctxt "SoundSettings"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "SoundSettings"
+msgid "Hear the video while recording"
+msgstr "録音中も動画の音を鳴らす"
+
+msgctxt "EditPanel"
+msgid "Split at the playhead"
+msgstr "再生位置で分割"
+
+msgctxt "EditPanel"
+msgid "Remove this part"
+msgstr "この部分を削除"
+
+msgctxt "EditPanel"
+msgid "Bring this part back"
+msgstr "この部分を戻す"
+
+msgctxt "ArchiveFold"
+msgid "Archived ({})"
+msgstr "アーカイブ済み（{}）"
+
+msgctxt "ContextMenu"
+msgid "Archive"
+msgstr "アーカイブ"
+
+msgctxt "ContextMenu"
+msgid "Bring back"
+msgstr "元に戻す"
+
+msgctxt "ContextMenu"
+msgid "Discard the edit"
+msgstr "編集を破棄"
+
+msgctxt "ContextMenu"
+msgid "Discard the edit…"
+msgstr "編集を破棄…"
+
+msgctxt "ContextMenu"
+msgid "Discard this edit? The video stays as it is."
+msgstr "この編集を破棄しますか？動画はそのまま残ります。"
+
+msgctxt "ContextMenu"
+msgid "Open and carry on editing"
+msgstr "開いて編集を続ける"
+
+msgctxt "EditList"
+msgid "Kept / whole"
+msgstr "残す長さ / 全体"
+
+msgctxt "EditList"
+msgid "Last edited"
+msgstr "最終編集"
+
+msgctxt "EditList"
+msgid "Name"
+msgstr "名前"
+
+msgctxt "EditList"
+msgid "State"
+msgstr "状態"
+
+msgctxt "EditText"
+msgid "Archived"
+msgstr "アーカイブ済み"
+
+msgctxt "EditText"
+msgid "Editing"
+msgstr "編集中"
+
+msgctxt "EditText"
+msgid "Exported"
+msgstr "書き出し済み"
+
+msgctxt "SortNames"
+msgid "State, editing first"
+msgstr "状態順（編集中が先）"
+
+msgctxt "SortNames"
+msgid "State, exported first"
+msgstr "状態順（書き出し済みが先）"
+
+msgctxt "Strings"
+msgid "Brought back to the list"
+msgstr "一覧に戻しました"
+
+msgctxt "Strings"
+msgid "Moved to Archived, at the bottom of the list"
+msgstr "一覧の下の「アーカイブ済み」に移しました"
+
+msgctxt "VideoEditsPage"
+msgid "No edits in progress. Archived ones are below."
+msgstr "編集中のものはありません。アーカイブ済みは下にあります。"
+
+msgctxt "EditKeepConfirm"
+msgid "Keep this edit?"
+msgstr "この編集を残しますか？"
+
+msgctxt "EditKeepConfirm"
+msgid "The cuts are saved next to the video and listed in Video editing, so you can carry on later. The video itself is never changed."
+msgstr "カットは動画のそばに保存され、「動画の編集」に並ぶので、あとで続きから編集できます。元の動画は変更されません。"
+
+msgctxt "EditKeepConfirm"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "EditKeepConfirm"
+msgid "Discard the edit"
+msgstr "編集を破棄"
+
+msgctxt "EditKeepConfirm"
+msgid "Keep the edit"
+msgstr "編集を残す"
+
+msgctxt "EditKeepConfirm"
+msgid "The edit could not be saved next to the video ({0}). Keeping it keeps it only while vuna runs. The video itself is never changed."
+msgstr "編集を動画のそばに保存できませんでした（{0}）。残しても、vuna を終了するまでしか残りません。元の動画は変更されません。"
+
+msgctxt "EditKeepConfirm"
+msgid "Delete the edit and its recordings ({0})"
+msgstr "編集と録音（{0} 件）を削除"
+
+msgctxt "EditKeepConfirm"
+msgid "Keep anyway"
+msgstr "それでも残す"
+
+msgctxt "EditCard"
+msgid "Delete the edit?"
+msgstr "編集を削除しますか?"
+
+msgctxt "EditCard"
+msgid "Delete the edit and its recordings ({0})?"
+msgstr "編集と録音 ({0} 件) を削除しますか?"
+
+msgctxt "EditPanel"
+msgid "Hide part of the picture"
+msgstr "画面の一部を隠す"
+
+msgctxt "MaskOverlay"
+msgid "Click the colour to use"
+msgstr "使う色をクリック"
+
+msgctxt "MaskInspector"
+msgid "This video is mirrored: the preview may show the masks in the wrong place. The export places them right."
+msgstr "この動画は左右反転しています。プレビューではマスクの位置がずれることがありますが、書き出しでは正しい位置にかかります。"
+
+msgctxt "MaskInspector"
+msgid "Mosaic"
+msgstr "モザイク"
+
+msgctxt "MaskInspector"
+msgid "Blur"
+msgstr "ぼかし"
+
+msgctxt "MaskInspector"
+msgid "Fill with a colour"
+msgstr "色で塗りつぶす"
+
+msgctxt "MaskInspector"
+msgid "Rectangle"
+msgstr "四角形"
+
+msgctxt "MaskInspector"
+msgid "Rounded rectangle"
+msgstr "角丸の四角形"
+
+msgctxt "MaskInspector"
+msgid "Ellipse"
+msgstr "楕円"
+
+msgctxt "MaskInspector"
+msgid "Remove this mask"
+msgstr "このマスクを削除"
+
+msgctxt "MaskInspector"
+msgid "Block size"
+msgstr "ブロックの大きさ"
+
+msgctxt "MaskInspector"
+msgid "Blur strength"
+msgstr "ぼかしの強さ"
+
+msgctxt "MaskInspector"
+msgid "Pick the colour from the picture"
+msgstr "画面から色を取る"
+
+msgctxt "MaskInspector"
+msgid "Colour, as #RRGGBB or R, G, B"
+msgstr "色（#RRGGBB または R, G, B）"
+
+msgctxt "MaskInspector"
+msgid "Opacity"
+msgstr "不透明度"
+
+msgctxt "MaskInspector"
+msgid "Zoom in on this part of the picture"
+msgstr "この部分を拡大する"
+
+msgctxt "MaskInspector"
+msgid "Zoom in on part of the picture"
+msgstr "映像の一部を拡大します"
+
+msgctxt "MaskInspector"
+msgid "1. Drag the box on the picture to the part to magnify. The smaller the box, the more it is magnified.\n2. Go to another moment inside the bar and move the box again: the picture moves smoothly between the two places.\n3. The magnified picture shows in the exported video, not in this preview."
+msgstr "1. 映像の上の枠を、拡大したい部分へドラッグします。枠が小さいほど大きく拡大されます。\n2. バーの中の別の時刻へ移って枠をもう一度動かすと、2つの位置の間をなめらかに動きます。\n3. 拡大した映像は書き出したときに反映されます。このプレビューには出ません。"
+
+msgctxt "MaskInspector"
+msgid "Copy this mask (paste it at the playhead with Ctrl or Cmd and V)"
+msgstr "このマスクをコピー(Ctrl または Cmd と V で再生位置に貼り付け)"
+
+msgctxt "EditPanel"
+msgid "Stop recording"
+msgstr "録音を止める"
+
+msgctxt "EditPanel"
+msgid "Record your voice over the chosen range"
+msgstr "選んだ範囲に声を録音"
+
+msgctxt "EditPanel"
+msgid "Record your voice from the playhead"
+msgstr "再生位置から声を録音"
+
+msgctxt "EditPanel"
+msgid "Add a sound file at the playhead"
+msgstr "再生位置に音声ファイルを追加"
+
+msgctxt "FolderList"
+msgid "Contents"
+msgstr "内容"
+
+msgctxt "FolderList"
+msgid "Length"
+msgstr "長さ"
+
+msgctxt "FolderList"
+msgid "Name"
+msgstr "名前"
+
+msgctxt "FolderList"
+msgid "Size"
+msgstr "サイズ"
+
+msgctxt "ClipTools"
+msgid "Volume of this sound"
+msgstr "この音の音量"
+
+msgctxt "ShortcutState"
+msgid "Play the original, as it was recorded"
+msgstr "元のまま再生"
+
+msgctxt "Preferences"
+msgid "When a video has a saved position"
+msgstr "再生位置が保存されている動画を開いたとき"
+
+msgctxt "Preferences"
+msgid "Continue where I left off"
+msgstr "前回の続きから再生"
+
+msgctxt "Preferences"
+msgid "Always start from the beginning"
+msgstr "常に最初から再生"
+
+msgctxt "Preferences"
+msgid "What opening a video you have watched part of does, from a folder, a playlist, Recent or the command line. A note at the bottom left says which way it went and offers the other. A click on the \"Continue\" time of a card always continues, and the right-click menu offers both ways. Videos in the editor are not affected."
+msgstr "途中まで見た動画を、フォルダ、プレイリスト、最近見た動画、コマンドラインから開いたときの動作です。左下の表示で、どちらで始まったかを知らせ、もう一方に切り替えられます。カードの「続きから」の時刻をクリックすると、必ず続きから再生します。右クリックメニューからも両方を選べます。編集画面の動画には影響しません。"
+
+msgctxt "ContextMenu"
+msgid "Play from the beginning"
+msgstr "最初から再生"
+
+msgctxt "ContextMenu"
+msgid "Continue from {}"
+msgstr "{} から続けて再生"
+
+msgctxt "ContextMenu"
+msgid "Show in its folder"
+msgstr "このフォルダ内で表示"
+
+msgctxt "ContextMenu"
+msgid "Paste here"
+msgstr "ここに貼り付ける"
+
+msgctxt "ResumeNoteView"
+msgid "Continued from {}"
+msgstr "{} から再生しています"
+
+msgctxt "ResumeNoteView"
+msgid "Start over"
+msgstr "最初から"
+
+msgctxt "ResumeNoteView"
+msgid "Playing from the beginning"
+msgstr "最初から再生しています"
+
+msgctxt "ResumeNoteView"
+msgid "Continue from {}"
+msgstr "{} から続ける"
+
+msgctxt "MicLevel"
+msgid "Check the level before recording."
+msgstr "録音の前に入力レベルを確かめられます。"
+
+msgctxt "MicLevel"
+msgid "No sound comes in. Is the microphone on and not muted?"
+msgstr "音が入ってきません。マイクがオンで、ミュートされていないか確かめてください。"
+
+msgctxt "MicLevel"
+msgid "Opening the microphone…"
+msgstr "マイクを準備しています…"
+
+msgctxt "MicLevel"
+msgid "Speak: the bar shows {0}."
+msgstr "話してみてください。バーが {0} の入力を示します。"
+
+msgctxt "MicLevel"
+msgid "Stop the test"
+msgstr "テストをやめる"
+
+msgctxt "MicLevel"
+msgid "Test the microphone"
+msgstr "マイクをテストする"
+
+msgctxt "MicLevel"
+msgid "The microphone could not be opened."
+msgstr "マイクを使えませんでした。"
+
+msgctxt "MicLevel"
+msgid "Too loud. Turn the input down or move back."
+msgstr "大きすぎます。入力を下げるか、マイクから少し離れてください。"
+
+msgctxt "MicLevel"
+msgid "Very quiet. Move closer or turn the input up."
+msgstr "とても小さい音です。マイクに近づくか、入力を上げてください。"
+
+msgctxt "MicLevel"
+msgid "vuna may not use the microphone."
+msgstr "vuna はマイクの使用を許可されていません。"
+
+msgctxt "TrackHead"
+msgid "Mute this track"
+msgstr "このトラックをミュート"
+
+msgctxt "TrackHead"
+msgid "New takes go onto this track. Click to let them go to a free track."
+msgstr "新しい録音はこのトラックに入ります。クリックすると空いているトラックに入るよう戻します。"
+
+msgctxt "TrackHead"
+msgid "Original"
+msgstr "元の音"
+
+msgctxt "TrackHead"
+msgid "Record new takes onto this track"
+msgstr "新しい録音をこのトラックに入れる"
+
+msgctxt "TrackHead"
+msgid "Solo off"
+msgstr "ソロを解除"
+
+msgctxt "TrackHead"
+msgid "Solo: hear only the soloed tracks (Option-click: only this one)"
+msgstr "ソロ（ソロにしたトラックだけを聞く。Option クリックでこのトラックだけ）"
+
+msgctxt "TrackHead"
+msgid "Solo: hear only the soloed tracks (Ctrl-click: only this one)"
+msgstr "ソロ（ソロにしたトラックだけを聞く。Ctrl クリックでこのトラックだけ）"
+
+msgctxt "TrackHead"
+msgid "Track menu"
+msgstr "トラックのメニュー"
+
+msgctxt "TrackHead"
+msgid "Turn this track on"
+msgstr "このトラックを鳴らす"
+
+msgctxt "TrackHead"
+msgid "Volume of this track"
+msgstr "このトラックの音量"
+
+msgctxt "TrackHeads"
+msgid "Add a track"
+msgstr "トラックを追加"
+
+msgctxt "TrackHeads"
+msgid "Track"
+msgstr "トラック"
+
+msgctxt "TrackMenu"
+msgid "Add a track above"
+msgstr "上にトラックを追加"
+
+msgctxt "TrackMenu"
+msgid "Add a track below"
+msgstr "下にトラックを追加"
+
+msgctxt "TrackMenu"
+msgid "Delete the track"
+msgstr "トラックを削除"
+
+msgctxt "TrackMenu"
+msgid "Move down"
+msgstr "下へ移動"
+
+msgctxt "TrackMenu"
+msgid "Move up"
+msgstr "上へ移動"
+
+msgctxt "TrackMenu"
+msgid "Rename"
+msgstr "名前を変更"
+
+msgctxt "VideoSoundState"
+msgid "Audio {0}"
+msgstr "オーディオ {0}"
+
+msgctxt "VideoSoundState"
+msgid "Voice {0}"
+msgstr "ナレーション {0}"
+
+msgctxt "TrackMenu"
+msgid "Delete it with its {0} sound"
+msgid_plural "Delete it with its {0} sounds"
+msgstr[0] "トラックと {0} 個の音をまとめて削除"
+
+msgctxt "ClipBox"
+msgid "{0}%"
+msgstr "{0}%"
+
+msgctxt "TailChoice"
+msgid "Black screen"
+msgstr "黒い画面"
+
+msgctxt "TailChoice"
+msgid "Hold the last picture"
+msgstr "最後の画面で止める"
+
+msgctxt "TailChoice"
+msgid "When recording runs past the end"
+msgstr "録音が動画の最後を超えたとき"
+
+msgctxt "TailChoice"
+msgid "Stretch the end by (seconds)"
+msgstr "最後を延ばす秒数"
+
+msgctxt "TailRegion"
+msgid "Past the end: black screen"
+msgstr "最後を超えた部分は黒い画面"
+
+msgctxt "TailRegion"
+msgid "Past the end: last picture held"
+msgstr "最後を超えた部分は最後の画像"
+
+msgctxt "TrackHead"
+msgid "Volume of the original sound"
+msgstr "元の音声の音量"
+
+msgctxt "TrackHead"
+msgid "{0} (double click to rename)"
+msgstr "{0}（ダブルクリックで名前を変更）"
+
+msgctxt "VideoSoundState"
+msgid "{0}%"
+msgstr "{0}%"
+
+msgctxt "VolumePopover"
+msgid "Back to 100%"
+msgstr "100% に戻す"
+
+msgctxt "VolumePopover"
+msgid "{0}%"
+msgstr "{0}%"
+
+msgctxt "EditPanel"
+msgid "Add a video over the picture at the playhead"
+msgstr "再生位置に動画を重ねる"
+
+msgctxt "EditPanel"
+msgid "Result: {0} (original {1})"
+msgstr "全体 {0}（元は {1}）"
+
+msgctxt "EditPanel"
+msgid "Export…"
+msgstr "書き出し…"
+
+msgctxt "EditPanel"
+msgid "Open the export settings"
+msgstr "書き出しの設定を開く"
+
+msgctxt "EditPanel"
+msgid "Previous frame"
+msgstr "前のフレームへ"
+
+msgctxt "EditPanel"
+msgid "Next frame"
+msgstr "次のフレームへ"
+
+msgctxt "EditPanel"
+msgid "Zoom"
+msgstr "表示の拡大・縮小"
+
+msgctxt "ExportSheet"
+msgid "A video placed over the picture is missing: {0}"
+msgstr "重ねる動画 {0} が見つかりません。"
+
+msgctxt "ExportSheet"
+msgid "{0} masks were made by a newer vuna and cannot be drawn here. Export with that version."
+msgstr "{0} 個のマスクは新しいバージョンの vuna で作られたため、ここでは描けません。そのバージョンで書き出してください。"
+
+msgctxt "ExportSheet"
+msgid "Remove location info (GPS) from the result"
+msgstr "位置情報(GPS)を書き出しに含めない"
+
+msgctxt "ExportSheet"
+msgid "Where the video was recorded is not written into the new file. The original keeps it."
+msgstr "撮影場所の情報を新しいファイルに書き込みません。元の動画からは消えません。"
+
+msgctxt "ExportSheet"
+msgid "A sound file of the edit is missing: {0}. Put it back or delete its clip."
+msgstr "編集で使う音声ファイル {0} が見つかりません。元の場所に戻すか、そのクリップを削除してください。"
+
+msgctxt "ExportSheet"
+msgid "Exporting"
+msgstr "書き出しています"
+
+msgctxt "ExportSheet"
+msgid "Exported"
+msgstr "書き出しました"
+
+msgctxt "ExportSheet"
+msgid "Export"
+msgstr "書き出す"
+
+msgctxt "ExportSheet"
+msgid "Result: {0} (original {1})"
+msgstr "全体 {0}（元は {1}）"
+
+msgctxt "ExportSheet"
+msgid "Length: {0}"
+msgstr "長さ {0}"
+
+msgctxt "ExportSheet"
+msgid "Export settings"
+msgstr "書き出しの設定"
+
+msgctxt "SoundMessage"
+msgid "{0} has no picture that can be placed over the video."
+msgstr "{0} には動画に重ねられる映像がありません。"
+
+msgctxt "DropOverlay"
+msgid "Drop here to place it over the video"
+msgstr "ここにドロップすると動画の上に重ねます"
+
+msgctxt "OverlayInspector"
+msgid "The whole picture"
+msgstr "画面全体"
+
+msgctxt "OverlayInspector"
+msgid "The left half"
+msgstr "左半分"
+
+msgctxt "OverlayInspector"
+msgid "The right half"
+msgstr "右半分"
+
+msgctxt "OverlayInspector"
+msgid "Bottom right"
+msgstr "右下"
+
+msgctxt "OverlayInspector"
+msgid "Bottom left"
+msgstr "左下"
+
+msgctxt "OverlayInspector"
+msgid "Top right"
+msgstr "右上"
+
+msgctxt "OverlayInspector"
+msgid "Top left"
+msgstr "左上"
+
+msgctxt "OverlayInspector"
+msgid "Show all of it"
+msgstr "全体を表示"
+
+msgctxt "OverlayInspector"
+msgid "Fill the rectangle (its edges are cut off)"
+msgstr "枠いっぱいに表示（端は切れます）"
+
+msgctxt "OverlayInspector"
+msgid "Stretch to the rectangle"
+msgstr "枠に合わせて引き伸ばす"
+
+msgctxt "OverlayInspector"
+msgid "Its sound plays (on a sound track). Click to leave it out."
+msgstr "この動画の音声を再生します（音声トラック上）。クリックすると音声を外します。"
+
+msgctxt "OverlayInspector"
+msgid "Its sound is left out. Click to play it."
+msgstr "この動画の音声は外しています。クリックすると再生します。"
+
+msgctxt "OverlayInspector"
+msgid "Bring forward"
+msgstr "前面へ"
+
+msgctxt "OverlayInspector"
+msgid "Send backward"
+msgstr "背面へ"
+
+msgctxt "OverlayInspector"
+msgid "Remove this video"
+msgstr "この動画を削除"
+
+msgctxt "OverlayInspector"
+msgid "Opacity"
+msgstr "不透明度"
+
+msgctxt "OverlayInspector"
+msgid "Rounded corners"
+msgstr "角の丸み"
+
+msgctxt "EditPanel"
+msgid "Playing the chosen part (edited sound)"
+msgstr "選んだ部分を再生中（編集後の音）"
+
+msgctxt "EditPanel"
+msgid "Playing the edit (edited sound)"
+msgstr "編集結果を再生中（編集後の音）"
+
+msgctxt "EditPanel"
+msgid "Playing the original"
+msgstr "元の動画を再生中"
+
+msgctxt "EditStrip"
+msgid "Pause"
+msgstr "一時停止"
+
+msgctxt "EditStrip"
+msgid "Play only this part"
+msgstr "この部分だけ再生"
+
+msgctxt "VolumePopover"
+msgid "Mute"
+msgstr "ミュート"
+
+msgctxt "VolumePopover"
+msgid "Turn on"
+msgstr "ミュートを解除"
+
+msgctxt "VolumePopover"
+msgid "Fades and sound fixes (compressor, noise, plosives, clipping)"
+msgstr "フェードと音質の補正(コンプレッサー、ノイズ、ポップノイズ、音割れ)"
+
+msgctxt "EditPanel"
+msgid "Cancel the recording"
+msgstr "録音を取りやめる"
+
+msgctxt "EditPanel"
+msgid "Microphone settings"
+msgstr "マイクの設定"
+
+msgctxt "RecordChip"
+msgid "Get ready"
+msgstr "まもなく録音"
+
+msgctxt "RecordChip"
+msgid "Hear the video while recording"
+msgstr "録音中も動画の音を鳴らす"
+
+msgctxt "RecordChip"
+msgid "Mute the video while recording"
+msgstr "録音中は動画の音を消す"
+
+msgctxt "SoundSettings"
+msgid "All inputs together, at their average level"
+msgstr "すべての入力を平均した音量で録音します"
+
+msgctxt "SoundSettings"
+msgid "If your audio interface has several inputs, choose which signal is recorded."
+msgstr "オーディオインターフェースに入力が複数あるとき、どの音を録音するかを選びます。"
+
+msgctxt "SoundSettings"
+msgid "Input channels"
+msgstr "入力チャンネル"
+
+msgctxt "SoundSettings"
+msgid "Loudest one"
+msgstr "いちばん大きい入力"
+
+msgctxt "SoundSettings"
+msgid "Mix all"
+msgstr "すべてを混ぜる"
+
+msgctxt "SoundSettings"
+msgid "Only the input that is loudest at each moment, for one microphone on one of several inputs"
+msgstr "その時々でいちばん大きい入力だけを録音します。複数の入力のうち一つだけにマイクをつないでいるとき向けです。"
+
+msgctxt "SoundSettings"
+msgid "Timing correction"
+msgstr "タイミングの補正"
+
+msgctxt "TrackHeads"
+msgid "Mask {0}"
+msgstr "マスク {0}"
+
+msgctxt "TrackHeads"
+msgid "Overlay {0}"
+msgstr "重ねる動画 {0}"
+
+msgctxt "ExportSheet"
+msgid "Only the parts around the cuts are made again, the rest is copied."
+msgstr "切れ目の前後だけを作り直し、残りはそのまま使います。"
+
+msgctxt "ExportSheet"
+msgid "The picture is copied as it is."
+msgstr "映像はそのまま使います。"
+
+msgctxt "ExportSheet"
+msgid "The picture is copied as it is. This ffmpeg cannot make parts of it again, so the cuts may move a little."
+msgstr "映像はそのまま使います。この ffmpeg では映像を作り直せないため、切れ目が少しずれることがあります。"
+
+msgctxt "OverlayInspector"
+msgid "Keep it still. Click to make it move: moving it at another moment then adds a motion point."
+msgstr "固定しています。クリックすると動かせるようになり、別の時点で動かすと動きの点が増えます。"
+
+msgctxt "OverlayInspector"
+msgid "Moves along its motion points: moving it at another moment adds one. Click to keep it still."
+msgstr "動きの点に沿って動きます。別の時点で動かすと動きの点が増えます。クリックすると固定します。"
+
+msgctxt "OverlayInspector"
+msgid "Cut off the sides of its picture"
+msgstr "画像の端を切り取る"
+
+msgctxt "OverlayInspector"
+msgid "Remove this text"
+msgstr "この文字を削除"
+
+msgctxt "OverlayInspector"
+msgid "Remove this picture"
+msgstr "この画像を削除"
+
+msgctxt "OverlayInspector"
+msgid "Cut off the left"
+msgstr "左を切り取る"
+
+msgctxt "OverlayInspector"
+msgid "Cut off the top"
+msgstr "上を切り取る"
+
+msgctxt "OverlayInspector"
+msgid "Cut off the right"
+msgstr "右を切り取る"
+
+msgctxt "OverlayInspector"
+msgid "Cut off the bottom"
+msgstr "下を切り取る"
+
+msgctxt "OverlayInspector"
+msgid "Copy this (paste it at the playhead with Ctrl or Cmd and V)"
+msgstr "これをコピー(Ctrl または Cmd と V で再生位置に貼り付け)"
+
+msgctxt "EditActions"
+msgid "Delete the edit?"
+msgstr "編集を削除しますか?"
+
+msgctxt "EditActions"
+msgid "Delete the edit and its recordings ({0})?"
+msgstr "編集と録音 ({0} 件) を削除しますか?"
+
+
+msgctxt "ControlBar"
+msgid "Jump to the end"
+msgstr "末尾へ移動"
+
+msgctxt "ControlBar"
+msgid "Jump to the start"
+msgstr "先頭へ移動"
+
+msgctxt "ControlBar"
+msgid "Show the time left"
+msgstr "残り時間を表示"
+
+msgctxt "ControlBar"
+msgid "Show the time played"
+msgstr "再生時間を表示"
+
+msgctxt "EditPanel"
+msgid "{0} plays the edit, {1} the original"
+msgstr "{0} で編集結果、{1} で元の動画を再生"
+
+msgctxt "EditPanel"
+msgid "Add an image over the picture at the playhead"
+msgstr "再生位置に、映像の上に重ねる画像を追加"
+
+msgctxt "EditPanel"
+msgid "Add a text over the picture at the playhead"
+msgstr "再生位置に、映像の上に重ねる文字を追加"
+
+msgctxt "EditPanel"
+msgid "Zoom in on part of the picture"
+msgstr "映像の一部を拡大する"
+
+msgctxt "EditPanel"
+msgid "Transition between parts"
+msgstr "トランジション"
+
+
+msgctxt "RecordChip"
+msgid "→ plays from {0} s before"
+msgstr "→ {0} 秒前から再生"
+
+msgctxt "SoundSettings"
+msgid "A take: three beeps, then the video plays from 2 s before your part, and recording starts with your part."
+msgstr "ビープ音が 3 回鳴ったあと、録音する部分の 2 秒前から動画が流れ (助走)、その部分の頭から録音が始まります。"
+
+msgctxt "SoundSettings"
+msgid "Shift recordings earlier or later if your voice lands a bit off the picture."
+msgstr "声が映像と少しずれるときは、録音の位置を前後にずらします。"
+
+
+msgctxt "SoundSettings"
+msgid "{0} (not connected)"
+msgstr "{0} (未接続)"
+
+msgctxt "TrimHandle"
+msgid "Drag to trim the start"
+msgstr "ドラッグして冒頭を削る"
+
+msgctxt "TrimHandle"
+msgid "Drag to trim the end, or past it to hold the last picture longer"
+msgstr "ドラッグして末尾を削る。末尾より先へ引くと、最後の画面をその分だけ延ばす"
+
+
+msgctxt "ExportSheet"
+msgid "A copy is written as {0} in {1}. The original is never changed or overwritten."
+msgstr "{1} に {0} として書き出します。元の動画は変更も上書きもされません。"
+
+msgctxt "ExportSheet"
+msgid "A file with this name is there already: a number is added ({0})."
+msgstr "同じ名前のファイルがあるため、番号を付けます ({0})。"
+
+msgctxt "ExportSheet"
+msgid "After exporting, move the original to another folder"
+msgstr "書き出し後に元の動画を別のフォルダへ移動"
+
+msgctxt "ExportSheet"
+msgid "Another folder…"
+msgstr "別のフォルダ…"
+
+msgctxt "ExportSheet"
+msgid "Choose…"
+msgstr "選択…"
+
+msgctxt "ExportSheet"
+msgid "File name"
+msgstr "ファイル名"
+
+msgctxt "ExportSheet"
+msgid "Only the original video moves (with its edit), once the export went well. You are asked first."
+msgstr "書き出しが成功したときだけ、元の動画 (編集内容ごと) を移動します。移動の前に確認します。"
+
+msgctxt "ExportSheet"
+msgid "Same folder as the original"
+msgstr "元の動画と同じフォルダ"
+
+msgctxt "ExportSheet"
+msgid "Save to"
+msgstr "保存先"
+
+msgctxt "ExportSheet"
+msgid "The last folder"
+msgstr "前回のフォルダ"
+
+msgctxt "ExportSheet"
+msgid "This cannot be a file name."
+msgstr "この名前はファイル名に使えません。"
+
+msgctxt "ExportSheet"
+msgid "{0} cannot be written to. Choose another folder."
+msgstr "{0} には書き込めません。別のフォルダを選んでください。"
+
+msgctxt "ExportSheet"
+msgid "{0} is not there."
+msgstr "{0} が見つかりません。"
+
+msgctxt "ExportSheet"
+msgid "With its edit. Asked first, and only when the export went well. Nothing is replaced there."
+msgstr "編集内容も一緒に移します。書き出しがうまくいったときだけ、先に確認します。移動先に同名のファイルがあっても置き換えません。"
+
+msgctxt "ExportSheet"
+msgid "Ask before moving the original"
+msgstr "移す前に確認する"
+
+msgctxt "ExportSheet"
+msgid "A window shows where it goes and lets you change the folder. Turned off, the original moves at once."
+msgstr "移動先を示し、フォルダも変えられる確認画面を出します。オフにすると、すぐに移します。"
+
+msgctxt "ExportSheet"
+msgid "After exporting, move the original to the trash"
+msgstr "書き出したあと、元の動画をゴミ箱へ移す"
+
+msgctxt "ExportSheet"
+msgid "Only the original video goes to the trash (it can be put back from there), once the export went well. You are asked first."
+msgstr "元の動画だけを、書き出しがうまくいったあとにゴミ箱へ移します(ゴミ箱から戻せます)。先に確認します。"
+
+msgctxt "ExportSheet"
+msgid "Open the new file after exporting"
+msgstr "書き出したあと、新しいファイルを開く"
+
+msgctxt "ExportSheet"
+msgid "The edited video opens in a tab of its own, to watch it at once. Turn it off to go on with the original."
+msgstr "編集後の動画を別のタブで開き、すぐに見られます。元の動画で作業を続けたいときはオフにします。"
+
+msgctxt "ExportSheet"
+msgid "Quality"
+msgstr "画質"
+
+msgctxt "ExportSheet"
+msgid "Size"
+msgstr "サイズ"
+
+msgctxt "ExportSheet"
+msgid "As it is"
+msgstr "そのまま"
+
+msgctxt "ExportSheet"
+msgid "High"
+msgstr "高画質"
+
+msgctxt "ExportSheet"
+msgid "Standard"
+msgstr "標準"
+
+msgctxt "ExportSheet"
+msgid "Small"
+msgstr "軽量"
+
+msgctxt "ExportSheet"
+msgid "The picture is not changed. It is copied when it can be, which is fast."
+msgstr "画質を変えません。できるときはコピーするので速く書き出せます。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again, very close to the original. Big files."
+msgstr "全体を作り直します。元とほぼ同じ画質で、ファイルは大きめです。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again. Looks fine, about half the size."
+msgstr "全体を作り直します。きれいなまま、サイズは約半分です。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again. Small files, for sharing or slow connections."
+msgstr "全体を作り直します。ファイルが小さく、共有や遅い回線向けです。"
+
+msgctxt "ExportSheet"
+msgid "As it is ({0} px)"
+msgstr "そのまま({0}px)"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again. It takes longer."
+msgstr "全体を作り直します。時間がかかります。"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again here (a transition, a change of speed or its format needs it). It takes longer."
+msgstr "全体を作り直します(トランジション、速度の変更、動画の形式のためです)。時間がかかります。"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Keep it here"
+msgstr "移動しない"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Move"
+msgstr "移動"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Move the original?"
+msgstr "元の動画を移動しますか？"
+
+msgctxt "MoveOriginalConfirm"
+msgid "The original video moves, with its edit (its cuts and recordings). The new file stays where it was made. Nothing is deleted or replaced."
+msgstr "元の動画を編集内容 (カットと録音) ごと移動します。書き出したファイルはそのままです。削除や置き換えは行いません。"
+
+msgctxt "MoveOriginalConfirm"
+msgid "From"
+msgstr "移動元"
+
+msgctxt "MoveOriginalConfirm"
+msgid "To"
+msgstr "移動先"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Choose another folder…"
+msgstr "別のフォルダを選ぶ…"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Don't ask again"
+msgstr "次回から確認しない"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Next time the original moves at once, to the folder chosen on the export sheet. Ask again: turn it back on there."
+msgstr "次からは確認せずに、書き出しシートで選んだフォルダへすぐ移します。確認を戻すときは、書き出しシートの「移す前に確認する」をオンにしてください。"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Move the original to the trash?"
+msgstr "元の動画をゴミ箱へ移しますか?"
+
+msgctxt "MoveOriginalConfirm"
+msgid "The original video goes to the trash, and can be put back from there. The new file stays where it was made."
+msgstr "元の動画をゴミ箱へ移します。ゴミ箱から戻せます。新しいファイルは作った場所に残ります。"
+
+msgctxt "MoveOriginalConfirm"
+msgid "Move to the trash"
+msgstr "ゴミ箱へ移す"
+
+msgctxt "Strings"
+msgid "The original was moved to {0}, with its edit"
+msgstr "元の動画を編集内容ごと {0} へ移動しました"
+
+msgctxt "Strings"
+msgid "The original was not moved and is where it was ({0})"
+msgstr "元の動画は移動せず、元の場所にあります ({0})"
+
+msgctxt "Strings"
+msgid "Images"
+msgstr "画像"
+
+msgctxt "Strings"
+msgid "Opened the edited file"
+msgstr "編集後のファイルを開きました"
+
+msgctxt "Strings"
+msgid "The clipboard holds no picture and no path to a file"
+msgstr "クリップボードに、画像もファイルのパスもありません"
+
+msgctxt "Strings"
+msgid "The clipboard holds a path, but not to a picture or a video"
+msgstr "クリップボードのパスは、画像や動画のものではありません"
+
+msgctxt "Strings"
+msgid "The picture on the clipboard could not be shown"
+msgstr "クリップボードの画像を表示できませんでした"
+
+msgctxt "Strings"
+msgid "Showing the picture on the clipboard"
+msgstr "クリップボードの画像を表示しています"
+
+msgctxt "Strings"
+msgid "Close the videos open from this folder first"
+msgstr "このフォルダの動画を開いている場合は、先に閉じてください"
+
+
+msgctxt "EditStrip"
+msgid "Volume of this part of {0}"
+msgstr "{0} のこの部分の音量"
+
+msgctxt "EditStrip"
+msgid "Volume of this part of the original sound"
+msgstr "元の音のこの部分の音量"
+
+msgctxt "EditStrip"
+msgid "Speed of this part"
+msgstr "この部分の速度"
+
+msgctxt "EditStrip"
+msgid "Split at both ends of the range"
+msgstr "範囲の両端で分割します"
+
+msgctxt "EditStrip"
+msgid "Normal"
+msgstr "通常"
+
+msgctxt "EditStrip"
+msgid "Slower"
+msgstr "遅くします"
+
+msgctxt "EditStrip"
+msgid "Faster, the sound keeps its pitch"
+msgstr "速くします(音の高さは変わりません)"
+
+msgctxt "EditStrip"
+msgid "Back to normal speed"
+msgstr "通常の速度に戻します"
+
+msgctxt "RegionBand"
+msgid "Volume of this part: right click to change it, Delete removes it"
+msgstr "この部分の音量 (右クリックで変更、Delete で削除)"
+
+
+msgctxt "LaneBars"
+msgid "Motion point: click to go to it, drag to move it in time, double click or Delete to remove it"
+msgstr "動きの点 (クリックで移動、ドラッグで時刻を変更、ダブルクリックか Delete で削除)"
+
+msgctxt "MotionRow"
+msgid "Add a motion point here"
+msgstr "ここに動きの点を追加"
+
+msgctxt "MotionRow"
+msgid "Clear the motion: keep the place at the playhead"
+msgstr "動きを消す (再生位置での位置を残す)"
+
+msgctxt "MotionRow"
+msgid "Motion: none"
+msgstr "動き なし"
+
+msgctxt "MotionRow"
+msgid "Motion: {0} points"
+msgstr "動き {0} 点"
+
+msgctxt "MotionRow"
+msgid "Next motion point (])"
+msgstr "次の動きの点 (])"
+
+msgctxt "MotionRow"
+msgid "Previous motion point ([)"
+msgstr "前の動きの点 ([)"
+
+msgctxt "MotionRow"
+msgid "Remove this motion point"
+msgstr "この動きの点を削除"
+
+
+msgctxt "ShortcutState"
+msgid "Go to the end (in the editor: the button right of play)"
+msgstr "最後へ (編集中は再生ボタンの右のボタンでも)"
+
+msgctxt "ShortcutState"
+msgid "Go to the start (in the editor: the button left of play)"
+msgstr "最初へ (編集中は再生ボタンの左のボタンでも)"
+
+msgctxt "ShortcutState"
+msgid "Preview the edit: removed parts skipped, the edited sound (Space does the same while editing)"
+msgstr "編集後をプレビュー(削除部分を飛ばし、編集した音で再生。編集中は Space でも同じ)"
+
+msgctxt "ShortcutState"
+msgid "Previous or next motion point of the chosen mask or overlay in the video editor (otherwise back or forward 1 minute)"
+msgstr "動画の編集で、選んだマスクやオーバーレイの前・次の動きの点へ (それ以外では 1 分戻る・進む)"
+
+msgctxt "ShortcutState"
+msgid "Paste the copied mask, zoom, picture or text at the playhead (Copy is the copy-frame key while one is chosen)"
+msgstr "コピーしたマスク・拡大・画像・文字を再生位置に貼り付け(選んでいる間は、コピーはフレームのコピーと同じキー)"
+
+msgctxt "AnimRow"
+msgid "Goes out"
+msgstr "消えるとき"
+
+msgctxt "AnimRow"
+msgid "Comes in"
+msgstr "現れるとき"
+
+msgctxt "AnimRow"
+msgid "Just there"
+msgstr "そのまま"
+
+msgctxt "AnimRow"
+msgid "Fade"
+msgstr "フェード"
+
+msgctxt "AnimRow"
+msgid "Slide up"
+msgstr "上へ動かす"
+
+msgctxt "AnimRow"
+msgid "Slide down"
+msgstr "下へ動かす"
+
+msgctxt "AnimRow"
+msgid "Slide left"
+msgstr "左へ動かす"
+
+msgctxt "AnimRow"
+msgid "Slide right"
+msgstr "右へ動かす"
+
+msgctxt "AnimRow"
+msgid "Grow from a little smaller"
+msgstr "少し小さい状態から大きくする"
+
+msgctxt "AnimRow"
+msgid "How long it takes (seconds)"
+msgstr "かける時間(秒)"
+
+msgctxt "StillState"
+msgid "Text"
+msgstr "テキスト"
+
+msgctxt "Words"
+msgid "The words of the text"
+msgstr "文字の内容"
+
+msgctxt "FontPicker"
+msgid "System font"
+msgstr "システムの標準フォント"
+
+msgctxt "FontPicker"
+msgid "Search the fonts"
+msgstr "フォントを検索"
+
+msgctxt "FontPicker"
+msgid "Looking for the fonts…"
+msgstr "フォントを探しています…"
+
+msgctxt "FontPicker"
+msgid "The system's own font"
+msgstr "システムの標準フォントにする"
+
+msgctxt "TextRows"
+msgid "Title"
+msgstr "タイトル"
+
+msgctxt "TextRows"
+msgid "Big and bold, with a soft shadow"
+msgstr "大きな太字に、やわらかい影"
+
+msgctxt "TextRows"
+msgid "Subtitle"
+msgstr "字幕"
+
+msgctxt "TextRows"
+msgid "White with a dark line round it"
+msgstr "白い文字に、暗い縁取り"
+
+msgctxt "TextRows"
+msgid "Label"
+msgstr "ラベル"
+
+msgctxt "TextRows"
+msgid "On a dark plate"
+msgstr "暗い板の上に文字"
+
+msgctxt "TextRows"
+msgid "Size of the letters (percent of the picture's height)"
+msgstr "文字の大きさ(映像の高さに対する%)"
+
+msgctxt "TextRows"
+msgid "Bold"
+msgstr "太字"
+
+msgctxt "TextRows"
+msgid "Italic"
+msgstr "斜体"
+
+msgctxt "TextRows"
+msgid "Align left"
+msgstr "左揃え"
+
+msgctxt "TextRows"
+msgid "Centre"
+msgstr "中央揃え"
+
+msgctxt "TextRows"
+msgid "Align right"
+msgstr "右揃え"
+
+msgctxt "TextRows"
+msgid "At the top"
+msgstr "上に置く"
+
+msgctxt "TextRows"
+msgid "In the middle"
+msgstr "真ん中に置く"
+
+msgctxt "TextRows"
+msgid "At the bottom"
+msgstr "下に置く"
+
+msgctxt "TextRows"
+msgid "Colour"
+msgstr "文字の色"
+
+msgctxt "TextRows"
+msgid "Colour, as #RRGGBB or R, G, B"
+msgstr "色(#RRGGBB、または R, G, B)"
+
+msgctxt "TextRows"
+msgid "Make it stand out"
+msgstr "目立たせる"
+
+msgctxt "TextRows"
+msgid "Outline"
+msgstr "縁取り"
+
+msgctxt "TextRows"
+msgid "Shadow"
+msgstr "影"
+
+msgctxt "TextRows"
+msgid "Plate"
+msgstr "背景の板"
+
+msgctxt "TextRows"
+msgid "Thickness of the outline"
+msgstr "縁取りの太さ"
+
+msgctxt "TextRows"
+msgid "How solid the plate is"
+msgstr "板の濃さ"
+
+msgctxt "SoundFxPanel"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "SoundFxPanel"
+msgid "Reading the sound… {0}%"
+msgstr "音声を読み取っています… {0}%"
+
+msgctxt "SoundFxPanel"
+msgid "The sound could not be read, so nothing could be found in it."
+msgstr "音声を読み取れなかったため、何も見つけられませんでした。"
+
+msgctxt "SoundFxPanel"
+msgid "Compressor"
+msgstr "コンプレッサー"
+
+msgctxt "SoundFxPanel"
+msgid "Evens out the volume: loud words are turned down toward the quiet ones."
+msgstr "音量をそろえます。大きい声を小さい声に近づけて、聞きやすくします。"
+
+msgctxt "SoundFxPanel"
+msgid "Ready-made settings"
+msgstr "おすすめの設定"
+
+msgctxt "SoundFxPanel"
+msgid "Gentle"
+msgstr "やさしく"
+
+msgctxt "SoundFxPanel"
+msgid "Smooths the louder words a little. Safe for any speech."
+msgstr "大きめの声を少しだけならします。どんな話し声にも安心して使えます。"
+
+msgctxt "SoundFxPanel"
+msgid "Voice"
+msgstr "話し声"
+
+msgctxt "SoundFxPanel"
+msgid "The usual choice for a voice: even, and still natural."
+msgstr "声の標準設定。音量がそろい、自然な響きも残ります。"
+
+msgctxt "SoundFxPanel"
+msgid "Lecture"
+msgstr "講義・配信"
+
+msgctxt "SoundFxPanel"
+msgid "A steady level for listening on a phone or in a car."
+msgstr "スマホや車の中でも聞きやすい、安定した音量にします。"
+
+msgctxt "SoundFxPanel"
+msgid "Strong"
+msgstr "しっかり"
+
+msgctxt "SoundFxPanel"
+msgid "A very even level: a loud and a soft speaker together, a noisy room."
+msgstr "とても均一な音量にします。声の大きさが違う二人や、騒がしい部屋向けです。"
+
+msgctxt "SoundFxPanel"
+msgid "Peaks only"
+msgstr "ピークだけ"
+
+msgctxt "SoundFxPanel"
+msgid "Not a compressor: only keeps the peaks from going over (a shout, a laugh)."
+msgstr "音をならさず、突然大きくなる部分(叫び声や笑い声)だけを抑えます。"
+
+msgctxt "SoundFxPanel"
+msgid "Threshold"
+msgstr "しきい値"
+
+msgctxt "SoundFxPanel"
+msgid "Above this level the sound is turned down. Lower: more of the sound is compressed."
+msgstr "この音量を超えた部分を小さくします。低くするほど、多くの部分が圧縮されます。"
+
+msgctxt "SoundFxPanel"
+msgid "Ratio"
+msgstr "圧縮比"
+
+msgctxt "SoundFxPanel"
+msgid "How much: at 3 : 1, 3 dB over the threshold comes out 1 dB over."
+msgstr "どれだけ抑えるか。3 : 1 なら、しきい値を3 dB超えた分が1 dBに抑えられます。"
+
+msgctxt "SoundFxPanel"
+msgid "Attack"
+msgstr "反応の速さ"
+
+msgctxt "SoundFxPanel"
+msgid "How fast it reacts to a loud part. Too fast makes the start of words dull."
+msgstr "大きい音にどれだけ早く反応するか。速すぎると言葉の出だしがこもります。"
+
+msgctxt "SoundFxPanel"
+msgid "Release"
+msgstr "戻る速さ"
+
+msgctxt "SoundFxPanel"
+msgid "How fast it lets go after a loud part. Too fast makes the sound pump."
+msgstr "大きい音のあと、どれだけ早く元に戻るか。速すぎると音が脈打つように聞こえます。"
+
+msgctxt "SoundFxPanel"
+msgid "Make-up gain"
+msgstr "音量の底上げ"
+
+msgctxt "SoundFxPanel"
+msgid "Brings the level back up after it was turned down."
+msgstr "小さくした分の音量を持ち上げます。"
+
+msgctxt "SoundFxPanel"
+msgid "Keep peaks under -1 dB"
+msgstr "ピークを-1 dB以下に抑える"
+
+msgctxt "SoundFxPanel"
+msgid "A ceiling after the compressor, so nothing goes over full scale."
+msgstr "コンプレッサーのあとに上限を設けて、音が割れるのを防ぎます。"
+
+msgctxt "SoundFxPanel"
+msgid "Noise reduction"
+msgstr "ノイズ除去"
+
+msgctxt "SoundFxPanel"
+msgid "Takes out steady hiss (white noise): a fan, a room, the microphone's own."
+msgstr "「サー」という一定のノイズ(ホワイトノイズ)を取り除きます。ファンの音、部屋の音、マイク自体のノイズなど。"
+
+msgctxt "SoundFxPanel"
+msgid "Noise level found by itself: {0} dB"
+msgstr "ノイズの大きさ(自動検出): {0} dB"
+
+msgctxt "SoundFxPanel"
+msgid "Noise level of the stretch you chose: {0} dB"
+msgstr "ノイズの大きさ(選んだ範囲): {0} dB"
+
+msgctxt "SoundFxPanel"
+msgid "Noise level: {0} dB (not measured)"
+msgstr "ノイズの大きさ: {0} dB(未測定)"
+
+msgctxt "SoundFxPanel"
+msgid "Find it automatically"
+msgstr "自動で見つける"
+
+msgctxt "SoundFxPanel"
+msgid "Measures the noise on the quietest steady stretch of the sound."
+msgstr "音声のなかで、いちばん静かで安定した部分のノイズを測ります。"
+
+msgctxt "SoundFxPanel"
+msgid "Use the dragged range"
+msgstr "ドラッグした範囲を使う"
+
+msgctxt "SoundFxPanel"
+msgid "Measures the noise on the range you dragged on the strip: pick a stretch with no one speaking."
+msgstr "ストリップでドラッグした範囲のノイズを測ります。誰も話していない部分を選んでください。"
+
+msgctxt "SoundFxPanel"
+msgid "Drag a range on the strip over a stretch with no one speaking first."
+msgstr "先に、誰も話していない部分をストリップでドラッグして選んでください。"
+
+msgctxt "SoundFxPanel"
+msgid "Reduction"
+msgstr "除去量"
+
+msgctxt "SoundFxPanel"
+msgid "How much quieter the noise is made. Too much makes the voice sound watery."
+msgstr "ノイズをどれだけ小さくするか。大きくしすぎると声が水の中のように聞こえます。"
+
+msgctxt "SoundFxPanel"
+msgid "Noise level"
+msgstr "ノイズの大きさ"
+
+msgctxt "SoundFxPanel"
+msgid "How loud the noise is. Found from the sound; change it by hand when it is wrong."
+msgstr "ノイズの音量。音声から見つけます。合っていなければ手で直せます。"
+
+msgctxt "SoundFxPanel"
+msgid "Follow changes in the noise"
+msgstr "ノイズの変化に追従する"
+
+msgctxt "SoundFxPanel"
+msgid "For noise that changes (a fan that starts, a window opened)."
+msgstr "途中で変わるノイズ(ファンが回り始める、窓を開けるなど)向けです。"
+
+msgctxt "SoundFxPanel"
+msgid "Plosives (breath pops)"
+msgstr "ポップノイズ(息のボフッ)"
+
+msgctxt "SoundFxPanel"
+msgid "Turns down the low thump of \"p\" and \"b\" breathing on the microphone, only where it is found."
+msgstr "「パ」「バ」の息がマイクに当たって出る低い「ボフッ」を、見つかった場所だけ小さくします。"
+
+msgctxt "SoundFxPanel"
+msgid "Looking for them…"
+msgstr "探しています…"
+
+msgctxt "SoundFxPanel"
+msgid "None found. A higher sensitivity looks for fainter ones."
+msgstr "見つかりませんでした。感度を上げると、小さめのものも探します。"
+
+msgctxt "SoundFxPanel"
+msgid "Found {0} (marked on the strip)"
+msgstr "{0}か所 見つかりました(ストリップに印があります)"
+
+msgctxt "SoundFxPanel"
+msgid "Sensitivity"
+msgstr "感度"
+
+msgctxt "SoundFxPanel"
+msgid "Higher finds fainter ones, and may mark a word by mistake."
+msgstr "高くすると小さめのものも見つかりますが、言葉を間違えて印をつけることがあります。"
+
+msgctxt "SoundFxPanel"
+msgid "Cut below"
+msgstr "カットする周波数"
+
+msgctxt "SoundFxPanel"
+msgid "The low sound below this is turned down inside a plosive."
+msgstr "ポップノイズの部分で、この周波数より低い音を小さくします。"
+
+msgctxt "SoundFxPanel"
+msgid "Turn down by"
+msgstr "小さくする量"
+
+msgctxt "SoundFxPanel"
+msgid "How much of the low sound is taken out."
+msgstr "低い音をどれだけ取り除くか。"
+
+msgctxt "SoundFxPanel"
+msgid "Clipping repair"
+msgstr "音割れの補正"
+
+msgctxt "SoundFxPanel"
+msgid "Rebuilds peaks that were flattened because the sound was too loud when it was recorded."
+msgstr "録音時に音が大きすぎて平らにつぶれた波形のてっぺんを、なめらかに復元します。"
+
+msgctxt "SoundFxPanel"
+msgid "No clipped places found."
+msgstr "音割れは見つかりませんでした。"
+
+msgctxt "SoundFxPanel"
+msgid "Found {0} clipped places (marked on the strip)"
+msgstr "音割れを{0}か所 見つけました(ストリップに印があります)"
+
+msgctxt "SoundFxPanel"
+msgid "Read the sound again"
+msgstr "音声を読み取り直す"
+
+
+msgctxt "SoundFxPanel"
+msgid "No quiet stretch was found to measure the noise on. Drag a range over a pause and use it, or set the level by hand."
+msgstr "ノイズを測れる静かな部分が見つかりませんでした。間(ま)の部分をドラッグして選ぶか、ノイズの大きさを手で設定してください。"
+
+msgctxt "SoundFxPanel"
+msgid "Fade in and out (start and end of the result)"
+msgstr "フェードイン・フェードアウト(完成した動画の最初と最後)"
+
+msgctxt "SoundFxPanel"
+msgid "Fade in and out (start and end of this sound)"
+msgstr "フェードイン・フェードアウト(この音の最初と最後)"
+
+msgctxt "SoundFxPanel"
+msgid "Fade in"
+msgstr "フェードイン"
+
+msgctxt "SoundFxPanel"
+msgid "Fade out"
+msgstr "フェードアウト"
+
+msgctxt "SoundFxPanel"
+msgid "The sound rises from silence over this time. 0 is off."
+msgstr "無音からこの時間をかけて音が大きくなります。0で無効です。"
+
+msgctxt "SoundFxPanel"
+msgid "The sound falls to silence over this time. 0 is off."
+msgstr "この時間をかけて音が小さくなり、無音になります。0で無効です。"
+
+
+msgctxt "TransitionPanel"
+msgid "Transition between parts"
+msgstr "トランジション"
+
+msgctxt "TransitionPanel"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "TransitionPanel"
+msgid "Used at all {0} joins of the kept parts. Shown when you export, not while playing."
+msgstr "残したパーツのつなぎ目 {0} か所すべてに付きます。再生中ではなく、書き出したときに反映されます。"
+
+msgctxt "TransitionPanel"
+msgid "Cut out a part and the kept parts get a join; the effect is made there. Shown when you export, not while playing."
+msgstr "途中をカットすると、残したパーツの間につなぎ目ができ、そこに効果が付きます。再生中ではなく、書き出したときに反映されます。"
+
+msgctxt "TransitionPanel"
+msgid "None (plain cut)"
+msgstr "なし(そのままつなぐ)"
+
+msgctxt "TransitionPanel"
+msgid "Dissolve"
+msgstr "クロスフェード"
+
+msgctxt "TransitionPanel"
+msgid "Through black"
+msgstr "暗転"
+
+msgctxt "TransitionPanel"
+msgid "Through white"
+msgstr "白フラッシュ"
+
+msgctxt "TransitionPanel"
+msgid "Wipe left"
+msgstr "ワイプ(左へ)"
+
+msgctxt "TransitionPanel"
+msgid "Wipe right"
+msgstr "ワイプ(右へ)"
+
+msgctxt "TransitionPanel"
+msgid "Slide left"
+msgstr "スライド(左へ)"
+
+msgctxt "TransitionPanel"
+msgid "Slide right"
+msgstr "スライド(右へ)"
+
+msgctxt "TransitionPanel"
+msgid "Circle"
+msgstr "円形"
+
+msgctxt "TransitionPanel"
+msgid "Open up"
+msgstr "左右に開く"
+
+msgctxt "TransitionPanel"
+msgid "Zoom in"
+msgstr "ズームイン"
+
+msgctxt "TransitionPanel"
+msgid "Pixelate"
+msgstr "モザイク"
+
+msgctxt "TransitionPanel"
+msgid "Clock sweep"
+msgstr "時計回り"
+
+msgctxt "TransitionPanel"
+msgid "Length"
+msgstr "長さ"
+
+msgctxt "TransitionPanel"
+msgid " s"
+msgstr " 秒"
+
+msgctxt "TransitionPanel"
+msgid "The result gets shorter by the length at each join. A part shorter than twice the length gets a shorter effect."
+msgstr "つなぎ目ごとに、この長さだけ全体が短くなります。長さの2倍より短いパーツでは、効果が短くなります。"
+
+msgctxt "MaskOverlay"
+msgid "This part is magnified"
+msgstr "ここが拡大されます"
+
+msgctxt "RecentCard"
+msgid "From the start"
+msgstr "最初から"
+
+msgctxt "JoinSheet"
+msgid "Join videos"
+msgstr "動画を結合"
+
+msgctxt "JoinSheet"
+msgid "Order"
+msgstr "順番"
+
+msgctxt "JoinSheet"
+msgid "These fit each other, so they are joined as they are, without making the pictures again."
+msgstr "形式がそろっているので、映像を作り直さずそのままつなぎます。"
+
+msgctxt "JoinSheet"
+msgid "Their pictures or sounds differ, so they are made again as one MP4. This takes a while."
+msgstr "映像や音の形式が違うので、1つのMP4に作り直します。時間がかかります。"
+
+msgctxt "JoinSheet"
+msgid "Looking at the videos"
+msgstr "動画を調べています"
+
+msgctxt "JoinSheet"
+msgid "New file"
+msgstr "新しいファイル"
+
+msgctxt "JoinSheet"
+msgid "Next to the first video"
+msgstr "最初の動画と同じフォルダ"
+
+msgctxt "JoinSheet"
+msgid "Another folder"
+msgstr "別のフォルダ"
+
+msgctxt "JoinSheet"
+msgid "The original videos"
+msgstr "元の動画"
+
+msgctxt "JoinSheet"
+msgid "Keep them"
+msgstr "そのままにする"
+
+msgctxt "JoinSheet"
+msgid "Move to the trash"
+msgstr "ゴミ箱に移動"
+
+msgctxt "JoinSheet"
+msgid "Move to a folder"
+msgstr "別のフォルダに移動"
+
+msgctxt "JoinSheet"
+msgid "Your choices are remembered for the next time."
+msgstr "ここでの選択は次回も使われます。"
+
+msgctxt "JoinSheet"
+msgid "It could not be joined. The folder cannot be written to."
+msgstr "結合できませんでした。このフォルダには書き込めません。"
+
+msgctxt "JoinSheet"
+msgid "It could not be joined. There is not enough free space."
+msgstr "結合できませんでした。空き容量が足りません。"
+
+msgctxt "JoinSheet"
+msgid "It could not be joined. The original videos are unchanged."
+msgstr "結合できませんでした。元の動画は変わっていません。"
+
+msgctxt "JoinSheet"
+msgid "Joining and making the pictures again"
+msgstr "結合しています。映像を作り直しています"
+
+msgctxt "JoinSheet"
+msgid "Joining"
+msgstr "結合しています"
+
+msgctxt "JoinSheet"
+msgid "Joined as {0}."
+msgstr "{0} として結合しました。"
+
+msgctxt "JoinSheet"
+msgid "The original videos were moved to the trash."
+msgstr "元の動画はゴミ箱に移動しました。"
+
+msgctxt "JoinSheet"
+msgid "The original videos were moved to {0}."
+msgstr "元の動画は {0} に移動しました。"
+
+msgctxt "JoinSheet"
+msgid "{0} of the original videos could not be moved and stay where they were."
+msgstr "元の動画のうち {0} 本は移動できず、そのままです。"
+
+msgctxt "JoinSheet"
+msgid "Show in folder"
+msgstr "フォルダで表示"
+
+msgctxt "JoinSheet"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "JoinSheet"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "JoinSheet"
+msgid "Stop"
+msgstr "中止"
+
+msgctxt "JoinSheet"
+msgid "Join"
+msgstr "結合"
+
+msgctxt "FolderLine"
+msgid "Choose a folder"
+msgstr "フォルダを選ぶ"
+
+msgctxt "SelectionBar"
+msgid "Join..."
+msgstr "結合..."
+
+msgctxt "JoinSheet"
+msgid "Only the first picture and the first sound of each video are kept. Other sounds and subtitles are left out."
+msgstr "それぞれの動画の最初の映像と最初の音だけが残ります。ほかの音声や字幕は含まれません。"

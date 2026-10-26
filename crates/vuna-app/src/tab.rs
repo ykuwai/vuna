@@ -376,6 +376,58 @@ impl Tab {
         }
     }
 
+    /// See `Player::play_external_audio` (the video editor's preview of the edited sound).
+    ///
+    /// `false` when nothing was sent (no player, or it is waking up): the caller must not count
+    /// the sound as playing.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
+    pub fn play_external_audio(
+        &self,
+        path: Option<&std::path::Path>,
+        restore: Option<i64>,
+    ) -> bool {
+        if let (Some(p), None) = (&self.player, &self.waking) {
+            p.play_external_audio(path, restore);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// See `Player::set_audio_filter`.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
+    pub fn set_audio_filter(&self, filters: &str) {
+        if let Some(p) = &self.player {
+            p.set_audio_filter(filters);
+        }
+    }
+
+    /// See `Player::set_video_filter`.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
+    pub fn set_video_filter(&self, filters: &str) {
+        if let Some(p) = &self.player {
+            p.set_video_filter(filters);
+        }
+    }
+
+    /// Why the player refused `filters` (the last ones asked for), once it has tried them;
+    /// `None` while they are on, still waiting, or another filter was asked for since.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
+    pub fn video_filter_refused(&self, filters: &str) -> Option<String> {
+        let st = self.player.as_ref()?.video_filter_status();
+        (!st.pending && st.wanted == filters)
+            .then_some(st.error)
+            .flatten()
+    }
+
+    /// See `Player::set_composite`.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
+    pub fn set_composite(&self, composite: Option<vuna_player::Composite>) {
+        if let Some(p) = &self.player {
+            p.set_composite(composite);
+        }
+    }
+
     /// See `Player::set_bottom_inset`.
     pub fn set_bottom_inset(&self, fraction: f64) {
         if let Some(p) = &self.player {

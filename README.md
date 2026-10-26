@@ -29,7 +29,8 @@ It plays almost any format at full quality, with the video drawn in the same win
 
 - The same keys and layout as YouTube, with a seek bar that previews the frame under the pointer.
 - Chapters from the file, ones you add, rename, move and delete, or ones found from scene changes and fades to black, always starting at 0:00. Favorite scenes are marked apart from the chapters, with a bookmark on the seek bar. Plus subtitles, audio tracks, speed and frame stepping.
-- Playback resumes where you stopped, and autoplay follows the folder, playlist or search results you came from.
+- Playback resumes where you stopped (or always starts from the beginning, as you choose in the settings; a note at the bottom left offers the other way), and autoplay follows the folder, playlist or search results you came from.
+- The play, pause, next and previous keys of a keyboard or headset work, and vuna shows what is playing in the system's media controls (Control Center, the Windows media overlay, MPRIS on Linux).
 - Picture in picture (`Ctrl` + `Shift` + `P`, or the button on the control bar) turns the window into a small one that stays above the others, with the seek bar, previous and next, volume and a close button. It is the same window and the same player, so playback does not break, and leaving it brings the window back as it was. On X11, Windows and macOS the window stays on top. Wayland offers applications no way to ask for that, so there it is a small window that the compositor places and stacks like any other; keep it above the others with the compositor's own window menu if it has one.
 
 ### Browse videos and photos together
@@ -41,6 +42,7 @@ It plays almost any format at full quality, with the video drawn in the same win
 
 ### Stay organized, make it yours
 
+- Pick several videos (they are numbered in the order you pick them) and choose "Join..." to make one file. Videos with the same picture and sound are joined without being made again; others become one MP4. The originals can stay, go to the trash or move to a folder, and the sheet remembers your choices.
 - Chapters you edit, favorite scenes, favorites and resume positions follow a fingerprint of the file, so they survive a move or a rename. The duplicates page finds identical videos and photos, and near-identical photos, and suggests which to keep.
 - vuna never deletes anything for good. Removing a file sends it to the system trash: `Delete` does it at once and offers "Undo" for a few seconds (put back where it was, on Windows and Linux), and the right-click menu asks first.
 - Every shortcut can be changed. Light and dark themes, accent colours, UI zoom, and an English or Japanese interface.
@@ -99,8 +101,11 @@ vuna includes an MCP server. It listens only on `127.0.0.1`, requires a token th
 | Tracks | `set_subtitles`, `set_audio_track` |
 | Library | `open` a file, `search_library` |
 | Bookmarks | `list_bookmarks`, `add_bookmark` |
+| Video editor | `edit_open`, `edit_status`, `edit_cut`, `edit_keep_only`, `edit_split`, `edit_undo`, `edit_redo`, `edit_set_sound`, `edit_speed`, `edit_transition`, `edit_sound_fix` (compressor, noise reduction, breath pops, clipping), `edit_add_mask`, `edit_export` |
 
-You can then say things like "play from 12:34", "turn on the English subtitles" or "find the videos in my travel folder and open the newest one".
+You can then say things like "play from 12:34", "turn on the English subtitles", "find the videos in my travel folder and open the newest one", or "cut 3:10 to 3:40 out of this video, level the voice and export it". Editing never changes the video: an export writes a new file, and nothing moves or trashes the original.
+
+The [`skills/vuna`](skills/vuna/SKILL.md) skill teaches an assistant how to use these tools well (install it with `npx skills add <owner>/vuna --skill vuna`, or copy it into `~/.claude/skills/`).
 
 The `vuna mcp` command is a standard stdio MCP server. It relays to the running vuna window and starts vuna if it is not running yet, so the client config holds no port and no secret. Settings shows both forms below with your real path filled in.
 

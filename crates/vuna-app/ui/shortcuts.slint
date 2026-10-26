@@ -91,6 +91,7 @@ export global ShortcutState {
         { label: @tr("Choose a search result or a duplicate"), keys: "↑ / ↓" },
         { label: @tr("Play, pause, stop and skip"), keys: @tr("Media keys") },
         { label: @tr("Remove or restore the chosen part in the video editor"), keys: "Delete / Backspace" },
+        { label: @tr("Previous or next motion point of the chosen mask or overlay in the video editor (otherwise back or forward 1 minute)"), keys: "[ / ]" },
     ];
     // Why a key is refused, by the code Rust uses.
     out property <[string]> reasons: [
@@ -118,8 +119,8 @@ export global ShortcutState {
         { id: "seek-forward-5", label: @tr("Forward 5 seconds") },
         { id: "seek-back-60", label: @tr("Back 1 minute") },
         { id: "seek-forward-60", label: @tr("Forward 1 minute") },
-        { id: "seek-start", label: @tr("Go to the start") },
-        { id: "seek-end", label: @tr("Go to the end") },
+        { id: "seek-start", label: @tr("Go to the start (in the editor: the button left of play)") },
+        { id: "seek-end", label: @tr("Go to the end (in the editor: the button right of play)") },
         { id: "chapter-prev", label: @tr("Previous chapter") },
         { id: "chapter-next", label: @tr("Next chapter") },
         { id: "chapter-add", label: @tr("Add a chapter here") },
@@ -214,11 +215,11 @@ export global ShortcutState {
         { id: "edit-invert", label: @tr("Swap the kept and the removed parts") },
         { id: "edit-start-here", label: @tr("Mark where a range to keep starts") },
         { id: "edit-end-here", label: @tr("Keep the range up to here") },
-        { id: "edit-keyframe-prev", label: @tr("Go to the previous keyframe") },
-        { id: "edit-keyframe-next", label: @tr("Go to the next keyframe") },
+        { id: "edit-paste", label: @tr("Paste the copied mask, zoom, picture or text at the playhead (Copy is the copy-frame key while one is chosen)") },
         { id: "edit-undo", label: @tr("Undo an edit") },
         { id: "edit-redo", label: @tr("Redo an edit") },
-        { id: "edit-preview", label: @tr("Play the result, skipping the removed parts") },
+        { id: "edit-preview", label: @tr("Preview the edit: removed parts skipped, the edited sound (Space does the same while editing)") },
+        { id: "edit-play-original", label: @tr("Play the original, as it was recorded") },
     ];
 }
 

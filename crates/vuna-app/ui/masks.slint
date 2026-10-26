@@ -1,0 +1,232 @@
+// Masks over parts of the picture, in the video editor: a mosaic, a blur or a colour over a
+// region for a stretch of time, moving along its motion points. Their bars run on lanes above the
+// sound's tracks, their boxes sit over the video while the playhead is inside them, and the
+// chosen one has a small panel above the band (videolanes.slint draws all three). A higher lane is
+// drawn over a lower one, and two masks share a lane only where they do not overlap in time.
+// Rust fills `MaskState` (edit_host/video/masks.rs) and answers its callbacks; the player itself
+// draws the masks over the video, as the export will.
+
+import { Theme, KeyFocus } from "theme.slint";
+import { Icons } from "icons.slint";
+import { LaneBar, PictureBox, PictureBoxes, LaneState, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider, MotionRow } from "videolanes.slint";
+
+export global MaskState {
+    in property <[LaneBar]> bars;
+    // Their shapes are radii: 0 a rectangle, 0.25 a rounded one, 0.5 an ellipse.
+    in property <[PictureBox]> boxes;
+    in property <int> count;
+    // How many lanes the masks use (the highest lane plus one).
+    in property <int> lanes;
+    // Width over height of the picture as it is shown.
+    in property <float> aspect: 1.7778;
+    // The chosen mask: its style (0 mosaic, 1 blur, 2 colour, 3 zoom), shape (0 a rectangle, 1 rounded,
+    // 2 an ellipse), the
+    // strength of a mosaic or blur and the colour's opacity (0 to 1), and the colour.
+    in property <bool> has-selected;
+    in property <int> kind;
+    in property <int> shape;
+    in property <float> strength;
+    in property <float> opacity: 1;
+    in property <color> color: #000000;
+    in property <string> hex;
+    // The colour picker waits for a click on the picture.
+    in property <bool> picking;
+    // The video is mirrored (a front camera): the preview of its masks can be off, the export
+    // places them right.
+    in property <bool> mirrored;
+
+    // A mask at the playhead, and a zoom (a mask of the kind 3).
+    callback add();
+    callback add-zoom();
+    callback set-kind(int);
+    callback set-shape(int);
+    // The strength slider: `false` while it is dragged (the preview follows), `true` when let
+    // go (the drag is one undo step).
+    callback set-strength(float, bool);
+    callback set-opacity(float);
+    callback set-hex(string);
+    // The colour picker on or off, and where it was clicked (fractions of the picture).
+    callback pick();
+    callback picked(float, float);
+}
+
+// The masks' boxes over the video, and the colour picker: while it is on, a click on the picture
+// picks the colour there.
+export component MaskOverlay inherits Rectangle {
+    boxes := PictureBoxes {
+        boxes: MaskState.boxes;
+        aspect: MaskState.aspect;
+        enabled: !MaskState.picking;
+        label: MaskState.kind == 3 ? @tr("This part is magnified") : "";
+        kind: 0;
+    }
+    if MaskState.picking: TouchArea {
+        x: boxes.px;
+        y: boxes.py;
+        width: boxes.pw;
+        height: boxes.ph;
+        mouse-cursor: MouseCursor.crosshair;
+        clicked => {
+            MaskState.picked(self.mouse-x / boxes.pw, self.mouse-y / boxes.ph);
+            KeyFocus.focus();
+        }
+    }
+    if MaskState.picking: Rectangle {
+        x: boxes.px + (boxes.pw - self.width) / 2;
+        y: boxes.py + 12px;
+        width: hint.preferred-width + 24px;
+        height: 28px;
+        border-radius: 14px;
+        background: Theme.over-button;
+        hint := Text {
+            text: @tr("Click the colour to use");
+            color: Theme.over-fg;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// The chosen mask's panel, above the band: its style, its shape, how strong it is or its colour.
+export component MaskInspector inherits Inspector {
+    // A zoom is no mask: only its steps, to copy or remove it.
+    if MaskState.kind == 3: Text {
+        text: @tr("Zoom in on part of the picture");
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+    }
+    if MaskState.kind == 3: Text {
+        text: @tr("1. Drag the box on the picture to the part to magnify. The smaller the box, the more it is magnified.\n2. Go to another moment inside the bar and move the box again: the picture moves smoothly between the two places.\n3. The magnified picture shows in the exported video, not in this preview.");
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+    ChoiceRow {
+        if MaskState.kind != 3: Choices {
+            items: [
+                { icon: Icons.mask-mosaic, tip: @tr("Mosaic") },
+                { icon: Icons.mask-blur, tip: @tr("Blur") },
+                { icon: Icons.mask-solid, tip: @tr("Fill with a colour") },
+                { icon: Icons.zoom-in, tip: @tr("Zoom in on this part of the picture") },
+            ];
+            chosen: MaskState.kind;
+            picked(i) => {
+                MaskState.set-kind(i);
+            }
+        }
+        if MaskState.kind != 3: ChoiceDivider { }
+        if MaskState.kind != 3: Choices {
+            items: [
+                { icon: Icons.shape-rect, tip: @tr("Rectangle") },
+                { icon: Icons.shape-rounded, tip: @tr("Rounded rectangle") },
+                { icon: Icons.shape-ellipse, tip: @tr("Ellipse") },
+            ];
+            chosen: MaskState.shape;
+            picked(i) => {
+                MaskState.set-shape(i);
+            }
+        }
+        if MaskState.kind != 3: ChoiceDivider { }
+        Choice {
+            icon: Icons.copy;
+            tip: @tr("Copy this mask (paste it at the playhead with Ctrl or Cmd and V)");
+            clicked => {
+                LaneState.copy();
+                KeyFocus.focus();
+            }
+        }
+        Choice {
+            icon: Icons.delete;
+            tip: @tr("Remove this mask");
+            clicked => {
+                LaneState.delete(0);
+                KeyFocus.focus();
+            }
+        }
+    }
+    if MaskState.kind < 2: PanelSlider {
+        icon: MaskState.kind == 0 ? Icons.mask-mosaic : Icons.mask-blur;
+        tip: MaskState.kind == 0 ? @tr("Block size") : @tr("Blur strength");
+        value: MaskState.strength;
+        live: true;
+        numeric: true;
+        moving(v) => {
+            MaskState.set-strength(v, false);
+        }
+        changed(v) => {
+            MaskState.set-strength(v, true);
+            KeyFocus.focus();
+        }
+    }
+    if MaskState.kind == 2: HorizontalLayout {
+        spacing: Theme.gap-s;
+        height: 30px;
+        Rectangle {
+            width: 30px;
+            border-radius: 6px;
+            background: MaskState.color;
+            border-width: 1px;
+            border-color: Theme.outline-strong;
+        }
+        Choice {
+            icon: Icons.eyedropper;
+            tip: @tr("Pick the colour from the picture");
+            on: MaskState.picking;
+            clicked => {
+                MaskState.pick();
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: Theme.radius-control;
+            background: Theme.field;
+            border-width: 1px;
+            border-color: hex.has-focus ? Theme.accent-ink : Theme.field-border;
+            hex := TextInput {
+                // The colour from the window (the eyedropper, an undo) is shown whenever it
+                // changes: a plain binding would be broken by the first thing typed.
+                property <string> shown: MaskState.hex;
+                changed shown => {
+                    self.text = self.shown;
+                }
+                init => {
+                    self.text = self.shown;
+                }
+                x: 8px;
+                width: parent.width - 16px;
+                vertical-alignment: center;
+                color: Theme.text;
+                font-size: Theme.font-label;
+                single-line: true;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.selection-text;
+                accessible-label: @tr("Colour, as #RRGGBB or R, G, B");
+                accepted => {
+                    MaskState.set-hex(self.text);
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+    if MaskState.kind == 2: PanelSlider {
+        icon: Icons.mask-solid;
+        tip: @tr("Opacity");
+        value: MaskState.opacity;
+        numeric: true;
+        changed(v) => {
+            MaskState.set-opacity(v);
+            KeyFocus.focus();
+        }
+    }
+    MotionRow {
+        kind: 0;
+    }
+    if MaskState.mirrored: Text {
+        text: @tr("This video is mirrored: the preview may show the masks in the wrong place. The export places them right.");
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+}

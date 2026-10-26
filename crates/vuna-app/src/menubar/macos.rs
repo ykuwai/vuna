@@ -10,13 +10,14 @@
 //! Only compile-checked on other systems, never run on a Mac yet: see
 //! `docs/research/macos-appstore-notes.md` for what has to be looked at on a real one.
 
-use super::model::{self, Accel, Id, Item, Native, Role, Source, State};
+use super::model::{self, Accel, Command, EditOp, Id, Item, Native, Role, Source, State};
 use crate::{keymap, windows};
 use muda::accelerator::{Key, KeyAccelerator, Modifiers};
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Sel};
 use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability, sel};
-use objc2_app_kit::{NSApplication, NSEventType};
+use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSEventType};
 use objc2_foundation::{MainThreadMarker, NSAppleEventManager, NSObject, NSObjectProtocol};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -39,6 +40,8 @@ struct Bar {
     /// How a press of each item's shown key is run (see `Source`).
     sources: HashMap<Id, Source>,
     labels: HashMap<&'static str, String>,
+    /// Keys shown after an item's text only (plain keys the window keeps for itself).
+    hints: HashMap<Id, String>,
     /// The menus with the text key of their titles, and the system's own items with their
     /// kind: what a change of language has to give new texts.
     submenus: Vec<(Option<&'static str>, Submenu)>,
@@ -149,18 +152,26 @@ pub fn install() {
         };
         // Whether the key of a menu item started this, found out now: it is the event being
         // handled (a click is a mouse event). A key goes on to the window as that key.
-        let keyed = key_down_now();
-        let pressed = keyed
-            .then(|| {
-                BAR.with(|b| {
-                    let b = b.try_borrow().ok()?;
-                    match b.as_ref()?.sources.get(&id)? {
-                        Source::Keymap(chord) => Some(*chord),
-                        Source::Fixed => None,
-                    }
-                })
+        let keyed = key_down_mods();
+        match route(model::command(id), keyed.is_some(), key_window_is_ours()) {
+            Route::FirstResponder(op) => {
+                send_to_first_responder(op);
+                return;
+            }
+            Route::Swallow => return,
+            Route::Run => {}
+        }
+        let pressed = keyed.and_then(|mods| {
+            BAR.with(|b| {
+                let b = b.try_borrow().ok()?;
+                match b.as_ref()?.sources.get(&id)? {
+                    // Only the item's own key: Return in the Help menu's search, or the
+                    // arrows and Return that walk the menu, also come as key presses.
+                    Source::Keymap(chord) if mods_match(chord.mods, mods) => Some(*chord),
+                    Source::Keymap(_) | Source::Fixed => None,
+                }
             })
-            .flatten();
+        });
         let _ = slint::invoke_from_event_loop(move || super::run(id, pressed));
     }));
 
@@ -170,6 +181,7 @@ pub fn install() {
         _menu: menu,
         items,
         sources: HashMap::new(),
+        hints: HashMap::new(),
         labels,
         submenus,
         natives,
@@ -217,7 +229,7 @@ pub fn language_changed() {
         }
         for (id, item) in &bar.items {
             if let Some(text) = bar.keys.get(id).and_then(|key| labels.get(key)) {
-                item.set_text(text);
+                item.set_text(model::titled(text, bar.hints.get(id).map(String::as_str)));
             }
         }
         bar.labels = labels;
@@ -236,7 +248,9 @@ pub fn keys_changed() {
 }
 
 fn apply_keys(bar: &mut Bar) {
-    let shown: HashMap<Id, model::Shown> = keymap::with(model::accelerators).into_iter().collect();
+    let (shown, hints) = keymap::with(|map| (model::accelerators(map), model::hints(map)));
+    let shown: HashMap<Id, model::Shown> = shown.into_iter().collect();
+    bar.hints = hints.into_iter().collect();
     bar.sources.clear();
     for (id, item) in &bar.items {
         let accel = shown.get(id);
@@ -245,6 +259,10 @@ fn apply_keys(bar: &mut Bar) {
         }
         if let Some(s) = accel {
             bar.sources.insert(*id, s.source);
+        }
+        // The hint is part of the title: set it again whenever the keys may have changed.
+        if let Some(text) = bar.keys.get(id).and_then(|key| bar.labels.get(key)) {
+            item.set_text(model::titled(text, bar.hints.get(id).map(String::as_str)));
         }
     }
 }
@@ -298,7 +316,7 @@ fn refresh() {
             let key = id.label_key(&st);
             if bar.keys.get(id) != Some(&key) {
                 if let Some(text) = bar.labels.get(key) {
-                    item.set_text(text);
+                    item.set_text(model::titled(text, bar.hints.get(id).map(String::as_str)));
                 }
                 bar.keys.insert(*id, key);
             }
@@ -309,14 +327,112 @@ fn refresh() {
 
 /// Whether a key press is the event being handled (a menu item chosen by its key, or from the
 /// menu with the keyboard) rather than a click.
-fn key_down_now() -> bool {
+/// The modifiers held (Command, Option, Shift, Control) when the event being handled is a key
+/// press; `None` for anything else (a click).
+fn key_down_mods() -> Option<Held> {
+    let mtm = MainThreadMarker::new()?;
+    let event = NSApplication::sharedApplication(mtm).currentEvent()?;
+    // SAFETY: `type` and `modifierFlags` only read the event.
+    if unsafe { event.r#type() } != NSEventType::KeyDown {
+        return None;
+    }
+    let flags = unsafe { event.modifierFlags() }.0;
+    let on = |f: NSEventModifierFlags| flags & f.0 != 0;
+    Some(Held {
+        cmd: on(NSEventModifierFlags::NSEventModifierFlagCommand),
+        alt: on(NSEventModifierFlags::NSEventModifierFlagOption),
+        shift: on(NSEventModifierFlags::NSEventModifierFlagShift),
+        ctrl: on(NSEventModifierFlags::NSEventModifierFlagControl),
+    })
+}
+
+/// The modifiers of a key press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Held {
+    cmd: bool,
+    alt: bool,
+    shift: bool,
+    ctrl: bool,
+}
+
+/// Whether the keys held are the chord's own modifiers (Control is never one of a menu key).
+fn mods_match(chord: crate::keymap::Mods, held: Held) -> bool {
+    chord.cmd == held.cmd && chord.alt == held.alt && chord.shift == held.shift && !held.ctrl
+}
+
+/// What a chosen menu item leads to, by what it runs, whether its key chose it and whether the
+/// window with the keyboard is vuna's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    /// The item runs in vuna (`super::run`).
+    Run,
+    /// An Edit item while a file sheet, a panel or another app's window has the keyboard: its
+    /// standard action goes to what has it (as in every Mac app).
+    FirstResponder(EditOp),
+    /// A key while such a window has the keyboard: it is that window's, never replayed into a
+    /// vuna window as a bare letter.
+    Swallow,
+}
+
+fn route(command: Command, keyed: bool, key_window_ours: bool) -> Route {
+    if key_window_ours {
+        return Route::Run;
+    }
+    match command {
+        Command::Edit(op) => Route::FirstResponder(op),
+        _ if keyed => Route::Swallow,
+        _ => Route::Run,
+    }
+}
+
+/// Whether the window with the keyboard is one of vuna's own (winit's), or there is none. A
+/// file sheet (`rfd`), a panel of the system or another app's window is not. winit 0.30 makes
+/// every window of the app as its class `WinitWindow` (`platform_impl/macos/window.rs`), and
+/// Slint's backend (`third_party/i-slint-backend-winit`) subclasses no window of its own.
+///
+/// Asked with `isKindOfClass:`, not by the name of the object's class: winit observes each
+/// window's `effectiveAppearance` with key-value observing, which swaps the object's class for
+/// a generated subclass (`NSKVONotifying_WinitWindow`), and the runtime's class of the object is
+/// that subclass. A subclass is still a kind of `WinitWindow`.
+fn key_window_is_ours() -> bool {
+    use objc2::runtime::{AnyClass, Bool};
     let Some(mtm) = MainThreadMarker::new() else {
+        return true;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    // SAFETY: `keyWindow` returns the key window or nil, retained here.
+    let key: Option<Retained<NSObject>> = unsafe { msg_send_id![&app, keyWindow] };
+    let Some(w) = key else {
+        return true;
+    };
+    // No winit class registered means no winit window was ever made, so this one is not ours.
+    let Some(winit) = AnyClass::get("WinitWindow") else {
         return false;
     };
-    NSApplication::sharedApplication(mtm)
-        .currentEvent()
-        // SAFETY: `type` only reads the event.
-        .is_some_and(|event| unsafe { event.r#type() } == NSEventType::KeyDown)
+    // SAFETY: `isKindOfClass:` takes a class and only reads the object.
+    let kind: Bool = unsafe { msg_send![&w, isKindOfClass: winit] };
+    kind.as_bool()
+}
+
+/// The standard action of an Edit item (`copy:`, `paste:` ...) sent to whatever has the
+/// keyboard, as the system's own Edit menu would.
+fn send_to_first_responder(op: EditOp) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let action: Sel = match op {
+        EditOp::Undo => sel!(undo:),
+        EditOp::Redo => sel!(redo:),
+        EditOp::Cut => sel!(cut:),
+        EditOp::Copy => sel!(copy:),
+        EditOp::Paste => sel!(paste:),
+        EditOp::SelectAll => sel!(selectAll:),
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let none: *const AnyObject = std::ptr::null();
+    // SAFETY: a nil target sends the action along the responder chain of the key window; a
+    // responder that does not know it is skipped.
+    let _: bool = unsafe { msg_send![&app, sendAction: action, to: none, from: none] };
 }
 
 declare_class!(
@@ -385,4 +501,65 @@ fn register_app_events() {
         ];
     }
     EVENTS.with(|e| *e.borrow_mut() = Some(handler));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keymap::Mods;
+
+    #[test]
+    fn only_the_items_own_key_counts_as_a_press_of_it() {
+        let cmd_z = Mods {
+            cmd: true,
+            alt: false,
+            shift: false,
+        };
+        let held = |cmd, alt, shift, ctrl| Held {
+            cmd,
+            alt,
+            shift,
+            ctrl,
+        };
+        assert!(mods_match(cmd_z, held(true, false, false, false)));
+        // Return in the Help menu's search, the arrows walking the menu: no Command.
+        assert!(!mods_match(cmd_z, held(false, false, false, false)));
+        assert!(
+            !mods_match(cmd_z, held(true, false, true, false)),
+            "Shift+Cmd+Z is Redo"
+        );
+        assert!(!mods_match(cmd_z, held(true, false, false, true)));
+        assert!(!mods_match(cmd_z, held(true, true, false, false)));
+    }
+
+    /// The decision only: whether the key window is ours is asked of the system in
+    /// `key_window_is_ours` (checked by hand on a Mac: with a vuna window in front, Cmd+N opens a
+    /// window, Cmd+Z undoes in the video editor, Cmd+C/V work in a text field; with the folder
+    /// sheet open, Cmd+V pastes into its path field and a menu key does nothing in the window).
+    #[test]
+    fn a_vuna_window_in_front_runs_every_item_and_another_window_keeps_its_keys() {
+        let undo = Command::Edit(EditOp::Undo);
+        let open = Command::NewWindow;
+        // A vuna window has the keyboard: chosen by key or by click, the item runs in vuna (Edit
+        // items included: nothing in winit or Slint answers `copy:` along the responder chain).
+        for keyed in [false, true] {
+            assert_eq!(route(undo, keyed, true), Route::Run);
+            assert_eq!(route(open, keyed, true), Route::Run);
+        }
+        // A file sheet or another app's window has it.
+        assert_eq!(
+            route(undo, true, false),
+            Route::FirstResponder(EditOp::Undo)
+        );
+        assert_eq!(
+            route(undo, false, false),
+            Route::FirstResponder(EditOp::Undo)
+        );
+        assert_eq!(route(open, true, false), Route::Swallow);
+        assert_eq!(
+            route(open, false, false),
+            Route::Run,
+            "a click still runs the item"
+        );
+    }
 }

@@ -16,6 +16,7 @@ pub mod filters;
 mod flat;
 pub(crate) mod folder_tools;
 pub(crate) mod frames;
+mod holdplay;
 mod hover;
 mod keyfeedback;
 mod language;
@@ -31,6 +32,7 @@ mod open;
 mod overlay_video;
 mod pages;
 mod palette;
+mod paste;
 mod panel_order;
 mod photo_favorite;
 mod photo_info;
@@ -41,7 +43,11 @@ mod pip;
 mod playlists;
 mod queue;
 mod rename;
+// For the video editor's export sheet (a file name typed there is checked as a rename's is).
+#[cfg_attr(not(feature = "edit"), allow(unused_imports))]
+pub(crate) use rename::renamed_file_name;
 mod rename_edit;
+mod resume;
 mod saveframe;
 pub(crate) mod scroll;
 mod search;
@@ -162,6 +168,11 @@ pub struct App {
     /// The window's count of key releases when the last forward press at a video's end was
     /// taken; a press with the same count came from a key that is still down (see `endhold`).
     end_press_mark: i32,
+    /// A `.` held over a video of the viewer, and the window's count of key releases at its last
+    /// press (see `holdplay`).
+    play_hold: Option<holdplay::PlayHold>,
+    play_hold_ups: Option<i32>,
+    play_hold_timer: slint::Timer,
     /// Whether the last press of the previous button restarted the video (`vuna_core::previous`).
     previous_memo: std::cell::RefCell<vuna_core::PreviousMemo>,
     /// The hold the ring beside the end hint last swept for, and the counter the window sees.
@@ -199,6 +210,8 @@ pub struct App {
     pending_autoplay: Arc<Mutex<Vec<autoplay::Next>>>,
     /// Start position to force for a tab's pending open (Ctrl+Shift+T).
     pub(crate) pending_start: Option<(TabId, f64)>,
+    /// A menu row's "Continue from" / "Play from the beginning" while its open is being made.
+    resume_override: Option<(PathBuf, f64)>,
     /// A video that moved from the viewer over a page to a tab of its own to be edited: the
     /// editor opens once the tab has the video, or the wish is dropped after a while.
     edit_after_open: Option<(TabId, Instant)>,
@@ -408,6 +421,9 @@ impl App {
             input: Default::default(),
             last_input: Default::default(),
             end_press_mark: 0,
+            play_hold: None,
+            play_hold_ups: None,
+            play_hold_timer: slint::Timer::default(),
             previous_memo: Default::default(),
             end_ring_key: None,
             end_ring_seq: 0,
@@ -426,6 +442,7 @@ impl App {
             library: shared.library.clone(),
             pending_opens: Arc::default(),
             pending_start: None,
+            resume_override: None,
             edit_after_open: None,
             home: Arc::default(),
             page: crate::home::Page::Home,
@@ -567,7 +584,7 @@ impl App {
     }
 
     /// The player with this id, in the strip or in the overlay.
-    #[allow(dead_code)]
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub fn video_by_id(&self, id: TabId) -> Option<&Tab> {
         self.tabs
             .iter()
@@ -625,16 +642,19 @@ impl App {
         &self.tab().state
     }
 
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub fn duration(&self) -> f64 {
         self.tab().duration()
     }
 
     pub fn apply(&self, cmd: PlayerCommand) {
+        self.playback_moved(&cmd);
         self.apply_to(Slot::Tab(self.active), cmd)
     }
 
     /// As `apply`, for the player in front (the overlay's while it plays a video).
     pub fn video_apply(&self, cmd: PlayerCommand) {
+        self.playback_moved(&cmd);
         if let Some(slot) = self.front_slot() {
             self.apply_to(slot, cmd)
         }
@@ -686,6 +706,7 @@ impl App {
         }
         self.play_queue_at_end();
         self.sync_end_hint();
+        self.sync_resume_offer();
         self.sync_preview();
         self.finish_opens();
         self.record_details();
@@ -704,6 +725,7 @@ impl App {
         self.report_open_tabs();
         self.finish_dupe_cleanups();
         self.sync_selection();
+        crate::mediakeys::sync(self);
         let lists = (self.view.home_applied.get(), self.view.panel_sig.get());
         self.cast_sync();
         view::sync(self);
@@ -1099,15 +1121,30 @@ impl App {
             .iter()
             .position(|t| t.loaded && t.path.as_deref() == Some(wanted.as_path()))
         {
+            let forced = self.start_override_for(&wanted);
             // Opened in the background and never shown: asked for now, it plays (the open that
-            // waits for the tab's first frame is replaced by one that isn't paused).
-            if let Some(start) = self.tabs[i].waiting_at.take() {
+            // waits for the tab's first frame is replaced by one that isn't paused), from the
+            // start a menu row forced if there is one (no seek racing the load).
+            let reopened = if let Some(start) = self.tabs[i].waiting_at.take() {
                 self.tabs[i].apply(PlayerCommand::Open {
                     path: wanted.clone(),
-                    start: Some(start),
+                    start: Some(forced.unwrap_or(start)),
                 });
-            }
+                true
+            } else {
+                false
+            };
             self.activate_tab(i);
+            // "Continue from 12:34" / "Play from the beginning" on a video already open here:
+            // that tab goes there and plays (the open that would have honoured it is not made).
+            if let Some(at) = forced {
+                self.dismiss_resume_offer();
+                if !reopened {
+                    self.apply(PlayerCommand::Seek(SeekTarget::Absolute(at)));
+                    self.apply(PlayerCommand::Play);
+                }
+                return;
+            }
             // A video that was watched to the end starts over, like YouTube.
             if self.tabs[i].state.eof {
                 self.apply(PlayerCommand::Seek(SeekTarget::Absolute(0.0)));

@@ -1,12 +1,13 @@
 //! Running the chosen menu row: what each action does to the app.
 
 use super::target::{
-    field, file_stem, heading, item, move_target, playlist_choices, window_choices,
+    after_line, field, file_stem, heading, item, move_target, playlist_choices, window_choices,
 };
 use super::{Input, MenuAction, Target};
 use crate::app::App;
 use crate::app::rename_edit::{Route, route};
 use crate::codes::{PanelList, Section, idx};
+use crate::edit_host::EditRowAction;
 use crate::home::Page;
 use crate::marks::{self, MarkKind, MarksView};
 use crate::sync::MutexExt;
@@ -69,6 +70,27 @@ impl App {
                     }
                 }
             }
+            Input::RenameFolder(dir) => {
+                if let Err(e) = self.rename_folder(&dir, text) {
+                    let message = self.rename_error_text(&e);
+                    self.menu_input = Some(Input::RenameFolder(dir));
+                    match self.menu_target.clone() {
+                        Some(target) => self.reopen_menu(
+                            target,
+                            vec![
+                                ContextItem {
+                                    kind: 3,
+                                    checked: true,
+                                    text: message.into(),
+                                    ..Default::default()
+                                },
+                                field(MenuAction::NameFolder, text),
+                            ],
+                        ),
+                        None => self.note_error(message),
+                    }
+                }
+            }
             Input::RenameFile(path) => {
                 if let Err(e) = self.rename_file(&path, text) {
                     // The menu opens again with the name as typed and what went wrong above it.
@@ -108,6 +130,24 @@ impl App {
             return;
         }
         let path = self.target_path(&target);
+        // The two rows of a video with a saved position are "Play" with the start forced.
+        if matches!(action, MenuAction::ContinueFrom | MenuAction::PlayFromStart) {
+            if let Some(p) = path {
+                let at = match action {
+                    MenuAction::ContinueFrom => self.resume_point(&p),
+                    _ => Some(0.0),
+                };
+                match at {
+                    Some(at) => self.play_with_start(&p, at, target, arg),
+                    // The position went away since the menu opened: a plain play.
+                    None => {
+                        self.menu_target = Some(target);
+                        self.menu_action(MenuAction::Play.as_str(), arg);
+                    }
+                }
+            }
+            return;
+        }
         let ui = self.ui();
         let strings = ui.global::<Strings>();
         match (action, &target) {
@@ -115,6 +155,28 @@ impl App {
                 if let Some(at) = self.mix_position(key) {
                     self.play_mix(at);
                 }
+            }
+            // The rows of the Video editing page.
+            (MenuAction::OpenEdit, Target::VideoEdit(p)) => {
+                self.video_edit_row_do(EditRowAction::Open, p);
+            }
+            (MenuAction::ArchiveEdit | MenuAction::UnarchiveEdit, Target::VideoEdit(p)) => {
+                self.video_edit_row_do(EditRowAction::Archive, p);
+            }
+            // Throwing the cuts away asks once, with "Cancel" first so that the click that
+            // asked cannot answer it.
+            (MenuAction::DiscardEdit, Target::VideoEdit(_)) => {
+                self.reopen_menu(
+                    target,
+                    vec![
+                        heading(MenuAction::AskDiscardEdit),
+                        item(MenuAction::Cancel),
+                        after_line(MenuAction::DiscardEditConfirm),
+                    ],
+                );
+            }
+            (MenuAction::DiscardEditConfirm, Target::VideoEdit(p)) => {
+                self.video_edit_row_do(EditRowAction::Discard, p);
             }
             (MenuAction::CopyPath, _) => {
                 if let Some(p) = path {
@@ -126,9 +188,26 @@ impl App {
                     self.reveal(&p);
                 }
             }
+            // The folder the file is in, as a page of the app (a video that plays goes back to
+            // the pages).
+            (MenuAction::ShowInFolder, _) => {
+                if let Some(dir) = path.as_deref().and_then(std::path::Path::parent) {
+                    self.show_page(crate::home::Page::Folder(dir.to_path_buf()));
+                }
+            }
             // A card or row of a list: its title turns into the field, in place. Where there is
             // nothing to edit in place (the playing video, a tab, a photo tile) the menu itself
             // shows the field.
+            (MenuAction::RenameFolder, _) => {
+                if let Some(dir) = path {
+                    let name = dir
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    self.menu_input = Some(Input::RenameFolder(dir));
+                    self.reopen_menu(target, vec![field(MenuAction::NameFolder, &name)]);
+                }
+            }
             (MenuAction::RenameFile, _) => match route(&target, path) {
                 Some(Route::Inline { section, path }) => self.begin_inline_rename(section, path),
                 Some(Route::MenuField(p)) => {
@@ -241,7 +320,16 @@ impl App {
                         .front_session()
                         .and_then(|s| s.list.iter().position(|f| *f == p));
                     match at {
-                        Some(i) => self.photo_panel_pick(i),
+                        Some(i) => {
+                            // "Continue from" / "Play from the beginning": the video starts
+                            // there when the viewer gets to it (after this menu call returns).
+                            if let Some(start) =
+                                self.start_override_for(&crate::folder::canonical(&p))
+                            {
+                                self.carry_overlay_start(&p, start);
+                            }
+                            self.photo_panel_pick(i)
+                        }
                         None => self.open(&p),
                     }
                 }
@@ -469,6 +557,7 @@ impl App {
             (MenuAction::Cast, Target::Video { .. }) => self.toggle_cast(),
             (MenuAction::CopyFrame, Target::Video { .. }) => self.copy_frame(),
             (MenuAction::SaveFrame, Target::Video { .. }) => self.save_frame(),
+            (MenuAction::EditPaste, Target::EditStrip) => self.video_edit_paste(),
             (act, Target::EditStrip) => {
                 use crate::edit_host::EditKey;
                 let key = match act {
@@ -488,6 +577,10 @@ impl App {
                 self.video_edit_key(key);
             }
             (MenuAction::CloseTab, Target::BrowseTab(id)) => self.close_by_id(*id),
+            (
+                MenuAction::SidebarToMore | MenuAction::SidebarToBar | MenuAction::SidebarReset,
+                Target::SidebarNav(id),
+            ) => self.sidebar_nav_action(action, *id),
             (MenuAction::NewTab, _) => self.new_browse_tab(),
             (MenuAction::NewWindow, _) => self.new_window(),
             (MenuAction::TabsLeft, _) => self.set_tabs_left(true),

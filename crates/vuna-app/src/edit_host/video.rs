@@ -10,11 +10,49 @@
 //! the editor stops the export, kills ffmpeg and removes the unfinished file. The export's news
 //! is picked up on every sync of the window, whichever tab is in front.
 
+/// Connects callback `$reg` of `$st` to the window's `App` (borrowed as `$a` while it runs).
+macro_rules! on {
+    ($app:expr, $st:ident . $reg:ident, |$a:ident $(, $arg:pat_param)*| $body:expr) => {{
+        let app = $app.clone();
+        $st.$reg(move |$($arg),*| {
+            let mut guard = app.borrow_mut();
+            let $a = &mut *guard;
+            $body
+        })
+    }};
+}
+
+mod arrange;
+mod clipboard;
+mod close_ask;
+mod page;
+
+use page::push_edit_flags;
+pub(super) use page::sync_page;
+
 use super::{Closing, EditKey, video_edit_available};
+
+/// Ending a take and writing the edit whenever the editor is left.
+mod leave;
+/// Checking the microphone's level before a take.
+mod mictest;
+/// Recording a take over the dragged range (`vuna-record`).
+mod record;
+/// The clips under the picture, the take's controls, hearing the edited sound.
+mod sound;
+/// The time after the end of the video while a clip runs on.
+mod snap;
+mod speed;
+mod tail;
+mod transition;
+/// The sound tracks: their header column and menu.
+mod tracks;
 use crate::app::App;
 use crate::chapter_thumbs::ChapterThumbs;
 use crate::sync::MutexExt;
-use crate::{AppWindow, EditMark, EditSegment, EditThumb, ExportProblem, VideoEditState};
+use crate::{
+    AppWindow, EditSegment, EditThumb, ExportProblem, VideoEditRow, VideoEditState, VideoEditsState,
+};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -22,31 +60,68 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use vuna_core::{Clock, MediaId, PlayerCommand, SeekTarget, TabId};
-use vuna_videoedit::edl::{neighbour_keyframes, snap};
 use vuna_videoedit::{
-    Backend, CancelFlag, EditList, ExportError, ExportJob, ExportPlan, ExportRequest, ExportResult,
-    Ffmpeg, MediaIndex, PlanError, PlanOptions, PlanWarning, Precision, StreamKind, TempLedger,
-    VerifyProblem, naming, plan,
+    Backend, CancelFlag, EditList, EditState, EditStore, ExportError, ExportJob, ExportPlan,
+    ExportRequest, ExportResult, Ffmpeg, MediaIndex, Peaks, PlanError, PlanOptions, Precision,
+    Sidecar, StreamKind, TempLedger, VerifyProblem, naming, plan_with_masks, sidecar,
 };
+
+/// The packet index, the waveform, the ffmpeg in use.
+mod index;
+/// The export, its sheet and the question before closing what exports.
+mod job;
+/// The keys and tool buttons.
+mod hold;
+pub(crate) mod mcp;
+pub(crate) use hold::{hold_speed, set_hold_speed_index};
+
+/// The ffmpeg the editor uses, found once (the join of picked videos runs with it too).
+pub(crate) fn find_ffmpeg() -> Option<Arc<Ffmpeg>> {
+    index::find_tools().ok()
+}
+
+/// The app's folders (settings of the join are kept next to the editor's).
+pub(crate) fn app_profile() -> Option<vuna_library::profile::Profile> {
+    profile()
+}
+mod keys;
+/// What masks and videos over the picture share in the window.
+mod lanes;
+/// Mosaic, blur or colour over parts of the picture.
+mod masks;
+/// Videos placed over the picture.
+mod overlays;
+/// One floating panel at a time.
+mod popovers;
+/// Removing the preview's mix files, also those the player still holds or a crash left.
+mod preview_files;
+/// The dragged range.
+mod range;
+/// A renamed video takes its edit along.
+mod renamed;
+/// `video-edit.json`.
+mod settings;
+mod stills;
+/// The view of the strip: zoom, scroll, frames, waveform.
+mod view;
+use index::*;
+pub(super) use job::clean_leftovers;
+use job::*;
+use keys::*;
+use range::*;
+use view::*;
+#[cfg(test)]
+mod testing;
 
 /// How many earlier edit lists a window keeps, so closing and reopening the editor (or coming
 /// back to a video) finds the cuts again.
 const KEPT_LISTS: usize = 8;
-/// The shortest stretch the strip zooms in to, seconds.
-const MIN_SPAN: f64 = 2.0;
-/// Packet indexes kept in memory across editors (one per recently edited file).
-const CACHED_INDEXES: usize = 3;
 /// How long a preview's skip waits for its seek before trying again.
 const SKIP_RETRY: Duration = Duration::from_millis(400);
-/// Keyframe ticks are drawn only when they are at least this far apart on average (px).
-const TICK_ROOM: f64 = 8.0;
-/// Snapping a split to a keyframe in fast mode, within this many pixels of the strip.
-const SNAP_PX: f64 = 6.0;
-/// The question before closing stops an export ignores its stopping button this long after it
-/// opened (as the Slint side's `Theme.arm-delay`), so a held key cannot answer it.
-const ARM_AFTER: Duration = Duration::from_millis(450);
-/// The ledger of temporary export files, in the app's own data folder.
-const LEDGER_FILE: &str = "video-edit-temp.json";
+/// The list of videos with an edit, in the app's data folder (the sidecars are next to the videos).
+const EDITS_FILE: &str = "video-edits.json";
+/// How long a video opened from the "Video editing" page waits for its editor.
+const EDIT_WAIT: Duration = Duration::from_secs(15);
 
 /// The editor state of one window.
 #[derive(Default)]
@@ -56,29 +131,26 @@ pub(crate) struct Slot {
     kept: Vec<(PathBuf, EditList)>,
     /// A file chosen in the "Browse" dialog for ffmpeg, waiting for the UI thread.
     browsed: Arc<Mutex<Option<PathBuf>>>,
+    /// A folder chosen in the export sheet (0 where the export goes, 1 where the original
+    /// moves), waiting for the UI thread.
+    folder_browsed: Arc<Mutex<Option<(u8, PathBuf)>>>,
     /// Closing that waits for "stop the export and close?", and when the question opened.
     confirm: Option<(Closing, Instant)>,
+    /// The videos on the "Video editing" page, in the order of its rows.
+    listed: Mutex<Vec<PathBuf>>,
+    /// A video opened from that page: its editor opens as soon as it plays.
+    want_edit: Option<(PathBuf, Instant)>,
+    /// What the page keeps between syncs (the pictures of its rows).
+    page: page::PageState,
+    /// The question "keep this edit?" before the editor closes.
+    ask: close_ask::KeepAsk,
+    /// Originals that go to the trash once the tabs that showed them have let go.
+    trash_later: Vec<(Instant, PathBuf)>,
 }
 
-/// Reading the packet index.
-enum Load {
-    Reading,
-    Ready(Arc<MediaIndex>),
-    /// The file could not be read; the message is ffprobe's.
-    Failed(String),
-    NoTool,
-    OldTool(String),
-}
-
-/// An export in progress or finished. Dropping a running one stops it (see [`ExportJob`]).
-enum Job {
-    Idle,
-    Running(ExportJob),
-    Done(ExportResult),
-    Failed(ExportError),
-    Cancelled,
-}
-
+/// The editor of one video. Each part of it keeps its own state: the export (`job.rs`), the
+/// strip (`view.rs`), what is chosen of the timeline (`range.rs`), the preview of the result,
+/// the sound (`sound.rs`), the masks and the overlays (`lanes.rs`), the tail (`tail.rs`).
 struct Editor {
     tab: TabId,
     path: PathBuf,
@@ -86,45 +158,89 @@ struct Editor {
     load: Arc<Mutex<Load>>,
     load_cancel: CancelFlag,
     index: Option<Arc<MediaIndex>>,
-    keyframes: Vec<f64>,
     frame: f64,
-    /// How the export is made is chosen by itself (see [`Editor::effective`]). Only the
-    /// advanced choice to make the whole video again is the user's.
-    reencode_all: bool,
-    smart_ok: bool,
-    exact_ok: bool,
-    /// Plans for the estimates, made when the edit list or the index changes.
-    plans: [Option<Result<ExportPlan, PlanError>>; 3],
-    plans_for: u64,
-    /// The chosen segments (sorted), and the one a Shift click extends from.
-    selected: Vec<usize>,
-    anchor: Option<usize>,
-    /// The in-point set with I, waiting for O.
-    mark_in: Option<f64>,
-    view: (f64, f64),
-    strip_px: f64,
-    /// The strip's height, in steps of 24 px so dragging the band does not remake the frames at
-    /// every pixel.
-    strip_h: f64,
-    /// Width over height of the picture, for the size of the strip's frames: the player's
-    /// until a frame is made, then the frame's (which is turned as the video is shown).
-    aspect: f64,
-    aspect_from_frame: bool,
-    previewing: bool,
-    /// The last seek a preview made, so a pending one is not sent again at once.
-    preview_seek: Option<(f64, Instant)>,
-    /// When the preview started, and whether the player was seen playing since: a pause after
-    /// that ends the preview, the pause before the player starts does not.
-    preview_since: Option<(Instant, bool)>,
-    sheet_open: bool,
-    job: Job,
-    thumbs: Option<ChapterThumbs>,
+    export: Export,
+    strip: Strip,
+    parts: Parts,
+    preview: Preview,
+    /// Where the video was, and whether it played, when the editor opened: a video that goes
+    /// back to its start within moments of that (a player that was woken or loaded again) is
+    /// taken back to the place it was at.
+    entered: Option<(f64, bool, Instant)>,
+    /// Where a seek by key (the arrows) was sent: the playhead shows it until the player reports
+    /// the place (while it decodes up to the frame it may show the keyframe before it).
+    expected: Option<(f64, Instant)>,
+    /// The playhead as the strip last followed it: a move of it scrolls the strip to it.
+    followed: f64,
+    /// A `.` held down plays the video on; the count of key releases at the last frame-step press
+    /// tells a held key from a new press.
+    hold: Option<hold::Holding>,
+    step_ups: Option<i32>,
+    /// Wakes the window when a worker has news (none in tests).
+    wake: Option<slint::Weak<AppWindow>>,
     /// Bumped on every change of the edit list.
     version: u64,
+    /// Where the edit is remembered (none in tests), what the sidecar held when it was last
+    /// read or written, and the state of the work.
+    store: Option<&'static EditStore>,
+    loaded: Option<Sidecar>,
+    state: EditState,
+    /// The edit was changed in this editor (what is only opened and looked at is not asked
+    /// about when it closes).
+    touched: bool,
+    /// Bumped on every change that is remembered (see [`Export::for_edits`]).
+    edits: u64,
+    /// The floating panels open at the last sync (`popovers::settle`).
+    popovers_seen: Vec<popovers::Popover>,
     /// What the window last got, so an unchanged state is not pushed again.
-    pushed: Option<Pushed>,
+    pushed: Last<Pushed>,
+    /// The name a saved edit that did not fit the video was set aside as, for the window to say.
+    set_aside: Option<String>,
+    sound: sound::Sound,
+    masks: masks::Masks,
+    overlays: overlays::Overlays,
+    stills: stills::Stills,
+    tail: tail::Tail,
 }
 
+/// Playing the result: removed parts are skipped.
+#[derive(Default)]
+struct Preview {
+    on: bool,
+    /// The last seek it made, so a pending one is not sent again at once.
+    seek: Option<(f64, Instant)>,
+    /// When it started, and whether the player was seen playing since: a pause after that ends
+    /// the preview, the pause before the player starts does not.
+    since: Option<(Instant, bool)>,
+    /// Shift+Space started the video as it was: the band says "Playing the original" (and only
+    /// then: with nothing previewed the player may still draw the masks).
+    original: bool,
+}
+
+/// What the window last got of something: pushing again only what changed is the one pattern
+/// of every part of the editor (`forget` makes the next push go through).
+pub(super) struct Last<K>(Option<K>);
+
+impl<K> Default for Last<K> {
+    fn default() -> Self {
+        Last(None)
+    }
+}
+
+impl<K: PartialEq> Last<K> {
+    /// Whether `now` differs from what the window has; it has it from now on.
+    pub(super) fn changed(&mut self, now: K) -> bool {
+        let changed = self.0.as_ref() != Some(&now);
+        self.0 = Some(now);
+        changed
+    }
+
+    pub(super) fn forget(&mut self) {
+        self.0 = None;
+    }
+}
+
+/// What the window shows of the editor, compared between syncs.
 #[derive(Clone, PartialEq)]
 struct Pushed {
     version: u64,
@@ -133,161 +249,55 @@ struct Pushed {
     strip_h: u64,
     selected: Vec<usize>,
     mark_in: Option<u64>,
+    range: Option<(u64, u64)>,
     load_state: i32,
     precision: Precision,
     plans_for: u64,
     sheet_open: bool,
-    job: u8,
+    job: i32,
+    sound: u64,
 }
 
-/// Packet indexes read lately, oldest first.
-type IndexCache = Mutex<Vec<(IndexKey, Arc<MediaIndex>)>>;
-
-fn index_cache() -> &'static IndexCache {
-    static CACHE: OnceLock<IndexCache> = OnceLock::new();
-    CACHE.get_or_init(Mutex::default)
-}
-
-/// A file as it is now: an index stays valid while none of this changes.
-#[derive(Clone, PartialEq)]
-struct IndexKey {
-    path: PathBuf,
-    len: u64,
-    modified: Option<SystemTime>,
-}
-
-impl IndexKey {
-    fn of(path: &Path) -> Option<IndexKey> {
-        let meta = std::fs::metadata(path).ok()?;
-        Some(IndexKey {
-            path: path.to_path_buf(),
-            len: meta.len(),
-            modified: meta.modified().ok(),
-        })
+/// The app's folders. Tests get folders of their own in the temporary folder, never the user's.
+fn profile() -> Option<vuna_library::profile::Profile> {
+    if cfg!(test) {
+        // One per test process: two `cargo test` runs at once never share their files.
+        let base = std::env::temp_dir().join(format!("vuna-test-profile-{}", std::process::id()));
+        return Some(vuna_library::profile::Profile {
+            config: base.join("config"),
+            data: base.join("data"),
+            cache: base.join("cache"),
+        });
     }
+    vuna_library::profile::profile()
 }
 
-/// The ffmpeg in use, found once per settings path.
-type Tools = Mutex<Option<Result<Arc<Ffmpeg>, ToolProblem>>>;
-
-fn tools() -> &'static Tools {
-    static TOOLS: OnceLock<Tools> = OnceLock::new();
-    TOOLS.get_or_init(Mutex::default)
-}
-
-#[derive(Clone)]
-enum ToolProblem {
-    Missing,
-    Old(String),
-}
-
-fn find_tools() -> Result<Arc<Ffmpeg>, ToolProblem> {
-    if let Some(found) = tools().locked().clone() {
-        return found;
-    }
-    let configured = settings_path();
-    let found = match Ffmpeg::locate(configured.as_deref()) {
-        Ok(f) => {
-            tracing::info!("video editor uses {} ({:?})", f.ffmpeg.display(), f.caps);
-            Ok(Arc::new(f))
-        }
-        Err(ExportError::ToolTooOld { path, missing }) => Err(ToolProblem::Old(format!(
-            "{} lacks {missing}",
-            path.display()
-        ))),
-        Err(_) => Err(ToolProblem::Missing),
-    };
-    *tools().locked() = Some(found.clone());
-    found
-}
-
-/// Where the editor's own settings live: only the ffmpeg path so far.
+/// Where the editor's own settings live (`settings.rs`).
 fn settings_file() -> Option<PathBuf> {
-    crate::prefs::config_dir().map(|d| d.join("video-edit.json"))
+    profile().map(|p| p.config.join("video-edit.json"))
 }
 
-fn settings_path() -> Option<PathBuf> {
-    let text = std::fs::read_to_string(settings_file()?).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let path = value.get("ffmpeg")?.as_str()?.trim();
-    (!path.is_empty()).then(|| PathBuf::from(path))
+/// The list of edited videos and the saver of their sidecars. `None` without a data folder.
+fn edit_store() -> Option<&'static EditStore> {
+    static STORE: OnceLock<Option<EditStore>> = OnceLock::new();
+    STORE
+        .get_or_init(|| {
+            let file = profile()?.data.join(EDITS_FILE);
+            Some(EditStore::new(file))
+        })
+        .as_ref()
 }
 
-fn save_settings_path(path: &str) {
-    let Some(file) = settings_file() else { return };
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let value = serde_json::json!({ "ffmpeg": path.trim() });
-    if let Err(e) = std::fs::write(&file, value.to_string()) {
-        tracing::warn!("video editor settings not saved: {e}");
-    }
-    *tools().locked() = None;
+/// Removes, on a worker thread, the preview mix files that earlier runs left in the cache (a
+/// crash, a kill). Run once at start.
+pub(super) fn sweep_preview_mixes() {
+    preview_files::sweep_at_start(sound::preview_dir());
 }
 
-fn ledger_file() -> Option<PathBuf> {
-    vuna_library::profile::profile().map(|p| p.data.join(LEDGER_FILE))
-}
-
-/// A new ledger for one export (in memory only when there is no data folder).
-fn new_ledger() -> TempLedger {
-    ledger_file().map(TempLedger::new).unwrap_or_default()
-}
-
-/// Removes, on a worker thread, the leftovers on the ledger that `allowed` lets it look at.
-pub(super) fn clean_leftovers(allowed: impl Fn(&Path) -> bool + Send + 'static) {
-    let Some(file) = ledger_file().filter(|f| f.exists()) else {
-        return;
-    };
-    crate::spawn::named("vuna-edit-leftovers", move || {
-        // Which volumes are removable must be known first (D-084).
-        crate::volumes::wait_ready(crate::volumes::READY_WAIT);
-        let removed = vuna_videoedit::leftovers::sweep(&file, allowed);
-        if !removed.is_empty() {
-            tracing::info!("removed {} unfinished export file(s)", removed.len());
-        }
-    });
-}
-
-/// Starts reading the packet index of `path` on a worker thread (or takes it from the cache).
-fn start_load(path: &Path, ui: &slint::Weak<AppWindow>) -> (Arc<Mutex<Load>>, CancelFlag) {
-    let cancel = CancelFlag::new();
-    let key = IndexKey::of(path);
-    if let Some(key) = &key
-        && let Some((_, index)) = index_cache().locked().iter().find(|(k, _)| k == key)
-    {
-        return (Arc::new(Mutex::new(Load::Ready(index.clone()))), cancel);
-    }
-    let load = Arc::new(Mutex::new(Load::Reading));
-    let (out, flag, ui, path) = (load.clone(), cancel.clone(), ui.clone(), path.to_path_buf());
-    crate::spawn::named("vuna-edit-index", move || {
-        // An eject waits for this read (see `volumes::pending_work`).
-        let _reading = crate::volumes::read_guard(&path);
-        let result = match find_tools() {
-            Err(ToolProblem::Missing) => Load::NoTool,
-            Err(ToolProblem::Old(why)) => Load::OldTool(why),
-            Ok(tools) => match tools.probe(&path, &flag) {
-                Ok(index) if index.main_video().is_some() => {
-                    let index = Arc::new(index);
-                    if let Some(key) = key {
-                        let mut cache = index_cache().locked();
-                        cache.retain(|(k, _)| k.path != key.path);
-                        cache.push((key, index.clone()));
-                        if cache.len() > CACHED_INDEXES {
-                            cache.remove(0);
-                        }
-                    }
-                    Load::Ready(index)
-                }
-                Ok(_) => Load::Failed("no video stream".into()),
-                Err(ExportError::Cancelled) => return,
-                Err(e) => Load::Failed(e.to_string()),
-            },
-        };
-        *out.locked() = result;
-        crate::app::notify::tick(&ui);
-    });
-    (load, cancel)
+/// The app is quitting: the preview mixes of processes that are gone (and nothing of a running
+/// one) go now.
+pub(super) fn sweep_preview_mixes_now() {
+    preview_files::sweep(&sound::preview_dir());
 }
 
 impl Editor {
@@ -296,10 +306,21 @@ impl Editor {
         path: PathBuf,
         duration: f64,
         edl: Option<EditList>,
+        loaded: Option<Sidecar>,
         ui: &slint::Weak<AppWindow>,
     ) -> Editor {
         let load = start_load(&path, ui);
-        Editor::with_load(tab, path, duration, edl, load)
+        let mut e = Editor::with_load(tab, path, duration, edl, load);
+        tail::adopt_setting(&mut e.edl, loaded.as_ref(), tail::setting());
+        // Replace or layer, as the last take was made (in any video).
+        e.sound.take_replace = settings::Settings::load().take_replace();
+        e.wake = Some(ui.clone());
+        e.state = loaded.as_ref().map_or(EditState::Editing, |sc| sc.state);
+        e.loaded = loaded;
+        e.store = edit_store();
+        // Takes a crash or a kill left half written are mended and offered.
+        e.offer_recovered();
+        e
     }
 
     /// An editor whose index comes through `load`.
@@ -311,227 +332,282 @@ impl Editor {
         (load, load_cancel): (Arc<Mutex<Load>>, CancelFlag),
     ) -> Editor {
         let edl = edl.unwrap_or_else(|| EditList::new(duration.max(0.001)));
-        let full = (0.0, edl.duration());
         Editor {
             tab,
             path,
-            edl,
             load,
             load_cancel,
             index: None,
-            keyframes: Vec::new(),
             frame: 1.0 / 30.0,
-            reencode_all: false,
-            smart_ok: false,
-            exact_ok: false,
-            plans: [None, None, None],
-            plans_for: u64::MAX,
-            selected: Vec::new(),
-            anchor: None,
-            mark_in: None,
-            view: full,
-            strip_px: 800.0,
-            strip_h: 64.0,
-            aspect: 16.0 / 9.0,
-            aspect_from_frame: false,
-            previewing: false,
-            preview_seek: None,
-            preview_since: None,
-            sheet_open: false,
-            job: Job::Idle,
-            thumbs: None,
+            export: Export::default(),
+            strip: Strip::new((0.0, edl.timeline_end())),
+            parts: Parts::default(),
+            preview: Preview::default(),
+            entered: None,
+            expected: None,
+            followed: -1.0,
+            hold: None,
+            step_ups: None,
+            edl,
+            wake: None,
             version: 0,
-            pushed: None,
+            store: None,
+            loaded: None,
+            state: EditState::Editing,
+            touched: false,
+            edits: 0,
+            popovers_seen: Vec::new(),
+            pushed: Last::default(),
+            set_aside: None,
+            sound: sound::Sound::new(),
+            masks: masks::Masks::default(),
+            overlays: overlays::Overlays::default(),
+            stills: stills::Stills::default(),
+            tail: tail::Tail::default(),
         }
     }
 
-    fn exporting(&self) -> bool {
-        matches!(self.job, Job::Running(_))
+    /// The folder the video is in: relative paths of clips and overlays are taken against it.
+    fn dir(&self) -> PathBuf {
+        self.path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
     }
 
-    /// How the export is made, without asking anyone. Cuts that land on keyframes are copied as
-    /// they are and only the moments around the other cuts are made again (smart). When that is
-    /// not possible for this video or this ffmpeg the copy is cut at keyframes (fast). Making
-    /// the whole video again is only used when it was asked for in the advanced options.
-    fn effective(&self) -> Precision {
-        if self.reencode_all && self.exact_ok {
-            Precision::Exact
-        } else if self.smart_ok && matches!(self.plans[1], Some(Ok(_))) {
-            Precision::Smart
+    /// Remembers the edit list next to the video (saved a moment later, once the changes stop).
+    /// An edit that is back to nothing is forgotten. Any change makes the work "being edited"
+    /// again, also after an export.
+    fn remember(&mut self) {
+        self.touched = true;
+        self.edits += 1;
+        let Some(store) = self.store else { return };
+        self.state = EditState::Editing;
+        let sc = self.sidecar_now(EditState::Editing);
+        // Back to nothing: the file goes, unless it holds something this build does not know
+        // (fields of a newer vuna, an export noted), which is kept with the edit as it is.
+        if !self.edl.has_work() && sc.is_empty_edit() {
+            self.loaded = None;
+            store.schedule_remove(&self.path);
         } else {
-            Precision::Fast
+            self.loaded = Some(sc.clone());
+            store.schedule(&self.path, sc);
         }
     }
 
-    fn load_state(&self) -> i32 {
-        match &*self.load.locked() {
-            Load::Reading => 0,
-            Load::Ready(_) => 1,
-            Load::Failed(_) => 2,
-            Load::NoTool => 3,
-            Load::OldTool(_) => 4,
-        }
-    }
-
-    /// Takes the index once the worker has it.
-    fn pick_up_index(&mut self) {
-        if self.index.is_some() {
-            return;
-        }
-        let ready = match &*self.load.locked() {
-            Load::Ready(index) => Some(index.clone()),
-            _ => None,
-        };
-        let Some(index) = ready else { return };
-        self.keyframes = index.keyframes();
-        self.frame = index.frame_duration().unwrap_or(1.0 / 30.0);
-        // mpv's duration and the container's can differ a little; the index decides.
-        if (index.duration_secs - self.edl.duration()).abs() > 0.05
-            && !self.edl.is_modified()
-            && index.duration_secs > 0.0
+    /// The sidecar of the edit as it is now, in `state`: the one read or written last, brought
+    /// up to date (what this build does not know is kept), or a new one. A sidecar whose cuts
+    /// cannot be taken over is set aside first, never written over.
+    fn sidecar_now(&mut self, state: EditState) -> Sidecar {
+        match self
+            .loaded
+            .as_ref()
+            .map(|old| old.try_updated(&self.edl, state))
         {
-            self.edl = EditList::new(index.duration_secs);
-            self.view = (0.0, index.duration_secs);
-        }
-        if let Ok(tools) = find_tools() {
-            self.smart_ok = tools.supports(Precision::Smart, &index).is_ok();
-            self.exact_ok = tools.supports(Precision::Exact, &index).is_ok();
-        }
-        self.index = Some(index);
-        self.version += 1;
-    }
-
-    fn changed(&mut self) {
-        self.version += 1;
-        let n = self.edl.segments().len();
-        self.selected.retain(|&i| i < n);
-        if self.anchor.is_some_and(|i| i >= n) {
-            self.anchor = None;
+            Some(Ok(sc)) => sc,
+            Some(Err(e)) => {
+                tracing::warn!("edit of {} set aside: {e}", self.path.display());
+                if let Err(e) = sidecar::quarantine(&self.path) {
+                    tracing::warn!("edit of {} not set aside: {e}", self.path.display());
+                }
+                Sidecar::new(&self.edl, state)
+            }
+            None => Sidecar::new(&self.edl, state),
         }
     }
 
-    fn select(&mut self, indices: Vec<usize>) {
-        self.anchor = indices.first().copied();
-        self.selected = indices;
-    }
-
-    fn options(precision: Precision) -> PlanOptions {
-        PlanOptions {
-            precision,
-            ..PlanOptions::default()
-        }
-    }
-
-    /// The plans for the three precisions, for the marks and the estimates.
-    fn refresh_plans(&mut self) {
-        let Some(index) = self.index.clone() else {
-            return;
-        };
-        if self.plans_for == self.version {
+    /// The export made `made`: the work is marked finished (at once, it is a rare event).
+    fn remember_export(&mut self, made: &Path) {
+        let Some(store) = self.store else { return };
+        if !self.edl.has_work() {
             return;
         }
-        let keep = self.edl.kept_ranges();
-        self.plans[0] = Some(plan(&index, &keep, &Self::options(Precision::Fast)));
-        self.plans[1] = self
-            .smart_ok
-            .then(|| plan(&index, &keep, &Self::options(Precision::Smart)));
-        self.plans[2] = self
-            .exact_ok
-            .then(|| plan(&index, &keep, &Self::options(Precision::Exact)));
-        self.plans_for = self.version;
+        let mut sc = self.sidecar_now(EditState::Exported);
+        sc.exported = Some(made.to_string_lossy().into_owned());
+        self.state = EditState::Exported;
+        self.loaded = Some(sc.clone());
+        store.save_now(&self.path, sc);
     }
 
-    fn fast_plan(&self) -> Option<&ExportPlan> {
-        self.plans[0].as_ref()?.as_ref().ok()
-    }
-
-    /// I: the range to keep starts here (it is only remembered until O).
-    fn mark_range_start(&mut self, position: f64) {
-        let at = self.snapped(position);
-        if self.mark_in != Some(at) {
-            self.mark_in = Some(at);
-            self.version += 1;
-        }
-    }
-
-    /// O: keeps the range from the in-point to here (to here from the start of the video when
-    /// no in-point is set; the ends are swapped when O comes first). The first range keeps only
-    /// itself, every later one joins what is kept already. One undo step.
-    fn keep_range_to(&mut self, position: f64) {
-        let end = self.snapped(position);
-        let start = self.mark_in.take().unwrap_or(0.0);
-        let (from, to) = if start <= end {
-            (start, end)
+    /// The result starts playing: from the playhead, or from the start of the result when the
+    /// playhead is past its end or inside a removed part at the end. Returns where to seek and
+    /// whether to play (not yet while the edited sound is being made).
+    fn start_preview(&mut self, position: f64) -> (Option<f64>, Option<bool>) {
+        self.preview.on = true;
+        self.preview.original = false;
+        self.preview.seek = None;
+        self.preview.since = Some((Instant::now(), false));
+        // Asked again: a sound that could not be made, or a clip file that was missing, is
+        // tried once more (the file may be back).
+        self.sound_retry();
+        // The playhead may be in the tail, where the player cannot be.
+        let position = self.tail.at.unwrap_or(position);
+        let ranges = self.edl.kept_ranges_with_tail();
+        let at_end = ranges.last().is_none_or(|r| position >= r.1 - self.frame);
+        let seek = if at_end {
+            ranges.first().map(|r| r.0)
         } else {
-            (end, start)
+            self.tail_preview_start(position)
+                .or_else(|| self.edl.skip_target(position))
         };
-        let add = self.edl.is_modified();
-        if let Some(range) = self.edl.keep_range(from, to, add) {
-            self.select(range.collect());
+        (seek, (!self.preview_hold()).then_some(true))
+    }
+
+    /// Follows the preview of the result on every sync: the seek over a removed part, and
+    /// `true` to pause at the end. It ends when the player is paused by something else.
+    fn preview_tick(&mut self, position: f64, paused: bool) -> (Option<f64>, bool) {
+        if !self.preview.on {
+            return (None, false);
         }
+        let (since, seen_playing) = self.preview.since.unwrap_or((Instant::now(), true));
+        if !paused && !seen_playing {
+            self.preview.since = Some((since, true));
+        }
+        if paused {
+            // Paused by the user once playing (or never started): the preview is over.
+            // Waiting for its sound to be made is not a pause.
+            if !self.preview_waiting() && (seen_playing || since.elapsed() > Duration::from_secs(2))
+            {
+                self.preview.on = false;
+            }
+        } else if let Some(target) = self.edl.skip_target(position) {
+            if target >= self.edl.timeline_end() - self.frame {
+                self.preview.on = false;
+                return (None, true);
+            }
+            let fresh = self
+                .preview
+                .seek
+                .is_none_or(|(t, at)| (t - target).abs() > 1e-3 || at.elapsed() > SKIP_RETRY);
+            if fresh {
+                self.preview.seek = Some((target, Instant::now()));
+                return (Some(target), false);
+            }
+        } else if let Some(last) = self.edl.kept_ranges_with_tail().last()
+            && position >= last.1 - self.frame * 0.5
+        {
+            self.preview.on = false;
+            return (None, true);
+        }
+        (None, false)
+    }
+
+    /// A seek by key was sent to `t`: the playhead shows it at once.
+    pub(super) fn expect_at(&mut self, t: f64) {
+        self.expected = Some((t.clamp(0.0, self.edl.duration()), Instant::now()));
+    }
+
+    /// Undo: the last change of the cuts, the sound, the tracks, the overlays or the masks (one
+    /// history). A drag still held ends first (as one step, which this takes back).
+    fn undo_step(&mut self) -> bool {
+        self.end_typing();
+        self.end_drags();
+        let done = self.edl.undo();
+        if done {
+            self.undone();
+        }
+        done
+    }
+
+    /// Redo: the step Undo took back last.
+    fn redo_step(&mut self) -> bool {
+        self.end_typing();
+        self.end_drags();
+        let done = self.edl.redo();
+        if done {
+            self.undone();
+        }
+        done
+    }
+
+    /// After Undo or Redo: nothing chosen of the parts and the clips, the rest remembered.
+    fn undone(&mut self) {
+        self.select(Vec::new());
+        self.select_clip(None);
         self.changed();
     }
 
-    /// The segments the tools act on: the chosen ones, else the one under the playhead.
-    fn targets(&self, position: f64) -> Vec<usize> {
-        if self.selected.is_empty() {
-            vec![self.edl.segment_at(position)]
+    /// After the edit list changed (also by Undo and Redo): remembered, the plans and the window
+    /// made again, a choice that is gone let go.
+    fn changed(&mut self) {
+        self.parts.range = None;
+        self.changed_keeping_range();
+    }
+
+    /// `changed` for an edit that leaves the timeline as it is (a track's mute, solo, volume or
+    /// name): the dragged range stays, and a range that plays goes on.
+    fn changed_keeping_range(&mut self) {
+        self.remember();
+        self.version += 1;
+        self.masks.ui.touch();
+        self.overlays.ui.touch();
+        let n = self.edl.segments().len();
+        self.parts.selected.retain(|&i| i < n);
+        if self.parts.anchor.is_some_and(|i| i >= n) {
+            self.parts.anchor = None;
+        }
+    }
+}
+
+/// What the editor says in the window's note line (the words are `Strings`').
+pub(super) enum Note {
+    /// An export runs for another video: no other editor opens meanwhile.
+    ExportBusyOpen,
+    /// The same, for an edit of the Video editing page.
+    ExportBusyEdit,
+    /// Another window has this video's editor open.
+    OpenElsewhere,
+    /// The editor cannot close while its video is exported (E, X, the close button).
+    ExportRunning,
+    /// Export was asked for while a take records.
+    ExportWhileRecording,
+    /// A video opened from the page did not start playing in time for its editor.
+    WaitGaveUp,
+    ExportDone,
+    ExportFailed,
+    /// A saved edit that cannot be read (why).
+    Unreadable(String),
+    /// A saved edit that could not be used was kept under this name.
+    SetAside(String),
+    /// The player refused the masks' filter: the preview shows none.
+    MasksNotShown,
+    Archived,
+    Unarchived,
+    /// After an export the original went to this folder, or stayed (why).
+    Moved(String),
+    NotMoved(String),
+    /// The file an export made was opened.
+    OpenedResult,
+}
+
+impl App {
+    /// Says `note` in the window (a problem as an error).
+    pub(super) fn say(&mut self, note: Note) {
+        let ui = self.ui();
+        let s = ui.global::<crate::Strings>();
+        let (text, error) = match note {
+            Note::ExportBusyOpen => (s.get_export_busy_open(), false),
+            Note::ExportBusyEdit => (s.get_export_busy_edit(), false),
+            Note::OpenElsewhere => (s.get_edit_open_elsewhere(), false),
+            Note::ExportRunning => (s.get_export_running_close(), false),
+            Note::ExportWhileRecording => (s.get_export_while_recording(), false),
+            Note::WaitGaveUp => (s.get_edit_wait_gave_up(), false),
+            Note::ExportDone => (s.get_export_done(), false),
+            Note::ExportFailed => (s.get_export_failed(), true),
+            Note::Unreadable(why) => (s.invoke_edit_unreadable(why.into()), true),
+            Note::SetAside(name) => (s.invoke_edit_set_aside(name.into()), true),
+            Note::MasksNotShown => (s.get_masks_not_shown(), true),
+            Note::Archived => (s.get_edit_archived(), false),
+            Note::Unarchived => (s.get_edit_unarchived(), false),
+            Note::Moved(dir) => (s.invoke_original_moved(dir.into()), false),
+            Note::NotMoved(why) => (s.invoke_original_not_moved(why.into()), true),
+            Note::OpenedResult => (s.get_edited_file_opened(), false),
+        };
+        if error {
+            self.note_error(text);
         } else {
-            self.selected.clone()
+            self.note(text);
         }
-    }
-
-    /// A time put on the strip: when cuts can only land on keyframes it goes onto a close one,
-    /// since that cut is exact.
-    fn snapped(&self, t: f64) -> f64 {
-        if self.effective() != Precision::Fast {
-            return t;
-        }
-        let tolerance = SNAP_PX * (self.view.1 - self.view.0) / self.strip_px.max(1.0);
-        snap(t, &self.keyframes, tolerance.min(self.frame * 3.0))
-    }
-
-    fn set_view(&mut self, start: f64, span: f64) {
-        let total = self.edl.duration();
-        let span = span.clamp(MIN_SPAN.min(total), total);
-        let start = start.clamp(0.0, (total - span).max(0.0));
-        self.view = (start, start + span);
-    }
-
-    /// Keeps the playhead inside the view while playing (a page at a time).
-    fn follow(&mut self, position: f64) {
-        let (a, b) = self.view;
-        let span = b - a;
-        if span >= self.edl.duration() - 1e-6 {
-            return;
-        }
-        if position > b || position < a {
-            self.set_view(position - span * 0.1, span);
-        }
-    }
-
-    /// The strip's frame times: a grid of steps that stays put while scrolling, so frames are
-    /// reused. Each tile is `(start, end, time of its frame)`.
-    fn tiles(&self, aspect: f64) -> Vec<(f64, f64, f64)> {
-        let (a, b) = self.view;
-        let span = (b - a).max(1e-3);
-        let tile_px = (self.strip_h * aspect).clamp(48.0, 192.0);
-        let count = (self.strip_px / tile_px).ceil().max(1.0);
-        let step = nice_step(span / count);
-        let first = (a / step).floor() as i64;
-        let last = (b / step).ceil() as i64;
-        (first..last)
-            .map(|k| {
-                let s = k as f64 * step;
-                let e = (s + step).min(self.edl.duration());
-                (
-                    s,
-                    e,
-                    (s + step * 0.5).min(self.edl.duration() - 0.05).max(0.0),
-                )
-            })
-            .filter(|(s, e, _)| e > s)
-            .collect()
     }
 }
 
@@ -540,16 +616,39 @@ impl Drop for Editor {
     /// killed and the unfinished file removed).
     fn drop(&mut self) {
         self.load_cancel.cancel();
+        // A take still running becomes a clip, and what waits for its moment is written now:
+        // the editor is going away.
+        let _ = self.settle();
     }
 }
 
-/// The step from a list of round values that is at least `raw` seconds.
-fn nice_step(raw: f64) -> f64 {
-    const STEPS: [f64; 22] = [
-        0.1, 0.2, 0.25, 0.5, 1.0, 2.0, 2.5, 5.0, 10.0, 15.0, 20.0, 30.0, 60.0, 120.0, 180.0, 300.0,
-        600.0, 900.0, 1200.0, 1800.0, 3600.0, 7200.0,
-    ];
-    STEPS.iter().copied().find(|s| *s >= raw).unwrap_or(raw)
+/// What to do with the sidecar found when the editor opens.
+#[derive(Debug)]
+enum Adopt {
+    /// Its cuts (none when there is no sidecar).
+    Use(Option<Box<Sidecar>>),
+    /// It holds what this build cannot use (damaged, cuts that are no edit list): set aside under
+    /// another name before anything is written, then a new edit starts. (An edit of a video of
+    /// another length is found out once the index is read, see `Editor::pick_up_index`.)
+    SetAside(String),
+    /// It cannot be read now (permissions, a disk error) or was written by a newer vuna: the
+    /// editor does not open, so nothing writes over it.
+    Refuse(String),
+}
+
+/// [`Adopt`] for what `sidecar::read` gave.
+fn adopt_sidecar(read: Result<Option<Sidecar>, sidecar::ReadError>) -> Adopt {
+    match read {
+        Ok(None) => Adopt::Use(None),
+        Ok(Some(sc)) if sc.edit_list().is_none() => {
+            Adopt::SetAside(sidecar::ReadError::Unadoptable.to_string())
+        }
+        Ok(Some(sc)) => Adopt::Use(Some(Box::new(sc))),
+        Err(e @ (sidecar::ReadError::TooNew { .. } | sidecar::ReadError::Unreadable(_))) => {
+            Adopt::Refuse(e.to_string())
+        }
+        Err(e) => Adopt::SetAside(e.to_string()),
+    }
 }
 
 impl App {
@@ -561,22 +660,28 @@ impl App {
         &mut self.video_edit.inner
     }
 
-    /// The editor, when it belongs to the video tab in front.
+    /// The editor, when it belongs to the video tab in front and that tab still shows the
+    /// editor's video (an editor that exports keeps its tab while another video plays there: it
+    /// is not that video's editor).
     fn front_editor(&self) -> Option<&Editor> {
         let e = self.slot().editor.as_ref()?;
-        (self.has_media() && !self.photo_mode() && !self.showing_home && e.tab == self.tab().id)
-            .then_some(e)
+        self.editor_in_front(e).then_some(e)
+    }
+
+    fn editor_in_front(&self, e: &Editor) -> bool {
+        self.has_media()
+            && !self.photo_mode()
+            && !self.showing_home
+            && e.tab == self.tab().id
+            && self.tab().path.as_deref() == Some(e.path.as_path())
     }
 
     fn front_editor_mut(&mut self) -> Option<&mut Editor> {
-        let front = self.has_media()
-            && !self.photo_mode()
-            && !self.showing_home
-            && self
-                .slot()
-                .editor
-                .as_ref()
-                .is_some_and(|e| e.tab == self.tab().id);
+        let front = self
+            .slot()
+            .editor
+            .as_ref()
+            .is_some_and(|e| self.editor_in_front(e));
         if front {
             self.slot_mut().editor.as_mut()
         } else {
@@ -611,35 +716,89 @@ impl App {
             return;
         };
         let duration = self.duration();
-        if duration <= 0.0 {
+        // A live stream or a file mpv cannot tell the length of has no timeline to edit.
+        if !(duration.is_finite() && duration > 0.0) {
             return;
         }
         // An editor still exporting for another video keeps running and is not replaced.
         if self.slot().editor.as_ref().is_some_and(Editor::exporting) {
+            self.say(Note::ExportBusyOpen);
+            return;
+        }
+        // One editor per video: two windows would write over each other's edit.
+        if self.edited_elsewhere(&path) {
+            self.say(Note::OpenElsewhere);
             return;
         }
         self.stash_editor();
+        // Editing answers the "Continued from" cue: "Start over" would seek under the editor.
+        self.dismiss_resume_offer();
         let tab = self.tab().id;
+        // What another editor of this video still waits to write is written first, so the
+        // sidecar read is the newest, and no other window keeps an older list of it to bring
+        // back later.
+        if let Some(store) = edit_store() {
+            store.flush_one(&path);
+        }
+        crate::windows::each_other_app(|a| a.drop_kept(&path));
+        // The cuts remembered next to the video. A file that cannot be used is never written
+        // over: it is set aside first (or, when it may be read later, the editor does not open).
+        let loaded = match adopt_sidecar(sidecar::read(&path)) {
+            Adopt::Use(sc) => sc.map(|sc| *sc),
+            Adopt::Refuse(why) => {
+                tracing::warn!("edit of {} not opened: {why}", path.display());
+                self.say(Note::Unreadable(why));
+                return;
+            }
+            Adopt::SetAside(why) => {
+                tracing::warn!("edit of {} set aside: {why}", path.display());
+                match sidecar::quarantine(&path) {
+                    Ok(kept) => {
+                        let name = kept
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        self.say(Note::SetAside(name));
+                    }
+                    Err(e) => {
+                        // Not set aside: not opened either, so nothing writes over it.
+                        tracing::warn!("edit of {} not set aside: {e}", path.display());
+                        self.say(Note::Unreadable(why));
+                        return;
+                    }
+                }
+                None
+            }
+        };
         let slot = self.slot_mut();
         let edl = slot
             .kept
             .iter()
             .position(|(p, _)| *p == path)
-            .map(|i| slot.kept.remove(i).1);
+            .map(|i| slot.kept.remove(i).1)
+            .or_else(|| loaded.as_ref().and_then(Sidecar::edit_list));
         // Unfinished files that a crash left in this folder go now: the user is working here.
         if let Some(dir) = path.parent().map(Path::to_path_buf) {
             clean_leftovers(move |p| p.parent() == Some(dir.as_path()));
         }
-        let editor = Editor::new(tab, path, duration, edl, &self.ui.clone());
+        let (entered_at, was_paused) = (self.state().position, self.state().paused);
+        let mut editor = Editor::new(tab, path, duration, edl, loaded, &self.ui.clone());
+        editor.entered = Some((entered_at, !was_paused, Instant::now()));
         self.slot_mut().editor = Some(editor);
         self.video_edit_sync();
     }
 
-    /// Puts the open editor's edit list aside and drops the editor (stopping its export).
+    /// Puts the open editor's edit list aside and drops the editor (stopping its export and a
+    /// take; the player gets its own sound back).
     fn stash_editor(&mut self) {
+        // The take ends, the drags end, the player gets its sound, filter and picture back.
+        self.settle_editor();
+        self.masks_release();
+        self.overlays_release();
+        tracks::reset_ui(&self.ui());
         let slot = self.slot_mut();
         if let Some(e) = slot.editor.take()
-            && e.edl.is_modified()
+            && e.edl.has_work()
         {
             slot.kept.retain(|(p, _)| *p != e.path);
             slot.kept.push((e.path.clone(), e.edl.clone()));
@@ -651,152 +810,36 @@ impl App {
 
     fn video_edit_close(&mut self) {
         if self.slot().editor.as_ref().is_some_and(Editor::exporting) {
+            self.say(Note::ExportRunning);
             return;
         }
+        // An edit that is not exported asks what to do with its cuts first.
+        if self.ask_keep(Closing::Editor) {
+            return;
+        }
+        self.video_edit_close_now();
+    }
+
+    fn video_edit_close_now(&mut self) {
         self.stash_editor();
         let ui = self.ui();
         ui.global::<VideoEditState>().set_open(false);
         ui.global::<VideoEditState>().set_sheet_open(false);
     }
 
-    /// Esc: the export sheet first, then the editor. `false` when neither is open.
-    pub fn video_edit_escape(&mut self) -> bool {
-        let Some(e) = self.front_editor_mut() else {
-            return false;
-        };
-        if e.sheet_open {
-            if !e.exporting() {
-                e.sheet_open = false;
-                if !matches!(e.job, Job::Running(_)) {
-                    e.job = Job::Idle;
-                }
-                e.pushed = None;
-                self.video_edit_sync();
-            }
-            return true;
-        }
-        if e.exporting() {
-            return true;
-        }
-        self.video_edit_close();
-        true
-    }
-
-    /// The editor's keys and tool buttons.
-    pub fn video_edit_key(&mut self, key: EditKey) {
-        let position = self.state().position;
-        let paused = self.state().paused;
-        let Some(e) = self.front_editor_mut() else {
-            return;
-        };
-        if e.index.is_none() && !matches!(key, EditKey::Undo | EditKey::Redo) {
-            return;
-        }
-        let mut seek: Option<f64> = None;
-        let mut play: Option<bool> = None;
-        match key {
-            EditKey::Split => {
-                let at = e.snapped(position);
-                if let Some(i) = e.edl.split(at) {
-                    // The part after the playhead is chosen, ready to be removed.
-                    e.select(vec![if position >= at {
-                        i
-                    } else {
-                        i.saturating_sub(1)
-                    }]);
-                    e.changed();
-                }
-            }
-            EditKey::Remove => {
-                let chosen = e.targets(position);
-                if e.edl.toggle_many(&chosen) {
-                    e.select(chosen);
-                    e.changed();
-                }
-            }
-            EditKey::Use | EditKey::Skip => {
-                let chosen = e.targets(position);
-                if e.edl.set_kept_many(&chosen, key == EditKey::Use) {
-                    e.select(chosen);
-                    e.changed();
-                }
-            }
-            EditKey::SelectAll => {
-                let all = (0..e.edl.segments().len()).collect();
-                e.select(all);
-                e.pushed = None;
-            }
-            EditKey::KeepOnly => {
-                let chosen = e.targets(position);
-                if e.edl.keep_only(&chosen) {
-                    e.select(chosen);
-                    e.changed();
-                }
-            }
-            EditKey::Invert => {
-                if e.edl.invert() {
-                    e.changed();
-                }
-            }
-            EditKey::StartHere => e.mark_range_start(position),
-            EditKey::EndHere => e.keep_range_to(position),
-            EditKey::KeyframePrev | EditKey::KeyframeNext => {
-                let (before, after) = neighbour_keyframes(position, &e.keyframes);
-                seek = if key == EditKey::KeyframePrev {
-                    before
-                } else {
-                    after
-                };
-            }
-            EditKey::Undo => {
-                if e.edl.undo() {
-                    e.select(Vec::new());
-                    e.changed();
-                }
-            }
-            EditKey::Redo => {
-                if e.edl.redo() {
-                    e.select(Vec::new());
-                    e.changed();
-                }
-            }
-            EditKey::Preview => {
-                if e.previewing {
-                    e.previewing = false;
-                    play = Some(false);
-                } else if e.edl.is_modified() {
-                    e.previewing = true;
-                    e.preview_seek = None;
-                    e.preview_since = Some((Instant::now(), false));
-                    let ranges = e.edl.kept_ranges();
-                    // From where the playhead is, or from the start of the result when the
-                    // playhead is past its end or inside a removed part at the end.
-                    let at_end = ranges.last().is_none_or(|r| position >= r.1 - e.frame);
-                    if at_end {
-                        seek = ranges.first().map(|r| r.0);
-                    } else if let Some(t) = e.edl.skip_target(position) {
-                        seek = Some(t);
-                    }
-                    play = Some(true);
-                }
-            }
-        }
-        if let Some(t) = seek {
-            self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
-        }
-        match play {
-            Some(true) if paused => self.apply(PlayerCommand::Play),
-            Some(false) if !paused => self.apply(PlayerCommand::Pause),
-            _ => {}
-        }
-        self.video_edit_sync();
-    }
-
     /// Runs on every sync of the window: follows the tab in front, picks up the workers' news,
     /// skips removed parts while previewing, and hands the window what changed.
     pub fn video_edit_sync(&mut self) {
+        // Originals waiting to go to the trash (their editor and tabs are gone already).
+        self.trash_due();
+        self.settle_hidden_editor();
         self.pick_up_browsed();
+        self.pick_up_folder();
+        self.open_wanted_editor();
+        // The Video editing page: a list read on its worker, pictures made.
+        page::page_news(self);
         let ui = self.ui();
+        push_edit_flags(&ui);
         let state = ui.global::<VideoEditState>();
         // The export's news first, whichever tab is in front.
         let finished = self.slot_mut().editor.as_mut().is_some_and(poll_job);
@@ -804,72 +847,114 @@ impl App {
         // cuts are put aside (an export runs on until it ends).
         let gone = self.slot().editor.as_ref().filter(|e| {
             !e.exporting()
-                && self.tabs.iter().find(|t| t.id == e.tab).is_none_or(|t| {
+                && self.video_by_id(e.tab).is_none_or(|t| {
                     t.path.as_deref() != Some(e.path.as_path()) || t.photo.is_some()
                 })
         });
         if let Some(e) = gone {
             if finished {
                 // It ended out of sight: a word about it, since its sheet cannot show.
-                let strings = ui.global::<crate::Strings>();
-                match &e.job {
-                    Job::Done(_) => self.note(strings.get_export_done()),
-                    Job::Failed(_) => self.note_error(strings.get_export_failed()),
+                match &e.export.job {
+                    Job::Done(_) => self.say(Note::ExportDone),
+                    Job::Failed(_) => self.say(Note::ExportFailed),
                     _ => {}
                 }
             }
             self.stash_editor();
         }
+        // A panel that has just opened closes the others.
+        self.popovers_sync();
         let position = self.state().position;
         let paused = self.state().paused;
         let Some(e) = self.front_editor_mut() else {
             if state.get_open() {
                 state.set_open(false);
                 state.set_sheet_open(false);
+                // Another tab, Home: its sheets and sliders are not left open for the next
+                // editor to show.
+                tracks::reset_ui(&ui);
             }
+            self.masks_sync();
+            self.overlays_sync();
             return;
         };
         e.pick_up_index();
+        if let Some(name) = e.set_aside.take() {
+            self.say(Note::SetAside(name));
+        }
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        // Not asked about: the original moves at once after an export that went well.
+        if e.export.move_ask.is_some() && !settings::Settings::load().move_ask() {
+            self.video_edit_move_yes();
+            let Some(e) = self.front_editor_mut() else {
+                return;
+            };
+            let _ = e;
+        }
+        // The new file is opened once the original's question is settled.
+        let open = self
+            .front_editor_mut()
+            .filter(|e| e.export.move_ask.is_none())
+            .and_then(|e| e.export.open_result.take());
+        if let Some(p) = open {
+            self.open_export_result(&p);
+        }
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
         let job_changed = finished;
         if e.index.is_some() {
             e.refresh_plans();
         }
+        self.video_sound_sync();
+        let Some(e) = self.front_editor_mut() else {
+            return;
+        };
+        // Past the end of the video the editor keeps the playhead (`tail.rs`).
+        let position = e.tail_position(position, paused, Instant::now());
 
         // Previewing the result: removed parts are skipped, the end stops.
-        let mut seek: Option<f64> = None;
-        let mut pause = false;
-        if e.previewing {
-            let (since, seen_playing) = e.preview_since.unwrap_or((Instant::now(), true));
-            if !paused && !seen_playing {
-                e.preview_since = Some((since, true));
-            }
-            if paused {
-                // Paused by the user once playing (or never started): the preview is over.
-                if seen_playing || since.elapsed() > Duration::from_secs(2) {
-                    e.previewing = false;
-                }
-            } else if let Some(target) = e.edl.skip_target(position) {
-                let fresh = e
-                    .preview_seek
-                    .is_none_or(|(t, at)| (t - target).abs() > 1e-3 || at.elapsed() > SKIP_RETRY);
-                if target >= e.edl.duration() - e.frame {
-                    pause = true;
-                    e.previewing = false;
-                } else if fresh {
-                    seek = Some(target);
-                    e.preview_seek = Some((target, Instant::now()));
-                }
-            } else if let Some(last) = e.edl.kept_ranges().last()
-                && position >= last.1 - e.frame * 0.5
-            {
-                pause = true;
-                e.previewing = false;
+        let (mut seek, mut pause) = e.preview_tick(position, paused);
+        // The video fell back to its start just as the editor opened: back to where it was.
+        if let Some((was, playing, at)) = e.entered {
+            let waited = at.elapsed();
+            if waited > Duration::from_secs(3) {
+                e.entered = None;
+            } else if was > 3.0 && position < 1.0 && waited > Duration::from_millis(50) {
+                e.entered = None;
+                let back = if playing { was + waited.as_secs_f64() } else { was };
+                seek = Some(back.min(e.edl.duration()));
             }
         }
-        if !paused {
+        // Playing only the dragged range: it pauses at the range's end.
+        if e.range_play_tick(position, paused) {
+            pause = true;
+            seek = seek.or(e.parts.range.map(|r| r.1));
+        }
+        // A seek by key shows its target until the player is there (a long-GOP video reports
+        // the keyframe before the frame meanwhile, which showed as a jolt).
+        let position = match e.expected {
+            Some((t, at)) if paused && (position - t).abs() > 0.05 && at.elapsed() < Duration::from_millis(1500) => t,
+            Some(_) => {
+                e.expected = None;
+                position
+            }
+            None => position,
+        };
+        // The strip scrolls to a playhead that moved out of view, also when it is paused (the
+        // arrows); one left alone does not pull the view back from where it was scrolled.
+        if !paused || e.sound.recording() || (position - e.followed).abs() > 1e-6 {
             e.follow(position);
         }
+        e.followed = position;
         let window_open = !state.get_open();
+        if window_open {
+            tracks::reset_ui(&ui);
+        }
+        state.set_playing(!paused);
+        state.set_range_playing(e.range_playing(paused));
         push_state(e, &ui, position, window_open || job_changed);
         if window_open {
             state.set_open(true);
@@ -880,460 +965,79 @@ impl App {
         if pause {
             self.apply(PlayerCommand::Pause);
         }
+        self.tail_sync(position);
+        self.transition_sync();
+        self.masks_sync();
+        self.overlays_sync();
+        self.motion_sync();
         self.want_strip_frames();
-    }
-
-    /// Asks the thumbnailer for the strip's frames (made once the video's fingerprint is known).
-    fn want_strip_frames(&mut self) {
-        let media: Option<MediaId> = self.tab().media.clone();
-        let aspect = self
-            .state()
-            .media
-            .as_ref()
-            .and_then(|m| Some(f64::from(m.width?) / f64::from(m.height?.max(1))))
-            .unwrap_or(16.0 / 9.0);
-        let weak = self.ui.clone();
-        let Some(e) = self.front_editor_mut() else {
-            return;
-        };
-        if e.index.is_none() {
-            return;
-        }
-        if e.thumbs.is_none() {
-            let Some(media) = media else { return };
-            e.thumbs = Some(ChapterThumbs::new(media, &e.path, move || {
-                crate::app::notify::tick(&weak)
-            }));
-        }
-        if !e.aspect_from_frame {
-            e.aspect = aspect;
-        }
-        let tiles = e.tiles(e.aspect);
-        let Some(thumbs) = e.thumbs.as_ref() else {
-            return;
-        };
-        // The middle of the view first.
-        let mid = (e.view.0 + e.view.1) / 2.0;
-        let mut order: Vec<f64> = tiles.iter().map(|t| t.2).collect();
-        order.sort_by(|a, b| (a - mid).abs().total_cmp(&(b - mid).abs()));
-        thumbs.want(&order);
-    }
-
-    fn pick_up_browsed(&mut self) {
-        let chosen = self.slot().browsed.locked().take();
-        if let Some(path) = chosen {
-            self.video_edit_set_tool_path(&path.to_string_lossy());
-        }
-    }
-
-    /// The settings field for ffmpeg: saved, then looked for again.
-    fn video_edit_set_tool_path(&mut self, path: &str) {
-        save_settings_path(path);
-        self.ui()
-            .global::<VideoEditState>()
-            .set_ffmpeg_path(path.trim().into());
-        // Read the file again with the new tools.
-        let weak = self.ui.clone();
-        if let Some(e) = self.front_editor_mut()
-            && e.index.is_none()
-        {
-            let (load, cancel) = start_load(&e.path, &weak);
-            e.load = load;
-            e.load_cancel = cancel;
-            e.pushed = None;
-        }
-        self.video_edit_sync();
-    }
-
-    fn video_edit_browse_tool(&self) {
-        let slot_out = self.slot().browsed.clone();
-        let (dialog, parent) = crate::dialog::parented(&self.ui(), rfd::AsyncFileDialog::new());
-        let future = dialog.pick_file();
-        crate::dialog::raise_when_shown(parent);
-        let weak = self.ui.clone();
-        crate::spawn::named("vuna-file-dialog", move || {
-            if let Some(file) = pollster::block_on(future) {
-                *slot_out.locked() = Some(file.path().to_path_buf());
-                crate::app::notify::tick(&weak);
-            }
-        });
-    }
-
-    /// A press on the strip. `mode` 0 chooses the segment there and goes there, 1 (Ctrl or
-    /// Command) adds it to or takes it out of the choice, 2 (Shift) chooses everything from the
-    /// last one chosen to it. The last two leave the playhead where it is.
-    fn video_edit_pick(&mut self, t: f64, mode: i32) {
-        let Some(e) = self.front_editor_mut() else {
-            return;
-        };
-        let t = t.clamp(0.0, e.edl.duration());
-        let i = e.edl.segment_at(t);
-        match mode {
-            1 => {
-                match e.selected.binary_search(&i) {
-                    Ok(at) => {
-                        e.selected.remove(at);
-                    }
-                    Err(at) => e.selected.insert(at, i),
-                }
-                e.anchor = Some(i);
-            }
-            2 => {
-                let from = e.anchor.unwrap_or(i);
-                e.selected = (from.min(i)..=from.max(i)).collect();
-                e.anchor = Some(from);
-            }
-            // A right click: the part under the pointer, unless it is already among the chosen.
-            3 => {
-                if !e.selected.contains(&i) {
-                    e.select(vec![i]);
-                }
-            }
-            _ => e.select(vec![i]),
-        }
-        e.previewing = false;
-        e.pushed = None;
-        if mode == 0 || mode == 3 {
-            self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
-        }
-        self.video_edit_sync();
-    }
-
-    fn video_edit_scrub(&mut self, t: f64) {
-        let Some(e) = self.front_editor_mut() else {
-            return;
-        };
-        let t = t.clamp(0.0, e.edl.duration());
-        self.tab().scrub(t);
-    }
-
-    fn video_edit_zoom(&mut self, factor: f64, anchor: f64) {
-        let Some(e) = self.front_editor_mut() else {
-            return;
-        };
-        let (a, b) = e.view;
-        let span = b - a;
-        let at = a + span * anchor.clamp(0.0, 1.0);
-        let new_span = span * factor;
-        e.set_view(at - new_span * anchor, new_span);
-        self.video_edit_sync();
-    }
-
-    fn video_edit_scroll(&mut self, fraction: f64) {
-        let Some(e) = self.front_editor_mut() else {
-            return;
-        };
-        let span = e.view.1 - e.view.0;
-        e.set_view(e.view.0 + span * fraction, span);
-        self.video_edit_sync();
-    }
-
-    fn video_edit_strip(&mut self, px: f64, height: f64) {
-        let Some(e) = self.front_editor_mut() else {
-            return;
-        };
-        let height = ((height / 24.0).round() * 24.0).max(48.0);
-        if (e.strip_px - px).abs() >= 1.0 || e.strip_h != height {
-            e.strip_px = px.max(1.0);
-            e.strip_h = height;
-            self.video_edit_sync();
-        }
-    }
-
-    fn video_edit_sheet(&mut self, open: bool) {
-        let Some(e) = self.front_editor_mut() else {
-            return;
-        };
-        if e.exporting() {
-            return;
-        }
-        e.sheet_open = open;
-        if !open {
-            e.job = Job::Idle;
-        }
-        e.pushed = None;
-        self.video_edit_sync();
-    }
-
-    /// The advanced choice of the export sheet: make the whole video again.
-    fn video_edit_reencode_all(&mut self, on: bool) {
-        let Some(e) = self.front_editor_mut() else {
-            return;
-        };
-        if on != e.reencode_all && !e.exporting() {
-            e.reencode_all = on && e.exact_ok;
-            e.job = Job::Idle;
-        }
-        self.video_edit_sync();
-    }
-
-    fn video_edit_export(&mut self) {
-        let weak = self.ui.clone();
-        let Some(e) = self.front_editor_mut() else {
-            return;
-        };
-        let Some(index) = e.index.clone() else { return };
-        if e.exporting() || !e.edl.is_modified() {
-            return;
-        }
-        let tools = match find_tools() {
-            Ok(t) => t,
-            Err(_) => {
-                e.job = Job::Failed(ExportError::ToolMissing);
-                self.video_edit_sync();
-                return;
-            }
-        };
-        e.previewing = false;
-        let keep = e.edl.kept_ranges();
-        let planned = match plan(&index, &keep, &Editor::options(e.effective())) {
-            Ok(p) => p,
-            Err(err) => {
-                e.job = Job::Failed(ExportError::Plan(err));
-                self.video_edit_sync();
-                return;
-            }
-        };
-        let request = ExportRequest {
-            source: e.path.clone(),
-            index,
-            plan: planned,
-            dest_dir: None,
-            temps: new_ledger(),
-        };
-        // An eject waits for the export (see `volumes::pending_work`): the guard lives in the
-        // waker, which the export's thread keeps until it ends.
-        let reading = crate::volumes::read_guard(&request.source);
-        let wake = move || {
-            let _ = &reading;
-            crate::app::notify::tick(&weak);
-        };
-        match ExportJob::start(tools, request, wake) {
-            Ok(job) => {
-                e.job = Job::Running(job);
-                e.sheet_open = true;
-            }
-            Err(err) => tracing::warn!("thread vuna-edit-export not started: {err}"),
-        }
-        self.video_edit_sync();
-    }
-
-    fn video_edit_cancel(&mut self) {
-        if let Some(e) = self.slot().editor.as_ref()
-            && let Job::Running(job) = &e.job
-        {
-            job.cancel();
-        }
-    }
-
-    fn video_edit_result(&self) -> Option<PathBuf> {
-        match &self.front_editor()?.job {
-            Job::Done(r) => Some(r.path.clone()),
-            _ => None,
-        }
-    }
-
-    /// Before `closing` goes. When it would stop a running export, the question "stop the
-    /// export and close?" opens instead, and `true` says to wait for the answer.
-    pub fn video_edit_hold_close(&mut self, closing: Closing) -> bool {
-        if !self.slot_mut().hold(closing) {
-            return false;
-        }
-        let ui = self.ui();
-        let st = ui.global::<VideoEditState>();
-        if !st.get_stop_confirm_open() {
-            // "Keep exporting" has the ring: Enter alone never stops an export.
-            st.set_stop_confirm_focus(0);
-            st.set_stop_confirm_open(true);
-        }
-        true
-    }
-
-    /// Whether the video of tab `id` is being exported.
-    pub fn video_edit_exporting(&self, id: TabId) -> bool {
-        self.slot()
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.tab == id && e.exporting())
-    }
-
-    /// The window or the app is going: a running export stops now (ffmpeg is killed and its
-    /// unfinished file removed) and the editor goes with it.
-    pub fn video_edit_stop(&mut self) {
-        self.slot_mut().confirm = None;
-        self.stash_editor();
-    }
-
-    /// "Keep exporting", Esc, or a click beside the question.
-    fn video_edit_confirm_no(&mut self) {
-        self.slot_mut().confirm = None;
-        self.ui()
-            .global::<VideoEditState>()
-            .set_stop_confirm_open(false);
-    }
-
-    /// "Stop and close": the export stops, then what waited closes.
-    fn video_edit_confirm_yes(&mut self) {
-        let Some(closing) = self.slot_mut().answer_stop() else {
-            return;
-        };
-        self.video_edit_confirm_no();
-        self.video_edit_stop();
-        match closing {
-            Closing::Tab(id) => self.close_by_id(id),
-            Closing::Window => crate::windows::request_close(self.window),
-            // Not from inside this window's callback (see `windows::quit_now`).
-            Closing::Quit => {
-                let _ = slint::invoke_from_event_loop(crate::windows::quit_now);
-            }
-        }
-    }
-
-    /// While the question is open it has the keyboard, and every key stops here. Left, Right
-    /// and Tab move between its two buttons, Enter presses the one with the ring, Esc keeps
-    /// exporting.
-    pub fn video_edit_confirm_key(&mut self, text: &str) -> bool {
-        use slint::platform::Key;
-        if self.slot().confirm.is_none() {
-            return false;
-        }
-        let is = |k: Key| text == SharedString::from(k).as_str();
-        let ui = self.ui();
-        let st = ui.global::<VideoEditState>();
-        if is(Key::LeftArrow) || is(Key::RightArrow) || is(Key::Tab) || is(Key::Backtab) {
-            st.set_stop_confirm_focus(1 - st.get_stop_confirm_focus());
-        } else if is(Key::Return) {
-            if st.get_stop_confirm_focus() == 1 {
-                self.video_edit_confirm_yes();
-            } else {
-                self.video_edit_confirm_no();
-            }
-        } else if is(Key::Escape) {
-            self.video_edit_confirm_no();
-        }
-        true
-    }
-}
-
-impl Slot {
-    /// Whether `closing` stops a running export and must wait for the user's answer. If so, it
-    /// is what the question now waits for.
-    fn hold(&mut self, closing: Closing) -> bool {
-        let Some(e) = self.editor.as_ref() else {
-            return false;
-        };
-        if !e.exporting() || matches!(closing, Closing::Tab(id) if id != e.tab) {
-            return false;
-        }
-        // Asked again while open (the system's close, say): the wider closing is kept, and so
-        // is the moment the question opened.
-        self.confirm = Some(match self.confirm {
-            Some((old, at)) if breadth(old) > breadth(closing) => (old, at),
-            Some((_, at)) => (closing, at),
-            None => (closing, Instant::now()),
-        });
-        true
-    }
-
-    /// "Stop and close" was pressed: what waited, unless the question opened too recently for
-    /// the press to count.
-    fn answer_stop(&mut self) -> Option<Closing> {
-        let (closing, opened) = self.confirm?;
-        if opened.elapsed() < ARM_AFTER {
-            return None;
-        }
-        self.confirm = None;
-        Some(closing)
-    }
-}
-
-/// How much a closing takes with it: the app, then a window, then a tab.
-fn breadth(closing: Closing) -> u8 {
-    match closing {
-        Closing::Tab(_) => 0,
-        Closing::Window => 1,
-        Closing::Quit => 2,
-    }
-}
-
-/// Moves a finished export's result into the editor. `true` when something changed.
-fn poll_job(e: &mut Editor) -> bool {
-    let Job::Running(job) = &mut e.job else {
-        return false;
-    };
-    let Some(result) = job.take_result() else {
-        return false;
-    };
-    e.job = match result {
-        Ok(r) => Job::Done(r),
-        Err(ExportError::Cancelled) => Job::Cancelled,
-        Err(err) => Job::Failed(err),
-    };
-    e.sheet_open = true;
-    true
-}
-
-/// Whether the part the Use / Do not use switch acts on is used now: any of the chosen parts, or,
-/// when none is chosen, the part under the playhead (the same parts `Editor::targets` gives).
-fn targets_kept(edl: &EditList, selected: &[usize], position: f64) -> bool {
-    let kept_at = |i: usize| edl.segments().get(i).is_none_or(|s| s.kept);
-    if selected.is_empty() {
-        kept_at(edl.segment_at(position))
-    } else {
-        selected.iter().any(|&i| kept_at(i))
     }
 }
 
 /// Hands the window the editor's state. The models are rebuilt only when something they show
 /// changed; the playhead and the progress are cheap and always set.
 fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
+    // What the sheet says comes from the plans of the edit as it is now.
+    if e.index.is_some() {
+        e.refresh_plans();
+    }
     let st = ui.global::<VideoEditState>();
     st.set_position(position as f32);
-    st.set_previewing(e.previewing);
-    if let Job::Running(job) = &e.job {
+    snap::refresh(e, position);
+    // A write that failed (a read-only folder, a name too long) is said while it lasts.
+    let save_error = e
+        .store
+        .and_then(|s| s.last_error(&e.path))
+        .unwrap_or_default();
+    if st.get_save_error() != save_error.as_str() {
+        st.set_save_error(save_error.into());
+    }
+    st.set_previewing(e.preview.on);
+    st.set_playing_original(e.preview.original && !e.preview.on);
+    if let Job::Running(job) = &e.export.job {
         st.set_progress(job.fraction() as f32);
     }
     let now = Pushed {
         version: e.version,
-        view: (e.view.0.to_bits(), e.view.1.to_bits()),
-        strip_px: e.strip_px as u64,
-        strip_h: e.strip_h as u64,
-        selected: e.selected.clone(),
-        mark_in: e.mark_in.map(f64::to_bits),
+        view: (e.strip.view.0.to_bits(), e.strip.view.1.to_bits()),
+        strip_px: e.strip.px as u64,
+        strip_h: e.strip.h as u64,
+        selected: e.parts.selected.clone(),
+        mark_in: e.parts.mark_in.map(f64::to_bits),
+        range: e.parts.range.map(|(a, b)| (a.to_bits(), b.to_bits())),
         load_state: e.load_state(),
         precision: e.effective(),
-        plans_for: e.plans_for,
-        sheet_open: e.sheet_open,
-        job: match e.job {
-            Job::Idle => 0,
-            Job::Running(_) => 1,
-            Job::Done(_) => 2,
-            Job::Failed(_) => 3,
-            Job::Cancelled => 4,
-        },
+        plans_for: e.export.plans_for,
+        sheet_open: e.export.sheet_open,
+        job: e.export.job.state(),
+        sound: sound::generation(e),
     };
     // The toggle's side follows the playhead while no part is chosen, so it is set on every sync.
-    st.set_selected_kept(targets_kept(&e.edl, &e.selected, position));
-    let same = !force && e.pushed.as_ref() == Some(&now);
+    st.set_selected_kept(targets_kept(&e.edl, &e.parts.selected, position));
+    let same = !e.pushed.changed(now) && !force;
     // Frames arrive on their own: the strip's are looked at on every sync while the editor
     // shows (cheap, `ChapterThumbs` keeps the images it made).
     push_frames(e, ui);
+    push_wave(e, ui);
+    view::push_ticks(e, ui);
+    sound::push(e, ui, !same);
     if same {
         return;
     }
-    e.pushed = Some(now);
 
     let total = e.edl.duration();
-    st.set_duration(total as f32);
+    st.set_duration(e.extent() as f32);
     st.set_ready(e.index.is_some());
     st.set_state(e.load_state());
     let detail = match &*e.load.locked() {
         Load::Failed(why) | Load::OldTool(why) => why.clone(),
         _ => String::new(),
     };
-    let (a, b) = e.view;
+    let (a, b) = e.strip.view;
     st.set_view_start(a as f32);
     st.set_view_end(b as f32);
+    st.set_zoom_level(zoom_level(b - a, e.extent()) as f32);
+    st.set_zoom_step(zoom_step(e.extent()) as f32);
 
     // Only what is in view.
     let segments: Vec<EditSegment> = e
@@ -1346,349 +1050,160 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
             start: s.start as f32,
             end: s.end as f32,
             kept: s.kept,
-            selected: e.selected.contains(&i),
+            selected: e.parts.selected.contains(&i),
         })
         .collect();
     st.set_segments(ModelRc::new(VecModel::from(segments)));
-    let visible: Vec<f32> = {
-        let lo = e.keyframes.partition_point(|k| *k < a);
-        let hi = e.keyframes.partition_point(|k| *k <= b);
-        let n = hi.saturating_sub(lo);
-        if n > 0 && e.strip_px / (n as f64) >= TICK_ROOM {
-            e.keyframes[lo..hi].iter().map(|k| *k as f32).collect()
-        } else {
-            Vec::new()
-        }
+    // Where the picture's lane can be taken to trim the ends.
+    st.set_trim_start(e.edl.trim_bound(vuna_videoedit::TrimEdge::Start) as f32);
+    // An end that is not trimmed is taken at the end of the held picture, to hold it longer.
+    let bound = e.edl.trim_bound(vuna_videoedit::TrimEdge::End);
+    let end_handle = if bound >= e.edl.duration() - 1e-6 {
+        e.edl.duration() + e.edl.hold()
+    } else {
+        bound
     };
-    st.set_keyframes(ModelRc::new(VecModel::from(visible)));
-    st.set_has_selection(!e.selected.is_empty());
-    st.set_selected_count(e.selected.len() as i32);
-    st.set_mark_in(e.mark_in.map_or(-1.0, |t| t as f32));
-    st.set_mark_in_text(e.mark_in.map(fine_clock).unwrap_or_default().into());
+    st.set_trim_end(end_handle as f32);
+    st.set_mark_in(e.parts.mark_in.map_or(-1.0, |t| t as f32));
+    st.set_range_start(e.parts.range.map_or(-1.0, |r| r.0 as f32));
+    st.set_range_end(e.parts.range.map_or(-1.0, |r| r.1 as f32));
+    let tools = e.tool_span();
+    st.set_tool_start(tools.map_or(-1.0, |r| r.0 as f32));
+    st.set_tool_end(tools.map_or(-1.0, |r| r.1 as f32));
+    speed::push(e, &st);
+    st.set_mark_in_text(e.parts.mark_in.map(fine_clock).unwrap_or_default().into());
     st.set_can_undo(e.edl.can_undo());
     st.set_can_redo(e.edl.can_redo());
     st.set_modified(e.edl.is_modified());
-    st.set_kept_length(Clock(e.edl.kept_duration()).to_string().into());
+    st.set_changed(e.edl.has_changes());
+    st.set_kept_length(Clock(e.edl.output_duration()).to_string().into());
     // What the sheet says is what the plan of the chosen precision will really give.
-    let precision = e.effective();
-    let planned = match precision {
-        Precision::Fast => e.plans[0].as_ref(),
-        Precision::Smart => e.plans[1].as_ref(),
-        Precision::Exact => e.plans[2].as_ref(),
-    }
-    .and_then(|p| p.as_ref().ok())
-    .map_or(e.edl.kept_duration(), |p| p.duration);
+    let planned = e
+        .plan(e.effective())
+        .map_or(e.edl.kept_duration(), |p| p.duration);
     st.set_result_length(Clock(planned).to_string().into());
-    st.set_kept_count(e.edl.kept_ranges().len() as i32);
     st.set_cut_points(cut_points_text(&e.edl.cut_points()).into());
     st.set_full_length(Clock(total).to_string().into());
 
-    // The marks of fast mode: where the cuts really land.
-    let mut marks = Vec::new();
-    let mut merged = 0;
-    if let Some(p) = e.fast_plan() {
-        let half = e.frame * 0.5;
-        for k in &p.kept {
-            let ((ra, rb), (ea, eb)) = (k.requested, k.effective);
-            if (ea - ra).abs() > half {
-                marks.push(EditMark {
-                    from: ra as f32,
-                    at: ea as f32,
-                    extra: ea < ra,
-                });
-            }
-            if (eb - rb).abs() > half && rb < total - half {
-                marks.push(EditMark {
-                    from: rb as f32,
-                    at: eb as f32,
-                    extra: eb > rb,
-                });
-            }
-        }
-        merged = p
-            .warnings
-            .iter()
-            .filter(|w| matches!(w, PlanWarning::MergedCut { .. }))
-            .count();
-    }
-    if precision != Precision::Fast {
-        marks.clear();
-    }
-    st.set_marks(ModelRc::new(VecModel::from(marks)));
-    st.set_merged(merged as i32);
-
-    // The sheet.
-    st.set_sheet_open(e.sheet_open);
-    st.set_precision(match precision {
-        Precision::Fast => 0,
-        Precision::Smart => 1,
-        Precision::Exact => 2,
-    });
-    st.set_smart_ok(e.smart_ok && matches!(e.plans[1], Some(Ok(_))));
-    st.set_exact_ok(e.exact_ok);
-    st.set_reencode_all(e.reencode_all && e.exact_ok);
-    let mut mb = [0f32; 3];
-    let mut secs = [0f32; 3];
-    if let Some(index) = &e.index {
-        for (i, p) in e.plans.iter().enumerate() {
-            if let Some(Ok(p)) = p {
-                mb[i] = (p.estimated_bytes as f64 / 1_048_576.0) as f32;
-                secs[i] = vuna_videoedit::plan::estimate_seconds(p, index) as f32;
-            }
-        }
-    }
-    st.set_est_mb(ModelRc::new(VecModel::from(mb.to_vec())));
-    st.set_est_secs(ModelRc::new(VecModel::from(secs.to_vec())));
-    st.set_out_name(output_name(e).into());
-    st.set_max_parts(PlanOptions::default().max_ranges as i32);
-    let (job, job_error, job_detail) = match &e.job {
-        Job::Idle => (0, 0, String::new()),
-        Job::Running(_) => (1, 0, String::new()),
-        Job::Done(r) if r.report.ok() => (2, 0, String::new()),
-        Job::Done(r) => (3, 0, unreadable_detail(r)),
-        Job::Failed(err) => {
-            let code = match err {
-                ExportError::NoSpace { .. } => 1,
-                ExportError::ReadOnly(_) => 2,
-                ExportError::Plan(PlanError::TooManySegments { .. }) => 3,
-                ExportError::Plan(PlanError::NothingKept) => 4,
-                ExportError::ToolMissing => 5,
-                _ => 0,
-            };
-            (4, code, error_detail(err))
-        }
-        Job::Cancelled => (5, 0, String::new()),
-    };
-    let problems = match &e.job {
-        Job::Done(r) => problem_rows(&r.report.problems),
-        _ => Vec::new(),
-    };
-    st.set_problems(ModelRc::new(VecModel::from(problems)));
-    st.set_job(job);
-    st.set_job_error(job_error);
-    st.set_detail(
-        if job == 0 || job == 1 {
-            detail
-        } else {
-            job_detail
-        }
-        .into(),
-    );
-    if let Job::Done(r) = &e.job {
-        st.set_out_name(
-            r.path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-                .into(),
-        );
-    }
-}
-
-/// The strip's frames: every tile of the view, with its picture once made.
-fn push_frames(e: &mut Editor, ui: &AppWindow) {
-    let Some(thumbs) = e.thumbs.as_ref() else {
-        return;
-    };
-    let tiles = e.tiles(e.aspect);
-    let times: Vec<f64> = tiles.iter().map(|t| t.2).collect();
-    let images = thumbs.images_for(&times);
-    // The first frame tells the real shape (a phone video turned upright is narrow).
-    if !e.aspect_from_frame
-        && let Some(size) = images.iter().flatten().map(slint::Image::size).next()
-        && size.height > 0
-    {
-        e.aspect = f64::from(size.width) / f64::from(size.height);
-        e.aspect_from_frame = true;
-        return;
-    }
-    let model: Vec<EditThumb> = tiles
-        .iter()
-        .zip(images)
-        .filter_map(|((s, end, _), image)| {
-            Some(EditThumb {
-                start: *s as f32,
-                end: *end as f32,
-                image: image?,
-            })
-        })
-        .collect();
-    let st = ui.global::<VideoEditState>();
-    let old = st.get_thumbs();
-    use slint::Model;
-    if old.row_count() == model.len()
-        && old
-            .iter()
-            .zip(&model)
-            .all(|(a, b)| a.start == b.start && a.end == b.end)
-    {
-        return;
-    }
-    st.set_thumbs(ModelRc::new(VecModel::from(model)));
-}
-
-/// The places where the output is cut, as the sheet lists them: the first few, then a count.
-fn cut_points_text(points: &[f64]) -> String {
-    const SHOWN: usize = 6;
-    let mut text: Vec<String> = points
-        .iter()
-        .take(SHOWN)
-        .map(|t| Clock(*t).to_string())
-        .collect();
-    if points.len() > SHOWN {
-        text.push(format!("+{}", points.len() - SHOWN));
-    }
-    text.join(", ")
-}
-
-/// The name the export will get: the first free one next to the source.
-fn output_name(e: &Editor) -> String {
-    let format = e.index.as_ref().map_or("", |i| i.format_name.as_str());
-    let container = naming::container_for(&e.path, format);
-    let stem = e
-        .path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let dir = naming::default_dir(&e.path);
-    (1..100)
-        .map(|n| naming::cut_file_name(&stem, &container.extension, n))
-        .find(|name| !dir.join(name).exists())
-        .unwrap_or_else(|| naming::cut_file_name(&stem, &container.extension, 1))
-}
-
-/// What the check after exporting found, one row per finding: `kind` picks the sentence in the
-/// sheet (`ExportSheet.problem-text`), `a` and `b` are the numbers it names.
-fn problem_rows(problems: &[VerifyProblem]) -> Vec<ExportProblem> {
-    let row = |kind: i32, a: String, b: String| ExportProblem {
-        kind,
-        a: a.into(),
-        b: b.into(),
-    };
-    let mut rows: Vec<ExportProblem> = Vec::new();
-    for p in problems {
-        let next = match p {
-            VerifyProblem::DurationOff { expected, actual } => {
-                row(0, fine_clock(*actual), fine_clock(*expected))
-            }
-            VerifyProblem::AvOffset(offset) if *offset >= 0.0 => {
-                row(1, format!("{offset:.2}"), String::new())
-            }
-            VerifyProblem::AvOffset(offset) => row(2, format!("{:.2}", -offset), String::new()),
-            VerifyProblem::NonMonotonic { .. } => row(3, String::new(), String::new()),
-            VerifyProblem::Gap { at, .. } => row(4, Clock(*at).to_string(), String::new()),
-            VerifyProblem::MissingStream(StreamKind::Video) => row(5, String::new(), String::new()),
-            VerifyProblem::MissingStream(StreamKind::Audio) => row(6, String::new(), String::new()),
-            VerifyProblem::MissingStream(StreamKind::Subtitle) => {
-                row(7, String::new(), String::new())
-            }
-            VerifyProblem::MissingStream(_) => row(9, String::new(), String::new()),
-            VerifyProblem::Unreadable(_) => row(8, String::new(), String::new()),
-        };
-        // One sentence says it once (several streams can have the same finding).
-        if !rows
-            .iter()
-            .any(|r| r.kind == next.kind && r.a == next.a && r.b == next.b)
-        {
-            rows.push(next);
-        }
-    }
-    rows
-}
-
-/// A length as the player shows it, with hundredths: `1:02.50`.
-fn fine_clock(secs: f64) -> String {
-    let secs = secs.max(0.0);
-    let whole = secs.floor();
-    let hundredths = (((secs - whole) * 100.0).round() as u32).min(99);
-    format!("{}.{hundredths:02}", Clock(whole))
-}
-
-/// ffprobe's words when the new file could not be read back, for the small print.
-fn unreadable_detail(r: &ExportResult) -> String {
-    r.report
-        .problems
-        .iter()
-        .find_map(|p| match p {
-            VerifyProblem::Unreadable(why) => Some(why.chars().take(240).collect()),
-            _ => None,
-        })
-        .unwrap_or_default()
-}
-
-/// The technical end of an error for the small print (ffmpeg's last line).
-fn error_detail(err: &ExportError) -> String {
-    match err {
-        ExportError::Ffmpeg { log, .. } => log
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("")
-            .chars()
-            .take(240)
-            .collect(),
-        other => other.to_string(),
-    }
+    push_sheet(e, &st, detail);
 }
 
 /// Connects the editor's callbacks of a window.
 pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    snap::wire(ui);
     let st = ui.global::<VideoEditState>();
-    let handle = |app: &Rc<RefCell<App>>, f: fn(&mut App)| {
-        let app = app.clone();
-        move || f(&mut app.borrow_mut())
-    };
-    ui.on_toggle_edit(handle(app, App::video_edit_toggle));
-    st.on_close(handle(app, App::video_edit_close));
-    st.on_split(handle(app, |a| a.video_edit_key(EditKey::Split)));
-    st.on_toggle_selected(handle(app, |a| a.video_edit_key(EditKey::Remove)));
-    st.on_keep_only(handle(app, |a| a.video_edit_key(EditKey::KeepOnly)));
-    st.on_use_part(handle(app, |a| a.video_edit_key(EditKey::Use)));
-    st.on_skip_part(handle(app, |a| a.video_edit_key(EditKey::Skip)));
-    st.on_invert(handle(app, |a| a.video_edit_key(EditKey::Invert)));
-    st.on_start_here(handle(app, |a| a.video_edit_key(EditKey::StartHere)));
-    st.on_end_here(handle(app, |a| a.video_edit_key(EditKey::EndHere)));
-    st.on_prev_keyframe(handle(app, |a| a.video_edit_key(EditKey::KeyframePrev)));
-    st.on_next_keyframe(handle(app, |a| a.video_edit_key(EditKey::KeyframeNext)));
-    st.on_undo(handle(app, |a| a.video_edit_key(EditKey::Undo)));
-    st.on_redo(handle(app, |a| a.video_edit_key(EditKey::Redo)));
-    st.on_preview(handle(app, |a| a.video_edit_key(EditKey::Preview)));
-    st.on_open_sheet(handle(app, |a| a.video_edit_sheet(true)));
-    st.on_close_sheet(handle(app, |a| a.video_edit_sheet(false)));
-    st.on_export(handle(app, App::video_edit_export));
-    st.on_cancel(handle(app, App::video_edit_cancel));
-    st.on_stop_confirm_yes(handle(app, App::video_edit_confirm_yes));
-    st.on_stop_confirm_no(handle(app, App::video_edit_confirm_no));
-    st.on_browse_ffmpeg(handle(app, |a| a.video_edit_browse_tool()));
-    st.on_retry(handle(app, |a| a.video_edit_set_tool_path("")));
-    st.on_reveal(handle(app, |a| {
+    on!(app, ui.on_toggle_edit, |a| a.video_edit_toggle());
+    on!(app, st.on_close, |a| a.video_edit_close());
+    let sound = ui.global::<crate::VideoSoundState>();
+    on!(app, sound.on_go_to, |a, t| a.video_edit_go_to(f64::from(t)));
+    on!(app, st.on_ruler_press, |a, t| a.video_edit_ruler_press(f64::from(t)));
+    on!(app, st.on_ruler_release, |a, t| a.video_edit_ruler_release(f64::from(t)));
+    on!(app, st.on_play_at, |a, t| a.video_edit_play_at(f64::from(t)));
+    on!(app, st.on_split, |a| a.video_edit_key(EditKey::Split));
+    on!(app, st.on_split_range, |a| a.video_edit_split_range());
+    on!(app, st.on_toggle_selected, |a| a
+        .video_edit_key(EditKey::Remove));
+    on!(app, st.on_prev_frame, |a| a
+        .video_edit_key(EditKey::FramePrev));
+    on!(app, st.on_next_frame, |a| a
+        .video_edit_key(EditKey::FrameNext));
+    on!(app, st.on_undo, |a| a.video_edit_key(EditKey::Undo));
+    on!(app, st.on_redo, |a| a.video_edit_key(EditKey::Redo));
+    on!(app, st.on_preview, |a| a.video_edit_key(EditKey::Preview));
+    on!(app, st.on_open_sheet, |a| a.video_edit_sheet(true));
+    on!(app, st.on_close_sheet, |a| a.video_edit_sheet(false));
+    on!(app, st.on_export, |a| {
+        // (An export of the assistant that still runs stays the assistant's.)
+        if let Some(e) = a.front_editor_mut()
+            && !e.exporting()
+        {
+            e.export.assistant = false;
+        }
+        a.video_edit_export()
+    });
+    on!(app, st.on_cancel, |a| a.video_edit_cancel());
+    on!(app, st.on_stop_confirm_yes, |a| a.video_edit_confirm_yes());
+    on!(app, st.on_stop_confirm_no, |a| a.video_edit_confirm_no());
+    on!(app, st.on_browse_ffmpeg, |a| a.video_edit_browse_tool());
+    on!(app, st.on_set_dest, |a, kind| a.video_edit_set_dest(kind));
+    on!(app, st.on_browse_dest, |a| a.video_edit_browse_folder(0));
+    on!(app, st.on_set_out_stem, |a, text| a
+        .video_edit_set_out_stem(&text));
+    on!(app, st.on_set_move, |a, on| a.video_edit_set_move(on));
+    on!(app, st.on_browse_move, |a| a.video_edit_browse_folder(1));
+    on!(app, st.on_set_trash, |a, on| a.video_edit_set_trash(on));
+    on!(app, st.on_set_open_result, |a, on| a.video_edit_set_open_result(on));
+    on!(app, st.on_set_move_ask, |a, ask| a.video_edit_set_move_ask(ask));
+    on!(app, st.on_move_change, |a| a.video_edit_browse_folder(2));
+    on!(app, st.on_move_yes, |a| a.video_edit_move_yes());
+    on!(app, st.on_move_no, |a| a.video_edit_move_no());
+    on!(app, st.on_reveal, |a| {
         if let Some(p) = a.video_edit_result() {
             a.reveal(&p);
         }
-    }));
-    st.on_open_result(handle(app, |a| {
+    });
+    on!(app, st.on_open_result, |a| {
         if let Some(p) = a.video_edit_result() {
             a.open_in_new_tab(&p);
         }
-    }));
-    let a = app.clone();
-    st.on_zoom(move |factor, anchor| {
-        a.borrow_mut()
-            .video_edit_zoom(f64::from(factor), f64::from(anchor))
     });
-    let a = app.clone();
-    st.on_scroll(move |fraction| a.borrow_mut().video_edit_scroll(f64::from(fraction)));
-    let a = app.clone();
-    st.on_pick(move |t, mode| a.borrow_mut().video_edit_pick(f64::from(t), mode));
-    let a = app.clone();
-    st.on_scrub(move |t| a.borrow_mut().video_edit_scrub(f64::from(t)));
-    let a = app.clone();
-    st.on_strip_resized(move |w, h| a.borrow_mut().video_edit_strip(f64::from(w), f64::from(h)));
-    let a = app.clone();
-    st.on_set_reencode_all(move |on| a.borrow_mut().video_edit_reencode_all(on));
-    let a = app.clone();
-    st.on_set_ffmpeg_path(move |text: SharedString| {
-        a.borrow_mut().video_edit_set_tool_path(text.as_str())
+    sound::wire(ui, app);
+    tracks::wire(ui, app);
+    lanes::wire(ui, app);
+    masks::wire(ui, app);
+    overlays::wire(ui, app);
+    stills::wire(ui, app);
+    tail::wire(ui, app);
+    transition::wire(ui, app);
+    speed::wire(ui, app);
+    page::wire(ui, app);
+    close_ask::wire(ui, app);
+    on!(app, st.on_zoom, |a, factor, anchor| {
+        a.video_edit_zoom(f64::from(factor), f64::from(anchor))
+    });
+    on!(app, st.on_zoom_to, |a, level| a
+        .video_edit_zoom_to(f64::from(level)));
+    on!(app, st.on_scroll, |a, fraction| a
+        .video_edit_scroll(f64::from(fraction)));
+    on!(app, st.on_pick, |a, t, mode| a
+        .video_edit_pick(f64::from(t), mode));
+    on!(app, st.on_range, |a, from, to| {
+        a.video_edit_range(f64::from(from), f64::from(to))
+    });
+    on!(app, st.on_range_edge, |a, edge, t| a
+        .video_edit_range_edge(edge, f64::from(t)));
+    on!(app, st.on_range_edge_pressed, |a, edge| a
+        .video_edit_range_edge_pressed(edge));
+    on!(app, st.on_range_done, |a| a.video_edit_range_done());
+    on!(app, st.on_trim_press, |a, edge| a
+        .video_edit_trim_press(edge));
+    on!(app, st.on_trim_drag, |a, t| a
+        .video_edit_trim_drag(f64::from(t)));
+    on!(app, st.on_trim_done, |a| a.video_edit_trim_done());
+    on!(app, st.on_play_range, |a| a.video_edit_play_range());
+    on!(app, st.on_view_to, |a, t| a
+        .video_edit_view_to(f64::from(t)));
+    on!(app, st.on_scrub, |a, t| a.video_edit_scrub(f64::from(t)));
+    on!(app, st.on_strip_resized, |a, w, h| a
+        .video_edit_strip(f64::from(w), f64::from(h)));
+    // The band's layout, remembered (0: the default again).
+    st.on_split_saved(|px| settings::Settings::change(|s| s.set_strip_split(f64::from(px))));
+    st.on_head_saved(|px| settings::Settings::change(|s| s.set_head_w(f64::from(px))));
+    on!(app, st.on_set_export_look, |a, q, h| a
+        .video_edit_export_look(q, h));
+    on!(app, st.on_set_reencode_all, |a, on| a
+        .video_edit_reencode_all(on));
+    on!(app, st.on_set_strip_location, |a, on| a
+        .video_edit_strip_location(on));
+    on!(app, st.on_set_ffmpeg_path, |a, text| {
+        a.video_edit_set_tool_path(text.as_str())
+    });
+    st.set_os(if cfg!(target_os = "macos") {
+        0
+    } else if cfg!(windows) {
+        1
+    } else {
+        2
     });
     st.set_ffmpeg_path(
         settings_path()
@@ -1700,423 +1215,188 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 
 #[cfg(test)]
 mod tests {
+    use super::testing::remembering;
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use vuna_videoedit::{Progress, Stage, VerifyReport};
-
-    /// A backend whose export waits until it is let go (`finish`) or cancelled, and notes that
-    /// it saw the cancel.
-    struct Fake {
-        finish: Arc<Mutex<Option<Result<ExportResult, ExportError>>>>,
-        saw_cancel: Arc<AtomicBool>,
-    }
-
-    impl Backend for Fake {
-        fn name(&self) -> &str {
-            "fake"
-        }
-        fn probe(&self, _: &Path, _: &CancelFlag) -> Result<MediaIndex, ExportError> {
-            Err(ExportError::ToolMissing)
-        }
-        fn supports(&self, _: Precision, _: &MediaIndex) -> Result<(), String> {
-            Ok(())
-        }
-        fn export(
-            &self,
-            _: &ExportRequest,
-            progress: &mut dyn FnMut(Progress),
-            cancel: &CancelFlag,
-        ) -> Result<ExportResult, ExportError> {
-            progress(Progress {
-                stage: Stage::Copy,
-                fraction: 0.25,
-            });
-            loop {
-                if cancel.is_cancelled() {
-                    self.saw_cancel.store(true, Ordering::Relaxed);
-                    return Err(ExportError::Cancelled);
-                }
-                if let Some(result) = self.finish.locked().take() {
-                    return result;
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        }
-    }
-
-    type Finish = Arc<Mutex<Option<Result<ExportResult, ExportError>>>>;
-
-    fn editor(tab: TabId) -> Editor {
-        let load = (Arc::new(Mutex::new(Load::Reading)), CancelFlag::new());
-        Editor::with_load(tab, PathBuf::from("/videos/clip.mp4"), 60.0, None, load)
-    }
-
-    /// An editor on tab `tab` with an export running on a fake backend.
-    fn exporting(tab: TabId) -> (Editor, Finish, Arc<AtomicBool>) {
-        let finish: Finish = Arc::default();
-        let saw_cancel = Arc::new(AtomicBool::new(false));
-        let backend = Arc::new(Fake {
-            finish: finish.clone(),
-            saw_cancel: saw_cancel.clone(),
-        });
-        let index = Arc::new(MediaIndex::default());
-        let request = ExportRequest {
-            source: PathBuf::from("/videos/clip.mp4"),
-            index,
-            plan: ExportPlan {
-                precision: Precision::Fast,
-                kept: Vec::new(),
-                streams: Vec::new(),
-                video_pieces: Vec::new(),
-                audio_streams: Vec::new(),
-                chapters: Vec::new(),
-                duration: 1.0,
-                estimated_bytes: 1,
-                seek_to: None,
-                warnings: Vec::new(),
-                identity: false,
-            },
-            dest_dir: None,
-            temps: TempLedger::default(),
-        };
-        let mut e = editor(tab);
-        e.job = Job::Running(ExportJob::start(backend, request, || {}).unwrap());
-        (e, finish, saw_cancel)
-    }
-
-    fn result() -> ExportResult {
-        ExportResult {
-            path: PathBuf::from("/videos/clip cut.mp4"),
-            bytes: 1,
-            elapsed: Duration::ZERO,
-            report: VerifyReport::default(),
-        }
-    }
-
-    /// Polls until the job leaves `Running`.
-    fn poll_until_over(e: &mut Editor) {
-        let start = Instant::now();
-        while !poll_job(e) {
-            assert!(
-                start.elapsed() < Duration::from_secs(5),
-                "the job did not end"
-            );
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
 
     #[test]
-    fn a_finished_export_is_picked_up_once() {
-        let (mut e, finish, _) = exporting(1);
-        assert!(e.exporting());
-        assert!(!poll_job(&mut e));
-        *finish.locked() = Some(Ok(result()));
-        poll_until_over(&mut e);
-        assert!(matches!(e.job, Job::Done(_)));
-        assert!(!e.exporting());
-        assert!(e.sheet_open);
-        assert!(!poll_job(&mut e));
-    }
+    fn an_edit_is_remembered_next_to_the_video_and_found_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        assert!(sidecar::read(&video).unwrap().is_none());
 
-    #[test]
-    fn a_failed_or_stopped_export_ends_the_job() {
-        let (mut e, finish, _) = exporting(1);
-        *finish.locked() = Some(Err(ExportError::NoFreeName(PathBuf::from("/videos"))));
-        poll_until_over(&mut e);
-        assert!(matches!(e.job, Job::Failed(ExportError::NoFreeName(_))));
-
-        let (mut e, _, saw_cancel) = exporting(1);
-        if let Job::Running(job) = &e.job {
-            job.cancel();
-        }
-        poll_until_over(&mut e);
-        assert!(matches!(e.job, Job::Cancelled));
-        assert!(saw_cancel.load(Ordering::Relaxed));
-    }
-
-    #[test]
-    fn dropping_the_editor_stops_its_export() {
-        let (e, _, saw_cancel) = exporting(1);
-        let load_cancel = e.load_cancel.clone();
-        drop(e);
-        // The drop waited for the export to stop.
-        assert!(saw_cancel.load(Ordering::Relaxed));
-        assert!(load_cancel.is_cancelled());
-    }
-
-    #[test]
-    fn only_closing_what_exports_waits_for_the_question() {
-        let mut slot = Slot::default();
-        assert!(!slot.hold(Closing::Window));
-        slot.editor = Some(editor(1));
-        assert!(!slot.hold(Closing::Window));
-        assert!(!slot.hold(Closing::Quit));
-        let (e, _, _) = exporting(1);
-        slot.editor = Some(e);
-        // Another tab closes as usual.
-        assert!(!slot.hold(Closing::Tab(2)));
-        assert!(slot.confirm.is_none());
-        assert!(slot.hold(Closing::Tab(1)));
-        assert_eq!(slot.confirm.map(|c| c.0), Some(Closing::Tab(1)));
-    }
-
-    #[test]
-    fn the_wider_closing_waits() {
-        let (e, _, _) = exporting(1);
-        let mut slot = Slot {
-            editor: Some(e),
-            ..Slot::default()
-        };
-        assert!(slot.hold(Closing::Tab(1)));
-        let opened = slot.confirm.unwrap().1;
-        assert!(slot.hold(Closing::Quit));
-        assert!(slot.hold(Closing::Window));
-        assert!(slot.hold(Closing::Tab(1)));
-        assert_eq!(slot.confirm, Some((Closing::Quit, opened)));
-    }
-
-    #[test]
-    fn stop_and_close_counts_only_once_armed() {
-        let (e, _, _) = exporting(1);
-        let mut slot = Slot {
-            editor: Some(e),
-            ..Slot::default()
-        };
-        assert_eq!(slot.answer_stop(), None);
-        assert!(slot.hold(Closing::Window));
-        // A key held down from before the question opened.
-        assert_eq!(slot.answer_stop(), None);
-        assert!(slot.confirm.is_some());
-        slot.confirm = Some((Closing::Window, Instant::now() - ARM_AFTER));
-        assert_eq!(slot.answer_stop(), Some(Closing::Window));
-        assert!(slot.confirm.is_none());
-    }
-
-    #[test]
-    fn findings_are_sentences_with_their_numbers() {
-        let rows = problem_rows(&[
-            VerifyProblem::DurationOff {
-                expected: 62.5,
-                actual: 61.25,
-            },
-            VerifyProblem::AvOffset(0.125),
-            VerifyProblem::AvOffset(-0.5),
-            VerifyProblem::NonMonotonic { stream: 0 },
-            VerifyProblem::NonMonotonic { stream: 1 },
-            VerifyProblem::Gap {
-                stream: 0,
-                at: 75.0,
-            },
-            VerifyProblem::MissingStream(StreamKind::Video),
-            VerifyProblem::MissingStream(StreamKind::Audio),
-            VerifyProblem::MissingStream(StreamKind::Subtitle),
-            VerifyProblem::MissingStream(StreamKind::Data),
-            VerifyProblem::Unreadable("moov atom not found".into()),
-        ]);
-        let got: Vec<(i32, String, String)> = rows
-            .iter()
-            .map(|r| (r.kind, r.a.to_string(), r.b.to_string()))
-            .collect();
-        let s = |a: &str| a.to_string();
-        assert_eq!(
-            got,
-            [
-                (0, s("1:01.25"), s("1:02.50")),
-                (1, s("0.12"), s("")),
-                (2, s("0.50"), s("")),
-                // Said once for both streams.
-                (3, s(""), s("")),
-                (4, s("1:15"), s("")),
-                (5, s(""), s("")),
-                (6, s(""), s("")),
-                (7, s(""), s("")),
-                (9, s(""), s("")),
-                (8, s(""), s("")),
-            ]
-        );
-        assert_eq!(fine_clock(3723.999), "1:02:03.99");
-        assert_eq!(fine_clock(-1.0), "0:00.00");
-    }
-
-    #[test]
-    fn every_finding_has_a_sentence_in_the_sheet() {
-        let sheet = include_str!("../../ui/videoedit.slint");
-        let po = include_str!("../../../../locales/ja/LC_MESSAGES/vuna-app.po");
-        let body = sheet
-            .split("function problem-text")
-            .nth(1)
-            .and_then(|s| s.split("\n    }\n").next())
-            .expect("problem-text");
-        // Kinds 0 to 8 by number, 9 as the last word.
-        for kind in 0..=8 {
-            assert!(body.contains(&format!("p.kind == {kind}")), "kind {kind}");
-        }
-        for msgid in body
-            .split("@tr(\"")
-            .skip(1)
-            .filter_map(|s| s.split('"').next())
-        {
-            assert!(
-                po.contains(&format!("msgctxt \"ExportSheet\"\nmsgid \"{msgid}\"")),
-                "no translation for {msgid}"
-            );
-        }
-    }
-
-    #[test]
-    fn cut_points_are_listed_in_the_sheet() {
-        assert_eq!(cut_points_text(&[]), "");
-        assert_eq!(cut_points_text(&[7.0, 73.0]), "0:07, 1:13");
-        let many: Vec<f64> = (1..=9).map(f64::from).collect();
-        assert_eq!(
-            cut_points_text(&many),
-            "0:01, 0:02, 0:03, 0:04, 0:05, 0:06, +3"
-        );
-    }
-
-    #[test]
-    fn the_tools_act_on_the_chosen_segments_or_the_one_under_the_playhead() {
-        let mut e = editor(1);
         e.edl.split(20.0);
-        e.edl.split(40.0);
-        assert_eq!(e.targets(30.0), vec![1]);
-        e.select(vec![0, 2]);
-        assert_eq!(e.targets(30.0), vec![0, 2]);
-        assert_eq!(e.anchor, Some(0));
-        // A change that leaves fewer segments drops the choice that no longer exists.
-        e.selected = vec![1, 7];
-        e.anchor = Some(7);
+        e.edl.set_kept(1, false);
         e.changed();
-        assert_eq!(e.selected, vec![1]);
-        assert_eq!(e.anchor, None);
-    }
+        // Written a moment later, or when the editor goes away.
+        assert!(sidecar::read(&video).unwrap().is_none());
+        drop(e);
+        let sc = sidecar::read(&video).unwrap().expect("saved on close");
+        assert_eq!(sc.state, EditState::Editing);
+        assert_eq!(sc.edit_list().unwrap().kept_ranges(), vec![(0.0, 20.0)]);
+        assert_eq!(std::fs::read(&video).unwrap(), b"video");
 
-    #[test]
-    fn the_switch_reads_the_part_under_the_playhead_when_none_is_chosen() {
-        let mut e = editor(1);
-        e.edl.split(20.0);
-        e.edl.split(40.0);
-        assert!(e.edl.set_kept_many(&[1], false));
-        assert!(targets_kept(&e.edl, &[], 10.0));
-        assert!(!targets_kept(&e.edl, &[], 30.0));
-        assert!(targets_kept(&e.edl, &[], 50.0));
-        // The chosen parts win over the playhead.
-        assert!(!targets_kept(&e.edl, &[1], 10.0));
-        assert!(targets_kept(&e.edl, &[0, 1], 30.0));
-        // A choice that no longer exists counts as used.
-        assert!(targets_kept(&e.edl, &[9], 30.0));
-    }
-
-    #[test]
-    fn using_and_skipping_with_nothing_chosen_act_on_the_part_under_the_playhead() {
-        let mut e = editor(1);
-        e.edl.split(20.0);
-        e.edl.split(40.0);
-        assert!(e.selected.is_empty());
-        let chosen = e.targets(30.0);
-        assert!(e.edl.set_kept_many(&chosen, false));
+        // The next editor starts from it; an export marks it finished; the next change
+        // makes it work in progress again.
+        let (mut again, _) = remembering(dir.path());
+        again.edl = sc.edit_list().unwrap();
+        again.loaded = Some(sc);
+        again.remember_export(Path::new("/out/clip cut.mp4"));
+        let done = sidecar::read(&video).unwrap().unwrap();
+        assert_eq!(done.state, EditState::Exported);
+        assert_eq!(done.exported.as_deref(), Some("/out/clip cut.mp4"));
+        again.edl.split(30.0);
+        again.changed();
+        assert_eq!(again.state, EditState::Editing);
+        drop(again);
         assert_eq!(
-            e.edl.segments().iter().map(|s| s.kept).collect::<Vec<_>>(),
-            [true, false, true]
+            sidecar::read(&video).unwrap().unwrap().state,
+            EditState::Editing
         );
-        // The switch now reads "do not use" at 30 s and "use" elsewhere.
-        assert!(!targets_kept(&e.edl, &e.selected, 30.0));
-        assert!(targets_kept(&e.edl, &e.selected, 5.0));
-        let chosen = e.targets(30.0);
-        assert!(e.edl.set_kept_many(&chosen, true));
-        assert!(e.edl.segments().iter().all(|s| s.kept));
     }
 
     #[test]
-    fn i_and_o_add_ranges_instead_of_clearing() {
-        let mut e = editor(1);
-        e.exact_ok = true;
-        e.reencode_all = true;
-        // Two pairs on an untouched list give two kept ranges.
-        e.mark_range_start(10.0);
-        assert_eq!(e.mark_in, Some(10.0));
-        e.keep_range_to(20.0);
-        assert_eq!(e.mark_in, None);
-        assert_eq!(e.edl.kept_ranges(), vec![(10.0, 20.0)]);
-        e.mark_range_start(40.0);
-        e.keep_range_to(50.0);
-        assert_eq!(e.edl.kept_ranges(), vec![(10.0, 20.0), (40.0, 50.0)]);
-        // The new range is the chosen one.
-        let chosen: Vec<(f64, f64)> = e
-            .selected
-            .iter()
-            .map(|&i| (e.edl.segments()[i].start, e.edl.segments()[i].end))
-            .collect();
-        assert_eq!(chosen, vec![(40.0, 50.0)]);
-        // O before I swaps the ends.
-        e.mark_range_start(58.0);
-        e.keep_range_to(52.0);
-        assert_eq!(e.edl.kept_ranges().len(), 3);
-        assert_eq!(e.edl.kept_ranges()[2], (52.0, 58.0));
-        // One undo step takes the last range away and nothing else.
-        assert!(e.edl.undo());
-        assert_eq!(e.edl.kept_ranges(), vec![(10.0, 20.0), (40.0, 50.0)]);
-    }
-
-    #[test]
-    fn o_alone_keeps_from_the_start() {
-        let mut e = editor(1);
-        e.keep_range_to(25.0);
-        assert_eq!(e.edl.kept_ranges(), vec![(0.0, 25.0)]);
-        // The same spot twice changes nothing.
-        let steps = e.edl.can_undo();
-        e.keep_range_to(25.0);
-        assert_eq!(e.edl.kept_ranges(), vec![(0.0, 25.0)]);
-        assert!(steps);
-    }
-
-    #[test]
-    fn a_time_snaps_to_a_keyframe_only_in_fast_mode() {
-        let mut e = editor(1);
-        e.keyframes = vec![10.0, 20.0];
-        e.strip_px = 600.0;
-        e.view = (0.0, 60.0);
-        assert_eq!(e.snapped(10.05), 10.0);
-        assert_eq!(e.snapped(14.0), 14.0);
-        e.exact_ok = true;
-        e.reencode_all = true;
-        assert_eq!(e.snapped(10.05), 10.05);
-    }
-
-    #[test]
-    fn the_export_is_made_the_best_way_without_asking() {
-        let mut e = editor(1);
-        // Nothing is known yet, or smart cutting is not possible: cuts go to keyframes.
-        assert_eq!(e.effective(), Precision::Fast);
-        e.exact_ok = true;
-        assert_eq!(e.effective(), Precision::Fast);
-        // Making the whole video again is only used when asked for, and only if it can be done.
-        e.reencode_all = true;
-        assert_eq!(e.effective(), Precision::Exact);
-        e.exact_ok = false;
-        assert_eq!(e.effective(), Precision::Fast);
-    }
-
-    #[test]
-    fn using_and_skipping_set_the_chosen_parts_instead_of_toggling() {
-        let mut e = editor(1);
+    fn an_edit_that_is_back_to_nothing_is_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
         e.edl.split(20.0);
-        e.edl.split(40.0);
-        assert!(e.edl.set_kept_many(&[1], false));
-        // Setting a part that is already skipped changes nothing, so the editor can offer both
-        // sides of the switch.
-        assert!(e.edl.set_kept_many(&[1], true));
-        assert!(e.edl.segments()[1].kept);
-        assert!(e.edl.set_kept_many(&[0, 2], false));
-        assert_eq!(e.edl.kept_ranges(), vec![(20.0, 40.0)]);
+        e.changed();
+        e.store.unwrap().flush();
+        assert!(sidecar::read(&video).unwrap().is_some());
+        assert!(e.edl.undo());
+        e.changed();
+        drop(e);
+        assert!(sidecar::read(&video).unwrap().is_none());
     }
 
     #[test]
-    fn steps_are_round() {
-        assert_eq!(nice_step(0.05), 0.1);
-        assert_eq!(nice_step(0.7), 1.0);
-        assert_eq!(nice_step(11.0), 15.0);
-        assert_eq!(nice_step(5000.0), 7200.0);
-        assert_eq!(nice_step(9000.0), 9000.0);
+    fn starting_over_leaves_nothing_of_the_old_edit() {
+        use vuna_videoedit::{AudioClip, ClipKind};
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        e.add_mask(2.0);
+        e.masks.applied = Some("@vunamasks:lavfi=graph=%1%x".into());
+        let mut clip = 0;
+        e.edl.edit_audio(|a| {
+            clip = a.add(AudioClip::new("t.wav", 4.0, 10.0, ClipKind::Recording));
+            true
+        });
+        e.changed();
+        e.select_clip(Some(clip));
+        e.sound.armed = Some(1);
+        e.sound.volume = Some(sound::VolumeOf::Clip(clip));
+        e.preview.on = true;
+        e.parts.range = Some((1.0, 2.0));
+        let _ = e.range_play_press(1.5, true);
+        assert!(e.parts.range_play.is_some());
+        e.tail.at = Some(61.0);
+
+        e.start_over();
+        assert!(e.edl.masks().is_empty() && e.chosen(lanes::Kind::Mask).is_none());
+        assert!(!e.edl.can_undo() && e.edl.audio().clips.is_empty());
+        assert_eq!(e.sound.selected, None);
+        assert_eq!(e.sound.armed, None);
+        assert_eq!(e.sound.volume, None);
+        assert!(!e.preview.on && e.parts.range.is_none() && e.parts.range_play.is_none());
+        assert_eq!(e.tail.at, None);
+        assert!(!e.touched && !e.unsettled());
+        // The filter still on the player is known, so the next sync takes it off.
+        assert!(e.masks.applied.is_some());
+        // Nothing waits to write the old edit back.
+        e.store.unwrap().discard(&video).unwrap();
+        drop(e);
+        assert!(sidecar::read(&video).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_sidecar_that_cannot_be_used_is_set_aside_or_left_alone_never_written_over() {
+        let mut edl = EditList::new(60.0);
+        edl.split(20.0);
+        let good = Sidecar::new(&edl, EditState::Editing);
+        assert!(matches!(adopt_sidecar(Ok(None)), Adopt::Use(None)));
+        assert!(matches!(
+            adopt_sidecar(Ok(Some(good.clone()))),
+            Adopt::Use(Some(_))
+        ));
+        // Cuts that are no edit list.
+        let mut broken = good;
+        broken.segments.clear();
+        assert!(matches!(
+            adopt_sidecar(Ok(Some(broken))),
+            Adopt::SetAside(_)
+        ));
+        // Damaged: set aside. From a newer vuna, or unreadable now: the editor does not open.
+        let invalid = serde_json::from_str::<Sidecar>("{").unwrap_err();
+        assert!(matches!(
+            adopt_sidecar(Err(sidecar::ReadError::Invalid(invalid))),
+            Adopt::SetAside(_)
+        ));
+        assert!(matches!(
+            adopt_sidecar(Err(sidecar::ReadError::TooNew { version: 99 })),
+            Adopt::Refuse(_)
+        ));
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(matches!(
+            adopt_sidecar(Err(sidecar::ReadError::Unreadable(denied))),
+            Adopt::Refuse(_)
+        ));
+    }
+
+    #[test]
+    fn an_edit_of_a_video_of_another_length_is_set_aside_once_the_index_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        let mut edl = EditList::new(90.0);
+        edl.split(20.0);
+        let sc = Sidecar::new(&edl, EditState::Editing);
+        sidecar::write(&video, &sc).unwrap();
+        e.edl = sc.edit_list().unwrap();
+        e.loaded = Some(sc);
+        *e.load.locked() = Load::Ready(Arc::new(MediaIndex {
+            duration_secs: 60.0,
+            ..MediaIndex::default()
+        }));
+        e.pick_up_index();
+        assert!(e.set_aside.is_some(), "said");
+        assert!(
+            sidecar::read(&video).unwrap().is_none(),
+            "not under its name"
+        );
+        let kept = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .any(|f| f.file_name().to_string_lossy().contains(".bad-"));
+        assert!(kept, "kept aside");
+        assert_eq!(e.edl.duration(), 60.0);
+        assert!(!e.edl.has_work());
+        // Within a second: the same video.
+        std::fs::create_dir_all(dir.path().join("b")).unwrap();
+        let (mut f, _) = remembering(&dir.path().join("b"));
+        let sc = Sidecar::new(&EditList::new(60.4), EditState::Editing);
+        f.loaded = Some(sc);
+        *f.load.locked() = Load::Ready(Arc::new(MediaIndex {
+            duration_secs: 60.0,
+            ..MediaIndex::default()
+        }));
+        f.pick_up_index();
+        assert!(f.set_aside.is_none() && f.loaded.is_some());
+    }
+
+    #[test]
+    fn an_edit_back_to_nothing_keeps_what_a_newer_vuna_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, video) = remembering(dir.path());
+        let mut sc = Sidecar::new(&e.edl, EditState::Editing);
+        sc.extra
+            .insert("chapters".into(), serde_json::json!([{"at": 3.0}]));
+        sidecar::write(&video, &sc).unwrap();
+        e.loaded = Some(sc);
+        e.edl.split(20.0);
+        e.changed();
+        assert!(e.edl.undo());
+        e.changed();
+        drop(e);
+        let kept = sidecar::read(&video).unwrap().expect("not deleted");
+        assert!(kept.extra.contains_key("chapters"));
+        assert_eq!(kept.edit_list().unwrap().segments().len(), 1);
     }
 }

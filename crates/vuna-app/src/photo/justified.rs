@@ -135,6 +135,54 @@ pub struct Layout {
     pub rows: Vec<Row>,
     /// Height of the whole section.
     pub height: f32,
+    /// Set when every card has the same shape: the aspect all of them are drawn with. Then the
+    /// cards form a plain grid and every one of them, the last row's too, is the same size.
+    pub uniform: Option<f32>,
+    /// With `uniform`: the width of every card, a whole number of pixels (the aspect times the
+    /// height would put the cards at fractions of a pixel, a little different in every row).
+    pub cell: f32,
+}
+
+/// How far the shapes of cards may differ (relative) and still count as one shape.
+const SAME_SHAPE: f32 = 0.01;
+
+/// The aspect all of `items` share, when they have one shape and the same room under them.
+fn common_aspect(items: &[Item]) -> Option<f32> {
+    let first = items.first()?;
+    items
+        .iter()
+        .all(|i| {
+            (i.aspect - first.aspect).abs() <= first.aspect * SAME_SHAPE && i.below == first.below
+        })
+        .then_some(first.aspect)
+}
+
+/// Cards of one shape in a grid: how many go in a row, and the height of every picture, a whole
+/// number of pixels, so the tiles are pixel-identical in every row. The count is the one that
+/// brings the height nearest the target; what is left of the width stays empty at the right.
+fn uniform_grid(aspect: f32, width: f32, target: f32) -> (usize, f32, f32) {
+    let mut best = (1usize, f32::MAX, 0.0f32, 0.0f32);
+    let max_cols = ((width + GAP) / (GAP + 1.0)).floor().max(1.0) as usize;
+    for n in 1..=max_cols {
+        let tile_w = ((width - (n as f32 - 1.0) * GAP) / n as f32).floor();
+        let h = (tile_w / aspect).floor();
+        if h < 1.0 {
+            break;
+        }
+        let off = (h - target).abs();
+        if off < best.1 {
+            best = (n, off, h, tile_w);
+        }
+        // Past the target the tiles only get smaller.
+        if h < target {
+            break;
+        }
+    }
+    if best.2 < 1.0 {
+        let h = (width / aspect).floor().max(1.0);
+        return (1, h, width.floor().max(1.0));
+    }
+    (best.0, best.2, best.3)
 }
 
 impl Layout {
@@ -154,6 +202,24 @@ impl Layout {
             return layout;
         }
         let target = target_height(width) * scale;
+        if let Some(aspect) = common_aspect(items) {
+            let (cols, h, cell) = uniform_grid(aspect, width, target);
+            layout.cell = cell;
+            let below = items[0].below;
+            let mut y = 0.0;
+            for start in (0..items.len()).step_by(cols) {
+                layout.rows.push(Row {
+                    items: start..(start + cols).min(items.len()),
+                    y,
+                    h,
+                    below,
+                });
+                y += h + below + GAP;
+            }
+            layout.height = (y - GAP).max(0.0);
+            layout.uniform = Some(aspect);
+            return layout;
+        }
         let mut y = 0.0;
         let mut at = 0;
         while at < items.len() {
@@ -197,7 +263,10 @@ impl Layout {
         for row in &self.rows[rows] {
             let mut x = 0.0;
             for i in row.items.clone() {
-                let w = items[i].aspect * row.h;
+                let w = match self.uniform {
+                    Some(_) => self.cell,
+                    None => items[i].aspect * row.h,
+                };
                 out.push(Slot {
                     index: i,
                     x,
@@ -217,15 +286,19 @@ impl Layout {
     pub fn slot(&self, items: &[Item], i: usize) -> Option<Slot> {
         let at = self.rows.partition_point(|r| r.items.end <= i);
         let row = self.rows.get(at).filter(|r| r.items.contains(&i))?;
+        let width = |c: &Item| match self.uniform {
+            Some(_) => self.cell,
+            None => c.aspect * row.h,
+        };
         let x: f32 = items[row.items.start..i]
             .iter()
-            .map(|c| c.aspect * row.h + GAP)
+            .map(|c| width(c) + GAP)
             .sum();
         Some(Slot {
             index: i,
             x,
             y: row.y,
-            w: items[i].aspect * row.h,
+            w: width(&items[i]),
             h: row.h,
             below: row.below,
             video: items[i].video,
@@ -382,8 +455,41 @@ mod tests {
     }
 
     #[test]
+    fn cards_of_one_shape_are_one_size_in_every_row_at_every_width_and_zoom() {
+        for count in [1usize, 2, 3, 7, 16, 23, 100, 101] {
+            let items: Vec<Item> = (0..count).map(|_| Item::video(None)).collect();
+            for width in (300..2600).step_by(37) {
+                for scale in SCALES {
+                    let width = width as f32;
+                    let layout = Layout::scaled(&items, width, scale);
+                    let slots = layout.slots(&items, 0..layout.rows.len());
+                    assert_eq!(slots.len(), count);
+                    let (w, h) = (slots[0].w, slots[0].h);
+                    assert!(h >= 1.0 && h.fract() == 0.0, "{width} {scale}: {h}");
+                    // Whole pixels across too, so every tile is drawn alike.
+                    assert!(w >= 1.0 && w.fract() == 0.0, "{width} {scale}: width {w}");
+                    for s in &slots {
+                        assert_eq!((s.w, s.h), (w, h), "{count} at {width} x{scale}");
+                        assert_eq!(s.x.fract(), 0.0, "{width} {scale}: x {}", s.x);
+                        assert!(s.x + s.w <= width + 0.01, "{width} x{scale}");
+                    }
+                    // Every row but the last is full; the last starts at the left like them.
+                    let cols = layout.rows[0].items.len();
+                    for r in &layout.rows[..layout.rows.len() - 1] {
+                        assert_eq!(r.items.len(), cols);
+                    }
+                    assert!(layout.rows.last().unwrap().items.len() <= cols);
+                    for s in &slots {
+                        assert_eq!(layout.slot(&items, s.index), Some(*s));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_last_row_is_not_stretched() {
-        let items = photos(&[1.5; 7]);
+        let items = photos(&[1.5, 1.0, 1.5, 1.0, 1.5, 1.0, 1.5]);
         let layout = Layout::new(&items, 1000.0);
         let last = layout.rows.last().unwrap();
         assert_eq!(last.h, target_height(1000.0));
@@ -398,7 +504,7 @@ mod tests {
         assert!((layout.rows[0].h - 100.0).abs() < 1e-3);
         let one = Layout::new(&photos(&[0.5]), 1000.0);
         assert_eq!(one.rows.len(), 1);
-        assert_eq!(one.rows[0].h, target_height(1000.0));
+        assert!((one.rows[0].h - target_height(1000.0)).abs() < 12.0);
     }
 
     #[test]

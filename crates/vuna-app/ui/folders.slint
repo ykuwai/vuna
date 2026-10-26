@@ -80,11 +80,12 @@ export component FolderCard inherits Rectangle {
             text: root.tile.name;
             color: Theme.text;
             font-size: Theme.font-body;
-            font-weight: 500;
+            font-weight: Theme.weight-title;
             overflow: elide;
         }
         Text {
-            text: root.tile.detail;
+            // "3 folders", then how long and how big the videos inside are, once known.
+            text: root.tile.detail + (root.tile.detail != "" && root.tile.length + root.tile.size != "" ? " · " : "") + root.tile.length + (root.tile.length != "" && root.tile.size != "" ? " · " : "") + root.tile.size;
             color: Theme.text-muted;
             font-size: Theme.font-small;
             overflow: elide;
@@ -95,12 +96,19 @@ export component FolderCard inherits Rectangle {
 // Subfolder tiles, laid out like CardGrid.
 export component FolderGrid inherits Rectangle {
     in property <[FolderTile]> tiles;
+    // The size slider of the page (a level, 0 the smallest): the tiles follow it like the cards.
+    in property <int> thumb-level: 3;
     callback open(int);
     callback open-new(int);
     callback menu(int, length, length);
-    property <int> columns: CardLayout.columns(self.width);
-    property <length> card-width: CardLayout.card-width(self.width, self.columns);
-    property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
+    // The cards' own layout (CardLayout: no size slider, what is left of the width spread as
+    // gaps so the rows end flush), for a page without the slider (the Library's photo folders).
+    in property <bool> card-layout: false;
+    // Otherwise one width for every tile: whole pixels, the same in every row, the last one too.
+    property <float> scale: [0.6, 0.75, 0.9, 1.0, 1.25, 1.5, 1.8, 2.1, 2.5][clamp(root.thumb-level, 0, 8)];
+    property <int> columns: root.card-layout ? CardLayout.columns(self.width) : max(1, floor((self.width + CardLayout.gap) / (CardLayout.min-width * root.scale + CardLayout.gap)));
+    property <length> card-width: root.card-layout ? CardLayout.card-width(self.width, self.columns) : floor(min(CardLayout.max-width * root.scale, (self.width - (self.columns - 1) * CardLayout.gap) / self.columns) / 1px) * 1px;
+    property <length> pitch: self.card-width + (root.card-layout ? CardLayout.spacing(self.width, self.columns) : CardLayout.gap);
     property <length> card-height: self.card-width * 9 / 16 + 12px + 64px;
     height: ceil(root.tiles.length / self.columns) * (self.card-height + 20px);
     for tile[i] in root.tiles: FolderCard {

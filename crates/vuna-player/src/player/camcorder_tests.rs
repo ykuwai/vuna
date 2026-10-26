@@ -5,78 +5,26 @@
 
 use super::*;
 use crate::Frame;
+use crate::test_support::{grab_retrying, headless, open_paused, testdata, wait_until};
 use std::path::PathBuf;
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const AVCHD: &str = "PRIVATE/AVCHD/BDMV/STREAM/00001.MTS";
 const INTERLACED: [&str; 4] = [AVCHD, "hdv.m2t", "dv.dv", "MOD/MOV001.MOD"];
 
 fn clip(name: &str) -> Option<PathBuf> {
-    crate::test_data::testdata(&format!("camcorder/{name}"))
-}
-
-/// A player that draws nowhere. `deinterlace` false is the player as it was before D-080.
-fn headless_player(deinterlace: bool) -> Player {
-    let player = Player::with_deinterlace(|| {}, deinterlace).expect("create player");
-    let mpv = player.mpv();
-    mpv.set_property("vo", "null").expect("vo=null");
-    mpv.set_property("ao", "null").expect("ao=null");
-    mpv.set_property("hwdec", "no").expect("hwdec=no");
-    player.renderer_attached();
-    player
-}
-
-fn wait_until(check: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < deadline {
-        if check() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    false
+    testdata(&format!("camcorder/{name}"))
 }
 
 /// Opens `path` paused at its start and grabs the frame shown there, as the app does when it
 /// copies a scene to the clipboard.
 fn grab_first_frame(player: &Player, path: &Path) -> Frame {
-    player.open_with(
-        path,
-        OpenOptions {
-            paused: true,
-            ..OpenOptions::default()
-        },
-    );
-    let sized = || {
-        player
-            .mpv()
-            .get_property::<i64>("video-params/w")
-            .is_ok_and(|w| w > 0)
-    };
-    assert!(
-        wait_until(|| player.state().paused && sized()),
-        "no picture"
-    );
+    open_paused(player, path, None);
     // Let the deinterlacer, when it switches on, redo the frame.
     std::thread::sleep(Duration::from_millis(500));
-    let mut last = String::new();
-    for _ in 0..20 {
-        let (tx, rx) = mpsc::channel();
-        player.grab_frame(move |f| {
-            let _ = tx.send(f);
-        });
-        match rx.recv_timeout(Duration::from_secs(10)) {
-            Ok(Ok(frame)) => {
-                dump(&frame);
-                return frame;
-            }
-            Ok(Err(e)) => last = e.to_string(),
-            Err(e) => last = e.to_string(),
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    panic!("the grab never worked: {last}");
+    let frame = grab_retrying(player);
+    dump(&frame);
+    frame
 }
 
 /// Writes the frame as a PPM into `$VUNA_THUMB_DUMP_DIR` (when set), for looking at.
@@ -120,8 +68,8 @@ fn combed_pixels(frame: &Frame) -> usize {
 fn interlaced_clips_are_deinterlaced() {
     for name in INTERLACED {
         let Some(path) = clip(name) else { continue };
-        let raw = combed_pixels(&grab_first_frame(&headless_player(false), &path));
-        let clean = combed_pixels(&grab_first_frame(&headless_player(true), &path));
+        let raw = combed_pixels(&grab_first_frame(&headless(false), &path));
+        let clean = combed_pixels(&grab_first_frame(&headless(true), &path));
         eprintln!("{name}: combed pixels without {raw}, with deinterlacing {clean}");
         assert!(raw > 1000, "{name}: the clip should show combing ({raw})");
         assert!(
@@ -138,8 +86,8 @@ fn progressive_clips_are_not_touched() {
     let (Some(progressive), Some(interlaced)) = (clip("xavc-s.mp4"), clip(AVCHD)) else {
         return;
     };
-    let off = grab_first_frame(&headless_player(false), &progressive);
-    let player = headless_player(true);
+    let off = grab_first_frame(&headless(false), &progressive);
+    let player = headless(true);
     let on = grab_first_frame(&player, &progressive);
     assert_eq!((on.width, on.height), (off.width, off.height));
     assert!(
@@ -164,7 +112,7 @@ fn progressive_clips_are_not_touched() {
 fn camcorder_clips_play_and_seek_with_audio() {
     for name in [AVCHD, "hdv.m2t", "dv.dv", "xavc-s.mp4", "MOD/MOV001.MOD"] {
         let Some(path) = clip(name) else { continue };
-        let player = headless_player(true);
+        let player = headless(true);
         player.apply(PlayerCommand::Open {
             path: path.clone(),
             start: None,

@@ -51,6 +51,10 @@ pub struct StreamInfo {
     pub color_range: Option<String>,
     /// Display matrix rotation in degrees as ffprobe reports it (counter clockwise).
     pub rotation: Option<f64>,
+    /// The display matrix mirrors the picture (its determinant is negative): ffprobe's
+    /// `rotation` is then that of the matrix read as if it did not (see `mask::Picture`).
+    #[serde(default)]
+    pub mirrored: bool,
     /// A Dolby Vision configuration record is present.
     pub dolby_vision: bool,
     pub sample_rate: Option<u32>,
@@ -61,6 +65,15 @@ pub struct StreamInfo {
     pub default: bool,
     /// A cover picture shown as a video stream (never a real video).
     pub attached_pic: bool,
+}
+
+impl StreamInfo {
+    /// 10 bit samples (`yuv420p10le` and the like).
+    pub fn is_ten_bit(&self) -> bool {
+        self.pix_fmt
+            .as_deref()
+            .is_some_and(|p| p.contains("10le") || p.contains("10be"))
+    }
 }
 
 /// One compressed packet.
@@ -77,6 +90,32 @@ pub struct Packet {
     pub size: u32,
     /// A keyframe (the `K` flag).
     pub key: bool,
+}
+
+impl Packet {
+    /// When it is shown (its pts, else its dts), stream ticks; `None` when neither is known.
+    pub fn time(&self) -> Option<i64> {
+        [self.pts, self.dts].into_iter().find(|&t| t != NO_TS)
+    }
+
+    /// When it is decoded (its dts, else its pts).
+    pub fn decode_time(&self) -> Option<i64> {
+        [self.dts, self.pts].into_iter().find(|&t| t != NO_TS)
+    }
+}
+
+/// The median of the positive steps between sorted times (the lower one of an even count).
+pub(crate) fn median_gap(sorted: &[i64]) -> Option<i64> {
+    let mut gaps: Vec<i64> = sorted
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .filter(|g| *g > 0)
+        .collect();
+    if gaps.is_empty() {
+        return None;
+    }
+    let mid = (gaps.len() - 1) / 2;
+    Some(*gaps.select_nth_unstable(mid).1)
 }
 
 /// A chapter in media seconds.
@@ -114,6 +153,13 @@ pub struct MediaIndex {
 }
 
 impl MediaIndex {
+    /// Whether the file says where it was recorded (a container tag with a place in it).
+    pub fn has_location(&self) -> bool {
+        self.tags
+            .iter()
+            .any(|(k, v)| !v.trim().is_empty() && crate::ffmpeg::is_location_tag(k))
+    }
+
     /// Builds the index from
     /// - `show_json`: `ffprobe -v error -show_format -show_streams -show_chapters -of json FILE`
     /// - `packets`: `ffprobe -v error -show_entries packet=stream_index,pts,dts,duration,size,pos,flags -of compact=p=0 FILE`,
@@ -173,13 +219,9 @@ impl MediaIndex {
     /// packet without a duration counts as long as the gap before it.
     pub fn presentation_end(&self, stream: usize) -> Option<i64> {
         let pk = self.packets.get(stream)?;
-        let ts = |p: &Packet| if p.pts != NO_TS { p.pts } else { p.dts };
         let mut best: Option<(i64, usize)> = None;
         for (i, p) in pk.iter().enumerate() {
-            let t = ts(p);
-            if t == NO_TS {
-                continue;
-            }
+            let Some(t) = p.time() else { continue };
             let end = t.saturating_add(p.duration.max(0));
             if best.is_none_or(|(b, _)| end > b) {
                 best = Some((end, i));
@@ -189,8 +231,12 @@ impl MediaIndex {
         if pk[i].duration > 0 {
             return Some(end);
         }
-        let last = ts(&pk[i]);
-        let before = pk.iter().map(ts).filter(|&t| t != NO_TS && t < last).max();
+        let last = pk[i].time()?;
+        let before = pk
+            .iter()
+            .filter_map(Packet::time)
+            .filter(|&t| t < last)
+            .max();
         Some(end.saturating_add(before.map_or(0, |b| last - b)))
     }
 
@@ -221,10 +267,8 @@ impl MediaIndex {
         let mut out: Vec<f64> = self.packets[v]
             .iter()
             .filter(|p| p.key)
-            .filter_map(|p| {
-                let t = if p.pts != NO_TS { p.pts } else { p.dts };
-                (t != NO_TS).then(|| self.media_secs(v, t))
-            })
+            .filter_map(Packet::time)
+            .map(|t| self.media_secs(v, t))
             .collect();
         out.sort_by(f64::total_cmp);
         out.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
@@ -236,26 +280,9 @@ impl MediaIndex {
     pub fn frame_duration(&self) -> Option<f64> {
         let v = self.main_video()?;
         let tb = self.streams[v].time_base?;
-        let mut pts: Vec<i64> = self.packets[v]
-            .iter()
-            .map(|p| if p.pts != NO_TS { p.pts } else { p.dts })
-            .filter(|t| *t != NO_TS)
-            .collect();
-        if pts.len() < 2 {
-            return None;
-        }
+        let mut pts: Vec<i64> = self.packets[v].iter().filter_map(Packet::time).collect();
         pts.sort_unstable();
-        let mut gaps: Vec<i64> = pts
-            .windows(2)
-            .map(|w| w[1] - w[0])
-            .filter(|g| *g > 0)
-            .collect();
-        if gaps.is_empty() {
-            return None;
-        }
-        let mid = (gaps.len() - 1) / 2;
-        let (_, m, _) = gaps.select_nth_unstable(mid);
-        Some(tb.secs(*m))
+        Some(tb.secs(median_gap(&pts)?))
     }
 }
 
@@ -350,6 +377,9 @@ fn parse_stream(s: &Value, pos: usize) -> StreamInfo {
             if let Some(r) = sd.get("rotation").and_then(num) {
                 info.rotation = Some(r);
             }
+            if let Some(m) = sd.get("displaymatrix").and_then(Value::as_str) {
+                info.mirrored = matrix_mirrors(m);
+            }
             if sd
                 .get("side_data_type")
                 .and_then(Value::as_str)
@@ -360,6 +390,17 @@ fn parse_stream(s: &Value, pos: usize) -> StreamInfo {
         }
     }
     info
+}
+
+/// Whether ffprobe's printed display matrix (nine numbers, each row after an `0000000N:`
+/// label) mirrors the picture: the determinant of its upper left 2x2 part is negative.
+fn matrix_mirrors(text: &str) -> bool {
+    let v: Vec<f64> = text
+        .split_whitespace()
+        .filter(|t| !t.ends_with(':'))
+        .filter_map(|t| t.parse::<f64>().ok())
+        .collect();
+    v.len() >= 5 && v[0] * v[4] - v[1] * v[3] < 0.0
 }
 
 fn parse_packets(streams: &[StreamInfo], text: &str) -> Vec<Vec<Packet>> {
@@ -462,6 +503,15 @@ stream_index=9|pts=1|dts=1|duration=1|size=1|pos=1|flags=K
         assert_eq!(ix.bit_rate, Some(987_654));
         assert_eq!(ix.tags[0].0, "creation_time");
         assert_eq!(ix.tags[1], ("title".to_string(), "T".to_string()));
+        assert!(!ix.has_location(), "no place in these tags");
+        let mut placed = ix.clone();
+        placed.tags.push((
+            "com.apple.quicktime.location.ISO6709".into(),
+            "+35.6+139.7/".into(),
+        ));
+        assert!(placed.has_location());
+        placed.tags.last_mut().unwrap().1 = " ".into();
+        assert!(!placed.has_location(), "an empty place is none");
         assert_eq!(ix.streams.len(), 5);
         let v = &ix.streams[0];
         assert_eq!(v.kind, Some(StreamKind::Video));
@@ -472,6 +522,7 @@ stream_index=9|pts=1|dts=1|duration=1|size=1|pos=1|flags=K
         assert_eq!(v.has_b_frames, 2);
         assert_eq!(v.avg_frame_rate, Some((30000, 1001)));
         assert_eq!(v.rotation, Some(-90.0));
+        assert!(!v.mirrored);
         assert!(!v.dolby_vision);
         assert!(v.default && !v.attached_pic);
         assert_eq!(v.title.as_deref(), Some("Main"));
@@ -545,5 +596,14 @@ stream_index=9|pts=1|dts=1|duration=1|size=1|pos=1|flags=K
         assert_eq!(ix.start_secs, 0.0);
         assert_eq!(ix.frame_duration(), None);
         assert!(ix.keyframes().is_empty());
+    }
+
+    #[test]
+    fn a_mirroring_display_matrix_is_noticed() {
+        let hflip = "\n00000000:       -65536           0           0\n00000001:            0       65536           0\n00000002:            0           0  1073741824\n";
+        let turned = "\n00000000:            0       65536           0\n00000001:       -65536           0           0\n00000002:            0           0  1073741824\n";
+        assert!(matrix_mirrors(hflip));
+        assert!(!matrix_mirrors(turned));
+        assert!(!matrix_mirrors(""));
     }
 }

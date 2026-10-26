@@ -9,6 +9,18 @@ pub struct RgbaImage {
 }
 
 impl RgbaImage {
+    /// A picture whose pixel (x, y) is [x, y, 7, 255], so every position is identifiable.
+    #[cfg(test)]
+    pub(crate) fn coords(w: u32, h: u32) -> RgbaImage {
+        let mut rgba = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                rgba.extend_from_slice(&[x as u8, y as u8, 7, 255]);
+            }
+        }
+        RgbaImage::new(w, h, rgba).unwrap()
+    }
+
     /// `None` when the buffer does not match the size or the size is zero.
     pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Option<Self> {
         let ok = width > 0

@@ -20,20 +20,28 @@
 //! object that kills it when vuna exits, however it exits.
 
 mod command;
+mod fx;
+
+pub(crate) use command::is_location_tag;
 mod locate;
+mod mix;
 mod run;
+mod script;
 mod smart;
+mod still;
 mod verify;
+mod waveform;
 
 pub use command::{bsf_chain, fast_args};
-pub use locate::Caps;
+pub use locate::{Caps, ScriptStyle};
+pub use still::RgbFrame;
 // The runners (cancel, progress, last stderr lines, child killed with vuna) are shared with
 // vuna-cast, which probes and remuxes with the same ffmpeg.
-pub use run::{command, run_capture, run_ffmpeg};
+pub use run::{command, run_capture, run_ffmpeg, run_stream};
 pub use verify::verify;
 
 use crate::backend::{
-    Backend, CancelFlag, ExportError, ExportRequest, ExportResult, Progress, Stage,
+    Backend, CancelFlag, ExportError, ExportOptions, ExportRequest, ExportResult, Progress, Stage,
 };
 use crate::index::{Chapter, MediaIndex};
 use crate::leftovers::TempLedger;
@@ -72,7 +80,7 @@ impl Ffmpeg {
         exe_dir: Option<&Path>,
         path_var: Option<&std::ffi::OsStr>,
     ) -> Result<Ffmpeg, ExportError> {
-        locate::locate_with(configured, exe_dir, path_var)
+        locate::locate_with(configured, exe_dir, path_var, &[])
     }
 }
 
@@ -104,6 +112,33 @@ impl TempFiles {
         self.ledger.record(&path);
         self.noted.push(path);
     }
+
+    /// Writes `text` to a new file in the system's temporary folder ([`scratch_path`]).
+    fn write(&mut self, what: &str, ext: &str, text: &str) -> Result<PathBuf, ExportError> {
+        let path = scratch_path(what, ext);
+        self.add(path.clone());
+        fs::write(&path, text).map_err(|e| io_error("write", &path, e))?;
+        Ok(path)
+    }
+}
+
+/// A new name in the system's temporary folder: `vuna-<what>-<pid>-<n>.<ext>`.
+pub(super) fn scratch_path(what: &str, ext: &str) -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("vuna-{what}-{}-{n}.{ext}", std::process::id()))
+}
+
+/// Appends `items` to an argument list.
+pub(super) fn push(args: &mut Vec<OsString>, items: &[&str]) {
+    args.extend(items.iter().map(OsString::from));
+}
+
+/// An ffprobe argument list: `items`, then `path`.
+pub(super) fn probe_args(items: &[&str], path: &Path) -> Vec<OsString> {
+    let mut args = Vec::new();
+    push(&mut args, items);
+    args.push(path.into());
+    args
 }
 
 impl Drop for TempFiles {
@@ -151,7 +186,7 @@ fn ffmetadata(chapters: &[Chapter]) -> String {
 /// Bytes available to this user on the file system of `dir`, `None` when unknown.
 #[cfg(unix)]
 #[allow(clippy::unnecessary_cast)]
-fn free_space(dir: &Path) -> Option<u64> {
+pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
     // SAFETY: `path` is a valid C string and `st` is a plain struct that statvfs fills in.
@@ -166,7 +201,7 @@ fn free_space(dir: &Path) -> Option<u64> {
 }
 
 #[cfg(windows)]
-fn free_space(dir: &Path) -> Option<u64> {
+pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let wide: Vec<u16> = dir
@@ -183,7 +218,7 @@ fn free_space(dir: &Path) -> Option<u64> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn free_space(_dir: &Path) -> Option<u64> {
+pub(crate) fn free_space(_dir: &Path) -> Option<u64> {
     None
 }
 
@@ -221,13 +256,11 @@ impl Backend for Ffmpeg {
         match precision {
             Precision::Fast => Ok(()),
             Precision::Exact => {
-                let tenbit_hevc = info.codec == "hevc"
-                    && info.pix_fmt.as_deref().is_some_and(|p| p.contains("10le"));
-                if tenbit_hevc {
+                if info.codec == "hevc" && info.is_ten_bit() {
                     if !self.caps.libx265 {
                         return Err("this ffmpeg has no libx265 encoder".into());
                     }
-                } else if !self.caps.libx264 {
+                } else if !self.caps.libx264 && !self.caps.h264_videotoolbox {
                     return Err("this ffmpeg has no libx264 encoder".into());
                 }
                 if !self.caps.aac {
@@ -245,9 +278,17 @@ impl Backend for Ffmpeg {
         progress: &mut dyn FnMut(Progress),
         cancel: &CancelFlag,
     ) -> Result<ExportResult, ExportError> {
+        self.export_with(request, &ExportOptions::default(), progress, cancel)
+    }
+
+    fn export_with(
+        &self,
+        request: &ExportRequest,
+        options: &ExportOptions,
+        progress: &mut dyn FnMut(Progress),
+        cancel: &CancelFlag,
+    ) -> Result<ExportResult, ExportError> {
         let started = Instant::now();
-        let plan = &request.plan;
-        let index = &*request.index;
         // The bar never goes back: ffmpeg's output time can step back a little at the end of a
         // piece, and a run that has just reported its end is followed by the next one's start.
         let mut highest = 0.0_f64;
@@ -262,13 +303,8 @@ impl Backend for Ffmpeg {
         if cancel.is_cancelled() {
             return Err(ExportError::Cancelled);
         }
-        self.supports(plan.precision, index)
-            .map_err(ExportError::Unsupported)?;
-
-        let container: Container = match plan.precision {
-            Precision::Exact => command::exact_container(&request.source, index, &self.caps),
-            _ => naming::container_for(&request.source, &index.format_name),
-        };
+        let (container, request) = self.ready(request, cancel)?;
+        let plan = &request.plan;
         let dir = request
             .dest_dir
             .clone()
@@ -278,13 +314,20 @@ impl Backend for Ffmpeg {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "video".into());
-        let first_name = naming::cut_file_name(&stem, &container.extension, 1);
 
         // Everything made from here on is removed when `files` goes out of scope.
         let mut files = TempFiles::new(request.temps.clone());
+        let named = request
+            .dest_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty());
+        let first_name = match named {
+            Some(n) => naming::named_file(n, &container.extension, 1),
+            None => naming::cut_file_name(&stem, &container.extension, 1),
+        };
         let tmp = match vuna_edit::create_temp_file(&dir, &first_name) {
-            Ok((path, file)) => {
-                drop(file);
+            Ok((path, _)) => {
                 files.add_noted(path.clone());
                 path
             }
@@ -298,81 +341,31 @@ impl Backend for Ffmpeg {
             }
             Err(e) => return Err(io_error("create a temporary file in", &dir, e)),
         };
-
         let needed = (plan.estimated_bytes as f64 * 1.05) as u64 + (1 << 20);
         if let Some(available) = free_space(&dir)
             && available < needed
         {
             return Err(ExportError::NoSpace { needed, available });
         }
-
         let chapters = if plan.chapters.is_empty() {
             None
         } else {
-            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path =
-                std::env::temp_dir().join(format!("vuna-chapters-{}-{n}.txt", std::process::id()));
-            files.add(path.clone());
-            fs::write(&path, ffmetadata(&plan.chapters))
-                .map_err(|e| io_error("write", &path, e))?;
-            Some(path)
+            Some(files.write("chapters", "txt", &ffmetadata(&plan.chapters))?)
         };
 
         progress(Progress {
             stage: Stage::Copy,
             fraction: 0.0,
         });
-        match plan.precision {
-            Precision::Fast => {
-                let args = command::fast_args(
-                    plan,
-                    index,
-                    &request.source,
-                    &tmp,
-                    &container,
-                    chapters.as_deref(),
-                );
-                self.run(args, cancel, &mut |secs| {
-                    progress(Progress {
-                        stage: Stage::Copy,
-                        fraction: fraction(secs, plan),
-                    });
-                })?;
-            }
-            Precision::Exact => {
-                let args = command::exact_args(
-                    plan,
-                    index,
-                    &self.caps,
-                    &request.source,
-                    &tmp,
-                    &container,
-                    chapters.as_deref(),
-                )
-                .map_err(ExportError::Unsupported)?;
-                self.run(args, cancel, &mut |secs| {
-                    progress(Progress {
-                        stage: Stage::Encode { piece: 1, of: 1 },
-                        fraction: fraction(secs, plan),
-                    });
-                })?;
-            }
-            Precision::Smart => {
-                smart::run(
-                    self,
-                    &smart::Job {
-                        request,
-                        container: &container,
-                        dir: &dir,
-                        out: &tmp,
-                        chapters: chapters.as_deref(),
-                    },
-                    &mut files,
-                    progress,
-                    cancel,
-                )?;
-            }
-        }
+        let job = Cut {
+            request: &request,
+            container: &container,
+            dir: &dir,
+            out: &tmp,
+            chapters: chapters.as_deref(),
+            options,
+        };
+        self.write_cut(&job, &mut files, progress, cancel)?;
 
         progress(Progress {
             stage: Stage::Verify,
@@ -382,37 +375,146 @@ impl Backend for Ffmpeg {
         if cancel.is_cancelled() {
             return Err(ExportError::Cancelled);
         }
-
-        let mut published = None;
-        for n in 1..=9999 {
-            let dest = dir.join(naming::cut_file_name(&stem, &container.extension, n));
-            match vuna_edit::publish_new_file(&tmp, &dest) {
-                Ok(()) => {
-                    published = Some(dest);
-                    break;
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(io_error("publish", &dest, e)),
-            }
-        }
-        let Some(path) = published else {
-            return Err(ExportError::NoFreeName(dir));
-        };
-        let bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let path = publish(&tmp, &dir, &stem, named, &container.extension)?;
         progress(Progress {
             stage: Stage::Verify,
             fraction: 1.0,
         });
         Ok(ExportResult {
+            bytes: fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
             path,
-            bytes,
             elapsed: started.elapsed(),
             report,
         })
     }
 }
 
+/// What one export writes: the cut of `request` into `out` (a temporary file in `dir`).
+struct Cut<'a> {
+    request: &'a ExportRequest,
+    container: &'a Container,
+    dir: &'a Path,
+    out: &'a Path,
+    /// An ffmetadata file with the plan's chapters.
+    chapters: Option<&'a Path>,
+    options: &'a ExportOptions,
+}
+
+/// Publishes `tmp` in `dir` under the first free name of a cut of `stem` (or of the name the
+/// user gave, `named`).
+fn publish(
+    tmp: &Path,
+    dir: &Path,
+    stem: &str,
+    named: Option<&str>,
+    extension: &str,
+) -> Result<PathBuf, ExportError> {
+    for n in 1..=9999 {
+        let name = match named {
+            Some(named) => naming::named_file(named, extension, n),
+            None => naming::cut_file_name(stem, extension, n),
+        };
+        let dest = dir.join(name);
+        match vuna_edit::publish_new_file(tmp, &dest) {
+            Ok(()) => return Ok(dest),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(io_error("publish", &dest, e)),
+        }
+    }
+    Err(ExportError::NoFreeName(dir.to_path_buf()))
+}
+
 impl Ffmpeg {
+    /// Checks that this ffmpeg can export `request` (the precision, the new sound's encoder and
+    /// filters, the files of the sound and of the overlays), and the container it goes to. The
+    /// request comes back with the mix told which clip files are mono (read here: the planner
+    /// reads no files).
+    fn ready(
+        &self,
+        request: &ExportRequest,
+        cancel: &CancelFlag,
+    ) -> Result<(Container, ExportRequest), ExportError> {
+        let (plan, index) = (&request.plan, &*request.index);
+        self.supports(plan.precision, index)
+            .map_err(ExportError::Unsupported)?;
+        let container: Container = match plan.precision {
+            Precision::Exact => command::exact_container(&request.source, index, &self.caps),
+            _ => naming::container_for(&request.source, &index.format_name),
+        };
+        let mut request = request.clone();
+        if let Some(mix) = request.plan.audio_mix.as_mut() {
+            let (name, ok) = command::sound_encoder(&container, &self.caps);
+            if !ok {
+                return Err(ExportError::Unsupported(format!(
+                    "this ffmpeg has no {name} encoder for the new sound"
+                )));
+            }
+            self.check_mix(mix)?;
+            mix.mono_clips = self.mono_files(mix, cancel);
+            mix.fx_latency = self.fx_latency(mix, cancel);
+        }
+        if let Some(o) = plan.overlays.iter().find(|o| !o.file.is_file()) {
+            return Err(ExportError::OverlayMissing(o.file.clone()));
+        }
+        Ok((container, request))
+    }
+
+    /// Writes the cut into `job.out`: one run (fast and exact mode) or the smart mode's pieces
+    /// and join.
+    fn write_cut(
+        &self,
+        job: &Cut<'_>,
+        files: &mut TempFiles,
+        progress: &mut dyn FnMut(Progress),
+        cancel: &CancelFlag,
+    ) -> Result<(), ExportError> {
+        let request = job.request;
+        let (plan, index) = (&request.plan, &*request.index);
+        let (args, stage) = match plan.precision {
+            Precision::Smart => return smart::run(self, job, files, progress, cancel),
+            Precision::Fast if !plan.masks.is_empty() || !plan.overlays.is_empty() => {
+                // A copy draws nothing: masks and overlays come with a smart or exact plan
+                // (`plan_with_masks`); never export a fast plan that has them.
+                return Err(ExportError::Unsupported(
+                    "masks and videos over the picture need a smart or exact export".into(),
+                ));
+            }
+            Precision::Fast => (
+                command::fast_args(
+                    plan,
+                    index,
+                    &request.source,
+                    job.out,
+                    job.container,
+                    job.chapters,
+                ),
+                Stage::Copy,
+            ),
+            Precision::Exact => (
+                command::exact_args(
+                    plan,
+                    index,
+                    &self.caps,
+                    &request.source,
+                    job.out,
+                    job.container,
+                    job.chapters,
+                    job.options,
+                )
+                .map_err(ExportError::Unsupported)?,
+                Stage::Encode { piece: 1, of: 1 },
+            ),
+        };
+        let mut args = args;
+        command::output_options(&mut args, job.options);
+        self.run(args, cancel, &mut |secs| {
+            progress(Progress {
+                stage,
+                fraction: fraction(secs, plan),
+            });
+        })
+    }
+
     /// One ffmpeg run with the usual quiet and progress options.
     fn run(
         &self,
@@ -420,8 +522,21 @@ impl Ffmpeg {
         cancel: &CancelFlag,
         on_time: &mut dyn FnMut(f64),
     ) -> Result<(), ExportError> {
+        // Long graphs are read from files (the command line has a length limit).
+        let (args, _graphs) = script::with_graph_files(args, &self.caps)
+            .map_err(|e| io_error("write a filter graph in", &std::env::temp_dir(), e))?;
         let mut cmd = run::command(&self.ffmpeg);
-        cmd.args(command::base_args()).args(args);
+        // Quiet, no stdin, machine readable progress on stdout.
+        cmd.args([
+            "-hide_banner",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-nostats",
+            "-progress",
+            "pipe:1",
+        ])
+        .args(args);
         tracing::debug!(?cmd, "ffmpeg");
         run::run_ffmpeg(&mut cmd, cancel, on_time)
     }
@@ -479,9 +594,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ledger_file = dir.path().join("ledger.json");
         let ledger = TempLedger::new(ledger_file.clone());
-        let (tmp, file) = vuna_edit::create_temp_file(dir.path(), "clip cut.mp4").unwrap();
+        let (tmp, file) = vuna_edit::create_temp_file(dir.path(), "clip edit.mp4").unwrap();
         drop(file);
-        let published = dir.path().join("clip cut.mp4");
+        let published = dir.path().join("clip edit.mp4");
         {
             let mut t = TempFiles::new(ledger.clone());
             t.add_noted(tmp.clone());

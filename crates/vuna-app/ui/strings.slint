@@ -14,7 +14,22 @@ export global Strings {
     out property <string> export-failed: @tr("The export failed");
     // A tab whose video is being exported stays in its window until the export is over.
     out property <string> export-busy-move: @tr("A tab cannot be moved while its video is exported");
+    // The edit of a video that is being exported is not archived, forgotten or discarded until
+    // the export is over.
+    out property <string> export-busy-edit: @tr("This edit cannot be changed while its video is exported");
+    // The editor is closed (E, X) while its video is exported; Export while a take records.
+    out property <string> export-running-close: @tr("The video is being exported. Stop the export to close the editor");
+    out property <string> export-while-recording: @tr("Stop the recording to export");
+    // Another video is opened while the editor exports: it opens beside, the editor stays.
+    out property <string> export-busy-open: @tr("Another video is being exported. Edit this one when that export is over");
+    // The same video has its editor open in another window.
+    out property <string> edit-open-elsewhere: @tr("This video is being edited in another window");
+    // A video opened from the Video editing page did not start in time for its editor.
+    out property <string> edit-wait-gave-up: @tr("The video took too long to open. Press E to edit it");
+    // The player could not draw the masks (its video filter was refused).
+    out property <string> masks-not-shown: @tr("The preview cannot show the masks on this video. The export still draws them");
     out property <string> video-files: @tr("Videos");
+    out property <string> image-files: @tr("Images");
     out property <string> all-files: @tr("All files");
     out property <string> normal-speed: @tr("Normal");
     out property <string> folder-speed: @tr("Speed in this folder");
@@ -152,6 +167,7 @@ export global Strings {
     out property <string> name-reserved: @tr("That name is reserved by the system");
     out property <string> name-too-long: @tr("That name is too long");
     out property <string> rename-missing: @tr("The file is no longer there");
+    out property <string> folder-in-use: @tr("Close the videos open from this folder first");
     out property <string> rename-denied: @tr("You don't have permission to rename this file");
     out property <string> resume-from: @tr("Continue from");
     out property <string> queued: @tr("Added to queue");
@@ -164,6 +180,10 @@ export global Strings {
     out property <string> tab-history: @tr("History");
     out property <string> tab-duplicates: @tr("Duplicates");
     out property <string> tab-mixes: @tr("Mix lists");
+    out property <string> tab-video-edits: @tr("Video editing");
+    // The Video editing page: where an edit went when it was archived, and its way back.
+    out property <string> edit-archived: @tr("Moved to Archived, at the bottom of the list");
+    out property <string> edit-unarchived: @tr("Brought back to the list");
     out property <string> tab-favorite-videos: @tr("Favorite videos");
     out property <string> tab-favorite-scenes: @tr("Favorite scenes");
     out property <string> tab-favorites: @tr("Favorites");
@@ -241,6 +261,27 @@ export global Strings {
         return @tr("Added {} items to favorites", count);
     }
     // The note after "Remove from history" (see HistoryUndo), and after its undo.
+    // The video editor did not open: the saved edit cannot be read now, or is from a newer vuna.
+    public pure function edit-unreadable(why: string) -> string {
+        return @tr("The saved edit of this video cannot be opened ({0}). It was left as it is", why);
+    }
+    // The saved edit could not be used and was set aside under another name.
+    public pure function edit-set-aside(name: string) -> string {
+        return @tr("The saved edit could not be used. It was kept as {0}", name);
+    }
+    // After an export the original was moved to this folder (its edit with it), or could not be.
+    // The clipboard button of the Photos page.
+    out property <string> paste-nothing: @tr("The clipboard holds no picture and no path to a file");
+    out property <string> paste-not-media: @tr("The clipboard holds a path, but not to a picture or a video");
+    out property <string> paste-failed: @tr("The picture on the clipboard could not be shown");
+    out property <string> paste-shown: @tr("Showing the picture on the clipboard");
+    out property <string> edited-file-opened: @tr("Opened the edited file");
+    public pure function original-moved(dir: string) -> string {
+        return @tr("The original was moved to {0}, with its edit", dir);
+    }
+    public pure function original-not-moved(why: string) -> string {
+        return @tr("The original was not moved and is where it was ({0})", why);
+    }
     public pure function history-removed(count: int) -> string {
         return @tr("Removed {} from the history", count);
     }

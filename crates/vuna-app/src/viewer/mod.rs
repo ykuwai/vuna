@@ -127,7 +127,7 @@ fn worker(lanes: &'static [Lane]) {
             // A decoder that panics on a damaged file must not take the thread, or the app,
             // with it: the picture is reported as damaged.
             let out =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load::run(&key, &cancel)))
+                crate::crashlog::caught(std::panic::AssertUnwindSafe(|| load::run(&key, &cancel)))
                     .unwrap_or_else(|_| {
                         tracing::warn!("decoder panicked on {}", key.path.display());
                         Some(Output::Failed(load::Failure {

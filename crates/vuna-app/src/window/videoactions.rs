@@ -9,7 +9,7 @@ use crate::{AppWindow, VideoActions, VideoView};
 use slint::{ComponentHandle, SharedString};
 use std::cell::RefCell;
 use std::rc::Rc;
-use vuna_core::PlayerCommand;
+use vuna_core::{PlayerCommand, SeekTarget};
 
 /// The video the controls drive is the page layer's.
 fn page(a: &App) -> bool {
@@ -18,21 +18,31 @@ fn page(a: &App) -> bool {
 
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let v = ui.global::<VideoActions>();
-    on_ref!(app, v.on_toggle_pause, |a| if page(a) {
+    on!(app, v.on_toggle_pause, |a| if page(a) {
         a.overlay_video_toggle()
+    } else if a.video_editing() {
+        // The editor's play button is Space's: the result, with the edited sound.
+        a.video_edit_play_result()
     } else {
         a.apply(PlayerCommand::TogglePause)
     });
     on!(app, v.on_wheel, |a, delta, x, y, w, h| a
         .video_wheel(delta, x, y, w, h));
     on!(app, v.on_pan, |a, dx, dy, w, h| a.video_pan(dx, dy, w, h));
+    // While editing, the buttons beside play jump to the start and to the end (Home, End).
     on!(app, v.on_previous, |a| if page(a) {
         a.overlay_video_previous()
+    } else if a.video_editing() {
+        a.seek_to(SeekTarget::Absolute(0.0))
     } else {
         a.press_previous()
     });
     // The queue first, on a video in a layer too, as the key does.
-    on!(app, v.on_next, |a| crate::keys::next_video(a));
+    on!(app, v.on_next, |a| if !page(a) && a.video_editing() {
+        a.seek_to(SeekTarget::Percent(100.0))
+    } else {
+        crate::keys::next_video(a)
+    });
     on_ref!(app, v.on_toggle_mute, |a| if page(a) {
         a.overlay_video_mute()
     } else {
@@ -63,8 +73,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, v.on_toggle_list, |a, tab| a
         .overlay_video_toggle_list(tab));
     on!(app, v.on_open_list, |a, tab| a.overlay_video_open_list(tab));
-    on_ref!(app, v.on_pick_chapter, |a, index| a
-        .overlay_video_pick_chapter(index));
     on!(app, v.on_seek_hover, |a, p| if page(a) {
         a.overlay_video_seek_hover(p)
     } else {
@@ -130,7 +138,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on_ref!(app, v.on_settings_pick, |a, menu_page, index| if page(a) {
         a.overlay_video_settings_pick(menu_page, index)
     } else {
-        if let Some(menu_page) = SettingsPage::from_i32(menu_page) {
+        if SettingsPage::from_i32(menu_page) == Some(SettingsPage::HoldSpeed) {
+            crate::edit_host::set_hold_speed_index(index.max(0) as usize);
+        } else if let Some(menu_page) = SettingsPage::from_i32(menu_page) {
             for cmd in view::settings_commands(menu_page, index.max(0) as usize, a.state()) {
                 a.apply(cmd);
             }

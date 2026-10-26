@@ -4,7 +4,7 @@
 // Rust (`app/slideshow.rs`) runs the show and writes `SlideshowState`; the settings rows in
 // Settings, Photos read and change the same properties.
 
-import { Theme, Ease } from "theme.slint";
+import { Theme, Ease, KeyFocus } from "theme.slint";
 import { OverCheckRow } from "menuparts.slint";
 import { Strings } from "strings.slint";
 import { Icon, Icons } from "icons.slint";
@@ -66,7 +66,7 @@ component IntervalButton inherits Rectangle {
         text: @tr("{} s", SlideshowState.secs);
         color: Theme.over-time;
         font-size: Theme.font-label;
-        font-weight: 500;
+        font-weight: Theme.weight-medium;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -91,7 +91,6 @@ export component IntervalPlate inherits Rectangle {
     preferred-width: button.preferred-width + 8px;
     border-radius: self.height / 2;
     background: Theme.over-plate;
-    callback focus-keys;
 
     HorizontalLayout {
         padding-left: 4px;
@@ -100,7 +99,7 @@ export component IntervalPlate inherits Rectangle {
             open: SlideshowState.menu-open;
             clicked => {
                 SlideshowState.menu-open = !SlideshowState.menu-open;
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }
@@ -109,7 +108,6 @@ export component IntervalPlate inherits Rectangle {
 // The menu of intervals. The viewer places it above the plate, aligned with its right end (it is
 // not inside the bar, so that the pointer reaches it).
 export component IntervalMenu inherits Rectangle {
-    callback focus-keys;
     out property <bool> hovered: SlideshowState.menu-open && menu-ta.has-hover;
     width: 184px;
     height: content.preferred-height;
@@ -145,7 +143,7 @@ export component IntervalMenu inherits Rectangle {
             clicked => {
                 SlideshowState.pick-secs(s);
                 SlideshowState.menu-open = false;
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
     }

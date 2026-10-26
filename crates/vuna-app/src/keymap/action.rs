@@ -141,11 +141,11 @@ named_enum! {
         EditInvert = "edit-invert",
         EditStartHere = "edit-start-here",
         EditEndHere = "edit-end-here",
-        EditKeyframePrev = "edit-keyframe-prev",
-        EditKeyframeNext = "edit-keyframe-next",
+        EditPaste = "edit-paste",
         EditUndo = "edit-undo",
         EditRedo = "edit-redo",
         EditPreview = "edit-preview",
+        EditPlayOriginal = "edit-play-original",
     }
 }
 
@@ -348,11 +348,11 @@ impl Action {
             | A::EditInvert
             | A::EditStartHere
             | A::EditEndHere
-            | A::EditKeyframePrev
-            | A::EditKeyframeNext
+            | A::EditPaste
             | A::EditUndo
             | A::EditRedo
-            | A::EditPreview => Scope::Edit,
+            | A::EditPreview
+            | A::EditPlayOriginal => Scope::Edit,
             A::Fullscreen => Scope::Viewer,
             A::PhotoNext | A::PhotoPrev | A::PhotoFirst | A::PhotoLast => Scope::Sequence,
             A::PhotoZoomIn
@@ -497,11 +497,11 @@ impl Action {
             | A::EditInvert
             | A::EditStartHere
             | A::EditEndHere
-            | A::EditKeyframePrev
-            | A::EditKeyframeNext
+            | A::EditPaste
             | A::EditUndo
             | A::EditRedo
-            | A::EditPreview => Group::Edit,
+            | A::EditPreview
+            | A::EditPlayOriginal => Group::Edit,
             A::BookmarkAdd
             | A::FavoriteToggle
             | A::CopyFrame
@@ -707,12 +707,12 @@ impl Action {
             A::EditSplit => &["X"],
             A::EditStartHere => &["I"],
             A::EditEndHere => &["O"],
-            A::EditKeyframePrev => &["Shift+Left"],
-            A::EditKeyframeNext => &["Shift+Right"],
+            A::EditPaste => &["Mod+V"],
             A::EditUndo => &["Mod+Z"],
             A::EditRedo if mac => &["Mod+Shift+Z"],
             A::EditRedo => &["Mod+Shift+Z", "Mod+Y"],
             A::EditPreview => &["P"],
+            A::EditPlayOriginal => &["Shift+Space"],
             // Delete and Backspace are kept for text fields (`reserved`): the editor takes them
             // as fixed keys in `keys.rs`, and this action has none of its own by default.
             A::SpeedNormal | A::ShortcutsEdit | A::EditRemove | A::EditKeepOnly | A::EditInvert => {

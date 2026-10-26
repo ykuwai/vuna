@@ -152,6 +152,60 @@ export component SizeSlider inherits Rectangle {
     }
 }
 
+// The order's chip: it opens the sort menu under itself (`FolderSortOverlay`).
+export component SortChip inherits Chip {
+    focusable: true;
+    icon: Icons.sort;
+    selected: FilterState.folder-sort-open;
+    tip: @tr("Change the order");
+    clicked => {
+        FilterState.anchor-x = self.absolute-position.x;
+        FilterState.anchor-y = self.absolute-position.y;
+        FilterState.anchor-h = self.height;
+        FilterState.open = false;
+        FilterState.sort-open = false;
+        FilterState.folder-sort-open = !FilterState.folder-sort-open;
+        if !FilterState.folder-sort-open {
+            FilterState.closed();
+        }
+    }
+}
+
+// Smaller, the size of the thumbnails as a slider, larger; `keys` shows their keys in the tips.
+export component ThumbSize inherits HorizontalLayout {
+    in property <int> level;
+    in property <int> levels;
+    in property <bool> keys;
+    callback picked(int);
+    spacing: Theme.gap-s;
+    RoundIconButton {
+        icon: Icons.zoom-out;
+        tip: @tr("Smaller thumbnails");
+        key: root.keys ? KeyHints.zoom-out : "";
+        enabled: root.level > 0;
+        clicked => {
+            root.picked(root.level - 1);
+        }
+    }
+    SizeSlider {
+        level: root.level;
+        levels: root.levels;
+        label: @tr("Thumbnail size");
+        picked(l) => {
+            root.picked(l);
+        }
+    }
+    RoundIconButton {
+        icon: Icons.zoom-in;
+        tip: @tr("Larger thumbnails");
+        key: root.keys ? KeyHints.zoom-in : "";
+        enabled: root.level < root.levels - 1;
+        clicked => {
+            root.picked(root.level + 1);
+        }
+    }
+}
+
 export component FolderToolbar inherits Rectangle {
     // The kinds shown now (1 videos, 2 photos, 3 both) and the kinds the folder holds (the same
     // numbers; 0 until it is read). A kind the folder lacks has no chip, and with only one
@@ -161,11 +215,13 @@ export component FolderToolbar inherits Rectangle {
     // How many cards are listed, and the order (an index into home::FolderSort::ALL): `sort` is
     // what is in effect, `base-sort` the named order, which Shuffle replaces while it is on.
     in property <int> count;
+    // The subfolder tiles listed above the videos: the size of the tiles and the order of
+    // the tiles (by what is inside them) mean something for them as for the cards.
+    in property <int> folders;
     in property <int> sort;
     in property <int> base-sort;
     // The size of the thumbnails (a level, 0 the smallest) and the file names under photos.
     in property <int> thumb-level: 3;
-    in property <int> thumb-levels: 9;
     in property <bool> photo-names;
     // Whether the page lists the folders below too (D-132).
     in property <bool> include-subfolders;
@@ -178,8 +234,9 @@ export component FolderToolbar inherits Rectangle {
     callback set-thumb-level(int);
 
     property <bool> both: root.present == 3;
-    property <bool> sortable: root.count > 1;
-    property <bool> sizable: root.count > 0;
+    property <bool> shufflable: root.count > 1;
+    property <bool> sortable: root.count > 1 || root.folders > 1;
+    property <bool> sizable: root.count > 0 || root.folders > 0;
     // The toggle is for a folder that holds photos, on whichever chip: a toggle that came and went
     // with the chip would move the other groups of the row about.
     property <bool> names-shown: root.present >= 2;
@@ -241,27 +298,12 @@ export component FolderToolbar inherits Rectangle {
         width: min(self.preferred-width, root.width);
         height: root.row-h;
         spacing: Theme.gap-l;
-        if root.sortable: Chip {
-            focusable: true;
-            icon: Icons.sort;
+        if root.sortable: SortChip {
             // While Shuffle is on there is no order to name, or to point an arrow for.
             text: root.compact ? "" : root.sort == 5 ? @tr("Sort") : SortNames.order-label(root.base-sort);
             trailing-icon: root.sort == 5 ? @image-url("") : SortNames.ascending(root.base-sort) ? Icons.move-up : Icons.move-down;
-            selected: FilterState.folder-sort-open;
-            tip: @tr("Change the order");
-            clicked => {
-                FilterState.anchor-x = self.absolute-position.x;
-                FilterState.anchor-y = self.absolute-position.y;
-                FilterState.anchor-h = self.height;
-                FilterState.open = false;
-                FilterState.sort-open = false;
-                FilterState.folder-sort-open = !FilterState.folder-sort-open;
-                if !FilterState.folder-sort-open {
-                    FilterState.closed();
-                }
-            }
         }
-        if root.sortable: Chip {
+        if root.shufflable: Chip {
             focusable: true;
             icon: Icons.shuffle;
             text: root.compact ? "" : SortNames.label(5);
@@ -279,30 +321,13 @@ export component FolderToolbar inherits Rectangle {
         height: root.row-h;
         spacing: Theme.gap-s;
         ViewSwitch { }
-        if root.sizable: RoundIconButton {
-            icon: Icons.zoom-out;
-            tip: @tr("Smaller thumbnails");
-            key: root.kinds >= 2 ? KeyHints.zoom-out : "";
-            enabled: root.thumb-level > 0;
-            clicked => {
-                root.set-thumb-level(root.thumb-level - 1);
-            }
-        }
-        if root.sizable: SizeSlider {
+        if root.sizable: ThumbSize {
             level: root.thumb-level;
-            levels: root.thumb-levels;
-            label: @tr("Thumbnail size");
+            // The nine sizes of `photo::justified::SCALES`.
+            levels: 9;
+            keys: root.kinds >= 2;
             picked(l) => {
                 root.set-thumb-level(l);
-            }
-        }
-        if root.sizable: RoundIconButton {
-            icon: Icons.zoom-in;
-            tip: @tr("Larger thumbnails");
-            key: root.kinds >= 2 ? KeyHints.zoom-in : "";
-            enabled: root.thumb-level < root.thumb-levels - 1;
-            clicked => {
-                root.set-thumb-level(root.thumb-level + 1);
             }
         }
     }

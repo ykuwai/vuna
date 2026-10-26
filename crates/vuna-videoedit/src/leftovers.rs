@@ -189,23 +189,24 @@ fn judge(
     }
 }
 
-/// Whether the name of `path` is that of a temporary file made by process `pid`:
-/// `.NAME.vuna-tmp-PID-N` (see `vuna_edit::create_temp_file`).
+/// Whether the name of `path` is that of a temporary file made by process `pid`.
 fn is_temp_name_of(path: &Path, pid: u32) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    let Some((head, tail)) = name.rsplit_once(".vuna-tmp-") else {
-        return false;
-    };
-    let Some((p, n)) = tail.split_once('-') else {
-        return false;
-    };
-    head.len() > 1
-        && head.starts_with('.')
-        && p == pid.to_string()
-        && !n.is_empty()
-        && n.bytes().all(|b| b.is_ascii_digit())
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(temp_name)
+        .is_some_and(|(_, p)| p == pid)
+}
+
+/// `(NAME, PID)` of the name of a temporary file, `.NAME.vuna-tmp-PID-N` (see
+/// `vuna_edit::create_temp_file`).
+pub(crate) fn temp_name(name: &str) -> Option<(&str, u32)> {
+    let (head, tail) = name.rsplit_once(".vuna-tmp-")?;
+    let base = head.strip_prefix('.').filter(|b| !b.is_empty())?;
+    let (pid, n) = tail.split_once('-')?;
+    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((base, pid.parse().ok()?))
 }
 
 /// This process: its id and a number for this run of it.
@@ -226,7 +227,7 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Reads the ledger, changes it and writes it back, one thread of this process at a time. An
-/// unreadable ledger counts as empty. Writes go through a new file and a rename.
+/// unreadable ledger counts as empty. Written atomically.
 fn update(file: &Path, change: impl FnOnce(&mut Book)) {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = lock(&TURN);
@@ -258,19 +259,13 @@ fn write(file: &Path, book: &Book) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
-    let text = serde_json::to_string_pretty(book).map_err(io::Error::other)?;
-    let mut name = file.as_os_str().to_owned();
-    name.push(format!(".new-{}", std::process::id()));
-    let new = PathBuf::from(name);
-    fs::write(&new, text)?;
-    fs::rename(&new, file).inspect_err(|_| {
-        let _ = fs::remove_file(&new);
-    })
+    let text = serde_json::to_vec_pretty(book).map_err(io::Error::other)?;
+    vuna_edit::replace_file_atomic(file, &text)
 }
 
 /// Whether process `pid` runs. When in doubt, yes: nothing of a running process is removed.
 #[cfg(unix)]
-fn pid_alive(pid: u32) -> bool {
+pub(crate) fn pid_alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return true;
     };
@@ -283,7 +278,7 @@ fn pid_alive(pid: u32) -> bool {
 }
 
 #[cfg(windows)]
-fn pid_alive(pid: u32) -> bool {
+pub(crate) fn pid_alive(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, STILL_ACTIVE,
     };
@@ -305,7 +300,7 @@ fn pid_alive(pid: u32) -> bool {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn pid_alive(_pid: u32) -> bool {
+pub(crate) fn pid_alive(_pid: u32) -> bool {
     true
 }
 
@@ -317,7 +312,7 @@ mod tests {
     const DEAD: u32 = 999_001;
 
     fn temp(dir: &Path, pid: u32, n: u32) -> PathBuf {
-        dir.join(format!(".clip cut.mp4.vuna-tmp-{pid}-{n}"))
+        dir.join(format!(".clip edit.mp4.vuna-tmp-{pid}-{n}"))
     }
 
     fn book_of(file: &Path) -> Book {
@@ -350,12 +345,12 @@ mod tests {
         let d = Path::new("/videos");
         assert!(is_temp_name_of(&temp(d, 12, 0), 12));
         assert!(is_temp_name_of(
-            &d.join(".clip cut.mp4.part3.vuna-tmp-12-40"),
+            &d.join(".clip edit.mp4.part3.vuna-tmp-12-40"),
             12
         ));
         assert!(!is_temp_name_of(&temp(d, 12, 0), 13));
         assert!(!is_temp_name_of(&d.join("clip.mp4"), 12));
-        assert!(!is_temp_name_of(&d.join("clip cut.mp4.vuna-tmp-12-0"), 12));
+        assert!(!is_temp_name_of(&d.join("clip edit.mp4.vuna-tmp-12-0"), 12));
         assert!(!is_temp_name_of(&d.join(".vuna-tmp-12-0"), 12));
         assert!(!is_temp_name_of(&d.join(".a.vuna-tmp-12-"), 12));
         assert!(!is_temp_name_of(&d.join(".a.vuna-tmp-12-1x"), 12));

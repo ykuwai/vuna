@@ -224,6 +224,14 @@ mod tests {
     }
 
     #[test]
+    fn the_files_of_a_saved_edit_are_not_media() {
+        assert_eq!(kind("clip.mp4"), Some(MediaKind::Video));
+        assert_eq!(kind("clip.mp4.vuna-edit.json"), None);
+        assert_eq!(kind(".clip.mp4.vuna-edit.json.vuna-tmp-12-3"), None);
+        assert_eq!(kind("photo.jpg.vuna-edit.json"), None);
+    }
+
+    #[test]
     fn a_single_kind_folder_ignores_the_chip() {
         let (v, i, all) = (MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL);
         for chip in [v, i, all] {

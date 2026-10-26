@@ -8,6 +8,8 @@ pub struct OpenReady {
     path: PathBuf,
     media: Option<MediaId>,
     start: Option<f64>,
+    /// The video has a saved position: the corner says how it started and offers the other way.
+    offer: Option<vuna_core::ResumeCue>,
     bookmarks: Vec<Bookmark>,
     favorite_scenes: Vec<vuna_core::FavoriteScene>,
     /// Scene detection ran with the current rules (it is offered once per video).
@@ -206,6 +208,20 @@ impl App {
         background: bool,
     ) {
         let path = canonical(path);
+        // A menu's "Continue from" / "Play from the beginning" beats the saved position and
+        // the setting alike; so does any start the caller gave.
+        let start = self.start_override_for(&path).or(start);
+        let mode = self.resume_mode();
+        // The cue of the video that was open here, or of the one in front, is over. A video
+        // opened behind the one in front (autoplay in a background tab, a middle click) leaves
+        // that one's cue alone; a tab coming in front ends it in `sync_resume_offer`.
+        let into = match slot {
+            Slot::Tab(i) => self.tabs.get(i).map(|t| t.id),
+            Slot::Overlay => self.overlay_video.as_ref().map(|ov| ov.tab.id),
+        };
+        if super::resume::open_ends_cue(into, self.front_tab_id(), self.resume_offer_tab()) {
+            self.dismiss_resume_offer();
+        }
         let ui = self.ui.clone();
         let library = self.library.clone();
         let pending = self.pending_opens.clone();
@@ -239,9 +255,10 @@ impl App {
         let tab_id = tab.id;
         // A worker that cannot start would leave the tab "opening" for ever.
         let spawned = crate::spawn::named("vuna-open-prepare", move || {
-            let mut ready = prepare_open(tab_id, path, library.as_deref());
+            let mut ready = prepare_open(tab_id, path, library.as_deref(), mode);
             if start.is_some() {
                 ready.start = start;
+                ready.offer = None;
             }
             pending.locked().push(ready);
             notify::tick(&ui);
@@ -307,10 +324,12 @@ impl App {
                 tab.opening = None;
                 continue;
             }
+            let forced = matches!(pending_start, Some((id, _)) if id == tab.id);
             let start = match pending_start {
                 Some((id, t)) if id == tab.id => Some(t),
                 _ => r.start,
             };
+            let offered = r.offer.filter(|_| !forced && !tab.open_paused);
             tab.opening = None;
             tab.media = r.media;
             tab.bookmarks = r.bookmarks;
@@ -337,6 +356,11 @@ impl App {
                 });
             }
             let id = tab.id;
+            if let Some(cue) = offered
+                && in_front
+            {
+                self.offer_start_over(id, cue);
+            }
             if matches!(pending_start, Some((p, _)) if p == id) {
                 self.pending_start = None;
             }
@@ -368,12 +392,18 @@ impl App {
 }
 
 /// Worker-thread part of opening: fingerprint, remember the path, look up resume and bookmarks.
-fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenReady {
+fn prepare_open(
+    tab: TabId,
+    path: PathBuf,
+    library: Option<&Library>,
+    mode: vuna_core::ResumeMode,
+) -> OpenReady {
     let mut ready = OpenReady {
         tab,
         path,
         media: None,
         start: None,
+        offer: None,
         bookmarks: Vec::new(),
         favorite_scenes: Vec::new(),
         scenes_done: false,
@@ -401,11 +431,9 @@ fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenRea
     if let Err(e) = lib.remember_details(&id, &ready.path, &title, None) {
         tracing::warn!("remember_details: {e}");
     }
-    ready.start = lib
-        .playback(&id)
-        .ok()
-        .flatten()
-        .and_then(|rec| vuna_core::resume_position(&rec));
+    let plan = mode.plan(lib.playback(&id).ok().flatten().as_ref());
+    ready.start = plan.start;
+    ready.offer = plan.cue;
     ready.bookmarks = lib.bookmarks(&id).unwrap_or_default();
     ready.favorite_scenes = lib.favorite_scenes(&id).unwrap_or_default();
     ready.scenes_outdated = lib.scenes_outdated(&id).unwrap_or(false);

@@ -39,7 +39,18 @@ impl App {
 
     /// `k` / Space: play or pause, with the bezel icon.
     pub fn toggle_pause_with_bezel(&mut self) {
+        // A take is recording in the editor: the player is the take's, so Space and K end the
+        // take (as Esc and the stop button do) instead of pausing; no pause sign is flashed.
+        if self.video_editing() && self.video_edit_recording() {
+            self.video_edit_stop_recording();
+            return;
+        }
         self.flash_pause_toggle();
+        // The video editor plays the result: the removed parts skipped, the edited sound.
+        if self.video_editing() {
+            self.video_edit_key(crate::edit_host::EditKey::PlayResult);
+            return;
+        }
         self.video_apply(PlayerCommand::TogglePause);
     }
 
@@ -53,7 +64,12 @@ impl App {
         if secs > 0.0 && self.forward_key_at_end() {
             return;
         }
-        self.seek_to(SeekTarget::Relative(secs));
+        // In the editor the skips add up from where the last one was sent, not from where the
+        // player has got to (a press that comes before it is there would start from the same place).
+        match self.video_edit_skip_target(secs) {
+            Some(t) => self.seek_to(SeekTarget::Absolute(t)),
+            None => self.seek_to(SeekTarget::Relative(secs)),
+        }
         self.skip_cue(secs);
     }
 

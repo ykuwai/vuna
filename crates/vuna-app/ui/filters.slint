@@ -175,7 +175,7 @@ component ActiveChip inherits Rectangle {
             text: root.text;
             color: Theme.text;
             font-size: Theme.font-label;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -394,7 +394,7 @@ export component FilterBar inherits VerticalLayout {
                 text: @tr("Clear all conditions");
                 color: Theme.text-muted;
                 font-size: Theme.font-label;
-                font-weight: 500;
+                font-weight: Theme.weight-medium;
             }
             clear-fs := FocusScope {
                 key-pressed(e) => {

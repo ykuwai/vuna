@@ -90,6 +90,7 @@ export component FolderPage inherits VerticalLayout {
     callback set-kinds(int);
     callback toggle-photo-names;
     callback grid-viewport(length, length, length);
+    callback list-visible(int, int);
     callback open-subfolder(int);
     callback open-subfolder-new(int);
     callback subfolder-menu(int, length, length);
@@ -145,44 +146,12 @@ export component FolderPage inherits VerticalLayout {
     if !root.page-gone: VerticalLayout {
         spacing: Theme.gap-xl;
 
-        if root.page-folders.length > 0: SectionTitle {
-            text: @tr("Folders");
-        }
-        if FolderTools.list-view && root.page-folders.length > 0: FolderList {
-            tiles: root.page-folders;
-            thumb-level: root.thumb-level;
-            opacity: root.view-opacity;
-            open(i) => {
-                root.open-subfolder(i);
-            }
-            open-new(i) => {
-                root.open-subfolder-new(i);
-            }
-            menu(i, x, y) => {
-                root.subfolder-menu(i, x, y);
-            }
-        }
-        if !FolderTools.list-view && root.page-folders.length > 0: FolderGrid {
-            opacity: root.view-opacity;
-            tiles: root.page-folders;
-            open(i) => {
-                root.open-subfolder(i);
-            }
-            open-new(i) => {
-                root.open-subfolder-new(i);
-            }
-            menu(i, x, y) => {
-                root.subfolder-menu(i, x, y);
-            }
-        }
-        if root.page-folders.length > 0 && root.page-videos.length > 0: SectionTitle {
-            text: root.folder-kinds == 1 ? @tr("Videos") : root.folder-kinds == 2 ? @tr("Photos") : @tr("Videos and photos");
-        }
         // Which kinds, the order, the size of the thumbnails, and the grid/list switch.
         FolderToolbar {
             kinds: root.folder-kinds;
             present: root.folder-present;
             count: root.page-videos.length - root.page-hidden;
+            folders: root.page-folders.length;
             sort: root.folder-sort;
             base-sort: root.folder-base-sort;
             thumb-level: root.thumb-level;
@@ -218,6 +187,59 @@ export component FolderPage inherits VerticalLayout {
             font-size: Theme.font-label;
             wrap: word-wrap;
         }
+        if root.page-folders.length > 0: SectionTitle {
+            text: @tr("Folders");
+        }
+        if FolderTools.list-view && root.page-folders.length > 0: FolderList {
+            tiles: root.page-folders;
+            thumb-level: root.thumb-level;
+            sort-index: root.folder-base-sort;
+            header: root.page-videos.length - root.page-hidden == 0;
+            opacity: root.view-opacity;
+            open(i) => {
+                root.open-subfolder(i);
+            }
+            open-new(i) => {
+                root.open-subfolder-new(i);
+            }
+            menu(i, x, y) => {
+                root.subfolder-menu(i, x, y);
+            }
+        }
+        if !FolderTools.list-view && root.page-folders.length > 0: FolderGrid {
+            opacity: root.view-opacity;
+            tiles: root.page-folders;
+            thumb-level: root.thumb-level;
+            open(i) => {
+                root.open-subfolder(i);
+            }
+            open-new(i) => {
+                root.open-subfolder-new(i);
+            }
+            menu(i, x, y) => {
+                root.subfolder-menu(i, x, y);
+            }
+        }
+        // Folders the kinds chip hides: said with the folders, not under the files' title.
+        if root.hidden-tiles > 0: HorizontalLayout {
+            alignment: start;
+            spacing: Theme.gap-m;
+            Text {
+                text: root.hidden-tiles-kind == 1 ? @tr("Hiding {} folders of videos only", root.hidden-tiles) : @tr("Hiding {} folders of photos only", root.hidden-tiles);
+                color: Theme.text-muted;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+            }
+            LinkButton {
+                text: @tr("Show all");
+                clicked => {
+                    root.set-kinds(3);
+                }
+            }
+        }
+        if root.page-folders.length > 0 && root.page-videos.length > 0: SectionTitle {
+            text: root.folder-kinds == 1 ? @tr("Videos") : root.folder-kinds == 2 ? @tr("Photos") : @tr("Videos and photos");
+        }
         // A folder that shows only videos has photos in it: say so, once, quietly.
         if root.folder-kinds == 1 && root.photo-hint > 0 && root.page-videos.length > 0: HorizontalLayout {
             alignment: start;
@@ -235,28 +257,17 @@ export component FolderPage inherits VerticalLayout {
                 }
             }
         }
-        if root.hidden-tiles > 0: HorizontalLayout {
-            alignment: start;
-            spacing: Theme.gap-m;
-            Text {
-                text: root.hidden-tiles-kind == 1 ? @tr("Hiding {} folders of videos only", root.hidden-tiles) : @tr("Hiding {} folders of photos only", root.hidden-tiles);
-                color: Theme.text-muted;
-                font-size: Theme.font-label;
-                vertical-alignment: center;
-            }
-            LinkButton {
-                text: @tr("Show all");
-                clicked => {
-                    root.set-kinds(3);
-                }
-            }
-        }
         if FolderTools.list-view && root.page-videos.length - root.page-hidden > 0: DetailList {
             items: root.page-videos;
             count: root.page-videos.length - root.page-hidden;
             sort-index: root.folder-base-sort;
             opacity: root.view-opacity;
             thumb-level: root.thumb-level;
+            view-top: root.view-top;
+            view-height: root.view-height;
+            rows-seen(a, b) => {
+                root.list-visible(a, b);
+            }
             open(i) => {
                 root.open-page-video(i);
             }

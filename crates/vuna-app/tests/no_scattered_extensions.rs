@@ -19,6 +19,8 @@ const OTHER_ALLOWED: &[&str] = &[
     "xtask/src/testdata.rs",
     "xtask/src/testdata/",
     "crates/vuna-videoedit/src/naming.rs",
+    // The join writes one MP4 when the videos differ.
+    "crates/vuna-videoedit/src/join.rs",
     "crates/vuna-videoedit/src/ffmpeg/",
     "crates/vuna-cast/src/prepare.rs",
     "crates/vuna-cast/src/serve.rs",

@@ -1,92 +1,7 @@
 use super::*;
 use crate::index::StreamInfo;
 
-const VTB: TimeBase = TimeBase { num: 1, den: 30000 };
-const ATB: TimeBase = TimeBase { num: 1, den: 48000 };
-const FD: i64 = 1001;
-
-/// An H.264 like video: display order frames, key frames every `gop`, `nb` B frames
-/// between anchors, decode order with a B frame delay (negative dts like an MP4 edit list).
-struct V {
-    frames: usize,
-    gop: usize,
-    nb: usize,
-    open: bool,
-    off: i64,
-    vfr: bool,
-}
-
-impl V {
-    fn closed(frames: usize) -> V {
-        V {
-            frames,
-            gop: 30,
-            nb: 2,
-            open: false,
-            off: 0,
-            vfr: false,
-        }
-    }
-
-    fn pts(&self, d: usize) -> i64 {
-        let jitter = if self.vfr {
-            (((d * 37) % 11) as i64 - 5) * FD / 20
-        } else {
-            0
-        };
-        self.off + d as i64 * FD + jitter
-    }
-
-    fn packets(&self) -> Vec<Packet> {
-        let n = self.frames;
-        let anchor = |d: usize| {
-            d == n - 1
-                || if self.open {
-                    d.is_multiple_of(self.nb + 1)
-                } else {
-                    (d % self.gop).is_multiple_of(self.nb + 1) || d % self.gop == self.gop - 1
-                }
-        };
-        let mut order: Vec<usize> = Vec::new();
-        let mut prev: Option<usize> = None;
-        for a in (0..n).filter(|&d| anchor(d)) {
-            order.push(a);
-            if let Some(p) = prev {
-                order.extend(p + 1..a);
-            }
-            prev = Some(a);
-        }
-        let mut pos = 48;
-        order
-            .iter()
-            .enumerate()
-            .map(|(m, &d)| {
-                let size = if d.is_multiple_of(self.gop) {
-                    20000
-                } else if anchor(d) {
-                    8000
-                } else {
-                    2000
-                };
-                let next = if d + 1 < n {
-                    self.pts(d + 1)
-                } else {
-                    self.pts(d) + FD
-                };
-                let p = Packet {
-                    pts: self.pts(d),
-                    dts: self.off - self.nb as i64 * FD + m as i64 * FD,
-                    duration: next - self.pts(d),
-                    pos,
-                    size,
-                    key: d.is_multiple_of(self.gop),
-                };
-                pos += i64::from(size);
-                p
-            })
-            .collect()
-    }
-}
+use super::fixtures::{ATB, FD, V, VTB};
 
 #[derive(Clone, Copy, PartialEq)]
 enum PosMode {
@@ -378,43 +293,23 @@ fn a_file_that_starts_mid_gop_starts_at_packet_zero() {
             audio(1000, 1024, 0, PosMode::Real),
         )],
     );
-    for snap in [StartSnap::Before, StartSnap::After, StartSnap::Nearest] {
-        let o = PlanOptions {
-            start_snap: snap,
-            ..PlanOptions::default()
-        };
-        let p = plan(&ix, &[(0.0, 5.0), (9.0, 12.0)], &o).unwrap();
-        let r = &video_plan(&p).ranges[0];
-        assert_eq!((r.first, r.pts_floor, r.shift()), (0, None, 0));
-        assert_eq!(audio_plan(&p, 1).ranges[0].first, 0);
-    }
+    let p = plan(&ix, &[(0.0, 5.0), (9.0, 12.0)], &PlanOptions::default()).unwrap();
+    let r = &video_plan(&p).ranges[0];
+    assert_eq!((r.first, r.pts_floor, r.shift()), (0, None, 0));
+    assert_eq!(audio_plan(&p, 1).ranges[0].first, 0);
 }
 
 #[test]
-fn start_snap_modes() {
+fn a_start_between_keyframes_goes_to_the_keyframe_before() {
     let ix = std_index(600);
-    let start = |snap: StartSnap, a: f64| {
-        let o = PlanOptions {
-            start_snap: snap,
-            ..PlanOptions::default()
-        };
-        let p = plan(&ix, &[(a, 15.0)], &o).unwrap();
+    let start = |a: f64| {
+        let p = plan(&ix, &[(a, 15.0)], &PlanOptions::default()).unwrap();
         video_plan(&p).ranges[0].src_start / FD
     };
-    assert_eq!(start(StartSnap::Before, 5.5), 150);
-    assert_eq!(start(StartSnap::After, 5.5), 180);
-    assert_eq!(start(StartSnap::Nearest, 5.5), 150);
-    assert_eq!(start(StartSnap::Nearest, 5.7), 180);
-    assert_eq!(start(StartSnap::Before, 6.006), 180);
-    assert_eq!(start(StartSnap::After, 6.006), 180);
+    assert_eq!(start(5.5), 150);
+    assert_eq!(start(6.006), 180);
     // Before the first key frame is the start of the file.
-    assert_eq!(start(StartSnap::After, 0.0), 0);
-    // After snapping past the end of the range, the range is dropped.
-    let o = PlanOptions {
-        start_snap: StartSnap::After,
-        ..PlanOptions::default()
-    };
-    assert_eq!(plan(&ix, &[(5.5, 5.9)], &o), Err(PlanError::NothingKept));
+    assert_eq!(start(0.0), 0);
 }
 
 #[test]
@@ -684,6 +579,7 @@ fn smart_plan() {
         .map(|pc| match pc {
             VideoPiece::Encode { start, end, .. } => end - start,
             VideoPiece::Copy(r) => VTB.secs(r.src_end - r.src_start),
+            VideoPiece::Tail { secs, .. } => *secs,
         })
         .sum();
     assert!((total - 6.5).abs() < 0.02, "{total}");
@@ -698,6 +594,9 @@ fn smart_plan() {
                 out_start,
             } => (*out_start, end - start),
             VideoPiece::Copy(r) => (VTB.secs(r.out_start), VTB.secs(r.src_end - r.src_start)),
+            VideoPiece::Tail {
+                out_start, secs, ..
+            } => (*out_start, *secs),
         };
         assert!((o - at).abs() < 1e-3, "{o} vs {at}");
         at += len;
@@ -823,6 +722,8 @@ fn subtitles_follow_the_video() {
     assert!(s.ranges[0].end > s.ranges[0].first);
 }
 
+// A timing check: only meaningful in an optimised build (`cargo test --release`).
+#[cfg(not(debug_assertions))]
 #[test]
 fn planner_is_fast_on_a_million_packets() {
     let frames = 1_000_000;
@@ -849,4 +750,96 @@ fn planner_is_fast_on_a_million_packets() {
     if !cfg!(debug_assertions) {
         assert!(elapsed.as_secs_f64() < 1.0, "{elapsed:?}");
     }
+}
+
+fn with_take() -> PlanOptions {
+    use crate::audio::{AudioClip, ClipKind};
+    let mut t = AudioTimeline::default();
+    t.add(AudioClip::new(
+        "/takes/1.wav",
+        2.0,
+        5.0,
+        ClipKind::Recording,
+    ));
+    PlanOptions {
+        audio: Some(t),
+        ..PlanOptions::default()
+    }
+}
+
+#[test]
+fn a_changed_sound_is_mixed_and_the_picture_planned_as_before() {
+    let ix = std_index(30 * 60);
+    let keep = [(0.0, 20.0), (40.0, 60.0)];
+    let plain = fast(&ix, &keep);
+    let mixed = plan(&ix, &keep, &with_take()).unwrap();
+    // The picture: the same packets, the same shifts.
+    let video = |p: &ExportPlan| {
+        p.streams
+            .iter()
+            .find(|s| s.kind == StreamKind::Video)
+            .cloned()
+    };
+    assert_eq!(video(&plain), video(&mixed));
+    assert_eq!(mixed.precision, Precision::Fast);
+    // The sound: not copied, but still promised, and cut where the picture really is.
+    assert!(mixed.streams.iter().all(|s| s.kind != StreamKind::Audio));
+    assert_eq!(mixed.audio_streams, vec![1]);
+    let m = mixed.audio_mix.as_ref().unwrap();
+    assert_eq!(m.stream, Some(1));
+    let effective: Vec<(f64, f64)> = mixed.kept.iter().map(|k| k.effective).collect();
+    assert_eq!(m.cuts, effective);
+    assert_eq!(m.duration, ix.duration_secs);
+    assert!(mixed.seek_to.is_none());
+    // A little more to write and a moment more to make, still a fast export.
+    assert!(mixed.estimated_bytes > plain.estimated_bytes / 2);
+    let t = estimate_seconds(&mixed, &ix);
+    assert!(t > estimate_seconds(&plain, &ix) && t < 2.0, "{t}");
+}
+
+#[test]
+fn a_sound_only_change_keeps_the_whole_picture_as_it_is() {
+    let ix = std_index(30 * 20);
+    let p = plan(&ix, &[(0.0, ix.duration_secs)], &with_take()).unwrap();
+    assert!(p.identity);
+    assert_eq!(p.precision, Precision::Fast);
+    let m = p.audio_mix.as_ref().unwrap();
+    assert_eq!(m.cuts, vec![(0.0, ix.duration_secs)]);
+    // A muted take changes nothing: no mix.
+    let mut o = with_take();
+    o.audio.as_mut().unwrap().clips[0].muted = true;
+    assert!(
+        plan(&ix, &[(0.0, ix.duration_secs)], &o)
+            .unwrap()
+            .audio_mix
+            .is_none()
+    );
+}
+
+#[test]
+fn a_mix_takes_the_sound_format_of_the_source() {
+    let mut ix = std_index(300);
+    ix.streams[1].sample_rate = Some(44_100);
+    ix.streams[1].channels = Some(1);
+    ix.streams[1].channel_layout = Some("mono".into());
+    let m = plan(&ix, &[(0.0, 5.0)], &with_take())
+        .unwrap()
+        .audio_mix
+        .unwrap();
+    assert_eq!((m.rate, m.layout.as_str()), (44_100, "mono"));
+    ix.streams[1].sample_rate = Some(1);
+    ix.streams[1].channel_layout = None;
+    ix.streams[1].channels = Some(6);
+    let m = plan(&ix, &[(0.0, 5.0)], &with_take())
+        .unwrap()
+        .audio_mix
+        .unwrap();
+    assert_eq!((m.rate, m.layout.as_str()), (48_000, "stereo"));
+    // Without sound in the source the mix is a new stereo track.
+    let silent = index_of(V::closed(300).packets(), vec![]);
+    let p = plan(&silent, &[(0.0, 5.0)], &with_take()).unwrap();
+    assert!(p.audio_streams.is_empty());
+    assert_eq!(p.audio_mix.unwrap().stream, None);
+    let preview = preview_mix_to(&ix, &with_take().audio.unwrap(), 0.0);
+    assert_eq!(preview.cuts, vec![(0.0, ix.duration_secs)]);
 }

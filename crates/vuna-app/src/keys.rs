@@ -65,6 +65,14 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         }
         return true;
     }
+    // The sheet that joins picked videos does the same.
+    if app.join_showing() {
+        if modal_chord(text, ctrl, shift, alt, meta).is_some_and(|(c, _)| c.key == keymap::Key::Esc)
+        {
+            app.join_escape();
+        }
+        return true;
+    }
     if app.photo_editing() {
         return photo_edit_key(app, text, ctrl, shift, alt, meta);
     }
@@ -95,6 +103,21 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
                 && is_delete(text, shift)
             {
                 app.video_edit_key(EditKey::Remove);
+                return true;
+            }
+            // The video editor: [ and ] step through the motion points of the chosen mask or
+            // overlay while it moves (fixed keys, as the panel's arrows). Taken only from the
+            // minute seek they are by default, never from a key the user gave another action;
+            // with nothing moving chosen they seek as always.
+            if !ctrl
+                && !meta
+                && matches!(
+                    class,
+                    Class::Unhandled | Class::Act(Action::SeekBack60 | Action::SeekForward60)
+                )
+                && let Some(dir) = motion_step(text)
+                && app.video_edit_motion_key(dir)
+            {
                 return true;
             }
             // The duplicates page (D-069): its keys, and its dialog's, plain keys only.
@@ -218,6 +241,15 @@ fn is_enter(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool 
         .is_some_and(|c| c.key == keymap::Key::Enter && !c.mods.any())
 }
 
+/// `[` (-1) and `]` (1): the editor's previous and next motion point.
+fn motion_step(text: &str) -> Option<i32> {
+    match text {
+        "[" => Some(-1),
+        "]" => Some(1),
+        _ => None,
+    }
+}
+
 /// Delete or Backspace without modifiers.
 fn is_delete(text: &str, shift: bool) -> bool {
     keymap::KeyChord::from_event(text, false, shift, false, false, false).is_some_and(|c| {
@@ -233,7 +265,6 @@ fn scroll_page(app: &mut App, kind: ScrollKind) {
 
 /// Runs `action` as a menu item chosen with the pointer does: no key was pressed, so none of the
 /// key path's gates (the shortcut sheet waiting for a key, the palette) apply.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn run_action(app: &mut App, action: Action) {
     perform(app, action);
 }
@@ -292,6 +323,7 @@ fn ctx_from(f: Front) -> Ctx {
 
 /// Runs a player command on the video in front, wherever it plays.
 fn apply_in_front(app: &App, cmd: PlayerCommand) {
+    app.playback_moved(&cmd);
     if let Some(tab) = app.front_video() {
         tab.apply(cmd);
     }
@@ -359,6 +391,8 @@ fn perform(app: &mut App, action: Action) {
         A::SubtitlesToggle => app.toggle_subtitles_with_bezel(),
         A::BookmarkAdd => app.favorite_scene_with_bezel(),
         A::FavoriteToggle => app.toggle_favorite_current(),
+        // The video editor stays on its video: the next and previous videos wait until it closes.
+        A::NextVideo | A::PrevVideo if app.video_editing() => {}
         A::NextVideo => next_video(app),
         A::PrevVideo => previous_video(app),
         A::ChapterAdd => app.add_chapter_here(),
@@ -380,8 +414,23 @@ fn perform(app: &mut App, action: Action) {
         A::SubtitleBigger => apply_in_front(app, PlayerCommand::ScaleSubtitle(1.1)),
         A::SubtitleSmaller => apply_in_front(app, PlayerCommand::ScaleSubtitle(1.0 / 1.1)),
         A::AudioTrackNext => app.cycle_audio_with_bezel(),
-        A::FrameBack => apply_in_front(app, PlayerCommand::FrameStep { forward: false }),
-        A::FrameForward => apply_in_front(app, PlayerCommand::FrameStep { forward: true }),
+        // In the video editor the frame steps also end a preview (the editor's own step).
+        A::FrameBack if app.video_editing() => {
+            if !app.video_edit_hold_press(false) && !app.hold_play_press(false) {
+                app.video_edit_key(EditKey::FramePrev)
+            }
+        }
+        A::FrameForward if app.video_editing() => {
+            if !app.video_edit_hold_press(true) {
+                app.video_edit_key(EditKey::FrameNext)
+            }
+        }
+        A::FrameBack | A::FrameForward => {
+            let forward = action == A::FrameForward;
+            if !app.hold_play_press(forward) {
+                apply_in_front(app, PlayerCommand::FrameStep { forward });
+            }
+        }
         A::SpeedDown => app.step_speed_with_bezel(false),
         A::SpeedUp => app.step_speed_with_bezel(true),
         A::SpeedNormal => app.normal_speed_with_bezel(),
@@ -403,6 +452,10 @@ fn perform(app: &mut App, action: Action) {
         }
         // Text fields take their own Ctrl+C before it gets here. On a photo it copies the photo.
         A::CopyFrame => {
+            // In the video editor a chosen mask, zoom or overlay is copied instead.
+            if app.video_editing() && app.video_edit_copy_track() {
+                return;
+            }
             if ctx_of(app).has_media {
                 app.copy_frame();
             } else if app.viewer_front() {
@@ -496,11 +549,11 @@ fn perform(app: &mut App, action: Action) {
         A::EditInvert => app.video_edit_key(EditKey::Invert),
         A::EditStartHere => app.video_edit_key(EditKey::StartHere),
         A::EditEndHere => app.video_edit_key(EditKey::EndHere),
-        A::EditKeyframePrev => app.video_edit_key(EditKey::KeyframePrev),
-        A::EditKeyframeNext => app.video_edit_key(EditKey::KeyframeNext),
+        A::EditPaste => app.video_edit_paste(),
         A::EditUndo => app.video_edit_key(EditKey::Undo),
         A::EditRedo => app.video_edit_key(EditKey::Redo),
         A::EditPreview => app.video_edit_key(EditKey::Preview),
+        A::EditPlayOriginal => app.video_edit_key(EditKey::PlayOriginal),
         A::CopyPath => app.copy_current_path(),
         A::ThemeToggle => app.toggle_theme(),
         A::ReopenTab => app.reopen_closed_tab(),

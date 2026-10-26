@@ -1,17 +1,6 @@
 use super::*;
 use vuna_image::{Orientation, apply_orientation};
 
-/// A picture whose pixel (x, y) is [x, y, 7, 255].
-fn coords(w: u32, h: u32) -> RgbaImage {
-    let mut rgba = Vec::new();
-    for y in 0..h {
-        for x in 0..w {
-            rgba.extend_from_slice(&[x as u8, y as u8, 7, 255]);
-        }
-    }
-    RgbaImage::new(w, h, rgba).unwrap()
-}
-
 fn rendered(img: &RgbaImage, ops: &[EditOp]) -> RgbaImage {
     let r = Recipe::from_ops(ops, img.size());
     let region = RectF::from_rect(r.crop_rect(img.size()));
@@ -35,7 +24,7 @@ fn oriented(img: &RgbaImage, o: Orientation) -> RgbaImage {
 
 #[test]
 fn every_turn_and_flip_matches_the_exif_orientations() {
-    let img = coords(5, 3);
+    let img = RgbaImage::coords(5, 3);
     let h = EditOp::Flip {
         horizontal: true,
         vertical: false,
@@ -69,7 +58,7 @@ fn every_turn_and_flip_matches_the_exif_orientations() {
 
 #[test]
 fn a_crop_turns_and_flips_with_the_picture() {
-    let img = coords(10, 6);
+    let img = RgbaImage::coords(10, 6);
     let crop = EditOp::Crop {
         rect: Rect::new(2, 1, 4, 3),
         aspect_lock: AspectLock::Free,

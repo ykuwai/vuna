@@ -51,6 +51,9 @@ impl App {
             // A video held at its end by a seek never ends by itself (D-160): if mpv ran off
             // the end anyway it is put back, and neither the queue nor autoplay moves on.
             let held = super::endhold::recover_if_held(&self.tabs[i]);
+            // The editor open on the tab keeps its video where it ended: a take recorded over
+            // the end, and the edit, stay with it (mpv shows the last frame).
+            let held = held || self.video_edit_holds(self.tabs[i].id);
             // The tab's next video is looked for on a worker, so only whether to look is
             // decided here.
             let action = end_action(
@@ -151,6 +154,7 @@ impl App {
                 || t.opening.is_some()
                 || t.asleep()
                 || !self.autoplay_on()
+                || self.video_edit_holds(tab)
                 || super::devices::is_gone_path(&next)
             {
                 continue;

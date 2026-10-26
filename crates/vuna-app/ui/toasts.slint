@@ -54,6 +54,8 @@ export component Toasts inherits Rectangle {
     in property <length> left-shown;
     in property <length> panel-shown;
     in property <length> top-inset;
+    // The video editor's band under the picture: the bezel centres on the picture above it.
+    in property <length> bottom-inset;
     in property <bool> has-media;
     // Center "bezel" feedback after a shortcut; `bezel-seq` goes up for each new flash.
     in property <image> bezel-icon;
@@ -127,7 +129,7 @@ export component Toasts inherits Rectangle {
         // Only playback feedback has an icon; a plain note shows its text alone (App::note).
         visible: root.bezel-icon.width > 0;
         x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
-        y: root.top-inset + (root.height - root.top-inset - self.height) / 2;
+        y: root.top-inset + (root.height - root.top-inset - root.bottom-inset - self.height) / 2;
         width: 76px;
         height: 76px;
         border-radius: self.height / 2;
@@ -154,7 +156,7 @@ export component Toasts inherits Rectangle {
             text: root.bezel-text;
             color: Theme.over-fg;
             font-size: Theme.font-lead;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
         }
     }
     // ---- a video held at its end: the hint stays until the hold is over ----
@@ -203,7 +205,7 @@ export component Toasts inherits Rectangle {
             text: end-hint-label.shown;
             color: Theme.over-fg;
             font-size: Theme.font-lead;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
         }
     }
     changed end-ring-seq => {

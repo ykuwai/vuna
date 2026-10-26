@@ -11,7 +11,9 @@ mod budget;
 mod cast;
 mod chapter_thumbs;
 mod clipboard;
+mod cloud;
 mod codes;
+mod crashlog;
 mod dialog;
 mod dragout;
 mod dupes;
@@ -27,8 +29,11 @@ mod home;
 mod instance;
 mod keymap;
 mod keys;
+#[cfg(test)]
+mod lane_drag_tests;
 mod language;
 mod marks;
+mod mediakeys;
 mod mcp_host;
 mod menubar;
 mod mixes;
@@ -46,6 +51,7 @@ mod search;
 mod search_history;
 mod selection;
 mod shuffle;
+mod sidebar_layout;
 mod sidebar_width;
 mod spawn;
 mod surface;
@@ -173,6 +179,8 @@ fn adopt_desktop_cursor() {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // A panic of any mode, the MCP bridge's too, goes to the crash log.
+    crashlog::install();
     // Before anything else (logging to stdout, single-instance forwarding): `vuna mcp`.
     if std::env::args_os().nth(1).is_some_and(|a| a == "mcp") {
         return run_mcp_bridge();
@@ -310,6 +318,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Until the last window closes (see `windows::close`), or on macOS until Quit.
     slint::run_event_loop_until_quit()?;
+    edit_host::clean_at_quit();
     dupes::get().shutdown();
     watch::shutdown();
     windows::shutdown();

@@ -3,29 +3,19 @@
 //! when its clip is missing.
 
 use super::*;
+use crate::test_support::{headless, open_paused, testdata};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const FPS: f64 = 30.0;
 
 fn clip(name: &str) -> Option<PathBuf> {
-    crate::test_data::testdata(&format!("step/{name}"))
+    testdata(&format!("step/{name}"))
 }
 
 fn paused_at(path: &Path, start: f64) -> Player {
-    let player = Player::new(|| {}).expect("create player");
-    player.mpv().set_property("vo", "null").unwrap();
-    player.mpv().set_property("ao", "null").unwrap();
-    player.mpv().set_property("hwdec", "no").unwrap();
-    player.renderer_attached();
-    player.open_with(
-        path,
-        OpenOptions {
-            start: Some(start),
-            paused: true,
-            ..OpenOptions::default()
-        },
-    );
+    let player = headless(true);
+    open_paused(&player, path, Some(start));
     settle(&player, Duration::from_millis(800));
     player
 }

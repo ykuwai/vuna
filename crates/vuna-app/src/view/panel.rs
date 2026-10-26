@@ -534,7 +534,8 @@ pub(crate) fn settings_commands(
                 ]
             })
             .unwrap_or_default(),
-        SettingsPage::Main => Vec::new(),
+        // (The held period's speed is the editor's own setting, not the player's.)
+        SettingsPage::Main | SettingsPage::HoldSpeed => Vec::new(),
     }
 }
 

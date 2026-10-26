@@ -1,9 +1,16 @@
 //! One playback session: an mpv instance driven by [`PlayerCommand`]s, publishing [`PlayerState`].
 
+mod composite;
+mod hwhold;
+mod latest;
 mod props;
 mod steps;
+mod vf;
 
-use crate::Error;
+pub use composite::Composite;
+pub use vf::VideoFilterStatus;
+
+use crate::{Error, lock};
 use libmpv2::events::{Event, PropertyData};
 use libmpv2::{Format, Mpv};
 use props::{apply_property, lang_matches};
@@ -68,6 +75,14 @@ pub struct Player {
     mpv: Arc<Mpv>,
     shared: Arc<Shared>,
     events: Option<JoinHandle<()>>,
+    /// Applies the video editor's composites (`composite.rs`), started with the first one.
+    compositor: Mutex<Option<composite::Compositor>>,
+    /// Applies the video editor's video filters (`vf.rs`), started with the first one.
+    vf: Mutex<Option<vf::VfWorker>>,
+    /// Copy-back hardware decoding while a composite or a video filter is set (`hwhold.rs`).
+    hwdec_hold: hwhold::SharedHold,
+    /// The hold of filters set by [`Player::try_set_video_filter`].
+    vf_sync_hold: Mutex<hwhold::Holder>,
 }
 
 struct Shared {
@@ -113,6 +128,12 @@ struct LoadState {
     /// Between `start-file` and `file-loaded` (or the failure).
     loading: bool,
     failure: Option<LoadFailure>,
+    /// Counts the loads asked for; `started` is the count when the last `start-file` came, and
+    /// `settled` when the last file loaded or failed. The composite waits for `settled` to
+    /// reach `asked` before it looks at the tracks (those of the old file are gone then).
+    asked: u64,
+    started: u64,
+    settled: u64,
 }
 
 /// A video stopped just before its end by a seek.
@@ -141,7 +162,7 @@ impl Player {
     }
 
     /// As [`Player::new`]; `deinterlace` false never deinterlaces (tests compare the two).
-    fn with_deinterlace(
+    pub(crate) fn with_deinterlace(
         on_change: impl Fn() + Send + Sync + 'static,
         deinterlace: bool,
     ) -> Result<Self, Error> {
@@ -153,6 +174,8 @@ impl Player {
             init.set_property("osc", "no")?;
             init.set_property("ytdl", "no")?;
             init.set_property("config", "no")?;
+            // No scripts of the user's mpv folder, whatever it holds.
+            set_optional(&init, "load-scripts", "no");
             // Nice to have: a libmpv that rejects one of these still plays, so only warn.
             // `high-quality` is mpv 0.37's name for the deprecated `gpu-hq` alias.
             if let Err(e) = init.set_property("profile", "high-quality") {
@@ -207,11 +230,16 @@ impl Player {
                 .spawn(move || event_loop(&client, shared, deinterlace))
                 .map_err(|e| Error::Other(e.to_string()))?
         };
+        let hwdec_hold = hwhold::SharedHold::default();
         Ok(Player {
             commands: events_client,
+            vf_sync_hold: Mutex::new(hwhold::Holder::new(mpv.clone(), hwdec_hold.clone())),
             mpv,
             shared,
             events: Some(events),
+            compositor: Mutex::new(None),
+            vf: Mutex::new(None),
+            hwdec_hold,
         })
     }
 
@@ -242,7 +270,7 @@ impl Player {
     /// Called by the renderer once mpv can draw. Starts a waiting `Open`.
     pub(crate) fn renderer_attached(&self) {
         self.shared.renderer_attached.store(true, Ordering::SeqCst);
-        if let Some((path, options)) = self.shared.pending_open.lock().unwrap().take() {
+        if let Some((path, options)) = lock(&self.shared.pending_open).take() {
             self.load(&path, &options);
         }
     }
@@ -262,12 +290,12 @@ impl Player {
                 Ok(())
             }
             PlayerCommand::Play => {
-                self.shared.end_hold.lock().unwrap().take();
+                lock(&self.shared.end_hold).take();
                 self.set_flag_async("pause", false)
             }
             PlayerCommand::Pause => self.set_flag_async("pause", true),
             PlayerCommand::TogglePause => {
-                self.shared.end_hold.lock().unwrap().take();
+                lock(&self.shared.end_hold).take();
                 // Like YouTube: play from the start again when the video has ended.
                 if self.shared.state().eof {
                     let _ = self.command_async(&["seek", "0", "absolute"]);
@@ -279,12 +307,7 @@ impl Player {
             PlayerCommand::Stop => self.command_async(&["stop"]),
             PlayerCommand::Seek(target) => self.seek(target),
             PlayerCommand::FrameStep { forward } => {
-                let next = self
-                    .shared
-                    .steps
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .press(forward, Instant::now());
+                let next = lock(&self.shared.steps).press(forward, Instant::now());
                 match next {
                     Some(step) => issue_step(&self.commands, &self.shared, step),
                     None => {
@@ -353,12 +376,12 @@ impl Player {
     /// pointer is (one exact seek) until [`Player::scrub_end`], and plays on then if it was
     /// playing before. A video waiting at its end counts as playing if it was before the hold.
     pub fn scrub_begin(&self, seconds: f64) {
-        let held = self.shared.end_hold.lock().unwrap().take();
+        let held = lock(&self.shared.end_hold).take();
         let resume = {
             let st = self.shared.state();
             scrub_resume_decision(st.paused, st.eof, held.map(|h| h.was_playing))
         };
-        *self.shared.scrub_resume.lock().unwrap() = Some(resume);
+        *lock(&self.shared.scrub_resume) = Some(resume);
         let _ = self.set_flag_async("pause", true);
         if let Err(e) = self.seek(SeekTarget::Absolute(seconds)) {
             tracing::warn!("mpv command failed: {e}");
@@ -370,7 +393,7 @@ impl Player {
     /// seek ran into the end, which holds it (the hold remembers to play on when sought back).
     /// Without a press before it, it does nothing.
     pub fn scrub_end(&self, exact: Option<f64>) {
-        let Some(resume) = *self.shared.scrub_resume.lock().unwrap() else {
+        let Some(resume) = *lock(&self.shared.scrub_resume) else {
             return;
         };
         // Still marked as a gesture while seeking, so a hold made here remembers `resume`.
@@ -379,8 +402,8 @@ impl Player {
         {
             tracing::warn!("mpv command failed: {e}");
         }
-        self.shared.scrub_resume.lock().unwrap().take();
-        if resume && self.shared.end_hold.lock().unwrap().is_none() {
+        lock(&self.shared.scrub_resume).take();
+        if resume && lock(&self.shared.end_hold).is_none() {
             let _ = self.set_flag_async("pause", false);
         }
         (self.shared.on_change)();
@@ -388,7 +411,7 @@ impl Player {
 
     /// The video is held paused by a seek bar press that will play it on when let go.
     pub fn scrubbing_while_playing(&self) -> bool {
-        *self.shared.scrub_resume.lock().unwrap() == Some(true)
+        *lock(&self.shared.scrub_resume) == Some(true)
     }
 
     /// A seek by the user, a key or an assistant. One that would reach the end stops just before
@@ -404,9 +427,9 @@ impl Player {
         match landing {
             Landing::Nowhere => Ok(()),
             Landing::Seek(t) => {
-                let held = self.shared.end_hold.lock().unwrap().take();
+                let held = lock(&self.shared.end_hold).take();
                 let result = self.command_async(&["seek", &format!("{t:.3}"), "absolute+exact"]);
-                let dragging = self.shared.scrub_resume.lock().unwrap().is_some();
+                let dragging = lock(&self.shared.scrub_resume).is_some();
                 if !dragging && held.is_some_and(|h| h.was_playing) {
                     let _ = self.set_flag_async("pause", false);
                 }
@@ -414,7 +437,7 @@ impl Player {
             }
             Landing::End(t) => {
                 let new_hold = {
-                    let mut hold = self.shared.end_hold.lock().unwrap();
+                    let mut hold = lock(&self.shared.end_hold);
                     match hold.as_mut() {
                         Some(h) => {
                             h.last = Instant::now();
@@ -424,7 +447,7 @@ impl Player {
                         None => {
                             let st = self.shared.state();
                             let now = Instant::now();
-                            let dragging = *self.shared.scrub_resume.lock().unwrap();
+                            let dragging = *lock(&self.shared.scrub_resume);
                             *hold = Some(EndHold {
                                 was_playing: dragging.unwrap_or(!st.paused && !st.eof),
                                 began: now,
@@ -459,7 +482,7 @@ impl Player {
     /// If a seek holds the video at its end: how long ago the hold began and how long ago the
     /// last forward press arrived (the hold's own start when none did).
     pub fn end_hold_times(&self) -> Option<(Duration, Duration)> {
-        let hold = self.shared.end_hold.lock().unwrap();
+        let hold = lock(&self.shared.end_hold);
         hold.as_ref().map(|h| (h.began.elapsed(), h.last.elapsed()))
     }
 
@@ -477,7 +500,7 @@ impl Player {
 
     /// A forward press arrived while the video waits at its end: the quiet time starts over.
     pub fn touch_end_hold(&self) {
-        if let Some(h) = self.shared.end_hold.lock().unwrap().as_mut() {
+        if let Some(h) = lock(&self.shared.end_hold).as_mut() {
             h.last = Instant::now();
             h.presses += 1;
         }
@@ -496,7 +519,7 @@ impl Player {
 
     /// Lets go of the end hold without playing (the app moves on to another video).
     pub fn clear_end_hold(&self) {
-        self.shared.end_hold.lock().unwrap().take();
+        lock(&self.shared.end_hold).take();
     }
 
     /// Goes up each time a seek holds the video at its end.
@@ -510,6 +533,93 @@ impl Player {
         // sub-margin-y is in script pixels of a 720-line canvas; 22 is mpv's default.
         let margin = 22.0 + fraction.clamp(0.0, 0.5) * 720.0;
         let _ = self.set_async("sub-margin-y", margin.round() as i64);
+    }
+
+    /// The video filters (mpv's `vf`, in mpv's option syntax), as the video editor's masks use
+    /// them to show what the export will draw. An empty string removes them. Applied on a thread
+    /// of its own (the latest call wins), with hardware decoding switched to its copy-back kind
+    /// while a filter is set (frames on the GPU are refused by the filters, see
+    /// `player/hwhold.rs`). A filter mpv refuses is not left half applied: no filter is set and
+    /// [`Player::video_filter_status`] says why. Clearing lets go of the copy-back decoding of a
+    /// filter set by [`Player::try_set_video_filter`] too.
+    pub fn set_video_filter(&self, filters: &str) {
+        if filters.is_empty() {
+            lock(&self.vf_sync_hold).set(false);
+        }
+        let mut slot = lock(&self.vf);
+        if slot.is_none() {
+            if filters.is_empty() && !self.has_video_filter() {
+                return;
+            }
+            *slot = vf::VfWorker::start(self.holder());
+        }
+        match slot.as_ref() {
+            Some(w) => w.set(filters),
+            None => {
+                if let Err(e) = self.try_set_video_filter(filters) {
+                    tracing::warn!("video filter not set: {e}");
+                }
+            }
+        }
+    }
+
+    /// How the last [`Player::set_video_filter`] went: whether mpv draws what was asked, or why
+    /// not. The editor polls it to tell the user that the preview shows no masks.
+    pub fn video_filter_status(&self) -> VideoFilterStatus {
+        lock(&self.vf)
+            .as_ref()
+            .map(vf::VfWorker::status)
+            .unwrap_or_default()
+    }
+
+    /// [`Player::set_video_filter`] on the caller's thread, waiting for mpv: `Err` with mpv's
+    /// reason when it refuses the filters (none are set then).
+    pub fn try_set_video_filter(&self, filters: &str) -> Result<(), Error> {
+        // A filter set this way holds copy-back decoding until it is cleared either way.
+        let result = vf::apply(&mut lock(&self.vf_sync_hold), filters).map_err(Error::Other);
+        // Cleared: the worker's filter (and its hold) goes too, and nothing it still has to
+        // apply comes back after this.
+        if filters.is_empty()
+            && let Some(w) = lock(&self.vf).as_ref()
+        {
+            w.set("");
+        }
+        result
+    }
+
+    /// A new part of the hold of copy-back decoding.
+    fn holder(&self) -> hwhold::Holder {
+        hwhold::Holder::new(self.mpv.clone(), self.hwdec_hold.clone())
+    }
+
+    fn has_video_filter(&self) -> bool {
+        self.mpv
+            .get_property::<String>("vf")
+            .is_ok_and(|v| !v.is_empty())
+    }
+
+    /// Draws the picture from the main video and extra video tracks through a graph (mpv's
+    /// `lavfi-complex`), for the video editor's videos placed over the picture; `None` takes it
+    /// off and selects the main video again. Applied on a thread of its own, the latest call
+    /// winning. See `player/composite.rs`.
+    pub fn set_composite(&self, composite: Option<Composite>) {
+        let mut slot = lock(&self.compositor);
+        if slot.is_none() {
+            if composite.is_none() {
+                return;
+            }
+            let shared = Arc::downgrade(&self.shared);
+            let settled = move || {
+                shared.upgrade().is_none_or(|s| {
+                    let l = s.load();
+                    l.settled >= l.asked
+                })
+            };
+            *slot = composite::Compositor::start(self.holder(), Box::new(settled));
+        }
+        if let Some(c) = slot.as_ref() {
+            c.set(composite);
+        }
     }
 
     /// Plays every file over and over (`loop-file`), for previews: they never run out.
@@ -615,6 +725,37 @@ impl Player {
         let _ = self.set_flag_async("sub-visibility", true);
     }
 
+    /// Plays the sound of `path` instead of the video's own (`audio-add ... select`): the file
+    /// is lined up with the video's timeline from 0, as an external track. `None` takes the
+    /// external track that plays away again (`audio-remove`) and selects `restore` (or lets mpv
+    /// choose). For the video editor, which renders its edited sound to a file.
+    pub fn play_external_audio(&self, path: Option<&Path>, restore: Option<i64>) {
+        match path {
+            Some(path) => {
+                let path = path.to_string_lossy();
+                if let Err(e) = self.command_async(&["audio-add", &path, "select"]) {
+                    tracing::warn!("audio-add failed: {e}");
+                }
+            }
+            None => {
+                if let Err(e) = self.command_async(&["audio-remove"]) {
+                    tracing::warn!("audio-remove failed: {e}");
+                }
+                let aid = restore.map_or_else(|| "auto".to_string(), |id| id.to_string());
+                let _ = self.set_async("aid", aid);
+            }
+        }
+    }
+
+    /// Sets mpv's audio filter chain (`af`), in mpv's own syntax; empty takes it off. For the
+    /// video editor, which turns a part of the edited sound up or down while its volume slider
+    /// moves, before the sound is made again.
+    pub fn set_audio_filter(&self, filters: &str) {
+        if let Err(e) = self.set_async("af", filters) {
+            tracing::warn!("audio filter not set: {e}");
+        }
+    }
+
     /// Loads an external subtitle file into the current video again (selected or not), leaving
     /// subtitle visibility as it is.
     pub fn restore_subtitle(&self, path: &Path, select: bool) {
@@ -632,12 +773,18 @@ impl Player {
         if self.shared.renderer_attached.load(Ordering::SeqCst) {
             self.load(&path, &options);
         } else {
-            *self.shared.pending_open.lock().unwrap() = Some((path, options));
+            *lock(&self.shared.pending_open) = Some((path, options));
         }
     }
 
     fn load(&self, path: &str, how: &OpenOptions) {
-        self.shared.end_hold.lock().unwrap().take();
+        lock(&self.shared.end_hold).take();
+        self.shared.load().asked += 1;
+        // A composite belongs to the file it was made for (`lavfi-complex` would outlive it).
+        if let Some(c) = lock(&self.compositor).as_ref() {
+            let _ = self.command_async(&["set", "lavfi-complex", ""]);
+            c.forget();
+        }
         {
             let mut load = self.shared.load();
             load.requested = Some(path.to_owned());
@@ -683,6 +830,9 @@ impl Player {
         }
         if let Err(e) = self.command_async(&["loadfile", path, "replace"]) {
             tracing::warn!("loadfile failed: {e}");
+            // No file starts: nothing for a composite to wait for.
+            let mut load = self.shared.load();
+            load.settled = load.asked;
         }
     }
 
@@ -750,6 +900,10 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
+        // The composite and filter threads stop first (they wait for mpv, which is about to
+        // quit).
+        drop(lock(&self.compositor).take());
+        drop(lock(&self.vf).take());
         self.shared.shutdown.store(true, Ordering::SeqCst);
         // Wakes the event thread's wait_event.
         let _ = self.mpv.command("quit", &[]);
@@ -761,21 +915,15 @@ impl Drop for Player {
 
 impl Shared {
     fn load(&self) -> MutexGuard<'_, LoadState> {
-        self.load
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.load)
     }
 
     fn sync(&self) -> MutexGuard<'_, SyncInfo> {
-        self.sync
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.sync)
     }
 
     fn state(&self) -> MutexGuard<'_, PlayerState> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }
 
@@ -823,11 +971,7 @@ fn issue_step(mpv: &Mpv, shared: &Shared, step: Step) -> libmpv2::Result<()> {
                     })
                 }
                 _ => {
-                    shared
-                        .steps
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .defer_back(n - 1);
+                    lock(&shared.steps).defer_back(n - 1);
                     send_async(mpv, &["frame-back-step"])
                 }
             }
@@ -835,24 +979,14 @@ fn issue_step(mpv: &Mpv, shared: &Shared, step: Step) -> libmpv2::Result<()> {
     };
     if result.is_err() && matches!(step, Step::Back(_)) {
         // Nothing will report this one finished.
-        shared
-            .steps
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .reset();
+        lock(&shared.steps).reset();
     }
     result
 }
 
 /// Runs `f` on the step queue and sends what it returns.
 fn run_steps(mpv: &Mpv, shared: &Shared, f: impl FnOnce(&mut StepQueue, Instant) -> Option<Step>) {
-    let next = f(
-        &mut shared
-            .steps
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-        Instant::now(),
-    );
+    let next = f(&mut lock(&shared.steps), Instant::now());
     if let Some(step) = next
         && let Err(e) = issue_step(mpv, shared, step)
     {
@@ -876,16 +1010,11 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
     while !shared.shutdown.load(Ordering::SeqCst) {
         run_steps(client, &shared, StepQueue::tick);
         // Frame steps that wait for a moment need waking up in time (`Player::apply` nudges us).
-        let wait = shared
-            .steps
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .next_deadline()
-            .map_or(0.5, |d| {
-                d.saturating_duration_since(Instant::now())
-                    .as_secs_f64()
-                    .clamp(0.001, 0.5)
-            });
+        let wait = lock(&shared.steps).next_deadline().map_or(0.5, |d| {
+            d.saturating_duration_since(Instant::now())
+                .as_secs_f64()
+                .clamp(0.001, 0.5)
+        });
         let Some(event) = client.wait_event(wait) else {
             continue;
         };
@@ -913,12 +1042,12 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 true
             }
             Ok(Event::StartFile) => {
-                shared.load().loading = true;
-                shared
-                    .steps
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .reset();
+                {
+                    let mut load = shared.load();
+                    load.loading = true;
+                    load.started = load.asked;
+                }
+                lock(&shared.steps).reset();
                 deinterlace.file_started(client);
                 false
             }
@@ -932,8 +1061,12 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 false
             }
             Ok(Event::FileLoaded) => {
-                shared.load().loading = false;
-                shared.end_hold.lock().unwrap().take();
+                {
+                    let mut load = shared.load();
+                    load.loading = false;
+                    load.settled = load.started;
+                }
+                lock(&shared.end_hold).take();
                 shared.state().eof = false;
                 true
             }
@@ -946,6 +1079,7 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 match (e, load.loading) {
                     (libmpv2::Error::Raw(code), true) => {
                         load.loading = false;
+                        load.settled = load.started;
                         let path = load.requested.clone().unwrap_or_default();
                         tracing::debug!("load failed ({code}): {path}");
                         load.failure = Some(LoadFailure { path, code });
@@ -963,6 +1097,10 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
 
 #[cfg(test)]
 mod camcorder_tests;
+#[cfg(test)]
+mod composite_tests;
+#[cfg(test)]
+mod vf_tests;
 
 #[cfg(test)]
 mod rotation_tests;

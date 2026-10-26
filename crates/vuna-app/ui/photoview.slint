@@ -8,7 +8,7 @@
 // callbacks. A swipe at fit zoom is followed here (the picture moves with the finger and the
 // photos beside it come in from the sides); Rust only decides where it ends up when let go.
 
-import { Theme, Ease, WindowResize } from "theme.slint";
+import { Theme, Ease, WindowResize, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { IconButton } from "controls.slint";
 import { RoundIconButton, PillButton, PillKind } from "buttons.slint";
@@ -213,7 +213,6 @@ component PhotoView inherits Rectangle {
     in property <float> pic-scale: 1;
     // The pointer is over the arrows or the bar (it keeps them up).
     out property <bool> hovered: bar-ta.has-hover || video-controls.hovered || VideoView.settings-open || close-button.hovered || tab-button.hovered || edit-pill.hovered || interval-menu.hovered || tools.hovered;
-    callback focus-keys;
     // A click on a video that is live: the window decides between a pause and the double click
     // (the same as on a video tab).
     callback video-clicked;
@@ -512,7 +511,7 @@ component PhotoView inherits Rectangle {
                 }
             }
             clicked => {
-                root.focus-keys();
+                KeyFocus.focus();
                 // A click outside an open menu only puts it away (the video tab's behavior).
                 if VideoView.settings-open {
                     VideoView.settings-open = false;
@@ -567,7 +566,7 @@ component PhotoView inherits Rectangle {
     if SlideshowState.menu-open: BlockArea {
         clicked => {
             SlideshowState.menu-open = false;
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
 
@@ -583,9 +582,6 @@ component PhotoView inherits Rectangle {
         clip-width: max(1, round(self.width / 1phx));
         clip-height: max(1, round(self.height / 1phx));
         can-close: false;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
     // Until mpv has a picture, the poster (the photo's own image slot) lies where the video will
     // be, with nothing on it.
@@ -659,7 +655,7 @@ component PhotoView inherits Rectangle {
                     pill-height: 40px;
                     clicked => {
                         PhotoState.open-external();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 PillButton {
@@ -670,7 +666,7 @@ component PhotoView inherits Rectangle {
                     muted: false;
                     clicked => {
                         PhotoState.reveal();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
             }
@@ -745,7 +741,7 @@ component PhotoView inherits Rectangle {
             text: PhotoState.video-title;
             color: Theme.over-fg;
             font-size: Theme.font-title;
-            font-weight: 500;
+            font-weight: Theme.weight-medium;
             overflow: elide;
             width: parent.width - 76px - 220px;
         }
@@ -825,7 +821,7 @@ component PhotoView inherits Rectangle {
         // Tracks that the pointer is over the group, and keeps clicks off the picture beneath.
         tools-ta := TouchArea {
             clicked => {
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         HorizontalLayout {
@@ -841,7 +837,7 @@ component PhotoView inherits Rectangle {
                 tip-side: 0;
                 clicked => {
                     PhotoState.copy();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
             // What the file says, beside the picture in the list's place.
@@ -854,7 +850,7 @@ component PhotoView inherits Rectangle {
                 tip-side: 0;
                 clicked => {
                     PhotoInfoState.toggle();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
             // The favorite star: filled and yellow while the photo is one.
@@ -867,7 +863,7 @@ component PhotoView inherits Rectangle {
                 tip-side: 0;
                 clicked => {
                     PhotoState.toggle-favorite();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
             // The editor (photo-design.md 8.2).
@@ -879,7 +875,7 @@ component PhotoView inherits Rectangle {
                 tip-side: 0;
                 clicked => {
                     PhotoEditState.open-editor();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
         }
@@ -897,7 +893,7 @@ component PhotoView inherits Rectangle {
         // Tracks that the pointer is over the bar, and keeps clicks off the picture beneath.
         bar-ta := TouchArea {
             clicked => {
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
 
@@ -910,9 +906,6 @@ component PhotoView inherits Rectangle {
             y: transport.absolute-position.y - bar.absolute-position.y;
             width: self.preferred-width;
             height: transport.height;
-            focus-keys => {
-                root.focus-keys();
-            }
         }
 
         HorizontalLayout {
@@ -938,16 +931,16 @@ component PhotoView inherits Rectangle {
                 next-key: KeyHints.photo-next;
                 prev => {
                     PhotoState.step(-1);
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
                 center => {
                     SlideshowState.menu-open = false;
                     SlideshowState.toggle();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
                 next => {
                     PhotoState.step(1);
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
             Rectangle {
@@ -968,7 +961,7 @@ component PhotoView inherits Rectangle {
                         text: PhotoState.zoom-text;
                         color: Theme.over-time;
                         font-size: Theme.font-label;
-                        font-weight: 500;
+                        font-weight: Theme.weight-medium;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -980,7 +973,7 @@ component PhotoView inherits Rectangle {
                         active: PhotoState.mode == 0;
                         clicked => {
                             PhotoState.set-mode(0);
-                            root.focus-keys();
+                            KeyFocus.focus();
                         }
                     }
                     IconButton {
@@ -991,7 +984,7 @@ component PhotoView inherits Rectangle {
                         active: PhotoState.mode == 1;
                         clicked => {
                             PhotoState.set-mode(1);
-                            root.focus-keys();
+                            KeyFocus.focus();
                         }
                     }
                 }
@@ -1013,7 +1006,7 @@ component PhotoView inherits Rectangle {
                         label: PhotoState.panel-open ? @tr("Close the list of photos in the folder") : @tr("Show the photos in the same folder");
                         clicked => {
                             PhotoState.toggle-panel();
-                            root.focus-keys();
+                            KeyFocus.focus();
                         }
                     }
                     IconButton {
@@ -1023,7 +1016,7 @@ component PhotoView inherits Rectangle {
                         key: KeyHints.fullscreen;
                         clicked => {
                             PhotoState.fullscreen();
-                            root.focus-keys();
+                            KeyFocus.focus();
                         }
                     }
                 }
@@ -1047,9 +1040,6 @@ component PhotoView inherits Rectangle {
         slideshow-running: SlideshowState.phase != 0;
         panel-open: PhotoState.panel-open;
         panel-tab: VideoView.panel-tab;
-        focus-keys => {
-            root.focus-keys();
-        }
         // A click on the bar's own ground only puts a menu away.
         video-clicked => {
             VideoView.settings-open = false;
@@ -1070,9 +1060,6 @@ component PhotoView inherits Rectangle {
     interval-menu := IntervalMenu {
         x: max(8px, min(root.width - self.width - 8px, interval-plate.absolute-position.x - root.absolute-position.x));
         y: interval-plate.absolute-position.y - root.absolute-position.y - self.height - 10px;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 }
 
@@ -1093,7 +1080,6 @@ export component PhotoViewer inherits Rectangle {
     // The viewer that is on screen reports its size and the rows of its list.
     in property <bool> live: true;
     out property <bool> hovered: stage.hovered;
-    callback focus-keys <=> stage.focus-keys;
     callback video-clicked <=> stage.video-clicked;
     callback menu <=> stage.menu;
 
@@ -1197,7 +1183,7 @@ export component PhotoViewer inherits Rectangle {
         edit-index: VideoView.edit-index;
         pick(list, index) => {
             PhotoState.panel-pick(list, index);
-            root.focus-keys();
+            KeyFocus.focus();
         }
         rows-moved => {
             // Only the viewer on screen reports what is in sight (a tab's and the overlay's both
@@ -1211,17 +1197,17 @@ export component PhotoViewer inherits Rectangle {
         }
         sort-pick(sort) => {
             PhotoState.panel-sort-pick(sort);
-            root.focus-keys();
+            KeyFocus.focus();
         }
         rename(list, id, name) => {
             PhotoState.panel-rename(list, id, name);
             if !MarkEdit.away {
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         cancel-rename => {
             if !MarkEdit.away {
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         remove(list, id) => {
@@ -1242,11 +1228,11 @@ export component PhotoViewer inherits Rectangle {
         marks-view-picked(view) => {
             VideoView.marks-view = view;
             PhotoState.panel-marks-view-changed();
-            root.focus-keys();
+            KeyFocus.focus();
         }
         close => {
             PhotoState.toggle-panel();
-            root.focus-keys();
+            KeyFocus.focus();
         }
         resize(x) => {
             root.panel-resizing = true;
@@ -1272,9 +1258,6 @@ export component PhotoViewer inherits Rectangle {
         y: 0;
         width: root.panel-width;
         height: root.height;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
     // The editor covers the viewer it was opened from, list and info included.
     if PhotoEditState.open && root.live && !root.ghosting: PhotoEditor {
@@ -1282,8 +1265,5 @@ export component PhotoViewer inherits Rectangle {
         y: 0;
         width: root.width;
         height: root.height;
-        focus-keys => {
-            root.focus-keys();
-        }
     }
 }

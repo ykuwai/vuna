@@ -92,7 +92,7 @@ component PhotoTile inherits Rectangle {
                 text: root.item.title;
                 color: Theme.over-fg;
                 font-size: Theme.font-small;
-                font-weight: 500;
+                font-weight: Theme.weight-medium;
                 overflow: elide;
             }
             // Where it is below the page's folder, when the page lists the subfolders too.
@@ -173,6 +173,7 @@ component PhotoTile inherits Rectangle {
         list: root.list;
         index: root.index;
         on: root.picked;
+        file: root.item.path;
         shown: root.pickable && (root.hovered || Selection.picking(root.list));
     }
     // The name field, over the foot of the picture, with the reason a name was refused above it.

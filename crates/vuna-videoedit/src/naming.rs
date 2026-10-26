@@ -1,8 +1,9 @@
 //! Names and containers of the new file.
 //!
-//! The new file sits next to the source as `name cut.ext`, then `name cut (2).ext`,
-//! `name cut (3).ext`. A source that is itself a cut (`name cut.ext`, `name cut (4).ext`) is not
-//! extended again. An existing file is never replaced: the name is only proposed here, and the
+//! The new file sits next to the source as `name_edit.ext`, then `name_edit (2).ext`,
+//! `name_edit (3).ext`. A source that is itself an export (`name_edit.ext`, `name_edit (4).ext`,
+//! or the older `name edit.ext` / `name cut.ext`) is not extended
+//! again. An existing file is never replaced: the name is only proposed here, and the
 //! publishing step ([`vuna_edit::publish_new_file`]) refuses a name that exists and moves on.
 
 use std::path::{Path, PathBuf};
@@ -72,30 +73,49 @@ pub fn container_for(source: &Path, format_name: &str) -> Container {
     }
 }
 
-/// The `n`th candidate file name (1 based) for a cut of a source whose file stem is `stem`:
-/// `stem cut.ext`, then `stem cut (2).ext`. A stem that already ends in ` cut` or ` cut (k)` is
-/// not extended again.
+/// The word after the name of an export: `name_edit.ext`.
+pub const SUFFIX: &str = "edit";
+/// What exports were joined with and called before: `name edit.ext`, `name cut.ext`. Such a
+/// name is recognised as an export too.
+const OLD_SUFFIXES: [(&str, &str); 2] = [(" ", "edit"), (" ", "cut")];
+
+/// The `n`th candidate file name (1 based) for an export of a source whose file stem is `stem`:
+/// `stem_edit.ext`, then `stem_edit (2).ext`. A stem that already ends in `_edit` or
+/// `_edit (k)` (or the older ` edit`, ` cut`, with or without `(k)`) is not extended again.
 pub fn cut_file_name(stem: &str, extension: &str, n: u32) -> String {
     let base = strip_cut_suffix(stem);
     if n <= 1 {
-        format!("{base} cut.{extension}")
+        format!("{base}_{SUFFIX}.{extension}")
     } else {
-        format!("{base} cut ({n}).{extension}")
+        format!("{base}_{SUFFIX} ({n}).{extension}")
     }
 }
 
 fn strip_cut_suffix(stem: &str) -> &str {
-    if let Some(s) = stem.strip_suffix(" cut") {
-        return s;
-    }
-    if let Some(rest) = stem.strip_suffix(')')
-        && let Some((s, n)) = rest.rsplit_once(" cut (")
-        && !n.is_empty()
-        && n.bytes().all(|c| c.is_ascii_digit())
-    {
-        return s;
+    let current = [("_", SUFFIX)];
+    for (joint, word) in current.into_iter().chain(OLD_SUFFIXES) {
+        if let Some(s) = stem.strip_suffix(word).and_then(|s| s.strip_suffix(joint)) {
+            return s;
+        }
+        if let Some(rest) = stem.strip_suffix(')')
+            && let Some((s, n)) = rest.rsplit_once(&format!("{joint}{word} ("))
+            && !n.is_empty()
+            && n.bytes().all(|c| c.is_ascii_digit())
+        {
+            return s;
+        }
     }
     stem
+}
+
+/// The `n`th candidate file name (1 based) for a new file the user named `stem`: `stem.ext`,
+/// then `stem (2).ext`.
+pub fn named_file(stem: &str, extension: &str, n: u32) -> String {
+    if n <= 1 {
+        format!("{stem}.{extension}")
+    } else {
+        format!("{stem} ({n}).{extension}")
+    }
 }
 
 /// The folder a cut of `source` goes to by default: the source's own folder.
@@ -148,17 +168,32 @@ mod tests {
 
     #[test]
     fn cut_names() {
-        assert_eq!(cut_file_name("trip", "mp4", 1), "trip cut.mp4");
-        assert_eq!(cut_file_name("trip", "mp4", 2), "trip cut (2).mp4");
-        assert_eq!(cut_file_name("trip cut", "mp4", 1), "trip cut.mp4");
-        assert_eq!(cut_file_name("trip cut (4)", "MP4", 1), "trip cut.MP4");
-        assert_eq!(cut_file_name("trip cut (4)", "mp4", 3), "trip cut (3).mp4");
+        assert_eq!(named_file("Trip for Mum", "mp4", 1), "Trip for Mum.mp4");
+        assert_eq!(named_file("Trip for Mum", "mp4", 3), "Trip for Mum (3).mp4");
+        assert_eq!(cut_file_name("trip", "mp4", 1), "trip_edit.mp4");
+        assert_eq!(cut_file_name("trip", "mp4", 2), "trip_edit (2).mp4");
+        assert_eq!(cut_file_name("trip_edit", "mp4", 1), "trip_edit.mp4");
+        assert_eq!(cut_file_name("trip_edit (4)", "MP4", 1), "trip_edit.MP4");
         assert_eq!(
-            cut_file_name("trip cut ()", "mp4", 1),
-            "trip cut () cut.mp4"
+            cut_file_name("trip_edit (4)", "mp4", 3),
+            "trip_edit (3).mp4"
         );
-        assert_eq!(cut_file_name("trip cuts", "mp4", 1), "trip cuts cut.mp4");
-        assert_eq!(cut_file_name("旅 cut", "mkv", 2), "旅 cut (2).mkv");
+        assert_eq!(
+            cut_file_name("trip_edit ()", "mp4", 1),
+            "trip_edit ()_edit.mp4"
+        );
+        assert_eq!(cut_file_name("trip_edits", "mp4", 1), "trip_edits_edit.mp4");
+        assert_eq!(cut_file_name("旅_edit", "mkv", 2), "旅_edit (2).mkv");
+        // Exports named with a space before, or with " cut", are recognised too.
+        assert_eq!(cut_file_name("trip edit", "mp4", 1), "trip_edit.mp4");
+        assert_eq!(
+            cut_file_name("trip edit (4)", "mp4", 2),
+            "trip_edit (2).mp4"
+        );
+        assert_eq!(cut_file_name("trip cut", "mp4", 1), "trip_edit.mp4");
+        assert_eq!(cut_file_name("trip cut (4)", "mp4", 2), "trip_edit (2).mp4");
+        assert_eq!(cut_file_name("trip cuts", "mp4", 1), "trip cuts_edit.mp4");
+        assert_eq!(cut_file_name("haircut", "mp4", 1), "haircut_edit.mp4");
     }
 
     #[test]

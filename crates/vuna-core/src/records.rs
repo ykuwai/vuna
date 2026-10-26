@@ -81,6 +81,88 @@ pub fn resume_position(record: &PlaybackRecord) -> Option<f64> {
         .then_some(record.position)
 }
 
+/// Settings, Playback, "When a video has a saved position": what opening it does. (A build
+/// before the cue moved to the corner also knew "ask"; that name now reads as the default, as
+/// any unknown one does.)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResumeMode {
+    /// Starts at the saved position (the default).
+    #[default]
+    Continue,
+    /// Starts from the beginning.
+    Beginning,
+    /// A name this build does not know (a newer vuna wrote it) reads as the default.
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+/// The note shown at the corner when a video with a saved position opened, and what it offers
+/// instead. The number is the saved position, seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ResumeCue {
+    /// It started at the position: "Continued from 12:34", with "Start over".
+    Continued(f64),
+    /// It started from the beginning: "Playing from the beginning", with "Continue from 12:34".
+    Beginning(f64),
+}
+
+/// Where a video opened without an explicit start begins, and what the corner says about it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResumePlan {
+    /// Seconds; `None` starts from the beginning.
+    pub start: Option<f64>,
+    /// Set whenever the video has a saved position, whichever way it starts.
+    pub cue: Option<ResumeCue>,
+}
+
+impl ResumeMode {
+    /// The choices in the order Settings lists them.
+    pub const ALL: [ResumeMode; 2] = [ResumeMode::Continue, ResumeMode::Beginning];
+
+    /// What the setting means; an unknown name is the default.
+    pub fn resolved(self) -> Self {
+        match self {
+            ResumeMode::Unknown => ResumeMode::Continue,
+            other => other,
+        }
+    }
+
+    /// The number Settings keeps the choice by, see [`ResumeMode::ALL`].
+    pub fn to_index(self) -> i32 {
+        let me = self.resolved();
+        Self::ALL.iter().position(|&c| c == me).unwrap_or(0) as i32
+    }
+
+    pub fn from_index(index: i32) -> Self {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .unwrap_or_default()
+    }
+
+    /// The one place that decides where a video with no explicit start begins: the saved
+    /// position when [`resume_position`] allows it and the setting does not say otherwise.
+    pub fn plan(self, record: Option<&PlaybackRecord>) -> ResumePlan {
+        let Some(at) = record.and_then(resume_position) else {
+            return ResumePlan {
+                start: None,
+                cue: None,
+            };
+        };
+        match self.resolved() {
+            ResumeMode::Beginning => ResumePlan {
+                start: None,
+                cue: Some(ResumeCue::Beginning(at)),
+            },
+            _ => ResumePlan {
+                start: Some(at),
+                cue: Some(ResumeCue::Continued(at)),
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +184,49 @@ mod tests {
         assert_eq!(resume_position(&rec(3500.0, Some(3600.0))), None); // > 95%
         assert_eq!(resume_position(&rec(20.0, Some(40.0))), None); // too short
         assert_eq!(resume_position(&rec(600.0, None)), None);
+    }
+
+    #[test]
+    fn the_setting_decides_where_an_unforced_open_begins() {
+        let saved = rec(600.0, Some(3600.0));
+        let cont = ResumePlan {
+            start: Some(600.0),
+            cue: Some(ResumeCue::Continued(600.0)),
+        };
+        let beginning = ResumePlan {
+            start: None,
+            cue: Some(ResumeCue::Beginning(600.0)),
+        };
+        let none = ResumePlan {
+            start: None,
+            cue: None,
+        };
+        assert_eq!(ResumeMode::Continue.plan(Some(&saved)), cont);
+        assert_eq!(ResumeMode::Beginning.plan(Some(&saved)), beginning);
+        assert_eq!(ResumeMode::Unknown.plan(Some(&saved)), cont);
+        // No record, or one the rule does not resume: every mode starts at the beginning
+        // and says nothing.
+        for mode in [ResumeMode::Continue, ResumeMode::Beginning] {
+            assert_eq!(mode.plan(None), none);
+            assert_eq!(mode.plan(Some(&rec(30.0, Some(3600.0)))), none);
+            assert_eq!(mode.plan(Some(&rec(3500.0, Some(3600.0)))), none);
+            assert_eq!(mode.plan(Some(&rec(0.0, Some(3600.0)))), none);
+            assert_eq!(mode.plan(Some(&rec(20.0, Some(40.0)))), none);
+        }
+    }
+
+    #[test]
+    fn the_resume_choice_is_kept_by_index_and_name() {
+        for (i, m) in ResumeMode::ALL.iter().enumerate() {
+            assert_eq!(ResumeMode::from_index(i as i32), *m);
+            assert_eq!(m.to_index(), i as i32);
+        }
+        assert_eq!(ResumeMode::from_index(-1), ResumeMode::Continue);
+        assert_eq!(ResumeMode::from_index(9), ResumeMode::Continue);
+        assert_eq!(ResumeMode::Unknown.to_index(), 0);
+        let parse = |s: &str| serde_json::from_str::<ResumeMode>(s).unwrap();
+        assert_eq!(parse("\"ask\"").resolved(), ResumeMode::Continue, "the old name");
+        assert_eq!(parse("\"beginning\""), ResumeMode::Beginning);
+        assert_eq!(parse("\"someday\"").resolved(), ResumeMode::Continue);
     }
 }

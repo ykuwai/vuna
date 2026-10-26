@@ -2,7 +2,7 @@
 // their translucent round plates (D-050, D-064).
 
 import { AutoplaySwitch, IconButton, VolumeControl } from "controls.slint";
-import { Ease, Theme } from "theme.slint";
+import { Ease, Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { SeekBar, Segment } from "seekbar.slint";
 import { Tip, KeyHints } from "tip.slint";
@@ -34,6 +34,13 @@ export component ControlBar inherits Rectangle {
     in property <bool> has-next;
     in property <float> progress;
     in property <string> time-text;
+    // The time as one string per character ("1:05 / 2:03"), and with the time left ("-0:58 / 2:03"):
+    // each digit gets a cell of one width, so the clock does not shift as the digits change.
+    in property <[string]> time-chars;
+    in property <[string]> time-chars-left;
+    // The clock shows the time left (a click on it changes that, as on YouTube).
+    in property <bool> show-left;
+    callback toggle-left;
     in property <string> chapter-title;
     in property <[Segment]> segments;
     in property <[float]> favorite-marks;
@@ -59,11 +66,13 @@ export component ControlBar inherits Rectangle {
     // Previous and next stay on a bar that is narrow (a small window), and the bar's height.
     in property <bool> keep-skips: false;
     in property <length> bar-height: 120px;
+    // The video editor is open over this video: what would leave it (the previous and next
+    // videos, autoplay, up next, the small window, playing on a device) is not offered.
+    in property <bool> editing;
     // The pointer is over the bar or one of its controls.
     out property <bool> hovered: controls-ta.has-hover || seek.active || volume.hovered;
     out property <bool> scrubbing: seek.scrubbing;
     // Keys go back to the player after a click on a control.
-    callback focus-keys;
     callback video-clicked;
     callback toggle-pause;
     callback prev-video;
@@ -95,7 +104,8 @@ export component ControlBar inherits Rectangle {
     property <bool> compact: PipState.active;
     // Previous and next show from this width up; the 88px they add to the left group is taken off
     // the width the other thresholds below read, so they drop out exactly as they did before.
-    property <bool> skips: root.keep-skips || root.compact || root.width >= 600px;
+    // While editing they jump to the start and to the end of the video instead.
+    property <bool> skips: root.editing || root.keep-skips || root.compact || root.width >= 600px;
     property <length> plate-height: root.compact ? 32px : 40px;
     property <length> plate-bottom: root.compact ? 6px : 12px;
     property <length> room: root.skips ? root.width - 88px : root.width;
@@ -110,7 +120,7 @@ export component ControlBar inherits Rectangle {
     property <length> time-w: root.time-shown ? time-measure.preferred-width + 32px : 0px;
     property <length> right-core: root.compact ? 0px : 104px + (root.slideshow-running ? 48px : 0px);
     property <length> core: transport.preferred-width + 48px + root.time-w + root.right-core + (root.compact ? 2 : 4) * root.gap;
-    property <BarPlan> plan: root.make-plan(root.width - 24px - root.core, root.has-subtitles, CastState.enabled && (CastState.has-devices || CastState.active), root.compact, root.chapter-title != "", root.gap);
+    property <BarPlan> plan: root.make-plan(root.width - 24px - root.core, root.has-subtitles, !root.editing && CastState.enabled && (CastState.has-devices || CastState.active), root.compact, root.editing, root.chapter-title != "", root.gap);
     property <bool> vol-shown: root.plan.vol;
     property <bool> subs-shown: root.plan.subs;
     property <bool> chapters-shown: root.plan.chapters;
@@ -121,21 +131,29 @@ export component ControlBar inherits Rectangle {
     property <bool> autoplay-shown: root.plan.autoplay;
     property <length> chapter-room: root.plan.chapter-room;
     property <bool> chapter-shown: root.plan.chapter;
-    property <bool> slider-ok: root.plan.slider;
-    pure function make-plan(free: length, has-subs: bool, has-cast: bool, compact: bool, has-chapter: bool, gap: length) -> BarPlan {
+    property <bool> slider-ok: root.plan.slider && (!root.center-play || root.left-room >= 128px + root.time-w + 2 * root.gap);
+    // While editing, play and pause sit in the middle of the bar (as in a media player): the
+    // volume and the time on its left, the rest on its right. Only when the left part fits
+    // beside it; else it goes back to the left, as in the viewer.
+    property <length> left-room: (root.width - 24px - transport.preferred-width) / 2 - root.gap;
+    // The right group while editing: settings and full screen, and the subtitles, chapters and
+    // device buttons when they are there (no autoplay, up next or small window then).
+    property <length> right-w: root.right-core + 8px + 48px * ((root.subs-shown ? 1 : 0) + (root.chapters-shown ? 1 : 0) + (root.cast-shown ? 1 : 0));
+    property <bool> center-play: root.editing && root.left-room >= (root.vol-shown ? 48px : 0px) + root.time-w + root.gap && root.left-room >= root.right-w;
+    pure function make-plan(free: length, has-subs: bool, has-cast: bool, compact: bool, editing: bool, has-chapter: bool, gap: length) -> BarPlan {
         let vol = free >= 0px;
         let f1 = vol ? free : free + 48px + gap;
         let subs = has-subs && !compact && f1 >= 48px;
         let f2 = f1 - (subs ? 48px : 0px);
         let chapters = !compact && f2 >= 48px;
         let f3 = f2 - (chapters ? 48px : 0px);
-        let upnext = !compact && f3 >= 48px;
+        let upnext = !compact && !editing && f3 >= 48px;
         let f4 = f3 - (upnext ? 48px : 0px);
         let cast = has-cast && !compact && f4 >= 48px;
         let f5 = f4 - (cast ? 48px : 0px);
-        let pip = !compact && f5 >= 48px;
+        let pip = !compact && !editing && f5 >= 48px;
         let f6 = f5 - (pip ? 48px : 0px);
-        let autoplay = !compact && f6 >= 52px;
+        let autoplay = !compact && !editing && f6 >= 52px;
         let f7 = f6 - (autoplay ? 52px : 0px);
         // The chapter's name next to the time takes what is left, at most 280px, from 80px up.
         let room = min(f7 - 60px, 280px);
@@ -160,7 +178,7 @@ export component ControlBar inherits Rectangle {
         visible: false;
         text: root.time-text;
         font-size: Theme.font-body;
-        font-weight: 500;
+        font-weight: Theme.weight-medium;
     }
 
     height: root.compact ? min(root.bar-height, 64px) : root.bar-height;
@@ -170,7 +188,7 @@ export component ControlBar inherits Rectangle {
     // Tracks "pointer is over the controls" and behaves like the video for clicks.
     controls-ta := TouchArea {
         clicked => {
-            root.focus-keys();
+            KeyFocus.focus();
             root.video-clicked();
         }
     }
@@ -203,7 +221,7 @@ export component ControlBar inherits Rectangle {
         }
         jump-favorite(i) => {
             root.jump-favorite(i);
-            root.focus-keys();
+            KeyFocus.focus();
         }
         favorite-menu(i, x, y) => {
             root.favorite-menu(i, x, y);
@@ -213,7 +231,7 @@ export component ControlBar inherits Rectangle {
         }
         commit(p) => {
             root.commit-seek(p);
-            root.focus-keys();
+            KeyFocus.focus();
         }
     }
 
@@ -229,28 +247,32 @@ export component ControlBar inherits Rectangle {
         // Previous, play/pause and next in one pill (YouTube's order). The two skips drop on
         // narrow bars, leaving play/pause as its own circle.
         transport := TransportPill {
+            // Drawn in the middle instead while editing (below).
+            visible: !root.center-play;
+            min-width: root.center-play ? 0px : self.preferred-width;
+            max-width: root.center-play ? 0px : self.preferred-width;
             button-height: root.plate-height;
             skips: root.skips;
-            has-prev: root.has-prev;
-            has-next: root.has-next;
+            has-prev: root.editing || root.has-prev;
+            has-next: root.editing || root.has-next;
             center-icon: root.paused ? Icons.play : Icons.pause;
-            prev-label: root.prev-restarts ? @tr("Watch again") : @tr("Previous video");
+            prev-label: root.editing ? @tr("Jump to the start") : root.prev-restarts ? @tr("Watch again") : @tr("Previous video");
             center-label: root.paused ? @tr("Play") : @tr("Pause");
-            next-label: @tr("Next video");
-            prev-key: root.prev-restarts ? "" : KeyHints.prev-video;
+            next-label: root.editing ? @tr("Jump to the end") : @tr("Next video");
+            prev-key: root.editing ? KeyHints.seek-start : root.prev-restarts ? "" : KeyHints.prev-video;
             center-key: KeyHints.play-pause;
-            next-key: KeyHints.next-video;
+            next-key: root.editing ? KeyHints.seek-end : KeyHints.next-video;
             prev => {
                 root.prev-video();
-                root.focus-keys();
+                KeyFocus.focus();
             }
             center => {
                 root.toggle-pause();
-                root.focus-keys();
+                KeyFocus.focus();
             }
             next => {
                 root.next-video();
-                root.focus-keys();
+                KeyFocus.focus();
             }
         }
         // Volume: a pill whose slider opens inside it on hover.
@@ -271,7 +293,7 @@ export component ControlBar inherits Rectangle {
                 muted: root.muted;
                 toggle-mute => {
                     root.toggle-mute();
-                    root.focus-keys();
+                    KeyFocus.focus();
                 }
             }
         }
@@ -285,13 +307,44 @@ export component ControlBar inherits Rectangle {
                 padding-left: 16px;
                 padding-right: root.chapter-shown ? 6px : 16px;
                 spacing: 0px;
-                Text {
+                // The widths of the digits are one, so the numbers stay where they are.
+                Rectangle {
                     horizontal-stretch: 0;
-                    text: root.time-text;
-                    color: Theme.over-time;
-                    font-size: Theme.font-body;
-                    font-weight: 500;
-                    vertical-alignment: center;
+                    preferred-width: clock-row.preferred-width;
+                    digit := Text {
+                        visible: false;
+                        text: "0";
+                        font-size: Theme.font-body;
+                        font-weight: Theme.weight-medium;
+                    }
+                    clock-row := HorizontalLayout {
+                        spacing: 0px;
+                        for c in root.show-left ? root.time-chars-left : root.time-chars: Rectangle {
+                            width: c.is-float() ? digit.preferred-width : glyph.preferred-width;
+                            glyph := Text {
+                                x: (parent.width - self.width) / 2;
+                                text: c;
+                                color: Theme.over-time;
+                                font-size: Theme.font-body;
+                                font-weight: Theme.weight-medium;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    clock-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        accessible-role: button;
+                        accessible-label: root.show-left ? @tr("Show the time played") : @tr("Show the time left");
+                        clicked => {
+                            root.toggle-left();
+                            KeyFocus.focus();
+                        }
+                    }
+                    Tip {
+                        hover: clock-ta.has-hover;
+                        pressed: clock-ta.pressed;
+                        text: root.show-left ? @tr("Show the time played") : @tr("Show the time left");
+                    }
                 }
                 if root.chapter-shown: Rectangle {
                     horizontal-stretch: 0;
@@ -327,7 +380,7 @@ export component ControlBar inherits Rectangle {
                             mouse-cursor: MouseCursor.pointer;
                             clicked => {
                                 root.open-list(1);
-                                root.focus-keys();
+                                KeyFocus.focus();
                             }
                         }
                         Tip {
@@ -360,7 +413,7 @@ export component ControlBar inherits Rectangle {
                     on: root.autoplay;
                     clicked => {
                         root.toggle-autoplay();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if root.upnext-shown: IconButton {
@@ -374,7 +427,7 @@ export component ControlBar inherits Rectangle {
                     active: root.panel-open && root.panel-tab == 0;
                     clicked => {
                         root.toggle-list(0);
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if root.chapters-shown: IconButton {
@@ -384,7 +437,7 @@ export component ControlBar inherits Rectangle {
                     label: root.panel-open && root.panel-tab == 1 ? @tr("Close the chapter list") : @tr("Show the chapter list");
                     clicked => {
                         root.toggle-list(1);
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if root.subs-shown: IconButton {
@@ -395,7 +448,7 @@ export component ControlBar inherits Rectangle {
                     key: KeyHints.subtitles;
                     clicked => {
                         root.toggle-subtitles();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                     // Accent underline when subtitles are on (YouTube's red bar).
                     Rectangle {
@@ -416,7 +469,7 @@ export component ControlBar inherits Rectangle {
                     key: KeyHints.photo-slideshow;
                     clicked => {
                         root.stop-slideshow();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 IconButton {
@@ -427,7 +480,7 @@ export component ControlBar inherits Rectangle {
                     clicked => {
                         root.settings-page = 0;
                         root.settings-open = !root.settings-open;
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if root.cast-shown: IconButton {
@@ -447,7 +500,7 @@ export component ControlBar inherits Rectangle {
                             root.settings-page = 4;
                             root.settings-open = true;
                         }
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 if root.pip-shown: IconButton {
@@ -458,7 +511,7 @@ export component ControlBar inherits Rectangle {
                     key: KeyHints.pip;
                     clicked => {
                         PipState.toggle();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
                 IconButton {
@@ -469,10 +522,42 @@ export component ControlBar inherits Rectangle {
                     key: KeyHints.fullscreen;
                     clicked => {
                         root.toggle-fullscreen();
-                        root.focus-keys();
+                        KeyFocus.focus();
                     }
                 }
             }
+        }
+    }
+
+    // Play and pause in the middle of the bar while editing (see `center-play`).
+    if root.center-play: TransportPill {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - root.plate-height - root.plate-bottom;
+        width: self.preferred-width;
+        height: root.plate-height;
+        button-height: root.plate-height;
+        // Jump to the start and to the end on either side.
+        skips: true;
+        has-prev: true;
+        has-next: true;
+        center-icon: root.paused ? Icons.play : Icons.pause;
+        prev-label: @tr("Jump to the start");
+        center-label: root.paused ? @tr("Play") : @tr("Pause");
+        next-label: @tr("Jump to the end");
+        prev-key: KeyHints.seek-start;
+        center-key: KeyHints.play-pause;
+        next-key: KeyHints.seek-end;
+        prev => {
+            root.prev-video();
+            KeyFocus.focus();
+        }
+        center => {
+            root.toggle-pause();
+            KeyFocus.focus();
+        }
+        next => {
+            root.next-video();
+            KeyFocus.focus();
         }
     }
 }

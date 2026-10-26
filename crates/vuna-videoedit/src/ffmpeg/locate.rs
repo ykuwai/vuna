@@ -19,6 +19,49 @@ pub struct Caps {
     pub libopus: bool,
     /// `libvpx-vp9`.
     pub libvpx_vp9: bool,
+    /// Apple's `h264_videotoolbox` (macOS): used for exact exports when libx264 is missing.
+    pub h264_videotoolbox: bool,
+    /// ffmpeg's version (`major`, `minor`), when its banner says it (a build from git does
+    /// not).
+    pub version: Option<(u32, u32)>,
+    /// What rebuilding the sound needs: `amix` with `normalize` (FFmpeg 4.4) and `adelay` with
+    /// `all` and sample delays (4.2). Without them the editor's sound cannot be mixed.
+    pub mix_filters: bool,
+}
+
+/// How a long filter graph is handed to ffmpeg from a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptStyle {
+    /// `-/filter_complex <file>` (FFmpeg 7 and later; 9 has nothing else).
+    Slash,
+    /// `-filter_complex_script <file>`, `-filter_script:v <file>` (before FFmpeg 7).
+    Script,
+}
+
+impl Caps {
+    /// How this ffmpeg reads a filter graph from a file.
+    pub fn script_style(&self) -> ScriptStyle {
+        match self.version {
+            Some((major, _)) if major < 7 => ScriptStyle::Script,
+            _ => ScriptStyle::Slash,
+        }
+    }
+}
+
+/// `(major, minor)` from `ffmpeg -version`'s first line (`ffmpeg version 9.0.2 ...`, `ffmpeg
+/// version n7.1 ...`); `None` for a build from git (`N-118000-g...`).
+pub(super) fn parse_version(text: &str) -> Option<(u32, u32)> {
+    let word = text
+        .lines()
+        .next()?
+        .split_whitespace()
+        .skip_while(|w| *w != "version")
+        .nth(1)?;
+    let word = word.strip_prefix('n').unwrap_or(word);
+    let mut parts = word.split(|c: char| !c.is_ascii_digit());
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = parts.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+    Some((major, minor))
 }
 
 const FFMPEG: &str = if cfg!(windows) {
@@ -40,6 +83,7 @@ pub(super) fn locate(configured: Option<&Path>) -> Result<Ffmpeg, ExportError> {
         configured,
         exe_dir.as_deref(),
         std::env::var_os("PATH").as_deref(),
+        &installed_dirs(),
     )
 }
 
@@ -49,6 +93,7 @@ pub(super) fn locate_with(
     configured: Option<&Path>,
     exe_dir: Option<&Path>,
     path_var: Option<&OsStr>,
+    installed: &[PathBuf],
 ) -> Result<Ffmpeg, ExportError> {
     let mut candidates: Vec<(PathBuf, PathBuf)> = Vec::new();
     if let Some(conf) = configured {
@@ -72,6 +117,12 @@ pub(super) fn locate_with(
             }
             candidates.push((dir.join(FFMPEG), dir.join(FFPROBE)));
         }
+    }
+
+    // Where the usual installers put it, for an app opened from the Finder, the Start menu or a
+    // launcher: they give it a short PATH that leaves those places out.
+    for dir in installed {
+        candidates.push((dir.join(FFMPEG), dir.join(FFPROBE)));
     }
 
     let mut first_problem: Option<ExportError> = None;
@@ -98,11 +149,80 @@ pub(super) fn locate_with(
     Err(first_problem.unwrap_or(ExportError::ToolMissing))
 }
 
+/// The folders ffmpeg is usually installed in, whatever `PATH` says.
+///
+/// An app opened from the Finder on a Mac gets `/usr/bin:/bin:/usr/sbin:/sbin` as its `PATH`,
+/// which has neither Homebrew's folder nor MacPorts'; one started from a launcher on Linux or from
+/// the Start menu on Windows may miss the folders a package manager added later.
+pub(super) fn installed_dirs() -> Vec<PathBuf> {
+    let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    installed_dirs_in(
+        env("HOME").or_else(|| env("USERPROFILE")),
+        env("LOCALAPPDATA"),
+        env("ProgramData"),
+        env("ProgramFiles"),
+    )
+}
+
+/// [`installed_dirs`] with the home folder and the Windows folders given.
+pub(super) fn installed_dirs_in(
+    home: Option<PathBuf>,
+    local_app_data: Option<PathBuf>,
+    program_data: Option<PathBuf>,
+    program_files: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if cfg!(target_os = "macos") {
+        // Homebrew on Apple silicon and on Intel, MacPorts, and what Nix and Conda users have.
+        dirs.extend(
+            ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+                .into_iter()
+                .map(PathBuf::from),
+        );
+        if let Some(h) = &home {
+            dirs.push(h.join(".nix-profile/bin"));
+            dirs.push(h.join("miniconda3/bin"));
+            dirs.push(h.join("anaconda3/bin"));
+        }
+    } else if cfg!(windows) {
+        // winget (its links folder), Chocolatey, Scoop, and the folders people unpack a build in.
+        if let Some(l) = &local_app_data {
+            dirs.push(l.join("Microsoft/WinGet/Links"));
+        }
+        if let Some(d) = &program_data {
+            dirs.push(d.join("chocolatey/bin"));
+        }
+        if let Some(h) = &home {
+            dirs.push(h.join("scoop/shims"));
+        }
+        if let Some(f) = &program_files {
+            dirs.push(f.join("ffmpeg/bin"));
+        }
+        dirs.push(PathBuf::from("C:/ffmpeg/bin"));
+    } else {
+        dirs.extend(
+            [
+                "/usr/bin",
+                "/usr/local/bin",
+                "/snap/bin",
+                "/home/linuxbrew/.linuxbrew/bin",
+            ]
+            .into_iter()
+            .map(PathBuf::from),
+        );
+        if let Some(h) = &home {
+            dirs.push(h.join(".nix-profile/bin"));
+            dirs.push(h.join(".linuxbrew/bin"));
+        }
+    }
+    dirs
+}
+
 /// Runs the capability checks. `Err` names what is missing.
 fn check(ffmpeg: &Path, ffprobe: &Path) -> Result<Caps, String> {
     let noise = run_quick(ffmpeg, &["-hide_banner", "-h", "bsf=noise"])
         .ok_or_else(|| "a working ffmpeg".to_string())?;
-    if !has_option(&noise, "drop") {
+    if !lists_option(&noise, "-drop") {
         return Err("the noise bitstream filter with a drop option (FFmpeg 5.1 or later)".into());
     }
     let setts = run_quick(ffmpeg, &["-hide_banner", "-h", "bsf=setts"])
@@ -114,14 +234,20 @@ fn check(ffmpeg: &Path, ffprobe: &Path) -> Result<Caps, String> {
         return Err("a working ffprobe".into());
     }
     let encoders = run_quick(ffmpeg, &["-hide_banner", "-encoders"]).unwrap_or_default();
-    Ok(parse_caps(&encoders))
+    let mut caps = parse_caps(&encoders);
+    caps.version = run_quick(ffmpeg, &["-version"]).and_then(|t| parse_version(&t));
+    let amix = run_quick(ffmpeg, &["-hide_banner", "-h", "filter=amix"]).unwrap_or_default();
+    let adelay = run_quick(ffmpeg, &["-hide_banner", "-h", "filter=adelay"]).unwrap_or_default();
+    caps.mix_filters = lists_option(&amix, "normalize") && lists_option(&adelay, "all");
+    Ok(caps)
 }
 
-/// Whether help text lists the option `-name` (a whole word, not `-dropamount`).
-fn has_option(help: &str, name: &str) -> bool {
-    let flag = format!("-{name}");
+/// Whether help text (`-h bsf=...`, `-h filter=...`) has a line starting with the word `word`
+/// (an option: `-drop` of a bitstream filter, `normalize` of a filter; `-drop` is not
+/// `-dropamount`).
+fn lists_option(help: &str, word: &str) -> bool {
     help.lines()
-        .any(|line| line.split_whitespace().next() == Some(flag.as_str()))
+        .any(|line| line.split_whitespace().next() == Some(word))
 }
 
 /// Reads `ffmpeg -encoders`: lines like ` V....D libx264   libx264 H.264 ...`.
@@ -139,6 +265,9 @@ fn parse_caps(encoders: &str) -> Caps {
         aac: has("aac"),
         libopus: has("libopus"),
         libvpx_vp9: has("libvpx-vp9"),
+        h264_videotoolbox: has("h264_videotoolbox"),
+        version: None,
+        mix_filters: false,
     }
 }
 
@@ -160,19 +289,78 @@ mod tests {
     }
 
     #[test]
+    fn versions_are_read_from_the_banner() {
+        assert_eq!(
+            parse_version("ffmpeg version 9.0.2 Copyright (c) 2000-2026"),
+            Some((9, 0))
+        );
+        assert_eq!(parse_version("ffmpeg version n7.1 Copyright"), Some((7, 1)));
+        assert_eq!(
+            parse_version("ffmpeg version 6.1.1-3ubuntu5 Copyright"),
+            Some((6, 1))
+        );
+        assert_eq!(
+            parse_version("ffmpeg version N-118000-gabc Copyright"),
+            None
+        );
+        assert_eq!(parse_version(""), None);
+        let old = Caps {
+            version: Some((6, 1)),
+            ..Caps::default()
+        };
+        assert_eq!(old.script_style(), ScriptStyle::Script);
+        assert_eq!(Caps::default().script_style(), ScriptStyle::Slash);
+        assert!(lists_option(
+            "amix AVOptions:\n   normalize   <boolean>",
+            "normalize"
+        ));
+        assert!(!lists_option(
+            "amix AVOptions:\n   weights   <string>",
+            "normalize"
+        ));
+    }
+
+    #[test]
     fn drop_option_is_a_whole_word() {
         let new = "noise AVOptions:\n  -amount <string>\n  -drop   <string>\n  -dropamount <int>\n";
         let old = "noise AVOptions:\n  -amount <string>\n  -dropamount <int>\n";
-        assert!(has_option(new, "drop"));
-        assert!(!has_option(old, "drop"));
+        assert!(lists_option(new, "-drop"));
+        assert!(!lists_option(old, "-drop"));
     }
 
     #[test]
     fn nothing_found_is_tool_missing() {
         let dir = std::env::temp_dir().join("vuna-no-such-folder-for-ffmpeg");
-        let err = locate_with(Some(&dir), None, Some(OsStr::new(""))).unwrap_err();
+        let err = locate_with(Some(&dir), None, Some(OsStr::new("")), &[]).unwrap_err();
         assert!(matches!(err, ExportError::ToolMissing));
-        let err = locate_with(None, None, None).unwrap_err();
+        let err = locate_with(None, None, None, &[]).unwrap_err();
         assert!(matches!(err, ExportError::ToolMissing));
+    }
+}
+
+#[cfg(test)]
+mod installed_tests {
+    use super::*;
+
+    #[test]
+    fn the_usual_places_are_looked_in_per_system() {
+        let d = installed_dirs_in(
+            Some("/home/u".into()),
+            Some("/l".into()),
+            Some("/pd".into()),
+            Some("/pf".into()),
+        );
+        assert!(!d.is_empty());
+        if cfg!(target_os = "macos") {
+            assert!(d.iter().any(|p| p == Path::new("/opt/homebrew/bin")));
+            assert!(d.iter().any(|p| p == Path::new("/usr/local/bin")));
+        } else if cfg!(windows) {
+            assert!(d.iter().any(|p| p.ends_with("WinGet/Links")));
+            assert!(d.iter().any(|p| p.ends_with("chocolatey/bin")));
+        } else {
+            assert!(d.iter().any(|p| p == Path::new("/usr/bin")));
+        }
+        // Nothing to join to: still the fixed ones.
+        assert!(!installed_dirs_in(None, None, None, None).is_empty());
     }
 }

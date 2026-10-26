@@ -1,0 +1,297 @@
+// Videos placed over the picture, in the video editor: a screen recording made on another device
+// shown in a rectangle of the video for a stretch of its timeline. Their bars run on lanes above
+// the sound's tracks (a higher lane is drawn over a lower one), their rectangles sit over the
+// video while the playhead is inside them, and the chosen one has a small panel above the band
+// (also opened at the pointer by a right click on its bar); videolanes.slint draws all three.
+// Rust fills `OverlayState` (edit_host/video/overlays.rs) and answers its callbacks; the player
+// itself draws the videos over the picture, as the export will.
+
+import { Theme, KeyFocus } from "theme.slint";
+import { Icons } from "icons.slint";
+import { LaneBar, PictureBox, PictureBoxes, LaneState, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider, MotionRow } from "videolanes.slint";
+import { TextRows } from "stills.slint";
+
+export global OverlayState {
+    in property <[LaneBar]> bars;
+    // After the end of the video a still of each fills its rectangle.
+    in property <[PictureBox]> boxes;
+    in property <int> count;
+    in property <int> lanes;
+    // Width over height of the picture as it is shown.
+    in property <float> aspect: 1.7778;
+    // The chosen one: its opacity (0 to 1), its corners (0 to 1 of the most), how its picture
+    // fills its rectangle (0 all of it inside, 1 filled and cut, 2 stretched), whether its
+    // sound plays and whether it has any, whether it moves along motion points.
+    in property <bool> has-selected;
+    in property <float> opacity: 1;
+    in property <float> radius;
+    in property <int> fit;
+    in property <bool> sound;
+    in property <bool> has-audio;
+    in property <bool> motion;
+    // What the chosen one shows: 0 a video, 1 a picture, 2 a text.
+    in property <int> content;
+    // The sides of its picture that are cut off (0 to 0.9 of the picture's width or height), and
+    // whether the crop's sliders show.
+    in property <float> crop-left;
+    in property <float> crop-top;
+    in property <float> crop-right;
+    in property <float> crop-bottom;
+    in-out property <bool> crop-open;
+    // How it comes in and goes out (0 not at all, 1 fade, 2 up, 3 down, 4 left, 5 right,
+    // 6 grow), and how long that takes, as a position from 0.1 s (0) to 3 s (1).
+    in property <int> anim-in;
+    in property <int> anim-out;
+    in property <float> anim-in-secs: 0.14;
+    in property <float> anim-out-secs: 0.14;
+    // The panel opened at the pointer by a right click on a bar (window coordinates).
+    in-out property <bool> menu-open;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+
+    // A video file at the playhead (a file dialog), a picture file, a new text.
+    callback add();
+    callback add-image();
+    callback add-text();
+    // A side (0 left, 1 top, 2 right, 3 bottom) cut off by this much (0 to 1 of the most).
+    callback set-crop(int, float);
+    callback set-anim(bool, int);
+    callback set-anim-secs(bool, float);
+    callback set-opacity(float);
+    callback set-radius(float);
+    callback set-fit(int);
+    callback set-sound(bool);
+    callback set-motion(bool);
+    // A place: 0 the whole picture, 1 the left half, 2 the right half, 3 bottom right,
+    // 4 bottom left, 5 top right, 6 top left.
+    callback preset(int);
+    // One lane up (1, drawn over more) or down (-1).
+    callback raise(int);
+}
+
+// The rectangles of the videos over the picture, over the video.
+export component OverlayFrames inherits PictureBoxes {
+    boxes: OverlayState.boxes;
+    aspect: OverlayState.aspect;
+    edge: Theme.lane-overlay-edge;
+    kind: 1;
+}
+
+// How the chosen one comes in (or goes out): a choice of the ways, and how long it takes.
+component AnimRow inherits VerticalLayout {
+    in property <bool> leaving;
+    spacing: 2px;
+    HorizontalLayout {
+        spacing: 2px;
+        alignment: start;
+        Text {
+            text: root.leaving ? @tr("Goes out") : @tr("Comes in");
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+            min-width: 64px;
+        }
+        Choices {
+            items: [
+                { icon: Icons.remove, tip: @tr("Just there") },
+                { icon: Icons.theme-system, tip: @tr("Fade") },
+                { icon: Icons.move-up, tip: @tr("Slide up") },
+                { icon: Icons.move-down, tip: @tr("Slide down") },
+                { icon: Icons.chevron-left, tip: @tr("Slide left") },
+                { icon: Icons.chevron-right, tip: @tr("Slide right") },
+                { icon: Icons.view-fill, tip: @tr("Grow from a little smaller") },
+            ];
+            chosen: root.leaving ? OverlayState.anim-out : OverlayState.anim-in;
+            picked(i) => {
+                OverlayState.set-anim(root.leaving, i);
+            }
+        }
+    }
+    if (root.leaving ? OverlayState.anim-out : OverlayState.anim-in) != 0: PanelSlider {
+        icon: Icons.history;
+        tip: @tr("How long it takes (seconds)");
+        value: root.leaving ? OverlayState.anim-out-secs : OverlayState.anim-in-secs;
+        numeric: true;
+        unit-min: 0.1;
+        unit-max: 3;
+        decimals: 1;
+        changed(v) => {
+            OverlayState.set-anim-secs(root.leaving, v);
+            KeyFocus.focus();
+        }
+    }
+}
+
+// The chosen video's panel: where it goes, how its picture fills its rectangle, its sound,
+// whether it moves, which goes over which, its opacity and its corners.
+export component OverlayInspector inherits Inspector {
+    width: 330px;
+    if OverlayState.content == 2: TextRows { }
+    if OverlayState.content != 2: ChoiceRow {
+        Choices {
+            items: [
+                { icon: Icons.place-full, tip: @tr("The whole picture") },
+                { icon: Icons.place-left, tip: @tr("The left half") },
+                { icon: Icons.place-right, tip: @tr("The right half") },
+                { icon: Icons.place-bottom-right, tip: @tr("Bottom right") },
+                { icon: Icons.place-bottom-left, tip: @tr("Bottom left") },
+                { icon: Icons.place-top-right, tip: @tr("Top right") },
+                { icon: Icons.place-top-left, tip: @tr("Top left") },
+            ];
+            picked(i) => {
+                OverlayState.preset(i);
+            }
+        }
+    }
+    ChoiceRow {
+        if OverlayState.content != 2: Choices {
+            items: [
+                { icon: Icons.fit-contain, tip: @tr("Show all of it") },
+                { icon: Icons.fit-cover, tip: @tr("Fill the rectangle (its edges are cut off)") },
+                { icon: Icons.fit-stretch, tip: @tr("Stretch to the rectangle") },
+            ];
+            chosen: OverlayState.fit;
+            picked(i) => {
+                OverlayState.set-fit(i);
+            }
+        }
+        if OverlayState.content != 2: ChoiceDivider { }
+        if OverlayState.has-audio && OverlayState.content == 0: Choice {
+            icon: OverlayState.sound ? Icons.volume-up : Icons.volume-off;
+            tip: OverlayState.sound ? @tr("Its sound plays (on a sound track). Click to leave it out.") : @tr("Its sound is left out. Click to play it.");
+            on: OverlayState.sound;
+            clicked => {
+                OverlayState.set-sound(!OverlayState.sound);
+                KeyFocus.focus();
+            }
+        }
+        if OverlayState.content != 2: Choice {
+            icon: Icons.crop;
+            tip: @tr("Cut off the sides of its picture");
+            on: OverlayState.crop-open || OverlayState.crop-left + OverlayState.crop-top + OverlayState.crop-right + OverlayState.crop-bottom > 0.001;
+            clicked => {
+                OverlayState.crop-open = !OverlayState.crop-open;
+                KeyFocus.focus();
+            }
+        }
+        Choice {
+            icon: Icons.motion;
+            tip: OverlayState.motion ? @tr("Moves along its motion points: moving it at another moment adds one. Click to keep it still.") : @tr("Keep it still. Click to make it move: moving it at another moment then adds a motion point.");
+            on: OverlayState.motion;
+            clicked => {
+                OverlayState.set-motion(!OverlayState.motion);
+                KeyFocus.focus();
+            }
+        }
+        ChoiceDivider { }
+        Choice {
+            icon: Icons.move-up;
+            tip: @tr("Bring forward");
+            clicked => {
+                OverlayState.raise(1);
+                KeyFocus.focus();
+            }
+        }
+        Choice {
+            icon: Icons.move-down;
+            tip: @tr("Send backward");
+            clicked => {
+                OverlayState.raise(-1);
+                KeyFocus.focus();
+            }
+        }
+        ChoiceDivider { }
+        Choice {
+            icon: Icons.copy;
+            tip: @tr("Copy this (paste it at the playhead with Ctrl or Cmd and V)");
+            clicked => {
+                LaneState.copy();
+                KeyFocus.focus();
+            }
+        }
+        Choice {
+            icon: Icons.delete;
+            tip: OverlayState.content == 2 ? @tr("Remove this text") : OverlayState.content == 1 ? @tr("Remove this picture") : @tr("Remove this video");
+            clicked => {
+                OverlayState.menu-open = false;
+                LaneState.delete(1);
+                KeyFocus.focus();
+            }
+        }
+    }
+    if OverlayState.crop-open && OverlayState.content != 2: VerticalLayout {
+        spacing: 4px;
+        PanelSlider {
+            icon: Icons.chevron-right;
+            tip: @tr("Cut off the left");
+            value: OverlayState.crop-left;
+            numeric: true;
+            unit-max: 90;
+            changed(v) => {
+                OverlayState.set-crop(0, v);
+                KeyFocus.focus();
+            }
+        }
+        PanelSlider {
+            icon: Icons.move-down;
+            tip: @tr("Cut off the top");
+            value: OverlayState.crop-top;
+            numeric: true;
+            unit-max: 90;
+            changed(v) => {
+                OverlayState.set-crop(1, v);
+                KeyFocus.focus();
+            }
+        }
+        PanelSlider {
+            icon: Icons.chevron-left;
+            tip: @tr("Cut off the right");
+            value: OverlayState.crop-right;
+            numeric: true;
+            unit-max: 90;
+            changed(v) => {
+                OverlayState.set-crop(2, v);
+                KeyFocus.focus();
+            }
+        }
+        PanelSlider {
+            icon: Icons.move-up;
+            tip: @tr("Cut off the bottom");
+            value: OverlayState.crop-bottom;
+            numeric: true;
+            unit-max: 90;
+            changed(v) => {
+                OverlayState.set-crop(3, v);
+                KeyFocus.focus();
+            }
+        }
+    }
+    PanelSlider {
+        icon: Icons.theme-system;
+        tip: @tr("Opacity");
+        value: OverlayState.opacity;
+        numeric: true;
+        changed(v) => {
+            OverlayState.set-opacity(v);
+            KeyFocus.focus();
+        }
+    }
+    if OverlayState.content != 2: PanelSlider {
+        icon: Icons.shape-rounded;
+        tip: @tr("Rounded corners");
+        value: OverlayState.radius;
+        changed(v) => {
+            OverlayState.set-radius(v);
+            KeyFocus.focus();
+        }
+    }
+    AnimRow {
+        leaving: false;
+    }
+    AnimRow {
+        leaving: true;
+    }
+    MotionRow {
+        kind: 1;
+    }
+}
