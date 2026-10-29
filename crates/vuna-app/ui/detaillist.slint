@@ -665,7 +665,7 @@ component FolderRow inherits Rectangle {
     Icon {
         x: FolderTools.x-pic + (root.pic-w - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        source: Icons.folder;
+        source: root.tile.empty ? Icons.open-folder : Icons.folder;
         size: 22px;
         colorize: ta.has-hover ? Theme.accent-ink.transparentize(30%) : Theme.glyph-faint;
         animate colorize { duration: Theme.hover; }

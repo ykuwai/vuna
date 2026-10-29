@@ -22,7 +22,7 @@ export component FolderCard inherits Rectangle {
         Rectangle {
             height: (self.width * 9 / 16) + 12px;
             // The sheets behind, peeking out above the cover.
-            Rectangle {
+            if !root.tile.empty: Rectangle {
                 x: 18px;
                 y: root.hovered ? -2px : 0px;
                 width: parent.width - 36px;
@@ -31,7 +31,7 @@ export component FolderCard inherits Rectangle {
                 background: root.hovered ? Theme.sheet-far-hover : Theme.sheet-far;
                 animate y, background { duration: Theme.hover; easing: Ease.standard; }
             }
-            Rectangle {
+            if !root.tile.empty: Rectangle {
                 x: 9px;
                 y: root.hovered ? 3px : 6px;
                 width: parent.width - 18px;
@@ -41,13 +41,13 @@ export component FolderCard inherits Rectangle {
                 animate y, background { duration: Theme.hover; easing: Ease.standard; }
             }
             Rectangle {
-                y: 12px;
-                height: parent.height - 12px;
+                y: root.tile.empty ? 6px : 12px;
+                height: parent.height - (root.tile.empty ? 6px : 12px);
                 border-radius: Theme.radius-card;
                 clip: true;
                 background: @linear-gradient(145deg, Theme.cover-top 0%, Theme.cover-bottom 100%);
                 if !root.tile.has-thumb: Icon {
-                    source: Icons.folder;
+                    source: root.tile.empty ? Icons.open-folder : Icons.folder;
                     size: 44px;
                     colorize: root.hovered ? Theme.accent-ink.transparentize(30%) : Theme.glyph-ghost;
                     animate colorize { duration: Theme.hover; }
