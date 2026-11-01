@@ -763,6 +763,7 @@ fn build_page_tiles(
             };
             let (length, size) = totals_text(f.totals.as_ref());
             crate::FolderTile {
+                empty: f.counted && videos == 0 && photos == 0 && f.folders == 0,
                 length: length.into(),
                 size: size.into(),
                 name: f.name.as_str().into(),

@@ -84,6 +84,7 @@ export struct FolderTile {
     photo: bool,         // the cover is a photo: shown whole, never cropped
     length: string,      // the videos inside add up to "2:41:05" ("+": more are of unknown length); empty until known
     size: string,        // and take "3.4 GB" on disk
+    empty: bool,         // it holds nothing: no sheets behind the cover, an empty-folder icon
 }
 
 // One step of a folder page's breadcrumb. `index` -1 is the "…" standing for hidden steps.
