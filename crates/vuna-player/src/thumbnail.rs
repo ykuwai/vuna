@@ -3,7 +3,8 @@
 //!
 //! Design (thumbfast-style):
 //! - One libmpv core per file, created, used and destroyed on a single background thread. It runs
-//!   paused, without audio or subtitles, and only ever seeks to keyframes.
+//!   paused, without audio or subtitles, and seeks to keyframes; only when the keyframe is more
+//!   than [`MAX_KEYFRAME_DISTANCE`] away from the wanted time is the frame there decoded.
 //! - Frames are pulled through `MPV_RENDER_API_TYPE_SW` straight into a small RGB buffer, so the
 //!   scale-down happens inside mpv's renderer and nothing touches the GPU.
 //! - Requests are "latest wins": [`Thumbnailer::request`] only overwrites one slot and wakes the
@@ -29,12 +30,18 @@ use cache::Cache;
 const SEEK_TIMEOUT: Duration = Duration::from_secs(3);
 /// After the seek finished, how long to wait for the frame to reach the renderer.
 const FRAME_TIMEOUT: Duration = Duration::from_millis(500);
+/// A keyframe further than this from the wanted time does not stand in for it: the frame at that
+/// time is decoded instead. In a file whose keyframes are far apart (a screen recording, a long
+/// GOP export) the keyframe before would otherwise be the picture for every place up to the next
+/// one, and the preview would differ from where a click on the bar goes.
+const MAX_KEYFRAME_DISTANCE: f64 = 2.0;
 /// One decoded preview frame, tightly packed RGBA8 (alpha = 255).
 #[derive(Debug, Clone)]
 pub struct Thumbnail {
     /// The position that was requested, in seconds.
     pub requested: f64,
-    /// The position of the frame actually decoded (nearest keyframe), in seconds.
+    /// The position of the frame actually decoded (the nearest keyframe, or the requested time
+    /// when that keyframe is far from it), in seconds.
     pub actual: f64,
     pub width: u32,
     pub height: u32,
@@ -424,7 +431,8 @@ impl Engine {
         }))
     }
 
-    /// Seeks to the keyframe near `target` and renders it. `Ok(None)` means mpv timed out.
+    /// Seeks to the keyframe near `target` and renders it, or to `target` itself when `exact` or
+    /// when that keyframe is too far away. `Ok(None)` means mpv timed out.
     fn decode(&mut self, target: f64, exact: bool) -> Result<Option<(f64, Vec<u8>)>, Exit> {
         let flags = if exact {
             "absolute+exact"
@@ -443,7 +451,17 @@ impl Engine {
             .mpv
             .get_property::<f64>("time-pos")
             .unwrap_or(target);
-        Ok(Some((actual, self.take_rgba())))
+        let keyframe = (actual, self.take_rgba());
+        if exact || (actual - target).abs() <= MAX_KEYFRAME_DISTANCE {
+            return Ok(Some(keyframe));
+        }
+        // The keyframe is from another moment: decode on to the wanted one. Should that fail,
+        // the keyframe is still better than no picture.
+        match self.decode(target, true) {
+            Ok(Some(frame)) => Ok(Some(frame)),
+            Err(Exit::Shutdown) => Err(Exit::Shutdown),
+            Ok(None) | Err(Exit::Failed(_)) => Ok(Some(keyframe)),
+        }
     }
 
     /// After a load or seek: waits for `PLAYBACK_RESTART` and a frame rendered after it started.
