@@ -149,6 +149,24 @@ fn hevc_10bit() {
 }
 
 #[test]
+fn sparse_keyframes_show_the_hovered_moment() {
+    let Some((thumbnailer, rx)) = open("scenes-longgop.mp4", 320) else {
+        return;
+    };
+    // Keyframes only at 0, 20 and 40 s: the keyframe before would be up to 20 s off.
+    for time in [10.0, 27.0, 33.5, 52.0] {
+        let (t, latency) = fetch(&thumbnailer, &rx, time);
+        eprintln!("longgop: {time:>4.1}s -> {:.3}s in {latency:?}", t.actual);
+        check_frame(&t, 320, 180);
+        assert!(
+            (t.actual - time).abs() <= 0.1,
+            "actual {} too far from {time}",
+            t.actual
+        );
+    }
+}
+
+#[test]
 fn larger_width_for_visual_check() {
     let Some((thumbnailer, rx)) = open("clip-4k.mkv", 640) else {
         return;
