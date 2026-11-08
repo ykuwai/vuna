@@ -27,7 +27,8 @@ pub fn install() -> Result<()> {
         let src = root
             .join("assets")
             .join("logo")
-            .join(format!("vuna-{size}.png"));
+            .join("app")
+            .join(format!("icon-{size}.png"));
         let dir = data
             .join("icons/hicolor")
             .join(format!("{size}x{size}"))
@@ -38,7 +39,10 @@ pub fn install() -> Result<()> {
     }
     let scalable = data.join("icons/hicolor/scalable/apps");
     std::fs::create_dir_all(&scalable)?;
-    std::fs::copy(root.join("assets/logo/vuna.svg"), scalable.join("vuna.svg"))?;
+    std::fs::copy(
+        root.join("assets/logo/app/icon.svg"),
+        scalable.join("vuna.svg"),
+    )?;
 
     let apps = data.join("applications");
     std::fs::create_dir_all(&apps)?;
