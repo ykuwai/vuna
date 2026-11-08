@@ -33,6 +33,7 @@ mod keys;
 mod lane_drag_tests;
 mod language;
 mod marks;
+mod cliptext;
 mod mediakeys;
 mod mcp_host;
 mod menubar;

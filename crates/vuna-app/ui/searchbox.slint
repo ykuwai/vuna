@@ -33,8 +33,6 @@ export component SearchBox inherits Rectangle {
     // Esc while the popup shows: only the popup closes.
     callback dismiss;
     callback cancel;
-    // Tab (false) or Shift+Tab (true) in the field: the keyboard goes on to the page.
-    callback tab-out(bool);
     callback step(int);
     callback focused;
     // Shift+Delete on a picked recent search: forget that one.
@@ -95,13 +93,6 @@ export component SearchBox inherits Rectangle {
             // The palette's key works from here too: the field would otherwise swallow it.
             if PaletteState.own-key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta) {
                 PaletteState.toggle();
-                return accept;
-            }
-            if e.text == Key.Tab || e.text == Key.Backtab {
-                if root.popup-open {
-                    root.dismiss();
-                }
-                root.tab-out(e.text == Key.Backtab || e.modifiers.shift);
                 return accept;
             }
             if e.text == Key.Escape {

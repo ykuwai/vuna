@@ -179,6 +179,7 @@ export component ThumbSize inherits HorizontalLayout {
     callback picked(int);
     spacing: Theme.gap-s;
     RoundIconButton {
+        focusable: true;
         icon: Icons.zoom-out;
         tip: @tr("Smaller thumbnails");
         key: root.keys ? KeyHints.zoom-out : "";
@@ -196,6 +197,7 @@ export component ThumbSize inherits HorizontalLayout {
         }
     }
     RoundIconButton {
+        focusable: true;
         icon: Icons.zoom-in;
         tip: @tr("Larger thumbnails");
         key: root.keys ? KeyHints.zoom-in : "";

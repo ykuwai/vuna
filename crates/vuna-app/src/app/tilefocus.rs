@@ -75,17 +75,6 @@ struct Landing {
     rect: Option<(f32, f32)>,
 }
 
-/// The item Tab (or Shift+Tab) reaches from `here` among `total` items (the folders, then the
-/// cards), round again at the ends; from nothing, the first (or the last).
-fn tab_next(here: Option<usize>, total: usize, forward: bool) -> usize {
-    match (here, forward) {
-        (Some(at), true) => (at + 1) % total,
-        (Some(at), false) => (at + total - 1) % total,
-        (None, true) => 0,
-        (None, false) => total - 1,
-    }
-}
-
 /// How far a page key scrolls, as a share of the view (as `ScrollKeys.page-share`).
 const PAGE_SHARE: f32 = 0.9;
 /// The height of what is above the cards of a card page, which is not known here: about the
@@ -380,14 +369,11 @@ impl App {
         })
     }
 
-    /// Tab (or Shift+Tab with `forward` false): the keyboard goes to the next item of the page
-    /// in front, the subfolders first and then the cards, and round again. False when the page
-    /// has none, and the key does what it did before.
-    pub fn tab_step(&mut self, forward: bool) -> bool {
-        let Some(kind) = self.tiles_kind() else {
-            return false;
+    /// How many things the page in front has for Tab to walk over: its subfolders and cards.
+    pub fn page_stop_count(&self) -> usize {
+        let Some(_) = self.tiles_kind() else {
+            return 0;
         };
-        let folders = self.folder_count();
         let cards = {
             let home = self.home.locked();
             if home.page == self.page {
@@ -396,32 +382,92 @@ impl App {
                 0
             }
         };
-        let total = folders + cards;
+        self.folder_count() + cards
+    }
+
+    /// Puts the keyboard on item `at` of the page: a subfolder, then a card. False when there
+    /// is no such item (a card that is hidden is not in the grid).
+    fn tab_to(&mut self, kind: Kind, at: usize) -> bool {
+        let folders = self.folder_count();
+        if at < folders {
+            self.focus_folder(at);
+            return true;
+        }
+        match self.landing_for_row(kind, at - folders) {
+            Some(plan) => {
+                self.tile_apply(kind, &plan, true);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Tab (or Shift+Tab with `forward` false) with the keyboard on the page: it goes to the
+    /// next item, the subfolders first and then the cards. At the last (or the first) it lets
+    /// go and returns false, and Tab goes on to the next control of the window. With no item
+    /// chosen yet Tab takes the first one, and Shift+Tab goes on to the previous control.
+    pub fn tab_step(&mut self, forward: bool) -> bool {
+        let Some(kind) = self.tiles_kind() else {
+            return false;
+        };
+        let total = self.page_stop_count();
         if total == 0 {
             return false;
         }
+        let folders = self.folder_count();
         let here = match self.tiles.folder.get() {
             Some(at) => Some(at),
             None => self.tile_row().map(|row| folders + row),
         };
-        let mut next = tab_next(here, total, forward);
+        let mut next = match (here, forward) {
+            (Some(at), true) => at + 1,
+            (Some(at), false) => match at.checked_sub(1) {
+                Some(prev) => prev,
+                None => {
+                    self.drop_tile_focus();
+                    return false;
+                }
+            },
+            (None, true) => 0,
+            (None, false) => return false,
+        };
         // A card the grid does not hold (one that is hidden) is passed over.
-        for _ in 0..total {
-            if next < folders {
-                self.focus_folder(next);
+        while next < total {
+            if self.tab_to(kind, next) {
                 return true;
             }
-            if let Some(plan) = self.landing_for_row(kind, next - folders) {
-                self.tile_apply(kind, &plan, true);
-                return true;
-            }
-            next = if forward {
-                (next + 1) % total
+            if forward {
+                next += 1;
+            } else if let Some(prev) = next.checked_sub(1) {
+                next = prev;
             } else {
-                (next + total - 1) % total
-            };
+                break;
+            }
         }
+        self.drop_tile_focus();
         false
+    }
+
+    /// The keyboard came to the page by Tab (by Shift+Tab with `back`): it starts at the first
+    /// item, or at the last.
+    pub fn tab_enter(&mut self, back: bool) {
+        let Some(kind) = self.tiles_kind() else {
+            return;
+        };
+        let total = self.page_stop_count();
+        if total == 0 {
+            return;
+        }
+        let order: Vec<usize> = if back {
+            (0..total).rev().collect()
+        } else {
+            (0..total).collect()
+        };
+        for at in order {
+            if self.tab_to(kind, at) {
+                return;
+            }
+        }
     }
 
     /// Home and End with a card focused: the focus goes to the first or the last card (the page
@@ -576,6 +622,12 @@ impl App {
 
     /// At every refresh: a focus whose file left the page is let go.
     pub(super) fn tiles_sync(&self) {
+        // Tab visits the page's folders and cards only when it has some.
+        let ui = self.ui();
+        let items = self.page_stop_count() > 0;
+        if ui.get_page_stops() != items {
+            ui.set_page_stops(items);
+        }
         if let Some(at) = self.tiles.folder.get() {
             if at >= self.folder_count() {
                 self.drop_tile_focus();
@@ -605,25 +657,5 @@ impl App {
             ScrollKind::PageDown => self.tile_page(true),
             ScrollKind::LineUp | ScrollKind::LineDown => {}
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::tab_next;
-
-    #[test]
-    fn tab_starts_at_the_first_and_shift_tab_at_the_last() {
-        assert_eq!(tab_next(None, 5, true), 0);
-        assert_eq!(tab_next(None, 5, false), 4);
-    }
-
-    #[test]
-    fn tab_goes_round_at_the_ends() {
-        assert_eq!(tab_next(Some(2), 5, true), 3);
-        assert_eq!(tab_next(Some(4), 5, true), 0);
-        assert_eq!(tab_next(Some(0), 5, false), 4);
-        assert_eq!(tab_next(Some(3), 5, false), 2);
-        assert_eq!(tab_next(Some(0), 1, true), 0);
     }
 }

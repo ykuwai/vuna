@@ -97,6 +97,23 @@ fn hex(c: u8) -> Option<u8> {
     }
 }
 
+/// Whether the clipboard holds some text (what a text field can paste). Safe to call from any
+/// thread.
+pub fn has_text() -> bool {
+    let mut holder = HOLDER.locked();
+    if holder.is_none() {
+        match arboard::Clipboard::new() {
+            Ok(c) => *holder = Some(c),
+            Err(_) => return false,
+        }
+    }
+    holder
+        .as_mut()
+        .expect("just filled")
+        .get_text()
+        .is_ok_and(|t| !t.is_empty())
+}
+
 /// What the clipboard holds: a file's path first (a text), else a picture. Safe to call from any
 /// thread.
 pub fn get() -> Pasted {

@@ -6,6 +6,7 @@ import { Theme, Ease } from "theme.slint";
 import { Icon } from "icons.slint";
 import { Tip } from "tip.slint";
 import { ClickIntent } from "intent.slint";
+import { TabStop, TabState } from "tabstop.slint";
 
 // A TouchArea with the pointer cursor (the arrow while disabled), and the pointer's place in
 // window coordinates for menus.
@@ -169,6 +170,10 @@ export component Chip inherits Rectangle {
             root.focused = self.has-focus;
         }
         key-pressed(e) => {
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                TabState.back = e.text == Key.Backtab || e.modifiers.shift;
+                return reject;
+            }
             if e.text == Key.Return || e.text == " " {
                 ta.clicked();
                 return accept;
@@ -204,6 +209,8 @@ export component PillButton inherits Rectangle {
     in property <bool> enabled: true;
     // The keyboard has it: a ring in the accent (the outline, or round a filled pill).
     in property <bool> focused;
+    // Visited by Tab, Enter and Space click it (see tabstop.slint).
+    in property <bool> focusable;
     in property <length> pill-height: 36px;
     in property <length> pad: 32px;
     in property <length> icon-size: 18px;
@@ -277,6 +284,14 @@ export component PillButton inherits Rectangle {
         accessible-role: button;
         accessible-label: root.text;
     }
+    if root.focusable: TabStop {
+        available: root.enabled;
+        ring-radius: root.height / 2;
+        ring-gap: 1px;
+        activated => {
+            ta.clicked();
+        }
+    }
     Tip {
         hover: ta.has-hover;
         pressed: ta.pressed;
@@ -300,6 +315,8 @@ export component RoundIconButton inherits Rectangle {
     in property <length> size: 32px;
     in property <length> icon-size: 20px;
     in property <color> tint: Theme.text-muted;
+    // Visited by Tab, Enter and Space click it (see tabstop.slint).
+    in property <bool> focusable;
     callback clicked <=> ta.clicked;
     out property <bool> hovered: ta.has-hover;
     width: root.size;
@@ -319,6 +336,14 @@ export component RoundIconButton inherits Rectangle {
         enabled: root.enabled;
         accessible-role: button;
         accessible-label: root.label != "" ? root.label : root.tip;
+    }
+    if root.focusable: TabStop {
+        available: root.enabled;
+        ring-radius: root.height / 2;
+        ring-gap: 1px;
+        activated => {
+            ta.clicked();
+        }
     }
     Tip {
         hover: ta.has-hover;
