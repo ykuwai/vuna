@@ -1,3 +1,4 @@
+import { TabStop } from "tabstop.slint";
 // The folder page as a list (the other way to see a folder besides the tiles): one row per file
 // with its picture, name, when it was changed, how big it is and how long, like a file manager.
 // The rows pick, open and ask for the menu as the tiles do, and the pencil beside a name (or F2)
@@ -73,6 +74,12 @@ component SwitchHalf inherits Rectangle {
         source: root.icon;
         size: 20px;
         colorize: root.selected ? Theme.chip-selected-text : Theme.text;
+    }
+    TabStop {
+        ring-radius: self.height / 2;
+        activated => {
+            ta.clicked();
+        }
     }
     ta := ClickArea {
         accessible-role: button;

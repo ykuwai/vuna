@@ -1,7 +1,7 @@
 // The left sidebar, shared by Home and the player: pages, and the user's folders.
 // Expanded on Home; while a video plays it defaults to a slim icon rail (≡ expands it).
 
-import { TabStop } from "tabstop.slint";
+import { TabStop, TabState } from "tabstop.slint";
 import { Theme, Ease, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
@@ -158,6 +158,13 @@ component ListMoreRow inherits Rectangle {
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
+    }
+    TabStop {
+        available: root.visible && root.height > 20px;
+        ring-radius: Theme.radius-control;
+        activated => {
+            ta.clicked();
+        }
     }
 }
 
@@ -581,6 +588,17 @@ export component AppSidebar inherits Rectangle {
             side-flick := Flickable {
                 interactive: false;
                 content-height: side-col.preferred-height;
+                // Tab came to a row of this list: scroll so the whole row shows.
+                property <int> arrivals: TabState.reveal-serial;
+                changed arrivals => {
+                    if TabState.reveal-x >= self.absolute-position.x && TabState.reveal-x < self.absolute-position.x + self.width {
+                        if TabState.reveal-y < self.absolute-position.y {
+                            self.viewport-y = min(0px, self.viewport-y + self.absolute-position.y - TabState.reveal-y);
+                        } else if TabState.reveal-y + TabState.reveal-h > self.absolute-position.y + self.height {
+                            self.viewport-y = max(self.height - self.content-height, self.viewport-y - (TabState.reveal-y + TabState.reveal-h - self.absolute-position.y - self.height));
+                        }
+                    }
+                }
                 side-col := VerticalLayout {
                     spacing: Theme.gap-xs;
                     alignment: start;
