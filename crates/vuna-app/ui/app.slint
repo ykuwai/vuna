@@ -407,6 +407,8 @@ export component AppWindow inherits Window {
     callback search-edited(string);
     callback search-submit(string, int);    // text, picked row
     callback search-cancel;
+    // The keyboard goes from the search box to the page's folders and cards (forward: Tab).
+    callback tab-in(bool);
     callback search-focused;
     callback sort-folder(int);
     // Keys back to the player / Home shortcuts (after typing in a field).
@@ -1505,6 +1507,10 @@ export component AppWindow inherits Window {
         }
         search-submit => {
             root.search-submit(root.search-text, root.search-selected);
+        }
+        search-tab(back) => {
+            keys.focus();
+            root.tab-in(!back);
         }
         search-cancel => {
             // A right-click menu opened over the results closes first.

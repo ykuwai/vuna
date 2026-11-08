@@ -5,6 +5,7 @@ import { Badge, BadgeSize, RoundIconButton, NavTouch } from "buttons.slint";
 import { Theme, Ease, WindowResize, CardLayout } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { VideoDrag } from "preview.slint";
+import { EditMenu } from "editmenu.slint";
 
 export struct PlaylistTile {
     name: string,
@@ -329,6 +330,20 @@ component NewPlaylistCard inherits Rectangle {
                             if !self.has-focus && root.editing {
                                 root.editing = false;
                             }
+                        }
+                    }
+                    EditMenu {
+                        cut => {
+                            name.cut();
+                        }
+                        copy => {
+                            name.copy();
+                        }
+                        paste => {
+                            name.paste();
+                        }
+                        select-all => {
+                            name.select-all();
                         }
                     }
                 }

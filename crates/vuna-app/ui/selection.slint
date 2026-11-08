@@ -86,6 +86,12 @@ export global TileFocus {
     in-out property <bool> cards;
     in-out property <int> columns: 1;
     in-out property <length> row-pitch: 200px;
+    // The keyboard focus on a subfolder tile of the folder page (-1 none): its place in the list
+    // of subfolders. Tab and the arrow keys walk over them as over the cards; `folder-serial`
+    // goes up when the page should bring it into view, and the grid says its columns.
+    in-out property <int> folder: -1;
+    in-out property <int> folder-serial;
+    in-out property <int> folder-columns: 1;
 
     public pure function is(file: string, list: int) -> bool {
         return TileFocus.path != "" && list == -2 && file == TileFocus.path;

@@ -12,6 +12,7 @@ import { RoundIconButton } from "buttons.slint";
 import { BlockArea } from "blocker.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { SnapState } from "snap.slint";
+import { EditMenu } from "editmenu.slint";
 
 // A bar on a lane, seconds of the source.
 export struct LaneBar {
@@ -727,6 +728,20 @@ export component PanelSlider inherits Rectangle {
                 }
                 self.text = root.shown-text(root.shown);
                 KeyFocus.focus();
+            }
+        }
+        EditMenu {
+            cut => {
+                num.cut();
+            }
+            copy => {
+                num.copy();
+            }
+            paste => {
+                num.paste();
+            }
+            select-all => {
+                num.select-all();
             }
         }
     }

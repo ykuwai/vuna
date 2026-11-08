@@ -7368,3 +7368,19 @@ msgstr "結合..."
 msgctxt "JoinSheet"
 msgid "Only the first picture and the first sound of each video are kept. Other sounds and subtitles are left out."
 msgstr "それぞれの動画の最初の映像と最初の音だけが残ります。ほかの音声や字幕は含まれません。"
+
+msgctxt "EditMenu"
+msgid "Cut"
+msgstr "切り取り"
+
+msgctxt "EditMenu"
+msgid "Copy"
+msgstr "コピー"
+
+msgctxt "EditMenu"
+msgid "Paste"
+msgstr "貼り付け"
+
+msgctxt "EditMenu"
+msgid "Select all"
+msgstr "すべて選択"

@@ -142,6 +142,16 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
                     return true;
                 }
             }
+            // Tab and Shift+Tab walk over the page's folders and cards, as the arrow keys do.
+            if class == Class::Unhandled
+                && !ctrl
+                && !alt
+                && !meta
+                && let Some(forward) = tab_direction(text, shift)
+                && app.tab_step(forward)
+            {
+                return true;
+            }
             // Enter opens the card the arrow keys reached.
             if class == Class::Unhandled
                 && is_enter(text, ctrl, shift, alt, meta)
@@ -233,6 +243,13 @@ fn is_reload_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> 
 fn is_rename_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
     keymap::KeyChord::from_event(text, ctrl, shift, alt, meta, cfg!(target_os = "macos"))
         .is_some_and(|c| c.key == keymap::Key::F(2) && !c.mods.any())
+}
+
+/// Tab (forward) or Shift+Tab (back): which way, `None` for any other key.
+fn tab_direction(text: &str, shift: bool) -> Option<bool> {
+    let chord = keymap::KeyChord::from_event(text, false, shift, false, false, false)?;
+    (chord.key == keymap::Key::Tab && !chord.mods.cmd && !chord.mods.alt)
+        .then_some(!chord.mods.shift)
 }
 
 /// Enter, with no modifier.
