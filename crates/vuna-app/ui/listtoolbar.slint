@@ -11,6 +11,7 @@ import { KeyHints } from "tip.slint";
 import { Ease, Theme } from "theme.slint";
 import { ListKeys, PopupSurface, SortOptionRow } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
+import { TabStop } from "tabstop.slint";
 import { ViewSwitch } from "detaillist.slint";
 
 // A check box with its label, for a setting of the page that is on or off.
@@ -18,12 +19,9 @@ export component CheckToggle inherits Rectangle {
     in property <string> text;
     in property <bool> checked;
     callback toggled <=> ta.clicked;
-    property <bool> focused;
     width: row.preferred-width;
     height: 32px;
     border-radius: Theme.radius-control;
-    border-width: root.focused ? 2px : 0px;
-    border-color: Theme.accent-ink;
     background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover-fill : transparent;
     animate background { duration: Theme.quick; }
     row := HorizontalLayout {
@@ -43,16 +41,10 @@ export component CheckToggle inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    FocusScope {
-        changed has-focus => {
-            root.focused = self.has-focus;
-        }
-        key-pressed(e) => {
-            if e.text == Key.Return || e.text == " " {
-                ta.clicked();
-                return accept;
-            }
-            reject
+    TabStop {
+        ring-radius: Theme.radius-control;
+        activated => {
+            ta.clicked();
         }
     }
     ta := ClickArea {

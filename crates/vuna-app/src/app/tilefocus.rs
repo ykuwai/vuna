@@ -402,71 +402,31 @@ impl App {
         }
     }
 
-    /// Tab (or Shift+Tab with `forward` false) with the keyboard on the page: it goes to the
-    /// next item, the subfolders first and then the cards. At the last (or the first) it lets
-    /// go and returns false, and Tab goes on to the next control of the window. With no item
-    /// chosen yet Tab takes the first one, and Shift+Tab goes on to the previous control.
+    /// Tab (or Shift+Tab) with the keyboard on the page: the page is one stop, so a Tab from an
+    /// item lets go of it and returns false, and Tab goes on to the next control of the window.
+    /// The arrow keys are what move between the items. With no item chosen yet, Tab takes the
+    /// first one, and Shift+Tab goes on to the previous control.
     pub fn tab_step(&mut self, forward: bool) -> bool {
         let Some(kind) = self.tiles_kind() else {
             return false;
         };
-        let total = self.page_stop_count();
-        if total == 0 {
+        let here = self.tiles.folder.get().is_some() || self.tile_row().is_some();
+        if here || !forward || self.page_stop_count() == 0 {
+            self.drop_tile_focus();
             return false;
         }
-        let folders = self.folder_count();
-        let here = match self.tiles.folder.get() {
-            Some(at) => Some(at),
-            None => self.tile_row().map(|row| folders + row),
-        };
-        let mut next = match (here, forward) {
-            (Some(at), true) => at + 1,
-            (Some(at), false) => match at.checked_sub(1) {
-                Some(prev) => prev,
-                None => {
-                    self.drop_tile_focus();
-                    return false;
-                }
-            },
-            (None, true) => 0,
-            (None, false) => return false,
-        };
-        // A card the grid does not hold (one that is hidden) is passed over.
-        while next < total {
-            if self.tab_to(kind, next) {
-                return true;
-            }
-            if forward {
-                next += 1;
-            } else if let Some(prev) = next.checked_sub(1) {
-                next = prev;
-            } else {
-                break;
-            }
-        }
-        self.drop_tile_focus();
-        false
+        self.tab_enter_first(kind)
     }
 
-    /// The keyboard came to the page by Tab (by Shift+Tab with `back`): it starts at the first
-    /// item, or at the last.
-    pub fn tab_enter(&mut self, back: bool) {
-        let Some(kind) = self.tiles_kind() else {
-            return;
-        };
-        let total = self.page_stop_count();
-        if total == 0 {
-            return;
-        }
-        let order: Vec<usize> = if back {
-            (0..total).rev().collect()
-        } else {
-            (0..total).collect()
-        };
-        for at in order {
-            if self.tab_to(kind, at) {
-                return;
-            }
+    fn tab_enter_first(&mut self, kind: Kind) -> bool {
+        (0..self.page_stop_count()).any(|at| self.tab_to(kind, at))
+    }
+
+    /// Tab (either way) arrived at the page from another control: the first item gets the
+    /// keyboard.
+    pub fn tab_enter(&mut self, _back: bool) {
+        if let Some(kind) = self.tiles_kind() {
+            self.tab_enter_first(kind);
         }
     }
 
