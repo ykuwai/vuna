@@ -68,6 +68,7 @@ export { ResumeNote } from "resumenote.slint";
 export { EditButton } from "videopill.slint";
 export { FileManager } from "filemanager.slint";
 export { HistoryUndo, Selection, TileFocus } from "selection.slint";
+export { ClipState } from "editmenu.slint";
 export { FolderTools } from "detaillist.slint";
 export { ShuffleFade } from "shuffle.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
@@ -81,6 +82,7 @@ export { SoundFxState } from "soundfx.slint";
 export { TransitionState } from "transition.slint";
 export { LaneState } from "videolanes.slint";
 import { SnapState } from "snap.slint";
+import { TabState } from "tabstop.slint";
 export { SnapState } from "snap.slint";
 export { OverlayState } from "overlays.slint";
 export { LaneBar, PictureBox } from "videolanes.slint";
@@ -407,8 +409,18 @@ export component AppWindow inherits Window {
     callback search-edited(string);
     callback search-submit(string, int);    // text, picked row
     callback search-cancel;
-    // The keyboard goes from the search box to the page's folders and cards (forward: Tab).
-    callback tab-in(bool);
+    // The page has folders or cards for Tab to walk over (Rust sets it), so the key scope is a
+    // stop of Tab; and the keyboard has come to it by Tab (back: by Shift+Tab).
+    in property <bool> page-stops;
+    callback tab-entered(bool);
+    // Controls behind a sheet, a menu or the palette are not visited by Tab.
+    property <bool> tab-blocked: root.menu-open || PaletteState.open || root.prefs-open || root.shortcuts-open || root.about-open || root.app-menu-open || root.history-open || JoinState.open || PhotoExportState.open || CardEdit.path != "";
+    init => {
+        TabState.blocked = root.tab-blocked;
+    }
+    changed tab-blocked => {
+        TabState.blocked = root.tab-blocked;
+    }
     callback search-focused;
     callback sort-folder(int);
     // Keys back to the player / Home shortcuts (after typing in a field).
@@ -672,6 +684,12 @@ export component AppWindow inherits Window {
     callback clear-history;
 
     keys := FocusScope {
+        focus-on-tab-navigation: root.page-stops && !TabState.blocked;
+        focus-gained(reason) => {
+            if reason == FocusReason.tab-navigation {
+                root.tab-entered(TabState.back);
+            }
+        }
         // The photo editor's 比較 lasts while its key is held.
         key-released(e) => {
             SnapState.off = e.modifiers.alt;
@@ -1507,10 +1525,6 @@ export component AppWindow inherits Window {
         }
         search-submit => {
             root.search-submit(root.search-text, root.search-selected);
-        }
-        search-tab(back) => {
-            keys.focus();
-            root.tab-in(!back);
         }
         search-cancel => {
             // A right-click menu opened over the results closes first.

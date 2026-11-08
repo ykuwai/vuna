@@ -726,6 +726,7 @@ impl App {
         self.finish_dupe_cleanups();
         self.sync_selection();
         crate::mediakeys::sync(self);
+        crate::cliptext::sync(self);
         let lists = (self.view.home_applied.get(), self.view.panel_sig.get());
         self.cast_sync();
         view::sync(self);

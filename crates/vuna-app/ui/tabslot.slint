@@ -1,6 +1,7 @@
 // One tab of the tab strip: its slot, its shape, the close and mute marks, and the drag
 // that reorders or tears it off.
 
+import { TabStop } from "tabstop.slint";
 import { Ease, Theme } from "theme.slint";
 import { Icon, Icons, KindIcon } from "icons.slint";
 import { TabCard } from "tabcard.slint";
@@ -203,6 +204,14 @@ export component TabSlot inherits Rectangle {
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
                     root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
+            }
+        }
+        TabStop {
+            width: root.full;
+            ring-radius: 8px;
+            available: !root.item.closing;
+            activated => {
+                root.activate();
             }
         }
         // The tab in front says its full name in a tip; the others show the preview card

@@ -4,6 +4,12 @@
 // key) only; everything else goes through to the field. `read-only`: a field that is only
 // selected and copied from.
 
+// Whether the clipboard holds text, kept up to date by Rust (`cliptext.rs`): Paste is greyed out
+// when there is nothing to paste.
+export global ClipState {
+    in property <bool> has-text: true;
+}
+
 export component EditMenu inherits ContextMenuArea {
     in property <bool> read-only: false;
     callback cut();
@@ -26,7 +32,7 @@ export component EditMenu inherits ContextMenuArea {
         }
         MenuItem {
             title: @tr("Paste");
-            enabled: !root.read-only;
+            enabled: !root.read-only && ClipState.has-text;
             activated => {
                 root.paste();
             }

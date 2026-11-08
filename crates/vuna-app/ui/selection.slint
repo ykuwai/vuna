@@ -6,6 +6,7 @@
 // per card is made or kept when everything is picked: only the cards drawn ask, and they ask
 // again when `rev` goes up.
 
+import { TabStop } from "tabstop.slint";
 import { ClickArea } from "buttons.slint";
 import { Ease, Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -317,6 +318,13 @@ component BarButton inherits Rectangle {
             if root.enabled {
                 root.clicked();
             }
+        }
+    }
+    TabStop {
+        available: root.enabled;
+        ring-radius: root.height / 2;
+        activated => {
+            ta.clicked();
         }
     }
     Tip {

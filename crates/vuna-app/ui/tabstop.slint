@@ -1,0 +1,47 @@
+// Keyboard focus through the whole window with Tab, as on a web page: a control that has a
+// `TabStop` is visited in turn (the window's tree order), shows a ring while it has the focus,
+// and Enter or Space acts like a click. The folders and the cards of a page are one more stop,
+// the window's key scope, which walks over them itself (src/app/tilefocus.rs) and lets Tab go on
+// at their ends.
+
+import { Theme } from "theme.slint";
+
+export global TabState {
+    // A sheet, menu or palette is open: the controls behind it are not visited.
+    in-out property <bool> blocked;
+    // The last Tab was Shift+Tab: the key scope reads it when the focus comes to it, to start at
+    // the last card instead of the first.
+    in-out property <bool> back;
+}
+
+// Put it in a control (after what draws it) and say what Enter does: `activated => { ta.clicked(); }`.
+export component TabStop inherits FocusScope {
+    // The ring follows the control's corners.
+    in property <length> ring-radius: Theme.radius-control;
+    // The ring goes a little outside the control, for one with no outline of its own.
+    in property <length> ring-gap: 0px;
+    in property <bool> available: true;
+    callback activated();
+    focus-on-click: false;
+    focus-on-tab-navigation: root.available && !TabState.blocked;
+    key-pressed(e) => {
+        if e.text == Key.Tab || e.text == Key.Backtab {
+            TabState.back = e.text == Key.Backtab || e.modifiers.shift;
+            return reject;
+        }
+        if e.text == Key.Return || e.text == " " {
+            root.activated();
+            return accept;
+        }
+        reject
+    }
+    if root.has-focus: Rectangle {
+        x: -root.ring-gap;
+        y: -root.ring-gap;
+        width: parent.width + 2 * root.ring-gap;
+        height: parent.height + 2 * root.ring-gap;
+        border-radius: root.ring-radius + root.ring-gap;
+        border-width: 2px;
+        border-color: Theme.accent-ink;
+    }
+}

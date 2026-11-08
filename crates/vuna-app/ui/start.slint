@@ -400,6 +400,7 @@ export component StartScreen inherits Rectangle {
                     }
                     // The playlist's own menu: rename, move, delete.
                     if root.page == 4 || root.page == 11: RoundIconButton {
+                        focusable: true;
                         size: 40px;
                         icon-size: 22px;
                         tint: Theme.text;
@@ -419,6 +420,7 @@ export component StartScreen inherits Rectangle {
                     }
                     // Next to "Open a file", on the Photos page: what is on the clipboard.
                     if root.page == 5 && root.library-photos: RoundIconButton {
+                        focusable: true;
                         size: 40px;
                         icon-size: 22px;
                         tint: Theme.text;
