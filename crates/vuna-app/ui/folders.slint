@@ -4,12 +4,15 @@
 import { Badge, BadgeSize, NavTouch } from "buttons.slint";
 import { CardLayout, Ease, Theme } from "theme.slint";
 import { Crumb, FolderTile } from "types.slint";
+import { TileFocus } from "selection.slint";
 import { Icon, Icons } from "icons.slint";
 
 // A subfolder, drawn like a YouTube playlist: a stack of sheets behind its first video, with
 // the count on the cover. The stack fans out a little on hover.
 export component FolderCard inherits Rectangle {
     in property <FolderTile> tile;
+    // The keyboard is on this folder: a ring round the cover.
+    in property <bool> focused;
     callback clicked <=> ta.activated;
     callback open-new <=> ta.open-new;      // Ctrl+click or middle click: in a new browse tab
     callback menu <=> ta.menu;
@@ -21,6 +24,19 @@ export component FolderCard inherits Rectangle {
         spacing: Theme.gap-m;
         Rectangle {
             height: (self.width * 9 / 16) + 12px;
+            // The keyboard's ring, round the cover.
+            Rectangle {
+                x: -3px;
+                y: (root.tile.empty ? 6px : 12px) - 3px;
+                width: parent.width + 6px;
+                height: parent.height - (root.tile.empty ? 6px : 12px) + 6px;
+                border-radius: Theme.radius-card + 3px;
+                border-width: 2px;
+                border-color: Theme.accent-ink;
+                opacity: root.focused ? 1 : 0;
+                visible: self.opacity > 0;
+                animate opacity { duration: Theme.quick; }
+            }
             // The sheets behind, peeking out above the cover.
             if !root.tile.empty: Rectangle {
                 x: 18px;
@@ -101,6 +117,8 @@ export component FolderGrid inherits Rectangle {
     callback open(int);
     callback open-new(int);
     callback menu(int, length, length);
+    // The keyboard moved to a folder: where it is on the page, for the page to scroll to it.
+    callback reveal(length, length);
     // The cards' own layout (CardLayout: no size slider, what is left of the width spread as
     // gaps so the rows end flush), for a page without the slider (the Library's photo folders).
     in property <bool> card-layout: false;
@@ -111,7 +129,20 @@ export component FolderGrid inherits Rectangle {
     property <length> pitch: self.card-width + (root.card-layout ? CardLayout.spacing(self.width, self.columns) : CardLayout.gap);
     property <length> card-height: self.card-width * 9 / 16 + 12px + 64px;
     height: ceil(root.tiles.length / self.columns) * (self.card-height + 20px);
+    init => {
+        TileFocus.folder-columns = root.columns;
+    }
+    changed columns => {
+        TileFocus.folder-columns = root.columns;
+    }
+    property <int> focus-serial: TileFocus.folder-serial;
+    changed focus-serial => {
+        if TileFocus.folder >= 0 && TileFocus.folder < root.tiles.length {
+            root.reveal(self.absolute-position.y + floor(TileFocus.folder / self.columns) * (self.card-height + 20px), self.card-height);
+        }
+    }
     for tile[i] in root.tiles: FolderCard {
+        focused: TileFocus.folder == i;
         x: mod(i, root.columns) * root.pitch;
         y: floor(i / root.columns) * (root.card-height + 20px);
         width: root.card-width;

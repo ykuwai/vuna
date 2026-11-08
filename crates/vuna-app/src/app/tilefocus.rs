@@ -34,6 +34,9 @@ struct Focus {
 #[derive(Default)]
 pub struct State {
     focus: RefCell<Option<Focus>>,
+    /// The subfolder tile the keyboard is on (its place among the page's subfolders), instead of
+    /// a card: Tab and the arrow keys walk over the folders first, then the cards.
+    folder: std::cell::Cell<Option<usize>>,
     /// The card opened last on this page: the focus starts there when an arrow key is pressed
     /// with nothing focused.
     last_opened: RefCell<Option<PathBuf>>,
@@ -70,6 +73,17 @@ struct Landing {
     from: Option<usize>,
     /// Where the card is in the folder page's grid (top, height), for scrolling it into view.
     rect: Option<(f32, f32)>,
+}
+
+/// The item Tab (or Shift+Tab) reaches from `here` among `total` items (the folders, then the
+/// cards), round again at the ends; from nothing, the first (or the last).
+fn tab_next(here: Option<usize>, total: usize, forward: bool) -> usize {
+    match (here, forward) {
+        (Some(at), true) => (at + 1) % total,
+        (Some(at), false) => (at + total - 1) % total,
+        (None, true) => 0,
+        (None, false) => total - 1,
+    }
 }
 
 /// How far a page key scrolls, as a share of the view (as `ScrollKeys.page-share`).
@@ -237,8 +251,10 @@ impl App {
             path: plan.path.clone(),
             goal_x: plan.goal_x,
         });
+        self.tiles.folder.set(None);
         let ui = self.ui();
         let g = ui.global::<TileFocus>();
+        g.set_folder(-1);
         g.set_path(plan.path.to_string_lossy().as_ref().into());
         g.set_index(plan.row as i32);
         g.set_cards(kind == Kind::Cards);
@@ -263,14 +279,149 @@ impl App {
         let Some(kind) = self.tiles_kind() else {
             return false;
         };
+        if let Some(at) = self.tiles.folder.get() {
+            return self.folder_key(kind, at, dir);
+        }
         let Some(plan) = self.tile_plan(kind, Op::Step(dir)) else {
             return false;
         };
+        // Up (or left) from the first card goes on to the folders above.
+        if plan.from == Some(plan.row)
+            && matches!(dir, Dir::Up | Dir::Left)
+            && !extend
+            && self.folder_count() > 0
+        {
+            self.focus_folder(self.folder_count() - 1);
+            return true;
+        }
         if extend && let Some(from) = plan.from {
             self.pick_span_from(from, plan.row);
         }
         self.tile_apply(kind, &plan, true);
         true
+    }
+
+    /// How many subfolder tiles the page in front shows (0 off the folder page).
+    fn folder_count(&self) -> usize {
+        if self.tiles_kind().is_none() || !matches!(self.page, Page::Folder(_)) {
+            return 0;
+        }
+        self.view.tile_paths.borrow().len()
+    }
+
+    /// Puts the keyboard on subfolder tile `at`, and asks the page to bring it into view.
+    fn focus_folder(&self, at: usize) {
+        *self.tiles.focus.borrow_mut() = None;
+        self.tiles.folder.set(Some(at));
+        let ui = self.ui();
+        let g = ui.global::<TileFocus>();
+        g.set_path("".into());
+        g.set_index(-1);
+        g.set_rect_h(0.0);
+        g.set_folder(at as i32);
+        g.set_folder_serial(g.get_folder_serial().wrapping_add(1));
+        ui.invoke_focus_keys();
+        self.update_panel();
+    }
+
+    /// An arrow key with the keyboard on subfolder tile `at`: left and right to the neighbour,
+    /// up and down by a row of the grid; down from the last row goes on to the first card.
+    fn folder_key(&mut self, kind: Kind, at: usize, dir: Dir) -> bool {
+        let count = self.folder_count();
+        if count == 0 {
+            return false;
+        }
+        let columns = usize::try_from(self.ui().global::<TileFocus>().get_folder_columns())
+            .unwrap_or(1)
+            .max(1);
+        let to = match dir {
+            Dir::Left => at.checked_sub(1),
+            Dir::Right => (at + 1 < count).then_some(at + 1),
+            Dir::Up => at.checked_sub(columns),
+            Dir::Down => (at + columns < count).then_some(at + columns),
+        };
+        match to {
+            Some(to) => self.focus_folder(to),
+            // Past the last row: onto the cards, when there are some.
+            None if matches!(dir, Dir::Down | Dir::Right)
+                && (at + columns >= count || dir == Dir::Right) =>
+            {
+                if let Some(plan) = self.landing_for_row(kind, 0) {
+                    self.tile_apply(kind, &plan, true);
+                }
+            }
+            None => {}
+        }
+        true
+    }
+
+    /// Where the card of `row` of the page's list is, for putting the focus on it.
+    fn landing_for_row(&self, kind: Kind, row: usize) -> Option<Landing> {
+        let home = self.home.locked();
+        if home.page != self.page {
+            return None;
+        }
+        let path = home.page_videos.get(row)?.path.clone();
+        let rect = match kind {
+            Kind::Justified => {
+                let photos = self.view.photos.borrow();
+                let (layout, items) = photos.section.grid();
+                let at = photos.section.index_of(&key_of(&path))?;
+                Justified { layout, items }.cell(at).map(|c| (c.y, c.h))
+            }
+            Kind::Cards => None,
+        };
+        Some(Landing {
+            row,
+            path,
+            goal_x: None,
+            from: None,
+            rect,
+        })
+    }
+
+    /// Tab (or Shift+Tab with `forward` false): the keyboard goes to the next item of the page
+    /// in front, the subfolders first and then the cards, and round again. False when the page
+    /// has none, and the key does what it did before.
+    pub fn tab_step(&mut self, forward: bool) -> bool {
+        let Some(kind) = self.tiles_kind() else {
+            return false;
+        };
+        let folders = self.folder_count();
+        let cards = {
+            let home = self.home.locked();
+            if home.page == self.page {
+                home.page_videos.len()
+            } else {
+                0
+            }
+        };
+        let total = folders + cards;
+        if total == 0 {
+            return false;
+        }
+        let here = match self.tiles.folder.get() {
+            Some(at) => Some(at),
+            None => self.tile_row().map(|row| folders + row),
+        };
+        let mut next = tab_next(here, total, forward);
+        // A card the grid does not hold (one that is hidden) is passed over.
+        for _ in 0..total {
+            if next < folders {
+                self.focus_folder(next);
+                return true;
+            }
+            if let Some(plan) = self.landing_for_row(kind, next - folders) {
+                self.tile_apply(kind, &plan, true);
+                return true;
+            }
+            next = if forward {
+                (next + 1) % total
+            } else {
+                (next + total - 1) % total
+            };
+        }
+        false
     }
 
     /// Home and End with a card focused: the focus goes to the first or the last card (the page
@@ -321,6 +472,10 @@ impl App {
         if self.tiles_kind().is_none() {
             return false;
         }
+        if let Some(at) = self.tiles.folder.get() {
+            self.open_subfolder(at);
+            return true;
+        }
         let Some(row) = self.tile_row() else {
             return false;
         };
@@ -351,7 +506,7 @@ impl App {
 
     /// Esc, after the picked cards are let go: lets go of the focus. False when there was none.
     pub fn clear_tile_focus(&mut self) -> bool {
-        if self.tiles.focus.borrow().is_none() {
+        if self.tiles.focus.borrow().is_none() && self.tiles.folder.get().is_none() {
             return false;
         }
         self.drop_tile_focus();
@@ -372,8 +527,10 @@ impl App {
 
     fn drop_tile_focus(&self) {
         *self.tiles.focus.borrow_mut() = None;
+        self.tiles.folder.set(None);
         let ui = self.ui();
         let g = ui.global::<TileFocus>();
+        g.set_folder(-1);
         g.set_path("".into());
         g.set_index(-1);
         g.set_rect_h(0.0);
@@ -412,13 +569,19 @@ impl App {
     pub(super) fn tiles_page_changed(&self) {
         *self.tiles.last_opened.borrow_mut() = None;
         self.tiles.version.set(0);
-        if self.tiles.focus.borrow().is_some() {
+        if self.tiles.focus.borrow().is_some() || self.tiles.folder.get().is_some() {
             self.drop_tile_focus();
         }
     }
 
     /// At every refresh: a focus whose file left the page is let go.
     pub(super) fn tiles_sync(&self) {
+        if let Some(at) = self.tiles.folder.get() {
+            if at >= self.folder_count() {
+                self.drop_tile_focus();
+            }
+            return;
+        }
         if self.tiles.focus.borrow().is_none() {
             return;
         }
@@ -442,5 +605,25 @@ impl App {
             ScrollKind::PageDown => self.tile_page(true),
             ScrollKind::LineUp | ScrollKind::LineDown => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tab_next;
+
+    #[test]
+    fn tab_starts_at_the_first_and_shift_tab_at_the_last() {
+        assert_eq!(tab_next(None, 5, true), 0);
+        assert_eq!(tab_next(None, 5, false), 4);
+    }
+
+    #[test]
+    fn tab_goes_round_at_the_ends() {
+        assert_eq!(tab_next(Some(2), 5, true), 3);
+        assert_eq!(tab_next(Some(4), 5, true), 0);
+        assert_eq!(tab_next(Some(0), 5, false), 4);
+        assert_eq!(tab_next(Some(3), 5, false), 2);
+        assert_eq!(tab_next(Some(0), 1, true), 0);
     }
 }

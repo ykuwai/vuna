@@ -10,6 +10,7 @@ import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { PaletteState } from "palette.slint";
+import { EditMenu } from "editmenu.slint";
 
 export component SearchBox inherits Rectangle {
     in-out property <string> text;
@@ -32,6 +33,8 @@ export component SearchBox inherits Rectangle {
     // Esc while the popup shows: only the popup closes.
     callback dismiss;
     callback cancel;
+    // Tab (false) or Shift+Tab (true) in the field: the keyboard goes on to the page.
+    callback tab-out(bool);
     callback step(int);
     callback focused;
     // Shift+Delete on a picked recent search: forget that one.
@@ -94,6 +97,13 @@ export component SearchBox inherits Rectangle {
                 PaletteState.toggle();
                 return accept;
             }
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                if root.popup-open {
+                    root.dismiss();
+                }
+                root.tab-out(e.text == Key.Backtab || e.modifiers.shift);
+                return accept;
+            }
             if e.text == Key.Escape {
                 if root.popup-open {
                     root.dismiss();
@@ -145,6 +155,20 @@ export component SearchBox inherits Rectangle {
                 if self.has-focus {
                     root.focused();
                 }
+            }
+        }
+        EditMenu {
+            cut => {
+                input.cut();
+            }
+            copy => {
+                input.copy();
+            }
+            paste => {
+                input.paste();
+            }
+            select-all => {
+                input.select-all();
             }
         }
     }

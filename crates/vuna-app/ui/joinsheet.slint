@@ -8,6 +8,7 @@ import { Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Chip, PillButton, PillKind } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
+import { EditMenu } from "editmenu.slint";
 
 export global JoinState {
     in property <bool> open;
@@ -59,6 +60,20 @@ component NameField inherits Rectangle {
         font-size: Theme.font-body;
         vertical-alignment: center;
         single-line: true;
+    }
+    EditMenu {
+        cut => {
+            input.cut();
+        }
+        copy => {
+            input.copy();
+        }
+        paste => {
+            input.paste();
+        }
+        select-all => {
+            input.select-all();
+        }
     }
 }
 

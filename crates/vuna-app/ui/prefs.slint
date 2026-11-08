@@ -13,6 +13,7 @@ import { FrameOptions } from "framesaved.slint";
 import { EditButton } from "videopill.slint";
 import { CastState } from "cast.slint";
 import { Features } from "features.slint";
+import { EditMenu } from "editmenu.slint";
 
 export struct AccentChoice {
     name: string,
@@ -60,6 +61,21 @@ component CodeBlock inherits Rectangle {
         font-family: "monospace";
         selection-background-color: Theme.selection;
         selection-foreground-color: Theme.selection-text;
+    }
+    EditMenu {
+        read-only: true;
+        cut => {
+            code.cut();
+        }
+        copy => {
+            code.copy();
+        }
+        paste => {
+            code.paste();
+        }
+        select-all => {
+            code.select-all();
+        }
     }
 }
 

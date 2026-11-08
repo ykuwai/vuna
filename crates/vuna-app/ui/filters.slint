@@ -16,6 +16,7 @@ import { Chip } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { FilterState, FolderOpt } from "filterstate.slint";
 import { BlockArea } from "blocker.slint";
+import { EditMenu } from "editmenu.slint";
 
 // ---- small parts ----
 
@@ -61,6 +62,20 @@ component MinuteField inherits Rectangle {
             if !self.has-focus {
                 root.edited(self.text);
             }
+        }
+    }
+    EditMenu {
+        cut => {
+            input.cut();
+        }
+        copy => {
+            input.copy();
+        }
+        paste => {
+            input.paste();
+        }
+        select-all => {
+            input.select-all();
         }
     }
 }
@@ -636,6 +651,20 @@ component FilterPanel inherits PopupSurface {
                                 text <=> FilterState.folder-query;
                                 edited => {
                                     FilterState.folder-query-edited();
+                                }
+                            }
+                            EditMenu {
+                                cut => {
+                                    query-input.cut();
+                                }
+                                copy => {
+                                    query-input.copy();
+                                }
+                                paste => {
+                                    query-input.paste();
+                                }
+                                select-all => {
+                                    query-input.select-all();
                                 }
                             }
                         }

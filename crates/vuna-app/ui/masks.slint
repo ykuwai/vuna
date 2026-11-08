@@ -9,6 +9,7 @@
 import { Theme, KeyFocus } from "theme.slint";
 import { Icons } from "icons.slint";
 import { LaneBar, PictureBox, PictureBoxes, LaneState, Inspector, ChoiceRow, Choice, Choices, ChoiceDivider, PanelSlider, MotionRow } from "videolanes.slint";
+import { EditMenu } from "editmenu.slint";
 
 export global MaskState {
     in property <[LaneBar]> bars;
@@ -206,6 +207,20 @@ export component MaskInspector inherits Inspector {
                 accepted => {
                     MaskState.set-hex(self.text);
                     KeyFocus.focus();
+                }
+            }
+            EditMenu {
+                cut => {
+                    hex.cut();
+                }
+                copy => {
+                    hex.copy();
+                }
+                paste => {
+                    hex.paste();
+                }
+                select-all => {
+                    hex.select-all();
                 }
             }
         }

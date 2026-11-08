@@ -6,6 +6,7 @@
 import { Theme, KeyFocus } from "theme.slint";
 import { Icons } from "icons.slint";
 import { CheckRow } from "menuparts.slint";
+import { EditMenu } from "editmenu.slint";
 
 export global VideoTailState {
     // Where the video ends on the editor's timeline, seconds (the strip runs on to the end of
@@ -147,6 +148,20 @@ export component TailChoice inherits VerticalLayout {
                 accepted => {
                     VideoTailState.set-hold(self.text.is-float() ? self.text.to-float() : 0);
                     KeyFocus.focus();
+                }
+            }
+            EditMenu {
+                cut => {
+                    hold-field.cut();
+                }
+                copy => {
+                    hold-field.copy();
+                }
+                paste => {
+                    hold-field.paste();
+                }
+                select-all => {
+                    hold-field.select-all();
                 }
             }
         }
