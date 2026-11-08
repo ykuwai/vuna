@@ -3,6 +3,7 @@
 // same three dots menu; a click opens the whole list of the suggestion. Nothing is made until one is saved.
 
 import { PlaylistCard, PlaylistTile } from "library.slint";
+import { TabState } from "tabstop.slint";
 import { CardLayout } from "theme.slint";
 import { ShuffleFade } from "shuffle.slint";
 
@@ -25,6 +26,24 @@ export component MixGrid inherits Rectangle {
     property <int> shown: root.max-shown < 0 ? root.tiles.length : min(root.tiles.length, min(root.max-shown, root.columns));
     height: ceil(root.shown / root.columns) * (root.card-height + 20px);
 
+    // The tiles are one stop for Tab, and the arrow keys move inside (see TabStop).
+    property <int> stop;
+    property <bool> moving;
+    property <int> stop-at: clamp(root.stop, 0, max(0, root.shown - 1));
+    // The keyboard goes to the current tile.
+    public function enter() {
+        if root.shown > 0 {
+            root.moving = true;
+        }
+    }
+    function tab-move(i: int, dx: int, dy: int) {
+        let to = TabState.step(i, dx, dy, 0, root.shown - 1, root.columns);
+        if to != i {
+            root.moving = true;
+            root.stop = to;
+        }
+    }
+
     for tile[i] in root.tiles: PlaylistCard {
         visible: i < root.shown;
         x: mod(i, root.columns) * root.pitch;
@@ -37,6 +56,15 @@ export component MixGrid inherits Rectangle {
         draggable: false;
         detail: @tr("See the whole mix list");
         more-tip: @tr("Play, save as a playlist or don't suggest");
+        tab-stop: !root.ghost && i == root.stop-at;
+        tab-follow: root.moving;
+        tab-arrow(dx, dy) => {
+            root.tab-move(i, dx, dy);
+        }
+        tab-gained => {
+            root.stop = i;
+            root.moving = false;
+        }
         open => {
             root.open(i);
         }

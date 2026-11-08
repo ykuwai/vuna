@@ -2,6 +2,7 @@
 // "new playlist" tile that names the playlist in place, and drag-and-drop reordering.
 
 import { Badge, BadgeSize, RoundIconButton, NavTouch } from "buttons.slint";
+import { TabStop, TabState } from "tabstop.slint";
 import { Theme, Ease, WindowResize, CardLayout } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { VideoDrag } from "preview.slint";
@@ -33,6 +34,11 @@ export component PlaylistCard inherits Rectangle {
     in property <string> detail;          // the second line; empty for "View full playlist"
     in property <string> more-tip: @tr("Rename, move or delete this playlist");
     in property <bool> drop-target;       // a video is being carried over it (VideoDrag)
+    // In a group that is one stop for Tab (see TabStop).
+    in property <bool> tab-stop;
+    in property <bool> tab-follow;
+    callback tab-arrow(int, int);
+    callback tab-gained;
     callback open;
     callback open-new;                    // Ctrl+click or middle click: its page in a background tab (D-058)
     callback play;
@@ -209,6 +215,23 @@ export component PlaylistCard inherits Rectangle {
         border-color: Theme.accent-ink;
         background: root.drop-target ? Theme.accent-ink.transparentize(85%) : transparent;
         animate background { duration: Theme.quick; }
+    }
+    TabStop {
+        available: root.tab-stop && root.interactive && !root.lifted;
+        no-ring: false;
+        ring-radius: Theme.radius-card;
+        reveal-margin: 72px;
+        arrows: true;
+        follow: root.tab-follow;
+        arrow(dx, dy) => {
+            root.tab-arrow(dx, dy);
+        }
+        gained => {
+            root.tab-gained();
+        }
+        activated => {
+            root.open();
+        }
     }
 }
 
@@ -459,7 +482,24 @@ export component PlaylistGrid inherits Rectangle {
         border-color: Theme.accent-edge;
     }
 
+    // The playlists are one stop for Tab, and the arrow keys move inside (see TabStop).
+    property <int> stop;
+    property <bool> moving;
+    property <int> stop-at: clamp(root.stop, 0, max(0, root.tiles.length - 1));
     for tile[i] in root.tiles: PlaylistCard {
+        tab-stop: i == root.stop-at && root.drag-from < 0;
+        tab-follow: root.moving;
+        tab-arrow(dx, dy) => {
+            let to = TabState.step(i, dx, dy, 0, root.tiles.length - 1, root.columns);
+            if to != i {
+                root.moving = true;
+                root.stop = to;
+            }
+        }
+        tab-gained => {
+            root.stop = i;
+            root.moving = false;
+        }
         // A video carried over this tile (VideoDrag) is added here when released.
         property <bool> drop-hot: VideoDrag.active
             && VideoDrag.x >= self.absolute-position.x && VideoDrag.x < self.absolute-position.x + self.width

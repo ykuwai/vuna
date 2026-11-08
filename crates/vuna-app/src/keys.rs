@@ -142,15 +142,11 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
                     return true;
                 }
             }
-            // Tab and Shift+Tab walk over the page's folders and cards, as the arrow keys do.
-            if class == Class::Unhandled
-                && !ctrl
-                && !alt
-                && !meta
-                && let Some(forward) = tab_direction(text, shift)
-                && app.tab_step(forward)
-            {
-                return true;
+            // Tab and Shift+Tab leave the page's folders and cards for the next control: not
+            // handled here, Slint moves the focus.
+            if class == Class::Unhandled && !ctrl && !alt && !meta && is_tab(text, shift) {
+                app.tab_leave();
+                return false;
             }
             // Enter opens the card the arrow keys reached.
             if class == Class::Unhandled
@@ -245,11 +241,20 @@ fn is_rename_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> 
         .is_some_and(|c| c.key == keymap::Key::F(2) && !c.mods.any())
 }
 
-/// Tab (forward) or Shift+Tab (back): which way, `None` for any other key.
-fn tab_direction(text: &str, shift: bool) -> Option<bool> {
-    let chord = keymap::KeyChord::from_event(text, false, shift, false, false, false)?;
-    (chord.key == keymap::Key::Tab && !chord.mods.cmd && !chord.mods.alt)
-        .then_some(!chord.mods.shift)
+/// Tab or Shift+Tab.
+fn is_tab(text: &str, shift: bool) -> bool {
+    keymap::KeyChord::from_event(text, false, shift, false, false, false)
+        .is_some_and(|c| c.key == keymap::Key::Tab && !c.mods.cmd && !c.mods.alt)
+}
+
+/// An arrow key.
+pub fn is_arrow(text: &str) -> bool {
+    keymap::KeyChord::from_event(text, false, false, false, false, false).is_some_and(|c| {
+        matches!(
+            c.key,
+            keymap::Key::Left | keymap::Key::Right | keymap::Key::Up | keymap::Key::Down
+        )
+    })
 }
 
 /// Enter, with no modifier.

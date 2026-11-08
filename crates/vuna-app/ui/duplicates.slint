@@ -632,6 +632,7 @@ export component DuplicatesPage inherits VerticalLayout {
             alignment: start;
             spacing: Theme.gap-l;
             Chip {
+                focusable: true;
                 text: @tr("All");
                 selected: DupeState.filter == 0;
                 clicked => {
@@ -639,6 +640,7 @@ export component DuplicatesPage inherits VerticalLayout {
                 }
             }
             Chip {
+                focusable: true;
                 text: @tr("Videos");
                 selected: DupeState.filter == 1;
                 clicked => {
@@ -646,6 +648,7 @@ export component DuplicatesPage inherits VerticalLayout {
                 }
             }
             Chip {
+                focusable: true;
                 text: @tr("Photos");
                 selected: DupeState.filter == 2;
                 clicked => {
@@ -663,6 +666,7 @@ export component DuplicatesPage inherits VerticalLayout {
                 vertical-alignment: center;
             }
             Chip {
+                focusable: true;
                 text: @tr("Strict");
                 chip-height: 28px;
                 font-size: Theme.font-label;
@@ -672,6 +676,7 @@ export component DuplicatesPage inherits VerticalLayout {
                 }
             }
             Chip {
+                focusable: true;
                 text: @tr("Normal");
                 chip-height: 28px;
                 font-size: Theme.font-label;
@@ -681,6 +686,7 @@ export component DuplicatesPage inherits VerticalLayout {
                 }
             }
             Chip {
+                focusable: true;
                 text: @tr("Loose");
                 chip-height: 28px;
                 font-size: Theme.font-label;
@@ -712,6 +718,7 @@ export component DuplicatesPage inherits VerticalLayout {
             alignment: start;
             spacing: Theme.gap-l;
             Chip {
+                focusable: true;
                 text: @tr("Most to free");
                 selected: DupeState.sort == 0;
                 clicked => {
@@ -719,6 +726,7 @@ export component DuplicatesPage inherits VerticalLayout {
                 }
             }
             Chip {
+                focusable: true;
                 text: @tr("Name");
                 selected: DupeState.sort == 1;
                 clicked => {
@@ -746,6 +754,7 @@ export component DuplicatesPage inherits VerticalLayout {
             }
             // What was looked at stays recorded, so asking for photos again goes on from there.
             if DupeState.phase == 4: Chip {
+                focusable: true;
                 text: @tr("Stop");
                 chip-height: 26px;
                 font-size: Theme.font-label;

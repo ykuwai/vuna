@@ -24,6 +24,7 @@ import { ListPage } from "listpage.slint";
 import { SearchPage } from "searchpage.slint";
 import { RoundIconButton } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
+import { TabState } from "tabstop.slint";
 import { ScrollKeys } from "scrollkeys.slint";
 import { Selection, SelectionBar, UndoToast } from "selection.slint";
 import { ShuffleChip } from "shuffle.slint";
@@ -249,6 +250,23 @@ export component StartScreen inherits Rectangle {
         root.gliding = !WindowResize.active;
         root.reveal(y, h);
         root.gliding = false;
+    }
+    // The keyboard came to a stop on the page. Slint has brought it just inside (to the very
+    // bottom when it was below): Tab sets it near the top, so that what it heads shows under
+    // it; an arrow key only keeps it in view.
+    property <int> tab-arrivals: TabState.reveal-serial;
+    changed tab-arrivals => {
+        let left = TabState.reveal-x - flick.absolute-position.x;
+        let top = TabState.reveal-y - flick.absolute-position.y;
+        if left >= 0px && left < flick.width && top + TabState.reveal-h > 0px && top < flick.height {
+            if !TabState.reveal-tab {
+                root.reveal-glide(TabState.reveal-y, TabState.reveal-h);
+            } else if top < 8px || top > flick.height * 0.55 {
+                root.gliding = !WindowResize.active;
+                flick.content-y = max(min(0px, flick.height - flick.content-height), min(0px, flick.content-y - top + TabState.reveal-margin));
+                root.gliding = false;
+            }
+        }
     }
     changed page-title => {
         if self.page == 6 {

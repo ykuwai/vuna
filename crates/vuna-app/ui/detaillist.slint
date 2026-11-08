@@ -123,6 +123,7 @@ export component PageTools inherits HorizontalLayout {
     spacing: Theme.gap-m;
     alignment: end;
     RoundIconButton {
+        focusable: true;
         icon: Icons.new-folder;
         tip: @tr("New folder");
         clicked => {
@@ -130,6 +131,7 @@ export component PageTools inherits HorizontalLayout {
         }
     }
     RoundIconButton {
+        focusable: true;
         icon: Icons.refresh;
         tip: @tr("Reload");
         key: "Ctrl+R";

@@ -1,23 +1,50 @@
-// Keyboard focus through the whole window with Tab, as on a web page: a control that has a
-// `TabStop` is visited in turn (the window's tree order), shows a ring while it has the focus,
-// and Enter or Space acts like a click. The folders and the cards of a page are one more stop,
-// the window's key scope, which walks over them itself (src/app/tilefocus.rs) and lets Tab go on
-// at their ends.
+// Keyboard focus through the whole window with Tab, as on a web page. A control with a `TabStop`
+// is visited in turn (the window's tree order), shows a ring while it has the focus, and Enter
+// or Space acts like a click. A group of items (the cards of a shelf) is one stop: only its
+// current item takes Tab, and the arrow keys move inside the group. The cards of a folder or
+// list page are one `PageStop`, walked by Rust (src/app/tilefocus.rs).
+//
+// The window's key scope is no ancestor of these, so what a stop does not use is handed to it
+// (`down` and `up`): the shortcuts keep working wherever the keyboard is.
 
 import { Theme } from "theme.slint";
 
 export global TabState {
     // A sheet, menu or palette is open: the controls behind it are not visited.
     in-out property <bool> blocked;
-    // The last Tab was Shift+Tab: the key scope reads it when the focus comes to it, to start at
-    // the last card instead of the first.
+    // The last Tab was Shift+Tab.
     in-out property <bool> back;
-    // The control Tab came to last (window coordinates): a scrolling area that holds it scrolls
-    // to show it. `serial` changes with every arrival.
+    // The page in front has folders or cards for its `PageStop`.
+    in-out property <bool> page-stops;
+    // The `PageStop` has the keyboard: it keeps it while the cards are walked.
+    in-out property <bool> on-page;
+    // Where the keyboard has just arrived (window coordinates, read after Slint's own scroll),
+    // for the page to bring it to a comfortable place. `reveal-tab`: it came by Tab, not by an
+    // arrow key. `serial` changes with every arrival.
     in-out property <length> reveal-x;
     in-out property <length> reveal-y;
     in-out property <length> reveal-h;
+    in-out property <length> reveal-margin;
+    in-out property <bool> reveal-tab;
     in-out property <int> reveal-serial;
+    callback page-entered();
+    // A key a stop does not use, for the window's shortcuts. `on-page`: from the `PageStop`,
+    // whose arrow keys walk the cards.
+    callback key-down(string, bool, bool, bool, bool, bool, bool) -> bool;
+    callback key-up(string, bool) -> bool;
+    public function down(e: KeyEvent, on-page: bool) -> bool {
+        return self.key-down(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta, e.repeat, on-page);
+    }
+    public function up(e: KeyEvent) -> bool {
+        return self.key-up(e.text, e.modifiers.alt);
+    }
+    // Where an arrow key goes from item `i` of a grid of `columns`, whose items run from `first`
+    // to `last`: `i` itself at an end.
+    public pure function step(i: int, dx: int, dy: int, first: int, last: int, columns: int) -> int {
+        let row = floor((i - first) / columns);
+        let last-row = floor((last - first) / columns);
+        return dy > 0 ? (row < last-row ? min(i + columns, last) : i) : dy < 0 ? (row > 0 ? i - columns : i) : clamp(i + dx, first, last);
+    }
 }
 
 // Put it in a control (after what draws it) and say what Enter does: `activated => { ta.clicked(); }`.
@@ -26,18 +53,47 @@ export component TabStop inherits FocusScope {
     in property <length> ring-radius: Theme.radius-control;
     // The ring goes a little outside the control, for one with no outline of its own.
     in property <length> ring-gap: 0px;
+    // The control draws its own ring.
+    in property <bool> no-ring;
     in property <bool> available: true;
+    // Where the page puts it when Tab comes to it far down: this far from the top.
+    in property <length> reveal-margin: 24px;
+    // It lies over the page and does not scroll with it (the selection bar).
+    in property <bool> floats;
     callback activated();
+    // For the items of a group: `arrows` hands the arrow keys to `arrow` (dx, dy), `gained` says
+    // the keyboard came to this item, and `follow` (the group moved its stop this very moment)
+    // brings the keyboard to the item that is now `available`.
+    in property <bool> arrows;
+    in property <bool> follow;
+    callback arrow(int, int);
+    callback gained();
+    property <bool> take: root.available && root.follow;
+    changed take => {
+        if root.take {
+            root.focus();
+        }
+    }
+    // How the keyboard came here: 2 Tab, 1 an arrow key, 0 anything else.
+    property <int> arrival;
     focus-on-click: false;
+    focus-on-tab-navigation: root.available && !TabState.blocked;
     focus-gained(reason) => {
-        if reason == FocusReason.tab-navigation {
+        root.arrival = reason == FocusReason.tab-navigation ? 2 : reason == FocusReason.programmatic ? 1 : 0;
+        root.gained();
+    }
+    // Not in focus-gained: Slint scrolls the item into view after that, and the place has to be
+    // read after it.
+    changed has-focus => {
+        if root.has-focus && root.arrival > 0 && !root.floats {
             TabState.reveal-x = root.absolute-position.x;
             TabState.reveal-y = root.absolute-position.y;
             TabState.reveal-h = root.height;
+            TabState.reveal-margin = root.reveal-margin;
+            TabState.reveal-tab = root.arrival == 2;
             TabState.reveal-serial += 1;
         }
     }
-    focus-on-tab-navigation: root.available && !TabState.blocked;
     key-pressed(e) => {
         if e.text == Key.Tab || e.text == Key.Backtab {
             TabState.back = e.text == Key.Backtab || e.modifiers.shift;
@@ -47,9 +103,33 @@ export component TabStop inherits FocusScope {
             root.activated();
             return accept;
         }
+        if root.arrows && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta {
+            if e.text == Key.LeftArrow {
+                root.arrow(-1, 0);
+                return accept;
+            } else if e.text == Key.RightArrow {
+                root.arrow(1, 0);
+                return accept;
+            } else if e.text == Key.UpArrow {
+                root.arrow(0, -1);
+                return accept;
+            } else if e.text == Key.DownArrow {
+                root.arrow(0, 1);
+                return accept;
+            }
+        }
+        if TabState.down(e, false) {
+            return accept;
+        }
         reject
     }
-    if root.has-focus: Rectangle {
+    key-released(e) => {
+        if TabState.up(e) {
+            return accept;
+        }
+        reject
+    }
+    if root.has-focus && !root.no-ring: Rectangle {
         x: -root.ring-gap;
         y: -root.ring-gap;
         width: parent.width + 2 * root.ring-gap;
@@ -57,5 +137,41 @@ export component TabStop inherits FocusScope {
         border-radius: root.ring-radius + root.ring-gap;
         border-width: 2px;
         border-color: Theme.accent-ink;
+    }
+}
+
+// The one stop of a folder or list page's cards: put it where they start. It shows nothing, the
+// ring is on the card (TileFocus); every key goes to the window's handler, Tab included, which
+// lets go of the card and lets Tab go on.
+export component PageStop inherits FocusScope {
+    x: 0px;
+    y: 0px;
+    width: 1px;
+    height: 1px;
+    focus-on-click: false;
+    focus-on-tab-navigation: TabState.page-stops && !TabState.blocked;
+    focus-gained(reason) => {
+        TabState.on-page = true;
+        if reason == FocusReason.tab-navigation {
+            TabState.page-entered();
+        }
+    }
+    focus-lost => {
+        TabState.on-page = false;
+    }
+    key-pressed(e) => {
+        if e.text == Key.Tab || e.text == Key.Backtab {
+            TabState.back = e.text == Key.Backtab || e.modifiers.shift;
+        }
+        if TabState.down(e, true) {
+            return accept;
+        }
+        reject
+    }
+    key-released(e) => {
+        if TabState.up(e) {
+            return accept;
+        }
+        reject
     }
 }

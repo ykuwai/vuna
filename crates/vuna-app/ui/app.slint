@@ -69,6 +69,7 @@ export { EditButton } from "videopill.slint";
 export { FileManager } from "filemanager.slint";
 export { HistoryUndo, Selection, TileFocus } from "selection.slint";
 export { ClipState } from "editmenu.slint";
+export { TabState } from "tabstop.slint";
 export { FolderTools } from "detaillist.slint";
 export { ShuffleFade } from "shuffle.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
@@ -411,8 +412,6 @@ export component AppWindow inherits Window {
     callback search-cancel;
     // The page has folders or cards for Tab to walk over (Rust sets it), so the key scope is a
     // stop of Tab; and the keyboard has come to it by Tab (back: by Shift+Tab).
-    in property <bool> page-stops;
-    callback tab-entered(bool);
     // Controls behind a sheet, a menu or the palette are not visited by Tab.
     property <bool> tab-blocked: root.menu-open || PaletteState.open || root.prefs-open || root.shortcuts-open || root.about-open || root.app-menu-open || root.history-open || JoinState.open || PhotoExportState.open || CardEdit.path != "";
     init => {
@@ -436,6 +435,16 @@ export component AppWindow inherits Window {
     }
     public function focus-search() {
         titlebar.focus-search();
+    }
+    // Another page came up: the keyboard starts over from the window, as after a navigation on
+    // the web. The control that had it may have gone with the old page, and without a focus no
+    // key would do anything until a click.
+    changed home-page => {
+        root.keyboard-to-window();
+    }
+    function keyboard-to-window() {
+        TabState.on-page = false;
+        root.refocus-keys();
     }
     // Every menu and dropdown that floats over the window closes: called when the window loses
     // the focus, and when another tab, page or folder comes up (see view/home_page.rs).
@@ -470,6 +479,8 @@ export component AppWindow inherits Window {
     }
     // Whenever a video comes up (a search result, a card, a tab), keys go to the player again.
     changed has-media => {
+        // The same as for a new page when a video comes up over the page or goes away.
+        root.keyboard-to-window();
         root.video-sidebar-open = false;
         if self.has-media {
             keys.focus();
@@ -683,34 +694,44 @@ export component AppWindow inherits Window {
     callback save-page-folder;
     callback clear-history;
 
+    // A key for the window's shortcuts, from its key scope or from a stop that has no use for it.
+    public function window-key-down(text: string, ctrl: bool, shift: bool, alt: bool, meta: bool, repeat: bool) -> bool {
+        SnapState.off = alt;
+        TipState.hide();
+        root.key-repeat = repeat;
+        if !repeat {
+            root.last-key-text = text;
+        }
+        return root.key(text, ctrl, shift, alt, meta);
+    }
+    public function window-key-up(text: string, alt: bool) -> bool {
+        SnapState.off = alt;
+        if text == root.last-key-text {
+            root.key-up-count += 1;
+        }
+        root.key-up();
+        if PhotoEditState.compare && text == "\\" {
+            PhotoEditState.compare = false;
+            return true;
+        }
+        return false;
+    }
     keys := FocusScope {
-        focus-on-tab-navigation: root.page-stops && !TabState.blocked;
-        focus-gained(reason) => {
-            if reason == FocusReason.tab-navigation {
-                root.tab-entered(TabState.back);
-            }
+        // Over a video Tab comes back here, where no control has the keyboard; on a page it
+        // would be a stop with nothing to show.
+        focus-on-tab-navigation: root.has-media && !TabState.blocked;
+        focus-gained => {
+            TabState.on-page = false;
         }
         // The photo editor's 比較 lasts while its key is held.
         key-released(e) => {
-            SnapState.off = e.modifiers.alt;
-            if e.text == root.last-key-text {
-                root.key-up-count += 1;
-            }
-            root.key-up();
-            if PhotoEditState.compare && e.text == "\\" {
-                PhotoEditState.compare = false;
+            if root.window-key-up(e.text, e.modifiers.alt) {
                 return accept;
             }
             reject
         }
         key-pressed(e) => {
-            SnapState.off = e.modifiers.alt;
-            TipState.hide();
-            root.key-repeat = e.repeat;
-            if !e.repeat {
-                root.last-key-text = e.text;
-            }
-            if root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta) {
+            if root.window-key-down(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta, e.repeat) {
                 return accept;
             }
             reject

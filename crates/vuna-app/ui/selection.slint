@@ -322,6 +322,7 @@ component BarButton inherits Rectangle {
     }
     TabStop {
         available: root.enabled;
+        floats: true;
         ring-radius: root.height / 2;
         activated => {
             ta.clicked();
