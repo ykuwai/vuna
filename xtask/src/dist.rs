@@ -115,7 +115,9 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
         (512, "icon_512x512.png"),
         (1024, "icon_512x512@2x.png"),
     ] {
-        let logo = root.join("assets/logo").join(format!("vuna-{size}.png"));
+        let logo = root
+            .join("assets/logo/app")
+            .join(format!("icon-{size}.png"));
         if logo.is_file() {
             fs::copy(&logo, iconset.join(name))?;
         }

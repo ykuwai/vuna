@@ -11,13 +11,21 @@ The wordmark spells "vuna" with only two drawn letters: `v` and `u` come from th
 | `vuna-logo.svg` | Icon and wordmark side by side (the README header). The letters turn white on a dark background. |
 | `vuna-wordmark.svg` | The wordmark alone, same colour behaviour. |
 | `vuna-{16,32,64,128,256,512,1024}.png` | The icon as PNG. 16 and 32 use the small drawing; 64 and up use the full one. |
-| `vuna.ico` | Windows: 16, 20, 24, 32, 40, 48, 64, 128 and 256 px in one file, embedded into `vuna.exe` by `crates/vuna-app/build.rs` (taskbar, Alt+Tab, Explorer). |
+| `vuna.ico` | The mark alone as an icon file (9 sizes). Not used by the build; the app icon below is. |
+| `app/icon.svg` | **The app icon**: the mark on a dark rounded-square plate, with a soft shadow. |
+| `app/icon-light.svg`, `app/icon-light-1024.png` | The same on a white plate, kept as an alternative. |
+| `app/icon-{16,32,64,128,256,512,1024}.png` | The app icon as PNG. 16 and 32 use the small drawing of the mark. |
+| `app/icon.ico` | Windows: 16, 20, 24, 32, 40, 48, 64, 128 and 256 px in one file, embedded into `vuna.exe` by `crates/vuna-app/build.rs` (taskbar, Alt+Tab, Explorer). |
 
 Where the icon is used on each system:
 
-- **Windows**: `vuna.ico` is embedded into the `.exe`. The window itself uses `vuna-256.png` (`ui/icons.slint`).
-- **macOS**: `cargo xtask dist` builds `vuna.icns` for `vuna.app` from the PNGs (16 to 1024 px).
-- **Linux**: `cargo xtask install-desktop` copies the PNGs (16 to 512 px) and `vuna.svg` into the user's `hicolor` icon theme.
+- **Windows**: `app/icon.ico` is embedded into the `.exe`. The window itself uses `app/icon-256.png` (`Icons.app-icon` in `ui/icons.slint`).
+- **macOS**: `cargo xtask dist` builds `vuna.icns` for `vuna.app` from `app/icon-*.png` (16 to 1024 px).
+- **Linux**: `cargo xtask install-desktop` copies `app/icon-*.png` (16 to 512 px) and `app/icon.svg` into the user's `hicolor` icon theme.
+- **Inside the app** (title bar, About): the mark alone, `vuna-256.png` (`Icons.logo`).
+
+The plate leaves 8% of the canvas free on each side. The mark is 60% of the plate's height and is centred halfway
+between the middle of its box and its centre of mass, because a play triangle looks left-heavy when only the box is centred.
 
 ## Colours
 
