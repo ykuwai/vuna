@@ -12,6 +12,12 @@ export global TabState {
     // The last Tab was Shift+Tab: the key scope reads it when the focus comes to it, to start at
     // the last card instead of the first.
     in-out property <bool> back;
+    // The control Tab came to last (window coordinates): a scrolling area that holds it scrolls
+    // to show it. `serial` changes with every arrival.
+    in-out property <length> reveal-x;
+    in-out property <length> reveal-y;
+    in-out property <length> reveal-h;
+    in-out property <int> reveal-serial;
 }
 
 // Put it in a control (after what draws it) and say what Enter does: `activated => { ta.clicked(); }`.
@@ -23,6 +29,14 @@ export component TabStop inherits FocusScope {
     in property <bool> available: true;
     callback activated();
     focus-on-click: false;
+    focus-gained(reason) => {
+        if reason == FocusReason.tab-navigation {
+            TabState.reveal-x = root.absolute-position.x;
+            TabState.reveal-y = root.absolute-position.y;
+            TabState.reveal-h = root.height;
+            TabState.reveal-serial += 1;
+        }
+    }
     focus-on-tab-navigation: root.available && !TabState.blocked;
     key-pressed(e) => {
         if e.text == Key.Tab || e.text == Key.Backtab {
