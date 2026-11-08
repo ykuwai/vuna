@@ -17,7 +17,7 @@ use crate::home::Page;
 use crate::sync::MutexExt;
 use crate::tilenav::{self, Columns, Dir, Grid, Justified};
 use crate::view::photo_grid::key_of;
-use crate::{CardEdit, FilterState, TileFocus};
+use crate::{CardEdit, FilterState, TabState, TileFocus};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -80,6 +80,14 @@ const PAGE_SHARE: f32 = 0.9;
 /// The height of what is above the cards of a card page, which is not known here: about the
 /// page's heading and its padding, to tell which row is the first in view.
 const CARDS_TOP: f32 = 70.0;
+
+/// The window's key scope takes the keyboard for the page's items, unless the page's own stop
+/// has it (then Tab goes on from there, not from the top of the window).
+pub(crate) fn focus_page_keys(ui: &crate::AppWindow) {
+    if !ui.global::<TabState>().get_on_page() {
+        ui.invoke_focus_keys();
+    }
+}
 
 impl App {
     /// The cards of the page in front can take the keyboard focus, and no sheet, menu or text
@@ -257,7 +265,7 @@ impl App {
             g.set_serial(g.get_serial().wrapping_add(1));
         }
         // The listing has the keyboard now, not a search box.
-        ui.invoke_focus_keys();
+        focus_page_keys(&ui);
         self.update_panel();
     }
 
@@ -309,7 +317,7 @@ impl App {
         g.set_rect_h(0.0);
         g.set_folder(at as i32);
         g.set_folder_serial(g.get_folder_serial().wrapping_add(1));
-        ui.invoke_focus_keys();
+        focus_page_keys(&ui);
         self.update_panel();
     }
 
@@ -402,32 +410,27 @@ impl App {
         }
     }
 
-    /// Tab (or Shift+Tab) with the keyboard on the page: the page is one stop, so a Tab from an
-    /// item lets go of it and returns false, and Tab goes on to the next control of the window.
-    /// The arrow keys are what move between the items. With no item chosen yet, Tab takes the
-    /// first one, and Shift+Tab goes on to the previous control.
-    pub fn tab_step(&mut self, forward: bool) -> bool {
-        let Some(kind) = self.tiles_kind() else {
-            return false;
-        };
-        let here = self.tiles.folder.get().is_some() || self.tile_row().is_some();
-        if here || !forward || self.page_stop_count() == 0 {
-            self.drop_tile_focus();
-            return false;
-        }
-        self.tab_enter_first(kind)
+    /// Tab (either way) with the keyboard on the page: the page is one stop, so Tab lets go of
+    /// the item and goes on to the next control of the window. The arrow keys move between the
+    /// items.
+    pub fn tab_leave(&mut self) {
+        self.drop_tile_focus();
     }
 
-    fn tab_enter_first(&mut self, kind: Kind) -> bool {
-        (0..self.page_stop_count()).any(|at| self.tab_to(kind, at))
-    }
-
-    /// Tab (either way) arrived at the page from another control: the first item gets the
+    /// Tab (either way) arrived at the page from another control: its first item gets the
     /// keyboard.
-    pub fn tab_enter(&mut self, _back: bool) {
-        if let Some(kind) = self.tiles_kind() {
-            self.tab_enter_first(kind);
-        }
+    pub fn tab_enter(&mut self) {
+        let Some(kind) = self.tiles_kind() else {
+            return;
+        };
+        let total = self.page_stop_count();
+        let _ = (0..total).any(|at| self.tab_to(kind, at));
+    }
+
+    /// The arrow keys walk the cards of the page in front, so a control that has the keyboard
+    /// does not pass them on: the focus would be in two places.
+    pub fn arrows_walk_cards(&self) -> bool {
+        self.tiles_kind().is_some()
     }
 
     /// Home and End with a card focused: the focus goes to the first or the last card (the page
@@ -584,9 +587,10 @@ impl App {
     pub(super) fn tiles_sync(&self) {
         // Tab visits the page's folders and cards only when it has some.
         let ui = self.ui();
+        let state = ui.global::<TabState>();
         let items = self.page_stop_count() > 0;
-        if ui.get_page_stops() != items {
-            ui.set_page_stops(items);
+        if state.get_page_stops() != items {
+            state.set_page_stops(items);
         }
         if let Some(at) = self.tiles.folder.get() {
             if at >= self.folder_count() {

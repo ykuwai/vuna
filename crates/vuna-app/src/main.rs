@@ -31,6 +31,8 @@ mod keymap;
 mod keys;
 #[cfg(test)]
 mod lane_drag_tests;
+#[cfg(test)]
+mod tab_focus_tests;
 mod language;
 mod marks;
 mod cliptext;

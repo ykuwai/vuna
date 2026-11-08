@@ -11,7 +11,7 @@ import { KeyHints } from "tip.slint";
 import { Ease, Theme } from "theme.slint";
 import { ListKeys, PopupSurface, SortOptionRow } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
-import { TabStop, TabState } from "tabstop.slint";
+import { PageStop, TabStop, TabState } from "tabstop.slint";
 import { ViewSwitch } from "detaillist.slint";
 
 // A check box with its label, for a setting of the page that is on or off.
@@ -124,6 +124,15 @@ export component SizeSlider inherits Rectangle {
                 return accept;
             } else if e.text == Key.RightArrow || e.text == Key.UpArrow {
                 root.picked(min(root.levels - 1, root.level + 1));
+                return accept;
+            }
+            if TabState.down(e, false) {
+                return accept;
+            }
+            reject
+        }
+        key-released(e) => {
+            if TabState.up(e) {
                 return accept;
             }
             reject
@@ -276,6 +285,7 @@ export component FolderToolbar inherits Rectangle {
         height: root.row-h;
         spacing: Theme.gap-l;
         for kinds in [3, 1, 2]: Chip {
+            focusable: true;
             text: KindNames.label(kinds);
             selected: root.kinds == kinds;
             clicked => {
@@ -351,6 +361,11 @@ export component FolderToolbar inherits Rectangle {
                 root.toggle-names();
             }
         }
+    }
+    // After everything above in the tree: Tab comes to the folders and cards after the tools.
+    PageStop {
+        x: 0px;
+        y: root.height - 1px;
     }
 }
 

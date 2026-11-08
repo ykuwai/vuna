@@ -8,6 +8,7 @@ import { RecentItem, PhotoSlot } from "types.slint";
 import { Chip } from "buttons.slint";
 import { JustifiedGrid } from "justifiedgrid.slint";
 import { KindNames } from "sorts.slint";
+import { PageStop } from "tabstop.slint";
 import { Theme } from "theme.slint";
 import { LinkButton, SectionTitle } from "pageparts.slint";
 
@@ -56,6 +57,7 @@ export component ListPage inherits VerticalLayout {
         alignment: start;
         spacing: Theme.gap-l;
         for kinds in [3, 1, 2]: Chip {
+            focusable: true;
             text: KindNames.label(kinds);
             selected: root.kinds == kinds;
             clicked => {
@@ -97,6 +99,7 @@ export component ListPage inherits VerticalLayout {
                 root.reveal(y, h);
             }
             section: -2;
+            PageStop { }
         }
     }
     if root.overview && root.page-videos.length > root.whole: VerticalLayout {
@@ -117,6 +120,7 @@ export component ListPage inherits VerticalLayout {
         }
         // The pointer plays from the scene it is near.
         scenes-grid := CardGrid {
+            if root.whole <= 0: PageStop { }
             items: root.page-videos;
             first: root.whole;
             max-rows: 2;
@@ -136,6 +140,7 @@ export component ListPage inherits VerticalLayout {
     if !root.overview && !root.justified: Rectangle {
         height: grid.height;
         grid := CardGrid {
+            PageStop { }
             width: parent.width;
             items: root.page-videos;
             removable: root.page == 1;
@@ -168,6 +173,7 @@ export component ListPage inherits VerticalLayout {
         }
     }
     if !root.overview && root.justified && root.page-videos.length > 0: JustifiedGrid {
+        PageStop { }
         items: root.page-videos;
         slots: root.photo-slots;
         ghosts: root.photo-ghosts;

@@ -95,7 +95,7 @@ export component NavTouch inherits ClickArea {
 export component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
-    in property <bool> focusable: true;
+    in property <bool> focusable;
     in property <length> chip-height: 32px;
     in property <length> font-size: Theme.font-body;
     in property <image> icon;
@@ -179,6 +179,15 @@ export component Chip inherits Rectangle {
                 ta.clicked();
                 return accept;
             }
+            if TabState.down(e, false) {
+                return accept;
+            }
+            reject
+        }
+        key-released(e) => {
+            if TabState.up(e) {
+                return accept;
+            }
             reject
         }
     }
@@ -211,7 +220,10 @@ export component PillButton inherits Rectangle {
     // The keyboard has it: a ring in the accent (the outline, or round a filled pill).
     in property <bool> focused;
     // Visited by Tab, Enter and Space click it (see tabstop.slint).
-    in property <bool> focusable: true;
+    in property <bool> focusable;
+    // Down moves on from the button to what it heads (a shelf's first card).
+    in property <bool> down-key;
+    callback down-pressed;
     in property <length> pill-height: 36px;
     in property <length> pad: 32px;
     in property <length> icon-size: 18px;
@@ -289,6 +301,12 @@ export component PillButton inherits Rectangle {
         available: root.enabled;
         ring-radius: root.height / 2;
         ring-gap: 1px;
+        arrows: root.down-key;
+        arrow(dx, dy) => {
+            if dy > 0 {
+                root.down-pressed();
+            }
+        }
         activated => {
             ta.clicked();
         }
@@ -317,7 +335,7 @@ export component RoundIconButton inherits Rectangle {
     in property <length> icon-size: 20px;
     in property <color> tint: Theme.text-muted;
     // Visited by Tab, Enter and Space click it (see tabstop.slint).
-    in property <bool> focusable: true;
+    in property <bool> focusable;
     callback clicked <=> ta.clicked;
     out property <bool> hovered: ta.has-hover;
     width: root.size;

@@ -43,6 +43,28 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     ui.on_key(move |text, ctrl, shift, alt, meta| {
         keys::handle(&mut a.borrow_mut(), &text, ctrl, shift, alt, meta)
     });
+    // Keys that a control with the keyboard has no use for.
+    let tab = ui.global::<crate::TabState>();
+    on!(app, tab.on_page_entered, |a| a.tab_enter());
+    let (a, weak) = (app.clone(), ui.as_weak());
+    tab.on_key_down(move |text, ctrl, shift, alt, meta, repeat, on_page| {
+        if !on_page
+            && !ctrl
+            && !alt
+            && !meta
+            && keys::is_arrow(&text)
+            && a.borrow().arrows_walk_cards()
+        {
+            return false;
+        }
+        weak.upgrade()
+            .is_some_and(|ui| ui.invoke_window_key_down(text, ctrl, shift, alt, meta, repeat))
+    });
+    let weak = ui.as_weak();
+    tab.on_key_up(move |text, alt| {
+        weak.upgrade()
+            .is_some_and(|ui| ui.invoke_window_key_up(text, alt))
+    });
     let a = app.clone();
     ui.on_key_up(move || {
         if let Ok(mut app) = a.try_borrow_mut() {
@@ -445,7 +467,6 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         a.borrow_mut().search_cancel();
     });
     on_ref!(app, ui.on_search_focused, |a| a.warm_search());
-    on!(app, ui.on_tab_entered, |a, back| a.tab_enter(back));
     app::filters::wire(ui, app);
     on!(app, ui.on_sort_folder, |a, i| if let Some(i) = idx(i) {
         a.set_folder_sort(i);
