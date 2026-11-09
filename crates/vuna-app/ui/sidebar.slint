@@ -553,6 +553,7 @@ export component AppSidebar inherits Rectangle {
 
     // Takes the keys while a row is carried: Esc puts it back where it was.
     esc := FocusScope {
+        focus-on-tab-navigation: false;
         width: 0px;
         height: 0px;
         key-pressed(e) => {

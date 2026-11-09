@@ -14,6 +14,7 @@ import { PanelItem } from "panelrow.slint";
 import { VideoFailureCard } from "videofailure.slint";
 import { AmbientGlow } from "ambient.slint";
 import { CastCard, CastState } from "cast.slint";
+import { TabState } from "tabstop.slint";
 
 export global VideoView {
     // The video of a page layer is being played (its picture is drawn once mpv has one).
@@ -221,6 +222,13 @@ export component VideoControls inherits Rectangle {
     callback open-list(int);
     callback stop-slideshow;
 
+    // The bar goes away (a photo came up) with the keyboard on one of its buttons.
+    changed bar-visible => {
+        if !root.bar-visible && TabState.player-keys {
+            KeyFocus.focus();
+        }
+    }
+
     bar := ControlBar {
         visible: root.bar-visible;
         x: 0;
@@ -263,6 +271,9 @@ export component VideoControls inherits Rectangle {
         settings-page <=> VideoView.settings-page;
         video-clicked => {
             root.video-clicked();
+        }
+        menu-by-key => {
+            menu.enter();
         }
         stop-slideshow => {
             root.stop-slideshow();
@@ -326,7 +337,7 @@ export component VideoControls inherits Rectangle {
         }
     }
     // The gear menu (speed, audio, subtitles, loop), over the bar.
-    SettingsMenu {
+    menu := SettingsMenu {
         x: parent.width - self.width - 12px;
         y: parent.height - self.height - 64px;
         open: VideoView.settings-open && root.active;
@@ -341,13 +352,20 @@ export component VideoControls inherits Rectangle {
         hold-available: VideoView.hold-available;
         hold-value: VideoView.hold-value;
         hold-speeds: VideoView.hold-items;
+        closed-by-keys => {
+            bar.keyboard-to-gear();
+        }
         toggle-loop => {
             VideoActions.toggle-loop();
-            KeyFocus.focus();
+            if !self.by-keys {
+                KeyFocus.focus();
+            }
         }
         pick(page, index) => {
             VideoActions.settings-pick(page, index);
-            KeyFocus.focus();
+            if !self.by-keys {
+                KeyFocus.focus();
+            }
         }
     }
 }

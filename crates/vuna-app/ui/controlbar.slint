@@ -10,6 +10,7 @@ import { Features } from "features.slint";
 import { TransportPill } from "transport.slint";
 import { PipState } from "pip.slint";
 import { CastState } from "cast.slint";
+import { TabStop, TabState } from "tabstop.slint";
 
 // What of the control bar fits (see `ControlBar.make-plan`).
 struct BarPlan {
@@ -74,6 +75,12 @@ export component ControlBar inherits Rectangle {
     out property <bool> scrubbing: seek.scrubbing;
     // Keys go back to the player after a click on a control.
     callback video-clicked;
+    // The gear was opened with the keyboard: its menu takes the keyboard.
+    callback menu-by-key;
+    public function keyboard-to-gear() {
+        root.to-gear = root.visible && !root.compact;
+    }
+    property <bool> to-gear;
     callback toggle-pause;
     callback prev-video;
     callback next-video;
@@ -109,6 +116,15 @@ export component ControlBar inherits Rectangle {
     property <length> plate-height: root.compact ? 32px : 40px;
     property <length> plate-bottom: root.compact ? 6px : 12px;
     property <length> room: root.skips ? root.width - 88px : root.width;
+
+    // A control that drops out takes the keyboard with it and no key would do anything until a
+    // click: it goes back to the window when the set of controls changes.
+    property <int> shape: (root.skips ? 1 : 0) + (root.time-shown ? 2 : 0) + (root.chapter-shown ? 4 : 0) + (root.autoplay-shown ? 8 : 0) + (root.upnext-shown ? 16 : 0) + (root.chapters-shown ? 32 : 0) + (root.subs-shown ? 64 : 0) + (root.slideshow-running ? 128 : 0) + (root.cast-shown ? 256 : 0) + (root.pip-shown ? 512 : 0) + (root.compact ? 1024 : 0) + (root.center-play ? 2048 : 0) + (root.vol-shown ? 4096 : 0);
+    changed shape => {
+        if root.visible && TabState.player-keys {
+            KeyFocus.focus();
+        }
+    }
 
     // What fits, worked out from the widths the parts really have (the time's text, the buttons
     // that are there at all) and not from fixed widths of the bar: what does not fit is left out,
@@ -221,7 +237,7 @@ export component ControlBar inherits Rectangle {
         }
         jump-favorite(i) => {
             root.jump-favorite(i);
-            KeyFocus.focus();
+            seek.point();
         }
         favorite-menu(i, x, y) => {
             root.favorite-menu(i, x, y);
@@ -231,7 +247,7 @@ export component ControlBar inherits Rectangle {
         }
         commit(p) => {
             root.commit-seek(p);
-            KeyFocus.focus();
+            seek.point();
         }
     }
 
@@ -264,15 +280,12 @@ export component ControlBar inherits Rectangle {
             next-key: root.editing ? KeyHints.seek-end : KeyHints.next-video;
             prev => {
                 root.prev-video();
-                KeyFocus.focus();
             }
             center => {
                 root.toggle-pause();
-                KeyFocus.focus();
             }
             next => {
                 root.next-video();
-                KeyFocus.focus();
             }
         }
         // Volume: a pill whose slider opens inside it on hover.
@@ -287,13 +300,13 @@ export component ControlBar inherits Rectangle {
             background: Theme.over-plate;
             volume := VolumeControl {
                 button-height: root.plate-height;
+                focusable: true;
                 // The slider's 80px would not fit beside the right group below this.
                 can-open: root.slider-ok;
                 volume: root.volume;
                 muted: root.muted;
                 toggle-mute => {
                     root.toggle-mute();
-                    KeyFocus.focus();
                 }
             }
         }
@@ -336,8 +349,16 @@ export component ControlBar inherits Rectangle {
                         accessible-role: button;
                         accessible-label: root.show-left ? @tr("Show the time played") : @tr("Show the time left");
                         clicked => {
+                            clock-stop.point();
                             root.toggle-left();
-                            KeyFocus.focus();
+                        }
+                    }
+                    clock-stop := TabStop {
+                        over-video: true;
+                        ring-radius: Theme.radius-tiny;
+                        ring-gap: 2px;
+                        activated => {
+                            root.toggle-left();
                         }
                     }
                     Tip {
@@ -379,8 +400,15 @@ export component ControlBar inherits Rectangle {
                         chapter-ta := TouchArea {
                             mouse-cursor: MouseCursor.pointer;
                             clicked => {
+                                chapter-stop.point();
                                 root.open-list(1);
-                                KeyFocus.focus();
+                            }
+                        }
+                        chapter-stop := TabStop {
+                            over-video: true;
+                            ring-radius: Theme.radius-sheet;
+                            activated => {
+                                root.open-list(1);
                             }
                         }
                         Tip {
@@ -413,11 +441,11 @@ export component ControlBar inherits Rectangle {
                     on: root.autoplay;
                     clicked => {
                         root.toggle-autoplay();
-                        KeyFocus.focus();
                     }
                 }
                 if root.upnext-shown: IconButton {
                     button-height: root.plate-height;
+                    focusable: true;
                     button-width: 48px;
                     icon: Icons.playlist;
                     // The glyph is thin and sits low in its box, so it needs more room than the
@@ -427,28 +455,27 @@ export component ControlBar inherits Rectangle {
                     active: root.panel-open && root.panel-tab == 0;
                     clicked => {
                         root.toggle-list(0);
-                        KeyFocus.focus();
                     }
                 }
                 if root.chapters-shown: IconButton {
                     button-height: root.plate-height;
+                    focusable: true;
                     button-width: 48px;
                     icon: Icons.list;
                     label: root.panel-open && root.panel-tab == 1 ? @tr("Close the chapter list") : @tr("Show the chapter list");
                     clicked => {
                         root.toggle-list(1);
-                        KeyFocus.focus();
                     }
                 }
                 if root.subs-shown: IconButton {
                     button-height: root.plate-height;
+                    focusable: true;
                     button-width: 48px;
                     icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
                     label: root.subtitles-on ? @tr("Subtitles off") : @tr("Subtitles on");
                     key: KeyHints.subtitles;
                     clicked => {
                         root.toggle-subtitles();
-                        KeyFocus.focus();
                     }
                     // Accent underline when subtitles are on (YouTube's red bar).
                     Rectangle {
@@ -463,28 +490,36 @@ export component ControlBar inherits Rectangle {
                 }
                 if root.slideshow-running: IconButton {
                     button-height: root.plate-height;
+                    focusable: true;
                     button-width: 48px;
                     icon: Icons.stop;
                     label: @tr("Stop the slideshow");
                     key: KeyHints.photo-slideshow;
                     clicked => {
                         root.stop-slideshow();
-                        KeyFocus.focus();
                     }
                 }
                 IconButton {
                     button-height: root.plate-height;
+                    focusable: true;
+                    follow: root.to-gear;
+                    gained => {
+                        root.to-gear = false;
+                    }
                     button-width: 48px;
                     icon: Icons.settings;
                     label: @tr("Playback settings");
                     clicked => {
                         root.settings-page = 0;
                         root.settings-open = !root.settings-open;
-                        KeyFocus.focus();
+                        if root.settings-open && self.by-key {
+                            root.menu-by-key();
+                        }
                     }
                 }
                 if root.cast-shown: IconButton {
                     button-height: root.plate-height;
+                    focusable: true;
                     button-width: 48px;
                     icon: CastState.active ? Icons.cast-connected : Icons.cast;
                     label: CastState.active ? @tr("Playing on {}", CastState.device-name) : @tr("Play on a device");
@@ -500,29 +535,28 @@ export component ControlBar inherits Rectangle {
                             root.settings-page = 4;
                             root.settings-open = true;
                         }
-                        KeyFocus.focus();
                     }
                 }
                 if root.pip-shown: IconButton {
                     button-height: root.plate-height;
+                    focusable: true;
                     button-width: 48px;
                     icon: Icons.pip;
                     label: @tr("Picture in picture");
                     key: KeyHints.pip;
                     clicked => {
                         PipState.toggle();
-                        KeyFocus.focus();
                     }
                 }
                 IconButton {
                     button-height: root.plate-height;
+                    focusable: true;
                     button-width: 48px;
                     icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
                     label: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
                     key: KeyHints.fullscreen;
                     clicked => {
                         root.toggle-fullscreen();
-                        KeyFocus.focus();
                     }
                 }
             }
@@ -549,15 +583,12 @@ export component ControlBar inherits Rectangle {
         next-key: KeyHints.seek-end;
         prev => {
             root.prev-video();
-            KeyFocus.focus();
         }
         center => {
             root.toggle-pause();
-            KeyFocus.focus();
         }
         next => {
             root.next-video();
-            KeyFocus.focus();
         }
     }
 }

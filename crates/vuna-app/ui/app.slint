@@ -416,6 +416,33 @@ export component AppWindow inherits Window {
     property <bool> tab-blocked: root.menu-open || PaletteState.open || root.prefs-open || root.shortcuts-open || root.about-open || root.app-menu-open || root.history-open || JoinState.open || PhotoExportState.open || CardEdit.path != "";
     init => {
         TabState.blocked = root.tab-blocked;
+        TabState.player-asleep = !root.controls-visible;
+        TabState.covered = root.viewer-over;
+        TabState.editor-over = root.photo-editor;
+    }
+    changed controls-visible => {
+        TabState.player-asleep = !root.controls-visible;
+    }
+    // The viewer came or went (over the page, or a photo tab and a video tab changing places)
+    // with the keyboard on one of the buttons, or the photo editor came over them.
+    property <bool> viewer-over: PhotoState.overlay;
+    property <bool> photo-front: root.photo-mode;
+    property <bool> photo-editor: PhotoEditState.open;
+    changed viewer-over => {
+        TabState.covered = root.viewer-over;
+        root.keyboard-off-player();
+    }
+    changed photo-front => {
+        root.keyboard-off-player();
+    }
+    changed photo-editor => {
+        TabState.editor-over = root.photo-editor;
+        root.keyboard-off-player();
+    }
+    function keyboard-off-player() {
+        if TabState.player-keys {
+            keys.focus();
+        }
     }
     changed tab-blocked => {
         TabState.blocked = root.tab-blocked;
@@ -429,7 +456,7 @@ export component AppWindow inherits Window {
     // After a window state change the system may have moved the focus away and back: the keys
     // go to the player again, unless a text field or a menu is in use.
     public function refocus-keys() {
-        if !titlebar.search-active && !PaletteState.open && CardEdit.path == "" && VideoView.edit-index < 0 && !MarkEdit.open && !FilterState.open && !FilterState.sort-open && !FilterState.folder-sort-open && !root.menu-open && !VideoView.settings-open {
+        if !TabState.player-keys && !titlebar.search-active && !PaletteState.open && CardEdit.path == "" && VideoView.edit-index < 0 && !MarkEdit.open && !FilterState.open && !FilterState.sort-open && !FilterState.folder-sort-open && !root.menu-open && !VideoView.settings-open {
             keys.focus();
         }
     }
@@ -444,6 +471,7 @@ export component AppWindow inherits Window {
     }
     function keyboard-to-window() {
         TabState.on-page = false;
+        TabState.player-keys = false;
         root.refocus-keys();
     }
     // Every menu and dropdown that floats over the window closes: called when the window loses
@@ -719,9 +747,11 @@ export component AppWindow inherits Window {
     keys := FocusScope {
         // Over a video Tab comes back here, where no control has the keyboard; on a page it
         // would be a stop with nothing to show.
-        focus-on-tab-navigation: root.has-media && !TabState.blocked;
+        focus-on-tab-navigation: (root.has-media || root.viewer-over) && !TabState.blocked;
         focus-gained => {
             TabState.on-page = false;
+            // (A control that was destroyed with the keyboard never said it had lost it.)
+            TabState.player-keys = false;
         }
         // The photo editor's 比較 lasts while its key is held.
         key-released(e) => {
@@ -1417,6 +1447,36 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---- the photo overlay: the viewer floating over the page in front ----
+    // Under the menus, settings and palette, over everything of the page including the sidebar.
+    // Before the title bar, so that Tab comes to its controls first, as over a video in a tab.
+    property <int> overlay-focus: PhotoState.focus-serial;
+    changed overlay-focus => {
+        keys.focus();
+    }
+    overlay-view := PhotoViewer {
+        visible: PhotoState.overlay;
+        x: 0;
+        y: root.top-inset;
+        width: root.width;
+        height: root.height - root.top-inset;
+        chrome: root.controls-visible;
+        cursor-hidden: root.cursor-hidden;
+        fullscreen: root.fullscreen;
+        overlay-mode: true;
+        live: PhotoState.overlay;
+        menu(x, y) => {
+            // A menu would not fit in the small window.
+            if !root.pip {
+                root.menu-over-video = true;
+                root.menu-request("photo", 0, 0, x, y);
+            }
+        }
+        video-clicked => {
+            root.video-clicked();
+        }
+    }
+
     // ---- title bar (replaces the OS frame) ----
     titlebar := TitleBar {
         y: 0;
@@ -1573,35 +1633,6 @@ export component AppWindow inherits Window {
         caption-h: titlebar.strip-h;
         resize(d) => {
             root.window-resize(d);
-        }
-    }
-
-    // ---- the photo overlay: the viewer floating over the page in front ----
-    // Under the menus, settings and palette, over everything of the page including the sidebar.
-    property <int> overlay-focus: PhotoState.focus-serial;
-    changed overlay-focus => {
-        keys.focus();
-    }
-    overlay-view := PhotoViewer {
-        visible: PhotoState.overlay;
-        x: 0;
-        y: root.top-inset;
-        width: root.width;
-        height: root.height - root.top-inset;
-        chrome: root.controls-visible;
-        cursor-hidden: root.cursor-hidden;
-        fullscreen: root.fullscreen;
-        overlay-mode: true;
-        live: PhotoState.overlay;
-        menu(x, y) => {
-            // A menu would not fit in the small window.
-            if !root.pip {
-                root.menu-over-video = true;
-                root.menu-request("photo", 0, 0, x, y);
-            }
-        }
-        video-clicked => {
-            root.video-clicked();
         }
     }
 

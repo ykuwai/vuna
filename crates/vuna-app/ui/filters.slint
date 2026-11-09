@@ -17,6 +17,7 @@ import { Scrollbar } from "scrollbar.slint";
 import { FilterState, FolderOpt } from "filterstate.slint";
 import { BlockArea } from "blocker.slint";
 import { EditMenu } from "editmenu.slint";
+import { TabState } from "tabstop.slint";
 
 // ---- small parts ----
 
@@ -206,6 +207,7 @@ component ActiveChip inherits Rectangle {
                 colorize: Theme.text-muted;
             }
             x-fs := FocusScope {
+                focus-on-tab-navigation: !TabState.covered;
                 key-pressed(e) => {
                     if e.text == Key.Return || e.text == " " {
                         root.remove();
@@ -412,6 +414,7 @@ export component FilterBar inherits VerticalLayout {
                 font-weight: Theme.weight-medium;
             }
             clear-fs := FocusScope {
+                focus-on-tab-navigation: !TabState.covered;
                 key-pressed(e) => {
                     if e.text == Key.Return || e.text == " " {
                         FilterState.clear();
@@ -482,6 +485,7 @@ component FolderRow inherits Rectangle {
         }
     }
     fs := FocusScope {
+        focus-on-tab-navigation: !TabState.covered;
         key-pressed(e) => {
             if e.text == Key.Return || e.text == " " {
                 root.clicked();

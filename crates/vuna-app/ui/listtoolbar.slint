@@ -110,7 +110,7 @@ export component SizeSlider inherits Rectangle {
         animate x { duration: Theme.quick; easing: Ease.standard; }
     }
     FocusScope {
-        focus-on-tab-navigation: !TabState.blocked;
+        focus-on-tab-navigation: !TabState.blocked && !TabState.covered;
         changed has-focus => {
             root.focused = self.has-focus;
         }

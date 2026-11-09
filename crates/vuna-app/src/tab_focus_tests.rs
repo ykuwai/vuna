@@ -259,6 +259,8 @@ pub(crate) fn tab_walks_the_page() {
     drop(history);
 
     the_whole_window_goes_on_past_the_cards();
+    the_player_controls();
+    the_floating_viewer_keeps_tab_in_sight();
 }
 
 /// The real window: its key scope and sidebar are there too. The cards take the keyboard as the
@@ -350,4 +352,339 @@ fn the_whole_window_goes_on_past_the_cards() {
     shortcuts.borrow_mut().clear();
     key(ui.window(), "j".into());
     assert_eq!(*shortcuts.borrow(), ["j"], "the keys work over the video");
+}
+
+/// A video opened from a page, not in a tab of its own, floats over the page and the page goes
+/// on living behind it: Tab must go round what is in sight, the viewer and the title bar.
+fn the_floating_viewer_keeps_tab_in_sight() {
+    use crate::{AppWindow, PhotoEditState, PhotoState, TabState, VideoActions};
+    use slint::LogicalSize;
+
+    let ui = AppWindow::new().unwrap();
+    ui.window().set_size(LogicalSize::new(1400.0, 800.0));
+    ui.set_home_page(2);
+    let tab = ui.global::<TabState>();
+    tab.set_page_stops(true);
+    let entered = Rc::new(RefCell::new(0));
+    let e = entered.clone();
+    tab.on_page_entered(move || *e.borrow_mut() += 1);
+    let pauses = Rc::new(RefCell::new(0));
+    let p = pauses.clone();
+    ui.global::<VideoActions>()
+        .on_toggle_pause(move || *p.borrow_mut() += 1);
+    ui.set_controls_visible(true);
+    ui.show().unwrap();
+    tick(320);
+    ui.invoke_focus_keys();
+    tick(32);
+
+    let top = ui.get_top_inset();
+    let tab_key = || key(ui.window(), SharedString::from(Key::Tab));
+    // Tab this many times: how many stops it came to below the title bar, the viewer's excepted
+    // (they do not report where they are).
+    let below_the_bar = |times: usize| {
+        let mut below = 0;
+        for _ in 0..times {
+            let serial = tab.get_reveal_serial();
+            tab_key();
+            if tab.get_reveal_serial() != serial && tab.get_reveal_y() >= top {
+                below += 1;
+            }
+        }
+        below
+    };
+    assert!(below_the_bar(40) > 0, "with no viewer Tab walks the page");
+
+    let photo = ui.global::<PhotoState>();
+    photo.set_video(true);
+    photo.set_can_prev(true);
+    photo.set_overlay(true);
+    photo.set_overlay_open(true);
+    photo.set_focus_serial(photo.get_focus_serial() + 1);
+    tick(320);
+    *entered.borrow_mut() = 0;
+    assert_eq!(below_the_bar(80), 0, "nothing behind the viewer is visited");
+    assert_eq!(*entered.borrow(), 0, "nor the page's cards");
+
+    // The viewer's controls come first: the seek bar, previous, then play and pause.
+    ui.invoke_focus_keys();
+    tick(32);
+    for _ in 0..3 {
+        tab_key();
+    }
+    key(ui.window(), SharedString::from(Key::Return));
+    assert_eq!(*pauses.borrow(), 1, "the third stop is the viewer's pause");
+
+    // Shift+Tab goes round the same way, past the start and to what is last in sight.
+    ui.invoke_focus_keys();
+    tick(32);
+    for _ in 0..80 {
+        let serial = tab.get_reveal_serial();
+        key(ui.window(), SharedString::from(Key::Backtab));
+        assert!(
+            tab.get_reveal_serial() == serial || tab.get_reveal_y() < top,
+            "Shift+Tab stays in sight too"
+        );
+    }
+
+    // The photo editor covers the viewer: its buttons are not visited any more.
+    ui.global::<PhotoEditState>().set_open(true);
+    tick(320);
+    assert!(tab.get_editor_over());
+    ui.invoke_focus_keys();
+    tick(32);
+    for _ in 0..40 {
+        tab_key();
+        assert!(
+            !tab.get_player_keys(),
+            "the viewer's buttons are behind the editor"
+        );
+    }
+    // As the app closes it (`overlay_changed`): the keyboard goes back to the window.
+    ui.global::<PhotoEditState>().set_open(false);
+    photo.set_overlay(false);
+    photo.set_focus_serial(photo.get_focus_serial() + 1);
+    tick(320);
+    assert!(!tab.get_covered() && !tab.get_editor_over());
+    assert!(
+        below_the_bar(40) > 0,
+        "the viewer gone, Tab walks the page again"
+    );
+}
+
+/// The controls over a playing video, in the real window: Tab walks them, a click leaves Tab to
+/// go on from the clicked button and the keys to stay shortcuts.
+fn the_player_controls() {
+    use crate::{AppWindow, MenuItem, TabState, VideoActions, VideoView};
+    use slint::platform::PointerEventButton;
+    use slint::{LogicalPosition, LogicalSize};
+
+    let ui = AppWindow::new().unwrap();
+    ui.window().set_size(LogicalSize::new(1400.0, 800.0));
+    let log = Rc::new(RefCell::new(Vec::<String>::new()));
+    let tab = ui.global::<TabState>();
+    let weak = ui.as_weak();
+    tab.on_key_down(move |text, ctrl, shift, alt, meta, repeat, _| {
+        weak.unwrap()
+            .invoke_window_key_down(text, ctrl, shift, alt, meta, repeat)
+    });
+    let l = log.clone();
+    ui.on_key(move |text, _, _, _, _| {
+        // Tab is the window's only to hear of.
+        if text != SharedString::from(Key::Tab) {
+            l.borrow_mut().push(format!("key:{text}"));
+        }
+        false
+    });
+    // As in window/callbacks.rs: "keys back to the window".
+    let weak = ui.as_weak();
+    ui.global::<crate::KeyFocus>()
+        .on_focus(move || weak.unwrap().invoke_focus_keys());
+    let actions = ui.global::<VideoActions>();
+    macro_rules! logged {
+        ($on:ident, $name:literal) => {
+            let l = log.clone();
+            actions.$on(move || l.borrow_mut().push($name.to_string()));
+        };
+    }
+    logged!(on_previous, "previous");
+    logged!(on_toggle_pause, "pause");
+    logged!(on_next, "next");
+    logged!(on_toggle_mute, "mute");
+    logged!(on_toggle_autoplay, "autoplay");
+    logged!(on_toggle_fullscreen, "fullscreen");
+    let l = log.clone();
+    let weak = ui.as_weak();
+    actions.on_settings_pick(move |page, index| {
+        l.borrow_mut().push(format!("pick:{page}:{index}"));
+        // As the app does after every pick.
+        weak.unwrap().global::<VideoView>().set_settings_page(0);
+    });
+    let video = ui.global::<VideoView>();
+    video.set_has_prev(true);
+    video.set_has_next(true);
+    let row = |label: &str, selected| MenuItem {
+        label: label.into(),
+        selected,
+    };
+    video.set_speed_items(ModelRc::new(VecModel::from(vec![
+        row("1x", true),
+        row("2x", false),
+    ])));
+    ui.set_controls_visible(true);
+    ui.set_has_media(true);
+    ui.show().unwrap();
+    tick(320);
+    ui.invoke_focus_keys();
+    tick(32);
+
+    let press = |k: SharedString| key(ui.window(), k);
+    let tab_key = || press(SharedString::from(Key::Tab));
+    let enter = || press(SharedString::from(Key::Return));
+    let take = || std::mem::take(&mut *log.borrow_mut());
+
+    // Tab goes along the bar: the seek bar, whose Enter is the window's, and then the buttons.
+    let mut walked = Vec::new();
+    for _ in 0..8 {
+        let left = video.get_show_left();
+        tab_key();
+        enter();
+        tick(32);
+        let mut did = take();
+        if video.get_show_left() != left {
+            did.push("clock".to_string());
+        }
+        walked.push(did.join(","));
+    }
+    assert_eq!(
+        walked[..7],
+        [
+            "key:\n", "previous", "pause", "next", "mute", "clock", "autoplay"
+        ],
+        "the stops of the bar in order: {walked:?}"
+    );
+
+    // The owner's example: a click on pause, and Tab goes on to the button beside it.
+    let (play_x, play_y) = (12.0 + 44.0 + 20.0, 800.0 - 12.0 - 20.0);
+    let at = LogicalPosition::new(play_x, play_y);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: at });
+    tick(32);
+    let click = || {
+        ui.window().dispatch_event(WindowEvent::PointerPressed {
+            position: at,
+            button: PointerEventButton::Left,
+        });
+        tick(32);
+        ui.window().dispatch_event(WindowEvent::PointerReleased {
+            position: at,
+            button: PointerEventButton::Left,
+        });
+        tick(320);
+    };
+    click();
+    assert_eq!(take(), ["pause"], "the click pressed the button");
+    // After a click Space and Enter stay the window's shortcuts.
+    press(SharedString::from(" "));
+    enter();
+    assert_eq!(
+        take(),
+        ["key: ", "key:\n"],
+        "keys after a click are shortcuts"
+    );
+    tab_key();
+    enter();
+    assert_eq!(take(), ["next"], "Tab went on from the clicked button");
+
+    // Reached by Tab, Space presses it; out of sight it is a shortcut again.
+    tab_key();
+    press(SharedString::from(" "));
+    assert_eq!(take(), ["mute"], "Space presses what Tab came to");
+    ui.set_controls_visible(false);
+    tick(320);
+    press(SharedString::from(" "));
+    assert_eq!(take(), ["key: "], "a button out of sight is not pressed");
+    ui.set_controls_visible(true);
+    tick(320);
+
+    // The arrow keys stay the window's on a button.
+    press(SharedString::from(Key::LeftArrow));
+    assert_eq!(take().len(), 1, "an arrow key reached the shortcuts");
+
+    // The gear's menu, with the keyboard: into it, through a page and back to the gear.
+    let mut opened = false;
+    for _ in 0..12 {
+        tab_key();
+        enter();
+        tick(32);
+        if video.get_settings_open() {
+            opened = true;
+            break;
+        }
+    }
+    assert!(opened, "Tab came to the gear");
+    take();
+    tick(320);
+    enter();
+    tick(320);
+    assert_eq!(
+        video.get_settings_page(),
+        1,
+        "Enter went into the first row"
+    );
+    // The new page's back row has the keyboard: the next stop is the first choice.
+    enter();
+    tick(320);
+    assert_eq!(
+        video.get_settings_page(),
+        0,
+        "the back row has the keyboard"
+    );
+    enter();
+    tick(320);
+    tab_key();
+    enter();
+    tick(320);
+    assert_eq!(take(), ["pick:1:0"], "Tab went to the first choice");
+    assert_eq!(video.get_settings_page(), 0);
+    // The page was replaced with the keyboard in it: it is on the main page's first row.
+    enter();
+    tick(320);
+    assert_eq!(
+        video.get_settings_page(),
+        1,
+        "the keyboard came to the main page"
+    );
+    video.set_settings_open(false);
+    video.set_settings_page(0);
+    tick(320);
+    enter();
+    tick(320);
+    assert!(video.get_settings_open(), "the gear took the keyboard back");
+    video.set_settings_open(false);
+    tick(320);
+    take();
+
+    // A menu opened with the mouse (the keyboard stays on the gear) and walked with Tab: past
+    // the small window and full screen buttons to its first row, whose page goes with the row.
+    video.set_settings_open(true);
+    tick(320);
+    for _ in 0..3 {
+        tab_key();
+    }
+    enter();
+    tick(320);
+    assert_eq!(video.get_settings_page(), 1, "Tab came to the first row");
+    enter();
+    tick(320);
+    assert_eq!(
+        video.get_settings_page(),
+        0,
+        "the new page has the keyboard"
+    );
+    video.set_settings_open(false);
+    tick(320);
+    take();
+
+    // A control that drops out does not leave the keyboard dead.
+    ui.invoke_focus_keys();
+    tick(32);
+    for _ in 0..7 {
+        tab_key();
+    }
+    enter();
+    assert_eq!(
+        take(),
+        ["autoplay"],
+        "the keyboard is on the autoplay switch"
+    );
+    ui.window().set_size(LogicalSize::new(480.0, 500.0));
+    tick(320);
+    assert!(
+        !tab.get_player_keys(),
+        "the keyboard went back to the window when the bar changed"
+    );
+    press(SharedString::from("k"));
+    assert_eq!(take(), ["key:k"], "keys still work");
+    ui.hide().unwrap();
 }

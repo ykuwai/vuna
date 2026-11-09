@@ -27,6 +27,16 @@ export global TabState {
     in-out property <length> reveal-margin;
     in-out property <bool> reveal-tab;
     in-out property <int> reveal-serial;
+    // A control over the video or photo has the keyboard (it can go without a word: see the
+    // places that give the keyboard back to the window).
+    in-out property <bool> player-keys;
+    // The controls over the video are put away: what has the keyboard there is out of sight.
+    in-out property <bool> player-asleep;
+    // The viewer floats over the page: the page, the sidebar and the tab column are behind it and
+    // Tab goes round the viewer and the title bar only.
+    in-out property <bool> covered;
+    // The photo editor is over the viewer it was opened from: the viewer's buttons are behind it.
+    in-out property <bool> editor-over;
     callback page-entered();
     // A key a stop does not use, for the window's shortcuts. `on-page`: from the `PageStop`,
     // whose arrow keys walk the cards.
@@ -60,6 +70,21 @@ export component TabStop inherits FocusScope {
     in property <length> reveal-margin: 24px;
     // It lies over the page and does not scroll with it (the selection bar).
     in property <bool> floats;
+    // It is one of the controls over the video or photo: the arrow keys are the window's there,
+    // and Tab brings the controls back when they have gone.
+    in property <bool> over-video;
+    // It is in the title bar, which stays in sight over a page covered by the viewer.
+    in property <bool> in-titlebar;
+    // Enter and Space act on it (not on the seek bar, which only has the arrow keys).
+    in property <bool> presses: true;
+    // A click put the keyboard here, for Tab to go on from: no ring, and the keys stay shortcuts
+    // (Space still plays and pauses after a click on the full screen button), as a browser
+    // shows no focus ring after a click.
+    out property <bool> quiet;
+    public function point() {
+        root.quiet = true;
+        root.focus();
+    }
     callback activated();
     // For the items of a group: `arrows` hands the arrow keys to `arrow` (dx, dy), `gained` says
     // the keyboard came to this item, and `follow` (the group moved its stop this very moment)
@@ -71,21 +96,49 @@ export component TabStop inherits FocusScope {
     property <bool> take: root.available && root.follow;
     changed take => {
         if root.take {
+            if root.has-focus {
+                root.gained();
+            } else {
+                root.focus();
+            }
+        }
+    }
+    // What is made while `follow` is already on (the first row of a page of a menu).
+    init => {
+        if root.take {
             root.focus();
         }
     }
+    property <bool> acts: root.presses && !root.quiet && !TabState.blocked && !(root.over-video && TabState.player-asleep);
+    property <color> ring-color: root.over-video ? Theme.over-fg : Theme.accent-ink;
     // How the keyboard came here: 2 Tab, 1 an arrow key, 0 anything else.
     property <int> arrival;
     focus-on-click: false;
-    focus-on-tab-navigation: root.available && !TabState.blocked;
+    focus-on-tab-navigation: root.available && !TabState.blocked && (root.over-video ? !TabState.editor-over : (root.in-titlebar || !TabState.covered));
+    focus-lost(reason) => {
+        // Another window in front is no move of the keyboard: it comes back here, and a click
+        // stays a click.
+        if reason != FocusReason.window-activation {
+            root.quiet = false;
+            if root.over-video {
+                TabState.player-keys = false;
+            }
+        }
+    }
     focus-gained(reason) => {
+        if root.over-video {
+            TabState.player-keys = true;
+        }
+        if reason == FocusReason.tab-navigation {
+            root.quiet = false;
+        }
         root.arrival = reason == FocusReason.tab-navigation ? 2 : reason == FocusReason.programmatic ? 1 : 0;
         root.gained();
     }
     // Not in focus-gained: Slint scrolls the item into view after that, and the place has to be
     // read after it.
     changed has-focus => {
-        if root.has-focus && root.arrival > 0 && !root.floats {
+        if root.has-focus && root.arrival > 0 && !root.floats && !root.over-video {
             TabState.reveal-x = root.absolute-position.x;
             TabState.reveal-y = root.absolute-position.y;
             TabState.reveal-h = root.height;
@@ -95,12 +148,20 @@ export component TabStop inherits FocusScope {
         }
     }
     key-pressed(e) => {
-        if e.text == Key.Tab || e.text == Key.Backtab {
+        let plain = !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta;
+        if plain && (e.text == Key.Tab || e.text == Key.Backtab) {
             TabState.back = e.text == Key.Backtab || e.modifiers.shift;
+            // The window hears of it, to bring the controls back.
+            if root.over-video {
+                TabState.down(e, true);
+            }
             return reject;
         }
-        if e.text == Key.Return || e.text == " " {
-            root.activated();
+        if plain && root.acts && (e.text == Key.Return || e.text == " ") {
+            // A held key is one press.
+            if !e.repeat {
+                root.activated();
+            }
             return accept;
         }
         if root.arrows && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta {
@@ -118,7 +179,7 @@ export component TabStop inherits FocusScope {
                 return accept;
             }
         }
-        if TabState.down(e, false) {
+        if TabState.down(e, root.over-video) {
             return accept;
         }
         reject
@@ -129,14 +190,14 @@ export component TabStop inherits FocusScope {
         }
         reject
     }
-    if root.has-focus && !root.no-ring: Rectangle {
+    if root.has-focus && !root.no-ring && !root.quiet: Rectangle {
         x: -root.ring-gap;
         y: -root.ring-gap;
         width: parent.width + 2 * root.ring-gap;
         height: parent.height + 2 * root.ring-gap;
         border-radius: root.ring-radius + root.ring-gap;
         border-width: 2px;
-        border-color: Theme.accent-ink;
+        border-color: root.ring-color;
     }
 }
 
@@ -149,7 +210,7 @@ export component PageStop inherits FocusScope {
     width: 1px;
     height: 1px;
     focus-on-click: false;
-    focus-on-tab-navigation: TabState.page-stops && !TabState.blocked;
+    focus-on-tab-navigation: TabState.page-stops && !TabState.blocked && !TabState.covered;
     focus-gained(reason) => {
         TabState.on-page = true;
         if reason == FocusReason.tab-navigation {

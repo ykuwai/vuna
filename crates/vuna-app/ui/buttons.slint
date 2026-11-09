@@ -166,7 +166,7 @@ export component Chip inherits Rectangle {
         }
     }
     if root.focusable: FocusScope {
-        focus-on-tab-navigation: !TabState.blocked;
+        focus-on-tab-navigation: !TabState.blocked && !TabState.covered;
         changed has-focus => {
             root.focused = self.has-focus;
         }
