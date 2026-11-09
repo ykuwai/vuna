@@ -6,6 +6,7 @@
 // per card is made or kept when everything is picked: only the cards drawn ask, and they ask
 // again when `rev` goes up.
 
+import { TabStop } from "tabstop.slint";
 import { ClickArea } from "buttons.slint";
 import { Ease, Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -86,6 +87,12 @@ export global TileFocus {
     in-out property <bool> cards;
     in-out property <int> columns: 1;
     in-out property <length> row-pitch: 200px;
+    // The keyboard focus on a subfolder tile of the folder page (-1 none): its place in the list
+    // of subfolders. Tab and the arrow keys walk over them as over the cards; `folder-serial`
+    // goes up when the page should bring it into view, and the grid says its columns.
+    in-out property <int> folder: -1;
+    in-out property <int> folder-serial;
+    in-out property <int> folder-columns: 1;
 
     public pure function is(file: string, list: int) -> bool {
         return TileFocus.path != "" && list == -2 && file == TileFocus.path;
@@ -311,6 +318,14 @@ component BarButton inherits Rectangle {
             if root.enabled {
                 root.clicked();
             }
+        }
+    }
+    TabStop {
+        available: root.enabled;
+        floats: true;
+        ring-radius: root.height / 2;
+        activated => {
+            ta.clicked();
         }
     }
     Tip {

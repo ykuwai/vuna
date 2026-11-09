@@ -7,6 +7,7 @@ import { Icons, Icon } from "icons.slint";
 import { Tip } from "tip.slint";
 import { Choice, Choices, ChoiceRow, ChoiceDivider, PanelSlider } from "videolanes.slint";
 import { Scrollbar } from "scrollbar.slint";
+import { EditMenu } from "editmenu.slint";
 
 export global StillState {
     // The words of the chosen text. `text` is what the field shows: typing sets it first, and
@@ -204,6 +205,24 @@ component Words inherits Rectangle {
                 }
             }
         }
+        EditMenu {
+            x: input.x;
+            y: input.y;
+            width: input.width;
+            height: input.height;
+            cut => {
+                input.cut();
+            }
+            copy => {
+                input.copy();
+            }
+            paste => {
+                input.paste();
+            }
+            select-all => {
+                input.select-all();
+            }
+        }
     }
     // A request from Rust to type: the caret goes in, all of the words chosen.
     property <bool> wanted: StillState.focus-text;
@@ -274,6 +293,20 @@ component FontPicker inherits VerticalLayout {
             edited => {
                 StillState.font-filter = self.text;
                 StillState.filter-fonts(self.text);
+            }
+        }
+        EditMenu {
+            cut => {
+                filter.cut();
+            }
+            copy => {
+                filter.copy();
+            }
+            paste => {
+                filter.paste();
+            }
+            select-all => {
+                filter.select-all();
             }
         }
         Text {
@@ -481,6 +514,20 @@ export component TextRows inherits VerticalLayout {
                 accepted => {
                     StillState.set-hex(self.text);
                     KeyFocus.focus();
+                }
+            }
+            EditMenu {
+                cut => {
+                    hex.cut();
+                }
+                copy => {
+                    hex.copy();
+                }
+                paste => {
+                    hex.paste();
+                }
+                select-all => {
+                    hex.select-all();
                 }
             }
         }

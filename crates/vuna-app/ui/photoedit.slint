@@ -14,6 +14,7 @@ import { ClickArea, Chip, PillButton, PillKind, RoundIconButton } from "buttons.
 import { Tip, KeyHints } from "tip.slint";
 import { Features } from "features.slint";
 import { BlockArea } from "blocker.slint";
+import { EditMenu } from "editmenu.slint";
 
 export global PhotoEditState {
     // The editor is on screen, over the viewer in front.
@@ -339,6 +340,20 @@ component RatioField inherits Rectangle {
         input-type: number;
         accepted => {
             root.accepted();
+        }
+    }
+    EditMenu {
+        cut => {
+            input.cut();
+        }
+        copy => {
+            input.copy();
+        }
+        paste => {
+            input.paste();
+        }
+        select-all => {
+            input.select-all();
         }
     }
 }

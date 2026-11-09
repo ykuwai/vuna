@@ -10,6 +10,7 @@ import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { PaletteState } from "palette.slint";
+import { EditMenu } from "editmenu.slint";
 
 export component SearchBox inherits Rectangle {
     in-out property <string> text;
@@ -145,6 +146,20 @@ export component SearchBox inherits Rectangle {
                 if self.has-focus {
                     root.focused();
                 }
+            }
+        }
+        EditMenu {
+            cut => {
+                input.cut();
+            }
+            copy => {
+                input.copy();
+            }
+            paste => {
+                input.paste();
+            }
+            select-all => {
+                input.select-all();
             }
         }
     }

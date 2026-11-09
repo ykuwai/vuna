@@ -2,6 +2,7 @@
 // tab strip with the window buttons on top, and below it the toolbar (search, settings). While a
 // video is in front only the strip remains (D-061).
 
+import { TabStop } from "tabstop.slint";
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
@@ -98,6 +99,13 @@ component LogoButton inherits Rectangle {
         height: 19px;
         image-fit: contain;
     }
+    TabStop {
+        in-titlebar: true;
+        available: root.menu;
+        activated => {
+            root.clicked();
+        }
+    }
     ta := TouchArea {
         enabled: root.menu;
         mouse-cursor: MouseCursor.default;
@@ -146,6 +154,13 @@ component NavButton inherits Rectangle {
             self.running = false;
             root.listed = true;
             root.list();
+        }
+    }
+    TabStop {
+        in-titlebar: true;
+        available: root.available;
+        activated => {
+            root.clicked();
         }
     }
     ta := TouchArea {
@@ -512,6 +527,13 @@ export component TitleBar inherits Rectangle {
                         root.new-tab();
                     }
                 }
+                TabStop {
+                    in-titlebar: true;
+                    ring-radius: self.height / 2;
+                    activated => {
+                        new-ta.clicked();
+                    }
+                }
                 Tip {
                     hover: new-ta.has-hover;
                     pressed: new-ta.pressed;
@@ -544,6 +566,12 @@ export component TitleBar inherits Rectangle {
                 colorize: Theme.text-soft;
             }
             gear-ta := TouchArea { }
+            TabStop {
+                in-titlebar: true;
+                activated => {
+                    gear-ta.clicked();
+                }
+            }
             Tip {
                 hover: gear-ta.has-hover;
                 pressed: gear-ta.pressed;

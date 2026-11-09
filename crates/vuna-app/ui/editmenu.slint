@@ -1,0 +1,48 @@
+// The right-click menu of a text field (cut, copy, paste, select all), which a plain TextInput
+// does not have. Put it in the field's box after the TextInput, over it, and connect the four
+// callbacks to the input (`cut => { input.cut(); }`). It takes the right button (and the Menu
+// key) only; everything else goes through to the field. `read-only`: a field that is only
+// selected and copied from.
+
+// Whether the clipboard holds text, kept up to date by Rust (`cliptext.rs`): Paste is greyed out
+// when there is nothing to paste.
+export global ClipState {
+    in property <bool> has-text: true;
+}
+
+export component EditMenu inherits ContextMenuArea {
+    in property <bool> read-only: false;
+    callback cut();
+    callback copy();
+    callback paste();
+    callback select-all();
+    Menu {
+        MenuItem {
+            title: @tr("Cut");
+            enabled: !root.read-only;
+            activated => {
+                root.cut();
+            }
+        }
+        MenuItem {
+            title: @tr("Copy");
+            activated => {
+                root.copy();
+            }
+        }
+        MenuItem {
+            title: @tr("Paste");
+            enabled: !root.read-only && ClipState.has-text;
+            activated => {
+                root.paste();
+            }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: @tr("Select all");
+            activated => {
+                root.select-all();
+            }
+        }
+    }
+}

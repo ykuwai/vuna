@@ -205,6 +205,9 @@ export component FolderPage inherits VerticalLayout {
             menu(i, x, y) => {
                 root.subfolder-menu(i, x, y);
             }
+            reveal(y, h) => {
+                root.reveal(y, h);
+            }
         }
         if !FolderTools.list-view && root.page-folders.length > 0: FolderGrid {
             opacity: root.view-opacity;
@@ -218,6 +221,9 @@ export component FolderPage inherits VerticalLayout {
             }
             menu(i, x, y) => {
                 root.subfolder-menu(i, x, y);
+            }
+            reveal(y, h) => {
+                root.reveal(y, h);
             }
         }
         // Folders the kinds chip hides: said with the folders, not under the files' title.

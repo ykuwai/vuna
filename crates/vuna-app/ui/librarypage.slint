@@ -96,6 +96,7 @@ export component LibraryPage inherits VerticalLayout {
             }
         }
         CardGrid {
+            tab-stops: true;
             items: root.queue;
             removable: false;
             max-rows: 1;
@@ -131,6 +132,7 @@ export component LibraryPage inherits VerticalLayout {
             }
         }
         if root.page-videos.length > 0: CardGrid {
+            tab-stops: true;
             items: root.page-videos;
             removable: false;
             max-rows: 1;
@@ -165,6 +167,7 @@ export component LibraryPage inherits VerticalLayout {
             }
         }
         CardGrid {
+            tab-stops: true;
             items: root.recent;
             max-rows: 1;
             section: -1;

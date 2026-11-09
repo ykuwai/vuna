@@ -1,6 +1,7 @@
 // The left sidebar, shared by Home and the player: pages, and the user's folders.
 // Expanded on Home; while a video plays it defaults to a slim icon rail (≡ expands it).
 
+import { TabStop } from "tabstop.slint";
 import { Theme, Ease, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
@@ -119,6 +120,13 @@ component NavItem inherits Rectangle {
         height: 3px;
         background: Theme.accent-ink;
     }
+    TabStop {
+        available: root.height > 20px;
+        ring-radius: Theme.radius-card;
+        activated => {
+            ta.activated();
+        }
+    }
     Tip {
         hover: ta.has-hover && root.height > 20px && !root.quiet && !root.dragging;
         pressed: ta.pressed;
@@ -150,6 +158,13 @@ component ListMoreRow inherits Rectangle {
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
+    }
+    TabStop {
+        available: root.visible && root.height > 20px;
+        ring-radius: Theme.radius-control;
+        activated => {
+            ta.clicked();
+        }
     }
 }
 
@@ -234,6 +249,13 @@ component TreeRow inherits Rectangle {
             // The label cross-fades as the row turns to its icon (a drag past the threshold, ≡).
             opacity: root.collapsed ? 0 : 1;
             animate opacity { duration: Theme.quick; easing: Ease.standard; }
+        }
+    }
+    TabStop {
+        available: root.height > 20px;
+        ring-radius: Theme.radius-card;
+        activated => {
+            ta.activated();
         }
     }
 }
@@ -531,6 +553,7 @@ export component AppSidebar inherits Rectangle {
 
     // Takes the keys while a row is carried: Esc puts it back where it was.
     esc := FocusScope {
+        focus-on-tab-navigation: false;
         width: 0px;
         height: 0px;
         key-pressed(e) => {

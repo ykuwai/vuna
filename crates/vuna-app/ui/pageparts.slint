@@ -6,6 +6,7 @@ import { PillButton, PillKind } from "buttons.slint";
 import { Theme } from "theme.slint";
 
 export component OpenButton inherits PillButton {
+    focusable: true;
     kind: PillKind.filled;
     pill-height: 40px;
     pad: 36px;
@@ -23,6 +24,7 @@ export component SectionTitle inherits Text {
 }
 
 export component LinkButton inherits PillButton {
+    focusable: true;
     kind: PillKind.ghost;
     pill-height: 28px;
     pad: 16px;
@@ -33,6 +35,7 @@ export component LinkButton inherits PillButton {
 }
 
 export component GhostButton inherits PillButton {
+    focusable: true;
     pill-height: 40px;
     pad: 28px;
 }

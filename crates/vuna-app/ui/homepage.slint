@@ -60,12 +60,17 @@ export component HomePage inherits VerticalLayout {
             }
             LinkButton {
                 text: @tr("See all");
+                down-key: true;
+                down-pressed => {
+                    recent-grid.enter();
+                }
                 clicked => {
                     root.nav(1);
                 }
             }
         }
-        CardGrid {
+        recent-grid := CardGrid {
+            tab-stops: true;
             items: root.recent;
             max-rows: 2;
             whole-rows: true;
@@ -89,6 +94,7 @@ export component HomePage inherits VerticalLayout {
             text: @tr("Next episodes");
         }
         CardGrid {
+            tab-stops: true;
             items: root.next-up;
             removable: false;
             max-rows: 1;
@@ -112,12 +118,16 @@ export component HomePage inherits VerticalLayout {
             }
             if root.mixes.length > 3: LinkButton {
                 text: @tr("See all");
+                down-key: true;
+                down-pressed => {
+                    mix-grid.enter();
+                }
                 clicked => {
                     root.nav(10);
                 }
             }
         }
-        MixGrid {
+        mix-grid := MixGrid {
             tiles: root.mixes;
             max-shown: 3;
             open(i) => {
@@ -133,7 +143,10 @@ export component HomePage inherits VerticalLayout {
     }
     VerticalLayout {
         spacing: 28px;
-        for section[s] in root.folders: VerticalLayout {
+        for section[s] in root.folders: shelf := VerticalLayout {
+            // The rows are one stop for Tab, and the arrow keys move inside (see TabStop).
+            property <int> stop;
+            property <bool> moving;
             spacing: Theme.gap-s;
             HorizontalLayout {
                 spacing: Theme.gap-m;
@@ -172,6 +185,12 @@ export component HomePage inherits VerticalLayout {
                 }
                 if section.has-more: LinkButton {
                     text: @tr("See all");
+                    down-key: true;
+                    down-pressed => {
+                        if section.items.length > 0 {
+                            shelf.moving = true;
+                        }
+                    }
                     clicked => {
                         root.more-folder(s);
                     }
@@ -191,6 +210,19 @@ export component HomePage inherits VerticalLayout {
                 item: item;
                 section: s;
                 index: i;
+                tab-stop: i == min(shelf.stop, section.items.length - 1);
+                tab-follow: shelf.moving;
+                tab-arrow(dx, dy) => {
+                    let to = clamp(i + dx + dy, 0, section.items.length - 1);
+                    if to != i {
+                        shelf.moving = true;
+                        shelf.stop = to;
+                    }
+                }
+                tab-gained => {
+                    shelf.stop = i;
+                    shelf.moving = false;
+                }
                 clicked => {
                     root.open-folder-video(s, i);
                 }

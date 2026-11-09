@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::home::{HomeData, Page, VideoEntry};
 use crate::photo::EntryKind;
 use crate::sync::MutexExt;
-use crate::{AppWindow, RecentItem, Strings};
+use crate::{AppWindow, FolderSection, RecentItem, Strings};
 use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
 use vuna_core::Clock;
@@ -954,11 +954,18 @@ fn write_page_models(ui: &AppWindow, m: PageModels) {
     );
     ui.set_favorites_total(favorites_total);
 
-    // Folder sections hold nested models, which don't compare by value: replace when the
-    // section count or names change, or when thumbnails arrive (cheap: a few rows).
-    ui.set_home_folders(ModelRc::new(VecModel::from(cards.folders)));
+    // In place, as the lists above: a new model would take the shelves down, and with them
+    // the keyboard if a row or a See all has it.
+    if let Some(model) = sections_for(ui.get_home_folders(), cards.folders) {
+        ui.set_home_folders(model);
+    }
     ui.set_home_mixes_ready(cards.mixes_ready);
-    ui.set_home_mixes(ModelRc::new(VecModel::from(cards.mixes)));
+    set_model(
+        ui,
+        AppWindow::get_home_mixes,
+        AppWindow::set_home_mixes,
+        cards.mixes,
+    );
     if ui.get_home_page() != identity.page {
         ui.set_home_page(identity.page);
     }
@@ -972,6 +979,25 @@ fn write_page_models(ui: &AppWindow, m: PageModels) {
         AppWindow::set_suggested_folders,
         suggested,
     );
+}
+
+/// [`super::model_for`] for Home's folder sections, whose rows hold models of their own: each
+/// section keeps its model of videos, brought up to the new rows in place.
+fn sections_for(
+    current: ModelRc<FolderSection>,
+    mut sections: Vec<FolderSection>,
+) -> Option<ModelRc<FolderSection>> {
+    use slint::Model;
+    for (i, section) in sections.iter_mut().enumerate() {
+        let Some(old) = current.row_data(i) else {
+            break;
+        };
+        if let Some(items) = old.items.as_any().downcast_ref::<VecModel<RecentItem>>() {
+            super::update_rows(items, section.items.iter().collect());
+            section.items = old.items.clone();
+        }
+    }
+    super::model_for(current, sections)
 }
 
 /// The name of a folder: the volume's label at the top of a removable volume, else the folder's
@@ -1153,5 +1179,37 @@ mod totals_text_tests {
             totals_text(Some(&t(0, 0, 0.0, 0))),
             (String::new(), String::new())
         );
+    }
+}
+
+#[cfg(test)]
+mod shelf_tests {
+    use super::*;
+    use slint::Model;
+
+    fn section(titles: &[&str]) -> FolderSection {
+        let rows: Vec<RecentItem> = titles
+            .iter()
+            .map(|t| RecentItem {
+                title: (*t).into(),
+                ..Default::default()
+            })
+            .collect();
+        FolderSection {
+            name: "a".into(),
+            count: "".into(),
+            has_more: true,
+            items: ModelRc::new(VecModel::from(rows)),
+        }
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_models_of_the_shelves() {
+        let current = ModelRc::new(VecModel::from(vec![section(&["x", "y"])]));
+        let before = current.row_data(0).unwrap().items;
+        assert!(sections_for(current.clone(), vec![section(&["x", "z"])]).is_none());
+        let after = current.row_data(0).unwrap().items;
+        assert!(before == after, "the same model, so the rows stay");
+        assert_eq!(after.row_data(1).unwrap().title, "z");
     }
 }

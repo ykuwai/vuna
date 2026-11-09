@@ -16,6 +16,8 @@ import { Chip } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { FilterState, FolderOpt } from "filterstate.slint";
 import { BlockArea } from "blocker.slint";
+import { EditMenu } from "editmenu.slint";
+import { TabState } from "tabstop.slint";
 
 // ---- small parts ----
 
@@ -61,6 +63,20 @@ component MinuteField inherits Rectangle {
             if !self.has-focus {
                 root.edited(self.text);
             }
+        }
+    }
+    EditMenu {
+        cut => {
+            input.cut();
+        }
+        copy => {
+            input.copy();
+        }
+        paste => {
+            input.paste();
+        }
+        select-all => {
+            input.select-all();
         }
     }
 }
@@ -191,6 +207,7 @@ component ActiveChip inherits Rectangle {
                 colorize: Theme.text-muted;
             }
             x-fs := FocusScope {
+                focus-on-tab-navigation: !TabState.covered;
                 key-pressed(e) => {
                     if e.text == Key.Return || e.text == " " {
                         root.remove();
@@ -397,6 +414,7 @@ export component FilterBar inherits VerticalLayout {
                 font-weight: Theme.weight-medium;
             }
             clear-fs := FocusScope {
+                focus-on-tab-navigation: !TabState.covered;
                 key-pressed(e) => {
                     if e.text == Key.Return || e.text == " " {
                         FilterState.clear();
@@ -467,6 +485,7 @@ component FolderRow inherits Rectangle {
         }
     }
     fs := FocusScope {
+        focus-on-tab-navigation: !TabState.covered;
         key-pressed(e) => {
             if e.text == Key.Return || e.text == " " {
                 root.clicked();
@@ -636,6 +655,20 @@ component FilterPanel inherits PopupSurface {
                                 text <=> FilterState.folder-query;
                                 edited => {
                                     FilterState.folder-query-edited();
+                                }
+                            }
+                            EditMenu {
+                                cut => {
+                                    query-input.cut();
+                                }
+                                copy => {
+                                    query-input.copy();
+                                }
+                                paste => {
+                                    query-input.paste();
+                                }
+                                select-all => {
+                                    query-input.select-all();
                                 }
                             }
                         }

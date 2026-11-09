@@ -19,6 +19,7 @@ import { OverlayState, OverlayInspector } from "overlays.slint";
 import { Inspector, LaneBars } from "videolanes.slint";
 import { SnapState } from "snap.slint";
 import { Hatched, PartLabel, TailRegion, VideoTailState } from "videotail.slint";
+import { EditMenu } from "editmenu.slint";
 
 // A part of the timeline, in seconds of the source.
 export struct EditSegment {
@@ -1165,6 +1166,20 @@ component BandMessage inherits Rectangle {
                     accepted => {
                         VideoEditState.set-ffmpeg-path(self.text);
                         KeyFocus.focus();
+                    }
+                }
+                EditMenu {
+                    cut => {
+                        path-input.cut();
+                    }
+                    copy => {
+                        path-input.copy();
+                    }
+                    paste => {
+                        path-input.paste();
+                    }
+                    select-all => {
+                        path-input.select-all();
                     }
                 }
                 if path-input.text == "": Text {

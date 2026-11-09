@@ -12,6 +12,7 @@ import { ResumeNote } from "resumenote.slint";
 import { FocusRing, PickCheck, PickRing, Selection, TileFocus } from "selection.slint";
 import { VideoThumb } from "thumb.slint";
 import { ShuffleFade } from "shuffle.slint";
+import { TabStop, TabState } from "tabstop.slint";
 
 // A YouTube-style card: thumbnail with watched bar and duration, title and a detail line.
 export component RecentCard inherits Rectangle {
@@ -30,6 +31,12 @@ export component RecentCard inherits Rectangle {
     in property <bool> reorderable;
     in property <bool> lifted;
     in property <bool> interactive: true;
+    // In a group that is one stop for Tab (see TabStop): the group's current card, and what
+    // the keys do with it.
+    in property <bool> tab-stop;
+    in property <bool> tab-follow;
+    callback tab-arrow(int, int);
+    callback tab-gained;
     // The shape of the picture (width over height): the thumbnail of a portrait video is narrow.
     in property <float> thumb-aspect: 16 / 9;
     // The title and details under the picture. Without them the card is only the picture, and
@@ -158,7 +165,7 @@ export component RecentCard inherits Rectangle {
 
     // The keyboard focus (see TileFocus): a ring a little outside the picture.
     FocusRing {
-        on: root.interactive && !root.lifted && TileFocus.is(root.item.path, root.section);
+        on: root.interactive && !root.lifted && (TileFocus.is(root.item.path, root.section) || card-stop.has-focus);
         radius: Theme.radius-card;
         pic-w: root.width;
         pic-h: root.width / root.thumb-aspect;
@@ -557,6 +564,23 @@ export component RecentCard inherits Rectangle {
         }
     }
     }
+    card-stop := TabStop {
+        available: root.tab-stop && root.interactive && !root.lifted;
+        no-ring: true;
+        ring-radius: Theme.radius-card;
+        reveal-margin: 72px;
+        arrows: true;
+        follow: root.tab-follow;
+        arrow(dx, dy) => {
+            root.tab-arrow(dx, dy);
+        }
+        gained => {
+            root.tab-gained();
+        }
+        activated => {
+            root.clicked();
+        }
+    }
 }
 
 // YouTube's "related videos" row: small thumbnail on the left, text on the right.
@@ -565,6 +589,11 @@ export component RelatedRow inherits Rectangle {
     // Which video, for carrying it to a playlist (see VideoDrag).
     in property <int> section;
     in property <int> index;
+    // In a group that is one stop for Tab (see TabStop).
+    in property <bool> tab-stop;
+    in property <bool> tab-follow;
+    callback tab-arrow(int, int);
+    callback tab-gained;
     callback clicked;
     callback menu(length, length);
     property <bool> carrying;
@@ -697,6 +726,23 @@ export component RelatedRow inherits Rectangle {
             }
         }
     }
+    TabStop {
+        available: root.tab-stop;
+        no-ring: false;
+        ring-radius: Theme.radius-card;
+        reveal-margin: 72px;
+        arrows: true;
+        follow: root.tab-follow;
+        arrow(dx, dy) => {
+            root.tab-arrow(dx, dy);
+        }
+        gained => {
+            root.tab-gained();
+        }
+        activated => {
+            root.clicked();
+        }
+    }
 }
 
 // A grid of cards, positioned by index (Slint has no wrapping layout). With `reorderable`, a card
@@ -749,6 +795,25 @@ export component CardGrid inherits Rectangle {
     // how the cards are placed, so the grid says how many columns there are and how tall a row
     // is, and brings the focused card into view when asked.
     callback reveal(length, length);
+    // The cards are one stop for Tab, and the arrow keys move inside: Home's shelves and the
+    // Library's strips (the grid of a list page has its PageStop instead).
+    in property <bool> tab-stops;
+    property <int> stop;
+    property <bool> moving;
+    property <int> stop-at: clamp(root.stop, root.first, max(root.first, root.first + root.shown - 1));
+    // The keyboard goes to the current card.
+    public function enter() {
+        if root.shown > 0 {
+            root.moving = true;
+        }
+    }
+    function tab-move(i: int, dx: int, dy: int) {
+        let to = TabState.step(i, dx, dy, root.first, root.first + root.shown - 1, root.columns);
+        if to != i {
+            root.moving = true;
+            root.stop = to;
+        }
+    }
     function report() {
         if root.section == -2 && root.first == 0 {
             TileFocus.columns = root.columns;
@@ -868,6 +933,15 @@ export component CardGrid inherits Rectangle {
         }
         section: root.section;
         index: i;
+        tab-stop: root.tab-stops && !root.ghost && i == root.stop-at;
+        tab-follow: root.moving;
+        tab-arrow(dx, dy) => {
+            root.tab-move(i, dx, dy);
+        }
+        tab-gained => {
+            root.stop = i;
+            root.moving = false;
+        }
     }
 
     // The dragged card, lifted, following the pointer (drawn last, so above the others).
