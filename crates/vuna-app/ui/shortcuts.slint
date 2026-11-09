@@ -14,6 +14,7 @@ import { RoundIconButton, PillButton, PillKind, Chip, ClickArea } from "buttons.
 import { ModalSheet } from "modal.slint";
 import { PaneScrollbar } from "panescroll.slint";
 import { ScrollKeys } from "scrollkeys.slint";
+import { EditMenu } from "editmenu.slint";
 
 export struct ShortcutRow {
     // The action's id, a family's ("seek-percent"), or "fixed" for a key that cannot be changed.
@@ -678,6 +679,20 @@ export component ShortcutsPane inherits Rectangle {
                         edited => {
                             ShortcutState.filter-edited(self.text);
                             list.content-y = 0px;
+                        }
+                    }
+                    EditMenu {
+                        cut => {
+                            filter-input.cut();
+                        }
+                        copy => {
+                            filter-input.copy();
+                        }
+                        paste => {
+                            filter-input.paste();
+                        }
+                        select-all => {
+                            filter-input.select-all();
                         }
                     }
                 }

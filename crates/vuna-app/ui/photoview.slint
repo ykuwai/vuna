@@ -30,6 +30,7 @@ import { FileManager } from "filemanager.slint";
 import { VideoFailureCard } from "videofailure.slint";
 import { BlockArea } from "blocker.slint";
 import { PipState } from "pip.slint";
+import { TabState } from "tabstop.slint";
 
 export global PhotoState {
     // A photo tab is in front. Set together with `has-media`, so no frame has a video's
@@ -751,6 +752,15 @@ component PhotoView inherits Rectangle {
     // photo's own tools beside it ----
     // (A viewer that is a page of the tab's history has no close button: Back is the way out,
     // and two ways with different results only confuse.)
+    // A button that drops out takes the keyboard with it, and no key would do anything until a
+    // click: it goes back to the window when the set of buttons changes.
+    property <int> keys-shape: tools.count + (root.width >= 420px || PhotoState.panel-open ? 8 : 0) + (root.width >= 500px ? 16 : 0) + (root.width >= 600px ? 32 : 0) + (PhotoState.video ? 64 : 0);
+    changed keys-shape => {
+        if root.visible && TabState.player-keys {
+            KeyFocus.focus();
+        }
+    }
+
     close-button := RoundIconButton {
         visible: root.overlay-mode && !PhotoState.overlay-layer && !PipState.active && (root.chrome || self.opacity > 0);
         x: 16px;
@@ -808,7 +818,7 @@ component PhotoView inherits Rectangle {
         property <bool> show-copy: !PhotoState.video && self.room >= 40px * ((self.show-edit ? 1 : 0) + (self.show-star ? 1 : 0) + (self.show-info ? 1 : 0) + 1) + 8px;
         property <int> count: (self.show-edit ? 1 : 0) + (self.show-star ? 1 : 0) + (self.show-info ? 1 : 0) + (self.show-copy ? 1 : 0);
         out property <bool> hovered: tools-ta.has-hover;
-        visible: self.count > 0 && !PipState.active && (root.chrome || self.opacity > 0);
+        visible: self.count > 0 && !PipState.active && (root.chrome || self.opacity > 0 || TabState.player-keys);
         x: root.overlay-mode ? tab-button.x - 8px - self.width : root.width - 16px - self.width;
         y: 16px;
         width: self.count * 40px + 8px;
@@ -830,6 +840,7 @@ component PhotoView inherits Rectangle {
             padding-top: 2px;
             padding-bottom: 2px;
             if tools.show-copy: IconButton {
+                focusable: true;
                 icon: Icons.copy;
                 icon-size: 22px;
                 label: @tr("Copy the photo");
@@ -837,11 +848,11 @@ component PhotoView inherits Rectangle {
                 tip-side: 0;
                 clicked => {
                     PhotoState.copy();
-                    KeyFocus.focus();
                 }
             }
             // What the file says, beside the picture in the list's place.
             if tools.show-info: IconButton {
+                focusable: true;
                 icon: Icons.info;
                 icon-size: 22px;
                 active: PhotoInfoState.open;
@@ -850,11 +861,11 @@ component PhotoView inherits Rectangle {
                 tip-side: 0;
                 clicked => {
                     PhotoInfoState.toggle();
-                    KeyFocus.focus();
                 }
             }
             // The favorite star: filled and yellow while the photo is one.
             if tools.show-star: IconButton {
+                focusable: true;
                 icon: PhotoState.favorite ? Icons.star : Icons.star-outline;
                 icon-size: 22px;
                 tint: PhotoState.favorite ? Theme.star : Theme.over-fg;
@@ -863,11 +874,11 @@ component PhotoView inherits Rectangle {
                 tip-side: 0;
                 clicked => {
                     PhotoState.toggle-favorite();
-                    KeyFocus.focus();
                 }
             }
             // The editor (photo-design.md 8.2).
             if tools.show-edit: IconButton {
+                focusable: true;
                 icon: Icons.edit;
                 icon-size: 22px;
                 label: @tr("Edit this photo");
@@ -875,7 +886,6 @@ component PhotoView inherits Rectangle {
                 tip-side: 0;
                 clicked => {
                     PhotoEditState.open-editor();
-                    KeyFocus.focus();
                 }
             }
         }
@@ -887,7 +897,7 @@ component PhotoView inherits Rectangle {
         y: parent.height - self.height;
         height: 100px;
         opacity: root.chrome ? 1 : 0;
-        visible: !PhotoState.video && (root.chrome || self.opacity > 0);
+        visible: !PhotoState.video && (root.chrome || self.opacity > 0 || TabState.player-keys);
         animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
 
         // Tracks that the pointer is over the bar, and keeps clicks off the picture beneath.
@@ -931,16 +941,13 @@ component PhotoView inherits Rectangle {
                 next-key: KeyHints.photo-next;
                 prev => {
                     PhotoState.step(-1);
-                    KeyFocus.focus();
                 }
                 center => {
                     SlideshowState.menu-open = false;
                     SlideshowState.toggle();
-                    KeyFocus.focus();
                 }
                 next => {
                     PhotoState.step(1);
-                    KeyFocus.focus();
                 }
             }
             Rectangle {
@@ -966,6 +973,7 @@ component PhotoView inherits Rectangle {
                         vertical-alignment: center;
                     }
                     IconButton {
+                        focusable: true;
                         icon: Icons.view-fit;
                         icon-size: 26px;
                         label: @tr("Show the whole photo");
@@ -973,10 +981,10 @@ component PhotoView inherits Rectangle {
                         active: PhotoState.mode == 0;
                         clicked => {
                             PhotoState.set-mode(0);
-                            KeyFocus.focus();
                         }
                     }
                     IconButton {
+                        focusable: true;
                         icon: Icons.view-fill;
                         icon-size: 26px;
                         label: @tr("Fill the window");
@@ -984,7 +992,6 @@ component PhotoView inherits Rectangle {
                         active: PhotoState.mode == 1;
                         clicked => {
                             PhotoState.set-mode(1);
-                            KeyFocus.focus();
                         }
                     }
                 }
@@ -1000,23 +1007,23 @@ component PhotoView inherits Rectangle {
                     padding-right: 4px;
                     // The photos of the folder, in a list beside the picture (like the video's).
                     if root.width >= 420px || PhotoState.panel-open: IconButton {
+                        focusable: true;
                         button-width: 48px;
                         icon: Icons.folder;
                         active: PhotoState.panel-open;
                         label: PhotoState.panel-open ? @tr("Close the list of photos in the folder") : @tr("Show the photos in the same folder");
                         clicked => {
                             PhotoState.toggle-panel();
-                            KeyFocus.focus();
                         }
                     }
                     IconButton {
+                        focusable: true;
                         button-width: 48px;
                         icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
                         label: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
                         key: KeyHints.fullscreen;
                         clicked => {
                             PhotoState.fullscreen();
-                            KeyFocus.focus();
                         }
                     }
                 }
@@ -1031,7 +1038,7 @@ component PhotoView inherits Rectangle {
         width: parent.width;
         height: parent.height;
         active: PhotoState.video;
-        bar-visible: PhotoState.video && (root.chrome || self.bar-opacity > 0);
+        bar-visible: PhotoState.video && (root.chrome || self.bar-opacity > 0 || TabState.player-keys);
         controls-visible: root.chrome;
         // The step goes to the next item of the sequence, a photo or a video.
         has-prev: PhotoState.can-prev || VideoView.prev-restarts;

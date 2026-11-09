@@ -4,6 +4,7 @@
 // the pages of the app use of a TextInput (text, look, focus, select-all, the callbacks).
 
 import { Theme } from "theme.slint";
+import { EditMenu } from "editmenu.slint";
 
 export component CaretInput inherits Flickable {
     in-out property <string> text <=> input.text;
@@ -48,6 +49,24 @@ export component CaretInput inherits Flickable {
             } else if p.x + root.content-x > root.width - 4px {
                 root.content-x = min(0px, root.width - 4px - p.x);
             }
+        }
+    }
+    EditMenu {
+        x: input.x;
+        y: input.y;
+        width: input.width;
+        height: input.height;
+        cut => {
+            input.cut();
+        }
+        copy => {
+            input.copy();
+        }
+        paste => {
+            input.paste();
+        }
+        select-all => {
+            input.select-all();
         }
     }
 }

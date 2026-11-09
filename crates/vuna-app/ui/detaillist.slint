@@ -1,3 +1,4 @@
+import { TabStop } from "tabstop.slint";
 // The folder page as a list (the other way to see a folder besides the tiles): one row per file
 // with its picture, name, when it was changed, how big it is and how long, like a file manager.
 // The rows pick, open and ask for the menu as the tiles do, and the pencil beside a name (or F2)
@@ -74,6 +75,12 @@ component SwitchHalf inherits Rectangle {
         size: 20px;
         colorize: root.selected ? Theme.chip-selected-text : Theme.text;
     }
+    TabStop {
+        ring-radius: self.height / 2;
+        activated => {
+            ta.clicked();
+        }
+    }
     ta := ClickArea {
         accessible-role: button;
         accessible-label: root.tip;
@@ -116,6 +123,7 @@ export component PageTools inherits HorizontalLayout {
     spacing: Theme.gap-m;
     alignment: end;
     RoundIconButton {
+        focusable: true;
         icon: Icons.new-folder;
         tip: @tr("New folder");
         clicked => {
@@ -123,6 +131,7 @@ export component PageTools inherits HorizontalLayout {
         }
     }
     RoundIconButton {
+        focusable: true;
         icon: Icons.refresh;
         tip: @tr("Reload");
         key: "Ctrl+R";
@@ -631,12 +640,16 @@ export component DetailList inherits VerticalLayout {
 component FolderRow inherits Rectangle {
     in property <FolderTile> tile;
     in property <length> pic-w;
+    // The keyboard is on this folder.
+    in property <bool> focused;
     callback open();
     callback open-new();
     callback menu(length, length);
     height: 40px;
     border-radius: Theme.radius-small;
-    background: ta.has-hover || dots.hovered ? Theme.hover-fill : transparent;
+    background: ta.has-hover || dots.hovered || root.focused ? Theme.hover-fill : transparent;
+    border-width: root.focused ? 2px : 0px;
+    border-color: Theme.accent-ink;
     animate background { duration: Theme.hover; }
     clip: true;
     ta := NavTouch {
@@ -740,7 +753,18 @@ export component FolderList inherits VerticalLayout {
     callback open(int);
     callback open-new(int);
     callback menu(int, length, length);
+    // The keyboard moved to a folder: where its row is on the page, for the page to scroll to it.
+    callback reveal(length, length);
     spacing: 0px;
+    init => {
+        TileFocus.folder-columns = 1;
+    }
+    property <int> focus-serial: TileFocus.folder-serial;
+    changed focus-serial => {
+        if TileFocus.folder >= 0 && TileFocus.folder < root.tiles.length {
+            root.reveal(self.absolute-position.y + (root.header ? 31px : 0px) + TileFocus.folder * 40px, 40px);
+        }
+    }
     if root.header: Rectangle {
         height: 30px;
         Rectangle {
@@ -824,6 +848,7 @@ export component FolderList inherits VerticalLayout {
     }
     for tile[i] in root.tiles: FolderRow {
         tile: tile;
+        focused: TileFocus.folder == i;
         pic-w: (36px + root.thumb-level * 8px) * 16 / 9;
         open => {
             root.open(i);

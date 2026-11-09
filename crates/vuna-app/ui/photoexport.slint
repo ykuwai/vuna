@@ -8,6 +8,7 @@ import { Theme, KeyFocus } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Chip, PillButton, PillKind } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
+import { EditMenu } from "editmenu.slint";
 
 export global PhotoExportState {
     in property <bool> open;
@@ -113,6 +114,20 @@ component SizeField inherits Rectangle {
         input-type: number;
         edited => {
             root.edited();
+        }
+    }
+    EditMenu {
+        cut => {
+            input.cut();
+        }
+        copy => {
+            input.copy();
+        }
+        paste => {
+            input.paste();
+        }
+        select-all => {
+            input.select-all();
         }
     }
 }

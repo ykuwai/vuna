@@ -11,6 +11,7 @@ import { PopupSurface } from "menuparts.slint";
 import { Icon, Icons } from "icons.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { BlockArea } from "blocker.slint";
+import { EditMenu } from "editmenu.slint";
 
 export struct PaletteCommand {
     id: string,
@@ -330,6 +331,20 @@ export component CommandPalette inherits Rectangle {
                                 selection-foreground-color: Theme.selection-text;
                                 edited => {
                                     PaletteState.edited(self.text);
+                                }
+                            }
+                            EditMenu {
+                                cut => {
+                                    input.cut();
+                                }
+                                copy => {
+                                    input.copy();
+                                }
+                                paste => {
+                                    input.paste();
+                                }
+                                select-all => {
+                                    input.select-all();
                                 }
                             }
                         }

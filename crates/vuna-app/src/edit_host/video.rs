@@ -80,6 +80,11 @@ pub(crate) fn find_ffmpeg() -> Option<Arc<Ffmpeg>> {
     index::find_tools().ok()
 }
 
+/// Where a join notes its temporary files, as an export does.
+pub(crate) fn new_join_ledger() -> vuna_videoedit::TempLedger {
+    job::new_ledger()
+}
+
 /// The app's folders (settings of the join are kept next to the editor's).
 pub(crate) fn app_profile() -> Option<vuna_library::profile::Profile> {
     profile()
