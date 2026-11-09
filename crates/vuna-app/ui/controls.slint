@@ -4,6 +4,7 @@ import { Theme, Ease } from "theme.slint";
 import { ClickArea } from "buttons.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
+import { TabStop } from "tabstop.slint";
 
 // The soft highlight of a control on a plate: a pill inset by 4px, like YouTube's.
 component PlateHighlight inherits Rectangle {
@@ -36,6 +37,13 @@ export component IconButton inherits Rectangle {
     // A button that cannot act now stays in place, dimmed, and swallows the click so it never
     // reaches the video behind it.
     in property <bool> enabled: true;
+    // Visited by Tab, and where Tab goes on from after a click (see tabstop.slint).
+    in property <bool> focusable;
+    // The last press of it came from the keyboard, not the pointer.
+    out property <bool> by-key: !stop.quiet;
+    // The keyboard comes back to it (see TabStop.follow).
+    in property <bool> follow;
+    callback gained;
     callback clicked;
     out property <bool> hovered: ta.has-hover;
 
@@ -68,8 +76,24 @@ export component IconButton inherits Rectangle {
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
             if root.enabled {
+                if root.focusable {
+                    stop.point();
+                }
                 root.clicked();
             }
+        }
+    }
+    stop := TabStop {
+        available: root.focusable && root.enabled;
+        over-video: true;
+        ring-radius: root.height / 2;
+        ring-gap: -2px;
+        follow: root.follow;
+        gained => {
+            root.gained();
+        }
+        activated => {
+            root.clicked();
         }
     }
 
@@ -89,6 +113,7 @@ export component VolumeControl inherits HorizontalLayout {
     // False on narrow bars, where the slider opening would push the right group off the edge.
     in property <bool> can-open: true;
     in property <length> button-height: 40px;
+    in property <bool> focusable;
     callback toggle-mute;
     callback set-volume(float);
     out property <bool> hovered: button.hovered || slider-ta.has-hover || slider-ta.pressed;
@@ -102,6 +127,7 @@ export component VolumeControl inherits HorizontalLayout {
 
     button := IconButton {
         button-height: root.button-height;
+        focusable: root.focusable;
         icon: root.muted || root.volume <= 0 ? Icons.volume-off : root.volume < 50 ? Icons.volume-down : Icons.volume-up;
         label: root.muted ? @tr("Unmute") : @tr("Mute");
         key: KeyHints.mute;
@@ -212,6 +238,15 @@ export component AutoplaySwitch inherits Rectangle {
         accessible-checked: root.on;
         accessible-label: root.on ? @tr("Autoplay on") : @tr("Autoplay off");
         clicked => {
+            stop.point();
+            root.clicked();
+        }
+    }
+    stop := TabStop {
+        over-video: true;
+        ring-radius: root.height / 2;
+        ring-gap: -2px;
+        activated => {
             root.clicked();
         }
     }

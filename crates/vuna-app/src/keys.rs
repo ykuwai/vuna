@@ -146,6 +146,10 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             // handled here, Slint moves the focus.
             if class == Class::Unhandled && !ctrl && !alt && !meta && is_tab(text, shift) {
                 app.tab_leave();
+                // Tab is going over the controls of the video: they have to be seen, whatever
+                // the setting for what keys bring up in full screen.
+                app.last_key = std::time::Instant::now();
+                app.poke();
                 return false;
             }
             // Enter opens the card the arrow keys reached.

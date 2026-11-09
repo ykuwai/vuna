@@ -6,6 +6,7 @@ import { ClickArea } from "buttons.slint";
 import { Icon, Icons } from "icons.slint";
 import { BlockArea } from "blocker.slint";
 import { CastState, CastPage } from "cast.slint";
+import { TabStop, TabState } from "tabstop.slint";
 
 export struct MenuItem {
     label: string,
@@ -16,6 +17,10 @@ component MainRow inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <string> value;
+    // The keyboard comes to this row (see `SettingsMenu.arrive`).
+    in property <bool> follow;
+    callback gained;
+    callback by-key;
     callback clicked <=> ta.clicked;
     height: 40px;
     border-radius: Theme.radius-control;
@@ -54,6 +59,17 @@ component MainRow inherits Rectangle {
         }
     }
     ta := ClickArea {
+    }
+    TabStop {
+        over-video: true;
+        follow: root.follow;
+        gained => {
+            root.gained();
+        }
+        activated => {
+            root.by-key();
+            ta.clicked();
+        }
     }
 }
 
@@ -113,6 +129,12 @@ component SwitchRow inherits Rectangle {
         accessible-checked: root.on;
         accessible-label: root.label;
     }
+    TabStop {
+        over-video: true;
+        activated => {
+            ta.clicked();
+        }
+    }
 }
 
 export component SettingsMenu inherits Rectangle {
@@ -131,6 +153,43 @@ export component SettingsMenu inherits Rectangle {
     in property <[MenuItem]> hold-speeds;
     callback toggle-loop;
     callback pick(int, int);          // page, index
+    // The menu was opened with the keyboard and is walked with it. A page of rows goes when
+    // another comes, so the keyboard moves on to the first row of the new one (after a moment:
+    // the menu is not there to focus at the start of its fade). When the menu closes the gear
+    // takes it back.
+    out property <bool> by-keys;
+    property <bool> pending;
+    property <bool> arrive;
+    callback closed-by-keys;
+    public function enter() {
+        root.by-keys = true;
+        root.pending = true;
+    }
+    changed page => {
+        if root.open && root.by-keys {
+            root.arrive = false;
+            root.pending = true;
+        }
+    }
+    changed open => {
+        if !root.open {
+            root.pending = false;
+            root.arrive = false;
+            // Not if the keyboard has already gone elsewhere (a click on the video).
+            if root.by-keys && TabState.player-keys {
+                root.closed-by-keys();
+            }
+            root.by-keys = false;
+        }
+    }
+    Timer {
+        interval: 50ms;
+        running: root.pending;
+        triggered => {
+            root.pending = false;
+            root.arrive = true;
+        }
+    }
 
     property <[MenuItem]> choices: root.page == 1 ? root.speeds : root.page == 2 ? root.audio-tracks : root.page == 5 ? root.hold-speeds : root.subtitle-tracks;
     property <string> title: root.page == 1 ? @tr("Playback speed") : root.page == 2 ? @tr("Audio") : root.page == 5 ? @tr("Speed while . or , is held") : @tr("Subtitles");
@@ -166,6 +225,13 @@ export component SettingsMenu inherits Rectangle {
                 icon: Icons.speed;
                 label: @tr("Playback speed");
                 value: root.speed-value;
+                by-key => {
+                    root.by-keys = true;
+                }
+                follow: root.arrive && root.page == 0;
+                gained => {
+                    root.arrive = false;
+                }
                 clicked => {
                     root.page = 1;
                 }
@@ -174,6 +240,9 @@ export component SettingsMenu inherits Rectangle {
                 icon: Icons.audio;
                 label: @tr("Audio");
                 value: root.audio-value;
+                by-key => {
+                    root.by-keys = true;
+                }
                 clicked => {
                     root.page = 2;
                 }
@@ -183,6 +252,9 @@ export component SettingsMenu inherits Rectangle {
                 icon: Icons.subtitles;
                 label: @tr("Subtitles");
                 value: root.subtitle-value;
+                by-key => {
+                    root.by-keys = true;
+                }
                 clicked => {
                     root.page = 3;
                 }
@@ -192,6 +264,9 @@ export component SettingsMenu inherits Rectangle {
                 icon: Icons.speed;
                 label: @tr("Speed while . or , is held");
                 value: root.hold-value;
+                by-key => {
+                    root.by-keys = true;
+                }
                 clicked => {
                     root.page = 5;
                 }
@@ -234,6 +309,17 @@ export component SettingsMenu inherits Rectangle {
                         root.page = 0;
                     }
                 }
+                TabStop {
+                    over-video: true;
+                    follow: root.arrive && root.page != 0;
+                    gained => {
+                        root.arrive = false;
+                    }
+                    activated => {
+                        root.by-keys = true;
+                        root.page = 0;
+                    }
+                }
             }
             Rectangle {
                 height: 1px;
@@ -242,6 +328,10 @@ export component SettingsMenu inherits Rectangle {
             for item[i] in root.choices: OverCheckRow {
                 text: item.label;
                 selected: item.selected;
+                focusable: true;
+                by-key => {
+                    root.by-keys = true;
+                }
                 clicked => {
                     root.pick(root.page, i);
                 }

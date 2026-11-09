@@ -4,6 +4,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
+import { TabStop } from "tabstop.slint";
 
 export struct Segment {
     start: float,   // 0..1
@@ -40,6 +41,11 @@ export component SeekBar inherits Rectangle {
     // The pointer is on a favorite scene's bookmark (its tooltip shows instead of the preview).
     out property <bool> on-star;
     out property <bool> scrubbing: ta.pressed;
+
+    // Tab goes on from here after a click on the bar.
+    public function point() {
+        stop.point();
+    }
 
     property <length> gap: 4px;
     property <float> at: clamp(ta.mouse-x / max(1px, root.width), 0, 1);
@@ -149,6 +155,13 @@ export component SeekBar inherits Rectangle {
                 root.commit(root.at);
             }
         }
+    }
+
+    // Tab stops on the bar; the arrow keys seek as they do anywhere over the video.
+    stop := TabStop {
+        over-video: true;
+        presses: false;
+        ring-radius: 6px;
     }
 
     // Favorite scenes: a small bookmark above the bar at their moment, hoverable (a tooltip with

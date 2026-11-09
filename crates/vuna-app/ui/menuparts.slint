@@ -4,6 +4,7 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { ClickArea } from "buttons.slint";
+import { TabStop } from "tabstop.slint";
 
 // A floating surface: rounded, bordered and shadowed, over whatever is behind it. Callers set the
 // size and place, and override what differs (the colour, the radius, a larger shadow).
@@ -61,6 +62,9 @@ export component CheckRow inherits Rectangle {
 export component OverCheckRow inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
+    // Visited by Tab, Enter and Space pick it (see tabstop.slint).
+    in property <bool> focusable;
+    callback by-key;
     callback clicked <=> ta.clicked;
     height: 36px;
     border-radius: Theme.radius-control;
@@ -90,6 +94,14 @@ export component OverCheckRow inherits Rectangle {
         }
     }
     ta := ClickArea { }
+    TabStop {
+        available: root.focusable;
+        over-video: true;
+        activated => {
+            root.by-key();
+            ta.clicked();
+        }
+    }
 }
 
 // A row of the sort menus: a tick, the name and, when `arrow` is set, the way the order runs.

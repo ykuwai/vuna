@@ -100,6 +100,7 @@ component LogoButton inherits Rectangle {
         image-fit: contain;
     }
     TabStop {
+        in-titlebar: true;
         available: root.menu;
         activated => {
             root.clicked();
@@ -156,6 +157,7 @@ component NavButton inherits Rectangle {
         }
     }
     TabStop {
+        in-titlebar: true;
         available: root.available;
         activated => {
             root.clicked();
@@ -526,6 +528,7 @@ export component TitleBar inherits Rectangle {
                     }
                 }
                 TabStop {
+                    in-titlebar: true;
                     ring-radius: self.height / 2;
                     activated => {
                         new-ta.clicked();
@@ -564,6 +567,7 @@ export component TitleBar inherits Rectangle {
             }
             gear-ta := TouchArea { }
             TabStop {
+                in-titlebar: true;
                 activated => {
                     gear-ta.clicked();
                 }
