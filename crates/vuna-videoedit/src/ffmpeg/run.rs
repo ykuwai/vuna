@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How often a silent child is checked for cancel.
 const POLL: Duration = Duration::from_millis(50);
@@ -207,6 +207,17 @@ pub fn run_ffmpeg(
     cancel: &CancelFlag,
     on_time: &mut dyn FnMut(f64),
 ) -> Result<(), ExportError> {
+    run_ffmpeg_watched(cmd, cancel, None, on_time)
+}
+
+/// [`run_ffmpeg`] that gives up when the output time has not moved for `stall`: a child stuck on
+/// a drive that went away would otherwise never end.
+pub(crate) fn run_ffmpeg_watched(
+    cmd: &mut Command,
+    cancel: &CancelFlag,
+    stall: Option<Duration>,
+    on_time: &mut dyn FnMut(f64),
+) -> Result<(), ExportError> {
     if cancel.is_cancelled() {
         return Err(ExportError::Cancelled);
     }
@@ -233,10 +244,22 @@ pub fn run_ffmpeg(
     });
 
     let mut last = -1.0;
+    let mut moved = Instant::now();
     loop {
         if cancel.is_cancelled() {
             kill_and_wait(&mut child);
             return Err(ExportError::Cancelled);
+        }
+        if let Some(limit) = stall
+            && moved.elapsed() > limit
+        {
+            kill_and_wait(&mut child);
+            let _ = reader.join();
+            let _ = tail.finish();
+            return Err(ExportError::Ffmpeg {
+                status: None,
+                log: format!("no progress for {} s", limit.as_secs()),
+            });
         }
         match rx.recv_timeout(POLL) {
             Ok(line) => {
@@ -244,6 +267,7 @@ pub fn run_ffmpeg(
                     && secs != last
                 {
                     last = secs;
+                    moved = Instant::now();
                     on_time(secs);
                 }
             }
@@ -437,12 +461,29 @@ pub(super) fn run_quick(program: &Path, args: &[&str]) -> Option<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     fn sh(script: &str) -> Command {
         let mut c = command(Path::new("sh"));
         c.args(["-c", script]);
         c
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_stops_moving_is_given_up() {
+        let started = Instant::now();
+        let err = run_ffmpeg_watched(
+            &mut sh("echo out_time_us=1000000; sleep 30"),
+            &CancelFlag::new(),
+            Some(Duration::from_millis(300)),
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ExportError::Ffmpeg { status: None, .. }),
+            "{err:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

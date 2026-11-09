@@ -37,6 +37,7 @@ pub use locate::{Caps, ScriptStyle};
 pub use still::RgbFrame;
 // The runners (cancel, progress, last stderr lines, child killed with vuna) are shared with
 // vuna-cast, which probes and remuxes with the same ffmpeg.
+pub(crate) use run::run_ffmpeg_watched;
 pub use run::{command, run_capture, run_ffmpeg, run_stream};
 pub use verify::verify;
 
@@ -87,14 +88,14 @@ impl Ffmpeg {
 /// Files removed when this goes out of scope, however the export ends (also on a panic). The
 /// ones made in the destination folder are on the ledger while they exist.
 #[derive(Default)]
-struct TempFiles {
+pub(crate) struct TempFiles {
     files: Vec<PathBuf>,
     noted: Vec<PathBuf>,
     ledger: TempLedger,
 }
 
 impl TempFiles {
-    fn new(ledger: TempLedger) -> TempFiles {
+    pub(crate) fn new(ledger: TempLedger) -> TempFiles {
         TempFiles {
             files: Vec::new(),
             noted: Vec::new(),
@@ -103,12 +104,12 @@ impl TempFiles {
     }
 
     /// A file in the system's temporary folder.
-    fn add(&mut self, path: PathBuf) {
+    pub(crate) fn add(&mut self, path: PathBuf) {
         self.files.push(path);
     }
 
     /// A file next to the user's video, just made.
-    fn add_noted(&mut self, path: PathBuf) {
+    pub(crate) fn add_noted(&mut self, path: PathBuf) {
         self.ledger.record(&path);
         self.noted.push(path);
     }

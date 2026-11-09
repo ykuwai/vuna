@@ -7314,6 +7314,10 @@ msgid "It could not be joined. The original videos are unchanged."
 msgstr "結合できませんでした。元の動画は変わっていません。"
 
 msgctxt "JoinSheet"
+msgid "It could not be joined: {0} could not be read. The original videos are unchanged."
+msgstr "結合できませんでした。{0} を読み込めませんでした。元の動画は変わっていません。"
+
+msgctxt "JoinSheet"
 msgid "Joining and making the pictures again"
 msgstr "結合しています。映像を作り直しています"
 

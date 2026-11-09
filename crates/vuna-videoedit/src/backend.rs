@@ -130,6 +130,14 @@ pub enum ExportError {
     /// ffmpeg failed; `log` is the end of its error output.
     #[error("ffmpeg failed ({status:?}): {log}")]
     Ffmpeg { status: Option<i32>, log: String },
+    /// One video of a join went wrong; `index` counts from 1.
+    #[error("video {index} of {total} ({}): {source}", .path.display())]
+    Clip {
+        index: usize,
+        total: usize,
+        path: PathBuf,
+        source: Box<ExportError>,
+    },
     #[error("no free file name next to {0}")]
     NoFreeName(PathBuf),
     /// A video placed over the picture is not where the edit says.

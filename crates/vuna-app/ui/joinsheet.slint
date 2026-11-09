@@ -30,8 +30,10 @@ export global JoinState {
     in property <int> job;
     in property <float> progress;
     in property <string> result-name;
-    // What went wrong: 1 the folder cannot be written, 2 no space, 3 another failure.
+    // What went wrong: 1 the folder cannot be written, 2 no space, 3 another failure, 5 this one
+    // video (`error-name`) could not be read.
     in property <int> error;
+    in property <string> error-name;
     // How many originals could not be moved or trashed after the join.
     in property <int> left;
 
@@ -272,6 +274,7 @@ export component JoinSheet inherits ModalSheet {
             if JoinState.job == 3: Text {
                 text: JoinState.error == 1 ? @tr("It could not be joined. The folder cannot be written to.")
                     : JoinState.error == 2 ? @tr("It could not be joined. There is not enough free space.")
+                    : JoinState.error == 5 ? @tr("It could not be joined: {0} could not be read. The original videos are unchanged.", JoinState.error-name)
                     : @tr("It could not be joined. The original videos are unchanged.");
                 color: Theme.danger-text;
                 font-size: Theme.font-small;
