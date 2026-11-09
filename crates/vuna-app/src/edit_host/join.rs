@@ -56,6 +56,8 @@ struct Shared {
     fraction: f64,
     /// Set when the join has ended: the file made and how, or why not (see [`error_code`]).
     outcome: Option<Result<(PathBuf, JoinMode), i32>>,
+    /// The video that could not be joined, when it was one video.
+    failed: Option<String>,
 }
 
 struct Running {
@@ -214,6 +216,7 @@ fn error_code(e: &ExportError) -> i32 {
         ExportError::ReadOnly(_) => 1,
         ExportError::NoSpace { .. } => 2,
         ExportError::Cancelled => 4,
+        ExportError::Clip { .. } => 5,
         ExportError::Io { source, .. } => match source.kind() {
             std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => 1,
             std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => 2,
@@ -454,6 +457,7 @@ impl App {
             inputs: s.inputs.clone(),
             dest_dir,
             name: Some(clean_name(&typed, &default_name(&first))),
+            ledger: super::video::new_join_ledger(),
         };
         let Some(ff) = super::video::find_ffmpeg() else {
             s.result = Some(Err(3));
@@ -482,6 +486,9 @@ impl App {
                 Ok(Ok(done)) => Ok((done.path, done.mode)),
                 Ok(Err(e)) => {
                     tracing::warn!("join: {e}");
+                    if let ExportError::Clip { path, .. } = &e {
+                        thread_shared.locked().failed = Some(crate::folder::file_name(path));
+                    }
                     Err(error_code(&e))
                 }
                 Err(_) => Err(3),
@@ -519,8 +526,14 @@ impl App {
             .sheet
             .as_ref()
             .and_then(|s| s.job.as_ref())
-            .and_then(|run| run.shared.locked().outcome.take());
-        if let Some(outcome) = ended {
+            .and_then(|run| {
+                let mut shared = run.shared.locked();
+                shared.outcome.take().map(|o| (o, shared.failed.take()))
+            });
+        if let Some((outcome, failed)) = ended {
+            self.ui()
+                .global::<JoinState>()
+                .set_error_name(failed.unwrap_or_default().into());
             self.join_ended(outcome);
         }
         self.join_present();
