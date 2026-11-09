@@ -30,7 +30,7 @@ fn main() {
     #[cfg(windows)]
     {
         let mut res = winresource::WindowsResource::new();
-        res.set_icon("../../assets/logo/vuna.ico");
+        res.set_icon("../../assets/logo/app/icon.ico");
         res.compile().expect("embedding the Windows icon failed");
     }
 }
