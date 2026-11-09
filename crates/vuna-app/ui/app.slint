@@ -94,7 +94,7 @@ export { CastState, CastDevice } from "cast.slint";
 
 export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
-    icon: Icons.logo;
+    icon: Icons.app-icon;
     background: Theme.video;
     // vuna draws its own title bar (D-014). On macOS the OS frame stays for its traffic lights
     // and the bar is drawn under a transparent title bar (see `native-frame`).
