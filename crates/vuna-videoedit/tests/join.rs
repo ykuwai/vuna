@@ -673,3 +673,123 @@ fn sound_and_picture_end_together_after_many_seams() {
     assert!((picture - sound).abs() < 0.1, "{picture} {sound}");
     assert!((picture - 24.0).abs() < 0.3, "{picture}");
 }
+
+/// The average Y and V (red) of the frame at `at` seconds, as 8-bit BT.709.
+fn colour_at(ff: &Ffmpeg, path: &Path, at: &str) -> (f64, f64) {
+    let out = std::process::Command::new(&ff.ffmpeg)
+        .args(["-v", "error", "-ss", at, "-i"])
+        .arg(path)
+        .args([
+            "-vf",
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,\
+             signalstats,metadata=print:file=-",
+            "-frames:v",
+            "1",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    let value = |key: &str| -> f64 {
+        text.lines()
+            .find_map(|l| l.split_once(&format!("lavfi.signalstats.{key}=")))
+            .map(|(_, v)| v.trim().parse().unwrap())
+            .unwrap_or_else(|| panic!("no {key} in {text}"))
+    };
+    (value("YAVG"), value("VAVG"))
+}
+
+/// `sdr` made again as an HDR clip of this transfer (BT.2020, 10 bits, HEVC as a phone makes it).
+fn as_hdr(ff: &Ffmpeg, sdr: &Path, out: &Path, transfer: &str) {
+    let graph = format!(
+        "scale=in_primaries=bt709:in_transfer=bt709:in_color_matrix=bt709:\
+         out_primaries=bt2020:out_transfer={transfer}:out_color_matrix=bt2020,\
+         format=yuv420p10le"
+    );
+    ffmpeg(
+        ff,
+        &[
+            "-i",
+            s(sdr),
+            "-vf",
+            &graph,
+            "-c:v",
+            "libx265",
+            "-x265-params",
+            "log-level=none",
+            "-tag:v",
+            "hvc1",
+            "-colorspace",
+            "bt2020nc",
+            "-color_primaries",
+            "bt2020",
+            "-color_trc",
+            transfer,
+            s(out),
+        ],
+    );
+}
+
+/// An iPhone films HLG in BT.2020, other cameras PQ. Read as SDR they would come out darker and
+/// paler than the SDR video beside them (V 156 for 173 here); brought down to SDR they match.
+#[test]
+fn hdr_videos_joined_with_sdr_keep_their_colours() {
+    let Some(ff) = tools_with(&["libx264", "aac", "libx265"]) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let sdr = dir.path().join("sdr.mp4");
+    let hlg = dir.path().join("hlg.mp4");
+    let pq = dir.path().join("pq.mp4");
+    ffmpeg(
+        &ff,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0xC86432:size=320x240:rate=30:duration=1",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            "libx264",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            s(&sdr),
+        ],
+    );
+    if !ff.caps.scale_transfer {
+        return;
+    }
+    as_hdr(&ff, &sdr, &hlg, "arib-std-b67");
+    as_hdr(&ff, &sdr, &pq, "smpte2084");
+    let inputs = vec![sdr.clone(), hlg.clone(), pq.clone()];
+    let done = join(&ff, inputs.clone(), dir.path());
+    assert_eq!(done.mode, JoinMode::Encoded);
+    assert_eq!(decode_errors(&ff, &done.path), 0);
+    let (y, v) = colour_at(&ff, &done.path, "0.5");
+    for at in ["1.5", "2.5"] {
+        let (y2, v2) = colour_at(&ff, &done.path, at);
+        assert!(
+            (y - y2).abs() < 3.0 && (v - v2).abs() < 3.0,
+            "{at}: {y} {v} / {y2} {v2}"
+        );
+    }
+    assert_eq!(
+        stream(&ff, &done.path, "v:0", "stream=color_transfer"),
+        "bt709"
+    );
+
+    // An ffmpeg whose scale cannot convert still joins them, with the colours as they come.
+    let mut older = ff.clone();
+    older.caps.scale_transfer = false;
+    let done = join(&older, inputs, dir.path());
+    assert_eq!(done.mode, JoinMode::Encoded);
+    assert_eq!(decode_errors(&ff, &done.path), 0);
+}
