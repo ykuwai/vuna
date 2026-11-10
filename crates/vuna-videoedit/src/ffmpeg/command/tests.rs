@@ -441,6 +441,7 @@ fn caps() -> Caps {
         h264_videotoolbox: false,
         version: Some((9, 0)),
         mix_filters: true,
+        scale_transfer: true,
     }
 }
 
@@ -455,7 +456,9 @@ fn exact_command_line() {
             Path::new("in.mkv"),
             Path::new("o"),
             &naming::container_for(Path::new("a.mkv"), ""),
-            None, &Default::default())
+            None,
+            &Default::default(),
+        )
         .unwrap(),
     );
     let at = |flag: &str| {
@@ -515,7 +518,9 @@ fn exact_single_range_and_encoder_choice() {
             Path::new("a"),
             Path::new("o"),
             &mp4c,
-            None, &Default::default())
+            None,
+            &Default::default(),
+        )
         .unwrap(),
     );
     let graph = args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1].clone();
@@ -535,7 +540,9 @@ fn exact_single_range_and_encoder_choice() {
             Path::new("a"),
             Path::new("o"),
             &mp4c,
-            None, &Default::default())
+            None,
+            &Default::default(),
+        )
         .unwrap(),
     );
     let line = args.join(" ");
@@ -553,7 +560,9 @@ fn exact_single_range_and_encoder_choice() {
             Path::new("a"),
             Path::new("o"),
             &mp4c,
-            None, &Default::default())
+            None,
+            &Default::default()
+        )
         .is_err()
     );
     // WebM needs VP9 and Opus, else the container becomes MKV.
@@ -590,7 +599,9 @@ fn exact_falls_back_to_videotoolbox_and_draws_masks_first() {
             Path::new("in.mkv"),
             Path::new("o"),
             &naming::container_for(Path::new("a.mkv"), ""),
-            None, &Default::default())
+            None,
+            &Default::default(),
+        )
     };
     let args = strings(&run(&no_x264).unwrap());
     let at = |flag: &str| args.iter().position(|a| a == flag).unwrap();
