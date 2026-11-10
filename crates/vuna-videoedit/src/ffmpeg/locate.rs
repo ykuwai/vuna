@@ -27,6 +27,9 @@ pub struct Caps {
     /// What rebuilding the sound needs: `amix` with `normalize` (FFmpeg 4.4) and `adelay` with
     /// `all` and sample delays (4.2). Without them the editor's sound cannot be mixed.
     pub mix_filters: bool,
+    /// `scale` converts the transfer and primaries (`out_transfer`, `out_primaries`; the new
+    /// swscale of FFmpeg 8): an HDR video made again for a join is brought down to SDR with it.
+    pub scale_transfer: bool,
 }
 
 /// How a long filter graph is handed to ffmpeg from a file.
@@ -239,6 +242,9 @@ fn check(ffmpeg: &Path, ffprobe: &Path) -> Result<Caps, String> {
     let amix = run_quick(ffmpeg, &["-hide_banner", "-h", "filter=amix"]).unwrap_or_default();
     let adelay = run_quick(ffmpeg, &["-hide_banner", "-h", "filter=adelay"]).unwrap_or_default();
     caps.mix_filters = lists_option(&amix, "normalize") && lists_option(&adelay, "all");
+    let scale = run_quick(ffmpeg, &["-hide_banner", "-h", "filter=scale"]).unwrap_or_default();
+    caps.scale_transfer =
+        lists_option(&scale, "out_transfer") && lists_option(&scale, "out_primaries");
     Ok(caps)
 }
 
@@ -268,6 +274,7 @@ fn parse_caps(encoders: &str) -> Caps {
         h264_videotoolbox: has("h264_videotoolbox"),
         version: None,
         mix_filters: false,
+        scale_transfer: false,
     }
 }
 

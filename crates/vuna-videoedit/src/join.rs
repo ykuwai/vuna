@@ -427,10 +427,32 @@ fn target_rate(looks: &[Look]) -> i64 {
     }
 }
 
+/// How `scale` brings an HDR video down to SDR (BT.709), or nothing for a video that is SDR
+/// already. The HDR clips of a phone are HLG (also under Dolby Vision) or PQ in BT.2020; read as
+/// SDR they come out grey and flat beside the others. The transfer is converted with SDR white
+/// kept where it was, so they look as bright as the SDR videos; what is brighter than that
+/// white is clipped.
+fn to_sdr(v: &VideoLook) -> String {
+    let transfer = match v.color_transfer.as_str() {
+        t @ ("smpte2084" | "arib-std-b67") => t,
+        _ => return String::new(),
+    };
+    // Only names `scale` knows go into the graph; HDR without a gamut said is BT.2020.
+    let primaries = match v.color_primaries.as_str() {
+        p @ ("bt2020" | "bt709" | "smpte432" | "smpte431") => p,
+        _ => "bt2020",
+    };
+    format!(
+        ":in_transfer={transfer}:in_primaries={primaries}:out_transfer=bt709:out_primaries=bt709"
+    )
+}
+
 /// The filter graph that fits one video to the canvas and gives it sound of the join's format,
-/// or silence. `sound`: some video of the join has sound, so every piece needs it.
-fn piece_graph(look: &Look, (w, h): (u32, u32), rate: i64, sound: bool) -> String {
+/// or silence. `sound`: some video of the join has sound, so every piece needs it. `sdr`: this
+/// ffmpeg's `scale` can bring HDR down to SDR ([`to_sdr`]).
+fn piece_graph(look: &Look, (w, h): (u32, u32), rate: i64, sound: bool, sdr: bool) -> String {
     let v = look.video.as_ref().expect("a join needs a picture");
+    let tone = if sdr { to_sdr(v) } else { String::new() };
     let mut chain = String::new();
     if matches!(v.field_order.as_str(), "tt" | "bb" | "tb" | "bt") {
         chain.push_str("bwdif,");
@@ -441,10 +463,14 @@ fn piece_graph(look: &Look, (w, h): (u32, u32), rate: i64, sound: bool) -> Strin
     if (s - 1.0).abs() > 0.001 && (v.rotation == 0 || v.rotation == 180) {
         chain.push_str(&format!("scale=trunc(iw*{s:.6}/2)*2:ih,setsar=1,"));
     }
+    // The encoder writes the colours the frames carry, not the ones asked of it: every piece's
+    // frames are marked BT.709 alike, or an HDR piece's headers would differ from the others'
+    // and the pieces could not be copied together.
     let mut graph = format!(
         "[0:V:0]{chain}scale={w}:{h}:force_original_aspect_ratio=decrease:\
-         out_color_matrix=bt709:out_range=tv,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,\
-         fps={rate}/1000,format=yuv420p[v]"
+         out_color_matrix=bt709:out_range=tv{tone},pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,\
+         fps={rate}/1000,format=yuv420p,\
+         setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[v]"
     );
     if sound {
         graph.push_str(if look.audio.is_some() {
@@ -744,8 +770,13 @@ impl Ffmpeg {
             cmd.args(["-progress", "pipe:1", "-nostats"]);
             cmd.args(["-protocol_whitelist", "file,pipe", "-i"])
                 .arg(input);
-            cmd.arg("-filter_complex")
-                .arg(piece_graph(look, size, rate, sound));
+            cmd.arg("-filter_complex").arg(piece_graph(
+                look,
+                size,
+                rate,
+                sound,
+                self.caps.scale_transfer,
+            ));
             cmd.args(["-map", "[v]"]);
             if sound {
                 // The picture decides: sound that goes on after it stops with it.
@@ -1006,13 +1037,14 @@ mod tests {
         let mut l = shaped(720, 576, 0);
         l.video.as_mut().unwrap().sar = "16:11".into();
         assert_eq!(canvas(&[l.clone()]), (1046, 576));
-        let g = piece_graph(&l, (1048, 576), 25_000, false);
+        let g = piece_graph(&l, (1048, 576), 25_000, false, true);
         assert!(
             g.contains("scale=trunc(iw*1.454545/2)*2:ih,setsar=1,"),
             "{g}"
         );
         assert!(
-            !piece_graph(&look(1920, 25_000, None), (1920, 1080), 25_000, false).contains("trunc")
+            !piece_graph(&look(1920, 25_000, None), (1920, 1080), 25_000, false, true)
+                .contains("trunc")
         );
     }
 
@@ -1034,20 +1066,58 @@ mod tests {
 
     #[test]
     fn the_graph_fits_a_video_and_gives_silence_to_a_mute_one() {
-        let g = piece_graph(&look(1280, 30000, None), (1920, 1080), 30000, true);
+        let g = piece_graph(&look(1280, 30000, None), (1920, 1080), 30000, true, true);
         assert!(g.contains("scale=1920:1080"), "{g}");
         assert!(g.contains("anullsrc"), "{g}");
         assert!(g.contains("fps=30000/1000"), "{g}");
-        let g = piece_graph(&look(1280, 30000, Some(44100)), (1920, 1080), 30000, true);
+        let g = piece_graph(
+            &look(1280, 30000, Some(44100)),
+            (1920, 1080),
+            30000,
+            true,
+            true,
+        );
         assert!(g.contains("aresample=48000") && g.contains("apad"), "{g}");
-        assert!(!piece_graph(&look(1280, 30000, None), (1920, 1080), 30000, false).contains("[a]"));
+        assert!(
+            !piece_graph(&look(1280, 30000, None), (1920, 1080), 30000, false, true)
+                .contains("[a]")
+        );
     }
 
     #[test]
     fn interlaced_pictures_are_made_whole() {
         let mut l = look(1920, 29970, None);
         l.video.as_mut().unwrap().field_order = "tt".into();
-        assert!(piece_graph(&l, (1920, 1080), 29970, false).contains("bwdif,"));
+        assert!(piece_graph(&l, (1920, 1080), 29970, false, true).contains("bwdif,"));
+    }
+
+    #[test]
+    fn hdr_is_brought_down_to_sdr_and_sdr_is_left_alone() {
+        let sdr = piece_graph(&look(1920, 30000, None), (1920, 1080), 30000, false, true);
+        assert!(!sdr.contains("transfer"), "{sdr}");
+        let mut hlg = look(1920, 30000, None);
+        let v = hlg.video.as_mut().unwrap();
+        v.color_transfer = "arib-std-b67".into();
+        v.color_primaries = "bt2020".into();
+        let g = piece_graph(&hlg, (1920, 1080), 30000, false, true);
+        assert!(
+            g.contains(
+                "out_range=tv:in_transfer=arib-std-b67:in_primaries=bt2020:\
+                 out_transfer=bt709:out_primaries=bt709,"
+            ),
+            "{g}"
+        );
+        // PQ without its gamut said, and an ffmpeg whose scale cannot convert.
+        let mut pq = look(1920, 30000, None);
+        let v = pq.video.as_mut().unwrap();
+        v.color_transfer = "smpte2084".into();
+        v.color_primaries = "unknown".into();
+        let g = piece_graph(&pq, (1920, 1080), 30000, false, true);
+        assert!(
+            g.contains("in_transfer=smpte2084:in_primaries=bt2020:"),
+            "{g}"
+        );
+        assert!(!piece_graph(&pq, (1920, 1080), 30000, false, false).contains("transfer"));
     }
 
     #[test]
