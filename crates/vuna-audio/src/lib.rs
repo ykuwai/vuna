@@ -3,7 +3,8 @@
 //! its lyrics as LRC ([`lrc`]) and whether it is spoken audio that resumes
 //! ([`spoken::is_spoken`]); and, for the picture a song without a cover gets, its mood
 //! ([`mood::Mood::from_tags`]) and its loudness as mpv reports it ([`level`],
-//! [`mood::LevelSmoother`]).
+//! [`mood::LevelSmoother`]). The lyrics of a song that has none come from LRCLIB ([`lrclib`]),
+//! through a network the app hands in.
 //!
 //! Nothing here plays sound, touches the library or opens a window, so the app, the MCP server
 //! and the tests can all use it. Reading tags never reads the audio itself: only the tag blocks
@@ -12,6 +13,7 @@
 pub mod cover;
 pub mod level;
 pub mod lrc;
+pub mod lrclib;
 pub mod mood;
 pub mod spoken;
 pub mod tags;

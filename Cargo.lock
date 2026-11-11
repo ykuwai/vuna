@@ -7195,9 +7195,13 @@ name = "vuna-audio"
 version = "0.1.0"
 dependencies = [
  "lofty",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
  "vuna-core",
+ "xxhash-rust",
 ]
 
 [[package]]
