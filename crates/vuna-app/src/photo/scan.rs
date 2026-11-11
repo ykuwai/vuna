@@ -601,6 +601,10 @@ mod tests {
             "._IMG_3.jpg",
             "x.srt",
             "pic.heic",
+            // Music is a scope of its own (D-083): no folder listing takes it in.
+            "song.mp3",
+            "track.flac",
+            "book.m4b",
         ] {
             touch(d, name, b"x");
         }
@@ -640,6 +644,10 @@ mod tests {
             touch(d, &format!("clip{i}.mp4"), b"x");
         }
         touch(d, "notes.txt", b"x");
+        // Songs are neither listed nor counted.
+        for i in 1..=7 {
+            touch(d, &format!("a song {i}.mp3"), b"x");
+        }
         let names = |files: &FolderFiles| {
             let mut all: Vec<String> = files.videos.iter().map(|p| file_name(p)).collect();
             all.extend(files.photos.iter().map(|p| file_name(&p.path)));
@@ -680,7 +688,9 @@ mod tests {
     #[test]
     fn photos_are_counted_by_name() {
         let tmp = tempfile::tempdir().unwrap();
-        for name in ["a.jpg", "b.PNG", "c.mp4", "d.txt", "._e.jpg", "f.gif"] {
+        for name in [
+            "a.jpg", "b.PNG", "c.mp4", "d.txt", "._e.jpg", "f.gif", "g.mp3", "h.m4a",
+        ] {
             touch(tmp.path(), name, b"x");
         }
         assert_eq!(count_photos(tmp.path()), 3);

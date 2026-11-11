@@ -1,0 +1,441 @@
+//! Music and spoken audio (D-083): the `audio_scan` table that lists songs, albums and artists
+//! without reading the files.
+//!
+//! The library does not read tags and does not depend on `vuna-audio`. The app reads a file with
+//! `vuna_audio::tags::read`, fills an [`AudioMeta`] and stores it with
+//! [`Library::upsert_audio_scans`]. A row is valid only while `size` and `mtime_ns` match the
+//! file: [`Library::audio_scan`] answers `None` otherwise, and [`Library::audio_in_folder`]
+//! returns the size and time so the caller can compare them with its directory listing.
+//!
+//! Audio is a scope of its own. Nothing here creates a `media` row, so the plain queries and
+//! [`crate::StoredKinds::ALL`] never list a song. The row carries the file's `v1` fingerprint
+//! ([`AudioMeta::media`]): what a later page attaches to a song (its cover in the cache, its
+//! position) is keyed by it.
+//!
+//! Albums and artists are grouped by the album artist, or the artist when there is none
+//! ([`AudioEntry::group_artist`]). Spoken audio (podcasts, audiobooks) is listed apart from the
+//! music: [`Library::songs`] takes which of the two, and albums and artists are music only.
+
+use crate::paths::{dir_to_db, parent_dir, path_to_db};
+use crate::{DbExt, Library, Result, now, parse_id, query_rows};
+use rusqlite::{Connection, Row, params};
+use std::path::{Path, PathBuf};
+use vuna_core::MediaId;
+
+/// What a scan of an audio file learned from its tags. Empty strings are stored as `None`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioMeta {
+    /// The file's `v1` fingerprint.
+    pub media: MediaId,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    /// 1-based, as the tags give them.
+    pub track_no: Option<u32>,
+    pub track_total: Option<u32>,
+    pub disc_no: Option<u32>,
+    pub disc_total: Option<u32>,
+    pub year: Option<i32>,
+    pub genre: Option<String>,
+    /// Seconds.
+    pub duration: Option<f64>,
+    /// The file holds a picture (the app keeps a copy in its cache, keyed by `media`).
+    pub has_embedded_cover: bool,
+    /// The lyrics in the tags: plain text or synced LRC, as found.
+    pub embedded_lyrics: Option<String>,
+    /// A podcast or an audiobook: it resumes where it was left, music starts at 0.
+    pub spoken: bool,
+}
+
+impl AudioMeta {
+    /// A record with only the fingerprint, for a file whose tags say nothing.
+    pub fn new(media: MediaId) -> Self {
+        AudioMeta {
+            media,
+            title: None,
+            artist: None,
+            album: None,
+            album_artist: None,
+            track_no: None,
+            track_total: None,
+            disc_no: None,
+            disc_total: None,
+            year: None,
+            genre: None,
+            duration: None,
+            has_embedded_cover: false,
+            embedded_lyrics: None,
+            spoken: false,
+        }
+    }
+
+    /// What albums and artists are grouped by: the album artist, else the artist, else "".
+    pub fn group_artist(&self) -> &str {
+        self.album_artist
+            .as_deref()
+            .or(self.artist.as_deref())
+            .unwrap_or("")
+    }
+}
+
+/// One `audio_scan` row: a file as it was when it was scanned, and what the scan found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioEntry {
+    pub path: PathBuf,
+    /// File size and modification time (ns since the epoch) at the scan.
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub meta: AudioMeta,
+}
+
+impl AudioEntry {
+    /// The title from the tags, else the file name without its extension.
+    pub fn title(&self) -> String {
+        match &self.meta.title {
+            Some(t) => t.clone(),
+            None => self
+                .path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// See [`AudioMeta::group_artist`].
+    pub fn group_artist(&self) -> &str {
+        self.meta.group_artist()
+    }
+}
+
+/// Music or spoken audio, for [`Library::songs`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioScope {
+    Music,
+    Spoken,
+    Both,
+}
+
+impl AudioScope {
+    fn sql(self) -> &'static str {
+        match self {
+            AudioScope::Music => "spoken = 0",
+            AudioScope::Spoken => "spoken = 1",
+            AudioScope::Both => "1",
+        }
+    }
+}
+
+/// An album: the music rows that share a [`AudioEntry::group_artist`] and an album name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Album {
+    /// The album artist, else the artist ("" when the tags name neither).
+    pub artist: String,
+    pub title: String,
+    pub tracks: usize,
+    /// The sum of the known durations, in seconds.
+    pub duration: f64,
+    /// The latest year a track gives.
+    pub year: Option<i32>,
+    /// The first track in album order: where its folder (and a folder cover) is.
+    pub first_path: PathBuf,
+    /// A track with an embedded picture, the first in album order: the album's cover.
+    pub cover_media: Option<MediaId>,
+}
+
+/// An artist: the [`AudioEntry::group_artist`] of music rows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Artist {
+    /// "" for the songs whose tags name no artist.
+    pub name: String,
+    /// Albums with a name (songs without one are counted in `songs` only).
+    pub albums: usize,
+    pub songs: usize,
+}
+
+const ENTRY_COLUMNS: &str = "path, size, mtime_ns, media, title, artist, album, album_artist,
+    track_no, track_total, disc_no, disc_total, year, genre, duration, has_embedded_cover,
+    embedded_lyrics, spoken";
+
+/// The order of an album: disc, track, then title and path for the tracks without numbers.
+const ALBUM_ORDER: &str = "COALESCE(disc_no, 0), COALESCE(track_no, 0),
+    COALESCE(title, vuna_file_name(path)) COLLATE NOCASE, path";
+
+fn entry_from_row(row: &Row<'_>) -> rusqlite::Result<AudioEntry> {
+    let number = |i: usize| -> rusqlite::Result<Option<u32>> {
+        Ok(row
+            .get::<_, Option<i64>>(i)?
+            .and_then(|n| u32::try_from(n).ok()))
+    };
+    let media: String = row.get(3)?;
+    let media = parse_id(media).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    Ok(AudioEntry {
+        path: PathBuf::from(row.get::<_, String>(0)?),
+        size: u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+        mtime_ns: row.get(2)?,
+        meta: AudioMeta {
+            media,
+            title: row.get(4)?,
+            artist: row.get(5)?,
+            album: row.get(6)?,
+            album_artist: row.get(7)?,
+            track_no: number(8)?,
+            track_total: number(9)?,
+            disc_no: number(10)?,
+            disc_total: number(11)?,
+            year: row
+                .get::<_, Option<i64>>(12)?
+                .and_then(|y| i32::try_from(y).ok()),
+            genre: row.get(13)?,
+            duration: row.get(14)?,
+            has_embedded_cover: row.get::<_, i64>(15)? != 0,
+            embedded_lyrics: row.get(16)?,
+            spoken: row.get::<_, i64>(17)? != 0,
+        },
+    })
+}
+
+/// `None` for a missing or blank text.
+fn text(s: &Option<String>) -> Option<&str> {
+    s.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn upsert(conn: &Connection, entry: &AudioEntry, now: i64) -> Result<()> {
+    let meta = &entry.meta;
+    let key = path_to_db(&entry.path);
+    let folder = parent_dir(&key).unwrap_or_default();
+    let (artist, album_artist) = (text(&meta.artist), text(&meta.album_artist));
+    let group = album_artist.or(artist).unwrap_or("");
+    conn.prepare_cached(
+        "INSERT OR REPLACE INTO audio_scan
+             (path, folder, size, mtime_ns, media, title, artist, album, album_artist,
+              group_artist, track_no, track_total, disc_no, disc_total, year, genre, duration,
+              has_embedded_cover, embedded_lyrics, spoken, scanned_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                 ?18, ?19, ?20, ?21)",
+    )
+    .db()?
+    .execute(params![
+        key,
+        folder,
+        i64::try_from(entry.size).unwrap_or(i64::MAX),
+        entry.mtime_ns,
+        meta.media.as_str(),
+        text(&meta.title),
+        artist,
+        text(&meta.album),
+        album_artist,
+        group,
+        meta.track_no,
+        meta.track_total,
+        meta.disc_no,
+        meta.disc_total,
+        meta.year,
+        text(&meta.genre),
+        meta.duration.filter(|d| d.is_finite() && *d >= 0.0),
+        i64::from(meta.has_embedded_cover),
+        meta.embedded_lyrics
+            .as_deref()
+            .filter(|l| !l.trim().is_empty()),
+        i64::from(meta.spoken),
+        now,
+    ])
+    .db()?;
+    Ok(())
+}
+
+impl Library {
+    /// Records what scans found, in one transaction (a folder of thousands is one write). A row
+    /// for the same path is replaced. Blank texts are stored as `None`.
+    pub fn upsert_audio_scans(&self, entries: &[AudioEntry]) -> Result<()> {
+        let now = now();
+        self.write(|tx| {
+            for entry in entries {
+                upsert(tx, entry, now)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// What the library knows about `path`, if it was scanned for a file of this size and
+    /// modification time. A changed file answers `None`: read it again.
+    pub fn audio_scan(&self, path: &Path, size: u64, mtime_ns: i64) -> Result<Option<AudioEntry>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT {ENTRY_COLUMNS} FROM audio_scan
+                 WHERE path = ?1 AND size = ?2 AND mtime_ns = ?3"
+            ))
+            .db()?;
+        let rows = query_rows(
+            &mut stmt,
+            params![
+                path_to_db(path),
+                i64::try_from(size).unwrap_or(i64::MAX),
+                mtime_ns
+            ],
+            entry_from_row,
+        )?;
+        Ok(rows.into_iter().next())
+    }
+
+    /// The scanned file with the content `media`, the most recently scanned when it lies in
+    /// several places. Its size and time may be stale: the file can have changed since.
+    pub fn audio_of(&self, media: &MediaId) -> Result<Option<AudioEntry>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT {ENTRY_COLUMNS} FROM audio_scan WHERE media = ?1
+                 ORDER BY scanned_at DESC, path LIMIT 1"
+            ))
+            .db()?;
+        Ok(query_rows(&mut stmt, [media.as_str()], entry_from_row)?
+            .into_iter()
+            .next())
+    }
+
+    /// The scanned audio files directly in `dir`, in album order. Every row is returned, valid
+    /// or not: compare `size` and `mtime_ns` with the directory listing and read again the files
+    /// that differ.
+    pub fn audio_in_folder(&self, dir: &Path) -> Result<Vec<AudioEntry>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT {ENTRY_COLUMNS} FROM audio_scan WHERE folder = ?1 ORDER BY {ALBUM_ORDER}"
+            ))
+            .db()?;
+        query_rows(&mut stmt, [dir_to_db(dir)], entry_from_row)
+    }
+
+    /// Every scanned song of `scope`, by artist, album and track (titles without an album
+    /// last within their artist).
+    pub fn songs(&self, scope: AudioScope) -> Result<Vec<AudioEntry>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT {ENTRY_COLUMNS} FROM audio_scan WHERE {}
+                 ORDER BY group_artist COLLATE NOCASE, album IS NULL,
+                          album COLLATE NOCASE, {ALBUM_ORDER}",
+                scope.sql()
+            ))
+            .db()?;
+        query_rows(&mut stmt, [], entry_from_row)
+    }
+
+    /// The tracks of one album (music), in album order. `artist` is [`Album::artist`].
+    pub fn album_songs(&self, artist: &str, album: &str) -> Result<Vec<AudioEntry>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT {ENTRY_COLUMNS} FROM audio_scan
+                 WHERE spoken = 0 AND group_artist = ?1 AND album = ?2
+                 ORDER BY {ALBUM_ORDER}"
+            ))
+            .db()?;
+        query_rows(&mut stmt, [artist, album], entry_from_row)
+    }
+
+    /// The songs (music) of one artist, as [`Artist::name`] names it: albums by name, each in
+    /// album order, then the songs without an album.
+    pub fn artist_songs(&self, artist: &str) -> Result<Vec<AudioEntry>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT {ENTRY_COLUMNS} FROM audio_scan
+                 WHERE spoken = 0 AND group_artist = ?1
+                 ORDER BY album IS NULL, album COLLATE NOCASE, {ALBUM_ORDER}"
+            ))
+            .db()?;
+        query_rows(&mut stmt, [artist], entry_from_row)
+    }
+
+    /// The albums of the music, by artist then title. Songs without an album name are in no
+    /// album.
+    pub fn albums(&self) -> Result<Vec<Album>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT group_artist, album, COUNT(*), COALESCE(SUM(duration), 0), MAX(year),
+                    (SELECT path FROM audio_scan t
+                     WHERE t.spoken = 0 AND t.group_artist = a.group_artist AND t.album = a.album
+                     ORDER BY {ALBUM_ORDER} LIMIT 1),
+                    (SELECT media FROM audio_scan t
+                     WHERE t.spoken = 0 AND t.group_artist = a.group_artist AND t.album = a.album
+                       AND t.has_embedded_cover = 1
+                     ORDER BY {ALBUM_ORDER} LIMIT 1)
+                 FROM audio_scan a
+                 WHERE spoken = 0 AND album IS NOT NULL
+                 GROUP BY group_artist, album
+                 ORDER BY group_artist COLLATE NOCASE, album COLLATE NOCASE"
+            ))
+            .db()?;
+        let rows = query_rows(&mut stmt, [], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, f64>(3)?,
+                row.get::<_, Option<i64>>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })?;
+        rows.into_iter()
+            .map(|(artist, title, tracks, duration, year, first, cover)| {
+                Ok(Album {
+                    artist,
+                    title,
+                    tracks: usize::try_from(tracks).unwrap_or(0),
+                    duration,
+                    year: year.and_then(|y| i32::try_from(y).ok()),
+                    first_path: PathBuf::from(first),
+                    cover_media: cover.map(parse_id).transpose()?,
+                })
+            })
+            .collect()
+    }
+
+    /// The artists of the music, by name ("", the songs whose tags name nobody, first).
+    pub fn artists(&self) -> Result<Vec<Artist>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT group_artist, COUNT(DISTINCT album), COUNT(*) FROM audio_scan
+                 WHERE spoken = 0
+                 GROUP BY group_artist
+                 ORDER BY group_artist COLLATE NOCASE",
+            )
+            .db()?;
+        query_rows(&mut stmt, [], |row| {
+            Ok(Artist {
+                name: row.get(0)?,
+                albums: usize::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+                songs: usize::try_from(row.get::<_, i64>(2)?).unwrap_or(0),
+            })
+        })
+    }
+
+    /// Drops the scans of files that no longer exist. A file that cannot be inspected for
+    /// another reason (a drive that is not mounted) is kept. Files are checked without holding
+    /// the lock. Returns how many scans were removed.
+    pub fn prune_audio_scans(&self) -> Result<usize> {
+        let paths: Vec<String> = {
+            let conn = self.lock();
+            let mut stmt = conn.prepare("SELECT path FROM audio_scan").db()?;
+            query_rows(&mut stmt, [], |r| r.get(0))?
+        };
+        let gone: Vec<&String> = paths
+            .iter()
+            .filter(|p| matches!(std::fs::metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
+            .collect();
+        self.write(|tx| {
+            for p in &gone {
+                tx.execute("DELETE FROM audio_scan WHERE path = ?1", [p])
+                    .db()?;
+            }
+            Ok(gone.len())
+        })
+    }
+}

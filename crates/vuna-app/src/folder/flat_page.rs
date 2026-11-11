@@ -90,6 +90,8 @@ impl<'a> FlatPage<'a> {
                     },
                     f,
                 )),
+                // Audio is not listed on a folder page (D-083); `want` keeps it out already.
+                super::MediaKind::Audio => {}
                 _ => videos.push(f),
             }
         }

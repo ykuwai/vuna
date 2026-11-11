@@ -274,6 +274,23 @@ mod tests {
     }
 
     #[test]
+    fn a_new_song_is_not_media_to_the_watcher() {
+        // Music is a scope of its own (D-083): the folder pages do not list it, so a song
+        // copied into a watched folder changes nothing they show.
+        let on = |p: &Path| crate::folder::is_media_file(p, crate::folder::active_media_kinds());
+        for name in [
+            "/data/Videos/song.mp3",
+            "/data/Videos/book.M4B",
+            "/data/Videos/a.flac",
+        ] {
+            let created = ev(EventKind::Create(CreateKind::File), &[name]);
+            assert_eq!(classify(&created, &on, &roots()), Verdict::Ignore, "{name}");
+            let removed = ev(EventKind::Remove(RemoveKind::File), &[name]);
+            assert_eq!(classify(&removed, &on, &roots()), Verdict::Ignore, "{name}");
+        }
+    }
+
+    #[test]
     fn partial_downloads_are_ignored_and_the_rename_to_the_final_name_is_accepted() {
         let start = ev(
             EventKind::Create(CreateKind::File),

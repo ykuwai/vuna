@@ -375,6 +375,9 @@ mod tests {
             "a2.jpg",
             "clip.mp4",
             "notes.txt",
+            // Songs are a scope of their own (D-083): no listing of a page takes them in.
+            "song.mp3",
+            "2020/jan/episode.m4b",
             "2020/z.jpg",
             "2020/jan/a.jpg",
             "2020/jan/deep/b.png",

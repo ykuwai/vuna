@@ -41,9 +41,14 @@ impl Library {
                 params![old, new],
             )
             .db()?;
-            // The scan of a photo follows its file (it is valid while size and time match).
+            // The scan of a photo or a song follows its file (it is valid while size and time match).
             tx.execute(
                 "UPDATE OR REPLACE image_scan SET path = ?2, folder = ?3 WHERE path = ?1",
+                params![old, new, parent_dir(&new).unwrap_or_default()],
+            )
+            .db()?;
+            tx.execute(
+                "UPDATE OR REPLACE audio_scan SET path = ?2, folder = ?3 WHERE path = ?1",
                 params![old, new, parent_dir(&new).unwrap_or_default()],
             )
             .db()?;
@@ -67,7 +72,7 @@ impl Library {
     }
 
     /// A folder was renamed inside vuna: everything the library knows under `old` (files of the
-    /// media, photo scans, the order of a folder's files, saved, hidden and speed-set folders)
+    /// media, photo and audio scans, the order of a folder's files, saved, hidden and speed-set folders)
     /// moves under `new`. Missing rows are not an error.
     pub fn rename_folder(&self, old: &Path, new: &Path) -> Result<()> {
         let (old, new) = (path_to_db(old), path_to_db(new));
@@ -82,6 +87,8 @@ impl Library {
                 ("media_path", "path"),
                 ("image_scan", "path"),
                 ("image_scan", "folder"),
+                ("audio_scan", "path"),
+                ("audio_scan", "folder"),
                 ("file_scan", "path"),
                 ("photo_hash", "path"),
                 ("folder_order", "path"),

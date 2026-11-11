@@ -1,7 +1,7 @@
 //! The kind of a stored media (`media.kind`) and sets of kinds for the queries that filter by it.
 //!
 //! The ids are part of the file format: never renumber them. They follow the order of the app's
-//! `MediaKind` variants (Video, Image) and 2 is reserved for music (D-083). The library does not
+//! `MediaKind` variants (Video, Image, Audio, D-083). The library does not
 //! depend on the app, so the app converts between its own type and this one.
 
 /// What a `media` row is. Rows written before schema v14 are all videos.
@@ -9,6 +9,9 @@
 pub enum StoredKind {
     Video,
     Image,
+    /// Music or spoken audio. No query lists it unless its set says so: [`StoredKinds::ALL`]
+    /// is the visual kinds only.
+    Audio,
 }
 
 impl StoredKind {
@@ -17,6 +20,7 @@ impl StoredKind {
         match self {
             StoredKind::Video => 0,
             StoredKind::Image => 1,
+            StoredKind::Audio => 2,
         }
     }
 
@@ -25,6 +29,7 @@ impl StoredKind {
         match id {
             0 => Some(StoredKind::Video),
             1 => Some(StoredKind::Image),
+            2 => Some(StoredKind::Audio),
             _ => None,
         }
     }
@@ -43,6 +48,9 @@ impl StoredKinds {
     pub const NONE: StoredKinds = StoredKinds(0);
     pub const VIDEO: StoredKinds = StoredKinds(StoredKind::Video.bit());
     pub const IMAGE: StoredKinds = StoredKinds(StoredKind::Image.bit());
+    pub const AUDIO: StoredKinds = StoredKinds(StoredKind::Audio.bit());
+    /// Every visual kind: videos and photos, what the history, the favorites and the playlists
+    /// of the video and photo pages list. Audio is a scope of its own (D-083) and is not in it.
     pub const ALL: StoredKinds = StoredKinds(Self::VIDEO.0 | Self::IMAGE.0);
 
     pub const fn contains(self, kind: StoredKind) -> bool {

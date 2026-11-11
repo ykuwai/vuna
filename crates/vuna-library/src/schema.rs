@@ -279,8 +279,46 @@ UPDATE bookmark SET kind = 'user' WHERE favorite = 1 AND kind = 'scene';
 UPDATE bookmark SET favorite = 0 WHERE favorite = 1;
 ";
 
+/// Music and spoken audio (D-083). `audio_scan` is what a scan of an audio file learned from its
+/// tags, keyed by the stored path like `image_scan` and valid only while `size` and `mtime_ns`
+/// match the file. `media` is the file's `v1` fingerprint, so a song keeps its cover, position
+/// and lyrics when it moves; it is not a foreign key, the scan creates no `media` row (a song
+/// gets one when it is played, with `media.kind` 2). `folder` is the normalised parent folder.
+/// `group_artist` is the album artist, else the artist, else '': albums are grouped by it and
+/// `album`. `track_no`, `disc_no` and their totals are 1-based as the tags give them. `duration`
+/// is in seconds. `embedded_lyrics` is the text in the tags, plain or synced LRC. `spoken` is 1
+/// for podcasts and audiobooks (they resume; music starts at 0).
+pub(crate) const V17: &str = "
+CREATE TABLE audio_scan (
+    path               TEXT PRIMARY KEY NOT NULL,
+    folder             TEXT NOT NULL,
+    size               INTEGER NOT NULL,
+    mtime_ns           INTEGER NOT NULL,
+    media              TEXT NOT NULL,
+    title              TEXT,
+    artist             TEXT,
+    album              TEXT,
+    album_artist       TEXT,
+    group_artist       TEXT NOT NULL DEFAULT '',
+    track_no           INTEGER,
+    track_total        INTEGER,
+    disc_no            INTEGER,
+    disc_total         INTEGER,
+    year               INTEGER,
+    genre              TEXT,
+    duration           REAL,
+    has_embedded_cover INTEGER NOT NULL DEFAULT 0,
+    embedded_lyrics    TEXT,
+    spoken             INTEGER NOT NULL DEFAULT 0,
+    scanned_at         INTEGER NOT NULL
+);
+CREATE INDEX audio_scan_folder ON audio_scan(folder);
+CREATE INDEX audio_scan_media ON audio_scan(media);
+CREATE INDEX audio_scan_album ON audio_scan(spoken, group_artist, album);
+";
+
 pub(crate) const MIGRATIONS: &[&str] = &[
-    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16,
+    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17,
 ];
 
 /// The schema version this build writes.

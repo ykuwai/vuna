@@ -167,10 +167,11 @@ impl App {
         let is_dir = path.is_dir();
         let subtitle = has_extension(path, SUBTITLE_EXTENSIONS);
         // With the video editor in front, a file that is neither a video, a picture nor a
-        // subtitle may be a sound for its lane (it says so when the file has no sound).
+        // subtitle may be a sound for its lane (it says so when the file has no sound). Music
+        // files are a kind of their own but are sounds here, as they always were.
         if !is_dir
             && !subtitle
-            && crate::folder::MediaKind::of(path).is_none()
+            && !crate::folder::MediaKind::of(path).is_some_and(|k| k.is_visual())
             && self.video_edit_drop_sound(path)
         {
             return;

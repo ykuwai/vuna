@@ -747,3 +747,60 @@ fn v15_database_moves_starred_chapters_to_favorite_scenes() {
     let lib = Library::open(&path).unwrap();
     assert_eq!(lib.favorite_scenes(&a).unwrap().len(), 2);
 }
+
+#[test]
+fn v16_database_gains_the_audio_scan_table_and_lists_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (a, song) = (id(1), id(2));
+    {
+        let conn = db_at(&path, 16);
+        conn.execute(
+            "INSERT INTO media (id, title, duration, first_seen) VALUES (?1, 'A', 60.0, 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO media_path (media, path, last_seen, seq, watched)
+             VALUES (?1, '/v/a.mp4', 2, 1, 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    assert_eq!(media_ids(&lib.history(10, 0).unwrap()), [a.clone()]);
+    let count = |lib: &Library| -> i64 {
+        lib.lock()
+            .query_row("SELECT COUNT(*) FROM audio_scan", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(count(&lib), 0);
+    let plan: String = lib
+        .lock()
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT path FROM audio_scan WHERE folder = '/m'",
+            [],
+            |r| r.get(3),
+        )
+        .unwrap();
+    assert!(plan.contains("audio_scan_folder"), "{plan}");
+    lib.upsert_audio_scans(&[AudioEntry {
+        path: PathBuf::from("/m/a.mp3"),
+        size: 1,
+        mtime_ns: 2,
+        meta: AudioMeta::new(song.clone()),
+    }])
+    .unwrap();
+    assert_eq!(count(&lib), 1);
+    // A scanned song is not a media row: the history and the "all" lists are as they were.
+    assert_eq!(lib.history_kinds(StoredKinds::ALL, 10, 0).unwrap().len(), 1);
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(count(&lib), 1);
+    assert_eq!(
+        lib.audio_of(&song).unwrap().unwrap().path,
+        Path::new("/m/a.mp3")
+    );
+}
