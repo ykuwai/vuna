@@ -365,9 +365,23 @@ fn scans_of_files_that_are_gone_are_pruned() {
     a.path = here.clone();
     let mut b = entry(2, SONG);
     b.path = gone;
-    lib.upsert_audio_scans(&[a, b]).unwrap();
-    assert_eq!(lib.prune_audio_scans().unwrap(), 1);
-    let left = lib.songs(AudioScope::Both).unwrap();
-    assert_eq!(left.len(), 1);
-    assert_eq!(left[0].path, here);
+    // A song of a drive that is not plugged in: not found either, but not below a root given.
+    let mut c = entry(3, SONG);
+    c.path = PathBuf::from("/Volumes/Unplugged/Music/song.mp3");
+    lib.upsert_audio_scans(&[a, b, c]).unwrap();
+    // Only what lies below the roots given is looked at.
+    let other = dir.path().join("elsewhere");
+    assert_eq!(lib.prune_audio_scans(&[other]).unwrap(), 0);
+    assert_eq!(
+        lib.prune_audio_scans(&[dir.path().to_path_buf()]).unwrap(),
+        1
+    );
+    let left: Vec<PathBuf> = lib
+        .songs(AudioScope::Both)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.path)
+        .collect();
+    assert_eq!(left.len(), 2);
+    assert!(left.contains(&here));
 }

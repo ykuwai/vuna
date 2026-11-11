@@ -66,7 +66,7 @@ pub fn request(lib: Arc<Library>) {
     }
 }
 
-/// One pass over the saved folders, then the rows of files that are gone are dropped.
+/// One pass over the saved folders, then the rows of files that are gone from them are dropped.
 fn run_pass(lib: &Library) {
     // Which volumes are removable must be known before anything is read (D-084).
     crate::volumes::wait_ready(crate::volumes::READY_WAIT);
@@ -86,7 +86,13 @@ fn run_pass(lib: &Library) {
         |p| crate::volumes::auto_scan_allowed(p, &opted),
         super::covers::dir().as_deref(),
     );
-    let pruned = lib.prune_audio_scans().unwrap_or(0);
+    // Rows go only for folders that are there now: an unplugged drive's songs are kept.
+    let present: Vec<PathBuf> = roots
+        .iter()
+        .filter(|r| !crate::volumes::is_released(r) && r.is_dir())
+        .cloned()
+        .collect();
+    let pruned = lib.prune_audio_scans(&present).unwrap_or(0);
     tracing::info!(
         files = stats.files,
         read = stats.read,

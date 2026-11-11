@@ -417,10 +417,19 @@ impl Library {
         })
     }
 
-    /// Drops the scans of files that no longer exist. A file that cannot be inspected for
-    /// another reason (a drive that is not mounted) is kept. Files are checked without holding
-    /// the lock. Returns how many scans were removed.
-    pub fn prune_audio_scans(&self) -> Result<usize> {
+    /// Drops the scans of files below one of `roots` that no longer exist. Only pass folders
+    /// that are there now: on macOS the files of an unplugged drive are not found either, and
+    /// their rows must stay until it is back. A file that cannot be inspected for another
+    /// reason is kept. Files are checked without holding the lock. Returns how many scans were
+    /// removed.
+    pub fn prune_audio_scans(&self, roots: &[PathBuf]) -> Result<usize> {
+        let roots: Vec<String> = roots.iter().map(|r| dir_to_db(r)).collect();
+        let below = |p: &str| {
+            roots.iter().any(|r| {
+                p.strip_prefix(r.trim_end_matches(['/', '\\']))
+                    .is_some_and(|rest| rest.starts_with(['/', '\\']))
+            })
+        };
         let paths: Vec<String> = {
             let conn = self.lock();
             let mut stmt = conn.prepare("SELECT path FROM audio_scan").db()?;
@@ -428,6 +437,7 @@ impl Library {
         };
         let gone: Vec<&String> = paths
             .iter()
+            .filter(|p| below(p))
             .filter(|p| matches!(std::fs::metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
             .collect();
         self.write(|tx| {
