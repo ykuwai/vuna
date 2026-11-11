@@ -145,7 +145,10 @@ pub struct PageState {
     applied: Cell<u64>,
     /// The last request made, and the scan generation the catalogue was read at, with when.
     requested: RefCell<Option<Query>>,
-    loaded_gen: Cell<Option<u64>>,
+    loaded_gen: Rc<Cell<Option<u64>>>,
+    /// While the page is in front: wakes the window when the scan has written rows (the scan
+    /// does not wake windows, and a page left alone gets no sync of its own).
+    watch: slint::Timer,
     load_started: Cell<Option<Instant>>,
     /// What the user chose: the view, the order and the filter (for this window's session).
     view: Cell<i32>,
@@ -169,7 +172,8 @@ impl Default for PageState {
             shared: Arc::default(),
             applied: Cell::new(0),
             requested: RefCell::new(None),
-            loaded_gen: Cell::new(None),
+            loaded_gen: Rc::new(Cell::new(None)),
+            watch: slint::Timer::default(),
             load_started: Cell::new(None),
             view: Cell::new(0),
             sort: Cell::new(SongSort::default()),
@@ -412,10 +416,12 @@ impl PageState {
 /// when what is asked changed, and shows the lists and covers the workers made. Called from
 /// every sync of the window; it does nothing unless the Music page is in front.
 pub fn sync(app: &App) {
-    if !app.showing_home || !app.page.is_music() {
+    let st = &app.music_page;
+    let shown = app.showing_home && app.page.is_music();
+    watch(st, shown, &app.ui);
+    if !shown {
         return;
     }
-    let st = &app.music_page;
     let ui = app.ui();
     let ms = ui.global::<MusicState>();
     let Some(lib) = app.library.clone() else {
@@ -453,6 +459,30 @@ pub fn sync(app: &App) {
         apply(app, &ui, arranged);
     }
     covers_news(app, &ui);
+}
+
+/// Runs the timer that looks at the scan's generation every [`catalog::RELOAD_EVERY`] while
+/// the page is in front, and wakes the window when it moved on since the library was read.
+fn watch(st: &PageState, on: bool, ui: &slint::Weak<AppWindow>) {
+    if !on {
+        if st.watch.running() {
+            st.watch.stop();
+        }
+        return;
+    }
+    if st.watch.running() {
+        return;
+    }
+    let (loaded, ui) = (st.loaded_gen.clone(), ui.clone());
+    st.watch.start(
+        slint::TimerMode::Repeated,
+        catalog::RELOAD_EVERY,
+        move || {
+            if loaded.get() != Some(super::scan::generation()) {
+                crate::app::notify::tick(&ui);
+            }
+        },
+    );
 }
 
 /// Shows lists the worker arranged.
