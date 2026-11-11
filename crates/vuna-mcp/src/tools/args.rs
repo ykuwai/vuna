@@ -1,6 +1,6 @@
 //! The arguments of each tool: what the model sends, and the schema it reads.
 
-use crate::{SearchOptions, SearchSort, WatchState};
+use crate::{SearchOptions, SearchSort, SongScope, WatchState};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -150,6 +150,44 @@ pub(super) struct SearchArgs {
     pub(super) favorite: Option<bool>,
     #[schemars(description = sort_description())]
     pub(super) sort: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct MusicSearchArgs {
+    #[schemars(
+        description = "Words to look for in the title, artist, album and file name, e.g. \
+        `beatles` or `abbey road`. Omit it, or leave it empty, to list the songs from the start \
+        (by artist, album and track)."
+    )]
+    pub(super) query: Option<String>,
+    #[schemars(description = song_scope_description())]
+    pub(super) scope: Option<String>,
+    #[schemars(description = "Maximum number of results, 1 to 100. Default 20.")]
+    pub(super) limit: Option<u32>,
+}
+
+fn song_scope_description() -> String {
+    format!(
+        "What to look in: {}. Default `music`.",
+        one_of(SongScope::ALL.map(|s| {
+            let note = match s {
+                SongScope::Music => " (songs)",
+                SongScope::Spoken => " (podcasts and audiobooks)",
+                SongScope::All => " (both)",
+            };
+            format!("`{}`{note}", s.as_str())
+        }))
+    )
+}
+
+impl MusicSearchArgs {
+    /// The scope asked for, checked.
+    pub(super) fn scope(&self) -> Result<SongScope, String> {
+        Ok(
+            checked("scope", &self.scope, SongScope::ALL.map(SongScope::as_str))?
+                .unwrap_or_default(),
+        )
+    }
 }
 
 /// "`a`, `b` or `c`".

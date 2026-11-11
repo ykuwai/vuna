@@ -1,6 +1,6 @@
 //! The JSON the tools answer with.
 
-use crate::SearchHit;
+use crate::{SearchHit, SongHit};
 use serde::Serialize;
 use serde_json::{Value, json};
 use vuna_core::{
@@ -156,6 +156,23 @@ pub(super) fn hit_json(h: &SearchHit) -> Value {
         "duration_text": h.duration.map(|d| Clock(d).to_string()),
         "not_interested": h.not_interested,
     })
+}
+
+pub(super) fn song_json(h: &SongHit) -> Value {
+    let mut out = json!({
+        "path": h.path.display().to_string(),
+        "title": h.title,
+        "spoken": h.spoken,
+        "duration": h.duration.map(secs),
+        "duration_text": h.duration.map(|d| Clock(d).to_string()),
+    });
+    if let Some(artist) = &h.artist {
+        out["artist"] = json!(artist);
+    }
+    if let Some(album) = &h.album {
+        out["album"] = json!(album);
+    }
+    out
 }
 
 #[cfg(test)]

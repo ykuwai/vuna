@@ -198,6 +198,34 @@ fn songs_list_by_artist_album_disc_and_track() {
 }
 
 #[test]
+fn songs_are_found_by_title_artist_album_or_file_name() {
+    let (_d, lib) = library();
+    let find = |q: &str, scope| titles(&lib.search_songs(q, scope, 50).unwrap());
+    // Title, any case.
+    assert_eq!(find("bee", AudioScope::Music), ["Bee"]);
+    // The artist, and the album artist of a song by a guest.
+    assert_eq!(find("guest", AudioScope::Music), ["Guest"]);
+    assert_eq!(find("various", AudioScope::Music), ["Hit"]);
+    // An album, in album order.
+    assert_eq!(find(" SECOND ", AudioScope::Music), ["Disc one", "Disc two"]);
+    // The file name of a song without tags.
+    assert_eq!(find("untagged", AudioScope::Music), ["untagged song"]);
+    // Spoken audio only in its own scope.
+    assert!(find("episode", AudioScope::Music).is_empty());
+    assert_eq!(find("show", AudioScope::Spoken), ["Episode 1"]);
+    assert_eq!(
+        find("band", AudioScope::Both),
+        ["Ay", "Bee", "Guest", "Disc one", "Disc two", "Loose"]
+    );
+    // A blank query lists the scope, up to the limit.
+    assert_eq!(lib.search_songs("", AudioScope::Music, 3).unwrap().len(), 3);
+    assert_eq!(
+        titles(&lib.search_songs("  ", AudioScope::Music, 50).unwrap()),
+        titles(&lib.songs(AudioScope::Music).unwrap())
+    );
+}
+
+#[test]
 fn albums_group_by_the_album_artist_and_leave_out_spoken_audio() {
     let (_d, lib) = library();
     let albums = lib.albums().unwrap();

@@ -8,10 +8,11 @@ mod json;
 use crate::Host;
 use args::{
     AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
-    EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditTransitionArgs, EditSplitArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs,
+    EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditTransitionArgs, EditSplitArgs,
+    MusicSearchArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs,
     SpeedArgs, SubtitleArgs, TabArgs, VolumeArgs,
 };
-use json::{bookmark_json, browse_tab_json, hit_json, tab_json};
+use json::{bookmark_json, browse_tab_json, hit_json, song_json, tab_json};
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
@@ -21,7 +22,8 @@ use vuna_core::{AppStatus, PlayerCommand, SeekTarget, TabId, TabStatus, TrackSel
 
 pub(crate) const INSTRUCTIONS: &str = "vuna is a local video player on the user's computer. \
 These tools control it: play/pause, seek, speed, volume, subtitles and audio tracks, chapters, \
-bookmarks, opening files and searching the user's video library, and the video editor \
+bookmarks, opening files, searching the user's video library and their music, podcasts and \
+audiobooks (search_music; a song opens and plays like a video, with kind `audio`), and the video editor \
 (`edit_*`: cut and keep parts, fix the sound, hide parts of the picture, export a new file; \
 start with edit_open and edit_status). Each window can hold several \
 tabs (one video per tab); every tool acts on the active tab unless you pass `tab` (tab ids come \
@@ -120,7 +122,9 @@ impl VunaServer {
         audiobook, which resumes where it stopped). \
         `browse_tabs` lists the \
         tabs that show a page instead of a video (kind `browse`, `page` `home`, `library`, \
-        `history`, `favorites`, `duplicates`, `folder`, `playlist` or `search`, and the location; \
+        `history`, `favorites`, `duplicates`, `mixes`, `video_edits`, `music`, `folder`, \
+        `playlist` or `search`, and the location: the folder path, the playlist id, a mix's key, \
+        the search text, or on the music page the album's title or the artist's name, else empty; \
         a photo floating over the page has its fields in `overlay_photo`, and `selected` counts the \
         cards picked on it, without saying which). vuna can have several windows: every \
         tab names its `window`, and `windows` lists them (`active` is the window used last, whose \
@@ -324,8 +328,9 @@ impl VunaServer {
     }
 
     #[tool(
-        description = "Open a local video file in vuna, replacing the video in the tab. By \
-        default playback resumes where the user left off; pass `start` to choose the time.",
+        description = "Open a local video or audio file in vuna, replacing the video in the tab. By \
+        default playback resumes where the user left off (a song starts at the beginning; a \
+        podcast or an audiobook resumes); pass `start` to choose the time.",
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn open(&self, Parameters(args): Parameters<OpenArgs>) -> CallToolResult {
@@ -422,6 +427,32 @@ impl VunaServer {
             // The host was asked for at most `limit` hits; cap here too, so a host that
             // ignores it cannot flood the answer.
             let results: Vec<Value> = hits.iter().take(limit).map(hit_json).collect();
+            Ok(json!({ "count": results.len(), "results": results }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Search the user's music, podcasts and audiobooks: the audio files in the \
+        folders they added to vuna's sidebar, as vuna's Music page lists them. Matches the title, \
+        artist, album and file name; without a query it lists the songs by artist, album and \
+        track. Each result gives the `path` to pass to `open`, the `title`, the `artist` and \
+        `album` the tags name, `spoken` (a podcast or an audiobook) and the `duration`. A file \
+        is found once vuna has read its tags, a little after it starts or a folder is added.",
+        annotations(read_only_hint = true)
+    )]
+    async fn search_music(&self, Parameters(args): Parameters<MusicSearchArgs>) -> CallToolResult {
+        reply(async {
+            let scope = args.scope()?;
+            let query = args.query.as_deref().unwrap_or("").trim().to_owned();
+            let limit = args
+                .limit
+                .map_or(SEARCH_LIMIT_DEFAULT, |l| l as usize)
+                .clamp(1, SEARCH_LIMIT_MAX);
+            let hits = self
+                .host_call(move |host| host.search_songs(&query, scope, limit))
+                .await??;
+            let results: Vec<Value> = hits.iter().take(limit).map(song_json).collect();
             Ok(json!({ "count": results.len(), "results": results }))
         })
         .await

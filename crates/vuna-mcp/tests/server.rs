@@ -17,7 +17,8 @@ use vuna_core::{
     TabId, TabStatus, Track, TrackKind, TrackSelection,
 };
 use vuna_mcp::{
-    Error, Host, SearchHit, SearchOptions, SearchSort, ServerConfig, ServerHandle, WatchState,
+    Error, Host, SearchHit, SearchOptions, SearchSort, ServerConfig, ServerHandle, SongHit,
+    SongScope, WatchState,
 };
 
 const TOKEN: &str = "test-token-0123456789";
@@ -28,6 +29,7 @@ enum Call {
     Bookmarks(Option<TabId>),
     AddBookmark(Option<TabId>, Option<f64>, Option<String>),
     Search(String, usize, SearchOptions),
+    SearchSongs(String, SongScope, usize),
 }
 
 #[derive(Default)]
@@ -215,6 +217,23 @@ impl Host for MockHost {
             not_interested: true,
         }])
     }
+
+    fn search_songs(
+        &self,
+        query: &str,
+        scope: SongScope,
+        limit: usize,
+    ) -> Result<Vec<SongHit>, String> {
+        self.record(Call::SearchSongs(query.into(), scope, limit));
+        Ok(vec![SongHit {
+            path: PathBuf::from("/music/Band/First/01 Song.mp3"),
+            title: "Song".into(),
+            artist: Some("Band".into()),
+            album: None,
+            spoken: false,
+            duration: Some(201.0),
+        }])
+    }
 }
 
 fn bookmark(id: i64, time: f64, title: Option<&str>) -> Bookmark {
@@ -337,6 +356,7 @@ async fn tools_over_mcp() {
         "list_bookmarks",
         "add_bookmark",
         "search_library",
+        "search_music",
         "edit_status",
         "edit_open",
         "edit_cut",
@@ -581,6 +601,36 @@ async fn tools_over_mcp() {
         )]
     );
 
+    // Music search: a blank query lists, the scope is checked, the limit capped.
+    let found = ok_json(&call(&client, "search_music", json!({ "query": " band " })).await);
+    assert_eq!(found["count"], 1);
+    let song = &found["results"][0];
+    assert_eq!(song["path"], "/music/Band/First/01 Song.mp3");
+    assert_eq!(song["artist"], "Band");
+    assert!(song.get("album").is_none());
+    assert_eq!(song["spoken"], false);
+    assert_eq!(song["duration_text"], "3:21");
+    ok_json(&call(&client, "search_music", json!({})).await);
+    ok_json(
+        &call(
+            &client,
+            "search_music",
+            json!({ "scope": "spoken", "limit": 500 }),
+        )
+        .await,
+    );
+    assert!(is_error(
+        &call(&client, "search_music", json!({ "scope": "podcasts" })).await
+    ));
+    assert_eq!(
+        host.take_calls(),
+        [
+            Call::SearchSongs("band".into(), SongScope::Music, 20),
+            Call::SearchSongs(String::new(), SongScope::Music, 20),
+            Call::SearchSongs(String::new(), SongScope::Spoken, 100),
+        ]
+    );
+
     client.cancel().await.unwrap();
     drop(handle);
 }
@@ -773,6 +823,7 @@ async fn refused_while_turned_off() {
         ("get_status", json!({})),
         ("seek", json!({ "time": "1:00" })),
         ("search_library", json!({ "query": "kyoto" })),
+        ("search_music", json!({})),
     ] {
         let result = call(&client, tool, args).await;
         assert!(is_error(&result), "{tool} must be refused");
