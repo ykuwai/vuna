@@ -118,10 +118,16 @@ fn run_pass(lib: &Library) {
     let started = std::time::Instant::now();
     let opts = Options::app();
     // The songs of a folder taken out of the sidebar go, its drive plugged in or not.
-    let dropped = lib.drop_audio_scans_outside(&opted).unwrap_or_else(|e| {
-        tracing::warn!("drop_audio_scans_outside: {e}");
-        0
-    });
+    let dropped = match outside_roots(&saved) {
+        Some(keep) => lib.drop_audio_scans_outside(&keep).unwrap_or_else(|e| {
+            tracing::warn!("drop_audio_scans_outside: {e}");
+            0
+        }),
+        None => {
+            tracing::debug!("a saved folder is not there: no rows dropped as outside them");
+            0
+        }
+    };
     let stats = scan_roots(
         lib,
         &roots,
@@ -169,6 +175,23 @@ fn run_pass(lib: &Library) {
         ms = started.elapsed().as_millis() as u64,
         "music scan"
     );
+}
+
+/// The folders whose songs stay, as saved and as resolved, for
+/// [`Library::drop_audio_scans_outside`]; `None` when one of them is not there now. A saved
+/// folder that is a link to an unplugged drive cannot be resolved, and its songs (stored under
+/// the resolved path) would look as if they lay outside every saved folder. A folder removed
+/// from the sidebar meanwhile has its songs dropped on the first pass with every folder there.
+fn outside_roots(saved: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    let mut keep = Vec::with_capacity(saved.len() * 2);
+    for p in saved {
+        if !p.is_dir() {
+            return None;
+        }
+        keep.push(p.clone());
+        keep.push(canonical(p));
+    }
+    Some(keep)
 }
 
 /// While a video plays, it has the machine to itself (the duplicate scan waits the same way).
@@ -488,6 +511,20 @@ mod tests {
         // Until it changes, the file is not read again.
         let again = scan_roots(&lib, std::slice::from_ref(&music), |_| true, None, &opts);
         assert_eq!(again, Stats { files: 3, read: 0 });
+    }
+
+    #[test]
+    fn rows_outside_the_saved_folders_are_dropped_only_with_every_folder_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let music = tmp.path().join("Music");
+        std::fs::create_dir_all(&music).unwrap();
+        let keep = outside_roots(std::slice::from_ref(&music)).unwrap();
+        assert!(keep.contains(&music));
+        assert!(keep.contains(&canonical(&music)));
+        assert_eq!(outside_roots(&[]), Some(Vec::new()));
+        // A drive that is not plugged in (or a link to one): nothing is dropped.
+        let unplugged = tmp.path().join("Unplugged");
+        assert_eq!(outside_roots(&[music, unplugged]), None);
     }
 
     #[test]
