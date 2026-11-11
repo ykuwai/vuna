@@ -607,6 +607,40 @@ fn an_audio_view_measures_the_level_and_leaves_the_next_video_alone() {
     assert_eq!(player.audio_level_text(), None);
 }
 
+/// A song opened before the window has drawn (hidden, minimised, display asleep) plays at once:
+/// the audio view draws nothing through mpv. A video still waits for the renderer.
+#[test]
+fn a_song_plays_before_the_renderer_is_attached_and_a_video_waits() {
+    if !lavfi_plays() {
+        return;
+    }
+    let player = Player::with_deinterlace(|| {}, true).expect("create player");
+    let mpv = player.mpv();
+    mpv.set_property("vo", "null").unwrap();
+    mpv.set_property("ao", "null").unwrap();
+    mpv.set_property("hwdec", "no").unwrap();
+
+    open(&player, CLIP, None);
+    assert!(lock(&player.shared.pending_open).is_some(), "a video waits");
+
+    player.set_audio_view(true);
+    open(&player, TONE, None);
+    assert!(
+        lock(&player.shared.pending_open).is_none(),
+        "the song took its place"
+    );
+    assert!(
+        wait_for(&player, |st| {
+            st.position > 0.3
+                && st
+                    .media
+                    .as_ref()
+                    .is_some_and(|m| m.path.to_string_lossy() == TONE)
+        }),
+        "the song did not play without a renderer"
+    );
+}
+
 /// A level meter whose filter fails (an option an older FFmpeg does not know) would leave the
 /// song silent, or not playing at all: the file is loaded again without it and plays.
 #[test]
