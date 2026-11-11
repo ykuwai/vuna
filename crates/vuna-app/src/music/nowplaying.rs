@@ -137,7 +137,8 @@ pub fn sync(app: &App) {
         read,
         loading,
         lyrics,
-        chapters: if spoken && !lyrics && !loading {
+        // Not the chapters of the file before, while the player has not reported this one.
+        chapters: if spoken && !lyrics && !loading && tab.state_is_current() {
             chapter_lines(tab, &ui.global::<crate::Strings>().get_chapter())
         } else {
             Vec::new()
