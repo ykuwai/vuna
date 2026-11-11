@@ -215,26 +215,39 @@ pub(crate) fn dir_to_db(dir: &Path) -> String {
     normalize_dir(&path_to_db(dir))
 }
 
+/// The statement of [`forget_unused_paths`], with `$filter` narrowing the rows.
+macro_rules! forget_sql {
+    ($filter:literal) => {
+        concat!(
+            "DELETE FROM media_path WHERE watched = 0 ",
+            $filter,
+            " AND NOT EXISTS (SELECT 1 FROM favorite f WHERE f.media = media_path.media)
+              AND NOT EXISTS (SELECT 1 FROM playlist_item i WHERE i.media = media_path.media)
+              AND NOT EXISTS (SELECT 1 FROM not_interested n WHERE n.media = media_path.media)"
+        )
+    };
+}
+
 /// Forgets the only remembered paths (`watched = 0`) of media that are now in neither a
 /// playlist nor the favorites and not marked not interested: of `media`, or of every media
 /// when `None`. Such a path was kept only so those lists could show (or recognize) the video.
 /// Two statements, so the per-media one can use the `media` index.
 pub(crate) fn forget_unused_paths(conn: &Connection, media: Option<&MediaId>) -> Result<()> {
-    macro_rules! forget_sql {
-        ($filter:literal) => {
-            concat!(
-                "DELETE FROM media_path WHERE watched = 0 ",
-                $filter,
-                " AND NOT EXISTS (SELECT 1 FROM favorite f WHERE f.media = media_path.media)
-                  AND NOT EXISTS (SELECT 1 FROM playlist_item i WHERE i.media = media_path.media)
-                  AND NOT EXISTS (SELECT 1 FROM not_interested n WHERE n.media = media_path.media)"
-            )
-        };
-    }
     match media {
         Some(media) => conn.execute(forget_sql!("AND media = ?1"), [media.as_str()]),
         None => conn.execute(forget_sql!(""), []),
     }
+    .db()?;
+    Ok(())
+}
+
+/// [`forget_unused_paths`] for every media of a visual kind (videos and photos), what the
+/// History page's clear takes: songs and spoken audio keep their paths (D-083).
+pub(crate) fn forget_unused_visual_paths(conn: &Connection) -> Result<()> {
+    conn.execute(
+        forget_sql!("AND media IN (SELECT id FROM media WHERE kind IN (0, 1))"),
+        [],
+    )
     .db()?;
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! What was watched: the history, resume positions, thumbnails and search.
 
-use crate::paths::forget_unused_paths;
 use crate::paths::path_to_db;
+use crate::paths::{forget_unused_paths, forget_unused_visual_paths};
 use crate::{
     DbExt, KnownMedia, Library, Result, StoredKind, StoredKinds, ensure_media, finite, known_media,
     now, parse_id, query_rows, sql_int,
@@ -392,23 +392,32 @@ impl Library {
     }
 
     /// Clears the whole watch history in one transaction: the same as
-    /// [`Library::remove_from_history`] for every media in [`Library::history`]. The resume
-    /// positions of media in the history go, and every path except those of media in a
-    /// playlist or the favorites or marked not interested (kept as only remembered); bookmarks,
-    /// favorites, playlist membership, not-interested marks, the thumbnail choice and saved or
-    /// hidden folders are kept.
+    /// [`Library::remove_from_history`] for every media of a visual kind in the history
+    /// ([`Library::history_kinds`] with [`StoredKinds::ALL`]: the videos the History page lists,
+    /// and the photos viewed). The resume positions of those media go, and every path of them
+    /// except those of media in a playlist or the favorites or marked not interested (kept as
+    /// only remembered); bookmarks, favorites, playlist membership, not-interested marks, the
+    /// thumbnail choice and saved or hidden folders are kept.
+    ///
+    /// Songs and spoken audio are not on that page and are left alone: an audiobook keeps the
+    /// place it was left at (D-083).
     pub fn clear_history(&self) -> Result<()> {
         self.write(|tx| {
             // Before the rows change: only media in the history lose their position.
             tx.execute(
                 "DELETE FROM playback
-                 WHERE media IN (SELECT media FROM media_path WHERE watched = 1)",
+                 WHERE media IN (SELECT p.media FROM media_path p JOIN media m ON m.id = p.media
+                                 WHERE p.watched = 1 AND m.kind IN (0, 1))",
                 [],
             )
             .db()?;
-            tx.execute("UPDATE media_path SET watched = 0 WHERE watched = 1", [])
-                .db()?;
-            forget_unused_paths(tx, None)
+            tx.execute(
+                "UPDATE media_path SET watched = 0
+                 WHERE watched = 1 AND media IN (SELECT id FROM media WHERE kind IN (0, 1))",
+                [],
+            )
+            .db()?;
+            forget_unused_visual_paths(tx)
         })
     }
 
