@@ -8,7 +8,8 @@ The wordmark spells "vuna" with only two drawn letters: `v` and `u` come from th
 | --- | --- |
 | `vuna.svg` | The app icon alone, with its shadow. Source of the large PNGs. |
 | `vuna-small.svg` | The icon for 48 px and below: drawn a little larger, without the hairline highlight and the shadow. |
-| `vuna-logo.svg` | Icon and wordmark side by side (the README header). The letters turn white on a dark background. |
+| `vuna-logo.svg` | Icon and wordmark side by side (the README header). The letters turn white on a dark background. It has no shadow: it is plain shapes and gradients only, so it stays sharp at any zoom. |
+| `vuna-logo-light.png`, `vuna-logo-dark.png` | The same at 2048 × 597 on a transparent background: dark letters for light backgrounds, white letters for dark ones. |
 | `vuna-wordmark.svg` | The wordmark alone, same colour behaviour. |
 | `vuna-{16,32,64,128,256,512,1024}.png` | The icon as PNG. 16 and 32 use the small drawing; 64 and up use the full one. |
 | `vuna.ico` | The mark alone as an icon file (9 sizes). Not used by the build; the app icon below is. |
@@ -43,4 +44,11 @@ font itself is not shipped. `u` is stretched by about 2% so that its round botto
 bottom of `v`, and `v` and `u` sit 0.005 em lower than the common centre (so `n` and `a` sit that much higher),
 which makes the four letters look level. The mark stays exactly point-symmetric.
 
-`concepts/` holds the earlier icon studies.
+## Drawing
+
+The darker lower half is its own path, cut along the dividing curve, rather than a large shape clipped to the
+leaf: some viewers turn clipped and filtered parts into pixels, which shows jagged edges when zoomed in. Its
+gradient keeps the box it had before (`gradientTransform`), so the colours did not change. The light line along
+the divide is a thin filled shape that narrows to the tip and ends on the outline. The soft shadow in `vuna.svg` and
+the app icons is an SVG filter, which is always drawn in pixels. SVG gradients are only straight or
+round, so none can follow the leaf's outline as a shadow; `vuna-logo.svg` therefore has none.

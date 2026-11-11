@@ -7,10 +7,9 @@
     <linearGradient id="top" x1="0.1" y1="0.0" x2="0.7" y2="0.8">
       <stop offset="0" stop-color="#88f0ad"/><stop offset="1" stop-color="#46bf71"/>
     </linearGradient>
-    <linearGradient id="bot" x1="0.2" y1="0.35" x2="0.6" y2="1.0">
+    <linearGradient id="bot" x1="0.2" y1="0.35" x2="0.6" y2="1.0" gradientUnits="userSpaceOnUse" gradientTransform="matrix(543.6 0 0 457.5 280.9 512)">
       <stop offset="0" stop-color="#1fc170"/><stop offset="1" stop-color="#008140"/>
     </linearGradient>
-    <clipPath id="nut"><path d="M744.5 512C744.5 542.1 704.4 572.4 651.5 606.6C619.4 627.3 547.4 670.9 486.3 702.4C430.1 731.4 383.4 750.5 357.2 735.3C331.3 720.3 325.3 670.7 322.6 608.1C320.4 554.4 320.4 469.9 322.6 416.3C325.4 350.6 331.3 303.3 357.6 288.5C383.8 273.7 430 292.6 486 321.4C533.5 345.9 603 386.2 651.2 417.2C704.2 451.5 744.5 481.8 744.5 512Z"/></clipPath>
     <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
       <stop offset="0" stop-color="#46bf71" stop-opacity="0.15"/><stop offset="1" stop-color="#46bf71" stop-opacity="0"/>
     </radialGradient>
@@ -20,9 +19,7 @@
   </defs>
   <g filter="url(#shadow)" transform="translate(522 506) scale(1.674) translate(-532 -518.5)">
   <path d="M744.5 512C744.5 542.1 704.4 572.4 651.5 606.6C619.4 627.3 547.4 670.9 486.3 702.4C430.1 731.4 383.4 750.5 357.2 735.3C331.3 720.3 325.3 670.7 322.6 608.1C320.4 554.4 320.4 469.9 322.6 416.3C325.4 350.6 331.3 303.3 357.6 288.5C383.8 273.7 430 292.6 486 321.4C533.5 345.9 603 386.2 651.2 417.2C704.2 451.5 744.5 481.8 744.5 512Z" fill="url(#top)"/>
-  <g clip-path="url(#nut)">
-    <path d="M280.9 557.8C458.8 523.4 600.5 509.7 744.5 512L824.5 969.5L280.9 969.5Z" fill="url(#bot)"/>
-    <path d="M280.9 557.8C458.8 523.4 600.5 509.7 744.5 512" fill="none" stroke="#e8fff0" stroke-opacity="0.55" stroke-width="4" stroke-linecap="round"/>
-  </g>
+  <path d="M744.5 512C744.5 542.1 704.4 572.4 651.5 606.6C619.4 627.3 547.4 670.9 486.3 702.4C430.1 731.4 383.4 750.5 357.2 735.3C331.3 720.3 325.3 670.7 322.6 608.1C321.91 591.22 321.43 571.3 321.18 550.25C480.53 521.39 611.53 509.88 744.5 512Z" fill="url(#bot)"/>
+  <path d="M321.2 552.32C321.19 550.95 321.17 549.57 321.15 548.19C480.51 519.7 611.57 508.79 744.5 512C611.5 510.96 480.55 523.09 321.2 552.32Z" fill="#e8fff0" fill-opacity="0.55"/>
   </g>
 </svg>
