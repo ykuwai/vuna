@@ -96,8 +96,8 @@ pub(super) struct AudioArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct OpenArgs {
     #[schemars(
-        description = "Absolute path of a local video file, for example a `path` returned by \
-        search_library."
+        description = "Absolute path of a local video or audio file, for example a `path` \
+        returned by search_library or search_music."
     )]
     pub(super) path: String,
     #[schemars(
