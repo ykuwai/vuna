@@ -420,11 +420,15 @@ impl App {
         }
     }
 
-    /// Puts lyrics found online into the tabs still playing their songs; the now-playing view
-    /// sees them in this same sync.
+    /// Puts lyrics found online into the tabs still playing their songs (with the setting still
+    /// on); the now-playing view sees them in this same sync.
     pub(super) fn finish_lyrics(&mut self) {
         let found: Vec<crate::music::online::Done> =
             std::mem::take(&mut *self.pending_lyrics.locked());
+        // Found just before the setting was switched off: not shown.
+        if !self.online_lyrics_enabled() {
+            return;
+        }
         for done in found {
             let Some(tab) = self.video_by_id_mut(done.tab) else {
                 continue;
