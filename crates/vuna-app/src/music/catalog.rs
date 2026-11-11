@@ -253,16 +253,19 @@ impl Catalog {
             tracing::warn!("music page: songs: {e}");
             Vec::new()
         });
+        // Where each was left, in one query rather than one per file.
+        let positions = lib.spoken_positions().unwrap_or_else(|e| {
+            tracing::warn!("music page: spoken positions: {e}");
+            Default::default()
+        });
         let spoken: Vec<(AudioEntry, f64)> = lib
             .songs(AudioScope::Spoken)
             .unwrap_or_default()
             .into_iter()
             .map(|e| {
-                let at = lib
-                    .playback(&e.meta.media)
-                    .ok()
-                    .flatten()
-                    .map(|p| p.position)
+                let at = positions
+                    .get(&e.meta.media)
+                    .copied()
                     .filter(|p| p.is_finite() && *p > 0.0)
                     .unwrap_or(0.0);
                 (e, at)

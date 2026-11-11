@@ -566,6 +566,18 @@ fn opening_a_song_repairs_a_video_row() {
 }
 
 #[test]
+fn spoken_positions_are_read_in_one_go_for_spoken_files_only() {
+    let (_d, lib) = library();
+    assert!(lib.spoken_positions().unwrap().is_empty());
+    // The podcast episode and a song were both left part-way.
+    lib.save_position(&id(9), 125.0, Some(600.0), true).unwrap();
+    lib.save_position(&id(1), 30.0, Some(60.0), true).unwrap();
+    let at = lib.spoken_positions().unwrap();
+    assert_eq!(at.len(), 1);
+    assert_eq!(at.get(&id(9)), Some(&125.0));
+}
+
+#[test]
 fn clearing_the_history_keeps_where_spoken_audio_was_left() {
     let (_dir, lib) = open_temp();
     let (book, song, video) = (id(1), id(2), id(3));
