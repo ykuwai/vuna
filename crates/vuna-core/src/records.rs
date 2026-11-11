@@ -178,6 +178,34 @@ pub const SPOKEN_RESUME_MIN: f64 = 5.0;
 /// over.
 pub const SPOKEN_FINISHED_WITHIN: f64 = 15.0;
 
+/// How far a podcast episode or an audiobook was heard, by the rule it is resumed by: the
+/// Music page's Continue and "Played" say what an open will do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpokenProgress {
+    /// Never opened, or stopped in its first [`SPOKEN_RESUME_MIN`] seconds: plays from the start.
+    NotStarted,
+    /// Goes on where it stopped.
+    InProgress,
+    /// Heard to within [`SPOKEN_FINISHED_WITHIN`] seconds of its end: plays from the start.
+    Finished,
+}
+
+/// See [`SpokenProgress`]. `position` is where it was left (0 when never opened), `duration`
+/// its length when known.
+pub fn spoken_progress(position: f64, duration: Option<f64>) -> SpokenProgress {
+    if !position.is_finite() || position <= 0.0 {
+        return SpokenProgress::NotStarted;
+    }
+    if duration.is_some_and(|d| d > 0.0 && position >= d - SPOKEN_FINISHED_WITHIN) {
+        return SpokenProgress::Finished;
+    }
+    if position >= SPOKEN_RESUME_MIN {
+        SpokenProgress::InProgress
+    } else {
+        SpokenProgress::NotStarted
+    }
+}
+
 /// The one place that decides where audio opened without an explicit start begins, in place of
 /// [`ResumeMode::plan`] and the video rule of [`resume_position`]: music always starts at 0
 /// and says nothing, and spoken audio always goes on where it stopped (whatever the setting
@@ -185,13 +213,9 @@ pub const SPOKEN_FINISHED_WITHIN: f64 = 15.0;
 /// seconds or heard to its end.
 pub fn audio_plan(role: AudioRole, record: Option<&PlaybackRecord>) -> ResumePlan {
     let start = match (role, record) {
-        (AudioRole::Spoken, Some(r)) => {
-            let near_end = r
-                .duration
-                .is_some_and(|d| d > 0.0 && r.position >= d - SPOKEN_FINISHED_WITHIN);
-            (r.position.is_finite() && r.position >= SPOKEN_RESUME_MIN && !near_end)
-                .then_some(r.position)
-        }
+        (AudioRole::Spoken, Some(r)) => (spoken_progress(r.position, r.duration)
+            == SpokenProgress::InProgress)
+            .then_some(r.position),
         _ => None,
     };
     ResumePlan {
@@ -252,6 +276,32 @@ mod tests {
             none
         );
         assert_eq!(audio_plan(AudioRole::Spoken, None), none);
+    }
+
+    #[test]
+    fn what_the_podcasts_view_says_is_what_an_open_does() {
+        use SpokenProgress::*;
+        let p = |pos: f64, d: Option<f64>| spoken_progress(pos, d);
+        assert_eq!(p(0.0, Some(3600.0)), NotStarted);
+        assert_eq!(p(2.0, Some(3600.0)), NotStarted);
+        assert_eq!(p(f64::NAN, Some(3600.0)), NotStarted);
+        assert_eq!(p(30.0, Some(3600.0)), InProgress);
+        assert_eq!(p(90.0, None), InProgress);
+        // A long book with a minute left is still going on; the last seconds are the end.
+        assert_eq!(p(3540.0, Some(3600.0)), InProgress);
+        assert_eq!(p(3590.0, Some(3600.0)), Finished);
+        // Heard to the end (the position saved at the end is the length).
+        assert_eq!(p(3600.0, Some(3600.0)), Finished);
+        assert_eq!(p(290.0, Some(300.0)), Finished);
+        for (pos, d) in [
+            (2.0, 3600.0),
+            (30.0, 3600.0),
+            (3590.0, 3600.0),
+            (290.0, 300.0),
+        ] {
+            let resumes = audio_plan(AudioRole::Spoken, Some(&rec(pos, Some(d)))).start;
+            assert_eq!(resumes.is_some(), p(pos, Some(d)) == InProgress);
+        }
     }
 
     fn rec(position: f64, duration: Option<f64>) -> PlaybackRecord {

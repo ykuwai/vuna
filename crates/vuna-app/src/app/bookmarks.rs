@@ -80,6 +80,9 @@ impl App {
                             Err(e) => tracing::warn!("record_open: {e}"),
                         }
                     }
+                    if tab.audio.as_ref().is_some_and(|t| t.spoken) {
+                        crate::music::page::note_heard();
+                    }
                     tab.session_started = true;
                     tab.last_saved = Instant::now();
                     tab.saved_while_paused = st.paused;

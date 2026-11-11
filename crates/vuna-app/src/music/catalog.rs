@@ -226,10 +226,20 @@ impl SpokenInfo {
         }
     }
 
+    /// Where an open goes on, not started, or heard to the end: by the rule the open follows
+    /// (`vuna_core::audio_plan`), so "Continue" always continues.
+    pub fn state(&self) -> vuna_core::SpokenProgress {
+        vuna_core::spoken_progress(self.position, self.song.duration)
+    }
+
     /// Started and not finished: "Continue" rather than "Play".
     pub fn in_progress(&self) -> bool {
-        let p = self.progress();
-        self.position > 0.0 && p < 0.98
+        self.state() == vuna_core::SpokenProgress::InProgress
+    }
+
+    /// Heard to the end: "Played".
+    pub fn finished(&self) -> bool {
+        self.state() == vuna_core::SpokenProgress::Finished
     }
 }
 
@@ -794,7 +804,10 @@ mod tests {
         assert_eq!(c.spoken[0].progress(), 0.25);
         assert!(c.spoken[0].in_progress());
         assert!(!c.spoken[1].in_progress(), "heard to the end");
+        assert!(c.spoken[1].finished());
         assert!(!c.spoken[2].in_progress(), "never opened");
+        assert!(!c.spoken[2].finished());
+        assert!(!c.spoken[0].finished());
         assert_eq!(c.spoken_list("book").len(), 1);
     }
 

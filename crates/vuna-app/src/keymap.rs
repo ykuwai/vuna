@@ -127,6 +127,17 @@ pub fn publish_hints(ui: &crate::AppWindow) {
     with(|k| {
         let label = |a: Action| k.label(a);
         hints.set_play_pause(label(Action::PlayPause).into());
+        hints.set_seek_back(label(Action::SeekBack10).into());
+        let speed = [label(Action::SpeedDown), label(Action::SpeedUp)];
+        hints.set_speed(
+            speed
+                .iter()
+                .filter(|l| !l.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .into(),
+        );
         hints.set_prev_video(label(Action::PrevVideo).into());
         hints.set_next_video(label(Action::NextVideo).into());
         hints.set_subtitles(label(Action::SubtitlesToggle).into());

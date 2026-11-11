@@ -41,6 +41,9 @@ struct Key {
     /// The song has lyrics: online ones arriving after the open fill the view again, as the
     /// same song (the picture's clock goes on).
     lyrics: bool,
+    /// The chapters listed in place of lyrics (spoken audio without any), as their starts and
+    /// names: mpv reads them after the open, and the user may add some.
+    chapters: Vec<(f64, String)>,
 }
 
 /// The clock of the generated picture: seconds of music played (it stops while paused, and a
@@ -88,8 +91,15 @@ impl Default for NowPlayingState {
     }
 }
 
-/// A click on a synced line plays from it.
+/// A click on a synced line (or a chapter) plays from it; the skips of spoken audio skip.
 pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    let a = app.clone();
+    ui.global::<NowPlaying>().on_skip(move |secs| {
+        let Ok(mut app) = a.try_borrow_mut() else {
+            return;
+        };
+        app.skip(f64::from(secs));
+    });
     let a = app.clone();
     ui.global::<NowPlaying>().on_seek_line(move |i| {
         let Ok(app) = a.try_borrow() else { return };
@@ -118,20 +128,35 @@ pub fn sync(app: &App) {
         return;
     }
     let read = tab.audio.is_some();
+    let spoken = tab.audio.as_ref().is_some_and(|t| t.spoken);
+    let lyrics = tab.audio.as_ref().is_some_and(|t| t.lyrics.is_some());
+    let loading = !read && tab.opening.is_some();
     let key = Key {
         tab: tab.id,
         path: tab.path.clone(),
         read,
-        loading: !read && tab.opening.is_some(),
-        lyrics: tab.audio.as_ref().is_some_and(|t| t.lyrics.is_some()),
+        loading,
+        lyrics,
+        chapters: if spoken && !lyrics && !loading {
+            chapter_lines(tab, &ui.global::<crate::Strings>().get_chapter())
+        } else {
+            Vec::new()
+        },
     };
+    if np.get_spoken() != spoken {
+        np.set_spoken(spoken);
+    }
+    let speed = speed_text(tab.state.speed);
+    if np.get_speed() != speed.as_str() {
+        np.set_speed(speed.into());
+    }
     if state.key.borrow().as_ref() != Some(&key) {
         let new_song = state
             .key
             .borrow()
             .as_ref()
             .is_none_or(|k| k.tab != key.tab || k.path != key.path);
-        fill(&ui, state, tab, new_song, key.loading);
+        fill(&ui, state, tab, new_song, key.loading, &key.chapters);
         state.key.replace(Some(key));
     }
     let current = tab.state_is_current();
@@ -159,6 +184,24 @@ pub fn sync(app: &App) {
         }
         None => stop(state),
     }
+}
+
+/// The chapters of `tab` as lines to list: their starts and names ("Chapter N" for a nameless
+/// one, `chapter_word` being "Chapter" in the UI's language).
+fn chapter_lines(tab: &Tab, chapter_word: &str) -> Vec<(f64, String)> {
+    let markers = tab.markers();
+    let labels = crate::tab::marker_labels(&markers, chapter_word);
+    markers.iter().map(|m| m.time).zip(labels).collect()
+}
+
+/// The speed as the view shows it: "1×", "1.25×".
+pub fn speed_text(speed: f64) -> String {
+    let speed = if speed.is_finite() && speed > 0.0 {
+        speed
+    } else {
+        1.0
+    };
+    format!("{}×", (speed * 100.0).round() / 100.0)
 }
 
 /// The index of the synced line being sung at `position` into the view.
@@ -195,8 +238,16 @@ pub fn line_at(times: &[f64], position: f64) -> i32 {
 /// the picture's clock again (the same song read a moment later keeps it). While `loading` (the
 /// open has not read the song yet) the view is neutral: the file's name, a plain artwork, no
 /// light and no word about lyrics, and nothing of the song before. Nothing here reads or decodes
-/// a file: the open worker did (`track::gather`).
-fn fill(ui: &AppWindow, state: &NowPlayingState, tab: &Tab, new_song: bool, loading: bool) {
+/// a file: the open worker did (`track::gather`). `chapters` (spoken audio without lyrics) are
+/// listed as synced lines, so they are followed and clicked the same way.
+fn fill(
+    ui: &AppWindow,
+    state: &NowPlayingState,
+    tab: &Tab,
+    new_song: bool,
+    loading: bool,
+    chapters: &[(f64, String)],
+) {
     let np = ui.global::<NowPlaying>();
     np.set_loading(loading);
     let track = tab.audio.as_deref().filter(|_| !loading);
@@ -245,8 +296,15 @@ fn fill(ui: &AppWindow, state: &NowPlayingState, tab: &Tab, new_song: bool, load
             (None, Some(plain)) => (2, Vec::new(), Vec::new(), plain.clone()),
             (None, None) => (0, Vec::new(), Vec::new(), String::new()),
         },
+        None if !chapters.is_empty() => (
+            1,
+            chapters.iter().map(|(_, t)| t.as_str().into()).collect(),
+            chapters.iter().map(|(t, _)| *t).collect(),
+            String::new(),
+        ),
         None => (0, Vec::new(), Vec::new(), String::new()),
     };
+    np.set_chapters_listed(lyrics.is_none() && !chapters.is_empty());
     np.set_many_lines(lines.len() > MANY_LINES);
     let same_lines = np.get_lines().row_count() == lines.len()
         && np.get_lines().iter().zip(&lines).all(|(a, b)| a == *b);
@@ -385,6 +443,15 @@ mod tests {
         assert_eq!(line_at(&times, 10.0), 2);
         assert_eq!(line_at(&times, 300.0), 3);
         assert_eq!(line_at(&[], 3.0), -1);
+    }
+
+    #[test]
+    fn the_speed_reads_as_a_factor() {
+        assert_eq!(speed_text(1.0), "1×");
+        assert_eq!(speed_text(1.25), "1.25×");
+        assert_eq!(speed_text(0.5), "0.5×");
+        assert_eq!(speed_text(1.1000000001), "1.1×");
+        assert_eq!(speed_text(f64::NAN), "1×");
     }
 
     #[test]
