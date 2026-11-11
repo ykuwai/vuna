@@ -876,7 +876,14 @@ impl Player {
     /// audio and subtitle tracks. Used to bring back a video whose player was closed.
     pub fn open_with(&self, path: &Path, options: OpenOptions) {
         let path = path.to_string_lossy().into_owned();
-        if self.shared.renderer_attached.load(Ordering::SeqCst) {
+        // A video waits for the renderer (mpv's video output needs it), but music and spoken
+        // audio in the app's own view draw nothing through mpv (`audio-display=no`): they start
+        // at once, so a song opened in a tab whose window has not drawn yet (hidden, minimised,
+        // display asleep) still plays.
+        if self.shared.renderer_attached.load(Ordering::SeqCst)
+            || self.shared.audio_view.load(Ordering::SeqCst)
+        {
+            lock(&self.shared.pending_open).take();
             self.load(&path, &options);
         } else {
             *lock(&self.shared.pending_open) = Some((path, options));
