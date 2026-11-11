@@ -6,7 +6,9 @@
 //! client and the tests a fake: nothing in this module opens a connection.
 //!
 //! The cache is one small JSON file per song, `<dir>/<key>.json`, the key a hash of the
-//! normalised title, artist, album and length ([`Query::key`]). Lyrics found are kept; "no
+//! normalised title, artist, album and length ([`Query::key`]). LRCLIB matches a song only when
+//! its album and length agree too, so a miss on a query with either is asked once more with the
+//! title and artist alone, and that answer kept under the first key. Lyrics found are kept; "no
 //! lyrics" (LRCLIB does not know the song, or it is an instrumental) is kept for
 //! [`MISS_KEPT`] and then asked again. An answer that is not one (offline, a timeout, a server
 //! error, a rate limit, a reply that cannot be read) is not kept: the next open asks again.
@@ -316,48 +318,105 @@ impl<F: Fetch> Lrclib<F> {
         })
     }
 
+    /// Whether a rate limit is still being waited out at `now`, and until when.
+    pub fn blocked_until(&self, now: Instant) -> Option<Instant> {
+        self.blocked_until.filter(|t| now < *t)
+    }
+
     /// The lyrics of `query`: from the cache when it has an answer, else asked of LRCLIB (unless
     /// a rate limit is still being waited out at `now`) and the answer kept. Blocking.
+    ///
+    /// `/api/get` only matches a song whose album and length (within 2 s) agree with its entry,
+    /// so a 404 to a query that sent either is followed by one more request with the title and
+    /// the artist alone. The answer to that one is kept under the first query's key: a song is
+    /// still asked about once.
     pub fn lookup(&mut self, query: &Query, now: Instant, wall: SystemTime) -> Outcome {
+        self.lookup_while(query, now, wall, &|| true)
+    }
+
+    /// [`Lrclib::lookup`], with `go_on` asked before the second request: false (the setting was
+    /// switched off meanwhile) sends nothing more and keeps nothing.
+    pub fn lookup_while(
+        &mut self,
+        query: &Query,
+        now: Instant,
+        wall: SystemTime,
+        go_on: &dyn Fn() -> bool,
+    ) -> Outcome {
         if let Some(kept) = self.cached(query, wall) {
             return kept;
         }
-        if self.blocked_until.is_some_and(|t| now < t) {
-            return Outcome::Later;
+        let mut answer = match self.ask(query, now) {
+            Some(a) => a,
+            None => return Outcome::Later,
+        };
+        if answer == Asked::NotFound && (query.album.is_some() || query.duration.is_some()) {
+            if !go_on() {
+                return Outcome::Later;
+            }
+            let loose = Query {
+                album: None,
+                duration: None,
+                ..query.clone()
+            };
+            answer = match self.ask(&loose, now) {
+                Some(a) => a,
+                None => return Outcome::Later,
+            };
+        }
+        let answer = match answer {
+            Asked::Answer(a) => a,
+            Asked::NotFound => Answer::None,
+        };
+        if let Some(cache) = &self.cache
+            && let Err(e) = cache.put(&query.key(), &answer, wall)
+        {
+            tracing::debug!("lrclib cache {}: {e}", cache.dir().display());
+        }
+        match answer {
+            Answer::Found(l) => Outcome::Found(l),
+            Answer::None => Outcome::None,
+        }
+    }
+
+    /// One request for `query` (none while a rate limit is waited out). `None` when it gave no
+    /// answer: offline, an error, a rate limit (then waited out from `now`).
+    fn ask(&mut self, query: &Query, now: Instant) -> Option<Asked> {
+        if self.blocked_until(now).is_some() {
+            return None;
         }
         let reply = match self.fetch.get(&query.get_url(&self.base)) {
             Ok(r) => r,
             Err(e) => {
                 tracing::debug!("lrclib: {e}");
-                return Outcome::Later;
+                return None;
             }
         };
         match read_reply(&reply) {
-            Read::Answer(answer) => {
-                if let Some(cache) = &self.cache
-                    && let Err(e) = cache.put(&query.key(), &answer, wall)
-                {
-                    tracing::debug!("lrclib cache {}: {e}", cache.dir().display());
-                }
-                match answer {
-                    Answer::Found(l) => Outcome::Found(l),
-                    Answer::None => Outcome::None,
-                }
-            }
+            Read::Answer(_) if reply.status == 404 => Some(Asked::NotFound),
+            Read::Answer(answer) => Some(Asked::Answer(answer)),
             Read::RateLimited(after) => {
                 let wait = after
                     .unwrap_or(RATE_LIMIT_WAIT)
                     .clamp(Duration::from_secs(1), RATE_LIMIT_MAX);
                 tracing::debug!("lrclib: rate limited for {wait:?}");
                 self.blocked_until = Some(now + wait);
-                Outcome::Later
+                None
             }
             Read::Failed(e) => {
                 tracing::debug!("lrclib: {e}");
-                Outcome::Later
+                None
             }
         }
     }
+}
+
+/// What one request was answered with.
+#[derive(Debug, PartialEq)]
+enum Asked {
+    /// A 404: LRCLIB has no entry that matches everything the request said.
+    NotFound,
+    Answer(Answer),
 }
 
 #[cfg(test)]
@@ -538,23 +597,149 @@ mod tests {
         let cache = Cache::new(tmp.path());
         let mut client = Lrclib::new(
             Fake::with(vec![
-                Ok(reply(404, r#"{"name":"TrackNotFound"}"#)),
+                Ok(not_found()),
+                Ok(not_found()),
                 ok(r#"{"plainLyrics":"Now there are words"}"#),
             ]),
             Some(cache),
         );
         let (now, wall) = (Instant::now(), SystemTime::now());
         assert_eq!(client.lookup(&song(), now, wall), Outcome::None);
+        // The song as tagged, then by its title and artist alone.
+        assert_eq!(client.fetch().asked.borrow().len(), 2);
         let six_days = wall + Duration::from_secs(6 * 24 * 3600);
         assert_eq!(client.lookup(&song(), now, six_days), Outcome::None);
-        assert_eq!(client.fetch().asked.borrow().len(), 1);
+        assert_eq!(client.fetch().asked.borrow().len(), 2);
         // After the week, asked again.
         let eight_days = wall + Duration::from_secs(8 * 24 * 3600);
         assert!(matches!(
             client.lookup(&song(), now, eight_days),
             Outcome::Found(_)
         ));
+        assert_eq!(client.fetch().asked.borrow().len(), 3);
+    }
+
+    fn not_found() -> Reply {
+        reply(
+            404,
+            r#"{"code":404,"name":"TrackNotFound","message":"Failed to find specified track"}"#,
+        )
+    }
+
+    const LOOSE: &str = "https://lrclib.net/api/get?track_name=Song&artist_name=Artist";
+
+    #[test]
+    fn a_miss_on_the_album_and_length_is_asked_again_by_title_and_artist() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::new(tmp.path());
+        let mut client = Lrclib::new(
+            Fake::with(vec![Ok(not_found()), ok(r#"{"plainLyrics":"Words"}"#)]),
+            Some(cache.clone()),
+        );
+        let (now, wall) = (Instant::now(), SystemTime::now());
+        let found = client.lookup(&song(), now, wall);
+        assert!(matches!(found, Outcome::Found(_)));
+        {
+            let asked = client.fetch().asked.borrow();
+            assert_eq!(asked.len(), 2);
+            assert!(asked[0].contains("&album_name=Album&duration=200"));
+            assert_eq!(asked[1], LOOSE);
+        }
+        // Kept under the song as tagged: the next open asks nothing.
+        assert_eq!(client.cached(&song(), wall), Some(found.clone()));
+        assert_eq!(client.lookup(&song(), now, wall), found);
         assert_eq!(client.fetch().asked.borrow().len(), 2);
+        // The loose query is not an entry of its own.
+        let loose = Query::new("Song", "Artist", None, None).unwrap();
+        assert_eq!(cache.get(&loose.key(), wall), None);
+    }
+
+    #[test]
+    fn two_misses_are_kept_as_no_lyrics() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut client = Lrclib::new(
+            Fake::with(vec![Ok(not_found()), Ok(not_found())]),
+            Some(Cache::new(tmp.path())),
+        );
+        let (now, wall) = (Instant::now(), SystemTime::now());
+        assert_eq!(client.lookup(&song(), now, wall), Outcome::None);
+        assert_eq!(client.cached(&song(), wall), Some(Outcome::None));
+        assert_eq!(client.fetch().asked.borrow().len(), 2);
+    }
+
+    #[test]
+    fn a_rate_limit_on_the_second_ask_is_not_a_miss() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut limited = reply(429, "");
+        limited.retry_after = Some(Duration::from_secs(30));
+        let mut client = Lrclib::new(
+            Fake::with(vec![
+                Ok(not_found()),
+                Ok(limited),
+                Ok(not_found()),
+                ok(r#"{"plainLyrics":"Words"}"#),
+            ]),
+            Some(Cache::new(tmp.path())),
+        );
+        let (t0, wall) = (Instant::now(), SystemTime::now());
+        assert_eq!(client.lookup(&song(), t0, wall), Outcome::Later);
+        assert_eq!(client.cached(&song(), wall), None);
+        assert!(client.blocked_until(t0).is_some());
+        // Within the wait nothing is sent; after it, both asks again.
+        assert_eq!(
+            client.lookup(&song(), t0 + Duration::from_secs(10), wall),
+            Outcome::Later
+        );
+        assert_eq!(client.fetch().asked.borrow().len(), 2);
+        let t = t0 + Duration::from_secs(31);
+        assert_eq!(client.blocked_until(t), None);
+        assert!(matches!(client.lookup(&song(), t, wall), Outcome::Found(_)));
+        assert_eq!(client.fetch().asked.borrow().len(), 4);
+    }
+
+    #[test]
+    fn an_error_on_the_second_ask_is_not_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut client = Lrclib::new(
+            Fake::with(vec![Ok(not_found()), Err("offline".to_owned())]),
+            Some(Cache::new(tmp.path())),
+        );
+        let (now, wall) = (Instant::now(), SystemTime::now());
+        assert_eq!(client.lookup(&song(), now, wall), Outcome::Later);
+        assert_eq!(client.cached(&song(), wall), None);
+    }
+
+    #[test]
+    fn a_bare_query_or_an_instrumental_is_asked_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = Query::new("Song", "Artist", None, None).unwrap();
+        let mut client = Lrclib::new(
+            Fake::with(vec![
+                Ok(not_found()),
+                ok(r#"{"instrumental":true,"plainLyrics":null,"syncedLyrics":null}"#),
+            ]),
+            Some(Cache::new(tmp.path())),
+        );
+        let (now, wall) = (Instant::now(), SystemTime::now());
+        assert_eq!(client.lookup(&bare, now, wall), Outcome::None);
+        assert_eq!(client.fetch().asked.borrow().len(), 1);
+        // A 200 that says "instrumental" is an answer, not a miss to ask again about.
+        assert_eq!(client.lookup(&song(), now, wall), Outcome::None);
+        assert_eq!(client.fetch().asked.borrow().len(), 2);
+    }
+
+    #[test]
+    fn switched_off_between_the_asks_sends_nothing_more() {
+        let mut client = Lrclib::new(
+            Fake::with(vec![Ok(not_found()), ok(r#"{"plainLyrics":"Words"}"#)]),
+            None,
+        );
+        let (now, wall) = (Instant::now(), SystemTime::now());
+        assert_eq!(
+            client.lookup_while(&song(), now, wall, &|| false),
+            Outcome::Later
+        );
+        assert_eq!(client.fetch().asked.borrow().len(), 1);
     }
 
     #[test]

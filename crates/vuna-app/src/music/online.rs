@@ -8,8 +8,10 @@
 //! asked, which puts them into the tab if it still plays that song ([`applies`]).
 //!
 //! What is sent is the song's title, artist, album and length, with vuna's name and version as
-//! the User-Agent, and nothing else. With the setting off nothing is asked: no ask is made, and
-//! one made before the switch is dropped by the worker.
+//! the User-Agent, and nothing else. With the setting off nothing is asked: no ask is made, one
+//! made before the switch is dropped by the worker, and lyrics found just before it are not
+//! shown. While a rate limit is waited out the asks wait in the queue (the latest of each tab,
+//! [`QUEUE_MAX`] at most) and go out after it.
 
 use super::track::{FoundLyrics, LyricsSource, Track};
 use crate::sync::MutexExt as _;
@@ -111,6 +113,9 @@ pub struct Job {
     pub wake: Box<dyn Fn() + Send>,
 }
 
+/// The most asks kept waiting (one per tab): past it the oldest is dropped.
+const QUEUE_MAX: usize = 16;
+
 /// The asks waiting for the worker.
 #[derive(Default)]
 struct Queue {
@@ -118,20 +123,46 @@ struct Queue {
     ready: Condvar,
 }
 
+impl Job {
+    fn same_tab(&self, other: &Job) -> bool {
+        self.tab == other.tab && Arc::ptr_eq(&self.sink, &other.sink)
+    }
+}
+
 impl Queue {
     /// Adds `job`. An ask of the same tab still waiting is dropped: the tab has moved on to
     /// another song, and skipping through songs asks only about the one it stopped at.
     fn push(&self, job: Job) {
         let mut jobs = self.jobs.locked();
-        jobs.retain(|j| !(j.tab == job.tab && Arc::ptr_eq(&j.sink, &job.sink)));
+        jobs.retain(|j| !j.same_tab(&job));
         jobs.push_back(job);
+        while jobs.len() > QUEUE_MAX {
+            jobs.pop_front();
+        }
         self.ready.notify_one();
     }
 
-    /// The next ask, waiting for one.
-    fn pop(&self) -> Job {
+    /// Puts back, first in line, an ask a rate limit stopped, unless its tab has asked again
+    /// meanwhile (or the queue is full).
+    fn put_back(&self, job: Job) {
+        let mut jobs = self.jobs.locked();
+        if jobs.len() < QUEUE_MAX && !jobs.iter().any(|j| j.same_tab(&job)) {
+            jobs.push_front(job);
+        }
+    }
+
+    /// The next ask, waiting for one, and none before `rest_until` (a rate limit).
+    fn pop(&self, rest_until: Option<Instant>) -> Job {
         let mut jobs = self.jobs.locked();
         loop {
+            let now = Instant::now();
+            if let Some(until) = rest_until.filter(|t| now < *t) {
+                jobs = match self.ready.wait_timeout(jobs, until - now) {
+                    Ok((g, _)) => g,
+                    Err(e) => e.into_inner().0,
+                };
+                continue;
+            }
             if let Some(job) = jobs.pop_front() {
                 return job;
             }
@@ -148,20 +179,32 @@ impl Queue {
     }
 }
 
-/// Answers one ask with `client`, unless the setting is off (`enabled`): then nothing is read
-/// or sent. Blocking.
-fn run<F: Fetch>(client: &mut Lrclib<F>, job: &Job, enabled: bool) -> Option<Done> {
-    if !enabled {
-        return None;
+/// What came of one ask.
+#[derive(Debug, PartialEq)]
+enum Step {
+    Found(Done),
+    /// No lyrics, no answer (offline, an error), or the setting is off.
+    Nothing,
+    /// A rate limit stopped it: asked again after the wait.
+    Retry,
+}
+
+/// Answers one ask with `client`, unless the setting is off (`enabled`, asked again before each
+/// request): then nothing is read or sent. Blocking.
+fn run<F: Fetch>(client: &mut Lrclib<F>, job: &Job, enabled: &dyn Fn() -> bool) -> Step {
+    if !enabled() {
+        return Step::Nothing;
     }
-    match client.lookup(&job.query, Instant::now(), SystemTime::now()) {
-        Outcome::Found(lyrics) => Some(Done {
+    let now = Instant::now();
+    match client.lookup_while(&job.query, now, SystemTime::now(), enabled) {
+        Outcome::Found(lyrics) => Step::Found(Done {
             tab: job.tab,
             path: job.path.clone(),
             query: job.query.clone(),
             lyrics,
         }),
-        Outcome::None | Outcome::Later => None,
+        Outcome::Later if client.blocked_until(Instant::now()).is_some() => Step::Retry,
+        Outcome::None | Outcome::Later => Step::Nothing,
     }
 }
 
@@ -180,10 +223,15 @@ pub fn submit(job: Job) {
             let cache = crate::png_cache::dir("lyrics").map(Cache::new);
             let mut client = Lrclib::new(Http::new(), cache);
             loop {
-                let job = q.pop();
-                if let Some(done) = run(&mut client, &job, enabled()) {
-                    job.sink.locked().push(done);
-                    (job.wake)();
+                let job = q.pop(client.blocked_until(Instant::now()));
+                match run(&mut client, &job, &enabled) {
+                    // Switched off while it was asked: not shown.
+                    Step::Found(done) if enabled() => {
+                        job.sink.locked().push(done);
+                        (job.wake)();
+                    }
+                    Step::Retry => q.put_back(job),
+                    Step::Found(_) | Step::Nothing => {}
                 }
             }
         });
@@ -245,17 +293,18 @@ mod tests {
     use std::cell::RefCell;
     use vuna_audio::mood::Mood;
 
-    /// Counts the requests; every one is a song LRCLIB knows.
+    /// Counts the requests; every one is a song LRCLIB knows, or (`limited`) a rate limit.
     #[derive(Default)]
     struct Fake {
         asked: RefCell<Vec<String>>,
+        limited: bool,
     }
 
     impl Fetch for Fake {
         fn get(&self, url: &str) -> Result<Reply, String> {
             self.asked.borrow_mut().push(url.to_owned());
             Ok(Reply {
-                status: 200,
+                status: if self.limited { 429 } else { 200 },
                 retry_after: None,
                 body: r#"{"syncedLyrics":"[00:01.00]Hello"}"#.to_owned(),
             })
@@ -320,12 +369,52 @@ mod tests {
     fn with_the_setting_off_nothing_is_sent() {
         let sink = Sink::default();
         let mut client = Lrclib::new(Fake::default(), None);
-        assert_eq!(run(&mut client, &job(1, &sink), false), None);
+        assert_eq!(run(&mut client, &job(1, &sink), &|| false), Step::Nothing);
         assert!(client.fetch().asked.borrow().is_empty());
         // On, the same ask is sent and answered.
-        let done = run(&mut client, &job(1, &sink), true).expect("found");
+        let Step::Found(done) = run(&mut client, &job(1, &sink), &|| true) else {
+            panic!("found");
+        };
         assert_eq!(done.lyrics.synced, Some(vec![(1.0, "Hello".to_owned())]));
         assert_eq!(client.fetch().asked.borrow().len(), 1);
+    }
+
+    #[test]
+    fn an_ask_stopped_by_a_rate_limit_waits_for_after_it() {
+        let sink = Sink::default();
+        let fake = Fake {
+            limited: true,
+            ..Fake::default()
+        };
+        let mut client = Lrclib::new(fake, None);
+        assert_eq!(run(&mut client, &job(1, &sink), &|| true), Step::Retry);
+        assert!(client.blocked_until(Instant::now()).is_some());
+        // Put back first in line, unless the tab asked again meanwhile.
+        let queue = Queue::default();
+        queue.push(job(2, &sink));
+        queue.put_back(job(1, &sink));
+        assert_eq!(queue.len(), 2);
+        queue.put_back(job(2, &sink));
+        assert_eq!(queue.len(), 2);
+        // A wait already over does not hold the next ask back.
+        assert_eq!(queue.pop(Some(Instant::now())).tab, 1);
+        assert_eq!(queue.pop(None).tab, 2);
+    }
+
+    #[test]
+    fn the_asks_waiting_are_bounded() {
+        let sink = Sink::default();
+        let queue = Queue::default();
+        for tab in 0..(QUEUE_MAX as TabId + 5) {
+            queue.push(job(tab, &sink));
+        }
+        assert_eq!(queue.len(), QUEUE_MAX);
+        // The oldest went.
+        assert_eq!(queue.pop(None).tab, 5);
+        queue.put_back(job(100, &sink));
+        assert_eq!(queue.len(), QUEUE_MAX);
+        queue.put_back(job(101, &sink));
+        assert_eq!(queue.len(), QUEUE_MAX);
     }
 
     #[test]
@@ -338,11 +427,11 @@ mod tests {
         // The same tab id in another window is another tab.
         queue.push(job(1, &b));
         assert_eq!(queue.len(), 3);
-        assert_eq!(queue.pop().tab, 2);
-        let next = queue.pop();
+        assert_eq!(queue.pop(None).tab, 2);
+        let next = queue.pop(None);
         assert_eq!(next.tab, 1);
         assert!(Arc::ptr_eq(&next.sink, &a));
-        assert!(Arc::ptr_eq(&queue.pop().sink, &b));
+        assert!(Arc::ptr_eq(&queue.pop(None).sink, &b));
     }
 
     #[test]
