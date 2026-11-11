@@ -1,0 +1,21 @@
+[package]
+name = "vuna-audio"
+description = "vuna's music side without a window: tags, covers, lyrics (LRC) and telling spoken audio from music"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+vuna-core.workspace = true
+# Tags and pictures of MP3, MP4/M4A, FLAC, Ogg, Opus, WAV, AIFF and more (MIT or Apache-2.0, pure
+# Rust; its dependencies are MIT, Apache-2.0 or Zlib).
+lofty = "0.22"
+thiserror.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
