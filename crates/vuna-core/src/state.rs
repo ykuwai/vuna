@@ -213,6 +213,9 @@ pub struct TabStatus {
     /// Set for a tab that shows photos instead of a video (`state` is then empty).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photo: Option<PhotoStatus>,
+    /// Set for a tab that plays music or spoken audio (D-083): what its tags say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioStatus>,
     /// The list the tab goes through with next / previous and autoplay, when it was started
     /// from one (a playlist or a search); absent when it follows its folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -220,6 +223,18 @@ pub struct TabStatus {
     /// Where the video plays. Left out of the status for a tab of the strip.
     #[serde(default, skip_serializing_if = "TabHost::is_strip")]
     pub host: TabHost,
+}
+
+/// What a tab playing audio knows of it from the file's tags.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
+    /// Spoken audio (a podcast, an audiobook), which resumes where it stopped.
+    #[serde(default)]
+    pub spoken: bool,
 }
 
 /// What holds the player of a [`TabStatus`].
@@ -320,6 +335,7 @@ mod tests {
             active: true,
             state: PlayerState::default(),
             photo: None,
+            audio: None,
             list: None,
             host: TabHost::Strip,
         };

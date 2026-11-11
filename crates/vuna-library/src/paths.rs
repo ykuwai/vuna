@@ -152,11 +152,17 @@ impl Library {
         })
     }
 
-    /// Every path the library knows a media at (opened or remembered), each once, in no
-    /// particular order. The duplicate finder starts from these (D-069).
+    /// Every path the library knows a video or a photo at (opened or remembered), each once, in
+    /// no particular order. The duplicate finder starts from these (D-069). Songs are not
+    /// among them: audio is a scope of its own (D-083).
     pub fn known_paths(&self) -> Result<Vec<PathBuf>> {
         let conn = self.lock();
-        let mut stmt = conn.prepare("SELECT DISTINCT path FROM media_path").db()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT DISTINCT p.path FROM media_path p JOIN media m ON m.id = p.media
+                 WHERE m.kind IN (0, 1)",
+            )
+            .db()?;
         query_rows(&mut stmt, [], |row| {
             row.get::<_, String>(0).map(PathBuf::from)
         })

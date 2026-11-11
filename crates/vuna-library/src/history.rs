@@ -40,6 +40,20 @@ impl Library {
         self.record_open_as(media, path, title, duration, None, false)
     }
 
+    /// [`Library::remember_details`] for a media of a given kind: a new row gets `kind`, and an
+    /// existing one is changed to it. The app calls it when a song is opened, so the file never
+    /// becomes a video row (`remember_details` makes a new row a video).
+    pub fn remember_details_kind(
+        &self,
+        kind: StoredKind,
+        media: &MediaId,
+        path: &Path,
+        title: &str,
+        duration: Option<f64>,
+    ) -> Result<()> {
+        self.record_open_as(media, path, title, duration, Some(kind), false)
+    }
+
     /// [`Library::record_open`] for a media of a given kind: a new row gets `kind`, and an
     /// existing one is changed to it (a row made by a favorite or a playlist before the path was
     /// known starts as a video). Photos are normally recorded with
@@ -440,7 +454,8 @@ impl Library {
             .prepare_cached(
                 "SELECT p.path, b.updated_at
                  FROM playback b JOIN media_path p ON p.media = b.media
-                 WHERE b.duration > 0 AND b.position >= ?1 * b.duration
+                 JOIN media m ON m.id = b.media
+                 WHERE m.kind = 0 AND b.duration > 0 AND b.position >= ?1 * b.duration
                  ORDER BY b.updated_at DESC, p.seq DESC
                  LIMIT ?2",
             )

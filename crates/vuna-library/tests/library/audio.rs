@@ -385,3 +385,73 @@ fn scans_of_files_that_are_gone_are_pruned() {
     assert_eq!(left.len(), 2);
     assert!(left.contains(&here));
 }
+
+/// A song opened in a tab is an audio row from its first write on, and stays out of every list
+/// of the video pages: the history, search, next-up's finished videos and the duplicate
+/// finder's known paths (D-083).
+#[test]
+fn an_opened_song_stays_out_of_the_video_lists() {
+    let (_dir, lib) = open_temp();
+    let song = id(1);
+    let video = id(2);
+    let photo = id(3);
+    let song_path = Path::new("/m/song.mp3");
+    // The open: details first (not watched yet), then the history once played long enough.
+    lib.remember_details_kind(StoredKind::Audio, &song, song_path, "Song", None)
+        .unwrap();
+    // The later writes name no kind and keep it.
+    lib.remember_details(&song, song_path, "Song", Some(200.0))
+        .unwrap();
+    lib.save_position(&song, 199.0, Some(200.0), true).unwrap();
+    lib.record_open_kind(StoredKind::Audio, &song, song_path, "Song", Some(200.0))
+        .unwrap();
+    lib.record_open(&video, Path::new("/v/clip.mkv"), "Clip", Some(200.0))
+        .unwrap();
+    lib.save_position(&video, 199.0, Some(200.0), true).unwrap();
+    lib.remember_path_kind(StoredKind::Image, &photo, Path::new("/p/a.jpg"))
+        .unwrap();
+
+    assert_eq!(
+        media_of(&lib.history(10, 0).unwrap()),
+        std::slice::from_ref(&video)
+    );
+    assert_eq!(
+        media_of(&lib.search("", 10).unwrap()),
+        std::slice::from_ref(&video)
+    );
+    assert!(media_of(&lib.search("Song", 10).unwrap()).is_empty());
+    let finished: Vec<PathBuf> = lib
+        .finished_paths(0.9, 10)
+        .unwrap()
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect();
+    assert_eq!(finished, [PathBuf::from("/v/clip.mkv")]);
+    let mut known = lib.known_paths().unwrap();
+    known.sort();
+    assert_eq!(
+        known,
+        [PathBuf::from("/p/a.jpg"), PathBuf::from("/v/clip.mkv")]
+    );
+    // The song is still there for the music side.
+    assert_eq!(
+        media_of(&lib.history_kinds(StoredKinds::AUDIO, 10, 0).unwrap()),
+        [song]
+    );
+}
+
+/// A song an older build stored as a video becomes audio again when it is opened.
+#[test]
+fn opening_a_song_repairs_a_video_row() {
+    let (_dir, lib) = open_temp();
+    let song = id(1);
+    let path = Path::new("/m/old.mp3");
+    lib.record_open(&song, path, "Old", Some(100.0)).unwrap();
+    assert_eq!(
+        media_of(&lib.history(10, 0).unwrap()),
+        std::slice::from_ref(&song)
+    );
+    lib.remember_details_kind(StoredKind::Audio, &song, path, "Old", None)
+        .unwrap();
+    assert!(lib.history(10, 0).unwrap().is_empty());
+}
