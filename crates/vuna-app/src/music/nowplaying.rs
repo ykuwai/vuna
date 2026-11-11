@@ -14,7 +14,7 @@ use slint::{ComponentHandle, Model as _, SharedString};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use vuna_audio::mood::LevelSmoother;
 use vuna_core::{SeekTarget, TabId};
@@ -26,6 +26,8 @@ const LYRICS_FRAME: Duration = Duration::from_millis(100);
 const LEVEL_EVERY: Duration = Duration::from_millis(50);
 /// No reading for this long: the picture breathes by itself (`level` -1).
 const LEVEL_GONE: Duration = Duration::from_secs(1);
+/// Above this many synced lines (a long talk), each row is kept plain (`many-lines`).
+const MANY_LINES: usize = 400;
 
 /// What the view shows now, to tell when it must be filled again.
 #[derive(Clone, PartialEq)]
@@ -34,6 +36,8 @@ struct Key {
     path: Option<PathBuf>,
     /// The open has read the song (names, cover, lyrics), or not yet.
     read: bool,
+    /// The open of the file is still going on (see [`fill`]).
+    loading: bool,
 }
 
 /// The clock of the generated picture: seconds of music played (it stops while paused, and a
@@ -90,7 +94,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             .ok()
             .and_then(|i| app.now_playing.times.borrow().get(i).copied());
         if let Some(time) = time {
-            app.seek_to(SeekTarget::Absolute(time.max(0.0)));
+            app.seek_to(SeekTarget::Absolute(line_seek(time, app.duration())));
         }
     });
 }
@@ -110,10 +114,12 @@ pub fn sync(app: &App) {
         state.key.replace(None);
         return;
     }
+    let read = tab.audio.is_some();
     let key = Key {
         tab: tab.id,
         path: tab.path.clone(),
-        read: tab.audio.is_some(),
+        read,
+        loading: !read && tab.opening.is_some(),
     };
     if state.key.borrow().as_ref() != Some(&key) {
         let new_song = state
@@ -121,7 +127,7 @@ pub fn sync(app: &App) {
             .borrow()
             .as_ref()
             .is_none_or(|k| k.tab != key.tab || k.path != key.path);
-        fill(&ui, state, tab, new_song);
+        fill(&ui, state, tab, new_song, key.loading);
         state.key.replace(Some(key));
     }
     let current = tab.state_is_current();
@@ -134,7 +140,7 @@ pub fn sync(app: &App) {
         np.set_playing(playing);
     }
     let synced = np.get_lyrics_kind() == 1;
-    let draws = !np.get_has_cover();
+    let draws = !np.get_has_cover() && !np.get_loading();
     let shown = ui.window().is_visible() && !ui.window().is_minimized();
     match tab
         .player()
@@ -143,7 +149,7 @@ pub fn sync(app: &App) {
         Some(player) => {
             let wanted = Some((tab.id, draws));
             if *state.running.borrow() != wanted || !state.timer.running() {
-                start(&ui, state, player.clone(), draws);
+                start(&ui, state, player, draws);
                 state.running.replace(wanted);
             }
         }
@@ -159,6 +165,18 @@ fn set_current(np: &NowPlaying<'_>, times: &[f64], position: f64) {
     }
 }
 
+/// Where a click on a line that starts at `time` plays from: inside the song (a line timed
+/// past its end, or before 0, would be a seek out of it). `duration` is not finite until mpv
+/// knows it.
+pub fn line_seek(time: f64, duration: f64) -> f64 {
+    let time = time.max(0.0);
+    if duration.is_finite() && duration > 0.0 {
+        time.min(duration)
+    } else {
+        time
+    }
+}
+
 /// The line being sung at `position`: the last one that starts at or before it, -1 before the
 /// first (as `vuna_audio::lrc::line_at`, for the starts alone).
 pub fn line_at(times: &[f64], position: f64) -> i32 {
@@ -170,36 +188,39 @@ pub fn line_at(times: &[f64], position: f64) -> i32 {
 }
 
 /// Puts the song of `tab` into the view: names, cover, lyrics and mood. `new_song` also starts
-/// the picture's clock again (the same song read a moment later keeps it).
-fn fill(ui: &AppWindow, state: &NowPlayingState, tab: &Tab, new_song: bool) {
+/// the picture's clock again (the same song read a moment later keeps it). While `loading` (the
+/// open has not read the song yet) the view is neutral: the file's name, a plain artwork, no
+/// light and no word about lyrics, and nothing of the song before. Nothing here reads or decodes
+/// a file: the open worker did (`track::gather`).
+fn fill(ui: &AppWindow, state: &NowPlayingState, tab: &Tab, new_song: bool, loading: bool) {
     let np = ui.global::<NowPlaying>();
-    let track = tab.audio.as_deref();
+    np.set_loading(loading);
+    let track = tab.audio.as_deref().filter(|_| !loading);
     let stem = tab
         .path
         .as_deref()
-        .and_then(|p| p.file_stem())
-        .map(|s| s.to_string_lossy().into_owned())
+        .map(crate::folder::stem_title)
         .unwrap_or_default();
     let title = track.and_then(|t| t.title.clone()).unwrap_or(stem);
     np.set_title(title.into());
     np.set_artist(text(track.and_then(|t| t.artist.as_deref())));
     np.set_album(text(track.and_then(|t| t.album.as_deref())));
 
-    let cover = track
-        .and_then(|t| t.cover.as_deref())
-        .and_then(|p| slint::Image::load_from_path(p).ok());
+    let cover = track.and_then(|t| t.cover_pixels.as_ref());
     let mood = track.map(|t| t.mood);
-    let tint = match (&cover, mood) {
-        (Some(image), _) => image.to_rgba8().map(|buf| {
-            let (r, g, b) = tint_of(buf.as_slice().iter().map(|p| (p.r, p.g, p.b)));
-            slint::Color::from_rgb_u8(r, g, b)
-        }),
+    let tint = match (cover, mood) {
+        (Some(c), _) => Some(slint::Color::from_rgb_u8(c.tint.0, c.tint.1, c.tint.2)),
         (None, Some(m)) => Some(slint::Color::from_hsva(m.hue, 0.6, 0.85, 1.0)),
         (None, None) => None,
     };
     np.set_tint(tint.unwrap_or(slint::Color::from_argb_u8(0, 0, 0, 0)));
     np.set_has_cover(cover.is_some());
-    np.set_cover(cover.unwrap_or_default());
+    // The pixels are shared, not copied.
+    np.set_cover(
+        cover
+            .map(|c| slint::Image::from_rgba8(c.pixels.clone()))
+            .unwrap_or_default(),
+    );
     if let Some(m) = mood {
         np.set_hue(m.hue);
         np.set_hue2(m.hue2);
@@ -222,6 +243,7 @@ fn fill(ui: &AppWindow, state: &NowPlayingState, tab: &Tab, new_song: bool) {
         },
         None => (0, Vec::new(), Vec::new(), String::new()),
     };
+    np.set_many_lines(lines.len() > MANY_LINES);
     let same_lines = np.get_lines().row_count() == lines.len()
         && np.get_lines().iter().zip(&lines).all(|(a, b)| a == *b);
     if !same_lines {
@@ -231,6 +253,10 @@ fn fill(ui: &AppWindow, state: &NowPlayingState, tab: &Tab, new_song: bool) {
     np.set_lyrics_kind(kind);
     np.set_plain(plain.into());
     state.times.replace(times);
+    // A song without lyrics opens on its artwork, whatever the song before was showing.
+    if track.is_some() && kind == 0 && np.get_lyrics_open() {
+        np.set_lyrics_open(false);
+    }
 
     if new_song {
         let mut clock = state.clock.borrow_mut();
@@ -286,8 +312,13 @@ fn stop(state: &NowPlayingState) {
 
 /// Starts the timer for the song of `player`: the picture (when `draws`) and the line being
 /// sung, from the player's clock and its level readings.
-fn start(ui: &AppWindow, state: &NowPlayingState, player: Arc<vuna_player::Player>, draws: bool) {
+///
+/// The timer keeps its callback after it stops, so the callback holds the player weakly: a tab
+/// that closes or sleeps lets its mpv go on the worker that drops it, not here on the UI thread
+/// at the next start (`tab/sleep.rs`). Each tick holds it only while it reads it.
+fn start(ui: &AppWindow, state: &NowPlayingState, player: &Arc<vuna_player::Player>, draws: bool) {
     let weak = ui.as_weak();
+    let player: Weak<vuna_player::Player> = Arc::downgrade(player);
     let clock = state.clock.clone();
     let times = state.times.clone();
     clock.borrow_mut().last = None;
@@ -296,6 +327,9 @@ fn start(ui: &AppWindow, state: &NowPlayingState, player: Arc<vuna_player::Playe
         .timer
         .start(slint::TimerMode::Repeated, every, move || {
             let Some(ui) = weak.upgrade() else { return };
+            let Some(player) = player.upgrade() else {
+                return;
+            };
             let np = ui.global::<NowPlaying>();
             let (position, moving) = player.clock();
             set_current(&np, &times.borrow(), position);
@@ -332,29 +366,9 @@ fn start(ui: &AppWindow, state: &NowPlayingState, player: Arc<vuna_player::Playe
         });
 }
 
-/// A `file://` URL for `path`, as the system's media controls want the cover: every byte that
-/// is not plain ASCII or a separator written as `%XX` (names in Japanese, spaces).
-pub fn file_url(path: &std::path::Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
-    let mut out = String::from("file://");
-    // A Windows path (C:/x) gets the third slash of file:///C:/x.
-    if !text.starts_with('/') {
-        out.push('/');
-    }
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"/-._~:".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn the_line_being_sung_is_the_last_one_started() {
@@ -367,6 +381,17 @@ mod tests {
         assert_eq!(line_at(&times, 10.0), 2);
         assert_eq!(line_at(&times, 300.0), 3);
         assert_eq!(line_at(&[], 3.0), -1);
+    }
+
+    #[test]
+    fn a_click_on_a_line_stays_inside_the_song() {
+        assert_eq!(line_seek(12.5, 200.0), 12.5);
+        // A line timed past the end (a sidecar made for another cut of the song).
+        assert_eq!(line_seek(250.0, 200.0), 200.0);
+        assert_eq!(line_seek(-1.0, 200.0), 0.0);
+        // The length not known yet.
+        assert_eq!(line_seek(250.0, f64::NAN), 250.0);
+        assert_eq!(line_seek(250.0, 0.0), 250.0);
     }
 
     #[test]
@@ -384,14 +409,5 @@ mod tests {
         let white = tint_of(std::iter::repeat_n((255, 255, 255), 10));
         assert!(white.0 <= 200, "{white:?}");
         assert_eq!(tint_of(std::iter::empty::<(u8, u8, u8)>()), (128, 128, 128));
-    }
-
-    #[test]
-    fn a_cover_path_becomes_a_file_url() {
-        assert_eq!(
-            file_url(Path::new("/Music/a b/カバー.jpg")),
-            "file:///Music/a%20b/%E3%82%AB%E3%83%90%E3%83%BC.jpg"
-        );
-        assert_eq!(file_url(Path::new("/c/x#1.png")), "file:///c/x%231.png");
     }
 }

@@ -56,7 +56,8 @@ impl App {
             return Ok(new);
         }
         // Only a change of case may name what is there already.
-        let same_place = new.to_string_lossy().to_lowercase() == old.to_string_lossy().to_lowercase();
+        let same_place =
+            new.to_string_lossy().to_lowercase() == old.to_string_lossy().to_lowercase();
         if !same_place && std::fs::symlink_metadata(&new).is_ok() {
             return Err(RenameError::Exists);
         }
@@ -77,7 +78,10 @@ impl App {
         }
         if let Some(lib) = &self.library {
             let new_real = crate::folder::canonical(&new);
-            for (from, to) in [(old, new.as_path()), (old_real.as_path(), new_real.as_path())] {
+            for (from, to) in [
+                (old, new.as_path()),
+                (old_real.as_path(), new_real.as_path()),
+            ] {
                 if let Err(e) = lib.rename_folder(from, to) {
                     tracing::warn!("rename_folder: {e}");
                 }
@@ -156,6 +160,7 @@ impl App {
             self.video_edit_after_rename(old, &old_real, old, reopen_editor);
             // Put the stopped tabs back where they were.
             for &(i, position, paused) in &resume {
+                self.tabs[i].sync_audio_view();
                 self.tabs[i].apply(PlayerCommand::Open {
                     path: old.to_path_buf(),
                     start: Some(position),
@@ -170,10 +175,17 @@ impl App {
             let tab = &mut self.tabs[i];
             tab.path = Some(new.clone());
             tab.reset_thumbnails();
-            tab.title_override = new.file_stem().map(|s| s.to_string_lossy().into_owned());
+            tab.title_override = Some(crate::folder::stem_title(&new));
+            // x.mp3 renamed x.mp4 is a video now: what was read of the song goes.
+            if !tab.is_audio() {
+                tab.audio = None;
+            }
         }
         for (i, position, paused) in resume {
             self.tabs[i].mpv_path = Some(new.clone());
+            // The new name may be another kind (x.mp3 to x.mp4): the load's per-file options
+            // follow it.
+            self.tabs[i].sync_audio_view();
             self.tabs[i].apply(PlayerCommand::Open {
                 path: new.clone(),
                 start: Some(position),

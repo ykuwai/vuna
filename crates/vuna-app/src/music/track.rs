@@ -30,6 +30,62 @@ pub struct FoundLyrics {
     pub lyrics: Lyrics,
 }
 
+/// The largest side of a cover as the view holds it: sharp on the largest artwork the view
+/// draws (a 4K window shows it at about 1000 px), and no 3000 px scan kept in memory per tab.
+pub const COVER_MAX: u32 = 1024;
+
+/// A cover decoded on the open worker, for the view to show without reading or decoding
+/// anything on the UI thread: its pixels (at most [`COVER_MAX`] a side) and the light behind it.
+#[derive(Clone)]
+pub struct CoverPixels {
+    pub pixels: slint::SharedPixelBuffer<slint::Rgba8Pixel>,
+    /// See `nowplaying::tint_of`.
+    pub tint: (u8, u8, u8),
+}
+
+impl CoverPixels {
+    /// Decodes and shrinks the picture at `path`; `None` when it cannot be read. Blocking.
+    pub fn decode(path: &Path) -> Option<CoverPixels> {
+        let options = vuna_image::DecodeOptions {
+            max_size: Some((COVER_MAX, COVER_MAX)),
+            prefer_scaled: true,
+            ..Default::default()
+        };
+        let image = vuna_image::decode(path, &options)
+            .map_err(|e| tracing::debug!("cover {}: {e}", path.display()))
+            .ok()?;
+        let (rgba, _) = image.rgba.as_chunks::<4>();
+        let tint = super::nowplaying::tint_of(rgba.iter().map(|&[r, g, b, _]| (r, g, b)));
+        let pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+            &image.rgba,
+            image.width,
+            image.height,
+        );
+        Some(CoverPixels { pixels, tint })
+    }
+}
+
+impl std::fmt::Debug for CoverPixels {
+    /// The size, not megabytes of pixels.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "CoverPixels({}x{})",
+            self.pixels.width(),
+            self.pixels.height()
+        )
+    }
+}
+
+impl PartialEq for CoverPixels {
+    fn eq(&self, other: &Self) -> bool {
+        self.tint == other.tint
+            && self.pixels.width() == other.pixels.width()
+            && self.pixels.height() == other.pixels.height()
+            && self.pixels.as_bytes() == other.pixels.as_bytes()
+    }
+}
+
 /// One song, as the now-playing view shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Track {
@@ -39,8 +95,12 @@ pub struct Track {
     pub album: Option<String>,
     /// A podcast, an audiobook: it resumes where it stopped.
     pub spoken: bool,
-    /// The picture to show: the song's own cover (from the cache) or its folder's.
+    /// The picture to show: the song's own cover (from the cache) or its folder's. The system's
+    /// media controls take it by its path.
     pub cover: Option<PathBuf>,
+    /// That picture decoded, for the view; `None` when there is none or it cannot be read
+    /// (then the view draws the generated picture).
+    pub cover_pixels: Option<CoverPixels>,
     pub lyrics: Option<FoundLyrics>,
     /// The generated picture's look, when there is no cover.
     pub mood: Mood,
@@ -135,12 +195,10 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
         Some(media) => super::covers::cover_for(media, path),
         None => path.parent().and_then(vuna_audio::cover::find_folder_cover),
     };
+    let cover_pixels = cover.as_deref().and_then(CoverPixels::decode);
     let clean = |s: Option<String>| s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
     let (title, artist, album) = (clean(title), clean(artist), clean(album));
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let stem = crate::folder::stem_title(path);
     let mood = Mood::from_tags(
         title.as_deref().unwrap_or(&stem),
         artist.as_deref().unwrap_or(""),
@@ -156,6 +214,7 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
         album,
         spoken,
         cover,
+        cover_pixels,
         mood,
     }
 }
@@ -199,6 +258,31 @@ mod tests {
         std::fs::remove_file(tmp.path().join("song.lrc")).unwrap();
         assert_eq!(local_lyrics(&song, None), None);
         assert_eq!(local_lyrics(&song, Some("  \n ")), None);
+    }
+
+    /// The folder's cover is decoded on the worker, shrunk for the view, with its light.
+    #[test]
+    fn a_cover_is_decoded_and_shrunk_off_the_ui_thread() {
+        let tmp = tempfile::tempdir().unwrap();
+        let song = tmp.path().join("song.mp3");
+        std::fs::write(&song, b"not audio").unwrap();
+        let (w, h) = (2000u32, 1500u32);
+        let mut px = image::RgbaImage::new(w, h);
+        for p in px.pixels_mut() {
+            *p = image::Rgba([200, 20, 20, 255]);
+        }
+        px.save(tmp.path().join("cover.png")).unwrap();
+        let track = gather(None, None, &song);
+        assert_eq!(track.cover, Some(tmp.path().join("cover.png")));
+        let cover = track.cover_pixels.expect("decoded");
+        assert_eq!(cover.pixels.width(), COVER_MAX);
+        assert_eq!(cover.pixels.height(), COVER_MAX * h / w);
+        let (r, g, b) = cover.tint;
+        assert!(r > g + 40 && r > b + 40, "{:?}", cover.tint);
+        assert!(format!("{cover:?}").len() < 40);
+        // A cover that is not a picture: none, and the view draws its own.
+        std::fs::write(tmp.path().join("cover.png"), b"junk").unwrap();
+        assert_eq!(gather(None, None, &song).cover_pixels, None);
     }
 
     #[test]
