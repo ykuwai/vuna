@@ -324,6 +324,9 @@ pub struct App {
     /// Thumbnails, durations and progress for the "same folder" list, by file.
     pub(crate) sibling_thumbs:
         Arc<Mutex<std::collections::HashMap<PathBuf, crate::home::VideoEntry>>>,
+    /// The entries of `sibling_thumbs` that songs played from the Music page put there (see
+    /// `play_songs`): let go again once no tab's list and not the queue holds them.
+    song_entries: std::collections::HashSet<PathBuf>,
     /// The folder listing is in an order the user gave by dragging (D-060).
     folder_custom: Arc<AtomicBool>,
     /// The file for which the folder was last re-listed (see `refresh_folder`).
@@ -468,6 +471,7 @@ impl App {
             folder_relisted_for: None,
             folder_kept: Arc::default(),
             sibling_thumbs: Arc::default(),
+            song_entries: Default::default(),
             tree_expanded: Default::default(),
             tree_kinds: std::cell::Cell::new(crate::folder::MediaKinds::VIDEO),
             photo_thumbs: {

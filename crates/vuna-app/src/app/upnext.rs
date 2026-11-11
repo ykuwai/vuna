@@ -11,6 +11,8 @@ use crate::sync::MutexExt;
 use crate::tab::{ListSource, PlaylistContext};
 use crate::upnext;
 use slint::ComponentHandle;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +24,22 @@ const SONGS_AFTER: usize = 1500;
 /// The part of a list of `len` songs a tab keeps when song `start` is played from it.
 fn song_window(len: usize, start: usize) -> Option<Range<usize>> {
     (start < len).then(|| start.saturating_sub(SONGS_BEFORE)..(start + SONGS_AFTER).min(len))
+}
+
+/// Takes out of `known` the entries `play_songs` put there (`ours`) that `keep` does not hold.
+/// The others (a video's picture, a queued file's entry) are not touched.
+fn let_go_songs(
+    known: &mut HashMap<PathBuf, crate::home::VideoEntry>,
+    ours: &mut HashSet<PathBuf>,
+    keep: &HashSet<&Path>,
+) {
+    ours.retain(|p| {
+        if keep.contains(p.as_path()) {
+            return true;
+        }
+        known.remove(p);
+        false
+    });
 }
 
 impl App {
@@ -144,13 +162,28 @@ impl App {
         let first = songs[start].0.clone();
         let list: Vec<PathBuf> = songs[range.clone()].iter().map(|s| s.0.clone()).collect();
         {
+            // The songs of lists played before that no tab and not the queue holds any more
+            // are let go, so playing from a big library again and again does not pile them up.
+            let keep: HashSet<&Path> = list
+                .iter()
+                .chain(
+                    self.tabs
+                        .iter()
+                        .filter_map(|t| t.context.as_ref())
+                        .flat_map(|c| &c.paths),
+                )
+                .chain(&self.queue)
+                .map(PathBuf::as_path)
+                .collect();
             let mut known = self.sibling_thumbs.locked();
+            let_go_songs(&mut known, &mut self.song_entries, &keep);
             for (path, length) in &songs[range] {
-                known.entry(path.clone()).or_insert_with(|| {
+                if let Entry::Vacant(v) = known.entry(path.clone()) {
                     let mut e = crate::home::VideoEntry::bare(path);
                     e.duration = *length;
-                    e
-                });
+                    v.insert(e);
+                    self.song_entries.insert(path.clone());
+                }
             }
         }
         self.stop_preview();
@@ -199,5 +232,24 @@ mod tests {
         assert_eq!(song_window(0, 0), None);
         assert_eq!(song_window(10_000, 5_000), Some(4_800..6_500));
         assert_eq!(song_window(10_000, 9_999), Some(9_799..10_000));
+    }
+
+    #[test]
+    fn songs_no_list_holds_are_let_go_and_other_entries_kept() {
+        let p = |s: &str| PathBuf::from(s);
+        let mut known: HashMap<PathBuf, crate::home::VideoEntry> =
+            ["/m/a.mp3", "/m/b.mp3", "/v/clip.mp4"]
+                .into_iter()
+                .map(|s| (p(s), crate::home::VideoEntry::bare(&p(s))))
+                .collect();
+        let mut ours: HashSet<PathBuf> = [p("/m/a.mp3"), p("/m/b.mp3")].into();
+        let b = p("/m/b.mp3");
+        let keep: HashSet<&Path> = [b.as_path()].into();
+        let_go_songs(&mut known, &mut ours, &keep);
+        assert_eq!(ours, [p("/m/b.mp3")].into());
+        assert!(!known.contains_key(&p("/m/a.mp3")));
+        assert!(known.contains_key(&p("/m/b.mp3")));
+        // A video's entry was never the songs' to let go.
+        assert!(known.contains_key(&p("/v/clip.mp4")));
     }
 }
