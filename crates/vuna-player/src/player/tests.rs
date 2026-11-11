@@ -576,6 +576,20 @@ fn an_audio_view_measures_the_level_and_leaves_the_next_video_alone() {
     assert_eq!(display, "no");
     let af: String = player.mpv().get_property("af").unwrap();
     assert!(af.contains("vunalevel"), "{af}");
+    // The overall RMS level is there in the plain form of the filter (no FFmpeg 4.4 options).
+    assert!(text.contains("lavfi.astats.Overall.RMS_level"), "{text}");
+    // The video editor's filters keep the meter (last), and taking them off leaves it.
+    player.set_audio_filter("volume=0.5");
+    assert!(wait_until(|| {
+        let af: String = player.mpv().get_property("af").unwrap_or_default();
+        af.contains("volume") && af.contains("vunalevel")
+    }));
+    player.set_audio_filter("");
+    assert!(wait_until(|| {
+        let af: String = player.mpv().get_property("af").unwrap_or_default();
+        !af.contains("volume") && af.contains("vunalevel")
+    }));
+    assert!(wait_until(|| player.audio_level_text().is_some()));
 
     player.set_audio_view(false);
     open(&player, CLIP, None);
@@ -591,4 +605,56 @@ fn an_audio_view_measures_the_level_and_leaves_the_next_video_alone() {
     let display: String = player.mpv().get_property("audio-display").unwrap();
     assert_ne!(display, "no");
     assert_eq!(player.audio_level_text(), None);
+}
+
+/// A level meter whose filter fails (an option an older FFmpeg does not know) would leave the
+/// song silent, or not playing at all: the file is loaded again without it and plays.
+#[test]
+fn a_meter_that_fails_is_dropped_and_the_song_plays() {
+    if !lavfi_plays() {
+        return;
+    }
+    let player = crate::test_support::headless(true);
+    player.set_test_meter("@vunalevel:lavfi=[astats=metadata=1:no_such_option=1]");
+    player.set_audio_view(true);
+    open(&player, TONE, None);
+    assert!(
+        wait_for(&player, |st| {
+            st.position > 0.3
+                && st
+                    .media
+                    .as_ref()
+                    .is_some_and(|m| m.path.to_string_lossy() == TONE)
+        }),
+        "the song did not play"
+    );
+    assert_eq!(player.load_failure(), None);
+    let af: String = player.mpv().get_property("af").unwrap();
+    assert!(!af.contains("vunalevel"), "{af}");
+    let aid: String = player.mpv().get_property("aid").unwrap();
+    assert_ne!(aid, "no");
+    assert_eq!(player.audio_level_text(), None);
+}
+
+#[test]
+fn the_meter_stays_last_in_the_editors_chain() {
+    assert_eq!(audio_filter_chain("volume=2", false), "volume=2");
+    assert_eq!(audio_filter_chain("", false), "");
+    assert_eq!(audio_filter_chain("", true), level_filter());
+    assert_eq!(
+        audio_filter_chain("volume=2", true),
+        format!("volume=2,{}", level_filter())
+    );
+}
+
+#[test]
+fn a_meter_broke_the_sound_only_when_the_file_has_some() {
+    let with_audio = r#"[{"id":1,"type":"video"},{"id":1,"type":"audio"}]"#;
+    let silent = r#"[{"id":1,"type":"video"}]"#;
+    assert!(meter_broke_audio("no", with_audio, true));
+    // The load asked for no sound; a silent video; a file playing its sound.
+    assert!(!meter_broke_audio("no", with_audio, false));
+    assert!(!meter_broke_audio("no", silent, true));
+    assert!(!meter_broke_audio("1", with_audio, true));
+    assert!(!meter_broke_audio("auto", with_audio, true));
 }

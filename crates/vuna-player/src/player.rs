@@ -61,12 +61,48 @@ const LEVEL_PROPERTY: &str = "af-metadata/vunalevel";
 /// A reading older than this is no reading (paused, seeking, or the filter is gone).
 const LEVEL_FRESH: Duration = Duration::from_millis(600);
 
-/// The audio filter of an audio tab: RMS level, from scratch every window of sound, written into
-/// the filter's metadata (read back through [`LEVEL_PROPERTY`]).
+/// The audio filter of an audio tab: the sound's statistics, from scratch every window of
+/// sound, written into the filter's metadata (read back through [`LEVEL_PROPERTY`]; the app
+/// takes `lavfi.astats.Overall.RMS_level` from it).
+///
+/// Only the two options every FFmpeg mpv runs on has (`measure_perchannel` and
+/// `measure_overall`, which would keep the metadata small, need FFmpeg 4.4): an option the
+/// libavfilter does not know fails the filter, and mpv then plays the file without sound. Should
+/// the filter fail all the same, the file is loaded again without it (see [`MeterRetry`]).
 fn level_filter() -> String {
-    format!(
-        "@{LEVEL_LABEL}:lavfi=[astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level]"
-    )
+    format!("@{LEVEL_LABEL}:lavfi=[astats=metadata=1:reset=1]")
+}
+
+/// The `af` chain to set when the app asks for `filters` (the video editor's): with the level
+/// meter last while the files are an audio view, so the editor's filters do not stop it and it
+/// measures what is heard.
+fn audio_filter_chain(filters: &str, audio_view: bool) -> String {
+    match (filters.trim().is_empty(), audio_view) {
+        (_, false) => filters.to_owned(),
+        (true, true) => level_filter(),
+        (false, true) => format!("{filters},{}", level_filter()),
+    }
+}
+
+/// A load with the level meter, kept until mpv says how it went: should the meter's filter fail
+/// (mpv then turns the sound off, or ends a file that has nothing else), the file is loaded
+/// again the same way without it. Taken by the first answer, so it is tried once.
+#[derive(Debug, Clone, PartialEq)]
+struct MeterRetry {
+    /// The file, as given to `loadfile`.
+    path: String,
+    /// The per-file options of the load, without the meter.
+    options: String,
+    /// The load did not ask for the sound to be off.
+    wants_audio: bool,
+}
+
+/// Whether the meter's filter took the sound of a file that loaded: mpv deselected the audio
+/// (`aid` is `no`) of a file that has an audio track, and the load had not asked for that.
+fn meter_broke_audio(aid: &str, track_list: &str, wants_audio: bool) -> bool {
+    wants_audio
+        && matches!(aid.trim(), "no" | "false")
+        && track_list.replace(' ', "").contains("\"type\":\"audio\"")
 }
 
 /// `value` as one of mpv's per-file options, whatever characters it holds: mpv's `%len%`
@@ -137,6 +173,11 @@ struct Shared {
     audio_view: AtomicBool,
     /// The last loudness reading (the filter's metadata as text) and when it came.
     level: Mutex<Option<(String, Instant)>>,
+    /// The load in flight has the level meter: how to load it again without, see [`MeterRetry`].
+    meter_retry: Mutex<Option<MeterRetry>>,
+    /// Tests: the meter's filter to use instead of [`level_filter`] (one that fails).
+    #[cfg(test)]
+    test_meter: Mutex<Option<String>>,
     on_change: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -241,6 +282,9 @@ impl Player {
             sync: Mutex::new(SyncInfo::default()),
             audio_view: AtomicBool::new(false),
             level: Mutex::new(None),
+            meter_retry: Mutex::new(None),
+            #[cfg(test)]
+            test_meter: Mutex::new(None),
             on_change: Box::new(on_change),
         });
 
@@ -807,8 +851,13 @@ impl Player {
     /// Sets mpv's audio filter chain (`af`), in mpv's own syntax; empty takes it off. For the
     /// video editor, which turns a part of the edited sound up or down while its volume slider
     /// moves, before the sound is made again.
+    ///
+    /// While the files are an audio view (D-083) the level meter stays at the end of the chain,
+    /// so the editor opened on a song does not stop the picture following the sound. Set during
+    /// the file, `af` is put back as the file found it when it ends, like the per-file meter.
     pub fn set_audio_filter(&self, filters: &str) {
-        if let Err(e) = self.set_async("af", filters) {
+        let chain = audio_filter_chain(filters, self.shared.audio_view.load(Ordering::SeqCst));
+        if let Err(e) = self.set_async("af", chain) {
             tracing::warn!("audio filter not set: {e}");
         }
     }
@@ -873,10 +922,17 @@ impl Player {
         if let Some(s) = how.subtitle {
             options.push(format!("sid={}", track(s)));
         }
+        let mut retry = None;
         if self.shared.audio_view.load(Ordering::SeqCst) {
             options.push("audio-display=no".to_owned());
-            options.push(quoted_option("af", &level_filter()));
+            retry = Some(MeterRetry {
+                path: path.to_owned(),
+                options: options.join(","),
+                wants_audio: how.audio != Some(None),
+            });
+            options.push(quoted_option("af", &self.meter_filter()));
         }
+        *lock(&self.shared.meter_retry) = retry;
         if !options.is_empty() {
             let options = options.join(",");
             match self.command_named_async(&[
@@ -901,17 +957,22 @@ impl Player {
     /// mpv to run it. Unlike [`Player::command_async`], a command mpv cannot parse (an unknown
     /// argument name, say) is an error.
     fn command_named_async(&self, args: &[(&str, &str)]) -> Result<(), String> {
-        let mut map = crate::ffi::StrNodeList::map(args)?;
-        // SAFETY: valid handle; the node and everything it points to live until the call
-        // returns, and mpv parses it into its own command before returning (it neither keeps nor
-        // frees our memory).
-        let err = unsafe {
-            crate::mpv::sys::mpv_command_node_async(self.commands.ctx(), 0, map.as_mut_ptr())
-        };
-        if err < 0 {
-            return Err(format!("{} ({err})", crate::mpv::error_str(err)));
+        send_named_async(&self.commands, args)
+    }
+
+    /// Tests: the loads from now on put `filter` on as the level meter.
+    #[cfg(test)]
+    pub(crate) fn set_test_meter(&self, filter: &str) {
+        *lock(&self.shared.test_meter) = Some(filter.to_owned());
+    }
+
+    /// The level meter's filter, as loads put it on an audio view.
+    fn meter_filter(&self) -> String {
+        #[cfg(test)]
+        if let Some(broken) = lock(&self.shared.test_meter).clone() {
+            return broken;
         }
-        Ok(())
+        level_filter()
     }
 
     fn select(&self, kind: TrackKind, sel: TrackSelection) -> crate::mpv::Result<()> {
@@ -1049,6 +1110,42 @@ fn issue_step(mpv: &Mpv, shared: &Shared, step: Step) -> crate::mpv::Result<()> 
     result
 }
 
+/// [`Player::command_named_async`] on any handle of the core.
+fn send_named_async(mpv: &Mpv, args: &[(&str, &str)]) -> Result<(), String> {
+    let mut map = crate::ffi::StrNodeList::map(args)?;
+    // SAFETY: valid handle; the node and everything it points to live until the call returns,
+    // and mpv parses it into its own command before returning (it neither keeps nor frees our
+    // memory).
+    let err = unsafe { crate::mpv::sys::mpv_command_node_async(mpv.ctx(), 0, map.as_mut_ptr()) };
+    if err < 0 {
+        return Err(format!("{} ({err})", crate::mpv::error_str(err)));
+    }
+    Ok(())
+}
+
+/// Loads the file of `retry` again without the level meter (see [`MeterRetry`]).
+fn load_without_meter(mpv: &Mpv, retry: &MeterRetry) -> bool {
+    tracing::warn!(
+        "the level meter of {} failed; loading it again without",
+        retry.path
+    );
+    let mut args = vec![
+        ("name", "loadfile"),
+        ("url", retry.path.as_str()),
+        ("flags", "replace"),
+    ];
+    if !retry.options.is_empty() {
+        args.push(("options", retry.options.as_str()));
+    }
+    match send_named_async(mpv, &args) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("loadfile without the meter failed: {e}");
+            false
+        }
+    }
+}
+
 /// Runs `f` on the step queue and sends what it returns.
 fn run_steps(mpv: &Mpv, shared: &Shared, f: impl FnOnce(&mut StepQueue, Instant) -> Option<Step>) {
     let next = f(&mut lock(&shared.steps), Instant::now());
@@ -1118,6 +1215,8 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 true
             }
             Ok(Event::StartFile) => {
+                // A reading of the file before is not one of this file.
+                lock(&shared.level).take();
                 {
                     let mut load = shared.load();
                     load.loading = true;
@@ -1137,6 +1236,19 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 false
             }
             Ok(Event::FileLoaded) => {
+                // The meter's filter failed and mpv went on without the sound: again without it.
+                let retry = lock(&shared.meter_retry).take();
+                if let Some(retry) = retry {
+                    let aid = client.get_property::<String>("aid").unwrap_or_default();
+                    let tracks = client
+                        .get_property::<String>("track-list")
+                        .unwrap_or_default();
+                    if meter_broke_audio(&aid, &tracks, retry.wants_audio)
+                        && load_without_meter(client, &retry)
+                    {
+                        continue;
+                    }
+                }
                 {
                     let mut load = shared.load();
                     load.loading = false;
@@ -1151,6 +1263,16 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 tracing::debug!("mpv event error: {e}");
                 // The only error event that comes between a file starting and loading is the
                 // end of a file that could not be opened.
+                // A file with nothing but the sound ends at once when the meter's filter fails:
+                // again without it, and no failure to report.
+                if matches!(e, crate::mpv::Error::Raw(_)) && shared.load().loading {
+                    let retry = lock(&shared.meter_retry).take();
+                    if let Some(retry) = retry
+                        && load_without_meter(client, &retry)
+                    {
+                        continue;
+                    }
+                }
                 let mut load = shared.load();
                 match (e, load.loading) {
                     (crate::mpv::Error::Raw(code), true) => {
