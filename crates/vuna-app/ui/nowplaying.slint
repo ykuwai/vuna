@@ -127,6 +127,18 @@ export component LyricsPanel inherits Rectangle {
     out property <length> scroll: flick.content-y;
     // Until then the view does not follow the song: the user scrolled the lines.
     property <duration> held-until: 0ms;
+    // Bumped once just after the panel is made and laid out: a panel that opens in the middle
+    // of a song (the Lyrics chip, a resize across the wide layout, the tab coming back) goes
+    // to the line already being sung, which no `changed` reports.
+    property <int> laid-out;
+    Timer {
+        interval: 30ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.laid-out += 1;
+        }
+    }
 
     // Brings the line at `y` (`h` high, in the list's coordinates) to the anchor, inside the
     // list's bounds.
@@ -162,6 +174,12 @@ export component LyricsPanel inherits Rectangle {
             spacing: 2px;
             for line[i] in NowPlaying.lines: row := Rectangle {
                 property <bool> now: i == NowPlaying.current;
+                property <int> laid-out: root.laid-out;
+                changed laid-out => {
+                    if self.now {
+                        root.follow(self.y, self.height);
+                    }
+                }
                 changed now => {
                     if self.now {
                         root.follow(self.y, self.height);

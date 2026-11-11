@@ -246,12 +246,11 @@ fn text(s: Option<&str>) -> SharedString {
 
 /// A light for behind the cover: the mean colour of its pixels, the colourful ones counting
 /// more (a cover of grey with a red title gives a red glow), pushed to a usable brightness.
-pub fn tint_of(pixels: impl Iterator<Item = (u8, u8, u8)>) -> (u8, u8, u8) {
+pub fn tint_of(pixels: impl ExactSizeIterator<Item = (u8, u8, u8)>) -> (u8, u8, u8) {
     let (mut sum, mut weight) = ([0f64; 3], 0f64);
     // Every pixel would be wasted work on a large cover: a few thousand are plenty.
-    let pixels: Vec<(u8, u8, u8)> = pixels.collect();
     let step = (pixels.len() / 4096).max(1);
-    for &(r, g, b) in pixels.iter().step_by(step) {
+    for (r, g, b) in pixels.step_by(step) {
         let (max, min) = (r.max(g).max(b), r.min(g).min(b));
         let chroma = f64::from(max - min) / 255.0;
         let w = 0.05 + chroma * chroma * 4.0;
@@ -384,7 +383,7 @@ mod tests {
         assert!(dark.2 >= 100, "{dark:?}");
         let white = tint_of(std::iter::repeat_n((255, 255, 255), 10));
         assert!(white.0 <= 200, "{white:?}");
-        assert_eq!(tint_of(std::iter::empty()), (128, 128, 128));
+        assert_eq!(tint_of(std::iter::empty::<(u8, u8, u8)>()), (128, 128, 128));
     }
 
     #[test]

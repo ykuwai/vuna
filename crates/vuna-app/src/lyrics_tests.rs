@@ -67,6 +67,23 @@ pub(crate) fn the_line_being_sung_is_kept_in_view() {
     // Back to the start (a seek): the list follows.
     assert_eq!(scroll_at(&h, 0), 0.0);
 
+    // A panel made while a line is being sung (the Lyrics chip, a resize, the tab coming back)
+    // opens at that line, not at the top.
+    let again = Harness::new().unwrap();
+    let np2 = again.global::<NowPlaying>();
+    let lines: Vec<SharedString> = (0..40).map(|i| format!("Line {i}").into()).collect();
+    np2.set_lines(ModelRc::new(VecModel::from(lines)));
+    np2.set_lyrics_kind(1);
+    np2.set_current(20);
+    again.show().unwrap();
+    settle();
+    assert!(
+        (again.get_scroll() - twenty).abs() < 1.0,
+        "{} {twenty}",
+        again.get_scroll()
+    );
+    drop(again);
+
     // A click on a line asks for that line.
     let asked = Rc::new(Cell::new(-1));
     let seen = asked.clone();
