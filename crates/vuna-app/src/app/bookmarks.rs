@@ -63,7 +63,19 @@ impl App {
                         && vuna_core::watched::counts(position, Some(duration), st.eof)
                         && let Some(media) = st.media.as_ref()
                     {
-                        match lib.record_open(&id, &media.path, &media.title, Some(duration)) {
+                        // A song enters the history as audio, which the video pages never list.
+                        let recorded = if tab.is_audio() {
+                            lib.record_open_kind(
+                                vuna_library::StoredKind::Audio,
+                                &id,
+                                &media.path,
+                                &media.title,
+                                Some(duration),
+                            )
+                        } else {
+                            lib.record_open(&id, &media.path, &media.title, Some(duration))
+                        };
+                        match recorded {
                             Ok(()) => tab.in_history = true,
                             Err(e) => tracing::warn!("record_open: {e}"),
                         }
@@ -84,7 +96,8 @@ impl App {
         let (Some(path), Some(_)) = (tab.path.clone(), tab.media.clone()) else {
             return;
         };
-        if tab.scenes.is_some() || tab.scenes_done {
+        // A song has no scenes to make chapters of.
+        if tab.scenes.is_some() || tab.scenes_done || tab.is_audio() {
             return;
         }
         let events: Arc<Mutex<Vec<vuna_player::SceneEvent>>> = Arc::default();

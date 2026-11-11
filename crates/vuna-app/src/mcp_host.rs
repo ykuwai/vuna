@@ -347,6 +347,7 @@ impl App {
             active: true,
             state,
             photo: None,
+            audio: None,
             list: None,
             host: TabHost::Overlay,
         })
@@ -518,6 +519,7 @@ mod tests {
                 window: 0,
                 active: video_in_front,
                 photo: None,
+                audio: None,
                 list: None,
                 host: vuna_core::TabHost::Strip,
                 state: PlayerState::default(),

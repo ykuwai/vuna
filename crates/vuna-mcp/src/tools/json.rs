@@ -90,6 +90,17 @@ pub(super) fn tab_json(tab: &TabStatus) -> Value {
         "subtitle_tracks": tracks(TrackKind::Subtitle),
         "chapters": s.chapters.iter().map(chapter_json).collect::<Vec<_>>(),
     });
+    // Music or spoken audio (D-083): the same fields, the kind, and what the tags say.
+    if let Some(audio) = &tab.audio {
+        video["kind"] = json!("audio");
+        if let Some(artist) = &audio.artist {
+            video["artist"] = json!(artist);
+        }
+        if let Some(album) = &audio.album {
+            video["album"] = json!(album);
+        }
+        video["spoken"] = json!(audio.spoken);
+    }
     // A video playing over a page is no tab of the strip; its id still names it for commands.
     if tab.host == TabHost::Overlay {
         video["host"] = json!("overlay");
@@ -167,6 +178,7 @@ mod tests {
                 video: false,
                 slideshow: None,
             }),
+            audio: None,
             list: None,
             host: vuna_core::TabHost::Strip,
         };
@@ -263,6 +275,33 @@ mod tests {
     }
 
     #[test]
+    fn an_audio_tab_says_so_with_its_artist_and_album() {
+        let mut tab = TabStatus {
+            tab: 3,
+            window: 1,
+            active: true,
+            state: PlayerState::default(),
+            photo: None,
+            audio: Some(vuna_core::AudioStatus {
+                artist: Some("Band".into()),
+                album: None,
+                spoken: false,
+            }),
+            list: None,
+            host: TabHost::Strip,
+        };
+        let json = tab_json(&tab);
+        assert_eq!(json["kind"], "audio");
+        assert_eq!(json["artist"], "Band");
+        assert!(json.get("album").is_none());
+        assert_eq!(json["spoken"], false);
+        assert!(json.get("position").is_some(), "the player's fields stay");
+        tab.audio = None;
+        assert_eq!(tab_json(&tab)["kind"], "video");
+        assert!(tab_json(&tab).get("artist").is_none());
+    }
+
+    #[test]
     fn a_video_over_a_page_says_where_it_plays() {
         let mut tab = TabStatus {
             tab: 9,
@@ -270,6 +309,7 @@ mod tests {
             active: true,
             state: PlayerState::default(),
             photo: None,
+            audio: None,
             list: None,
             host: TabHost::Strip,
         };
@@ -290,6 +330,7 @@ mod tests {
             active: true,
             state: PlayerState::default(),
             photo: None,
+            audio: None,
             list: None,
             host: vuna_core::TabHost::Strip,
         };

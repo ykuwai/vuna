@@ -1,0 +1,460 @@
+// MusicVisual: a generated picture shown where a song or podcast has no cover. It follows the
+// loudness (`level`) and the mood (`hue`, `hue2`, `energy`, `style`, from vuna's mood module).
+//
+// Every motion is a function of `time` and `level`, which Rust sets from a timer (≤ 30 fps);
+// nothing here animates on its own, so a paused or hidden visual costs nothing. Only
+// Rectangles (solid, linear and radial gradients, border-radius), Paths and opacity are used:
+// the primitives that femtovg and the software renderer both draw. No element rotation (the
+// software renderer cannot), no blur or drop shadow (same), and Paths are filled and stroked
+// with plain colours (the software renderer draws a gradient on a Path as its first colour).
+
+// What every style gets from the root: the shared vocabulary of the visual.
+struct Scene {
+    time: float,
+    // The loudness to draw, 0..1: the smoothed level, or a slow breath when none is available.
+    lv: float,
+    energy: float,
+    hue: float,
+    hue2: float,
+    // The hue halfway between the two, the short way round.
+    mid: float,
+    // Three seed fractions, 0..1, that place and phase things so two albums never look alike.
+    s1: float,
+    s2: float,
+    s3: float,
+    dark: bool,
+    // 1 while playing, lower while paused: everything luminous dims by it.
+    live: float,
+}
+
+// Colour helpers shared by the styles.
+global Tone {
+    pure public function col(h: float, s: float, v: float, a: float) -> color {
+        return Colors.hsv(mod(h + 720, 360), clamp(s, 0, 1), clamp(v, 0, 1), clamp(a, 0, 1));
+    }
+    // A luminous tone of hue `h` for the theme: bright on dark, deeper on light.
+    pure public function glow(sc: Scene, h: float, a: float) -> color {
+        return sc.dark
+            ? Tone.col(h, 0.58 + 0.2 * sc.energy, 0.96, a)
+            : Tone.col(h, 0.6 + 0.15 * sc.energy, 0.84, a);
+    }
+    // A pale, almost white light of hue `h`: the heart of a glow.
+    pure public function light(sc: Scene, h: float, a: float) -> color {
+        return sc.dark ? Tone.col(h, 0.22, 1, a) : Tone.col(h, 0.3, 0.95, a);
+    }
+    // The page behind everything: the hue barely there, near the app's background.
+    pure public function ground(sc: Scene, h: float, k: float) -> color {
+        return sc.dark
+            ? Tone.col(h, 0.32, 0.075 + 0.045 * k, 1)
+            : Tone.col(h, 0.07 + 0.04 * k, 0.985 - 0.035 * k, 1);
+    }
+    // A hue `t` of the way from the first to the second, the short way round.
+    pure public function between(sc: Scene, t: float) -> float {
+        return sc.hue + (mod(sc.hue2 - sc.hue + 540, 360) - 180) * t;
+    }
+}
+
+// The background every style shares: a soft diagonal field of the two hues, with a vignette.
+component Ground inherits Rectangle {
+    in property <Scene> sc;
+    background: @linear-gradient(160deg, Tone.ground(root.sc, root.sc.hue, 1) 0%, Tone.ground(root.sc, root.sc.hue2, 0) 100%);
+    Rectangle {
+        background: @radial-gradient(circle, transparent 45%, (root.sc.dark ? #000000 : #1a1a2a).with-alpha(root.sc.dark ? 0.45 : 0.06) 100%);
+    }
+}
+
+// A soft disc of light: a square with a radial falloff that reaches clear before the edge.
+component Blob inherits Rectangle {
+    in property <color> tone;
+    in property <float> cx;
+    in property <float> cy;
+    in property <float> d;
+    x: root.cx * 1px - root.width / 2;
+    y: root.cy * 1px - root.height / 2;
+    width: root.d * 1px;
+    height: root.d * 1px;
+    background: @radial-gradient(circle, root.tone 0%, root.tone.with-alpha(root.tone.alpha / 255 * 0.55) 28%, root.tone.with-alpha(0) 68%);
+}
+
+// ---- 0 Aurora: slow clouds of colour that breathe with the loudness ----
+// Pop, hip hop, ambient, soundtracks and unknown music.
+component Aurora inherits Rectangle {
+    in property <Scene> sc;
+    property <float> w: root.width / 1px;
+    property <float> h: root.height / 1px;
+    property <float> u: min(root.w, root.h);
+    property <float> rate: 0.7 + 0.6 * root.sc.energy;
+    property <float> a: (root.sc.dark ? 0.62 : 0.72) * root.sc.live;
+
+    pure function px(i: int) -> float {
+        return root.w * (0.5 + 0.27 * sin((root.sc.time * root.rate * (0.011 + 0.004 * i) + root.sc.s1 + i * 0.37) * 1turn)
+            + 0.08 * sin((root.sc.time * root.rate * 0.021 + root.sc.s2 * 3 + i * 0.61) * 1turn));
+    }
+    pure function py(i: int) -> float {
+        return root.h * (0.5 + 0.25 * cos((root.sc.time * root.rate * (0.013 + 0.003 * i) + root.sc.s2 + i * 0.29) * 1turn)
+            + 0.07 * sin((root.sc.time * root.rate * 0.017 + root.sc.s3 * 2 + i * 0.83) * 1turn));
+    }
+    // Each cloud swells with the level; the odd ones a touch later so the breath rolls through.
+    pure function pd(i: int) -> float {
+        return root.u * (0.78 + 0.1 * sin((root.sc.time * 0.05 + i * 0.4) * 1turn)) * (0.78 + 0.34 * root.sc.lv);
+    }
+    pure function ph(i: int) -> float {
+        return i == 0 ? root.sc.hue : i == 1 ? root.sc.hue2 : i == 2 ? root.sc.mid : i == 3 ? root.sc.hue + 25 : root.sc.hue2 - 25;
+    }
+
+    Ground { sc: root.sc; }
+    for i in 5 : Blob {
+        tone: Tone.glow(root.sc, root.ph(i), root.a * (i < 2 ? 1 : 0.7) * (0.75 + 0.25 * root.sc.lv));
+        cx: root.px(i);
+        cy: root.py(i);
+        d: root.pd(i);
+    }
+    // A pale heart that answers the loudness quickly, where the two main clouds meet.
+    Blob {
+        tone: Tone.light(root.sc, root.sc.mid, (root.sc.dark ? 0.55 : 0.5) * root.sc.lv * root.sc.live);
+        cx: (root.px(0) + root.px(1)) / 2;
+        cy: (root.py(0) + root.py(1)) / 2;
+        d: root.u * (0.3 + 0.35 * root.sc.lv);
+    }
+}
+
+// ---- 1 Ripple: rings spreading over still water, brighter on the loud moments ----
+// Classical, jazz, blues and other calm, acoustic music.
+component Ripple inherits Rectangle {
+    in property <Scene> sc;
+    property <float> w: root.width / 1px;
+    property <float> h: root.height / 1px;
+    property <float> u: min(root.w, root.h);
+    property <float> cx: root.w * (0.5 + 0.04 * sin((root.sc.time * 0.013 + root.sc.s1) * 1turn));
+    property <float> cy: root.h * (0.5 + 0.04 * cos((root.sc.time * 0.011 + root.sc.s2) * 1turn));
+    property <int> n: 6;
+    // A ring is born every `period` seconds and dies when it reaches past the frame.
+    property <float> period: 2.6 - 1.0 * root.sc.energy;
+    property <float> reach: max(root.w, root.h) * 0.72;
+
+    pure function p(i: int) -> float {
+        return mod(root.sc.time / root.period / root.n + i / root.n + root.sc.s3, 1);
+    }
+    // Rings slow down as they widen, like water.
+    pure function r(i: int) -> float {
+        return root.reach * (1 - pow(1 - root.p(i), 1.7)) + root.u * 0.03;
+    }
+    // Each ring was dropped a little off the centre, so they are never a perfect target.
+    pure function rx(i: int) -> float {
+        return root.cx + root.u * 0.05 * sin((root.sc.s1 * 7 + i * 0.37 + floor(root.sc.time / root.period / root.n + i / root.n + root.sc.s3) * 0.31) * 1turn);
+    }
+    pure function ry(i: int) -> float {
+        return root.cy + root.u * 0.05 * cos((root.sc.s2 * 5 + i * 0.53 + floor(root.sc.time / root.period / root.n + i / root.n + root.sc.s3) * 0.47) * 1turn);
+    }
+    pure function fade(i: int) -> float {
+        return pow(1 - root.p(i), 1.5) * min(1, root.p(i) * 10);
+    }
+    pure function hue-of(i: int) -> float { return Tone.between(root.sc, mod(i, 2) == 0 ? 0 : 1); }
+
+    Ground { sc: root.sc; }
+    // The still water: a wide, faint pool of the second hue.
+    Blob {
+        tone: Tone.glow(root.sc, root.sc.hue2, (root.sc.dark ? 0.22 : 0.18) * root.sc.live);
+        cx: root.cx;
+        cy: root.cy;
+        d: root.u * 1.3;
+    }
+    // The soft body of each ring, then its crisp edge.
+    for i in 6 : Rectangle {
+        x: root.rx(i) * 1px - self.width / 2;
+        y: root.ry(i) * 1px - self.height / 2;
+        width: root.r(i) * 2px;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: root.u * (0.012 + 0.03 * (1 - root.p(i))) * 1px * (0.6 + 0.4 * root.sc.lv);
+        border-color: Tone.glow(root.sc, root.hue-of(i), root.fade(i) * (0.05 + 0.11 * root.sc.lv) * root.sc.live);
+    }
+    for i in 6 : Rectangle {
+        x: root.rx(i) * 1px - self.width / 2;
+        y: root.ry(i) * 1px - self.height / 2;
+        width: root.r(i) * 2px;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: max(1px, root.u * (0.003 + 0.006 * root.sc.lv) * (1 - 0.5 * root.p(i)) * 1px);
+        border-color: Tone.glow(root.sc, root.hue-of(i), root.fade(i) * (0.25 + 0.6 * root.sc.lv) * root.sc.live);
+    }
+    // The drop itself: a heart of light breathing with the level, pale at its centre.
+    Blob {
+        tone: Tone.glow(root.sc, root.sc.hue, (root.sc.dark ? 0.6 : 0.45) * (0.4 + 0.6 * root.sc.lv) * root.sc.live);
+        cx: root.cx;
+        cy: root.cy;
+        d: root.u * (0.2 + 0.26 * root.sc.lv);
+    }
+    Blob {
+        tone: Tone.light(root.sc, root.sc.hue, (root.sc.dark ? 0.8 : 0.6) * (0.3 + 0.7 * root.sc.lv) * root.sc.live);
+        cx: root.cx;
+        cy: root.cy;
+        d: root.u * (0.07 + 0.1 * root.sc.lv);
+    }
+}
+
+// ---- 2 Orbit: motes of light on three nested orbits, one tilted disc, glowing as the music swells ----
+// Electronic, dance, funk, R&B.
+component Orbit inherits Rectangle {
+    in property <Scene> sc;
+    property <float> w: root.width / 1px;
+    property <float> h: root.height / 1px;
+    property <float> u: min(root.w, root.h);
+    property <float> cx: root.w / 2;
+    property <float> cy: root.h / 2;
+    property <float> rate: 0.6 + 0.8 * root.sc.energy;
+    property <int> per: 6;
+
+    // Orbit k: its radii, tilt (which precesses slowly), angular speed and hue.
+    pure function ax(k: int) -> float { return root.u * [0.24, 0.34, 0.45][k]; }
+    pure function ay(k: int) -> float { return root.ax(k) * 0.42; }
+    // The three orbits lie nearly in one plane, a disc seen from a little above, and the disc turns slowly.
+    pure function tilt(k: int) -> angle { return (root.sc.s1 * 0.5 - 0.1 + k * 0.03 + root.sc.time * [0.0035, 0.003, 0.0025][k]) * 1turn; }
+    pure function spin(k: int) -> float { return root.rate * [0.07, 0.048, 0.034][k]; }
+    pure function hue-of(k: int) -> float { return Tone.between(root.sc, k * 0.5); }
+    // Where mote j of orbit k is, `lag` turns behind its own position (for the trail).
+    pure function theta(k: int, j: int, lag: float) -> angle {
+        return (root.sc.time * root.spin(k) + j / root.per + root.sc.s2 * (k + 1) - lag * (root.spin(k) > 0 ? 1 : -1)) * 1turn;
+    }
+    pure function mx(k: int, j: int, lag: float) -> float {
+        return root.cx + root.ax(k) * cos(root.theta(k, j, lag)) * cos(root.tilt(k)) - root.ay(k) * sin(root.theta(k, j, lag)) * sin(root.tilt(k));
+    }
+    pure function my(k: int, j: int, lag: float) -> float {
+        return root.cy + root.ax(k) * cos(root.theta(k, j, lag)) * sin(root.tilt(k)) + root.ay(k) * sin(root.theta(k, j, lag)) * cos(root.tilt(k));
+    }
+    // A mote is brighter on the near side of its orbit (the lower half).
+    pure function near(k: int, j: int) -> float { return 0.6 + 0.4 * sin(root.theta(k, j, 0) + root.tilt(k)); }
+    // The orbit's ends on its long axis, for the drawn track.
+    pure function ex(k: int, sgn: float) -> float { return root.cx + sgn * root.ax(k) * cos(root.tilt(k)); }
+    pure function ey(k: int, sgn: float) -> float { return root.cy + sgn * root.ax(k) * sin(root.tilt(k)); }
+    pure function size(k: int) -> float { return root.u * (0.055 + 0.02 * k) * (0.8 + 0.5 * root.sc.lv); }
+
+    Ground { sc: root.sc; }
+    // The sun they circle.
+    Blob {
+        tone: Tone.glow(root.sc, root.sc.hue2, (root.sc.dark ? 0.45 : 0.35) * (0.5 + 0.5 * root.sc.lv) * root.sc.live);
+        cx: root.cx;
+        cy: root.cy;
+        d: root.u * (0.5 + 0.25 * root.sc.lv);
+    }
+    Blob {
+        tone: Tone.light(root.sc, root.sc.hue2, (root.sc.dark ? 0.5 : 0.4) * root.sc.lv * root.sc.live);
+        cx: root.cx;
+        cy: root.cy;
+        d: root.u * (0.1 + 0.15 * root.sc.lv);
+    }
+    // The orbits themselves, barely there.
+    for k in 3 : Path {
+        viewbox-width: root.w;
+        viewbox-height: root.h;
+        stroke: Tone.glow(root.sc, root.hue-of(k), (root.sc.dark ? 0.1 : 0.12) * root.sc.live);
+        stroke-width: max(1px, root.u * 0.0015px);
+        MoveTo { x: root.ex(k, 1); y: root.ey(k, 1); }
+        ArcTo { x: root.ex(k, -1); y: root.ey(k, -1); radius-x: root.ax(k); radius-y: root.ay(k); x-rotation: root.tilt(k) / 1deg; sweep: true; }
+        ArcTo { x: root.ex(k, 1); y: root.ey(k, 1); radius-x: root.ax(k); radius-y: root.ay(k); x-rotation: root.tilt(k) / 1deg; sweep: true; }
+    }
+    // Three fainter selves behind each mote: a comet's tail, without a blur.
+    for t in 3 : Rectangle {
+        for i in 18 : Blob {
+            property <int> k: floor(i / root.per);
+            property <int> j: mod(i, root.per);
+            tone: Tone.glow(root.sc, root.hue-of(self.k), (root.sc.dark ? 0.4 : 0.32) * [1, 0.6, 0.3][t] * root.near(self.k, self.j) * (0.4 + 0.6 * root.sc.lv) * root.sc.live);
+            cx: root.mx(self.k, self.j, 0.011 * (t + 1));
+            cy: root.my(self.k, self.j, 0.011 * (t + 1));
+            d: root.size(self.k) * [0.85, 0.7, 0.55][t];
+        }
+    }
+    for i in 18 : Blob {
+        property <int> k: floor(i / root.per);
+        property <int> j: mod(i, root.per);
+        tone: Tone.glow(root.sc, root.hue-of(self.k), (root.sc.dark ? 0.95 : 0.9) * root.near(self.k, self.j) * (0.55 + 0.45 * root.sc.lv) * root.sc.live);
+        cx: root.mx(self.k, self.j, 0);
+        cy: root.my(self.k, self.j, 0);
+        d: root.size(self.k);
+    }
+}
+
+// ---- 3 Tide: layered waves under a low sun; the swell rises with the loudness ----
+// Rock, folk, acoustic, latin, world.
+component Tide inherits Rectangle {
+    in property <Scene> sc;
+    property <float> w: root.width / 1px;
+    property <float> h: root.height / 1px;
+    property <float> u: min(root.w, root.h);
+    property <float> rate: 0.6 + 0.9 * root.sc.energy;
+    // The horizon: higher as the music gets louder.
+    property <float> horizon: root.h * (0.6 - 0.07 * root.sc.lv);
+    property <float> sun-x: root.w * (0.5 + 0.24 * (root.sc.s3 - 0.5));
+
+    // The height of wave k (0 far .. 3 near) at node n (0..4 across the width).
+    pure function wy(k: int, n: int) -> float {
+        return root.horizon + root.h * (0.06 * k)
+            + root.h * (0.01 + 0.008 * k + 0.05 * root.sc.lv * (1 - 0.15 * k))
+                * sin((root.sc.time * root.rate * (0.09 - 0.012 * k) * (mod(k, 2) == 0 ? 1 : -1) + n * 0.27 + root.sc.s1 + k * 0.3) * 1turn)
+            + root.h * 0.012 * sin((root.sc.time * root.rate * 0.047 + n * 0.5 + root.sc.s2 + k * 0.7) * 1turn);
+    }
+    pure function wx(n: int) -> float { return root.w * n / 4; }
+    // Far waves take the second hue, near ones the first; deep tones on dark, pale on light.
+    pure function wcol(k: int) -> color {
+        return root.sc.dark
+            ? Tone.col(Tone.between(root.sc, 1 - k / 3), 0.5, [0.4, 0.31, 0.23, 0.15][k], 0.88 * root.sc.live)
+            : Tone.col(Tone.between(root.sc, 1 - k / 3), [0.2, 0.27, 0.34, 0.4][k], [0.97, 0.93, 0.88, 0.82][k], 0.85 * root.sc.live);
+    }
+
+    Ground { sc: root.sc; }
+    // The sun on the horizon, warm with the level.
+    Blob {
+        tone: Tone.glow(root.sc, root.sc.hue, (root.sc.dark ? 0.8 : 0.55) * (0.45 + 0.55 * root.sc.lv) * root.sc.live);
+        cx: root.sun-x;
+        cy: root.horizon - root.u * 0.02;
+        d: root.u * (0.55 + 0.25 * root.sc.lv);
+    }
+    Blob {
+        tone: Tone.light(root.sc, root.sc.hue, (root.sc.dark ? 0.9 : 0.7) * (0.3 + 0.7 * root.sc.lv) * root.sc.live);
+        cx: root.sun-x;
+        cy: root.horizon - root.u * 0.02;
+        d: root.u * (0.12 + 0.12 * root.sc.lv);
+    }
+    // Back to front: the farthest wave first.
+    for k in 4 : Path {
+        viewbox-width: root.w;
+        viewbox-height: root.h;
+        fill: root.wcol(k);
+        MoveTo { x: 0; y: root.wy(k, 0); }
+        CubicTo { control-1-x: root.wx(0) + root.w / 12; control-1-y: root.wy(k, 0); control-2-x: root.wx(1) - root.w / 12; control-2-y: root.wy(k, 1); x: root.wx(1); y: root.wy(k, 1); }
+        CubicTo { control-1-x: root.wx(1) + root.w / 12; control-1-y: root.wy(k, 1); control-2-x: root.wx(2) - root.w / 12; control-2-y: root.wy(k, 2); x: root.wx(2); y: root.wy(k, 2); }
+        CubicTo { control-1-x: root.wx(2) + root.w / 12; control-1-y: root.wy(k, 2); control-2-x: root.wx(3) - root.w / 12; control-2-y: root.wy(k, 3); x: root.wx(3); y: root.wy(k, 3); }
+        CubicTo { control-1-x: root.wx(3) + root.w / 12; control-1-y: root.wy(k, 3); control-2-x: root.wx(4) - root.w / 12; control-2-y: root.wy(k, 4); x: root.wx(4); y: root.wy(k, 4); }
+        LineTo { x: root.w; y: root.h; }
+        LineTo { x: 0; y: root.h; }
+        Close { }
+    }
+    // Light catching the crests of the two nearer waves.
+    for c in 2 : Path {
+        viewbox-width: root.w;
+        viewbox-height: root.h;
+        stroke: Tone.light(root.sc, root.sc.hue, (root.sc.dark ? 0.35 : 0.5) * (0.3 + 0.7 * root.sc.lv) * (c == 0 ? 0.6 : 1) * root.sc.live);
+        stroke-width: max(1px, root.u * 0.003px);
+        MoveTo { x: 0; y: root.wy(c + 2, 0); }
+        CubicTo { control-1-x: root.wx(0) + root.w / 12; control-1-y: root.wy(c + 2, 0); control-2-x: root.wx(1) - root.w / 12; control-2-y: root.wy(c + 2, 1); x: root.wx(1); y: root.wy(c + 2, 1); }
+        CubicTo { control-1-x: root.wx(1) + root.w / 12; control-1-y: root.wy(c + 2, 1); control-2-x: root.wx(2) - root.w / 12; control-2-y: root.wy(c + 2, 2); x: root.wx(2); y: root.wy(c + 2, 2); }
+        CubicTo { control-1-x: root.wx(2) + root.w / 12; control-1-y: root.wy(c + 2, 2); control-2-x: root.wx(3) - root.w / 12; control-2-y: root.wy(c + 2, 3); x: root.wx(3); y: root.wy(c + 2, 3); }
+        CubicTo { control-1-x: root.wx(3) + root.w / 12; control-1-y: root.wy(c + 2, 3); control-2-x: root.wx(4) - root.w / 12; control-2-y: root.wy(c + 2, 4); x: root.wx(4); y: root.wy(c + 2, 4); }
+    }
+}
+
+// ---- 4 Voice: one quiet line that moves as someone speaks ----
+// Podcasts, audiobooks, talk: calm, almost still between words.
+component Voice inherits Rectangle {
+    in property <Scene> sc;
+    property <float> w: root.width / 1px;
+    property <float> h: root.height / 1px;
+    property <float> u: min(root.w, root.h);
+    property <float> cy: root.h * 0.5;
+    // How far the line moves: a little always, more with the voice.
+    property <float> amp: root.u * (0.015 + 0.13 * root.sc.lv);
+
+    // Node n (0..6) of line k (0 the voice itself, 1 and 2 its quieter echoes above and below).
+    pure function ly(k: int, n: int) -> float {
+        return root.cy + (k == 0 ? 0 : (k == 1 ? -1 : 1) * root.u * (0.07 + 0.05 * root.sc.lv))
+            + root.amp * (k == 0 ? 1 : 0.55)
+                * sin((root.sc.time * (0.31 + 0.07 * k) + n * 0.38 + root.sc.s1 + k * 0.2) * 1turn)
+                * sin((root.sc.time * 0.093 + n * 0.17 + root.sc.s2) * 1turn)
+            + root.u * 0.006 * sin((root.sc.time * 0.05 + n * 0.5 + k) * 1turn);
+    }
+    pure function lx(n: int) -> float { return root.w * n / 6; }
+    pure function tone(k: int, a: float) -> color {
+        return Tone.col(k == 0 ? root.sc.hue : root.sc.hue2, root.sc.dark ? 0.3 : 0.5, root.sc.dark ? 0.98 : 0.7, a * root.sc.live);
+    }
+
+    Ground { sc: root.sc; }
+    // A soft band of warmth behind the line, widening with the voice.
+    Rectangle {
+        x: 0;
+        y: root.cy * 1px - self.height / 2;
+        width: root.w * 1px;
+        height: root.u * (0.32 + 0.3 * root.sc.lv) * 1px;
+        background: @linear-gradient(180deg,
+            Tone.glow(root.sc, root.sc.hue2, 0) 0%,
+            Tone.glow(root.sc, root.sc.hue2, (root.sc.dark ? 0.22 : 0.2) * root.sc.live) 50%,
+            Tone.glow(root.sc, root.sc.hue2, 0) 100%);
+    }
+    // The halo of each line, then the line.
+    for k in 3 : Path {
+        viewbox-width: root.w;
+        viewbox-height: root.h;
+        stroke: root.tone(k, k == 0 ? 0.22 : 0.1);
+        stroke-width: (k == 0 ? 8px : 5px) + 6px * root.sc.lv;
+        stroke-line-cap: round;
+        MoveTo { x: root.lx(0); y: root.ly(k, 0); }
+        CubicTo { control-1-x: root.lx(0) + root.w / 18; control-1-y: root.ly(k, 0); control-2-x: root.lx(1) - root.w / 18; control-2-y: root.ly(k, 1); x: root.lx(1); y: root.ly(k, 1); }
+        CubicTo { control-1-x: root.lx(1) + root.w / 18; control-1-y: root.ly(k, 1); control-2-x: root.lx(2) - root.w / 18; control-2-y: root.ly(k, 2); x: root.lx(2); y: root.ly(k, 2); }
+        CubicTo { control-1-x: root.lx(2) + root.w / 18; control-1-y: root.ly(k, 2); control-2-x: root.lx(3) - root.w / 18; control-2-y: root.ly(k, 3); x: root.lx(3); y: root.ly(k, 3); }
+        CubicTo { control-1-x: root.lx(3) + root.w / 18; control-1-y: root.ly(k, 3); control-2-x: root.lx(4) - root.w / 18; control-2-y: root.ly(k, 4); x: root.lx(4); y: root.ly(k, 4); }
+        CubicTo { control-1-x: root.lx(4) + root.w / 18; control-1-y: root.ly(k, 4); control-2-x: root.lx(5) - root.w / 18; control-2-y: root.ly(k, 5); x: root.lx(5); y: root.ly(k, 5); }
+        CubicTo { control-1-x: root.lx(5) + root.w / 18; control-1-y: root.ly(k, 5); control-2-x: root.lx(6) - root.w / 18; control-2-y: root.ly(k, 6); x: root.lx(6); y: root.ly(k, 6); }
+    }
+    for k in 3 : Path {
+        viewbox-width: root.w;
+        viewbox-height: root.h;
+        stroke: root.tone(k, k == 0 ? 0.9 : 0.35);
+        stroke-width: k == 0 ? max(1.5px, root.u * 0.004px) : max(1px, root.u * 0.0025px);
+        stroke-line-cap: round;
+        MoveTo { x: root.lx(0); y: root.ly(k, 0); }
+        CubicTo { control-1-x: root.lx(0) + root.w / 18; control-1-y: root.ly(k, 0); control-2-x: root.lx(1) - root.w / 18; control-2-y: root.ly(k, 1); x: root.lx(1); y: root.ly(k, 1); }
+        CubicTo { control-1-x: root.lx(1) + root.w / 18; control-1-y: root.ly(k, 1); control-2-x: root.lx(2) - root.w / 18; control-2-y: root.ly(k, 2); x: root.lx(2); y: root.ly(k, 2); }
+        CubicTo { control-1-x: root.lx(2) + root.w / 18; control-1-y: root.ly(k, 2); control-2-x: root.lx(3) - root.w / 18; control-2-y: root.ly(k, 3); x: root.lx(3); y: root.ly(k, 3); }
+        CubicTo { control-1-x: root.lx(3) + root.w / 18; control-1-y: root.ly(k, 3); control-2-x: root.lx(4) - root.w / 18; control-2-y: root.ly(k, 4); x: root.lx(4); y: root.ly(k, 4); }
+        CubicTo { control-1-x: root.lx(4) + root.w / 18; control-1-y: root.ly(k, 4); control-2-x: root.lx(5) - root.w / 18; control-2-y: root.ly(k, 5); x: root.lx(5); y: root.ly(k, 5); }
+        CubicTo { control-1-x: root.lx(5) + root.w / 18; control-1-y: root.ly(k, 5); control-2-x: root.lx(6) - root.w / 18; control-2-y: root.ly(k, 6); x: root.lx(6); y: root.ly(k, 6); }
+    }
+    // A soft point of light where the voice is loudest right now: the middle of the line.
+    Blob {
+        tone: Tone.light(root.sc, root.sc.hue, (root.sc.dark ? 0.5 : 0.4) * root.sc.lv * root.sc.live);
+        cx: root.w * 0.5;
+        cy: root.ly(0, 3);
+        d: root.u * (0.08 + 0.2 * root.sc.lv);
+    }
+}
+
+export component MusicVisual inherits Rectangle {
+    // Seconds of music played; stops while paused.
+    in property <float> time;
+    // Smoothed loudness 0..1 (vuna_core::mood::LevelSmoother), or -1 when there is none.
+    in property <float> level: -1;
+    // From the mood: how lively (0..1), the two hues in degrees, the seed, and which style.
+    in property <float> energy: 0.5;
+    in property <float> hue: 210;
+    in property <float> hue2: 280;
+    in property <int> seed: 1;
+    in property <int> style: 0;
+    in property <bool> dark: true;
+    in property <bool> playing: true;
+
+    // Without a level, a slow breath keeps the picture alive.
+    property <float> lv: root.level < 0
+        ? 0.32 + 0.14 * sin(root.time * 0.08turn) + 0.06 * sin(root.time * 0.023turn + 1rad)
+        : clamp(root.level, 0, 1);
+    property <float> h1: mod(root.hue + 720, 360);
+    property <float> h2: mod(root.hue2 + 720, 360);
+    property <Scene> sc: {
+        time: root.time,
+        lv: root.lv,
+        energy: clamp(root.energy, 0, 1),
+        hue: root.h1,
+        hue2: root.h2,
+        mid: root.h1 + (mod(root.h2 - root.h1 + 540, 360) - 180) / 2,
+        s1: mod(root.seed, 97) / 97,
+        s2: mod(floor(root.seed / 97), 89) / 89,
+        s3: mod(floor(root.seed / 8633), 83) / 83,
+        dark: root.dark,
+        live: root.playing ? 1 : 0.7,
+    };
+
+    clip: true;
+    if root.style == 0 : Aurora { sc: root.sc; }
+    if root.style == 1 : Ripple { sc: root.sc; }
+    if root.style == 2 : Orbit { sc: root.sc; }
+    if root.style == 3 : Tide { sc: root.sc; }
+    if root.style >= 4 || root.style < 0 : Voice { sc: root.sc; }
+}

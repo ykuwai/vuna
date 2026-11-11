@@ -7388,3 +7388,11 @@ msgstr "貼り付け"
 msgctxt "EditMenu"
 msgid "Select all"
 msgstr "すべて選択"
+
+msgctxt "LyricsPanel"
+msgid "No lyrics"
+msgstr "歌詞はありません"
+
+msgctxt "NowPlayingView"
+msgid "Lyrics"
+msgstr "歌詞"

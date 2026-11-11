@@ -91,6 +91,7 @@ impl Host for MockHost {
                     window: 1,
                     active: true,
                     photo: None,
+                    audio: None,
                     list: None,
                     host: vuna_core::TabHost::Strip,
                     state: PlayerState {
@@ -134,6 +135,7 @@ impl Host for MockHost {
                     window: 2,
                     active: false,
                     photo: None,
+                    audio: None,
                     list: None,
                     host: vuna_core::TabHost::Strip,
                     state: PlayerState::default(),

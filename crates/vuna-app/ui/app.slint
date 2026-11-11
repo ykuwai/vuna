@@ -7,6 +7,7 @@ import { ClickArea } from "buttons.slint";
 import { Segment } from "seekbar.slint";
 import { SidePanel } from "panel.slint";
 import { VideoView, VideoActions, VideoStage, VideoControls } from "videoview.slint";
+import { NowPlaying, NowPlayingView } from "nowplaying.slint";
 import { PanelItem } from "panelrow.slint";
 import { MarkEdit, CommitRules } from "markedit.slint";
 import { MenuItem } from "settings.slint";
@@ -60,6 +61,7 @@ export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFo
 import { Features } from "features.slint";
 export { Features } from "features.slint";
 export { VideoView, VideoActions } from "videoview.slint";
+export { NowPlaying } from "nowplaying.slint";
 import { SavedFrame, SavedFrameNote } from "framesaved.slint";
 import { BlockArea } from "blocker.slint";
 export { SavedFrame, FrameOptions } from "framesaved.slint";
@@ -798,7 +800,7 @@ export component AppWindow inherits Window {
             }
             // The wheel zooms the picture (Settings, Playback, can turn that off).
             scroll-event(e) => {
-                if root.has-media && !root.pip && Math.abs(e.delta-y) > 0px {
+                if root.has-media && !root.pip && !NowPlaying.active && Math.abs(e.delta-y) > 0px {
                     VideoActions.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, self.width, self.height);
                     return accept;
                 }
@@ -833,18 +835,29 @@ export component AppWindow inherits Window {
     // can be larger than the video (it is not re-created on every step of a resize): mpv draws
     // into its top-left corner, this many device pixels, computed the same way as in Rust
     // (window.rs).
+    // ---- music and spoken audio: the now-playing view in the picture's place (nowplaying.slint).
+    // Under the stage, whose cards (a file that would not open, a cast) still come over it ----
+    if root.has-media && !root.photo-mode && NowPlaying.active: NowPlayingView {
+        x: root.left-shown;
+        y: root.top-inset;
+        width: root.video-shown-width;
+        height: root.height - root.top-inset - root.edit-inset;
+        compact: root.pip;
+        bar-room: root.pip ? 48px : 96px;
+    }
+
     video-stage := VideoStage {
         x: root.left-shown;
         y: root.top-inset;
         width: root.video-shown-width;
         height: root.height - root.top-inset - root.edit-inset;
         shown: root.has-media && !root.photo-mode;
-        drawn: root.fbo-mode && root.has-media && !root.photo-mode;
+        drawn: root.fbo-mode && root.has-media && !root.photo-mode && !NowPlaying.active;
         frame: root.video-frame;
         clip-width: max(1, round(root.video-shown-width / 1phx));
         clip-height: max(1, round(root.height / 1phx) - round(root.top-inset / 1phx) - round(root.edit-inset / 1phx));
         // Ambient glow: over the black bars of the picture, under every control.
-        ambient: root.fbo-mode && root.has-media && !root.photo-mode;
+        ambient: root.fbo-mode && root.has-media && !root.photo-mode && !NowPlaying.active;
         ambient-frame: root.ambient-frame;
         ambient-aspect: root.ambient-aspect;
         ambient-active: root.ambient-mode && !root.fullscreen;

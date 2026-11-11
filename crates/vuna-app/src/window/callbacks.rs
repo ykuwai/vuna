@@ -468,6 +468,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     on_ref!(app, ui.on_search_focused, |a| a.warm_search());
     app::filters::wire(ui, app);
+    crate::music::nowplaying::wire(ui, app);
     on!(app, ui.on_sort_folder, |a, i| if let Some(i) = idx(i) {
         a.set_folder_sort(i);
     });

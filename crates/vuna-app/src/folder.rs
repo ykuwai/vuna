@@ -334,7 +334,8 @@ pub struct FolderList {
 }
 
 /// Lists `dir` for the panel, Shift+N / Shift+P and autoplay, which all follow this one order:
-/// the custom order kept in the library if there is one, else `sort`. Videos marked not
+/// the custom order kept in the library if there is one, else `sort`. While a song plays, the
+/// folder's songs in album order instead (see `music::order`). Videos marked not
 /// interested are left out, except `playing`. Blocking (the disk and the database): call on a
 /// worker where the folder can be large.
 pub fn list_folder(
@@ -343,6 +344,14 @@ pub fn list_folder(
     sort: FolderSort,
     playing: Option<&Path>,
 ) -> FolderList {
+    // A song plays among the songs of its folder, in album order (D-083).
+    if playing.is_some_and(|p| MediaKind::of(p) == Some(MediaKind::Audio)) {
+        return FolderList {
+            files: crate::music::order::songs_in(lib, dir),
+            custom: false,
+            kept_playing: None,
+        };
+    }
     let mut files = videos_in(dir);
     sort_paths(lib, dir, &mut files, sort);
     let mut custom = false;

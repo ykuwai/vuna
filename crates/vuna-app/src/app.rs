@@ -32,8 +32,8 @@ mod open;
 mod overlay_video;
 mod pages;
 mod palette;
-mod paste;
 mod panel_order;
+mod paste;
 mod photo_favorite;
 mod photo_info;
 mod photo_panel;
@@ -175,6 +175,8 @@ pub struct App {
     play_hold_timer: slint::Timer,
     /// Whether the last press of the previous button restarted the video (`vuna_core::previous`).
     previous_memo: std::cell::RefCell<vuna_core::PreviousMemo>,
+    /// The now-playing view of a tab that plays audio (D-083).
+    pub(crate) now_playing: crate::music::nowplaying::NowPlayingState,
     /// The hold the ring beside the end hint last swept for, and the counter the window sees.
     end_ring_key: Option<(TabId, u64, u64)>,
     end_ring_seq: i32,
@@ -425,6 +427,7 @@ impl App {
             play_hold_ups: None,
             play_hold_timer: slint::Timer::default(),
             previous_memo: Default::default(),
+            now_playing: Default::default(),
             end_ring_key: None,
             end_ring_seq: 0,
             key_edit: Default::default(),
@@ -730,6 +733,7 @@ impl App {
         let lists = (self.view.home_applied.get(), self.view.panel_sig.get());
         self.cast_sync();
         view::sync(self);
+        crate::music::nowplaying::sync(self);
         self.sync_dupes();
         // A row playing highlights may be out of sight, or show another video once Home or the
         // side panel was rebuilt.
@@ -925,6 +929,10 @@ impl App {
                                 slideshow: self.slideshow_status(t.id),
                             })
                         }),
+                        // A song says so, with what its tags name (D-083).
+                        audio: t
+                            .is_audio()
+                            .then(|| t.audio.as_ref().map(|a| a.status()).unwrap_or_default()),
                         list: t.list_status(),
                         host: vuna_core::TabHost::Strip,
                     }
