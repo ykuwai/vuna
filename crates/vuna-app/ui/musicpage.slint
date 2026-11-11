@@ -1019,6 +1019,30 @@ component ArtistHeader inherits HorizontalLayout {
     }
 }
 
+// An album's page whose album is not in the library (any more): the scan found it renamed or
+// gone.
+component AlbumMissing inherits VerticalLayout {
+    alignment: start;
+    spacing: Theme.gap-l;
+    padding-top: 48px;
+    HorizontalLayout {
+        alignment: center;
+        Icon {
+            source: Icons.music-note;
+            size: 64px;
+            colorize: Theme.glyph-faint;
+        }
+    }
+    Text {
+        text: @tr("This album is no longer in your library");
+        color: Theme.text;
+        font-size: Theme.font-title;
+        font-weight: 700;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
 // Nothing found: where music comes from, and the way to add a folder.
 component MusicEmpty inherits VerticalLayout {
     callback add-folder();
@@ -1236,10 +1260,11 @@ export component MusicPage inherits VerticalLayout {
     }
 
     // ---- the page of one album ----
-    if MusicState.detail == 1: AlbumHeader {
+    if MusicState.detail == 1 && MusicState.album-missing: AlbumMissing { }
+    if MusicState.detail == 1 && !MusicState.album-missing: AlbumHeader {
         wide: root.wide;
     }
-    if MusicState.detail == 1: SongList {
+    if MusicState.detail == 1 && !MusicState.album-missing: SongList {
         items: MusicState.detail-songs;
         list: 1;
         numbered: true;

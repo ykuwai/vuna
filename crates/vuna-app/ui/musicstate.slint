@@ -75,6 +75,8 @@ export global MusicState {
     in property <int> detail;
     // The album of an album's page.
     in property <MusicAlbum> album;
+    // The album of an album's page is not in the library (any more): the page says so.
+    in property <bool> album-missing;
     // The artist of an artist's page.
     in property <MusicArtist> artist;
     // The songs of that page, and the albums of an artist.
