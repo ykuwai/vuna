@@ -188,13 +188,6 @@ pub(super) fn move_target(action: MenuAction, at: usize) -> usize {
     }
 }
 
-/// The name of a file without its extension, for the rename field.
-pub(in crate::app) fn file_stem(path: &Path) -> String {
-    path.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 impl App {
     /// Called when an element asks for its menu (`kind` and `a`/`b` as sent by the UI). `x`, `y`
     /// are window coordinates of the click.

@@ -212,7 +212,7 @@ fn shown_of(app: &App) -> (Shown, f64) {
             album: track.and_then(|t| t.album.clone()),
             cover_url: track
                 .and_then(|t| t.cover.as_deref())
-                .map(crate::music::nowplaying::file_url),
+                .map(crate::folder::file_uri),
             duration_ms: media
                 .and_then(|m| m.duration)
                 .filter(|d| d.is_finite() && *d > 0.0)
