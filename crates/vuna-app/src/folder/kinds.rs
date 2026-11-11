@@ -109,7 +109,9 @@ impl MediaKinds {
     pub const NONE: MediaKinds = MediaKinds(0);
     pub const VIDEO: MediaKinds = MediaKinds(1);
     pub const IMAGE: MediaKinds = MediaKinds(2);
-    /// Music and spoken audio, the scope of the music side (D-083).
+    /// Music and spoken audio, the scope of the music side (D-083). Only the tests ask for it
+    /// so far.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub const AUDIO: MediaKinds = MediaKinds(4);
     /// What the "all media" view shows: video and photos, but not music, which is a scope of
     /// its own (D-083).
