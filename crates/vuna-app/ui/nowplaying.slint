@@ -1,0 +1,360 @@
+// The now-playing view of a tab that plays music or spoken audio (D-083), shown where a video
+// tab shows its picture. The control bar, the seek bar, the side panel and every key stay the
+// video tab's own: this only fills the room above the bar.
+//
+// A large square artwork (the song's cover, else a picture generated from its mood, see
+// musicvisual.slint), the title, artist and album, and the lyrics: beside the artwork on a wide
+// window, in place of it on a narrow one (the Lyrics chip switches). Synced lyrics show every
+// line, the one being sung bright and kept in view, the ones before dimmed; a click on a line
+// goes there. Rust (`music::nowplaying`) fills the `NowPlaying` global.
+
+import { Theme, KeyFocus, Ease } from "theme.slint";
+import { Chip } from "buttons.slint";
+import { MusicVisual } from "musicvisual.slint";
+
+export global NowPlaying {
+    // The tab in front plays audio: the view is up.
+    in property <bool> active;
+    in property <string> title;
+    // Empty when the tags do not say.
+    in property <string> artist;
+    in property <string> album;
+    in property <image> cover;
+    in property <bool> has-cover;
+    // A soft light behind the artwork: the cover's own colour, or the mood's.
+    in property <color> tint: transparent;
+    // 0 no lyrics, 1 synced lines, 2 plain text.
+    in property <int> lyrics-kind;
+    in property <[string]> lines;
+    in property <string> plain;
+    // The line being sung (-1 before the first).
+    in property <int> current: -1;
+    // The generated picture (see `MusicVisual` for each one).
+    in property <float> time;
+    in property <float> level: -1;
+    in property <float> energy: 0.5;
+    in property <float> hue: 210;
+    in property <float> hue2: 280;
+    in property <int> seed: 1;
+    in property <int> style: 0;
+    in property <bool> playing;
+    // A narrow window shows the lyrics in place of the artwork.
+    in-out property <bool> lyrics-open;
+    // A click on a synced line: play from it.
+    callback seek-line(int);
+}
+
+// The square picture: the cover, or the generated one. Rounded, with a soft shadow.
+component Artwork inherits Rectangle {
+    in property <length> size;
+    in property <length> radius: Theme.radius-panel;
+    width: root.size;
+    height: root.size;
+    // The shadow is drawn by a plain rectangle under the clip (a clipped one draws none).
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.radius;
+        background: Theme.surface-raised;
+        drop-shadow-blur: root.size > 120px ? 28px : 8px;
+        drop-shadow-offset-y: root.size > 120px ? 10px : 2px;
+        drop-shadow-color: Theme.shadow-soft;
+    }
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.radius;
+        clip: true;
+        if NowPlaying.has-cover: Image {
+            width: 100%;
+            height: 100%;
+            source: NowPlaying.cover;
+            image-fit: cover;
+        }
+        if !NowPlaying.has-cover: MusicVisual {
+            width: 100%;
+            height: 100%;
+            time: NowPlaying.time;
+            level: NowPlaying.level;
+            energy: NowPlaying.energy;
+            hue: NowPlaying.hue;
+            hue2: NowPlaying.hue2;
+            seed: NowPlaying.seed;
+            style: NowPlaying.style;
+            dark: Theme.dark;
+            playing: NowPlaying.playing;
+        }
+    }
+}
+
+// Title, artist and album, one line each.
+component Names inherits VerticalLayout {
+    in property <TextHorizontalAlignment> align: center;
+    in property <length> title-size: 26px;
+    spacing: Theme.gap-xs;
+    Text {
+        text: NowPlaying.title;
+        font-size: root.title-size;
+        font-weight: Theme.weight-title;
+        color: Theme.text;
+        horizontal-alignment: root.align;
+        overflow: elide;
+    }
+    if NowPlaying.artist != "": Text {
+        text: NowPlaying.artist;
+        font-size: root.title-size >= 22px ? Theme.font-section : Theme.font-body;
+        font-weight: Theme.weight-medium;
+        color: Theme.text-muted;
+        horizontal-alignment: root.align;
+        overflow: elide;
+    }
+    if NowPlaying.album != "": Text {
+        text: NowPlaying.album;
+        font-size: root.title-size >= 22px ? Theme.font-body : Theme.font-label;
+        color: Theme.text-faint;
+        horizontal-alignment: root.align;
+        overflow: elide;
+    }
+}
+
+// The lyrics: synced lines that follow the song, plain text, or a quiet note that there are none.
+export component LyricsPanel inherits Rectangle {
+    in property <length> font-size: 24px;
+    in property <TextHorizontalAlignment> align: left;
+    // Where the current line is kept, as a share of the panel's height from its top.
+    in property <float> anchor: 0.38;
+    // The scroll the view follows to (for the tests), and whether the user scrolled away.
+    out property <length> scroll: flick.content-y;
+    // Until then the view does not follow the song: the user scrolled the lines.
+    property <duration> held-until: 0ms;
+
+    // Brings the line at `y` (`h` high, in the list's coordinates) to the anchor, inside the
+    // list's bounds.
+    public function follow(y: length, h: length) {
+        if animation-tick() < root.held-until {
+            return;
+        }
+        flick.content-y = root.target(y, h);
+    }
+    pure public function target(y: length, h: length) -> length {
+        return clamp(root.height * root.anchor - (y + h / 2), min(0px, root.height - flick.content-height), 0px);
+    }
+
+    if NowPlaying.lyrics-kind == 0: Text {
+        text: @tr("No lyrics");
+        font-size: Theme.font-lead;
+        color: Theme.text-faint;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    flick := Flickable {
+        visible: NowPlaying.lyrics-kind == 1;
+        content-height: lines.preferred-height;
+        animate content-y { duration: 450ms; easing: Ease.standard; }
+        flicked => {
+            // Left alone for a few seconds; the next line brings the view back.
+            root.held-until = animation-tick() + 4s;
+        }
+        lines := VerticalLayout {
+            padding-top: root.height * root.anchor - root.font-size;
+            padding-bottom: root.height * (1 - root.anchor);
+            spacing: 2px;
+            for line[i] in NowPlaying.lines: row := Rectangle {
+                property <bool> now: i == NowPlaying.current;
+                changed now => {
+                    if self.now {
+                        root.follow(self.y, self.height);
+                    }
+                }
+                // The list was laid out again (a resize): the line stays where it was kept.
+                changed y => {
+                    if self.now {
+                        root.follow(self.y, self.height);
+                    }
+                }
+                border-radius: Theme.radius-control;
+                background: hit.has-hover ? Theme.hover-soft : transparent;
+                animate background { duration: Theme.quick; }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    Text {
+                        // A pause in the singing.
+                        text: line == "" ? "♪" : line;
+                        wrap: word-wrap;
+                        font-size: root.font-size;
+                        font-weight: Theme.weight-title;
+                        horizontal-alignment: root.align;
+                        color: row.now ? Theme.text : i < NowPlaying.current ? Theme.text-faint : Theme.text-muted;
+                        opacity: row.now ? 1 : i < NowPlaying.current ? 0.55 : 0.8;
+                        animate color, opacity { duration: 250ms; }
+                    }
+                }
+                hit := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        NowPlaying.seek-line(i);
+                        KeyFocus.focus();
+                    }
+                }
+            }
+        }
+    }
+
+    if NowPlaying.lyrics-kind == 2: Flickable {
+        content-height: plain.preferred-height;
+        plain := VerticalLayout {
+            // Below the soft edge at the top.
+            padding-top: min(56px, root.height / 6);
+            padding-bottom: 48px;
+            padding-left: 10px;
+            padding-right: 10px;
+            Text {
+                text: NowPlaying.plain;
+                wrap: word-wrap;
+                font-size: root.font-size * 0.75;
+                font-weight: Theme.weight-medium;
+                horizontal-alignment: root.align;
+                color: Theme.text;
+            }
+        }
+    }
+
+    // The lines come in and go out softly at the edges.
+    if NowPlaying.lyrics-kind != 0: Rectangle {
+        y: 0;
+        height: min(56px, root.height / 6);
+        background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg.transparentize(100%) 100%);
+    }
+    if NowPlaying.lyrics-kind != 0: Rectangle {
+        y: root.height - self.height;
+        height: min(72px, root.height / 5);
+        background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg.transparentize(100%) 100%);
+    }
+}
+
+// The whole view. The host gives it the video's room; the bar floats over its lowest
+// `bar-room`, which is left empty.
+export component NowPlayingView inherits Rectangle {
+    in property <length> bar-room: 88px;
+    // The small picture in picture window: the artwork alone.
+    in property <bool> compact;
+    // Lyrics beside the artwork from this width up.
+    property <bool> wide: !root.compact && root.width >= 820px;
+    property <length> pad: clamp(root.width * 0.045, 20px, 72px);
+    property <length> top: clamp(root.height * 0.05, 16px, 56px);
+    property <length> area-height: max(0px, root.height - root.bar-room - root.top - Theme.gap-xl);
+    property <length> names-height: 104px;
+    property <length> chip-row: 48px;
+    background: Theme.bg;
+
+    // The light behind the artwork (not behind the lyrics, which take its place on a narrow
+    // window).
+    if !root.narrow-lyrics: Rectangle {
+        property <length> d: min(root.width, root.height) * 1.1;
+        x: (root.wide ? root.pad + root.left-width / 2 : root.width / 2) - self.d / 2;
+        y: root.top + root.area-height * 0.42 - self.d / 2;
+        width: self.d;
+        height: self.d;
+        background: @radial-gradient(circle, NowPlaying.tint.transparentize(Theme.dark ? 78% : 84%) 0%, NowPlaying.tint.transparentize(100%) 68%);
+    }
+
+    // ---- wide: the artwork and the names on the left, the lyrics on the right ----
+    property <length> gutter: clamp(root.width * 0.04, 24px, 72px);
+    property <length> left-width: (root.width - 2 * root.pad - root.gutter) * 0.5;
+    property <length> wide-art: max(96px, min(root.left-width, root.area-height - root.names-height - Theme.gap-xl));
+    if root.wide: Artwork {
+        size: root.wide-art;
+        x: root.pad + (root.left-width - self.size) / 2;
+        y: root.top + max(0px, (root.area-height - self.size - root.names-height - Theme.gap-xl) / 2);
+    }
+    if root.wide: Names {
+        x: root.pad;
+        width: root.left-width;
+        y: root.top + max(0px, (root.area-height - root.wide-art - root.names-height - Theme.gap-xl) / 2) + root.wide-art + Theme.gap-xl + 8px;
+        height: root.names-height - 8px;
+        alignment: start;
+    }
+    if root.wide: LyricsPanel {
+        x: root.pad + root.left-width + root.gutter;
+        width: root.width - self.x - root.pad;
+        y: root.top;
+        height: root.area-height;
+        font-size: clamp(root.width * 0.019, 20px, 30px);
+    }
+
+    // ---- narrow: the artwork and the names, or the lyrics under a small header ----
+    property <bool> narrow-lyrics: !root.wide && !root.compact && NowPlaying.lyrics-open;
+    property <length> narrow-art: max(64px, min(root.width - 2 * root.pad, root.area-height - root.names-height - root.chip-row - Theme.gap-xl));
+    if !root.wide && !root.compact && !root.narrow-lyrics: Artwork {
+        size: root.narrow-art;
+        x: (root.width - self.size) / 2;
+        y: root.top + max(0px, (root.area-height - self.size - root.names-height - root.chip-row - Theme.gap-xl) / 2);
+    }
+    if !root.wide && !root.compact && !root.narrow-lyrics: VerticalLayout {
+        x: root.pad;
+        width: root.width - 2 * root.pad;
+        y: root.top + max(0px, (root.area-height - root.narrow-art - root.names-height - root.chip-row - Theme.gap-xl) / 2) + root.narrow-art + Theme.gap-xl;
+        height: root.names-height + root.chip-row;
+        alignment: start;
+        spacing: Theme.gap-l;
+        Names {
+            title-size: 22px;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Chip {
+                text: @tr("Lyrics");
+                clicked => {
+                    NowPlaying.lyrics-open = true;
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+    if root.narrow-lyrics: HorizontalLayout {
+        x: root.pad;
+        width: root.width - 2 * root.pad;
+        y: root.top;
+        height: 64px;
+        spacing: Theme.gap-l;
+        Artwork {
+            size: 64px;
+            radius: Theme.radius-control;
+        }
+        Names {
+            align: left;
+            title-size: Theme.font-title;
+            alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Chip {
+                text: @tr("Lyrics");
+                selected: true;
+                clicked => {
+                    NowPlaying.lyrics-open = false;
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+    if root.narrow-lyrics: LyricsPanel {
+        x: root.pad;
+        width: root.width - 2 * root.pad;
+        y: root.top + 64px + Theme.gap-l;
+        height: max(0px, root.area-height - 64px - Theme.gap-l);
+        font-size: 20px;
+    }
+
+    // ---- the small window: the artwork alone ----
+    if root.compact: Artwork {
+        size: max(32px, min(root.width, root.height - root.bar-room) - 24px);
+        radius: Theme.radius-control;
+        x: (root.width - self.size) / 2;
+        y: max(0px, (root.height - root.bar-room - self.size) / 2);
+    }
+}

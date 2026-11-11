@@ -113,8 +113,11 @@ impl VunaServer {
         a page (opened from a viewer's sequence) is listed too, with `host` `overlay`; while it \
         plays it is the one in front, and commands that name no tab go to it. A tab that shows photos \
         has kind `photo` and gives the `path`, the `index` and `count` in its folder and the `zoom` \
-        in percent; while a slideshow is on, `slideshow` says it is `running` (always true: it has no \
+        in percent. While a slideshow is on, `slideshow` says it is `running` (always true: it has no \
         pause, it is on or off), its `interval_secs`, `shuffle`, `loop`, and the `index` and `count` it is at. \
+        A tab that plays music or spoken audio has kind `audio`, the same fields as a video, the \
+        `artist` and `album` its tags name when they do, and `spoken` (a podcast or an \
+        audiobook, which resumes where it stopped). \
         `browse_tabs` lists the \
         tabs that show a page instead of a video (kind `browse`, `page` `home`, `library`, \
         `history`, `favorites`, `duplicates`, `folder`, `playlist` or `search`, and the location; \

@@ -44,6 +44,10 @@ static QUEUE: Mutex<Vec<Command>> = Mutex::new(Vec::new());
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Shown {
     title: Option<String>,
+    /// A song's artist, album and cover (a `file://` URL), from its tags (D-083).
+    artist: Option<String>,
+    album: Option<String>,
+    cover_url: Option<String>,
     duration_ms: Option<u64>,
     status: u8,
 }
@@ -196,13 +200,19 @@ fn shown_of(app: &App) -> (Shown, f64) {
     }
     let state = &tab.state;
     let media = state.media.as_ref();
-    let title = media
-        .map(|m| m.title.clone())
-        .filter(|t| !t.is_empty())
+    let track = tab.audio.as_deref();
+    let title = track
+        .and_then(|t| t.title.clone())
+        .or_else(|| media.map(|m| m.title.clone()).filter(|t| !t.is_empty()))
         .or_else(|| app.current_path().map(|p| crate::folder::file_name(&p)));
     (
         Shown {
             title,
+            artist: track.and_then(|t| t.artist.clone()),
+            album: track.and_then(|t| t.album.clone()),
+            cover_url: track
+                .and_then(|t| t.cover.as_deref())
+                .map(crate::music::nowplaying::file_url),
             duration_ms: media
                 .and_then(|m| m.duration)
                 .filter(|d| d.is_finite() && *d > 0.0)
@@ -262,11 +272,20 @@ pub fn sync(app: &App) {
         let progress = Some(MediaPosition(Duration::from_secs_f64(
             if position.is_finite() { position } else { 0.0 },
         )));
-        if c.shown.title != now.title || c.shown.duration_ms != now.duration_ms {
+        if (
+            &c.shown.title,
+            &c.shown.artist,
+            &c.shown.album,
+            &c.shown.cover_url,
+        ) != (&now.title, &now.artist, &now.album, &now.cover_url)
+            || c.shown.duration_ms != now.duration_ms
+        {
             let _ = c.controls.set_metadata(MediaMetadata {
                 title: now.title.as_deref(),
+                artist: now.artist.as_deref(),
+                album: now.album.as_deref(),
+                cover_url: now.cover_url.as_deref(),
                 duration: now.duration_ms.map(Duration::from_millis),
-                ..MediaMetadata::default()
             });
         }
         let playback = match now.status {

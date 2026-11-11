@@ -189,8 +189,12 @@ impl App {
         let level = self.prefs.borrow().key_feedback;
         let paused_shows =
             paused && feedback_allowed(level, fullscreen, self.last_input, Feedback::Bar);
+        // A song's view has room left for the bar: it stays up, like a music player's (out of
+        // full screen, where it goes like a video's).
+        let audio_bar = self.has_media() && self.tab().is_audio() && !fullscreen;
         let visible = (self.has_media() || self.overlay_exists())
             && (paused_shows
+                || audio_bar
                 || ui.get_pointer_over_controls()
                 || ui.get_scrubbing()
                 || (recent && (self.pointer_inside || fullscreen))

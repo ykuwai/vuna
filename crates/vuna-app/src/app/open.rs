@@ -18,6 +18,8 @@ pub struct OpenReady {
     scenes_outdated: bool,
     /// The speed remembered for the file's folder (D-044); `None` means normal speed.
     speed: Option<f64>,
+    /// A song or spoken audio: what its tags, cover and lyrics say (D-083).
+    audio: Option<Box<crate::music::track::Track>>,
 }
 
 impl App {
@@ -331,6 +333,9 @@ impl App {
             };
             let offered = r.offer.filter(|_| !forced && !tab.open_paused);
             tab.opening = None;
+            tab.audio = r.audio;
+            // The player loads a song without its cover as the picture, and measures it.
+            tab.sync_audio_view();
             tab.media = r.media;
             tab.bookmarks = r.bookmarks;
             tab.favorite_scenes = r.favorite_scenes;
@@ -409,8 +414,18 @@ fn prepare_open(
         scenes_done: false,
         scenes_outdated: false,
         speed: None,
+        audio: None,
     };
+    let is_audio =
+        crate::folder::MediaKind::of(&ready.path) == Some(crate::folder::MediaKind::Audio);
     let Some(lib) = library else {
+        if is_audio {
+            ready.audio = Some(Box::new(crate::music::track::gather(
+                None,
+                None,
+                &ready.path,
+            )));
+        }
         return ready;
     };
     ready.speed = ready
@@ -423,20 +438,45 @@ fn prepare_open(
         Ok(id) => id,
         Err(e) => {
             tracing::warn!("fingerprint {}: {e}", ready.path.display());
+            if is_audio {
+                let track = crate::music::track::gather(None, None, &ready.path);
+                ready.audio = Some(Box::new(track));
+            }
             return ready;
         }
     };
     let title = crate::folder::file_name(&ready.path);
-    // Not in the history yet: a video enters it once it has been played for a while.
-    if let Err(e) = lib.remember_details(&id, &ready.path, &title, None) {
+    // Not in the history yet: a video enters it once it has been played for a while. A song is
+    // stored as audio from this first write on, so it never shows on the video pages (D-083).
+    let remembered = if is_audio {
+        lib.remember_details_kind(
+            vuna_library::StoredKind::Audio,
+            &id,
+            &ready.path,
+            &title,
+            None,
+        )
+    } else {
+        lib.remember_details(&id, &ready.path, &title, None)
+    };
+    if let Err(e) = remembered {
         tracing::warn!("remember_details: {e}");
     }
-    let plan = mode.plan(lib.playback(&id).ok().flatten().as_ref());
+    let saved = lib.playback(&id).ok().flatten();
+    let plan = if is_audio {
+        let track = crate::music::track::gather(Some(lib), Some(&id), &ready.path);
+        let plan = vuna_core::audio_plan(track.role(), saved.as_ref());
+        ready.audio = Some(Box::new(track));
+        plan
+    } else {
+        mode.plan(saved.as_ref())
+    };
     ready.start = plan.start;
     ready.offer = plan.cue;
     ready.bookmarks = lib.bookmarks(&id).unwrap_or_default();
     ready.favorite_scenes = lib.favorite_scenes(&id).unwrap_or_default();
-    ready.scenes_outdated = lib.scenes_outdated(&id).unwrap_or(false);
+    // Songs get no chapters from scene changes: they have no scenes.
+    ready.scenes_outdated = !is_audio && lib.scenes_outdated(&id).unwrap_or(false);
     ready.scenes_done = !ready.scenes_outdated && lib.scenes_scanned(&id).unwrap_or(false);
     ready.media = Some(id);
     ready

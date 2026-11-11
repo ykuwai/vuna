@@ -112,6 +112,9 @@ pub struct Tab {
     pub cast: crate::cast::Hook,
     /// How the picture is zoomed (the wheel, see `App::video_wheel`): the zoom and the move of it.
     pub view_zoom: std::cell::Cell<(f64, f64, f64)>,
+    /// What the song or spoken audio this tab plays says of itself (D-083), once the open has
+    /// read it. Whether the tab plays audio at all is [`Tab::is_audio`], known from the start.
+    pub audio: Option<Box<crate::music::track::Track>>,
 }
 
 impl Drop for Tab {
@@ -306,6 +309,24 @@ impl Tab {
             failure: None,
             cast: Default::default(),
             view_zoom: std::cell::Cell::new((1.0, 0.0, 0.0)),
+            audio: None,
+        }
+    }
+
+    /// The tab plays music or spoken audio (D-083): it shows the now-playing view and not a
+    /// picture. Decided by the file's kind, never by mpv's tracks (it calls a cover a video).
+    pub fn is_audio(&self) -> bool {
+        self.photo.is_none()
+            && self.path.as_deref().is_some_and(|p| {
+                crate::folder::MediaKind::of(p) == Some(crate::folder::MediaKind::Audio)
+            })
+    }
+
+    /// Tells the player whether the files it loads from now on are audio for the now-playing
+    /// view (see `Player::set_audio_view`). Call before every load.
+    pub fn sync_audio_view(&self) {
+        if let Some(p) = &self.player {
+            p.set_audio_view(self.is_audio());
         }
     }
 
@@ -650,6 +671,7 @@ impl Tab {
         self.queued.borrow_mut().clear();
         self.failure = None;
         self.source_gone = None;
+        self.audio = None;
     }
 
     /// The video reached its end just now and nothing has dealt with it yet (autoplay and the
