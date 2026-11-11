@@ -7171,6 +7171,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "trash",
+ "vuna-audio",
  "vuna-cast",
  "vuna-core",
  "vuna-edit",

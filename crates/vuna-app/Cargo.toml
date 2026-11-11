@@ -35,6 +35,8 @@ vuna-cast.workspace = true
 vuna-volumes.workspace = true
 # Photos: their size, date and thumbnails (D-112).
 vuna-image.workspace = true
+# Music and spoken audio (D-083): tags, covers, lyrics.
+vuna-audio.workspace = true
 vuna-edit = { workspace = true, optional = true }
 # Video cutting and lossless export (phase E4), reached only through `edit_host.rs`.
 vuna-videoedit = { workspace = true, optional = true }
