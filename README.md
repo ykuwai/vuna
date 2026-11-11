@@ -38,6 +38,12 @@ It plays almost any format at full quality, with the video drawn in the same win
 - Folders are channels. Add the ones you use and they appear in the sidebar. vuna never scans a folder you have not added.
 - Browser-style tabs, with windows you can drag a tab out into, and a command palette (`Ctrl+K`) for everything else.
 
+### Listen to music, podcasts and audiobooks
+
+- Audio files in your folders play too. The Music page in the sidebar lists your songs, albums and artists from their tags, plus podcasts and audiobooks, which resume where you stopped.
+- While a song plays, the window shows its cover (or a generated animation) and its lyrics, synced line by line when they have times. Podcasts and audiobooks get skip back and forward buttons, a speed button and their chapters.
+- Lyrics come from the file's tags or an `.lrc` file beside it. For a song with neither, vuna asks [LRCLIB](https://lrclib.net) online, sending only the song's title, artist, album and length. Turn this off in Settings, Playback, "Online lyrics (LRCLIB)".
+
 ### Edit videos and photos
 
 - Press `E` on a video to open the editor under the player. Split at the playhead (`X`), mark a part with `I` and `O` or by dragging on the filmstrip, then remove it, keep only it, or invert the choice. Every step can be undone, and unfinished edits are kept beside the video until you export.
@@ -106,7 +112,7 @@ vuna includes an MCP server. It listens only on `127.0.0.1`, requires a token th
 | Status | `get_status` reports what is open in every window and tab, and where |
 | Playback | `play`, `pause`, `toggle_pause`, `seek` (`12:34`, `+30s`, `50%`), `next_chapter`, `previous_chapter`, `set_speed`, `set_volume`, `set_mute` |
 | Tracks | `set_subtitles`, `set_audio_track` |
-| Library | `open` a file, `search_library` |
+| Library | `open` a file, `search_library`, `search_music` (songs, podcasts and audiobooks) |
 | Bookmarks | `list_bookmarks`, `add_bookmark` |
 | Video editor | `edit_open`, `edit_status`, `edit_cut`, `edit_keep_only`, `edit_split`, `edit_undo`, `edit_redo`, `edit_set_sound`, `edit_speed`, `edit_transition`, `edit_sound_fix` (compressor, noise reduction, breath pops, clipping), `edit_add_mask`, `edit_export` |
 

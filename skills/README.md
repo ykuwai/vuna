@@ -5,7 +5,7 @@ description, as [skills.sh](https://skills.sh) and Claude Code read them).
 
 | Skill | For |
 |---|---|
-| [`vuna`](vuna/SKILL.md) | Driving vuna over MCP: playing, finding and opening videos, and the video editor (cutting, sound fixes, masks, export) |
+| [`vuna`](vuna/SKILL.md) | Driving vuna over MCP: playing, finding and opening videos, songs, podcasts and audiobooks, and the video editor (cutting, sound fixes, masks, export) |
 
 Install with the skills CLI (this repository):
 

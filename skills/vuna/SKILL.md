@@ -1,12 +1,13 @@
 ---
 name: vuna
-description: Drive the vuna video and photo player and its video editor over MCP. Use it when the user wants to play, search or open their local videos, jump to a time, change speed, volume, subtitles or audio tracks, add bookmarks, or edit a video: cut parts out, fix the sound (compressor, white-noise reduction, breath pops, clipping), hide faces or numbers with a mosaic, and export a new file.
+description: Drive the vuna video, photo and music player and its video editor over MCP. Use it when the user wants to play, search or open their local videos, songs, podcasts or audiobooks, jump to a time, change speed, volume, subtitles or audio tracks, add bookmarks, or edit a video: cut parts out, fix the sound (compressor, white-noise reduction, breath pops, clipping), hide faces or numbers with a mosaic, and export a new file.
 ---
 
 # vuna
 
-vuna is a local player and editor for the user's own videos and photos. It runs on the user's
-computer (Windows, macOS or Linux) and exposes an MCP server. You never touch the files
+vuna is a local player and editor for the user's own videos, photos and music (songs, podcasts
+and audiobooks). It runs on the user's computer (Windows, macOS or Linux) and exposes an MCP
+server. You never touch the files
 yourself: you call the tools below, and vuna does the work in its window, where the user can see
 it and undo it.
 
@@ -41,7 +42,8 @@ Settings, under AI assistant; ask them to turn it on.
 |---|---|
 | What is open and where | `get_status` |
 | Find videos the user has | `search_library` (`query`, optional `folder`, `min_duration_sec`, `sort` ...) |
-| Open a file | `open` (`path`, optional `start`) |
+| Find songs, podcasts, audiobooks | `search_music` (optional `query`, `scope`, `limit`) |
+| Open a file (video or audio) | `open` (`path`, optional `start`) |
 | Play / pause | `play`, `pause`, `toggle_pause` |
 | Go to a time | `seek` (`12:34`, `+30s`, `50%`) |
 | Chapters | `next_chapter`, `previous_chapter` |
@@ -52,6 +54,29 @@ Settings, under AI assistant; ask them to turn it on.
 
 A search result may say `not_interested: true`: the user set that video aside. Mention it, and do
 not open it unasked.
+
+## Music, podcasts and audiobooks
+
+vuna plays audio files too. A song plays in a tab like a video, with a now-playing view in the
+window (the cover or a generated animation, and lyrics when it has them).
+
+- **Find** with `search_music`. It matches the title, artist, album and file name, and an empty
+  `query` lists the songs by artist, album and track. `scope` is `music` (the default), `spoken`
+  (podcasts and audiobooks) or `all`. Each result has `path`, `title`, `artist` and `album` (when
+  the tags name them), `spoken` and `duration`. It covers the audio files in the folders the user
+  added to vuna's sidebar, once vuna has read their tags (a little after it starts or a folder is
+  added). `search_library` finds videos only, never songs.
+- **Play** with `open` and the `path`. The usual tools work on it: `play`, `pause`, `seek`,
+  `set_speed`, `set_volume`, `next_chapter` and `previous_chapter`. A song starts at the beginning;
+  a podcast or an audiobook resumes where it stopped. `open` starts one file: no tool queues songs
+  or plays a whole album (the user does that from the Music page).
+- **Status**: in `get_status` an audio tab has `kind: "audio"`, the same fields as a video
+  (position, duration, `paused`, `speed`, `chapters` ...), and `artist` and `album` when the tags
+  name them, and `spoken`. A tab on the Music page is in `browse_tabs` with `page: "music"`; its
+  `location` is empty, or the album's title or the artist's name on their pages.
+- The video editor (`edit_*`) is for videos; do not use it on a song.
+- Not reachable over MCP: the lyrics, the cover, albums and artists as lists, the queue, and
+  moving to the Music page. Tell the user where to find them in vuna instead.
 
 ## Editing a video
 
@@ -144,7 +169,9 @@ so, and the user can install it (vuna's editor shows the steps for their system)
 
 - "the editor is not open on the video in front": call `edit_open`, then wait for `ready`.
 - "an export is running": wait; do not start another.
-- "no video is open": use `open` with a path from `search_library`.
+- "no video is open": use `open` with a path from `search_library` (or `search_music`).
+- `search_music` finds nothing: the folder may not be in vuna's sidebar yet, or vuna has not read
+  it yet. Ask the user to add the folder, or wait a little and search again.
 - A tool says the app did not respond in time: vuna may be busy or showing a dialog; ask the
   user to look at its window, then retry once.
 
