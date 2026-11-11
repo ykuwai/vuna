@@ -3,6 +3,7 @@
 
 mod ffi;
 mod frame;
+mod mpv;
 mod orientation;
 mod player;
 mod probe;
@@ -44,14 +45,14 @@ impl AutoDeinterlace {
     }
 
     /// A new file starts: back to the plain path. Returns true if the option changed.
-    pub(crate) fn file_started(&mut self, mpv: &libmpv2::Mpv) -> bool {
+    pub(crate) fn file_started(&mut self, mpv: &crate::mpv::Mpv) -> bool {
         self.set(mpv, false)
     }
 
     /// A frame is up: switches on when it is flagged interlaced. Stays on for the rest of the
     /// file, since the filter's own output is no longer flagged. Returns true if the option
     /// changed.
-    pub(crate) fn frame_shown(&mut self, mpv: &libmpv2::Mpv) -> bool {
+    pub(crate) fn frame_shown(&mut self, mpv: &crate::mpv::Mpv) -> bool {
         if !self.enabled || self.on {
             return false;
         }
@@ -61,7 +62,7 @@ impl AutoDeinterlace {
         interlaced && self.set(mpv, true)
     }
 
-    fn set(&mut self, mpv: &libmpv2::Mpv, on: bool) -> bool {
+    fn set(&mut self, mpv: &crate::mpv::Mpv, on: bool) -> bool {
         if self.on == on {
             return false;
         }
@@ -86,7 +87,7 @@ pub(crate) fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("mpv: {0}")]
-    Mpv(#[from] libmpv2::Error),
+    Mpv(#[from] crate::mpv::Error),
     #[error("{0}")]
     Other(String),
 }
