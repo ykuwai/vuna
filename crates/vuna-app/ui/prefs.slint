@@ -1169,7 +1169,7 @@ export component Preferences inherits ModalSheet {
 
                             ToggleRow {
                                 heading: @tr("Online lyrics (LRCLIB)");
-                                note: @tr("For a song without lyrics of its own, sends its title, artist, album and length to lrclib.net to look them up. Nothing else is sent.");
+                                note: @tr("For a song without lyrics of its own, sends its title, artist, album and length to lrclib.net to look them up.");
                                 on: root.online-lyrics;
                                 toggled => {
                                     root.toggle-online-lyrics();

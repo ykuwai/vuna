@@ -131,7 +131,8 @@ What a sandboxed player would need:
   `com.apple.security.files.user-selected.read-only` (or `.read-write`, if renaming or moving to
   the Trash must keep working: the app renames files and trashes duplicates, so read-write);
   `com.apple.security.files.bookmarks.app-scope` for security-scoped bookmarks;
-  `com.apple.security.network.client` if anything connects out (nothing does today);
+  `com.apple.security.network.client` because the app connects out (the Cast sender, and online
+  lyrics from lrclib.net while that setting is on);
   `com.apple.security.network.server` because the MCP server and the single-instance hand-off both
   listen on `127.0.0.1` (a sandboxed app needs it even for loopback). [I]
 - Folder access today: folders are stored as plain paths (the sidebar's `channel` table in the
