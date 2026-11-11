@@ -4,8 +4,8 @@
 //! Blocking, and it opens the file, so call it on a worker thread and never for a file the user
 //! did not already have in the library or a registered folder.
 
-use libmpv2::Mpv;
-use libmpv2::events::Event;
+use crate::mpv::Event;
+use crate::mpv::Mpv;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tracing::debug;

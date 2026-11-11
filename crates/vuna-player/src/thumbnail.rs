@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use libmpv2::Mpv;
-use libmpv2::events::Event;
+use crate::mpv::Event;
+use crate::mpv::Mpv;
 use tracing::{debug, warn};
 
 use crate::orientation::Orientation;
@@ -542,7 +542,7 @@ impl Engine {
             Ok(Event::EndFile(_)) => Ok(MpvEvent::EndFile),
             Ok(Event::Shutdown) => Err(Exit::Shutdown),
             Ok(_) => Ok(MpvEvent::Other),
-            // libmpv2 turns an END_FILE carrying an error into `Err`.
+            // `wait_event` turns an END_FILE carrying an error into `Err`.
             Err(e) => Err(Exit::Failed(e.to_string())),
         })
     }
