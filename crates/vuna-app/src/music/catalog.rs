@@ -445,7 +445,8 @@ impl Catalog {
         (albums, songs)
     }
 
-    /// The total length of `songs`, seconds.
+    /// The total length of `songs`, seconds. Only the tests ask for it so far.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn length_of(&self, songs: &[usize]) -> f64 {
         songs.iter().filter_map(|&i| self.songs[i].duration).sum()
     }
