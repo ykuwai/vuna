@@ -564,3 +564,78 @@ fn opening_a_song_repairs_a_video_row() {
         .unwrap();
     assert!(lib.history(10, 0).unwrap().is_empty());
 }
+
+#[test]
+fn clearing_the_history_keeps_where_spoken_audio_was_left() {
+    let (_dir, lib) = open_temp();
+    let (book, song, video) = (id(1), id(2), id(3));
+    let book_path = Path::new("/m/book.m4b");
+    lib.record_open_kind(StoredKind::Audio, &book, book_path, "Book", Some(9000.0))
+        .unwrap();
+    lib.save_position(&book, 4321.0, Some(9000.0), true)
+        .unwrap();
+    lib.record_open_kind(
+        StoredKind::Audio,
+        &song,
+        Path::new("/m/song.mp3"),
+        "Song",
+        None,
+    )
+    .unwrap();
+    lib.record_open(&video, Path::new("/v/clip.mkv"), "Clip", Some(200.0))
+        .unwrap();
+    lib.save_position(&video, 50.0, Some(200.0), true).unwrap();
+
+    lib.clear_history().unwrap();
+    // The video goes, as the History page shows.
+    assert!(lib.history(10, 0).unwrap().is_empty());
+    assert_eq!(lib.playback(&video).unwrap(), None);
+    assert_eq!(lib.paths(&video).unwrap(), Vec::<PathBuf>::new());
+    // The audiobook keeps its place and its path; the song its path.
+    assert_eq!(lib.playback(&book).unwrap().unwrap().position, 4321.0);
+    assert_eq!(lib.paths(&book).unwrap(), [PathBuf::from(book_path)]);
+    assert_eq!(lib.paths(&song).unwrap(), [PathBuf::from("/m/song.mp3")]);
+    assert_eq!(
+        media_of(&lib.history_kinds(StoredKinds::AUDIO, 10, 0).unwrap()),
+        [song.clone(), book.clone()]
+    );
+}
+
+/// A song starred, playlisted or marked from a folder list before it was ever opened is
+/// remembered as audio (the app's `remember_path` names the kind) and so stays off the video
+/// pages; a row a video write made first is repaired by it.
+#[test]
+fn a_song_remembered_from_a_list_never_becomes_a_video() {
+    let (_dir, lib) = open_temp();
+    let (fav, listed, wrong) = (id(1), id(2), id(3));
+    lib.remember_path_kind(StoredKind::Audio, &fav, Path::new("/m/a.mp3"))
+        .unwrap();
+    lib.set_favorite(&fav, true).unwrap();
+    lib.remember_path_kind(StoredKind::Audio, &listed, Path::new("/m/b.flac"))
+        .unwrap();
+    let list = lib.create_playlist("Mix").unwrap();
+    lib.add_to_playlist(list, &listed).unwrap();
+    // A row made a video by an older build, starred, then remembered again as audio.
+    lib.remember_path(&wrong, Path::new("/m/c.ogg")).unwrap();
+    lib.set_favorite(&wrong, true).unwrap();
+    assert_eq!(media_of(&lib.favorites(10, 0).unwrap()), [wrong.clone()]);
+    lib.remember_path_kind(StoredKind::Audio, &wrong, Path::new("/m/c.ogg"))
+        .unwrap();
+
+    assert!(lib.favorites(10, 0).unwrap().is_empty());
+    assert!(
+        lib.favorites_kinds(StoredKinds::ALL, 10, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(lib.playlist_items(list).unwrap().is_empty());
+    assert!(lib.history(10, 0).unwrap().is_empty());
+    assert!(lib.search("", 10).unwrap().is_empty());
+    let mut starred = media_of(&lib.favorites_kinds(StoredKinds::AUDIO, 10, 0).unwrap());
+    starred.sort();
+    assert_eq!(starred, [fav, wrong]);
+    assert_eq!(
+        media_of(&lib.playlist_items_kinds(list, StoredKinds::AUDIO).unwrap()),
+        [listed]
+    );
+}
