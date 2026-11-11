@@ -163,9 +163,96 @@ impl ResumeMode {
     }
 }
 
+/// What a file of audio is, for where it starts (D-083).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioRole {
+    /// A song: played again, it starts over.
+    Music,
+    /// A podcast, an audiobook, a talk: it goes on where it stopped.
+    Spoken,
+}
+
+/// Spoken audio stopped within this many seconds of its start begins from the start.
+pub const SPOKEN_RESUME_MIN: f64 = 5.0;
+/// Spoken audio stopped within this many seconds of its end was heard to the end: it starts
+/// over.
+pub const SPOKEN_FINISHED_WITHIN: f64 = 15.0;
+
+/// The one place that decides where audio opened without an explicit start begins, in place of
+/// [`ResumeMode::plan`] and the video rule of [`resume_position`]: music always starts at 0
+/// and says nothing, and spoken audio always goes on where it stopped (whatever the setting
+/// and however long the file), with the corner saying so, unless it was stopped in its first
+/// seconds or heard to its end.
+pub fn audio_plan(role: AudioRole, record: Option<&PlaybackRecord>) -> ResumePlan {
+    let start = match (role, record) {
+        (AudioRole::Spoken, Some(r)) => {
+            let near_end = r
+                .duration
+                .is_some_and(|d| d > 0.0 && r.position >= d - SPOKEN_FINISHED_WITHIN);
+            (r.position.is_finite() && r.position >= SPOKEN_RESUME_MIN && !near_end)
+                .then_some(r.position)
+        }
+        _ => None,
+    };
+    ResumePlan {
+        start,
+        cue: start.map(ResumeCue::Continued),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn music_starts_over_and_spoken_audio_goes_on() {
+        let none = ResumePlan {
+            start: None,
+            cue: None,
+        };
+        let at = |p: f64| ResumePlan {
+            start: Some(p),
+            cue: Some(ResumeCue::Continued(p)),
+        };
+        // Music: never resumed, wherever it was left.
+        assert_eq!(audio_plan(AudioRole::Music, None), none);
+        assert_eq!(
+            audio_plan(AudioRole::Music, Some(&rec(120.0, Some(240.0)))),
+            none
+        );
+        // Spoken audio: resumed even where the video rule would not (short, early, late).
+        assert_eq!(
+            audio_plan(AudioRole::Spoken, Some(&rec(30.0, Some(40.0)))),
+            none,
+            "within the last seconds it was heard to the end"
+        );
+        assert_eq!(
+            audio_plan(AudioRole::Spoken, Some(&rec(30.0, Some(3600.0)))),
+            at(30.0)
+        );
+        assert_eq!(
+            audio_plan(AudioRole::Spoken, Some(&rec(3500.0, Some(3600.0)))),
+            at(3500.0)
+        );
+        assert_eq!(
+            audio_plan(AudioRole::Spoken, Some(&rec(20.0, Some(50.0)))),
+            at(20.0)
+        );
+        assert_eq!(
+            audio_plan(AudioRole::Spoken, Some(&rec(90.0, None))),
+            at(90.0)
+        );
+        // Stopped in the first seconds, or at the end: from the start.
+        assert_eq!(
+            audio_plan(AudioRole::Spoken, Some(&rec(3.0, Some(3600.0)))),
+            none
+        );
+        assert_eq!(
+            audio_plan(AudioRole::Spoken, Some(&rec(3590.0, Some(3600.0)))),
+            none
+        );
+        assert_eq!(audio_plan(AudioRole::Spoken, None), none);
+    }
 
     fn rec(position: f64, duration: Option<f64>) -> PlaybackRecord {
         PlaybackRecord {
@@ -211,7 +298,7 @@ mod tests {
             assert_eq!(mode.plan(Some(&rec(30.0, Some(3600.0)))), none);
             assert_eq!(mode.plan(Some(&rec(3500.0, Some(3600.0)))), none);
             assert_eq!(mode.plan(Some(&rec(0.0, Some(3600.0)))), none);
-            assert_eq!(mode.plan(Some(&rec(20.0, Some(40.0)))), none);
+            assert_eq!(mode.plan(Some(&rec(30.0, Some(40.0)))), none);
         }
     }
 
@@ -225,7 +312,11 @@ mod tests {
         assert_eq!(ResumeMode::from_index(9), ResumeMode::Continue);
         assert_eq!(ResumeMode::Unknown.to_index(), 0);
         let parse = |s: &str| serde_json::from_str::<ResumeMode>(s).unwrap();
-        assert_eq!(parse("\"ask\"").resolved(), ResumeMode::Continue, "the old name");
+        assert_eq!(
+            parse("\"ask\"").resolved(),
+            ResumeMode::Continue,
+            "the old name"
+        );
         assert_eq!(parse("\"beginning\""), ResumeMode::Beginning);
         assert_eq!(parse("\"someday\"").resolved(), ResumeMode::Continue);
     }
