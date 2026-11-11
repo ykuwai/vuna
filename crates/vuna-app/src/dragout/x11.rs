@@ -16,6 +16,7 @@
 //!
 //! Spec: <https://www.freedesktop.org/wiki/Specifications/XDND/>
 
+use crate::folder::file_uri;
 use crate::sync::MutexExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -870,19 +871,6 @@ fn uri_list(paths: &[PathBuf]) -> Vec<u8> {
         out.extend_from_slice(b"\r\n");
     }
     out
-}
-
-fn file_uri(path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
-    let mut s = String::from("file://");
-    for &b in path.as_os_str().as_bytes() {
-        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
-            s.push(b as char);
-        } else {
-            s.push_str(&format!("%{b:02X}"));
-        }
-    }
-    s
 }
 
 #[cfg(test)]

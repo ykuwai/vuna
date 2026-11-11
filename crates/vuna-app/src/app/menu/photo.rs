@@ -2,7 +2,7 @@
 //! rows do that the video menus have no counterpart for: the copy as an image, the facts of
 //! the file and the move to the trash.
 
-use super::target::{after_line, field, file_stem, hinted, item};
+use super::target::{after_line, field, hinted, item};
 use super::{Input, MenuAction, Target};
 use crate::ContextItem;
 use crate::app::App;
@@ -218,7 +218,7 @@ impl App {
             return;
         };
         self.end_inline_rename();
-        let stem = file_stem(&path);
+        let stem = crate::folder::stem_title(&path);
         self.menu_input = Some(Input::RenameFile(path));
         let ui = self.ui();
         ui.set_menu_x(x);

@@ -47,13 +47,22 @@ pub fn cover_for(media: &MediaId, path: &Path) -> Option<PathBuf> {
 /// Saves `picture` as the cover of `media` in `dir`, unless one is there already. The file
 /// appears whole or not at all (written beside and renamed). `None` for a picture of a type
 /// vuna cannot show, or when it could not be written.
+///
+/// The file written beside has a name of its own (`<stem>.<ext>.<pid>-<n>.part`): the scan and
+/// an open may save the same song's cover at once, in this process or another window's.
 pub fn save_in(dir: &Path, media: &MediaId, picture: &Picture) -> Option<PathBuf> {
     if let Some(done) = cached_in(dir, media) {
         return Some(done);
     }
     let ext = vuna_audio::cover::extension_for_mime(&picture.mime)?;
     let path = dir.join(format!("{}.{ext}", stem(media)));
-    let tmp = dir.join(format!("{}.{ext}.part", stem(media)));
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(
+        "{}.{ext}.{}-{n}.part",
+        stem(media),
+        std::process::id()
+    ));
     let written = std::fs::create_dir_all(dir)
         .and_then(|()| std::fs::write(&tmp, &picture.data))
         .and_then(|()| std::fs::rename(&tmp, &path));
@@ -84,13 +93,20 @@ pub fn prune_in(dir: &Path, keep: &[MediaId], grace: std::time::Duration) -> usi
     for entry in entries.filter_map(|e| e.ok()) {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        // `<stem>.<ext>`, or `<stem>.<ext>.part` left by a write that did not end.
+        // `<stem>.<ext>`, or `<stem>.<ext>[.<pid>-<n>].part` left by a write that did not end.
         let Some((stem, ext)) = name.split_once('.') else {
             continue;
         };
-        let ours = EXTENSIONS
-            .iter()
-            .any(|e| ext == *e || ext.strip_suffix(".part") == Some(*e));
+        let ours = EXTENSIONS.iter().any(|e| {
+            ext == *e
+                || ext.strip_suffix(".part").is_some_and(|rest| {
+                    rest == *e
+                        || rest
+                            .strip_prefix(*e)
+                            .and_then(|r| r.strip_prefix('.'))
+                            .is_some_and(|tag| !tag.contains('.'))
+                })
+        });
         if !ours || keep.contains(stem) {
             continue;
         }
@@ -155,11 +171,13 @@ mod tests {
         let old_path = save_in(&dir, &old, &picture("image/png")).unwrap();
         let new_path = save_in(&dir, &new, &picture("image/jpeg")).unwrap();
         let part = dir.join(format!("{}.jpg.part", stem(&old)));
+        let tagged = dir.join(format!("{}.png.123-4.part", stem(&old)));
         let other = dir.join("notes.txt");
         std::fs::write(&part, b"x").unwrap();
+        std::fs::write(&tagged, b"x").unwrap();
         std::fs::write(&other, b"x").unwrap();
         let long_ago = std::time::SystemTime::now() - 2 * PRUNE_GRACE;
-        for p in [&kept_path, &old_path, &part, &other] {
+        for p in [&kept_path, &old_path, &part, &tagged, &other] {
             std::fs::File::options()
                 .write(true)
                 .open(p)
@@ -167,13 +185,14 @@ mod tests {
                 .set_modified(long_ago)
                 .unwrap();
         }
-        assert_eq!(prune_in(&dir, std::slice::from_ref(&kept), PRUNE_GRACE), 2);
+        assert_eq!(prune_in(&dir, std::slice::from_ref(&kept), PRUNE_GRACE), 3);
         // Listed, written just now, or not a cover: kept.
         assert!(kept_path.is_file());
         assert!(new_path.is_file());
         assert!(other.is_file());
         assert!(!old_path.exists());
         assert!(!part.exists());
+        assert!(!tagged.exists());
         // A folder that is not there is nothing to do.
         assert_eq!(prune_in(&tmp.path().join("none"), &[], PRUNE_GRACE), 0);
     }
