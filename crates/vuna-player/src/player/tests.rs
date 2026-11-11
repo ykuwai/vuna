@@ -552,3 +552,43 @@ fn a_file_that_cannot_be_queued_leaves_nothing_for_a_composite_to_wait_for() {
     assert!(l.asked >= 1);
     assert_eq!(l.settled, l.asked);
 }
+
+/// A generated tone, audio only.
+const TONE: &str = "av://lavfi:sine=frequency=440:duration=30";
+
+/// An audio view measures the loudness and shows no cover art; the next file, a video, gets
+/// neither (they are per-file options), and its filter chain is the one it had.
+#[test]
+fn an_audio_view_measures_the_level_and_leaves_the_next_video_alone() {
+    if !lavfi_plays() {
+        return;
+    }
+    let player = crate::test_support::headless(true);
+    player.set_audio_view(true);
+    open(&player, TONE, None);
+    assert!(
+        wait_until(|| player.audio_level_text().is_some()),
+        "no level reading"
+    );
+    let text = player.audio_level_text().unwrap();
+    assert!(text.contains("RMS_level"), "{text}");
+    let display: String = player.mpv().get_property("audio-display").unwrap();
+    assert_eq!(display, "no");
+    let af: String = player.mpv().get_property("af").unwrap();
+    assert!(af.contains("vunalevel"), "{af}");
+
+    player.set_audio_view(false);
+    open(&player, CLIP, None);
+    assert!(wait_for(&player, |st| {
+        st.position > 0.05
+            && st
+                .media
+                .as_ref()
+                .is_some_and(|m| m.path.to_string_lossy() == CLIP)
+    }));
+    let af: String = player.mpv().get_property("af").unwrap();
+    assert!(!af.contains("vunalevel"), "{af}");
+    let display: String = player.mpv().get_property("audio-display").unwrap();
+    assert_ne!(display, "no");
+    assert_eq!(player.audio_level_text(), None);
+}

@@ -49,7 +49,31 @@ const OBSERVED: &[(&str, Format)] = &[
     ("ab-loop-b", Format::String),
     ("sub-delay", Format::Double),
     ("audio-delay", Format::Double),
+    // Kept in `Shared::level`, see `Player::audio_level_text`. It changes with every window of
+    // sound, so it wakes nobody.
+    (LEVEL_PROPERTY, Format::String),
 ];
+
+/// The label of the filter that measures the loudness of an audio tab (D-083).
+const LEVEL_LABEL: &str = "vunalevel";
+/// Where mpv reports what that filter measured.
+const LEVEL_PROPERTY: &str = "af-metadata/vunalevel";
+/// A reading older than this is no reading (paused, seeking, or the filter is gone).
+const LEVEL_FRESH: Duration = Duration::from_millis(600);
+
+/// The audio filter of an audio tab: RMS level, from scratch every window of sound, written into
+/// the filter's metadata (read back through [`LEVEL_PROPERTY`]).
+fn level_filter() -> String {
+    format!(
+        "@{LEVEL_LABEL}:lavfi=[astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level]"
+    )
+}
+
+/// `value` as one of mpv's per-file options, whatever characters it holds: mpv's `%len%`
+/// quoting (a length in bytes, then exactly that many bytes).
+fn quoted_option(name: &str, value: &str) -> String {
+    format!("{name}=%{}%{value}", value.len())
+}
 
 /// How to load a file: from where, paused or playing, which tracks. Track choices are per-file
 /// options, so they don't carry over to the next file.
@@ -108,6 +132,11 @@ struct Shared {
     load: Mutex<LoadState>,
     /// The A-B repeat and the delays.
     sync: Mutex<SyncInfo>,
+    /// The files loaded from now on are audio shown by the app's own view (D-083): mpv draws no
+    /// cover art, and the loudness is measured. See [`Player::set_audio_view`].
+    audio_view: AtomicBool,
+    /// The last loudness reading (the filter's metadata as text) and when it came.
+    level: Mutex<Option<(String, Instant)>>,
     on_change: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -210,6 +239,8 @@ impl Player {
             scrub_resume: Mutex::new(None),
             load: Mutex::new(LoadState::default()),
             sync: Mutex::new(SyncInfo::default()),
+            audio_view: AtomicBool::new(false),
+            level: Mutex::new(None),
             on_change: Box::new(on_change),
         });
 
@@ -248,6 +279,13 @@ impl Player {
 
     pub fn state(&self) -> PlayerState {
         self.shared.state().clone()
+    }
+
+    /// The position (seconds) and whether it moves (not paused, not at the end), without a copy
+    /// of the whole state: for something that asks many times a second.
+    pub fn clock(&self) -> (f64, bool) {
+        let st = self.shared.state();
+        (st.position, !st.paused && !st.eof)
     }
 
     /// The A-B repeat and the delays as mpv has them.
@@ -466,6 +504,28 @@ impl Player {
                 result
             }
         }
+    }
+
+    /// Whether the files loaded from now on are music or spoken audio that the app shows in its
+    /// own view (D-083). Then each load gets two per-file options, which mpv takes back when
+    /// the file ends: `audio-display=no` (mpv would show the embedded cover as the picture) and
+    /// a labelled `astats` filter whose readings [`Player::audio_level_text`] gives. A video
+    /// loaded after it plays with neither.
+    pub fn set_audio_view(&self, on: bool) {
+        self.shared.audio_view.store(on, Ordering::SeqCst);
+        if !on {
+            lock(&self.shared.level).take();
+        }
+    }
+
+    /// The loudness of the audio playing, as mpv reports the measuring filter's metadata (see
+    /// `vuna_audio::level::parse_rms_dbfs`). `None` when there is no fresh reading: not an audio
+    /// view, paused, or the filter could not be made. Never waits for mpv.
+    pub fn audio_level_text(&self) -> Option<String> {
+        lock(&self.shared.level)
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() < LEVEL_FRESH)
+            .map(|(text, _)| text.clone())
     }
 
     /// Whether a seek to the end stops there (the default) or runs into it.
@@ -813,6 +873,10 @@ impl Player {
         if let Some(s) = how.subtitle {
             options.push(format!("sid={}", track(s)));
         }
+        if self.shared.audio_view.load(Ordering::SeqCst) {
+            options.push("audio-display=no".to_owned());
+            options.push(quoted_option("af", &level_filter()));
+        }
         if !options.is_empty() {
             let options = options.join(",");
             match self.command_named_async(&[
@@ -1028,6 +1092,17 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
             }) => {
                 let idle = matches!(change, PropertyData::Flag(true));
                 shared.idle.store(idle, Ordering::SeqCst);
+                false
+            }
+            Ok(Event::PropertyChange {
+                name: LEVEL_PROPERTY,
+                change,
+                ..
+            }) => {
+                *lock(&shared.level) = match change {
+                    PropertyData::Str(text) => Some((text.to_owned(), Instant::now())),
+                    _ => None,
+                };
                 false
             }
             Ok(Event::PropertyChange {
