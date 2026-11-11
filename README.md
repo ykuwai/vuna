@@ -38,9 +38,18 @@ It plays almost any format at full quality, with the video drawn in the same win
 - Folders are channels. Add the ones you use and they appear in the sidebar. vuna never scans a folder you have not added.
 - Browser-style tabs, with windows you can drag a tab out into, and a command palette (`Ctrl+K`) for everything else.
 
+### Edit videos and photos
+
+- Press `E` on a video to open the editor under the player. Split at the playhead (`X`), mark a part with `I` and `O` or by dragging on the filmstrip, then remove it, keep only it, or invert the choice. Every step can be undone, and unfinished edits are kept beside the video until you export.
+- Change the speed of a part (0.25× to 8×, the voice keeps its pitch), and put one transition on every join (fades, wipes, slides, zoom and more).
+- Hide faces or number plates with a mosaic, a blur or a solid shape that follows motion points, or zoom in on part of the picture. Lay a video, an image or text over the picture, with its own position, size and motion.
+- Sound: turn tracks and parts up or down, fade them, add music, or record your voice from the playhead or over a range. Fixes level a quiet voice, reduce hiss, soften "p" and "b" pops and repair clipping.
+- Export writes a new file and never changes the original. "As it is" copies the picture and only makes the frames around each cut again, so a simple cut is quick and keeps the quality; High, Standard and Small make the whole video again, at its size, 1080p or 720p. The location data can be removed on the way. Editing needs ffmpeg 5.1 or later; the export sheet shows how to install it.
+- Pick several videos (they are numbered in the order you pick them) and choose "Join..." to make one file. Videos with the same picture and sound are joined without being made again; others become one MP4. The originals can stay, go to the trash or move to a folder, and the sheet remembers your choices.
+- Press `E` on a photo to crop, rotate, flip and straighten it, and to adjust brightness, contrast, highlights, shadows, saturation, warmth and sharpness. Save a copy, replace the original (it goes to the trash), or save it at another size as JPEG, PNG or WebP.
+
 ### Stay organized, make it yours
 
-- Pick several videos (they are numbered in the order you pick them) and choose "Join..." to make one file. Videos with the same picture and sound are joined without being made again; others become one MP4. The originals can stay, go to the trash or move to a folder, and the sheet remembers your choices.
 - Chapters you edit, favorite scenes, favorites and resume positions follow a fingerprint of the file, so they survive a move or a rename. The duplicates page finds identical videos and photos, and near-identical photos, and suggests which to keep.
 - vuna never deletes anything for good. Removing a file sends it to the system trash: `Delete` does it at once and offers "Undo" for a few seconds (put back where it was, on Windows and Linux), and the right-click menu asks first.
 - Every shortcut can be changed. Light and dark themes, accent colours, UI zoom, and an English or Japanese interface.
