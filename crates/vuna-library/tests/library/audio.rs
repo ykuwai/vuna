@@ -618,7 +618,10 @@ fn a_song_remembered_from_a_list_never_becomes_a_video() {
     // A row made a video by an older build, starred, then remembered again as audio.
     lib.remember_path(&wrong, Path::new("/m/c.ogg")).unwrap();
     lib.set_favorite(&wrong, true).unwrap();
-    assert_eq!(media_of(&lib.favorites(10, 0).unwrap()), [wrong.clone()]);
+    assert_eq!(
+        media_of(&lib.favorites(10, 0).unwrap()),
+        std::slice::from_ref(&wrong)
+    );
     lib.remember_path_kind(StoredKind::Audio, &wrong, Path::new("/m/c.ogg"))
         .unwrap();
 
