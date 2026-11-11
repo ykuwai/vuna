@@ -7391,7 +7391,7 @@ msgstr "すべて選択"
 
 msgctxt "LyricsPanel"
 msgid "No lyrics"
-msgstr "歌詞はありません"
+msgstr "歌詞がありません"
 
 msgctxt "NowPlayingView"
 msgid "Lyrics"

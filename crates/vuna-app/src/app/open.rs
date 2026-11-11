@@ -253,6 +253,8 @@ impl App {
         tab.loaded = true;
         tab.opening = Some(path.clone());
         tab.path = Some(path.clone());
+        // The file's kind, decided here once (see `Tab::is_audio`).
+        tab.is_audio();
         tab.open_paused = background;
         let tab_id = tab.id;
         // A worker that cannot start would leave the tab "opening" for ever.

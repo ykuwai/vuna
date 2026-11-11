@@ -15,6 +15,9 @@ import { MusicVisual } from "musicvisual.slint";
 export global NowPlaying {
     // The tab in front plays audio: the view is up.
     in property <bool> active;
+    // The song is being opened and not read yet: a plain artwork and no word about lyrics,
+    // rather than the song before's.
+    in property <bool> loading;
     in property <string> title;
     // Empty when the tags do not say.
     in property <string> artist;
@@ -26,6 +29,9 @@ export global NowPlaying {
     // 0 no lyrics, 1 synced lines, 2 plain text.
     in property <int> lyrics-kind;
     in property <[string]> lines;
+    // So many lines (a long talk) that each row is kept plain: no dimming of the lines sung and
+    // no animation, so a new line touches two rows and not all of them.
+    in property <bool> many-lines;
     in property <string> plain;
     // The line being sung (-1 before the first).
     in property <int> current: -1;
@@ -71,7 +77,7 @@ component Artwork inherits Rectangle {
             source: NowPlaying.cover;
             image-fit: cover;
         }
-        if !NowPlaying.has-cover: MusicVisual {
+        if !NowPlaying.has-cover && !NowPlaying.loading: MusicVisual {
             width: 100%;
             height: 100%;
             time: NowPlaying.time;
@@ -152,7 +158,7 @@ export component LyricsPanel inherits Rectangle {
         return clamp(root.height * root.anchor - (y + h / 2), min(0px, root.height - flick.content-height), 0px);
     }
 
-    if NowPlaying.lyrics-kind == 0: Text {
+    if NowPlaying.lyrics-kind == 0 && !NowPlaying.loading: Text {
         text: @tr("No lyrics");
         font-size: Theme.font-lead;
         color: Theme.text-faint;
@@ -169,7 +175,7 @@ export component LyricsPanel inherits Rectangle {
             root.held-until = animation-tick() + 4s;
         }
         lines := VerticalLayout {
-            padding-top: root.height * root.anchor - root.font-size;
+            padding-top: max(0px, root.height * root.anchor - root.font-size);
             padding-bottom: root.height * (1 - root.anchor);
             spacing: 2px;
             for line[i] in NowPlaying.lines: row := Rectangle {
@@ -193,7 +199,7 @@ export component LyricsPanel inherits Rectangle {
                 }
                 border-radius: Theme.radius-control;
                 background: hit.has-hover ? Theme.hover-soft : transparent;
-                animate background { duration: Theme.quick; }
+                animate background { duration: NowPlaying.many-lines ? 0ms : Theme.quick; }
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
@@ -206,9 +212,9 @@ export component LyricsPanel inherits Rectangle {
                         font-size: root.font-size;
                         font-weight: Theme.weight-title;
                         horizontal-alignment: root.align;
-                        color: row.now ? Theme.text : i < NowPlaying.current ? Theme.text-faint : Theme.text-muted;
-                        opacity: row.now ? 1 : i < NowPlaying.current ? 0.55 : 0.8;
-                        animate color, opacity { duration: 250ms; }
+                        color: row.now ? Theme.text : !NowPlaying.many-lines && i < NowPlaying.current ? Theme.text-faint : Theme.text-muted;
+                        opacity: row.now ? 1 : !NowPlaying.many-lines && i < NowPlaying.current ? 0.55 : 0.8;
+                        animate color, opacity { duration: NowPlaying.many-lines ? 0ms : 250ms; }
                     }
                 }
                 hit := TouchArea {
