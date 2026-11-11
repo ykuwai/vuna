@@ -74,9 +74,11 @@ struct Query {
 }
 
 /// An album as the worker hands it over (an image cannot cross threads).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct AlbumRow {
     key: CoverKey,
+    /// Where the album is in the catalogue the row was arranged from.
+    index: usize,
     title: String,
     artist: String,
     year: i32,
@@ -133,10 +135,31 @@ struct CoverKey {
 struct Covers {
     queue: VecDeque<(CoverKey, Option<MediaId>, PathBuf)>,
     busy: bool,
-    /// Read, oldest first (`None`: the album has no cover that can be shown).
+    /// The cover being read.
+    reading: Option<CoverKey>,
+    /// Read (`None`: the album has no cover that can be shown), and their keys oldest first,
+    /// each once.
     done: HashMap<CoverKey, Option<SharedPixelBuffer<Rgba8Pixel>>>,
     order: VecDeque<CoverKey>,
     stamp: u64,
+}
+
+impl Covers {
+    /// Keeps a cover read, as the newest, and lets the oldest go past [`COVERS_KEPT`]. A cover
+    /// read again replaces its copy and is not listed twice (letting the old listing go would
+    /// take the new copy with it).
+    fn store(&mut self, key: CoverKey, pixels: Option<SharedPixelBuffer<Rgba8Pixel>>) {
+        if self.done.insert(key.clone(), pixels).is_some() {
+            self.order.retain(|k| *k != key);
+        }
+        self.order.push_back(key);
+        while self.order.len() > COVERS_KEPT {
+            if let Some(old) = self.order.pop_front() {
+                self.done.remove(&old);
+            }
+        }
+        self.stamp += 1;
+    }
 }
 
 /// The page's state in one window.
@@ -164,6 +187,9 @@ pub struct PageState {
     /// by the page's handlers, which may run while the app is busy, and read on the next sync.
     seen: Rc<Cell<[(usize, usize); 2]>>,
     seen_done: Cell<[(usize, usize); 2]>,
+    /// The rows of each list of albums that show a cover now, so a cover that arrives looks
+    /// only at those and the rows around the ones in view, not at every card.
+    covered: RefCell<[HashSet<usize>; 2]>,
 }
 
 impl Default for PageState {
@@ -185,6 +211,7 @@ impl Default for PageState {
             asked: RefCell::default(),
             seen: Rc::new(Cell::new([(0, 0); 2])),
             seen_done: Cell::new([(usize::MAX, 0); 2]),
+            covered: RefCell::default(),
         }
     }
 }
@@ -215,6 +242,7 @@ fn album_row(c: &Catalog, i: usize, head: bool) -> AlbumRow {
             title: a.title.clone(),
             head,
         },
+        index: i,
         title: a.title.clone(),
         artist: a.artist.clone(),
         year: a.year.unwrap_or(0),
@@ -375,9 +403,17 @@ fn request(
     }
 }
 
-/// Puts `rows` into the model behind `get`, or a new model through `set`.
-fn put<T: Clone + 'static>(get: ModelRc<T>, set: impl FnOnce(ModelRc<T>), rows: Vec<T>) {
+/// Puts `rows` into the model behind `get`, or a new model through `set`. A model that holds
+/// them already is left alone (the library read again while a scan runs is mostly the same).
+fn put<T: Clone + PartialEq + 'static>(
+    get: ModelRc<T>,
+    set: impl FnOnce(ModelRc<T>),
+    rows: Vec<T>,
+) {
     if let Some(vec) = get.as_any().downcast_ref::<VecModel<T>>() {
+        if vec.row_count() == rows.len() && vec.iter().zip(&rows).all(|(a, b)| a == *b) {
+            return;
+        }
         vec.set_vec(rows);
     } else {
         set(ModelRc::new(VecModel::from(rows)));
@@ -448,17 +484,42 @@ pub fn sync(app: &App) {
         st.requested.replace(Some(query.clone()));
         request(&st.shared, lib, app.ui.clone(), query, reload);
     }
-    let fresh = {
-        let mut sh = st.shared.locked();
-        (sh.stamp != st.applied.get())
-            .then(|| (sh.stamp, sh.result.take()))
-            .and_then(|(stamp, r)| r.map(|r| (stamp, r)))
-    };
-    if let Some((stamp, arranged)) = fresh {
-        st.applied.set(stamp);
+    let fresh = take_result(
+        &mut st.shared.locked(),
+        &st.applied,
+        st.requested.borrow().as_ref(),
+    );
+    if let Some(arranged) = fresh {
         apply(app, &ui, arranged);
+        // A scroll position waiting for this page (Back from an album to the songs) is given
+        // now that its lists are in: the window's sync ran before them.
+        crate::view::apply_pending_scroll(app);
     }
     covers_news(app, &ui);
+}
+
+/// The lists the worker arranged, if they are new and for the request made last. Lists for an
+/// earlier request (an album left with Back while it was being arranged) are dropped: the
+/// worker goes on to the newest request, and its lists follow.
+fn take_result(
+    sh: &mut Shared,
+    applied: &Cell<u64>,
+    requested: Option<&Query>,
+) -> Option<Arranged> {
+    if sh.stamp == applied.get() {
+        return None;
+    }
+    applied.set(sh.stamp);
+    sh.result.take().filter(|a| requested == Some(&a.query))
+}
+
+/// The lists on screen are those of the page in front, as it was last asked for (a scroll
+/// position for it can be given; before them the page is not as tall as it will be).
+pub fn ready(app: &App) -> bool {
+    let st = &app.music_page;
+    st.applied.get() > 0
+        && st.requested.borrow().as_ref() == Some(&st.shown.borrow().query)
+        && st.shown.borrow().query.detail == Detail::of(&app.page)
 }
 
 /// Runs the timer that looks at the scan's generation every [`catalog::RELOAD_EVERY`] while
@@ -507,8 +568,21 @@ fn apply(app: &App, ui: &AppWindow, mut a: Arranged) {
         |m| ms.set_songs(m),
         std::mem::take(&mut a.song_rows),
     );
-    let albums: Vec<MusicAlbum> = a.album_rows.iter().map(|r| st.album_of(r)).collect();
-    put(ms.get_albums(), |m| ms.set_albums(m), albums);
+    // The albums are made again only when they changed (their rows carry the covers in view).
+    let (same_albums, same_detail_albums) = {
+        let old = st.shown.borrow();
+        (
+            old.album_rows == a.album_rows && ms.get_albums().row_count() == a.album_rows.len(),
+            old.detail_album_rows == a.detail_album_rows
+                && ms.get_detail_albums().row_count() == a.detail_album_rows.len(),
+        )
+    };
+    let mut covered = st.covered.take();
+    if !same_albums {
+        let albums: Vec<MusicAlbum> = a.album_rows.iter().map(|r| st.album_of(r)).collect();
+        covered[0] = covered_rows(&albums);
+        put(ms.get_albums(), |m| ms.set_albums(m), albums);
+    }
     put(
         ms.get_artists(),
         |m| ms.set_artists(m),
@@ -524,22 +598,27 @@ fn apply(app: &App, ui: &AppWindow, mut a: Arranged) {
         |m| ms.set_detail_songs(m),
         std::mem::take(&mut a.detail_song_rows),
     );
-    let detail_albums: Vec<MusicAlbum> =
-        a.detail_album_rows.iter().map(|r| st.album_of(r)).collect();
-    put(
-        ms.get_detail_albums(),
-        |m| ms.set_detail_albums(m),
-        detail_albums,
-    );
+    if !same_detail_albums {
+        let detail_albums: Vec<MusicAlbum> =
+            a.detail_album_rows.iter().map(|r| st.album_of(r)).collect();
+        covered[1] = covered_rows(&detail_albums);
+        put(
+            ms.get_detail_albums(),
+            |m| ms.set_detail_albums(m),
+            detail_albums,
+        );
+    }
+    st.covered.replace(covered);
     let detail = match a.query.detail {
         Detail::None => 0,
         Detail::Album { .. } => 1,
         Detail::Artist(_) => 2,
     };
     let head = a.head_album.clone();
-    if let Some(head) = &head {
-        ms.set_album(st.album_of(head));
-    }
+    // An album's page whose album is gone (renamed by a rescan, or come back to with Back)
+    // keeps nothing of the album shown before it: it says the album is not there.
+    ms.set_album_missing(album_missing(&a));
+    ms.set_album(head.as_ref().map(|h| st.album_of(h)).unwrap_or_default());
     if let Some(head) = &a.head_artist {
         ms.set_artist(head.clone());
     }
@@ -553,6 +632,20 @@ fn apply(app: &App, ui: &AppWindow, mut a: Arranged) {
     covers_for_seen(app, ui);
 }
 
+/// The rows that show a cover.
+fn covered_rows(rows: &[MusicAlbum]) -> HashSet<usize> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, r)| r.has_cover)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// The lists are for an album's page and the catalogue has no such album.
+fn album_missing(a: &Arranged) -> bool {
+    matches!(a.query.detail, Detail::Album { .. }) && a.head_album.is_none()
+}
+
 /// The covers of `rows` that were not asked for yet go to the cover worker.
 fn ask_covers(app: &App, rows: &[AlbumRow]) {
     let st = &app.music_page;
@@ -562,13 +655,16 @@ fn ask_covers(app: &App, rows: &[AlbumRow]) {
         if st.images.borrow().contains_key(&r.key) || !st.asked.borrow_mut().insert(r.key.clone()) {
             continue;
         }
-        // The album is found in the catalogue on screen, or in the one just arranged.
-        let c = &shown.catalog;
-        let Some(i) = c.album(&r.key.artist, &r.key.title) else {
+        // The rows are those of the catalogue on screen.
+        let Some(a) = shown
+            .catalog
+            .albums
+            .get(r.index)
+            .filter(|a| a.artist == r.key.artist && a.title == r.key.title)
+        else {
             st.asked.borrow_mut().remove(&r.key);
             continue;
         };
-        let a = &c.albums[i];
         want.push((r.key.clone(), a.cover_media.clone(), a.first_path.clone()));
     }
     drop(shown);
@@ -591,7 +687,10 @@ fn ask_covers(app: &App, rows: &[AlbumRow]) {
             let job = {
                 let mut cv = covers.locked();
                 match cv.queue.pop_back() {
-                    Some(j) => j,
+                    Some(j) => {
+                        cv.reading = Some(j.0.clone());
+                        j
+                    }
                     None => {
                         cv.busy = false;
                         break;
@@ -602,14 +701,8 @@ fn ask_covers(app: &App, rows: &[AlbumRow]) {
             let size = if key.head { HEAD_COVER } else { CARD_COVER };
             let pixels = cover_path(media.as_ref(), &first).and_then(|p| decode(&p, size));
             let mut cv = covers.locked();
-            cv.done.insert(key.clone(), pixels);
-            cv.order.push_back(key);
-            while cv.order.len() > COVERS_KEPT {
-                if let Some(old) = cv.order.pop_front() {
-                    cv.done.remove(&old);
-                }
-            }
-            cv.stamp += 1;
+            cv.reading = None;
+            cv.store(key, pixels);
             drop(cv);
             crate::app::notify::tick(&ui);
         }
@@ -680,15 +773,20 @@ fn covers_news(app: &App, ui: &AppWindow) {
         if cv.stamp == st.covers_seen.get() {
             return;
         }
-        let queued: HashSet<CoverKey> = cv.queue.iter().map(|j| j.0.clone()).collect();
+        let queued: HashSet<CoverKey> = cv
+            .queue
+            .iter()
+            .map(|j| j.0.clone())
+            .chain(cv.reading.clone())
+            .collect();
         (cv.stamp, cv.done.clone(), queued)
     };
     st.covers_seen.set(stamp);
     {
         let mut images = st.images.borrow_mut();
         images.retain(|k, _| matches!(done.get(k), Some(Some(_))));
-        // A cover let go is asked for again when its card comes back into view; one waiting,
-        // or found missing, is not. (The one being read may be asked for twice: harmless.)
+        // A cover let go is asked for again when its card comes back into view; one waiting or
+        // being read, or found missing, is not.
         st.asked
             .borrow_mut()
             .retain(|k| done.contains_key(k) || queued.contains(k));
@@ -715,18 +813,30 @@ fn refresh_cover_rows(app: &App, ui: &AppWindow) {
         (ms.get_detail_albums(), &shown.detail_album_rows, seen[1]),
     ];
     let images = st.images.borrow();
-    for (model, rows, (first, end)) in lists {
+    let mut covered = st.covered.borrow_mut();
+    for ((model, rows, (first, end)), covered) in lists.into_iter().zip(covered.iter_mut()) {
         if model.row_count() != rows.len() {
             continue;
         }
-        let lo = first.saturating_sub(COVER_DROP_MARGIN);
-        let hi = end + COVER_DROP_MARGIN;
-        for (i, r) in rows.iter().enumerate() {
+        let lo = first.saturating_sub(COVER_DROP_MARGIN).min(rows.len());
+        let hi = end
+            .saturating_add(COVER_DROP_MARGIN)
+            .min(rows.len())
+            .max(lo);
+        // The rows near those in view, and those far away that still hold a cover.
+        let mut look: Vec<usize> = (lo..hi).collect();
+        look.extend(covered.iter().filter(|&&i| !(lo..hi).contains(&i)));
+        for i in look {
             let want = if (lo..hi).contains(&i) {
-                images.get(&r.key)
+                images.get(&rows[i].key)
             } else {
                 None
             };
+            if want.is_some() {
+                covered.insert(i);
+            } else {
+                covered.remove(&i);
+            }
             let Some(mut row) = model.row_data(i) else {
                 continue;
             };
@@ -975,6 +1085,96 @@ mod tests {
         let mut one = vec![1];
         shuffled(&mut one, 3);
         assert_eq!(one, [1]);
+    }
+
+    fn catalog() -> Arc<Catalog> {
+        let song = |n: u64, title: &str, album: &str| {
+            let mut meta = vuna_library::AudioMeta::new(MediaId::v1(n, n as u128));
+            meta.title = Some(title.into());
+            meta.artist = Some("Band".into());
+            meta.album = Some(album.into());
+            vuna_library::AudioEntry {
+                path: PathBuf::from(format!("/m/{n}.mp3")),
+                size: 1,
+                mtime_ns: 0,
+                meta,
+            }
+        };
+        Arc::new(Catalog::build(
+            &[song(1, "One", "Blue"), song(2, "Two", "Red")],
+            &[],
+        ))
+    }
+
+    fn album(title: &str) -> Query {
+        Query {
+            detail: Detail::Album {
+                artist: "Band".into(),
+                title: title.into(),
+            },
+            ..Query::default()
+        }
+    }
+
+    #[test]
+    fn an_album_that_is_gone_has_no_head_and_no_songs() {
+        let here = arrange(catalog(), album("Blue"));
+        assert!(!album_missing(&here));
+        assert_eq!(
+            here.head_album.as_ref().map(|h| h.title.as_str()),
+            Some("Blue")
+        );
+        assert_eq!(here.detail_songs.len(), 1);
+        // Renamed by a rescan: the page says so, and Play has nothing to play.
+        let gone = arrange(catalog(), album("Green"));
+        assert!(album_missing(&gone));
+        assert!(gone.detail_songs.is_empty());
+        assert!(!album_missing(&arrange(catalog(), Query::default())));
+    }
+
+    #[test]
+    fn lists_for_a_page_left_before_they_came_are_dropped() {
+        let applied = Cell::new(0);
+        let mut sh = Shared {
+            result: Some(arrange(catalog(), album("Blue"))),
+            stamp: 1,
+            ..Shared::default()
+        };
+        // The album was left with Back while it was being arranged.
+        let songs = Query::default();
+        assert!(take_result(&mut sh, &applied, Some(&songs)).is_none());
+        assert_eq!(applied.get(), 1);
+        // The lists of the songs follow, and are shown.
+        sh.result = Some(arrange(catalog(), songs.clone()));
+        sh.stamp = 2;
+        let shown = take_result(&mut sh, &applied, Some(&songs)).expect("the newest lists");
+        assert_eq!(shown.query, songs);
+        assert!(take_result(&mut sh, &applied, Some(&songs)).is_none());
+    }
+
+    #[test]
+    fn a_cover_read_twice_is_kept_once() {
+        let key = |n: usize| CoverKey {
+            artist: "Band".into(),
+            title: format!("Album {n}"),
+            head: false,
+        };
+        let pixels = || Some(SharedPixelBuffer::<Rgba8Pixel>::new(1, 1));
+        let mut cv = Covers::default();
+        cv.store(key(0), pixels());
+        cv.store(key(1), None);
+        cv.store(key(0), pixels());
+        assert_eq!(cv.order, [key(1), key(0)]);
+        assert_eq!(cv.done.len(), 2);
+        // Letting the oldest go past the limit never takes the cover read again with it.
+        for n in 2..=COVERS_KEPT {
+            cv.store(key(n), None);
+        }
+        assert_eq!(cv.order.len(), COVERS_KEPT);
+        assert!(!cv.done.contains_key(&key(1)));
+        assert!(matches!(cv.done.get(&key(0)), Some(Some(_))));
+        assert_eq!(cv.done.len(), cv.order.len());
+        assert_eq!(cv.stamp, COVERS_KEPT as u64 + 2);
     }
 
     #[test]

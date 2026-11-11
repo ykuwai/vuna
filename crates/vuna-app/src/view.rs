@@ -6,6 +6,7 @@
 
 pub(crate) mod devices;
 mod home_page;
+pub(crate) use home_page::apply_pending_scroll;
 mod panel;
 pub(crate) use panel::{Marks, mark_rows, publish_scenes, settings_commands, settings_menu};
 pub(crate) mod photo_grid;

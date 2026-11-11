@@ -7583,3 +7583,7 @@ msgstr "オンラインの歌詞 (LRCLIB)"
 msgctxt "Preferences"
 msgid "For a song without lyrics of its own, sends its title, artist, album and length to lrclib.net to look them up."
 msgstr "歌詞のない曲は、曲名・アーティスト・アルバム・長さを lrclib.net に送って歌詞を探します。"
+
+msgctxt "AlbumMissing"
+msgid "This album is no longer in your library"
+msgstr "このアルバムはライブラリにありません"

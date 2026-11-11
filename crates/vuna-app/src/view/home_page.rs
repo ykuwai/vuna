@@ -14,7 +14,9 @@ use vuna_core::Clock;
 
 /// A browse tab that comes to the front gets its scroll position back, once the data of its
 /// page is in the window (before that the page is too short to scroll to it).
-pub(super) fn apply_pending_scroll(app: &App) {
+/// The Music page's lists come from its own worker, after the page's data: the position waits
+/// for them too.
+pub(crate) fn apply_pending_scroll(app: &App) {
     let Some(y) = app.view.pending_scroll.get() else {
         return;
     };
@@ -22,7 +24,8 @@ pub(super) fn apply_pending_scroll(app: &App) {
         return;
     }
     let loaded = app.home.locked().page == app.page
-        && app.view.home_applied_page.borrow().as_ref() == Some(&app.page);
+        && app.view.home_applied_page.borrow().as_ref() == Some(&app.page)
+        && (!app.page.is_music() || crate::music::page::ready(app));
     if !loaded && app.library.is_some() {
         return;
     }
