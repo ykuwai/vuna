@@ -10,21 +10,39 @@
 //! only under a saved folder (D-084), and a playing video has the machine to itself.
 //!
 //! A file whose tags cannot be read still gets a row (its name stands for its title), so it is
-//! not read again on every pass; it is read again when it changes.
+//! not read again on every pass; it is read again when it changes. So does a file whose reading
+//! panicked (a damaged file can make the tag reader give up that way).
+//!
+//! A pass first drops the rows of songs under no saved folder (a folder taken out of the
+//! sidebar), then walks, then drops the rows of files that are gone ([`Library::prune_audio_scans`]
+//! says when a missing file counts as gone), and last deletes the cached covers no row names.
+//! The walk pauses a little after each folder and each file it reads, and waits while a video
+//! plays. Files and folders whose names are not UTF-8 are left out (the library keeps paths as
+//! text).
 
 use crate::folder::{MediaKind, canonical, file_name, media_tree::is_system_folder, outermost};
 use std::collections::{HashMap, VecDeque};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+use vuna_audio::AudioTags;
 use vuna_library::{AudioEntry, AudioMeta, Library};
 
 /// Rows written in one transaction.
 const BATCH: usize = 100;
 /// How deep below a saved folder the walk goes.
 const MAX_DEPTH: usize = 24;
-/// Directory entries looked at in one pass, at most: a pass over a whole disk ends.
+/// Directory entries looked at below one saved folder in one pass, at most: a pass over a whole
+/// disk ends, and a huge folder does not keep the walk from the next one.
 const MAX_ENTRIES: usize = 500_000;
+/// The wait after each folder listed, and after each file read (`VUNA_MUSIC_PAUSE_MS` sets
+/// both).
+const DIR_PAUSE: Duration = Duration::from_millis(2);
+const FILE_PAUSE: Duration = Duration::from_millis(5);
+/// The prune waits [`DIR_PAUSE`] after this many files looked at.
+const PRUNE_STATS_PER_PAUSE: usize = 32;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static AGAIN: AtomicBool = AtomicBool::new(false);
@@ -37,6 +55,18 @@ pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
 
+/// Clears its flag if the thread that holds it unwinds; a thread that ends normally hands the
+/// flag over itself (it may belong to the next thread by then).
+struct ClearOnPanic(&'static AtomicBool);
+
+impl Drop for ClearOnPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Starts a pass over the saved folders, or asks the running one to go round once more when it
 /// is done. Returns at once.
 pub fn request(lib: Arc<Library>) {
@@ -45,13 +75,16 @@ pub fn request(lib: Arc<Library>) {
         return;
     }
     let started = crate::spawn::named("vuna-music-scan", move || {
+        let _running = ClearOnPanic(&RUNNING);
         use thread_priority::{ThreadPriority, set_current_thread_priority};
         if let Err(e) = set_current_thread_priority(ThreadPriority::Min) {
             tracing::debug!("the music scan keeps its priority: {e:?}");
         }
         loop {
             while AGAIN.swap(false, Ordering::SeqCst) {
-                run_pass(&lib);
+                if crate::crashlog::caught(AssertUnwindSafe(|| run_pass(&lib))).is_err() {
+                    tracing::warn!("a music scan pass panicked; the next request starts again");
+                }
             }
             RUNNING.store(false, Ordering::SeqCst);
             // A request that came between the last check and the store above found the flag
@@ -66,40 +99,119 @@ pub fn request(lib: Arc<Library>) {
     }
 }
 
-/// One pass over the saved folders, then the rows of files that are gone from them are dropped.
+/// One pass over the saved folders, with the rows of songs no longer in them dropped before and
+/// those of files that are gone after.
 fn run_pass(lib: &Library) {
     // Which volumes are removable must be known before anything is read (D-084).
     crate::volumes::wait_ready(crate::volumes::READY_WAIT);
-    let saved: Vec<PathBuf> = lib
-        .saved_folders()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|f| f.path)
-        .collect();
+    // Unknown is not "none": every row would go.
+    let saved: Vec<PathBuf> = match lib.saved_folders() {
+        Ok(folders) => folders.into_iter().map(|f| f.path).collect(),
+        Err(e) => {
+            tracing::warn!("music scan: saved folders: {e}");
+            return;
+        }
+    };
     let roots: Vec<PathBuf> = saved.iter().map(|p| canonical(p)).collect();
     let opted: Vec<PathBuf> = saved.iter().chain(&roots).cloned().collect();
     let roots = outermost(roots, |r| r);
     let started = std::time::Instant::now();
+    let opts = Options::app();
+    // The songs of a folder taken out of the sidebar go, its drive plugged in or not.
+    let dropped = lib.drop_audio_scans_outside(&opted).unwrap_or_else(|e| {
+        tracing::warn!("drop_audio_scans_outside: {e}");
+        0
+    });
     let stats = scan_roots(
         lib,
         &roots,
         |p| crate::volumes::auto_scan_allowed(p, &opted),
         super::covers::dir().as_deref(),
+        &opts,
     );
     // Rows go only for folders that are there now: an unplugged drive's songs are kept.
-    let present: Vec<PathBuf> = roots
-        .iter()
-        .filter(|r| !crate::volumes::is_released(r) && r.is_dir())
-        .cloned()
-        .collect();
-    let pruned = lib.prune_audio_scans(&present).unwrap_or(0);
+    let mut looked = 0usize;
+    let pruned = lib
+        .prune_audio_scans(
+            &roots,
+            || {
+                looked += 1;
+                if looked.is_multiple_of(PRUNE_STATS_PER_PAUSE) {
+                    opts.pause(opts.dir_pause);
+                } else {
+                    wait_while_playing();
+                }
+            },
+            |r| !crate::volumes::is_released(r) && r.is_dir(),
+        )
+        .unwrap_or_else(|e| {
+            tracing::warn!("prune_audio_scans: {e}");
+            0
+        });
+    if dropped + pruned > 0 {
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+    // Last, the covers no row names (a file that changed, or went).
+    let covers = match (super::covers::dir(), lib.audio_scan_media()) {
+        (Some(dir), Ok(keep)) => super::covers::prune_in(&dir, &keep, super::covers::PRUNE_GRACE),
+        (_, Err(e)) => {
+            tracing::warn!("audio_scan_media: {e}");
+            0
+        }
+        (None, _) => 0,
+    };
     tracing::info!(
         files = stats.files,
         read = stats.read,
+        dropped,
         pruned,
+        covers,
         ms = started.elapsed().as_millis() as u64,
         "music scan"
     );
+}
+
+/// While a video plays, it has the machine to itself (the duplicate scan waits the same way).
+fn wait_while_playing() {
+    while crate::dupes::get().is_paused() {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// How a pass goes about it.
+pub struct Options {
+    /// The wait after each folder listed.
+    pub dir_pause: Duration,
+    /// The wait after each file read.
+    pub file_pause: Duration,
+    /// Directory entries looked at below one root, at most.
+    pub max_entries: usize,
+    /// What reads the tags of a file.
+    pub read_tags: fn(&Path) -> vuna_audio::Result<AudioTags>,
+}
+
+impl Options {
+    /// The app's: polite pauses, the full budget, `vuna_audio`'s tag reader.
+    pub fn app() -> Options {
+        let set = std::env::var("VUNA_MUSIC_PAUSE_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map(Duration::from_millis);
+        Options {
+            dir_pause: set.unwrap_or(DIR_PAUSE),
+            file_pause: set.unwrap_or(FILE_PAUSE),
+            max_entries: MAX_ENTRIES,
+            read_tags: vuna_audio::tags::read,
+        }
+    }
+
+    /// Waits while a video plays, then `wait`.
+    fn pause(&self, wait: Duration) {
+        wait_while_playing();
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
+    }
 }
 
 /// What a pass did.
@@ -118,6 +230,41 @@ struct Found {
     mtime_ns: i64,
 }
 
+/// The rows not written yet. They are written every [`BATCH`] rows, and when it is dropped,
+/// even by a panic.
+struct Batch<'a> {
+    lib: &'a Library,
+    rows: Vec<AudioEntry>,
+}
+
+impl Batch<'_> {
+    fn push(&mut self, entry: AudioEntry) {
+        self.rows.push(entry);
+        if self.rows.len() >= BATCH {
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.rows.is_empty() {
+            return;
+        }
+        match self.lib.upsert_audio_scans(&self.rows) {
+            Ok(()) => {
+                GENERATION.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(e) => tracing::warn!("upsert_audio_scans: {e}"),
+        }
+        self.rows.clear();
+    }
+}
+
+impl Drop for Batch<'_> {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
 /// Walks `roots` and writes a row for every audio file that has none valid. `allowed` says
 /// whether a path may be read; `covers` is the cover cache (none: covers are not kept).
 /// Blocking: a worker thread.
@@ -126,29 +273,48 @@ pub fn scan_roots(
     roots: &[PathBuf],
     allowed: impl Fn(&Path) -> bool,
     covers: Option<&Path>,
+    opts: &Options,
 ) -> Stats {
     let mut stats = Stats::default();
-    let mut batch: Vec<AudioEntry> = Vec::with_capacity(BATCH);
-    let mut looked = 0usize;
-    for root in roots {
+    let mut batch = Batch {
+        lib,
+        rows: Vec::with_capacity(BATCH),
+    };
+    'roots: for root in roots {
+        // Each saved folder has a budget of its own.
+        let mut looked = 0usize;
         let mut queue = VecDeque::from([(root.clone(), 0usize)]);
         while let Some((dir, depth)) = queue.pop_front() {
             // A volume being ejected is let alone, saved folder or not.
             if crate::volumes::is_released(&dir) || !allowed(&dir) {
                 continue;
             }
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
+            let entries = {
+                // An eject waits for this listing to end.
+                let _reading = crate::volumes::read_guard(&dir);
+                let Ok(entries) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
+                entries.filter_map(|e| e.ok()).collect::<Vec<_>>()
             };
+            opts.pause(opts.dir_pause);
             let mut found: Vec<Found> = Vec::new();
-            for entry in entries.filter_map(|e| e.ok()) {
+            for entry in entries {
                 looked += 1;
-                if looked > MAX_ENTRIES {
-                    tracing::info!("music scan stopped listing early after {looked} entries");
-                    flush(lib, &mut batch);
-                    return stats;
+                if looked > opts.max_entries {
+                    tracing::info!(
+                        "music scan stopped listing {} early after {looked} entries",
+                        root.display()
+                    );
+                    continue 'roots;
                 }
-                let name = entry.file_name().to_string_lossy().into_owned();
+                let os_name = entry.file_name();
+                let Some(name) = os_name.to_str() else {
+                    // The library keeps paths as text: such a name would come back as another
+                    // file, and be dropped and read again on every pass.
+                    tracing::debug!("music scan skips {:?}: not UTF-8", entry.path());
+                    continue;
+                };
                 if name.starts_with('.') {
                     continue;
                 }
@@ -157,7 +323,7 @@ pub fn scan_roots(
                 };
                 let path = entry.path();
                 if kind.is_dir() {
-                    if depth < MAX_DEPTH && !is_system_folder(&name) {
+                    if depth < MAX_DEPTH && !is_system_folder(name) {
                         queue.push_back((path, depth + 1));
                     }
                 } else if kind.is_file() && MediaKind::of(&path) == Some(MediaKind::Audio) {
@@ -184,52 +350,61 @@ pub fn scan_roots(
                 if known.get(&file_name(&file.path)) == Some(&(file.size, file.mtime_ns)) {
                     continue;
                 }
-                // A video playing has the machine to itself (the duplicate scan waits the
-                // same way).
-                while crate::dupes::get().is_paused() {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
-                }
+                wait_while_playing();
                 if !allowed(&file.path) {
                     continue;
                 }
-                if let Some(entry) = read_file(&file, covers) {
+                if let Some(entry) = read_file(&file, covers, opts.read_tags) {
                     stats.read += 1;
                     batch.push(entry);
-                    if batch.len() >= BATCH {
-                        flush(lib, &mut batch);
-                    }
                 }
+                opts.pause(opts.file_pause);
             }
         }
     }
-    flush(lib, &mut batch);
+    batch.flush();
     stats
 }
 
-fn flush(lib: &Library, batch: &mut Vec<AudioEntry>) {
-    if batch.is_empty() {
-        return;
-    }
-    match lib.upsert_audio_scans(batch) {
-        Ok(()) => {
-            GENERATION.fetch_add(1, Ordering::Relaxed);
-        }
-        Err(e) => tracing::warn!("upsert_audio_scans: {e}"),
-    }
-    batch.clear();
-}
-
 /// The row for one file, its cover saved to `covers` on the way. `None` when the file cannot
-/// be read at all (it has no fingerprint).
-fn read_file(file: &Found, covers: Option<&Path>) -> Option<AudioEntry> {
+/// be read at all (it has no fingerprint). A tag reader that panics gives a row without tags.
+fn read_file(
+    file: &Found,
+    covers: Option<&Path>,
+    read_tags: fn(&Path) -> vuna_audio::Result<AudioTags>,
+) -> Option<AudioEntry> {
     // An eject waits for this read to end.
     let _reading = crate::volumes::read_guard(&file.path);
     let media = vuna_library::fingerprint(&file.path).ok()?;
-    let tags = match vuna_audio::tags::read(&file.path) {
+    let meta = crate::crashlog::caught(AssertUnwindSafe(|| {
+        meta_of(&file.path, media.clone(), covers, read_tags)
+    }))
+    .unwrap_or_else(|_| {
+        tracing::warn!(
+            "reading the tags of {} panicked; it is listed by its name",
+            file.path.display()
+        );
+        AudioMeta::new(media)
+    });
+    Some(AudioEntry {
+        path: file.path.clone(),
+        size: file.size,
+        mtime_ns: file.mtime_ns,
+        meta,
+    })
+}
+
+fn meta_of(
+    path: &Path,
+    media: vuna_core::MediaId,
+    covers: Option<&Path>,
+    read_tags: fn(&Path) -> vuna_audio::Result<AudioTags>,
+) -> AudioMeta {
+    let tags = match read_tags(path) {
         Ok(tags) => tags,
         Err(e) => {
-            tracing::debug!("tags of {}: {e}", file.path.display());
-            vuna_audio::AudioTags::default()
+            tracing::debug!("tags of {}: {e}", path.display());
+            AudioTags::default()
         }
     };
     let has_cover = match (&tags.cover, covers) {
@@ -237,29 +412,24 @@ fn read_file(file: &Found, covers: Option<&Path>) -> Option<AudioEntry> {
         (Some(_), None) => true,
         (None, _) => false,
     };
-    let spoken = vuna_audio::spoken::is_spoken(&tags, &file.path, None);
-    Some(AudioEntry {
-        path: file.path.clone(),
-        size: file.size,
-        mtime_ns: file.mtime_ns,
-        meta: AudioMeta {
-            title: tags.title,
-            artist: tags.artist,
-            album: tags.album,
-            album_artist: tags.album_artist,
-            track_no: tags.track_no,
-            track_total: tags.track_total,
-            disc_no: tags.disc_no,
-            disc_total: tags.disc_total,
-            year: tags.year,
-            genre: tags.genre,
-            duration: tags.duration,
-            has_embedded_cover: has_cover,
-            embedded_lyrics: tags.lyrics,
-            spoken,
-            ..AudioMeta::new(media)
-        },
-    })
+    let spoken = vuna_audio::spoken::is_spoken(&tags, path, None);
+    AudioMeta {
+        title: tags.title,
+        artist: tags.artist,
+        album: tags.album,
+        album_artist: tags.album_artist,
+        track_no: tags.track_no,
+        track_total: tags.track_total,
+        disc_no: tags.disc_no,
+        disc_total: tags.disc_total,
+        year: tags.year,
+        genre: tags.genre,
+        duration: tags.duration,
+        has_embedded_cover: has_cover,
+        embedded_lyrics: tags.lyrics,
+        spoken,
+        ..AudioMeta::new(media)
+    }
 }
 
 #[cfg(test)]
@@ -276,6 +446,101 @@ mod tests {
 
     fn open_lib(dir: &Path) -> Library {
         Library::open(&dir.join("library.sqlite3")).unwrap()
+    }
+
+    /// No pauses, the app's budget and tag reader.
+    fn quick() -> Options {
+        Options {
+            dir_pause: Duration::ZERO,
+            file_pause: Duration::ZERO,
+            ..Options::app()
+        }
+    }
+
+    fn panicking_reader(_: &Path) -> vuna_audio::Result<AudioTags> {
+        panic!("a damaged file");
+    }
+
+    #[test]
+    fn a_tag_reader_that_panics_still_gives_a_row_and_the_batch_is_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let music = tmp.path().join("Music");
+        std::fs::create_dir_all(&music).unwrap();
+        for name in ["a.mp3", "b.flac", "c.ogg"] {
+            std::fs::write(music.join(name), name.as_bytes()).unwrap();
+        }
+        let lib = open_lib(tmp.path());
+        let opts = Options {
+            read_tags: panicking_reader,
+            ..quick()
+        };
+        let stats = scan_roots(&lib, std::slice::from_ref(&music), |_| true, None, &opts);
+        assert_eq!(stats, Stats { files: 3, read: 3 });
+        let songs = lib.songs(vuna_library::AudioScope::Both).unwrap();
+        let mut titles: Vec<String> = songs.iter().map(|s| s.title()).collect();
+        titles.sort();
+        assert_eq!(titles, ["a", "b", "c"]);
+        assert!(
+            songs
+                .iter()
+                .all(|s| s.meta == AudioMeta::new(s.meta.media.clone()))
+        );
+        // Until it changes, the file is not read again.
+        let again = scan_roots(&lib, std::slice::from_ref(&music), |_| true, None, &opts);
+        assert_eq!(again, Stats { files: 3, read: 0 });
+    }
+
+    #[test]
+    fn a_pass_that_panics_lets_the_next_one_run() {
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        FLAG.store(true, Ordering::SeqCst);
+        let out = std::panic::catch_unwind(|| {
+            let _running = ClearOnPanic(&FLAG);
+            panic!("a pass gave up");
+        });
+        assert!(out.is_err());
+        assert!(!FLAG.load(Ordering::SeqCst));
+        // An ordinary end leaves the flag to whoever holds it now.
+        FLAG.store(true, Ordering::SeqCst);
+        drop(ClearOnPanic(&FLAG));
+        assert!(FLAG.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn each_root_has_its_own_budget() {
+        let tmp = tempfile::tempdir().unwrap();
+        let big = tmp.path().join("Big");
+        let small = tmp.path().join("Small");
+        std::fs::create_dir_all(&big).unwrap();
+        std::fs::create_dir_all(&small).unwrap();
+        for i in 0..10 {
+            std::fs::write(big.join(format!("{i}.txt")), b"x").unwrap();
+        }
+        std::fs::write(small.join("song.mp3"), b"x").unwrap();
+        let lib = open_lib(tmp.path());
+        let opts = Options {
+            max_entries: 5,
+            ..quick()
+        };
+        let stats = scan_roots(&lib, &[big, small], |_| true, None, &opts);
+        assert_eq!(stats, Stats { files: 1, read: 1 });
+    }
+
+    /// Linux lets a file name be any bytes; the library keeps paths as text.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn names_that_are_not_utf8_are_left_out() {
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let music = tmp.path().join("Music");
+        let odd_dir = music.join(std::ffi::OsStr::from_bytes(b"dir\xff"));
+        std::fs::create_dir_all(&odd_dir).unwrap();
+        std::fs::write(odd_dir.join("in.mp3"), b"x").unwrap();
+        std::fs::write(music.join(std::ffi::OsStr::from_bytes(b"s\xfe.mp3")), b"x").unwrap();
+        std::fs::write(music.join("ok.mp3"), b"x").unwrap();
+        let lib = open_lib(tmp.path());
+        let stats = scan_roots(&lib, std::slice::from_ref(&music), |_| true, None, &quick());
+        assert_eq!(stats, Stats { files: 1, read: 1 });
     }
 
     #[test]
@@ -295,7 +560,13 @@ mod tests {
         let lib = open_lib(tmp.path());
         let covers = tmp.path().join("covers");
 
-        let first = scan_roots(&lib, std::slice::from_ref(&music), |_| true, Some(&covers));
+        let first = scan_roots(
+            &lib,
+            std::slice::from_ref(&music),
+            |_| true,
+            Some(&covers),
+            &quick(),
+        );
         assert_eq!(first, Stats { files: 1, read: 1 });
         let songs = lib.songs(AudioScope::Both).unwrap();
         assert_eq!(songs.len(), 1);
@@ -306,16 +577,34 @@ mod tests {
             vuna_library::fingerprint(&music.join("Album/broken.mp3")).unwrap()
         );
         // Nothing changed: nothing is read again.
-        let again = scan_roots(&lib, std::slice::from_ref(&music), |_| true, Some(&covers));
+        let again = scan_roots(
+            &lib,
+            std::slice::from_ref(&music),
+            |_| true,
+            Some(&covers),
+            &quick(),
+        );
         assert_eq!(again, Stats { files: 1, read: 0 });
         // A changed file is read again.
         std::fs::write(music.join("Album/broken.mp3"), b"not audio, longer").unwrap();
-        let changed = scan_roots(&lib, std::slice::from_ref(&music), |_| true, Some(&covers));
+        let changed = scan_roots(
+            &lib,
+            std::slice::from_ref(&music),
+            |_| true,
+            Some(&covers),
+            &quick(),
+        );
         assert_eq!(changed, Stats { files: 1, read: 1 });
         assert_eq!(lib.songs(AudioScope::Both).unwrap().len(), 1);
         // What may not be read is not.
         std::fs::write(music.join("Album/new.flac"), b"x").unwrap();
-        let refused = scan_roots(&lib, std::slice::from_ref(&music), |_| false, None);
+        let refused = scan_roots(
+            &lib,
+            std::slice::from_ref(&music),
+            |_| false,
+            None,
+            &quick(),
+        );
         assert_eq!(refused, Stats::default());
         assert_eq!(lib.songs(AudioScope::Both).unwrap().len(), 1);
     }
@@ -342,7 +631,13 @@ mod tests {
         let lib = open_lib(tmp.path());
         let covers = tmp.path().join("covers");
 
-        let stats = scan_roots(&lib, std::slice::from_ref(&music), |_| true, Some(&covers));
+        let stats = scan_roots(
+            &lib,
+            std::slice::from_ref(&music),
+            |_| true,
+            Some(&covers),
+            &quick(),
+        );
         assert_eq!(stats, Stats { files: 3, read: 3 });
 
         let songs = lib.songs(AudioScope::Music).unwrap();

@@ -67,6 +67,49 @@ pub fn save_in(dir: &Path, media: &MediaId, picture: &Picture) -> Option<PathBuf
     }
 }
 
+/// How long a cover file is let alone by [`prune_in`] after it was written: one being written
+/// now, or saved for a song played from outside the saved folders (which has no row; it is
+/// saved again the next time it is played).
+pub const PRUNE_GRACE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Deletes the files in the cache folder `dir` that are the cover of none of `keep` (the songs
+/// the library lists), unless written less than `grace` ago: the covers of files that changed,
+/// were removed, or left the sidebar folders. Returns how many were deleted.
+pub fn prune_in(dir: &Path, keep: &[MediaId], grace: std::time::Duration) -> usize {
+    let keep: std::collections::HashSet<String> = keep.iter().map(stem).collect();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.filter_map(|e| e.ok()) {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        // `<stem>.<ext>`, or `<stem>.<ext>.part` left by a write that did not end.
+        let Some((stem, ext)) = name.split_once('.') else {
+            continue;
+        };
+        let ours = EXTENSIONS
+            .iter()
+            .any(|e| ext == *e || ext.strip_suffix(".part") == Some(*e));
+        if !ours || keep.contains(stem) {
+            continue;
+        }
+        let recent = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_none_or(|age| age < grace);
+        if !recent && entry.file_type().is_ok_and(|t| t.is_file()) {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => removed += 1,
+                Err(e) => tracing::debug!("audio cover {name}: {e}"),
+            }
+        }
+    }
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +144,37 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names.len(), 1, "{names:?}");
+    }
+
+    #[test]
+    fn covers_no_song_lists_go_once_they_are_old() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("audio-covers");
+        let (kept, old, new) = (MediaId::v1(1, 1), MediaId::v1(2, 2), MediaId::v1(3, 3));
+        let kept_path = save_in(&dir, &kept, &picture("image/jpeg")).unwrap();
+        let old_path = save_in(&dir, &old, &picture("image/png")).unwrap();
+        let new_path = save_in(&dir, &new, &picture("image/jpeg")).unwrap();
+        let part = dir.join(format!("{}.jpg.part", stem(&old)));
+        let other = dir.join("notes.txt");
+        std::fs::write(&part, b"x").unwrap();
+        std::fs::write(&other, b"x").unwrap();
+        let long_ago = std::time::SystemTime::now() - 2 * PRUNE_GRACE;
+        for p in [&kept_path, &old_path, &part, &other] {
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+        }
+        assert_eq!(prune_in(&dir, std::slice::from_ref(&kept), PRUNE_GRACE), 2);
+        // Listed, written just now, or not a cover: kept.
+        assert!(kept_path.is_file());
+        assert!(new_path.is_file());
+        assert!(other.is_file());
+        assert!(!old_path.exists());
+        assert!(!part.exists());
+        // A folder that is not there is nothing to do.
+        assert_eq!(prune_in(&tmp.path().join("none"), &[], PRUNE_GRACE), 0);
     }
 }

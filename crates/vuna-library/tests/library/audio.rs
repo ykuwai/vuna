@@ -371,11 +371,21 @@ fn scans_of_files_that_are_gone_are_pruned() {
     lib.upsert_audio_scans(&[a, b, c]).unwrap();
     // Only what lies below the roots given is looked at.
     let other = dir.path().join("elsewhere");
-    assert_eq!(lib.prune_audio_scans(&[other]).unwrap(), 0);
+    assert_eq!(lib.prune_audio_scans(&[other], || {}, |_| true).unwrap(), 0);
+    // A root that is not there (as the caller says) is let alone.
+    let root = dir.path().to_path_buf();
     assert_eq!(
-        lib.prune_audio_scans(&[dir.path().to_path_buf()]).unwrap(),
+        lib.prune_audio_scans(std::slice::from_ref(&root), || {}, |_| false)
+            .unwrap(),
+        0
+    );
+    let mut paced = 0;
+    assert_eq!(
+        lib.prune_audio_scans(std::slice::from_ref(&root), || paced += 1, |_| true)
+            .unwrap(),
         1
     );
+    assert_eq!(paced, 2);
     let left: Vec<PathBuf> = lib
         .songs(AudioScope::Both)
         .unwrap()
@@ -384,6 +394,105 @@ fn scans_of_files_that_are_gone_are_pruned() {
         .collect();
     assert_eq!(left.len(), 2);
     assert!(left.contains(&here));
+}
+
+/// A drive mounted on a folder (Linux) leaves that folder empty when it is unplugged, and the
+/// songs of a drive that goes during the pass are not found either: none of them is dropped.
+/// A removed album folder's songs are.
+#[test]
+fn scans_below_an_empty_or_vanished_mount_are_kept() {
+    let (dir, lib) = open_temp();
+    let music = dir.path().join("Music");
+    let nas = music.join("nas");
+    let deleted = music.join("Old Album");
+    std::fs::create_dir_all(&nas).unwrap();
+    std::fs::write(music.join("kept.mp3"), b"x").unwrap();
+    let rows: Vec<AudioEntry> = [
+        nas.join("song.mp3"),
+        nas.join("Album/deep.mp3"),
+        deleted.join("01.mp3"),
+        deleted.join("CD1/02.mp3"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, p)| AudioEntry {
+        path: p,
+        ..entry(i as u128 + 1, SONG)
+    })
+    .collect();
+    lib.upsert_audio_scans(&rows).unwrap();
+    // The root itself an empty mount point: nothing goes.
+    assert_eq!(
+        lib.prune_audio_scans(std::slice::from_ref(&nas), || {}, |_| true)
+            .unwrap(),
+        0
+    );
+    // The root that goes during the pass (asked again before the delete): nothing goes.
+    let asked = std::cell::Cell::new(0);
+    let gone_midway = |_: &Path| {
+        asked.set(asked.get() + 1);
+        asked.get() == 1
+    };
+    assert_eq!(
+        lib.prune_audio_scans(std::slice::from_ref(&music), || {}, gone_midway)
+            .unwrap(),
+        0
+    );
+    assert_eq!(asked.get(), 2);
+    // Otherwise only the removed album's songs go.
+    assert_eq!(
+        lib.prune_audio_scans(std::slice::from_ref(&music), || {}, |_| true)
+            .unwrap(),
+        2
+    );
+    let left: Vec<PathBuf> = lib
+        .songs(AudioScope::Both)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.path)
+        .collect();
+    assert_eq!(left.len(), 2);
+    assert!(left.iter().all(|p| p.starts_with(&nas)), "{left:?}");
+}
+
+/// The songs of a folder taken out of the sidebar go, plugged in or not; the others stay.
+#[test]
+fn scans_outside_the_saved_folders_are_dropped() {
+    let (_dir, lib) = open_temp();
+    let rows: Vec<AudioEntry> = ["/m/a.mp3", "/m/sub/b.mp3", "/mx/c.mp3", "/other/d.mp3"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| AudioEntry {
+            path: PathBuf::from(p),
+            ..entry(i as u128 + 1, SONG)
+        })
+        .collect();
+    lib.upsert_audio_scans(&rows).unwrap();
+    assert_eq!(lib.audio_scan_media().unwrap().len(), 4);
+    assert_eq!(
+        lib.drop_audio_scans_outside(&[PathBuf::from("/m/")])
+            .unwrap(),
+        2
+    );
+    let mut left: Vec<PathBuf> = lib
+        .songs(AudioScope::Both)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.path)
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [PathBuf::from("/m/a.mp3"), PathBuf::from("/m/sub/b.mp3")]
+    );
+    let mut media = lib.audio_scan_media().unwrap();
+    media.sort();
+    let mut expected = vec![id(1), id(2)];
+    expected.sort();
+    assert_eq!(media, expected);
+    // No saved folder at all: nothing is left.
+    assert_eq!(lib.drop_audio_scans_outside(&[]).unwrap(), 2);
+    assert!(lib.audio_scan_media().unwrap().is_empty());
 }
 
 /// A song opened in a tab is an audio row from its first write on, and stays out of every list
