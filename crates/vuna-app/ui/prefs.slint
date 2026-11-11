@@ -607,6 +607,8 @@ export component Preferences inherits ModalSheet {
     callback toggle-photo-names;
     in property <bool> video-zoom: true;
     callback toggle-video-zoom;
+    in property <bool> online-lyrics: true;
+    callback toggle-online-lyrics;
     in property <int> mix-dismissed;          // how many words were dismissed from Home's mix list suggestions
     callback reset-mix-dismissed;
     in property <bool> photo-in-tab: false;
@@ -1160,6 +1162,17 @@ export component Preferences inherits ModalSheet {
                                 on: CastState.enabled;
                                 toggled => {
                                     CastState.toggle-enabled();
+                                }
+                            }
+
+                            Divider { }
+
+                            ToggleRow {
+                                heading: @tr("Online lyrics (LRCLIB)");
+                                note: @tr("For a song without lyrics of its own, sends its title, artist, album and length to lrclib.net to look them up. Nothing else is sent.");
+                                on: root.online-lyrics;
+                                toggled => {
+                                    root.toggle-online-lyrics();
                                 }
                             }
 

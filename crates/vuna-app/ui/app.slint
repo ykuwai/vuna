@@ -235,6 +235,9 @@ export component AppWindow inherits Window {
     // Settings, Playback: the wheel zooms the picture of a video.
     in-out property <bool> video-zoom: true;
     callback toggle-video-zoom <=> prefs.toggle-video-zoom;
+    // Settings, Playback: a song without lyrics has them looked up on lrclib.net.
+    in-out property <bool> online-lyrics: true;
+    callback toggle-online-lyrics <=> prefs.toggle-online-lyrics;
     // Settings: words dismissed from Home's mix list suggestions, and bringing them back.
     in-out property <int> mix-dismissed-count;
     callback reset-mix-dismissed <=> prefs.reset-mix-dismissed;
@@ -1824,6 +1827,7 @@ export component AppWindow inherits Window {
         mix-dismissed: root.mix-dismissed-count;
         photo-names: root.photo-names;
         video-zoom: root.video-zoom;
+        online-lyrics: root.online-lyrics;
         photo-in-tab: root.photo-in-tab;
         video-in-tab: root.video-in-tab;
         mcp-enabled: root.mcp-enabled;

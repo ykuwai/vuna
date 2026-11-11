@@ -312,6 +312,8 @@ impl App {
         let ready: Vec<OpenReady> = std::mem::take(&mut *self.pending_opens.locked());
         let mut rescan = Vec::new();
         let mut cast_probe_due = false;
+        let online_lyrics = !self.prefs.borrow().online_lyrics_off;
+        let mut lyrics_wanted = Vec::new();
         for r in ready {
             let pending_start = self.pending_start;
             let in_front = self.front_video().is_some_and(|t| t.id == r.tab);
@@ -336,6 +338,14 @@ impl App {
             let offered = r.offer.filter(|_| !forced && !tab.open_paused);
             tab.opening = None;
             tab.audio = r.audio;
+            // No lyrics in the file or beside it: looked up online (D-083).
+            if let Some(query) = tab
+                .audio
+                .as_deref()
+                .and_then(|t| crate::music::online::query_for(t, online_lyrics))
+            {
+                lyrics_wanted.push((tab.id, r.path.clone(), query));
+            }
             // The player loads a song without its cover as the picture, and measures it.
             tab.sync_audio_view();
             tab.media = r.media;
@@ -394,6 +404,40 @@ impl App {
         }
         if self.front_video().is_some_and(|t| rescan.contains(&t.id)) {
             self.detect_scenes();
+        }
+        if !lyrics_wanted.is_empty() {
+            let weak = self.ui().as_weak();
+            for (tab, path, query) in lyrics_wanted {
+                let weak = weak.clone();
+                crate::music::online::submit(crate::music::online::Job {
+                    tab,
+                    path,
+                    query,
+                    sink: self.pending_lyrics.clone(),
+                    wake: Box::new(move || notify::tick(&weak)),
+                });
+            }
+        }
+    }
+
+    /// Puts lyrics found online into the tabs still playing their songs; the now-playing view
+    /// sees them in this same sync.
+    pub(super) fn finish_lyrics(&mut self) {
+        let found: Vec<crate::music::online::Done> =
+            std::mem::take(&mut *self.pending_lyrics.locked());
+        for done in found {
+            let Some(tab) = self.video_by_id_mut(done.tab) else {
+                continue;
+            };
+            let applies = crate::music::online::applies(
+                tab.path.as_deref(),
+                tab.opening.is_some(),
+                tab.audio.as_deref(),
+                &done,
+            );
+            if applies && let Some(audio) = tab.audio.as_deref_mut() {
+                crate::music::online::put(audio, done);
+            }
         }
     }
 }

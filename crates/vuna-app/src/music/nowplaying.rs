@@ -38,6 +38,9 @@ struct Key {
     read: bool,
     /// The open of the file is still going on (see [`fill`]).
     loading: bool,
+    /// The song has lyrics: online ones arriving after the open fill the view again, as the
+    /// same song (the picture's clock goes on).
+    lyrics: bool,
 }
 
 /// The clock of the generated picture: seconds of music played (it stops while paused, and a
@@ -120,6 +123,7 @@ pub fn sync(app: &App) {
         path: tab.path.clone(),
         read,
         loading: !read && tab.opening.is_some(),
+        lyrics: tab.audio.as_ref().is_some_and(|t| t.lyrics.is_some()),
     };
     if state.key.borrow().as_ref() != Some(&key) {
         let new_song = state
