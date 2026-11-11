@@ -98,16 +98,19 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: runner.os != 'macOS'
         with:
+          retention-days: 1
           name: vuna-${{ runner.os }}
           path: dist
       # Uploaded as they are (no zip around the zip), so that a download is the file itself.
       - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS'
         with:
+          retention-days: 1
           path: dist/vuna-macOS.dmg
           archive: false
       - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS'
         with:
+          retention-days: 1
           path: dist/vuna-macOS.zip
           archive: false
