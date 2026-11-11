@@ -1,0 +1,27 @@
+//! The music side of vuna without a window (D-083): what an audio file's tags say
+//! ([`tags::read`]), where its cover is when the file has none ([`cover::find_folder_cover`]),
+//! its lyrics as LRC ([`lrc`]) and whether it is spoken audio that resumes
+//! ([`spoken::is_spoken`]).
+//!
+//! Nothing here plays sound, touches the library or opens a window, so the app, the MCP server
+//! and the tests can all use it. Reading tags never reads the audio itself: only the tag blocks
+//! and the stream headers that give the duration.
+
+pub mod cover;
+pub mod lrc;
+pub mod spoken;
+pub mod tags;
+
+pub use lrc::Lyrics;
+pub use tags::{AudioTags, Picture};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    /// The file is not an audio file this crate can read, or its tags are broken.
+    #[error("tags: {0}")]
+    Tags(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
