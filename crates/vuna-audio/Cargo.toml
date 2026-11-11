@@ -13,6 +13,12 @@ vuna-core.workspace = true
 # Rust; its dependencies are MIT, Apache-2.0 or Zlib).
 lofty = "0.22"
 thiserror.workspace = true
+# LRCLIB's replies and the lyrics cache (`lrclib`). The network itself is the app's.
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+# The lyrics cache's file names: a stable, pure Rust hash (already in the tree through vuna-image).
+xxhash-rust = { version = "0.8", default-features = false, features = ["xxh3"] }
 
 [lints]
 workspace = true

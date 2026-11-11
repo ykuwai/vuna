@@ -1,0 +1,624 @@
+//! Lyrics from LRCLIB (<https://lrclib.net>), for a song that has none of its own: what is asked,
+//! how the answer is read, and the cache that keeps every answer so a song is asked about once.
+//!
+//! A request carries the song's title, artist, album and length and nothing else (no user, no
+//! machine, no file name). The network itself is behind [`Fetch`], so the app plugs in its HTTP
+//! client and the tests a fake: nothing in this module opens a connection.
+//!
+//! The cache is one small JSON file per song, `<dir>/<key>.json`, the key a hash of the
+//! normalised title, artist, album and length ([`Query::key`]). Lyrics found are kept; "no
+//! lyrics" (LRCLIB does not know the song, or it is an instrumental) is kept for
+//! [`MISS_KEPT`] and then asked again. An answer that is not one (offline, a timeout, a server
+//! error, a rate limit, a reply that cannot be read) is not kept: the next open asks again.
+
+use crate::Lyrics;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Where the requests go.
+pub const BASE: &str = "https://lrclib.net";
+
+/// How long "no lyrics" is believed before the song is asked about again.
+pub const MISS_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// The wait after a rate limit that did not say how long (HTTP 429 without `Retry-After`).
+pub const RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
+
+/// The longest wait a `Retry-After` is followed for: a server asking for days is asked again
+/// after this.
+const RATE_LIMIT_MAX: Duration = Duration::from_secs(3600);
+
+/// The lengths LRCLIB is told: a song's length in whole seconds is only sent in this range (it
+/// matches within 2 s). A length outside it is a broken tag, and the song is asked without one.
+const DURATION_RANGE: std::ops::RangeInclusive<u32> = 1..=3600;
+
+/// One song to look up. Built only from a title and an artist that are not blank.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Query {
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    /// Whole seconds, only within 1..=3600.
+    pub duration: Option<u32>,
+}
+
+impl Query {
+    /// The query for a song, or `None` when it has no title or no artist (LRCLIB needs both).
+    pub fn new(
+        title: &str,
+        artist: &str,
+        album: Option<&str>,
+        duration: Option<f64>,
+    ) -> Option<Query> {
+        let (title, artist) = (title.trim(), artist.trim());
+        if title.is_empty() || artist.is_empty() {
+            return None;
+        }
+        let album = album.map(str::trim).filter(|a| !a.is_empty());
+        let duration = duration
+            .filter(|d| d.is_finite() && *d > 0.0)
+            .map(|d| d.round())
+            .filter(|d| *d <= f64::from(*DURATION_RANGE.end()))
+            .map(|d| d as u32)
+            .filter(|d| DURATION_RANGE.contains(d));
+        Some(Query {
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+            album: album.map(str::to_owned),
+            duration,
+        })
+    }
+
+    /// The address of the `/api/get` request for this song under `base` (no trailing slash).
+    pub fn get_url(&self, base: &str) -> String {
+        let mut url = format!(
+            "{base}/api/get?track_name={}&artist_name={}",
+            encode(&self.title),
+            encode(&self.artist)
+        );
+        if let Some(album) = &self.album {
+            url.push_str("&album_name=");
+            url.push_str(&encode(album));
+        }
+        if let Some(d) = self.duration {
+            url.push_str(&format!("&duration={d}"));
+        }
+        url
+    }
+
+    /// The name of the song's cache file: a hash of the title, artist and album (in lower case,
+    /// with runs of spaces made one) and the length, so the same song tagged with other spacing
+    /// or capitals is the same entry.
+    pub fn key(&self) -> String {
+        let norm = |s: &str| {
+            s.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
+        let text = format!(
+            "v1\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+            norm(&self.title),
+            norm(&self.artist),
+            norm(self.album.as_deref().unwrap_or("")),
+            self.duration.map(|d| d.to_string()).unwrap_or_default()
+        );
+        format!("{:032x}", xxhash_rust::xxh3::xxh3_128(text.as_bytes()))
+    }
+}
+
+/// Percent-encodes `s` for a query string: everything but the unreserved characters of RFC 3986,
+/// byte by byte of its UTF-8.
+fn encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// What an HTTP GET came back with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub status: u16,
+    /// The `Retry-After` header, when it gave a number of seconds.
+    pub retry_after: Option<Duration>,
+    pub body: String,
+}
+
+/// The network: one GET of `url`, blocking. `Err` when no reply came (offline, a timeout, TLS).
+/// A reply of any status is `Ok`.
+pub trait Fetch {
+    fn get(&self, url: &str) -> Result<Reply, String>;
+}
+
+/// What LRCLIB knows of a song.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    Found(Lyrics),
+    /// It does not know the song, it is an instrumental, or its lyrics are empty.
+    None,
+}
+
+/// How a reply reads.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Read {
+    /// An answer, to keep.
+    Answer(Answer),
+    /// Too many requests: wait this long (or [`RATE_LIMIT_WAIT`]) before the next.
+    RateLimited(Option<Duration>),
+    /// Not an answer (a server error, a body that is not LRCLIB's): asked again later.
+    Failed(String),
+}
+
+/// Reads a reply of `/api/get`: synced lyrics first, plain ones otherwise; an instrumental and a
+/// 404 are "no lyrics".
+pub fn read_reply(reply: &Reply) -> Read {
+    match reply.status {
+        200 => read_body(&reply.body),
+        404 => Read::Answer(Answer::None),
+        429 => Read::RateLimited(reply.retry_after),
+        s => Read::Failed(format!("HTTP {s}")),
+    }
+}
+
+fn read_body(body: &str) -> Read {
+    let value: serde_json::Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return Read::Failed(format!("not JSON: {e}")),
+    };
+    let Some(obj) = value.as_object() else {
+        return Read::Failed("not a JSON object".to_owned());
+    };
+    if obj.get("instrumental").and_then(|v| v.as_bool()) == Some(true) {
+        return Read::Answer(Answer::None);
+    }
+    let text = |name: &str| {
+        obj.get(name)
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+    };
+    if let Some(synced) = text("syncedLyrics") {
+        let lyrics = crate::lrc::parse(synced);
+        if lyrics.synced.is_some() {
+            return Read::Answer(Answer::Found(lyrics));
+        }
+    }
+    if let Some(plain) = text("plainLyrics") {
+        let plain = plain.replace("\r\n", "\n").replace('\r', "\n");
+        return Read::Answer(Answer::Found(Lyrics {
+            synced: None,
+            plain: Some(plain.trim().to_owned()),
+        }));
+    }
+    Read::Answer(Answer::None)
+}
+
+/// The answers kept on disk, one file per song.
+#[derive(Debug, Clone)]
+pub struct Cache {
+    dir: PathBuf,
+}
+
+/// A cache file.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Entry {
+    /// When it was written, in seconds since 1970.
+    at: u64,
+    synced: Option<Vec<(f64, String)>>,
+    plain: Option<String>,
+}
+
+impl Cache {
+    pub fn new(dir: impl Into<PathBuf>) -> Cache {
+        Cache { dir: dir.into() }
+    }
+
+    fn path(&self, key: &str) -> PathBuf {
+        self.dir.join(format!("{key}.json"))
+    }
+
+    /// The kept answer for `key`, unless there is none or it is a "no lyrics" older than
+    /// [`MISS_KEPT`] at `now`. A file that cannot be read is no answer.
+    pub fn get(&self, key: &str, now: SystemTime) -> Option<Answer> {
+        let text = std::fs::read_to_string(self.path(key)).ok()?;
+        let entry: Entry = serde_json::from_str(&text).ok()?;
+        let lyrics = Lyrics {
+            synced: entry.synced,
+            plain: entry.plain,
+        };
+        if !lyrics.is_empty() {
+            return Some(Answer::Found(lyrics));
+        }
+        let age = secs(now).saturating_sub(entry.at);
+        (age < MISS_KEPT.as_secs()).then_some(Answer::None)
+    }
+
+    /// Keeps `answer` for `key`. The file appears whole or not at all.
+    pub fn put(&self, key: &str, answer: &Answer, now: SystemTime) -> std::io::Result<()> {
+        let (synced, plain) = match answer {
+            Answer::Found(l) => (l.synced.clone(), l.plain.clone()),
+            Answer::None => (None, None),
+        };
+        let entry = Entry {
+            at: secs(now),
+            synced,
+            plain,
+        };
+        let text = serde_json::to_string(&entry).map_err(std::io::Error::other)?;
+        std::fs::create_dir_all(&self.dir)?;
+        let path = self.path(key);
+        static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = self
+            .dir
+            .join(format!("{key}.json.{}-{n}.part", std::process::id()));
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, &path).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+}
+
+fn secs(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// What a lookup ends with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    Found(Lyrics),
+    /// LRCLIB has none (now, or when it was asked within [`MISS_KEPT`]).
+    None,
+    /// No answer this time (offline, an error, a rate limit): a later open asks again.
+    Later,
+}
+
+/// The client: the network, the cache and the wait a rate limit asked for. One request at a time
+/// is its caller's business (one worker owns it).
+pub struct Lrclib<F: Fetch> {
+    fetch: F,
+    cache: Option<Cache>,
+    base: String,
+    /// No request before this (HTTP 429).
+    blocked_until: Option<Instant>,
+}
+
+impl<F: Fetch> Lrclib<F> {
+    /// A client over `fetch` that keeps its answers in `cache` (none: nothing is kept).
+    pub fn new(fetch: F, cache: Option<Cache>) -> Lrclib<F> {
+        Lrclib {
+            fetch,
+            cache,
+            base: BASE.to_owned(),
+            blocked_until: None,
+        }
+    }
+
+    pub fn fetch(&self) -> &F {
+        &self.fetch
+    }
+
+    /// The kept answer for `query`, without the network.
+    pub fn cached(&self, query: &Query, now: SystemTime) -> Option<Outcome> {
+        let answer = self.cache.as_ref()?.get(&query.key(), now)?;
+        Some(match answer {
+            Answer::Found(l) => Outcome::Found(l),
+            Answer::None => Outcome::None,
+        })
+    }
+
+    /// The lyrics of `query`: from the cache when it has an answer, else asked of LRCLIB (unless
+    /// a rate limit is still being waited out at `now`) and the answer kept. Blocking.
+    pub fn lookup(&mut self, query: &Query, now: Instant, wall: SystemTime) -> Outcome {
+        if let Some(kept) = self.cached(query, wall) {
+            return kept;
+        }
+        if self.blocked_until.is_some_and(|t| now < t) {
+            return Outcome::Later;
+        }
+        let reply = match self.fetch.get(&query.get_url(&self.base)) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::debug!("lrclib: {e}");
+                return Outcome::Later;
+            }
+        };
+        match read_reply(&reply) {
+            Read::Answer(answer) => {
+                if let Some(cache) = &self.cache
+                    && let Err(e) = cache.put(&query.key(), &answer, wall)
+                {
+                    tracing::debug!("lrclib cache {}: {e}", cache.dir().display());
+                }
+                match answer {
+                    Answer::Found(l) => Outcome::Found(l),
+                    Answer::None => Outcome::None,
+                }
+            }
+            Read::RateLimited(after) => {
+                let wait = after
+                    .unwrap_or(RATE_LIMIT_WAIT)
+                    .clamp(Duration::from_secs(1), RATE_LIMIT_MAX);
+                tracing::debug!("lrclib: rate limited for {wait:?}");
+                self.blocked_until = Some(now + wait);
+                Outcome::Later
+            }
+            Read::Failed(e) => {
+                tracing::debug!("lrclib: {e}");
+                Outcome::Later
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    /// Replies in turn, and keeps every address asked for.
+    #[derive(Default)]
+    struct Fake {
+        replies: RefCell<VecDeque<Result<Reply, String>>>,
+        asked: RefCell<Vec<String>>,
+    }
+
+    impl Fake {
+        fn with(replies: Vec<Result<Reply, String>>) -> Fake {
+            Fake {
+                replies: RefCell::new(replies.into()),
+                ..Fake::default()
+            }
+        }
+    }
+
+    impl Fetch for Fake {
+        fn get(&self, url: &str) -> Result<Reply, String> {
+            self.asked.borrow_mut().push(url.to_owned());
+            self.replies
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Err("no more replies".to_owned()))
+        }
+    }
+
+    fn ok(body: &str) -> Result<Reply, String> {
+        Ok(reply(200, body))
+    }
+
+    fn reply(status: u16, body: &str) -> Reply {
+        Reply {
+            status,
+            retry_after: None,
+            body: body.to_owned(),
+        }
+    }
+
+    fn song() -> Query {
+        Query::new("Song", "Artist", Some("Album"), Some(200.4)).unwrap()
+    }
+
+    #[test]
+    fn a_query_needs_a_title_and_an_artist_and_sends_a_sane_length() {
+        assert_eq!(Query::new(" ", "A", None, None), None);
+        assert_eq!(Query::new("T", "", None, None), None);
+        let q = Query::new(" T ", " A ", Some("  "), Some(199.6)).unwrap();
+        assert_eq!((q.title.as_str(), q.artist.as_str()), ("T", "A"));
+        assert_eq!(q.album, None);
+        assert_eq!(q.duration, Some(200));
+        let len = |d: f64| Query::new("T", "A", None, Some(d)).unwrap().duration;
+        assert_eq!(len(0.2), None);
+        assert_eq!(len(0.6), Some(1));
+        assert_eq!(len(3600.0), Some(3600));
+        assert_eq!(len(3600.6), None);
+        assert_eq!(len(-5.0), None);
+        assert_eq!(len(f64::NAN), None);
+    }
+
+    #[test]
+    fn the_address_carries_the_title_artist_album_and_length_encoded() {
+        let q = Query::new("Rock & Roll?", "東京事変", Some("A/B"), Some(61.0)).unwrap();
+        assert_eq!(
+            q.get_url(BASE),
+            "https://lrclib.net/api/get?track_name=Rock%20%26%20Roll%3F\
+             &artist_name=%E6%9D%B1%E4%BA%AC%E4%BA%8B%E5%A4%89&album_name=A%2FB&duration=61"
+        );
+        let bare = Query::new("T", "A", None, None).unwrap();
+        assert_eq!(
+            bare.get_url(BASE),
+            "https://lrclib.net/api/get?track_name=T&artist_name=A"
+        );
+    }
+
+    #[test]
+    fn the_key_ignores_case_and_spacing_but_not_the_song() {
+        let a = Query::new("Hello  World", "Artist", Some("Album"), Some(200.0)).unwrap();
+        let b = Query::new("hello world", "ARTIST", Some("album"), Some(200.2)).unwrap();
+        assert_eq!(a.key(), b.key());
+        assert_eq!(a.key().len(), 32);
+        let other = Query::new("Hello World", "Artist", Some("Album"), Some(230.0)).unwrap();
+        assert_ne!(a.key(), other.key());
+        let no_album = Query::new("Hello World", "Artist", None, Some(200.0)).unwrap();
+        assert_ne!(a.key(), no_album.key());
+    }
+
+    #[test]
+    fn synced_lyrics_come_before_plain_ones() {
+        let body = r#"{"id":1,"trackName":"Song","instrumental":false,
+            "plainLyrics":"First\nSecond","syncedLyrics":"[00:01.00]First\n[00:02.50]Second"}"#;
+        let Read::Answer(Answer::Found(l)) = read_reply(&reply(200, body)) else {
+            panic!("found");
+        };
+        assert_eq!(
+            l.synced,
+            Some(vec![(1.0, "First".to_owned()), (2.5, "Second".to_owned())])
+        );
+    }
+
+    #[test]
+    fn plain_lyrics_alone_are_plain() {
+        let body =
+            r#"{"instrumental":false,"plainLyrics":"First\r\nSecond\n","syncedLyrics":null}"#;
+        assert_eq!(
+            read_reply(&reply(200, body)),
+            Read::Answer(Answer::Found(Lyrics {
+                synced: None,
+                plain: Some("First\nSecond".to_owned()),
+            }))
+        );
+        // Synced text with no time in it: the plain lyrics.
+        let body = r#"{"plainLyrics":"Words","syncedLyrics":"no times here"}"#;
+        let Read::Answer(Answer::Found(l)) = read_reply(&reply(200, body)) else {
+            panic!("found");
+        };
+        assert_eq!((l.synced, l.plain.as_deref()), (None, Some("Words")));
+    }
+
+    #[test]
+    fn an_instrumental_or_empty_lyrics_or_a_404_is_no_lyrics() {
+        let instrumental = r#"{"instrumental":true,"plainLyrics":null,"syncedLyrics":null}"#;
+        assert_eq!(
+            read_reply(&reply(200, instrumental)),
+            Read::Answer(Answer::None)
+        );
+        let blank = r#"{"instrumental":false,"plainLyrics":"  ","syncedLyrics":""}"#;
+        assert_eq!(read_reply(&reply(200, blank)), Read::Answer(Answer::None));
+        let missing =
+            r#"{"code":404,"name":"TrackNotFound","message":"Failed to find specified track"}"#;
+        assert_eq!(read_reply(&reply(404, missing)), Read::Answer(Answer::None));
+    }
+
+    #[test]
+    fn a_broken_reply_or_a_server_error_is_not_an_answer() {
+        assert!(matches!(
+            read_reply(&reply(200, "<html>oops")),
+            Read::Failed(_)
+        ));
+        assert!(matches!(read_reply(&reply(200, "[1,2]")), Read::Failed(_)));
+        assert!(matches!(read_reply(&reply(500, "")), Read::Failed(_)));
+        let mut limited = reply(429, "");
+        limited.retry_after = Some(Duration::from_secs(30));
+        assert_eq!(
+            read_reply(&limited),
+            Read::RateLimited(Some(Duration::from_secs(30)))
+        );
+    }
+
+    #[test]
+    fn found_lyrics_are_kept_and_never_asked_for_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::new(tmp.path().join("lyrics"));
+        let body = r#"{"syncedLyrics":"[00:01.00]Hi"}"#;
+        let mut client = Lrclib::new(Fake::with(vec![ok(body)]), Some(cache.clone()));
+        let (now, wall) = (Instant::now(), SystemTime::now());
+        let first = client.lookup(&song(), now, wall);
+        assert!(matches!(first, Outcome::Found(_)));
+        // Years later, still kept, and no second request.
+        let later = wall + Duration::from_secs(5 * 365 * 24 * 3600);
+        assert_eq!(client.lookup(&song(), now, later), first);
+        assert_eq!(client.fetch().asked.borrow().len(), 1);
+        // Another client (the next run) reads the same file.
+        let next = Lrclib::new(Fake::default(), Some(cache));
+        assert_eq!(next.cached(&song(), later), Some(first));
+    }
+
+    #[test]
+    fn no_lyrics_is_kept_for_a_week() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::new(tmp.path());
+        let mut client = Lrclib::new(
+            Fake::with(vec![
+                Ok(reply(404, r#"{"name":"TrackNotFound"}"#)),
+                ok(r#"{"plainLyrics":"Now there are words"}"#),
+            ]),
+            Some(cache),
+        );
+        let (now, wall) = (Instant::now(), SystemTime::now());
+        assert_eq!(client.lookup(&song(), now, wall), Outcome::None);
+        let six_days = wall + Duration::from_secs(6 * 24 * 3600);
+        assert_eq!(client.lookup(&song(), now, six_days), Outcome::None);
+        assert_eq!(client.fetch().asked.borrow().len(), 1);
+        // After the week, asked again.
+        let eight_days = wall + Duration::from_secs(8 * 24 * 3600);
+        assert!(matches!(
+            client.lookup(&song(), now, eight_days),
+            Outcome::Found(_)
+        ));
+        assert_eq!(client.fetch().asked.borrow().len(), 2);
+    }
+
+    #[test]
+    fn being_offline_or_a_broken_reply_is_not_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut client = Lrclib::new(
+            Fake::with(vec![
+                Err("offline".to_owned()),
+                ok("not json"),
+                Ok(reply(503, "")),
+                ok(r#"{"plainLyrics":"Words"}"#),
+            ]),
+            Some(Cache::new(tmp.path())),
+        );
+        let (now, wall) = (Instant::now(), SystemTime::now());
+        for _ in 0..3 {
+            assert_eq!(client.lookup(&song(), now, wall), Outcome::Later);
+        }
+        assert!(matches!(
+            client.lookup(&song(), now, wall),
+            Outcome::Found(_)
+        ));
+        assert_eq!(client.fetch().asked.borrow().len(), 4);
+    }
+
+    #[test]
+    fn a_rate_limit_is_waited_out() {
+        let mut limited = reply(429, "");
+        limited.retry_after = Some(Duration::from_secs(30));
+        let mut client = Lrclib::new(
+            Fake::with(vec![
+                Ok(limited),
+                Ok(reply(429, "")),
+                ok(r#"{"plainLyrics":"Words"}"#),
+            ]),
+            None,
+        );
+        let (t0, wall) = (Instant::now(), SystemTime::now());
+        assert_eq!(client.lookup(&song(), t0, wall), Outcome::Later);
+        // Within the 30 s nothing is sent.
+        let t = t0 + Duration::from_secs(29);
+        assert_eq!(client.lookup(&song(), t, wall), Outcome::Later);
+        assert_eq!(client.fetch().asked.borrow().len(), 1);
+        // After it, asked again; a 429 without a time waits the default minute.
+        let t = t0 + Duration::from_secs(31);
+        assert_eq!(client.lookup(&song(), t, wall), Outcome::Later);
+        assert_eq!(
+            client.lookup(&song(), t + RATE_LIMIT_WAIT - Duration::from_secs(1), wall),
+            Outcome::Later
+        );
+        assert_eq!(client.fetch().asked.borrow().len(), 2);
+        assert!(matches!(
+            client.lookup(&song(), t + RATE_LIMIT_WAIT, wall),
+            Outcome::Found(_)
+        ));
+    }
+
+    #[test]
+    fn a_cache_file_that_cannot_be_read_is_no_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::new(tmp.path());
+        let key = song().key();
+        std::fs::write(tmp.path().join(format!("{key}.json")), "junk").unwrap();
+        assert_eq!(cache.get(&key, SystemTime::now()), None);
+        assert_eq!(cache.get("nothing", SystemTime::now()), None);
+    }
+}
