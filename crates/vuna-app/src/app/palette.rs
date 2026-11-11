@@ -31,6 +31,7 @@ named_enum! {
         History = "history",
         Library = "library",
         Favorites = "favorites",
+        Music = "music",
         AddFolder = "add-folder",
         Settings = "settings",
         Sidebar = "sidebar",
@@ -438,6 +439,7 @@ impl App {
             | C::History
             | C::Library
             | C::Favorites
+            | C::Music
             | C::AddFolder
             | C::Settings
             | C::Sidebar
@@ -492,6 +494,7 @@ impl App {
                 Some(BrowseKind::Duplicates) => icons.get_duplicates_fill(),
                 Some(BrowseKind::Mixes) => icons.get_playlist(),
                 Some(BrowseKind::VideoEdits) => icons.get_edit_video(),
+                Some(BrowseKind::Music) => icons.get_music_note(),
                 None => icons.get_movie(),
             };
             out.push(Entry {
@@ -598,6 +601,7 @@ impl App {
             C::History => self.show_page(Page::History),
             C::Library => self.show_page(Page::Library),
             C::Favorites => self.show_page(Page::Favorites),
+            C::Music => self.show_page(Page::Music),
             C::AddFolder => self.add_folder_dialog(),
             C::Settings => ui.set_prefs_open(true),
             C::AutoplayOn => self.set_autoplay(true),

@@ -177,6 +177,8 @@ pub struct App {
     previous_memo: std::cell::RefCell<vuna_core::PreviousMemo>,
     /// The now-playing view of a tab that plays audio (D-083).
     pub(crate) now_playing: crate::music::nowplaying::NowPlayingState,
+    /// The Music page's lists, covers and choices (D-083).
+    pub(crate) music_page: crate::music::page::PageState,
     /// The hold the ring beside the end hint last swept for, and the counter the window sees.
     end_ring_key: Option<(TabId, u64, u64)>,
     end_ring_seq: i32,
@@ -428,6 +430,7 @@ impl App {
             play_hold_timer: slint::Timer::default(),
             previous_memo: Default::default(),
             now_playing: Default::default(),
+            music_page: Default::default(),
             end_ring_key: None,
             end_ring_seq: 0,
             key_edit: Default::default(),
@@ -734,6 +737,7 @@ impl App {
         self.cast_sync();
         view::sync(self);
         crate::music::nowplaying::sync(self);
+        crate::music::page::sync(self);
         self.sync_dupes();
         // A row playing highlights may be out of sight, or show another video once Home or the
         // side panel was rebuilt.

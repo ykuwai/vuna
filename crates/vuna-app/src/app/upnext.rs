@@ -7,10 +7,22 @@ use super::App;
 use crate::Strings;
 use crate::codes::Section;
 use crate::home::Page;
+use crate::sync::MutexExt;
 use crate::tab::{ListSource, PlaylistContext};
 use crate::upnext;
 use slint::ComponentHandle;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+
+/// The songs of a list played from the Music page that the tab keeps before the one played,
+/// and from it on.
+const SONGS_BEFORE: usize = 200;
+const SONGS_AFTER: usize = 1500;
+
+/// The part of a list of `len` songs a tab keeps when song `start` is played from it.
+fn song_window(len: usize, start: usize) -> Option<Range<usize>> {
+    (start < len).then(|| start.saturating_sub(SONGS_BEFORE)..(start + SONGS_AFTER).min(len))
+}
 
 impl App {
     /// What the page in front is called as a list (its tab's name).
@@ -116,6 +128,37 @@ impl App {
         self.attach_list(self.active, ListSource::Page, name, videos.to_vec(), first);
     }
 
+    /// Plays song `start` of `songs` (paths and lengths, as the Music page lists them) in a tab;
+    /// the songs around it are what the tab goes through. At most [`SONGS_BEFORE`] before it
+    /// and [`SONGS_AFTER`] from it are taken, so a library of thousands makes a list the side
+    /// panel can show. Their lengths are known already: no file is opened to learn them.
+    pub(crate) fn play_songs(
+        &mut self,
+        songs: Vec<(PathBuf, Option<f64>)>,
+        start: usize,
+        name: &str,
+    ) {
+        let Some(range) = song_window(songs.len(), start) else {
+            return;
+        };
+        let first = songs[start].0.clone();
+        let list: Vec<PathBuf> = songs[range.clone()].iter().map(|s| s.0.clone()).collect();
+        {
+            let mut known = self.sibling_thumbs.locked();
+            for (path, length) in &songs[range] {
+                known.entry(path.clone()).or_insert_with(|| {
+                    let mut e = crate::home::VideoEntry::bare(path);
+                    e.duration = *length;
+                    e
+                });
+            }
+        }
+        self.stop_preview();
+        self.preview_left_at.clear();
+        self.open_in_new_tab(&first);
+        self.attach_list(self.active, ListSource::Page, name, list, &first);
+    }
+
     /// Takes the video `id` (a path) off the queue; an empty `id` empties the queue.
     pub fn take_off_queue(&mut self, id: &str) {
         if id.is_empty() {
@@ -142,5 +185,19 @@ impl App {
             upnext::Drop::Dequeue { queued } => self.queue.remove(queued).is_some(),
             upnext::Drop::Context { .. } => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_of_songs_is_kept_around_the_one_played() {
+        assert_eq!(song_window(10, 3), Some(0..10));
+        assert_eq!(song_window(10, 10), None);
+        assert_eq!(song_window(0, 0), None);
+        assert_eq!(song_window(10_000, 5_000), Some(4_800..6_500));
+        assert_eq!(song_window(10_000, 9_999), Some(9_799..10_000));
     }
 }

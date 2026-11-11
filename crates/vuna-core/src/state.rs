@@ -142,13 +142,15 @@ pub enum BrowseKind {
     Mixes,
     /// The videos with an edit in progress (the "Video editing" page).
     VideoEdits,
+    /// The music and spoken audio, an album or an artist of it (the "Music" page).
+    Music,
     Folder,
     Playlist,
     Search,
 }
 
 impl BrowseKind {
-    pub const ALL: [BrowseKind; 10] = [
+    pub const ALL: [BrowseKind; 11] = [
         BrowseKind::Home,
         BrowseKind::Library,
         BrowseKind::History,
@@ -156,6 +158,7 @@ impl BrowseKind {
         BrowseKind::Duplicates,
         BrowseKind::Mixes,
         BrowseKind::VideoEdits,
+        BrowseKind::Music,
         BrowseKind::Folder,
         BrowseKind::Playlist,
         BrowseKind::Search,
@@ -170,6 +173,7 @@ impl BrowseKind {
             BrowseKind::Duplicates => "duplicates",
             BrowseKind::Mixes => "mixes",
             BrowseKind::VideoEdits => "video_edits",
+            BrowseKind::Music => "music",
             BrowseKind::Folder => "folder",
             BrowseKind::Playlist => "playlist",
             BrowseKind::Search => "search",

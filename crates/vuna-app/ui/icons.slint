@@ -128,6 +128,9 @@ export global Icons {
     out property <image> library-outline: @image-url("../../../assets/icons/video-library.svg");
     out property <image> photos: @image-url("../../../assets/icons/photo-library-fill.svg");
     out property <image> photos-outline: @image-url("../../../assets/icons/photo-library.svg");
+    // The Music page (sidebar entry, tab, palette), and a song without a picture.
+    out property <image> music-note: @image-url("../../../assets/icons/music-note-fill.svg");
+    out property <image> music-note-outline: @image-url("../../../assets/icons/music-note.svg");
     // The duplicates page (D-069); filled while it is the current page.
     out property <image> duplicates: @image-url("../../../assets/icons/difference.svg");
     out property <image> duplicates-fill: @image-url("../../../assets/icons/difference-fill.svg");
@@ -218,6 +221,7 @@ export global KindIcon {
         if kind == 9 { return Icons.image; }
         if kind == 10 { return Icons.playlist; }
         if kind == 11 { return Icons.edit-video; }
+        if kind == 12 { return Icons.music-note; }
         return Icons.search;
     }
 }

@@ -74,6 +74,16 @@ pub enum Page {
     /// ordered by the filter (D-059). Both belong to the page, so back and forward and tab
     /// switches keep them.
     Search(String, SearchFilter),
+    /// The music and spoken audio of the sidebar folders, by song, album and artist (D-083).
+    /// Its rows come from the library's music scan (`music::page`), not from `HomeData`.
+    Music,
+    /// One album of the Music page: its album artist ("" for none) and title.
+    MusicAlbum {
+        artist: String,
+        title: String,
+    },
+    /// One artist of the Music page: its albums and songs ("" for the songs that name nobody).
+    MusicArtist(String),
 }
 
 impl Page {
@@ -90,7 +100,16 @@ impl Page {
             Page::Mixes | Page::MixDetail(_) => BrowseKind::Mixes,
             Page::VideoEdits => BrowseKind::VideoEdits,
             Page::Search(..) => BrowseKind::Search,
+            Page::Music | Page::MusicAlbum { .. } | Page::MusicArtist(_) => BrowseKind::Music,
         }
+    }
+
+    /// The Music page, or one album or artist of it.
+    pub fn is_music(&self) -> bool {
+        matches!(
+            self,
+            Page::Music | Page::MusicAlbum { .. } | Page::MusicArtist(_)
+        )
     }
 
     /// The number the tab strip and the tab card draw the page's icon by (see
@@ -114,6 +133,7 @@ impl Page {
             11 => Page::FavoriteVideos,
             12 => Page::FavoriteScenes,
             13 => Page::VideoEdits,
+            14 => Page::Music,
             _ => Page::Home,
         }
     }
@@ -887,7 +907,13 @@ impl HomeData {
                 }
             }
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
-            Page::Duplicates | Page::Mixes | Page::MixDetail(_) | Page::VideoEdits => Vec::new(),
+            Page::Duplicates
+            | Page::Mixes
+            | Page::MixDetail(_)
+            | Page::VideoEdits
+            | Page::Music
+            | Page::MusicAlbum { .. }
+            | Page::MusicArtist(_) => Vec::new(),
             Page::Library => {
                 // The strip lists videos and photos together (the photos scope shows folders).
                 let listed = crate::favorites::list(lib, MediaKinds::ALL_VISUAL, LIST_PAGE, &|p| {

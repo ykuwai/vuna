@@ -7396,3 +7396,182 @@ msgstr "歌詞がありません"
 msgctxt "NowPlayingView"
 msgid "Lyrics"
 msgstr "歌詞"
+
+msgctxt "AlbumCard"
+msgid "Play"
+msgstr "再生"
+
+msgctxt "AlbumCard"
+msgid "Unknown artist"
+msgstr "不明なアーティスト"
+
+msgctxt "AlbumHeader"
+msgid "Album"
+msgstr "アルバム"
+
+msgctxt "AlbumHeader"
+msgid "Unknown artist"
+msgstr "不明なアーティスト"
+
+msgctxt "AppSidebar"
+msgid "Music"
+msgstr "音楽"
+
+msgctxt "ArtistCard"
+msgid "Unknown artist"
+msgstr "不明なアーティスト"
+
+msgctxt "ArtistCard"
+msgid "{} song"
+msgid_plural "{} songs"
+msgstr[0] "{} 曲"
+
+msgctxt "ArtistHeader"
+msgid "Artist"
+msgstr "アーティスト"
+
+msgctxt "ArtistHeader"
+msgid "Unknown artist"
+msgstr "不明なアーティスト"
+
+msgctxt "DetailButtons"
+msgid "Play"
+msgstr "再生"
+
+msgctxt "DetailButtons"
+msgid "Shuffle"
+msgstr "シャッフル"
+
+msgctxt "FilterField"
+msgid "Clear the search"
+msgstr "検索欄を空にする"
+
+msgctxt "FilterField"
+msgid "Search your music"
+msgstr "音楽を検索"
+
+msgctxt "MusicEmpty"
+msgid "Add a folder"
+msgstr "フォルダを追加"
+
+msgctxt "MusicEmpty"
+msgid "No music yet"
+msgstr "まだ音楽がありません"
+
+msgctxt "MusicEmpty"
+msgid "Songs, podcasts and audiobooks in the folders you add to the sidebar show up here, by song, album and artist."
+msgstr "サイドバーに追加したフォルダの曲、ポッドキャスト、オーディオブックが、曲、アルバム、アーティストごとにここに表示されます。"
+
+msgctxt "MusicPage"
+msgid "Album"
+msgstr "アルバム"
+
+msgctxt "MusicPage"
+msgid "Albums"
+msgstr "アルバム"
+
+msgctxt "MusicPage"
+msgid "Artist"
+msgstr "アーティスト"
+
+msgctxt "MusicPage"
+msgid "Artists"
+msgstr "アーティスト"
+
+msgctxt "MusicPage"
+msgid "Nothing matches “{}”"
+msgstr "「{}」に一致するものはありません"
+
+msgctxt "MusicPage"
+msgid "Podcasts and audiobooks"
+msgstr "ポッドキャストとオーディオブック"
+
+msgctxt "MusicPage"
+msgid "Recently added"
+msgstr "追加日"
+
+msgctxt "MusicPage"
+msgid "Songs"
+msgstr "曲"
+
+msgctxt "MusicPage"
+msgid "Sort by"
+msgstr "並べ替え"
+
+msgctxt "MusicPage"
+msgid "Title"
+msgstr "タイトル"
+
+msgctxt "MusicText"
+msgid "{} album"
+msgid_plural "{} albums"
+msgstr[0] "アルバム {} 枚"
+
+msgctxt "MusicText"
+msgid "{} hr"
+msgstr "{} 時間"
+
+msgctxt "MusicText"
+msgid "{} hr {} min"
+msgstr "{} 時間 {} 分"
+
+msgctxt "MusicText"
+msgid "{} min"
+msgstr "{} 分"
+
+msgctxt "MusicText"
+msgid "{} song"
+msgid_plural "{} songs"
+msgstr[0] "{} 曲"
+
+msgctxt "PaletteState"
+msgid "Go to Music"
+msgstr "音楽へ移動"
+
+msgctxt "SongList"
+msgid "Album"
+msgstr "アルバム"
+
+msgctxt "SongList"
+msgid "Artist"
+msgstr "アーティスト"
+
+msgctxt "SongList"
+msgid "Length"
+msgstr "長さ"
+
+msgctxt "SongList"
+msgid "Title"
+msgstr "タイトル"
+
+msgctxt "SongMark"
+msgid "Play"
+msgstr "再生"
+
+msgctxt "SpokenRow"
+msgid "Continue"
+msgstr "続きを再生"
+
+msgctxt "SpokenRow"
+msgid "Play"
+msgstr "再生"
+
+msgctxt "SpokenRow"
+msgid "{} min left"
+msgstr "残り {} 分"
+
+msgctxt "StartScreen"
+msgid "Music"
+msgstr "音楽"
+
+msgctxt "Strings"
+msgid "Music"
+msgstr "音楽"
+
+msgctxt "Strings"
+msgid "Podcasts and audiobooks"
+msgstr "ポッドキャストとオーディオブック"
+
+msgctxt "Strings"
+msgid "Songs"
+msgstr "曲"

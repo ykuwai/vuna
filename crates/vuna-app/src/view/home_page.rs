@@ -876,6 +876,7 @@ fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
         Page::Duplicates => (7, String::new(), false),
         Page::Mixes => (8, String::new(), false),
         Page::VideoEdits => (12, String::new(), false),
+        Page::Music | Page::MusicAlbum { .. } | Page::MusicArtist(_) => (13, String::new(), false),
         Page::MixDetail(key) => (
             11,
             home.mixes

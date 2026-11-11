@@ -47,3 +47,5 @@ The video editor's videos placed over the picture are drawn by hand in the same 
 The editor's pictures and texts over the video use icons drawn by hand in the same style and licence: `image-add.svg` and `text-add.svg` (the frame of `video-add.svg` with a mountain, or a T, in it), `anchor-top.svg`, `anchor-middle.svg` and `anchor-bottom.svg` (a frame with a bar at the top, middle or bottom: where a text sits) and `align-left.svg`, `align-center.svg` and `align-right.svg` (lines of text).
 
 `join.svg` (the selection bar's "join" button: two clips side by side that become one) is drawn by hand in the same style and licence.
+
+`music-note.svg` and `music-note-fill.svg` (the Music page: its sidebar entry, tab and palette row, and the mark of a song without a picture) are drawn by hand in the same style and licence: a round note head with a stem and a flag, outlined (a hole in the head) and filled.

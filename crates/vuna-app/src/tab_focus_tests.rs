@@ -12,7 +12,8 @@ slint::slint! {
     import { StartScreen } from "ui/start.slint";
     import { TabState } from "ui/tabstop.slint";
     import { RecentItem, FolderSection } from "ui/types.slint";
-    export { TabState, RecentItem, FolderSection }
+    import { MusicState, MusicSong } from "ui/musicstate.slint";
+    export { TabState, RecentItem, FolderSection, MusicState, MusicSong }
     export component Harness inherits Window {
         width: 1000px;
         height: 500px;
@@ -119,6 +120,86 @@ impl Page {
         tick(320);
         at + self.ui.get_scroll() - from
     }
+}
+
+/// Run by `lane_drag_tests`. The Music page's list of songs: Tab reaches it, the arrow keys and
+/// Home and End walk it (only the rows in view are made, so two thousand cost nothing), Enter
+/// plays the row, and what the list has no use for still goes to the window's shortcuts.
+pub(crate) fn the_music_page_walks_its_songs() {
+    let page = Page::new(13);
+    let ms = page.ui.global::<MusicState>();
+    let l = page.log.clone();
+    ms.on_play(move |list, i| l.borrow_mut().push(format!("play {list} {i}")));
+    let songs: Vec<MusicSong> = (0..2000)
+        .map(|i| MusicSong {
+            title: format!("song {i}").into(),
+            length: "3:00".into(),
+            ..Default::default()
+        })
+        .collect();
+    ms.set_songs(ModelRc::new(VecModel::from(songs)));
+    ms.set_song_total(2000);
+    tick(320);
+    let mut stops = Vec::new();
+    for _ in 0..12 {
+        page.tab();
+        let did = page.enter();
+        stops.push(did.clone());
+        if did.starts_with("play") {
+            break;
+        }
+    }
+    assert_eq!(
+        stops.first().map(String::as_str),
+        Some("open-file"),
+        "{stops:?}"
+    );
+    assert_eq!(
+        stops.last().map(String::as_str),
+        Some("play 0 0"),
+        "{stops:?}"
+    );
+    page.press(Key::DownArrow);
+    page.press(Key::DownArrow);
+    assert_eq!(page.enter(), "play 0 2");
+    page.press(Key::UpArrow);
+    assert_eq!(page.enter(), "play 0 1");
+    assert_eq!(page.ui.get_scroll(), 0.0, "the first rows are in view");
+    // The page keys go a view at a time, and the row stays in sight.
+    page.press(Key::PageDown);
+    assert!(page.enter().starts_with("play 0 "));
+    assert!(page.ui.get_scroll() < 0.0, "the page followed the row");
+    page.press(Key::End);
+    assert_eq!(page.enter(), "play 0 1999");
+    assert!(
+        page.ui.get_scroll() < -90_000.0,
+        "the last row was brought into view"
+    );
+    page.press(Key::Home);
+    assert_eq!(page.enter(), "play 0 0");
+    assert!(page.ui.get_scroll() > -400.0, "back at the top of the list");
+    // The playback keys and the rest of the shortcuts still work from the list.
+    let keys = Rc::new(RefCell::new(Vec::new()));
+    let k = keys.clone();
+    page.ui
+        .global::<TabState>()
+        .on_key_down(move |text, _, _, _, _, _, _| {
+            k.borrow_mut().push(text.to_string());
+            true
+        });
+    key(page.ui.window(), " ".into());
+    key(page.ui.window(), "j".into());
+    assert_eq!(*keys.borrow(), [" ", "j"]);
+    // Shift+Tab leaves the list for the stops before it.
+    let back = SharedString::from(Key::Backtab);
+    page.ui
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text: back.clone() });
+    page.ui
+        .window()
+        .dispatch_event(WindowEvent::KeyReleased { text: back });
+    tick(320);
+    assert!(!page.enter().starts_with("play"));
 }
 
 /// Run by `lane_drag_tests`: the testing backend is set up once in a process.
