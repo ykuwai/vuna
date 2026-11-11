@@ -324,6 +324,34 @@ impl Library {
         query_rows(&mut stmt, [], entry_from_row)
     }
 
+    /// The scanned songs of `scope` whose title, artist, album, album artist or file name
+    /// contains `query` (case is ignored), in the order of [`Library::songs`], `limit` at most.
+    /// A blank query lists the first `limit` songs of the scope.
+    pub fn search_songs(
+        &self,
+        query: &str,
+        scope: AudioScope,
+        limit: usize,
+    ) -> Result<Vec<AudioEntry>> {
+        let needle = query.trim().to_lowercase();
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT {ENTRY_COLUMNS} FROM audio_scan WHERE {}
+                   AND (?1 = ''
+                        OR vuna_contains(title, ?1) OR vuna_contains(artist, ?1)
+                        OR vuna_contains(album, ?1) OR vuna_contains(album_artist, ?1)
+                        OR vuna_contains(vuna_file_name(path), ?1))
+                 ORDER BY group_artist COLLATE NOCASE, album IS NULL,
+                          album COLLATE NOCASE, {ALBUM_ORDER}
+                 LIMIT ?2",
+                scope.sql()
+            ))
+            .db()?;
+        query_rows(&mut stmt, params![needle, limit], entry_from_row)
+    }
+
     /// Where each scanned spoken file (podcast, audiobook) was left, in one query: the files
     /// never opened are not in it.
     pub fn spoken_positions(&self) -> Result<std::collections::HashMap<MediaId, f64>> {

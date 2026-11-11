@@ -13,8 +13,8 @@ use vuna_core::{
     AppStatus, Bookmark, PlayerCommand, PlayerState, SeekTarget, TabHost, TabId, TabStatus,
     WindowId, WindowStatus,
 };
-use vuna_library::{Library, SearchFilter, SearchSort};
-use vuna_mcp::{Host, SearchHit, SearchOptions, WatchState};
+use vuna_library::{AudioScope, Library, SearchFilter, SearchSort};
+use vuna_mcp::{Host, SearchHit, SearchOptions, SongHit, SongScope, WatchState};
 
 /// How long an MCP call waits for the UI thread.
 const UI_TIMEOUT: Duration = Duration::from_secs(5);
@@ -233,6 +233,37 @@ impl Host for AppHost {
                 path: k.path,
                 media: Some(k.media),
                 duration: k.duration,
+            })
+            .collect())
+    }
+
+    fn search_songs(
+        &self,
+        query: &str,
+        scope: SongScope,
+        limit: usize,
+    ) -> Result<Vec<SongHit>, String> {
+        let lib = self
+            .library
+            .as_ref()
+            .ok_or("the library is not available")?;
+        let scope = match scope {
+            SongScope::Music => AudioScope::Music,
+            SongScope::Spoken => AudioScope::Spoken,
+            SongScope::All => AudioScope::Both,
+        };
+        let found = lib
+            .search_songs(query, scope, limit)
+            .map_err(|e| e.to_string())?;
+        Ok(found
+            .into_iter()
+            .map(|e| SongHit {
+                title: e.title(),
+                artist: e.meta.artist,
+                album: e.meta.album,
+                spoken: e.meta.spoken,
+                duration: e.meta.duration,
+                path: e.path,
             })
             .collect())
     }

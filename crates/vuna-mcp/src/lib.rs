@@ -135,6 +135,48 @@ pub struct SearchHit {
     pub not_interested: bool,
 }
 
+/// What `search_music` looks in: the music, the spoken audio (podcasts, audiobooks) or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SongScope {
+    #[default]
+    Music,
+    Spoken,
+    All,
+}
+
+impl SongScope {
+    pub const ALL: [SongScope; 3] = [SongScope::Music, SongScope::Spoken, SongScope::All];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SongScope::Music => "music",
+            SongScope::Spoken => "spoken",
+            SongScope::All => "all",
+        }
+    }
+}
+
+impl std::str::FromStr for SongScope {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, ()> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s).ok_or(())
+    }
+}
+
+/// A song or a spoken file found by `search_music`: what the scan of its tags learned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SongHit {
+    pub path: PathBuf,
+    /// The title from the tags, else the file name without its extension.
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// A podcast or an audiobook (it resumes where it stopped).
+    pub spoken: bool,
+    pub duration: Option<f64>,
+}
+
 /// Implemented by the app. Called from the server's own (tokio) thread.
 ///
 /// `tab: None` means the active tab (the visible tab of the most recently used window).
@@ -166,6 +208,17 @@ pub trait Host: Send + Sync + 'static {
         limit: usize,
         options: &SearchOptions,
     ) -> Result<Vec<SearchHit>, String>;
+    /// The songs (or spoken files) of `scope` whose title, artist, album or file name contains
+    /// `query`, `limit` at most; a blank query lists them. The default refuses: a host without
+    /// a music library has none.
+    fn search_songs(
+        &self,
+        _query: &str,
+        _scope: SongScope,
+        _limit: usize,
+    ) -> Result<Vec<SongHit>, String> {
+        Err("searching music is not available in this build of vuna".into())
+    }
     /// One step of the video editor (the `edit_*` tools): the operation by name, its arguments
     /// as the tool checked them, and the answer as JSON. The editor works on the video of the
     /// tab named (the one in front without a name). The default refuses: a build without the
