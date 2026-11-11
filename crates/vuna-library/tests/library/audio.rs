@@ -321,10 +321,13 @@ fn songs_never_show_in_the_video_and_photo_lists() {
     )
     .unwrap();
     lib.set_favorite(&song, true).unwrap();
-    assert_eq!(media_of(&lib.history(10, 0).unwrap()), [video.clone()]);
+    assert_eq!(
+        media_of(&lib.history(10, 0).unwrap()),
+        std::slice::from_ref(&video)
+    );
     assert_eq!(
         media_of(&lib.history_kinds(StoredKinds::ALL, 10, 0).unwrap()),
-        [video.clone()]
+        std::slice::from_ref(&video)
     );
     assert!(
         lib.favorites_kinds(StoredKinds::ALL, 10, 0)
@@ -338,7 +341,7 @@ fn songs_never_show_in_the_video_and_photo_lists() {
     );
     // Asked for, a played song is listed, as audio.
     let audio = lib.history_kinds(StoredKinds::AUDIO, 10, 0).unwrap();
-    assert_eq!(media_of(&audio), [song.clone()]);
+    assert_eq!(media_of(&audio), std::slice::from_ref(&song));
     assert_eq!(audio[0].kind, StoredKind::Audio);
     assert_eq!(
         lib.history_kinds(StoredKinds::ALL.with(StoredKind::Audio), 10, 0)

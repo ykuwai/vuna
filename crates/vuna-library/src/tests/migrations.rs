@@ -770,7 +770,10 @@ fn v16_database_gains_the_audio_scan_table_and_lists_as_before() {
 
     let lib = Library::open(&path).unwrap();
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
-    assert_eq!(media_ids(&lib.history(10, 0).unwrap()), [a.clone()]);
+    assert_eq!(
+        media_ids(&lib.history(10, 0).unwrap()),
+        std::slice::from_ref(&a)
+    );
     let count = |lib: &Library| -> i64 {
         lib.lock()
             .query_row("SELECT COUNT(*) FROM audio_scan", [], |r| r.get(0))
