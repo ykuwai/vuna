@@ -143,6 +143,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         let on = !a.video_zoom_enabled();
         a.set_video_zoom_enabled(on);
     });
+    ui.set_online_lyrics(!prefs.borrow().online_lyrics_off);
+    on!(app, ui.on_toggle_online_lyrics, |a| {
+        let on = !a.online_lyrics_enabled();
+        a.set_online_lyrics_enabled(on);
+    });
     on!(app, ui.on_toggle_photo_names, |a| {
         let on = !a.photo_names();
         a.set_photo_names(on);

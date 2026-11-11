@@ -16,10 +16,8 @@ pub enum LyricsSource {
     Sidecar,
     /// The lyrics stored in the file's tags.
     Embedded,
-    /// Looked up on the internet (LRCLIB). Not looked up yet: a later step fills this in from
-    /// [`Track::wants_online_lyrics`], off the UI thread, and hands the result to the tab the
-    /// same way the open does.
-    #[allow(dead_code)]
+    /// Looked up on the internet (LRCLIB), for a song that has none of its own (see
+    /// [`Track::wants_online_lyrics`] and `music::online`).
     Online,
 }
 
@@ -95,6 +93,8 @@ pub struct Track {
     pub album: Option<String>,
     /// A podcast, an audiobook: it resumes where it stopped.
     pub spoken: bool,
+    /// The length in seconds, from the scan or the tags, when they know it.
+    pub duration: Option<f64>,
     /// The picture to show: the song's own cover (from the cache) or its folder's. The system's
     /// media controls take it by its path.
     pub cover: Option<PathBuf>,
@@ -124,11 +124,21 @@ impl Track {
         }
     }
 
-    /// No lyrics were found in the file or beside it: the place where an online lookup (a
-    /// later step, with its own setting) comes in.
-    #[allow(dead_code)]
+    /// No lyrics were found in the file or beside it, and it is a song LRCLIB can be asked
+    /// about: one with a title and an artist, not a podcast or an audiobook. The setting is the
+    /// caller's (see `music::online::query_for`).
     pub fn wants_online_lyrics(&self) -> bool {
-        self.lyrics.is_none()
+        self.lyrics.is_none() && !self.spoken && self.title.is_some() && self.artist.is_some()
+    }
+
+    /// What LRCLIB is asked about this song: its title, artist, album and length, nothing else.
+    pub fn lyrics_query(&self) -> Option<vuna_audio::lrclib::Query> {
+        vuna_audio::lrclib::Query::new(
+            self.title.as_deref()?,
+            self.artist.as_deref()?,
+            self.album.as_deref(),
+            self.duration,
+        )
     }
 }
 
@@ -156,7 +166,7 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
         (Some(lib), Some(media)) => lib.audio_of(media).ok().flatten(),
         _ => None,
     };
-    let (title, artist, album, genre, year, spoken, lyrics_text) = match scanned {
+    let (title, artist, album, genre, year, spoken, lyrics_text, duration) = match scanned {
         Some(row) => {
             let m = row.meta;
             (
@@ -167,6 +177,7 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
                 m.year,
                 m.spoken,
                 m.embedded_lyrics,
+                m.duration,
             )
         }
         None => {
@@ -188,6 +199,7 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
                 tags.year,
                 spoken,
                 tags.lyrics,
+                tags.duration,
             )
         }
     };
@@ -213,6 +225,7 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
         artist,
         album,
         spoken,
+        duration: duration.filter(|d| d.is_finite() && *d > 0.0),
         cover,
         cover_pixels,
         mood,

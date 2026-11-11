@@ -255,6 +255,8 @@ fn main() -> Result<(), slint::PlatformError> {
     windows::init(shared.clone());
     // The play-on-a-device button shows only when there is a device (D-216).
     app::cast::probe_devices_at_start(!shared.prefs.borrow().cast_off);
+    // Online lyrics: the worker follows the setting (music/online.rs).
+    music::online::set_enabled(!shared.prefs.borrow().online_lyrics_off);
     // Light or dark and the zoom, before the first window shows.
     appearance::init(shared.prefs.borrow().theme);
     zoom::init(shared.prefs.borrow().zoom);

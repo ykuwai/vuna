@@ -210,6 +210,8 @@ pub struct App {
     /// `None` if the database could not be opened; vuna then just doesn't remember things.
     pub(crate) library: Option<Arc<Library>>,
     pending_opens: Arc<Mutex<Vec<OpenReady>>>,
+    /// Lyrics found online for the songs of this window's tabs (`music::online`).
+    pending_lyrics: crate::music::online::Sink,
     /// Videos autoplay chose for tabs whose video ended, waiting for the UI thread.
     pending_autoplay: Arc<Mutex<Vec<autoplay::Next>>>,
     /// Start position to force for a tab's pending open (Ctrl+Shift+T).
@@ -447,6 +449,7 @@ impl App {
             folder: Arc::default(),
             library: shared.library.clone(),
             pending_opens: Arc::default(),
+            pending_lyrics: Arc::default(),
             pending_start: None,
             resume_override: None,
             edit_after_open: None,
@@ -715,6 +718,7 @@ impl App {
         self.sync_resume_offer();
         self.sync_preview();
         self.finish_opens();
+        self.finish_lyrics();
         self.record_details();
         self.drain_scenes();
         self.refresh_folder();

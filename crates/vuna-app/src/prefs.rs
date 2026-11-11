@@ -229,6 +229,9 @@ pub struct Prefs {
     pub cast_off: bool,
     /// The question before the first send to a device was answered with yes (D-205). Asked once.
     pub cast_consented: bool,
+    /// Settings, Playback, "Online lyrics (LRCLIB)" switched off (it is on by default): a song
+    /// without lyrics of its own is not looked up on lrclib.net, and nothing is sent there.
+    pub online_lyrics_off: bool,
     /// What the file held when it was read (see `Origin`).
     #[serde(skip)]
     pub(crate) origin: Origin,
@@ -734,6 +737,16 @@ mod tests {
         assert!(!Prefs::default().edit_button_off);
         assert!(!parse(r#"{"theme":"dark"}"#).edit_button_off);
         assert!(parse(r#"{"edit_button_off":true}"#).edit_button_off);
+    }
+
+    #[test]
+    fn online_lyrics_are_on_until_the_settings_say_otherwise() {
+        assert!(!Prefs::default().online_lyrics_off);
+        assert!(!parse(r#"{"theme":"dark"}"#).online_lyrics_off);
+        let off = parse(r#"{"online_lyrics_off":true}"#);
+        assert!(off.online_lyrics_off);
+        let text = serde_json::to_string(&off).unwrap();
+        assert!(parse(&text).online_lyrics_off);
     }
 
     #[test]
