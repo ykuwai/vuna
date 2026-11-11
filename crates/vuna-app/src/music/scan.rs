@@ -50,7 +50,6 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Grows each time a pass wrote rows: a page that lists songs reads it to know when to ask the
 /// library again.
-#[allow(dead_code)] // for the music pages, which come later
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }

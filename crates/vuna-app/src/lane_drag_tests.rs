@@ -185,7 +185,11 @@ fn the_start_of_a_bar_dragged_gives_new_ends() {
         position: LogicalPosition::new(sx - 80.0, sy),
         button: PointerEventButton::Left,
     });
-    eprintln!("spans {:?} previews {:?}", spans.borrow(), previews.borrow().len());
+    eprintln!(
+        "spans {:?} previews {:?}",
+        spans.borrow(),
+        previews.borrow().len()
+    );
     let spans = spans.borrow();
     assert_eq!(spans.len(), 1, "one new span");
     assert!((spans[0].0 - 6.0).abs() < 0.3, "start {}", spans[0].0);
@@ -201,5 +205,6 @@ fn drags_on_the_boxes_and_bars() {
     a_box_resized_by_a_corner_goes_on_while_the_host_moves_it_live();
     the_start_of_a_bar_dragged_gives_new_ends();
     crate::tab_focus_tests::tab_walks_the_page();
+    crate::tab_focus_tests::the_music_page_walks_its_songs();
     crate::lyrics_tests::the_line_being_sung_is_kept_in_view();
 }

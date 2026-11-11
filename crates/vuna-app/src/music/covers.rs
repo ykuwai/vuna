@@ -32,14 +32,12 @@ pub fn cached_in(dir: &Path, media: &MediaId) -> Option<PathBuf> {
 }
 
 /// The cached cover of `media`, if the scan saved one.
-#[allow(dead_code)] // for the music pages, which come later
 pub fn cached(media: &MediaId) -> Option<PathBuf> {
     cached_in(&dir()?, media)
 }
 
 /// The picture to show for the song `media` at `path`: its own cover from the cache, else its
 /// folder's cover. Blocking: it looks at the disk.
-#[allow(dead_code)] // for the music pages, which come later
 pub fn cover_for(media: &MediaId, path: &Path) -> Option<PathBuf> {
     cached(media).or_else(|| vuna_audio::cover::find_folder_cover(path.parent()?))
 }

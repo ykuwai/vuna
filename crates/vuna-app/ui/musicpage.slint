@@ -1,0 +1,1281 @@
+// The Music page (D-083): the music and spoken audio of the sidebar folders, by song, album and
+// artist, with a filter. A page of one album or one artist is the same page with `detail` set.
+//
+// The lists can hold thousands of rows, so only the rows and cards in view are made: each list is
+// as tall as all its rows, and places the ones the page shows (`view-top`, `view-height`) by `y`.
+// The rows come from Rust (`MusicState`, src/music/page.rs); this file only draws them. The
+// keyboard walks a list with the arrow keys once Tab or a click has brought it there, Enter plays
+// or opens the row, and every other key still goes to the window (the playback keys).
+
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Chip, ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
+import { SectionTitle } from "pageparts.slint";
+import { MusicVisual } from "musicvisual.slint";
+import { TabState } from "tabstop.slint";
+import { Tip } from "tip.slint";
+import { PaletteState } from "palette.slint";
+import { EditMenu } from "editmenu.slint";
+import { MusicState, MusicSong, MusicAlbum, MusicArtist, MusicSpoken } from "musicstate.slint";
+
+// The keys of a list or grid of `count` items in `columns`: the arrows move `cursor`, Home, End
+// and the page keys jump, Enter acts on it. It never draws a ring of its own: the row at
+// `cursor` is drawn lit while it has the keyboard.
+component ListKeys inherits FocusScope {
+    in property <int> count;
+    in property <int> columns: 1;
+    in property <int> page-rows: 8;
+    in-out property <int> cursor: -1;
+    callback activate(int);
+    // The cursor moved, or the keyboard arrived: the list brings that row into view.
+    callback moved(int);
+    focus-on-click: false;
+    focus-on-tab-navigation: root.count > 0 && !TabState.blocked && !TabState.covered;
+    function go(i: int) {
+        root.cursor = clamp(i, 0, root.count - 1);
+        root.moved(root.cursor);
+    }
+    focus-gained(reason) => {
+        if root.cursor < 0 || root.cursor >= root.count {
+            root.cursor = 0;
+        }
+        root.moved(root.cursor);
+    }
+    key-pressed(e) => {
+        let plain = !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta;
+        if plain && (e.text == Key.Tab || e.text == Key.Backtab) {
+            TabState.back = e.text == Key.Backtab || e.modifiers.shift;
+            return reject;
+        }
+        if plain && !e.modifiers.shift && root.count > 0 {
+            let at = clamp(root.cursor, 0, root.count - 1);
+            if e.text == Key.DownArrow {
+                root.go(at + root.columns < root.count ? at + root.columns : at);
+                return accept;
+            } else if e.text == Key.UpArrow {
+                root.go(at >= root.columns ? at - root.columns : at);
+                return accept;
+            } else if e.text == Key.RightArrow && root.columns > 1 {
+                root.go(at + 1);
+                return accept;
+            } else if e.text == Key.LeftArrow && root.columns > 1 {
+                root.go(at - 1);
+                return accept;
+            } else if e.text == Key.Home {
+                root.go(0);
+                return accept;
+            } else if e.text == Key.End {
+                root.go(root.count - 1);
+                return accept;
+            } else if e.text == Key.PageDown {
+                root.go(at + root.page-rows * root.columns);
+                return accept;
+            } else if e.text == Key.PageUp {
+                root.go(at - root.page-rows * root.columns);
+                return accept;
+            } else if e.text == Key.Return {
+                if !e.repeat && root.cursor >= 0 && root.cursor < root.count {
+                    root.activate(root.cursor);
+                }
+                return accept;
+            }
+        }
+        if TabState.down(e, false) {
+            return accept;
+        }
+        reject
+    }
+    key-released(e) => {
+        if TabState.up(e) {
+            return accept;
+        }
+        reject
+    }
+}
+
+// The little square at the start of a song's row: the colour of its album's picture and a note,
+// and a play button under the pointer. An album's own list shows the track number instead.
+component SongMark inherits Rectangle {
+    in property <MusicSong> item;
+    in property <bool> numbered;
+    in property <bool> hot;
+    callback play();
+    width: 40px;
+    height: 40px;
+    border-radius: Theme.radius-small;
+    background: root.numbered ? transparent : Colors.hsv(root.item.hue, Theme.dark ? 0.45 : 0.3, Theme.dark ? 0.42 : 0.9);
+    if !root.hot && root.numbered: Text {
+        text: root.item.track;
+        color: Theme.text-muted;
+        font-size: Theme.font-body;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if !root.hot && !root.numbered: Icon {
+        source: Icons.music-note;
+        size: 20px;
+        colorize: Theme.dark ? #ffffffb0 : #00000070;
+    }
+    if root.hot: Icon {
+        source: Icons.play;
+        size: 24px;
+        colorize: root.numbered ? Theme.text : Theme.dark ? #ffffff : #000000;
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: @tr("Play");
+        clicked => {
+            root.play();
+        }
+    }
+}
+
+// The columns of a list of songs: where each starts and how wide it is.
+struct SongColumns {
+    title-x: length,
+    title-w: length,
+    artist-x: length,
+    artist-w: length,
+    album-x: length,
+    album-w: length,
+    length-x: length,
+}
+
+component SongRow inherits Rectangle {
+    in property <MusicSong> item;
+    in property <SongColumns> cols;
+    in property <bool> numbered;
+    in property <bool> show-album;
+    in property <bool> lit;
+    callback select();
+    callback play();
+    property <bool> hot: ta.has-hover || mark-hover;
+    property <bool> mark-hover;
+    border-radius: Theme.radius-small;
+    background: root.lit ? Theme.row-selected : root.hot ? Theme.hover-soft : transparent;
+    border-width: root.lit ? 2px : 0px;
+    border-color: Theme.accent-ink;
+    ta := TouchArea {
+        clicked => {
+            root.select();
+        }
+        double-clicked => {
+            root.play();
+        }
+    }
+    SongMark {
+        x: 8px;
+        y: (parent.height - self.height) / 2;
+        item: root.item;
+        numbered: root.numbered;
+        hot: root.hot;
+        play => {
+            root.play();
+        }
+    }
+    Text {
+        x: root.cols.title-x;
+        width: root.cols.title-w;
+        height: parent.height;
+        text: root.item.title;
+        color: Theme.text;
+        font-size: Theme.font-body;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: root.cols.artist-x;
+        width: root.cols.artist-w;
+        height: parent.height;
+        text: root.item.artist;
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.show-album: Text {
+        x: root.cols.album-x;
+        width: root.cols.album-w;
+        height: parent.height;
+        text: root.item.album;
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: root.cols.length-x;
+        width: 56px;
+        height: parent.height;
+        text: root.item.length;
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+// A heading of the list of songs; a click on Title, Artist or Album orders by it.
+component SongHead inherits Text {
+    in property <bool> sorted;
+    in property <bool> sortable;
+    callback sort();
+    color: root.sorted || ta.has-hover ? Theme.text : Theme.text-muted;
+    font-size: Theme.font-label;
+    font-weight: 600;
+    vertical-alignment: center;
+    overflow: elide;
+    ta := TouchArea {
+        enabled: root.sortable;
+        mouse-cursor: root.sortable ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            root.sort();
+        }
+    }
+}
+
+// A list of songs: the Songs view, or the songs of an album or an artist (`list` 1).
+export component SongList inherits VerticalLayout {
+    in property <[MusicSong]> items;
+    in property <int> list;
+    // An album's list: the track numbers, no album column, no sorting.
+    in property <bool> numbered;
+    in property <length> view-top;
+    in property <length> view-height;
+    callback reveal(length, length);
+    property <length> row-h: 52px;
+    property <bool> show-album: !root.numbered && root.width >= 620px;
+    property <length> lead: 64px;
+    property <length> room: max(0px, root.width - root.lead - 56px - 24px - (root.show-album ? 2 : 1) * 16px);
+    property <SongColumns> cols: {
+        title-x: root.lead,
+        title-w: root.room * (root.show-album ? 0.42 : 0.6),
+        artist-x: root.lead + root.room * (root.show-album ? 0.42 : 0.6) + 16px,
+        artist-w: root.room * (root.show-album ? 0.29 : 0.4),
+        album-x: root.lead + root.room * 0.71 + 32px,
+        album-w: root.room * 0.29,
+        length-x: root.width - 56px - 16px,
+    };
+    spacing: 0px;
+
+    Rectangle {
+        height: 32px;
+        SongHead {
+            x: root.numbered ? 8px : root.cols.title-x;
+            width: root.numbered ? 40px : root.cols.title-w;
+            text: root.numbered ? "#" : "";
+            horizontal-alignment: root.numbered ? center : left;
+        }
+        SongHead {
+            x: root.cols.title-x;
+            width: root.cols.title-w;
+            text: @tr("Title");
+            sortable: !root.numbered && root.list == 0;
+            sorted: self.sortable && MusicState.sort == 0;
+            sort => {
+                MusicState.set-sort(0);
+            }
+        }
+        SongHead {
+            x: root.cols.artist-x;
+            width: root.cols.artist-w;
+            text: @tr("Artist");
+            sortable: !root.numbered && root.list == 0;
+            sorted: self.sortable && MusicState.sort == 1;
+            sort => {
+                MusicState.set-sort(1);
+            }
+        }
+        if root.show-album: SongHead {
+            x: root.cols.album-x;
+            width: root.cols.album-w;
+            text: @tr("Album");
+            sortable: root.list == 0;
+            sorted: self.sortable && MusicState.sort == 2;
+            sort => {
+                MusicState.set-sort(2);
+            }
+        }
+        SongHead {
+            x: root.cols.length-x;
+            width: 56px;
+            text: @tr("Length");
+            horizontal-alignment: right;
+        }
+    }
+    Rectangle {
+        height: 1px;
+        background: Theme.divider;
+    }
+    body := Rectangle {
+        height: root.items.length * root.row-h + 8px;
+        property <length> above: root.view-top - self.absolute-position.y;
+        property <int> first: clamp(floor(self.above / root.row-h) - 4, 0, root.items.length);
+        property <int> end: clamp(ceil((self.above + root.view-height) / root.row-h) + 4, 0, root.items.length);
+        for n in max(0, self.end - self.first): SongRow {
+            property <int> index: body.first + n;
+            x: 0px;
+            y: 4px + self.index * root.row-h;
+            width: body.width;
+            height: root.row-h;
+            item: root.items[self.index];
+            cols: root.cols;
+            numbered: root.numbered;
+            show-album: root.show-album;
+            lit: keys.has-focus && keys.cursor == self.index;
+            select => {
+                keys.cursor = self.index;
+                keys.focus();
+            }
+            play => {
+                keys.cursor = self.index;
+                MusicState.play(root.list, self.index);
+            }
+        }
+        // Kept inside the page's view, at the row it is on when that is in view: Slint takes
+        // the keyboard from an item scrolled out of sight at the next key.
+        keys := ListKeys {
+            x: 0px;
+            y: max(max(0px, body.above), min(body.above + root.view-height - root.row-h, 4px + max(0, self.cursor) * root.row-h));
+            width: 1px;
+            height: root.row-h;
+            count: root.items.length;
+            page-rows: max(1, floor(root.view-height / root.row-h) - 1);
+            activate(i) => {
+                MusicState.play(root.list, i);
+            }
+            moved(i) => {
+                root.reveal(body.absolute-position.y + 4px + i * root.row-h, root.row-h);
+            }
+        }
+    }
+}
+
+// A square picture: the album's cover, else its generated picture, still.
+component AlbumArt inherits Rectangle {
+    in property <MusicAlbum> album;
+    border-radius: Theme.radius-card;
+    clip: true;
+    background: Theme.surface-raised;
+    if !root.album.has-cover: MusicVisual {
+        width: parent.width;
+        height: parent.height;
+        time: 0;
+        energy: root.album.energy;
+        hue: root.album.hue;
+        hue2: root.album.hue2;
+        seed: root.album.seed;
+        style: root.album.style;
+        dark: Theme.dark;
+        playing: true;
+    }
+    if root.album.has-cover: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.album.cover;
+        image-fit: cover;
+    }
+}
+
+component AlbumCard inherits Rectangle {
+    in property <MusicAlbum> album;
+    in property <bool> lit;
+    callback open();
+    callback play();
+    property <bool> hot: ta.has-hover || play-ta.has-hover;
+    art := AlbumArt {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.width;
+        album: root.album;
+    }
+    // The ring of the card the keyboard is on.
+    if root.lit: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.width + 6px;
+        border-radius: Theme.radius-card + 3px;
+        border-width: 2px;
+        border-color: Theme.accent-ink;
+    }
+    if root.hot: Rectangle {
+        width: root.width;
+        height: root.width;
+        border-radius: Theme.radius-card;
+        background: @linear-gradient(180deg, transparent 50%, #00000059 100%);
+    }
+    ta := ClickArea {
+        y: 0px;
+        height: root.height;
+        accessible-role: button;
+        accessible-label: root.album.title;
+        clicked => {
+            root.open();
+        }
+    }
+    // Plays the album at once, as on the cards of a music service.
+    Rectangle {
+        visible: root.hot;
+        x: root.width - self.width - 10px;
+        y: root.width - self.height - 10px;
+        width: 40px;
+        height: 40px;
+        border-radius: self.height / 2;
+        background: play-ta.has-hover ? Theme.over-button-hover : Theme.over-button;
+        Icon {
+            source: Icons.play;
+            size: 24px;
+            colorize: Theme.over-fg;
+        }
+        play-ta := ClickArea {
+            accessible-role: button;
+            accessible-label: @tr("Play");
+            clicked => {
+                root.play();
+            }
+        }
+        Tip {
+            hover: play-ta.has-hover;
+            pressed: play-ta.pressed;
+            text: @tr("Play");
+        }
+    }
+    Text {
+        x: 0px;
+        y: root.width + 8px;
+        width: root.width;
+        text: root.album.title;
+        color: Theme.text;
+        font-size: Theme.font-body;
+        font-weight: Theme.weight-medium;
+        overflow: elide;
+    }
+    Text {
+        x: 0px;
+        y: root.width + 28px;
+        width: root.width;
+        text: (root.album.artist == "" ? @tr("Unknown artist") : root.album.artist) + (root.album.year > 0 ? " · " + root.album.year : "");
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        overflow: elide;
+    }
+}
+
+// The cards of a list of albums, in as many columns as fit.
+export component AlbumGrid inherits Rectangle {
+    in property <[MusicAlbum]> items;
+    in property <int> list;
+    in property <length> view-top;
+    in property <length> view-height;
+    callback reveal(length, length);
+    property <length> gap: 20px;
+    property <length> row-gap: 24px;
+    property <int> columns: max(2, floor((root.width + root.gap) / (172px + root.gap)));
+    property <length> card-w: (root.width - (root.columns - 1) * root.gap) / root.columns;
+    property <length> card-h: root.card-w + 48px;
+    property <length> pitch: root.card-h + root.row-gap;
+    property <int> rows: ceil(root.items.length / root.columns);
+    property <length> above: root.view-top - root.absolute-position.y;
+    property <int> first: clamp((floor(root.above / root.pitch) - 1) * root.columns, 0, root.items.length);
+    property <int> end: clamp((ceil((root.above + root.view-height) / root.pitch) + 1) * root.columns, 0, root.items.length);
+    height: max(0px, root.rows * root.pitch - root.row-gap);
+    changed first => {
+        MusicState.albums-seen(root.list, root.first, root.end);
+    }
+    changed end => {
+        MusicState.albums-seen(root.list, root.first, root.end);
+    }
+    init => {
+        MusicState.albums-seen(root.list, root.first, root.end);
+    }
+    for n in max(0, root.end - root.first): AlbumCard {
+        property <int> index: root.first + n;
+        x: mod(self.index, root.columns) * (root.card-w + root.gap);
+        y: floor(self.index / root.columns) * root.pitch;
+        width: root.card-w;
+        height: root.card-h;
+        album: root.items[self.index];
+        lit: keys.has-focus && keys.cursor == self.index;
+        open => {
+            keys.cursor = self.index;
+            MusicState.open-album(root.list, self.index);
+        }
+        play => {
+            MusicState.play-album(root.list, self.index);
+        }
+    }
+    // Kept inside the page's view, at the card it is on when that is in view: Slint takes the
+    // keyboard from an item scrolled out of sight at the next key.
+    keys := ListKeys {
+        x: mod(max(0, self.cursor), root.columns) * (root.card-w + root.gap);
+        y: max(max(0px, root.above), min(root.above + root.view-height - 1px, floor(max(0, self.cursor) / root.columns) * root.pitch));
+        width: 1px;
+        height: 1px;
+        count: root.items.length;
+        columns: root.columns;
+        page-rows: max(1, floor(root.view-height / root.pitch));
+        activate(i) => {
+            MusicState.open-album(root.list, i);
+        }
+        moved(i) => {
+            root.reveal(root.absolute-position.y + floor(i / root.columns) * root.pitch, root.card-h);
+        }
+    }
+}
+
+// An artist's round tile: the first letter of the name on a colour of its own.
+component ArtistDisc inherits Rectangle {
+    in property <MusicArtist> artist;
+    border-radius: self.width / 2;
+    // A plain colour: the software renderer cannot round a gradient.
+    background: Colors.hsv(root.artist.hue, Theme.dark ? 0.45 : 0.3, Theme.dark ? 0.42 : 0.9);
+    if root.artist.name != "": Text {
+        text: root.artist.initial;
+        color: Theme.dark ? #ffffffe0 : #000000b0;
+        font-size: root.width * 0.38;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.artist.name == "": Icon {
+        source: Icons.music-note;
+        size: root.width * 0.36;
+        colorize: Theme.dark ? #ffffffb0 : #00000070;
+    }
+}
+
+component ArtistCard inherits Rectangle {
+    in property <MusicArtist> artist;
+    in property <bool> lit;
+    callback open();
+    ArtistDisc {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.width;
+        artist: root.artist;
+        opacity: ta.has-hover ? 0.85 : 1;
+    }
+    if root.lit: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.width + 6px;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.accent-ink;
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.artist.name;
+        clicked => {
+            root.open();
+        }
+    }
+    Text {
+        x: 0px;
+        y: root.width + 10px;
+        width: root.width;
+        text: root.artist.name == "" ? @tr("Unknown artist") : root.artist.name;
+        color: Theme.text;
+        font-size: Theme.font-body;
+        font-weight: Theme.weight-medium;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 0px;
+        y: root.width + 30px;
+        width: root.width;
+        text: @tr("{} song" | "{} songs" % root.artist.songs, root.artist.songs);
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+}
+
+// The artists, as round tiles in as many columns as fit.
+export component ArtistGrid inherits Rectangle {
+    in property <[MusicArtist]> items;
+    in property <length> view-top;
+    in property <length> view-height;
+    callback reveal(length, length);
+    property <length> gap: 24px;
+    property <length> row-gap: 24px;
+    property <int> columns: max(2, floor((root.width + root.gap) / (148px + root.gap)));
+    property <length> card-w: (root.width - (root.columns - 1) * root.gap) / root.columns;
+    property <length> card-h: root.card-w + 50px;
+    property <length> pitch: root.card-h + root.row-gap;
+    property <int> rows: ceil(root.items.length / root.columns);
+    property <length> above: root.view-top - root.absolute-position.y;
+    property <int> first: clamp((floor(root.above / root.pitch) - 1) * root.columns, 0, root.items.length);
+    property <int> end: clamp((ceil((root.above + root.view-height) / root.pitch) + 1) * root.columns, 0, root.items.length);
+    height: max(0px, root.rows * root.pitch - root.row-gap);
+    for n in max(0, root.end - root.first): ArtistCard {
+        property <int> index: root.first + n;
+        x: mod(self.index, root.columns) * (root.card-w + root.gap);
+        y: floor(self.index / root.columns) * root.pitch;
+        width: root.card-w;
+        height: root.card-h;
+        artist: root.items[self.index];
+        lit: keys.has-focus && keys.cursor == self.index;
+        open => {
+            keys.cursor = self.index;
+            MusicState.open-artist(self.index);
+        }
+    }
+    // Kept inside the page's view, at the card it is on when that is in view: Slint takes the
+    // keyboard from an item scrolled out of sight at the next key.
+    keys := ListKeys {
+        x: mod(max(0, self.cursor), root.columns) * (root.card-w + root.gap);
+        y: max(max(0px, root.above), min(root.above + root.view-height - 1px, floor(max(0, self.cursor) / root.columns) * root.pitch));
+        width: 1px;
+        height: 1px;
+        count: root.items.length;
+        columns: root.columns;
+        page-rows: max(1, floor(root.view-height / root.pitch));
+        activate(i) => {
+            MusicState.open-artist(i);
+        }
+        moved(i) => {
+            root.reveal(root.absolute-position.y + floor(i / root.columns) * root.pitch, root.card-h);
+        }
+    }
+}
+
+component SpokenRow inherits Rectangle {
+    in property <MusicSpoken> item;
+    in property <bool> lit;
+    callback select();
+    callback play();
+    border-radius: Theme.radius-small;
+    background: root.lit ? Theme.row-selected : ta.has-hover ? Theme.hover-soft : transparent;
+    border-width: root.lit ? 2px : 0px;
+    border-color: Theme.accent-ink;
+    ta := TouchArea {
+        clicked => {
+            root.select();
+        }
+        double-clicked => {
+            root.play();
+        }
+    }
+    Rectangle {
+        x: 8px;
+        y: (parent.height - self.height) / 2;
+        width: 56px;
+        height: 56px;
+        border-radius: Theme.radius-small;
+        background: Colors.hsv(root.item.hue, Theme.dark ? 0.45 : 0.3, Theme.dark ? 0.42 : 0.9);
+        Icon {
+            source: Icons.mic;
+            size: 24px;
+            colorize: Theme.dark ? #ffffffb0 : #00000070;
+        }
+    }
+    VerticalLayout {
+        x: 80px;
+        width: parent.width - 80px - button.width - 28px;
+        alignment: center;
+        spacing: 4px;
+        Text {
+            text: root.item.title;
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: Theme.weight-medium;
+            overflow: elide;
+        }
+        Text {
+            text: root.item.detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-m;
+            height: 14px;
+            if root.item.started: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 120px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.chip-hover;
+                    Rectangle {
+                        x: 0px;
+                        width: parent.width * root.item.progress;
+                        height: parent.height;
+                        border-radius: 2px;
+                        background: Theme.accent-fill;
+                    }
+                }
+            }
+            Text {
+                text: root.item.started ? @tr("{} min left", root.item.left-minutes) : root.item.length;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+        }
+    }
+    button := PillButton {
+        x: parent.width - self.width - 16px;
+        y: (parent.height - self.height) / 2;
+        kind: root.item.started ? PillKind.filled : PillKind.outline;
+        pill-height: 32px;
+        pad: 24px;
+        icon: Icons.play;
+        text: root.item.started ? @tr("Continue") : @tr("Play");
+        clicked => {
+            root.play();
+        }
+    }
+}
+
+// Podcasts and audiobooks: how far each was heard, and Continue.
+export component SpokenList inherits Rectangle {
+    in property <[MusicSpoken]> items;
+    in property <length> view-top;
+    in property <length> view-height;
+    callback reveal(length, length);
+    property <length> row-h: 76px;
+    property <length> above: root.view-top - root.absolute-position.y;
+    property <int> first: clamp(floor(root.above / root.row-h) - 2, 0, root.items.length);
+    property <int> end: clamp(ceil((root.above + root.view-height) / root.row-h) + 2, 0, root.items.length);
+    height: root.items.length * root.row-h;
+    for n in max(0, root.end - root.first): SpokenRow {
+        property <int> index: root.first + n;
+        x: 0px;
+        y: self.index * root.row-h;
+        width: root.width;
+        height: root.row-h - 4px;
+        item: root.items[self.index];
+        lit: keys.has-focus && keys.cursor == self.index;
+        select => {
+            keys.cursor = self.index;
+            keys.focus();
+        }
+        play => {
+            keys.cursor = self.index;
+            MusicState.play-spoken(self.index);
+        }
+    }
+    // Kept inside the page's view, at the row it is on when that is in view: Slint takes the
+    // keyboard from an item scrolled out of sight at the next key.
+    keys := ListKeys {
+        x: 0px;
+        y: max(max(0px, root.above), min(root.above + root.view-height - 1px, max(0, self.cursor) * root.row-h));
+        width: 1px;
+        height: 1px;
+        count: root.items.length;
+        page-rows: max(1, floor(root.view-height / root.row-h) - 1);
+        activate(i) => {
+            MusicState.play-spoken(i);
+        }
+        moved(i) => {
+            root.reveal(root.absolute-position.y + i * root.row-h, root.row-h);
+        }
+    }
+}
+
+// The filter field: a slim pill like the title bar's search box. Its keys are typing; Esc
+// empties it.
+component FilterField inherits Rectangle {
+    in-out property <string> text;
+    callback edited(string);
+    property <bool> active: input.has-focus;
+    height: 36px;
+    border-radius: self.height / 2;
+    clip: true;
+    background: root.active ? Theme.field : ta.has-hover ? Theme.field-hover : Theme.well;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent-ink.transparentize(35%) : Theme.field-border;
+    animate background, border-color { duration: Theme.quick; }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            input.focus();
+        }
+    }
+    Icon {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        source: Icons.search;
+        size: 18px;
+        colorize: Theme.icon-muted;
+    }
+    if root.text == "" && input.preedit-text == "": Text {
+        x: 38px;
+        y: -1px;
+        width: parent.width - 38px - 12px;
+        height: parent.height;
+        text: @tr("Search your music");
+        color: Theme.text-muted;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    keys := FocusScope {
+        x: 38px;
+        width: parent.width - 38px - (root.text != "" ? 36px : 12px);
+        capture-key-pressed(e) => {
+            if PaletteState.own-key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta) {
+                PaletteState.toggle();
+                return accept;
+            }
+            if e.text == Key.Escape {
+                if root.text != "" {
+                    root.text = "";
+                    root.edited("");
+                } else {
+                    input.clear-focus();
+                }
+                return accept;
+            }
+            reject
+        }
+        input := TextInput {
+            y: -1px;
+            text <=> root.text;
+            color: Theme.text;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+            single-line: true;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.selection-text;
+            edited => {
+                root.edited(self.text);
+            }
+        }
+        EditMenu {
+            cut => {
+                input.cut();
+            }
+            copy => {
+                input.copy();
+            }
+            paste => {
+                input.paste();
+            }
+            select-all => {
+                input.select-all();
+            }
+        }
+    }
+    if root.text != "": Rectangle {
+        x: parent.width - self.width - 8px;
+        y: (parent.height - self.height) / 2;
+        width: 24px;
+        height: 24px;
+        border-radius: self.height / 2;
+        background: clear-ta.has-hover ? Theme.pressed : transparent;
+        Icon {
+            source: Icons.close;
+            size: 14px;
+            colorize: Theme.text;
+        }
+        clear-ta := TouchArea {
+            clicked => {
+                root.text = "";
+                root.edited("");
+                input.focus();
+            }
+        }
+        Tip {
+            hover: clear-ta.has-hover;
+            pressed: clear-ta.pressed;
+            text: @tr("Clear the search");
+        }
+    }
+}
+
+// "52 min", "1 hr 12 min".
+global MusicText {
+    pure public function minutes(m: int) -> string {
+        return m >= 60 ? (mod(m, 60) == 0 ? @tr("{} hr", floor(m / 60)) : @tr("{} hr {} min", floor(m / 60), mod(m, 60))) : @tr("{} min", m);
+    }
+    pure public function songs(n: int) -> string {
+        return @tr("{} song" | "{} songs" % n, n);
+    }
+    pure public function albums(n: int) -> string {
+        return @tr("{} album" | "{} albums" % n, n);
+    }
+}
+
+// Play and Shuffle, at the head of an album's or artist's page.
+component DetailButtons inherits HorizontalLayout {
+    spacing: Theme.gap-l;
+    alignment: start;
+    PillButton {
+        focusable: true;
+        kind: PillKind.filled;
+        pill-height: 40px;
+        pad: 36px;
+        icon: Icons.play;
+        icon-size: 20px;
+        font-weight: 600;
+        text: @tr("Play");
+        clicked => {
+            MusicState.play-detail(false);
+        }
+    }
+    PillButton {
+        focusable: true;
+        pill-height: 40px;
+        pad: 32px;
+        icon: Icons.shuffle;
+        text: @tr("Shuffle");
+        clicked => {
+            MusicState.play-detail(true);
+        }
+    }
+}
+
+// The head of an album's page: its picture, names and facts, Play and Shuffle.
+component AlbumHeader inherits HorizontalLayout {
+    in property <bool> wide;
+    spacing: 28px;
+    AlbumArt {
+        width: root.wide ? 220px : 152px;
+        height: self.width;
+        album: MusicState.album;
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: Theme.gap-m;
+        Text {
+            text: @tr("Album");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            font-weight: 600;
+        }
+        Text {
+            text: MusicState.album.title;
+            color: Theme.text;
+            font-size: root.wide ? 32px : 24px;
+            font-weight: 700;
+            wrap: word-wrap;
+            max-lines: 2;
+            overflow: elide;
+        }
+        Text {
+            text: MusicState.album.artist == "" ? @tr("Unknown artist") : MusicState.album.artist;
+            color: Theme.text;
+            font-size: Theme.font-section;
+            font-weight: Theme.weight-medium;
+            overflow: elide;
+        }
+        Text {
+            text: (MusicState.album.year > 0 ? MusicState.album.year + " · " : "") + MusicText.songs(MusicState.album.songs) + (MusicState.album.minutes > 0 ? " · " + MusicText.minutes(MusicState.album.minutes) : "");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            overflow: elide;
+        }
+        Rectangle {
+            height: 4px;
+        }
+        DetailButtons { }
+    }
+}
+
+// The head of an artist's page.
+component ArtistHeader inherits HorizontalLayout {
+    in property <bool> wide;
+    spacing: 28px;
+    ArtistDisc {
+        width: root.wide ? 160px : 112px;
+        height: self.width;
+        artist: MusicState.artist;
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: Theme.gap-m;
+        Text {
+            text: @tr("Artist");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            font-weight: 600;
+        }
+        Text {
+            text: MusicState.artist.name == "" ? @tr("Unknown artist") : MusicState.artist.name;
+            color: Theme.text;
+            font-size: root.wide ? 32px : 24px;
+            font-weight: 700;
+            overflow: elide;
+        }
+        Text {
+            text: MusicText.songs(MusicState.artist.songs) + (MusicState.artist.albums > 0 ? " · " + MusicText.albums(MusicState.artist.albums) : "");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+        }
+        Rectangle {
+            height: 4px;
+        }
+        DetailButtons { }
+    }
+}
+
+// Nothing found: where music comes from, and the way to add a folder.
+component MusicEmpty inherits VerticalLayout {
+    callback add-folder();
+    alignment: start;
+    spacing: Theme.gap-l;
+    padding-top: 48px;
+    HorizontalLayout {
+        alignment: center;
+        Icon {
+            source: Icons.music-note;
+            size: 64px;
+            colorize: Theme.glyph-faint;
+        }
+    }
+    Text {
+        text: @tr("No music yet");
+        color: Theme.text;
+        font-size: Theme.font-title;
+        font-weight: 700;
+        horizontal-alignment: center;
+    }
+    Text {
+        text: @tr("Songs, podcasts and audiobooks in the folders you add to the sidebar show up here, by song, album and artist.");
+        color: Theme.text-muted;
+        font-size: Theme.font-body;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: center;
+        padding-top: Theme.gap-m;
+        PillButton {
+            focusable: true;
+            kind: PillKind.filled;
+            pill-height: 40px;
+            pad: 36px;
+            icon: Icons.new-folder;
+            icon-size: 20px;
+            font-weight: 600;
+            text: @tr("Add a folder");
+            clicked => {
+                root.add-folder();
+            }
+        }
+    }
+}
+
+export component MusicPage inherits VerticalLayout {
+    in property <length> view-top;
+    in property <length> view-height;
+    callback reveal(length, length);
+    callback add-folder();
+    // The window has room for the filter beside the views and a big head (the page's width
+    // cannot be read here: the layout's width comes from what is in it).
+    in property <bool> wide: true;
+    spacing: Theme.gap-xl;
+
+    if MusicState.detail == 0 && MusicState.empty && !MusicState.loading: MusicEmpty {
+        add-folder => {
+            root.add-folder();
+        }
+    }
+    // The views, and the filter at the right (under them when the window is narrow).
+    if MusicState.detail == 0 && !MusicState.empty: Rectangle {
+        height: root.wide ? 36px : 80px;
+        HorizontalLayout {
+            y: 0px;
+            height: 36px;
+            spacing: Theme.gap-m;
+            alignment: start;
+            Chip {
+                focusable: true;
+                y: 2px;
+                text: @tr("Songs");
+                selected: MusicState.view == 0;
+                clicked => {
+                    MusicState.set-view(0);
+                }
+            }
+            Chip {
+                focusable: true;
+                y: 2px;
+                text: @tr("Albums");
+                selected: MusicState.view == 1;
+                clicked => {
+                    MusicState.set-view(1);
+                }
+            }
+            Chip {
+                focusable: true;
+                y: 2px;
+                text: @tr("Artists");
+                selected: MusicState.view == 2;
+                clicked => {
+                    MusicState.set-view(2);
+                }
+            }
+            if MusicState.spoken-total > 0: Chip {
+                focusable: true;
+                y: 2px;
+                text: @tr("Podcasts and audiobooks");
+                selected: MusicState.view == 3;
+                clicked => {
+                    MusicState.set-view(3);
+                }
+            }
+        }
+        FilterField {
+            x: root.wide ? parent.width - self.width : 0px;
+            y: root.wide ? 0px : 44px;
+            width: root.wide ? min(300px, parent.width * 0.32) : parent.width;
+            text: MusicState.filter;
+            edited(t) => {
+                MusicState.set-filter(t);
+            }
+        }
+    }
+    // The orders of the songs.
+    if MusicState.detail == 0 && !MusicState.empty && MusicState.view == 0: HorizontalLayout {
+        spacing: Theme.gap-s;
+        alignment: start;
+        Text {
+            text: @tr("Sort by");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+        }
+        Chip {
+            chip-height: 28px;
+            font-size: Theme.font-label;
+            text: @tr("Title");
+            selected: MusicState.sort == 0;
+            clicked => {
+                MusicState.set-sort(0);
+            }
+        }
+        Chip {
+            chip-height: 28px;
+            font-size: Theme.font-label;
+            text: @tr("Artist");
+            selected: MusicState.sort == 1;
+            clicked => {
+                MusicState.set-sort(1);
+            }
+        }
+        Chip {
+            chip-height: 28px;
+            font-size: Theme.font-label;
+            text: @tr("Album");
+            selected: MusicState.sort == 2;
+            clicked => {
+                MusicState.set-sort(2);
+            }
+        }
+        Chip {
+            chip-height: 28px;
+            font-size: Theme.font-label;
+            text: @tr("Recently added");
+            selected: MusicState.sort == 3;
+            clicked => {
+                MusicState.set-sort(3);
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: MusicText.songs(MusicState.songs.length);
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+        }
+    }
+    // A filter that leaves nothing.
+    if MusicState.detail == 0 && !MusicState.empty && !MusicState.loading && MusicState.filter != ""
+        && (MusicState.view == 0 ? MusicState.songs.length : MusicState.view == 1 ? MusicState.albums.length : MusicState.view == 2 ? MusicState.artists.length : MusicState.spoken.length) == 0: Text {
+        text: @tr("Nothing matches “{}”", MusicState.filter);
+        color: Theme.text-muted;
+        font-size: Theme.font-body;
+        wrap: word-wrap;
+    }
+    if MusicState.detail == 0 && !MusicState.empty && MusicState.view == 0 && (MusicState.songs.length > 0 || MusicState.filter == ""): SongList {
+        items: MusicState.songs;
+        list: 0;
+        view-top: root.view-top;
+        view-height: root.view-height;
+        reveal(y, h) => {
+            root.reveal(y, h);
+        }
+    }
+    if MusicState.detail == 0 && !MusicState.empty && MusicState.view == 1: AlbumGrid {
+        items: MusicState.albums;
+        list: 0;
+        view-top: root.view-top;
+        view-height: root.view-height;
+        reveal(y, h) => {
+            root.reveal(y, h);
+        }
+    }
+    if MusicState.detail == 0 && !MusicState.empty && MusicState.view == 2: ArtistGrid {
+        items: MusicState.artists;
+        view-top: root.view-top;
+        view-height: root.view-height;
+        reveal(y, h) => {
+            root.reveal(y, h);
+        }
+    }
+    if MusicState.detail == 0 && !MusicState.empty && MusicState.view == 3: SpokenList {
+        items: MusicState.spoken;
+        view-top: root.view-top;
+        view-height: root.view-height;
+        reveal(y, h) => {
+            root.reveal(y, h);
+        }
+    }
+
+    // ---- the page of one album ----
+    if MusicState.detail == 1: AlbumHeader {
+        wide: root.wide;
+    }
+    if MusicState.detail == 1: SongList {
+        items: MusicState.detail-songs;
+        list: 1;
+        numbered: true;
+        view-top: root.view-top;
+        view-height: root.view-height;
+        reveal(y, h) => {
+            root.reveal(y, h);
+        }
+    }
+
+    // ---- the page of one artist ----
+    if MusicState.detail == 2: ArtistHeader {
+        wide: root.wide;
+    }
+    if MusicState.detail == 2 && MusicState.detail-albums.length > 0: SectionTitle {
+        text: @tr("Albums");
+    }
+    if MusicState.detail == 2 && MusicState.detail-albums.length > 0: AlbumGrid {
+        items: MusicState.detail-albums;
+        list: 1;
+        view-top: root.view-top;
+        view-height: root.view-height;
+        reveal(y, h) => {
+            root.reveal(y, h);
+        }
+    }
+    if MusicState.detail == 2: SectionTitle {
+        text: @tr("Songs");
+    }
+    if MusicState.detail == 2: SongList {
+        items: MusicState.detail-songs;
+        list: 1;
+        view-top: root.view-top;
+        view-height: root.view-height;
+        reveal(y, h) => {
+            root.reveal(y, h);
+        }
+    }
+}
