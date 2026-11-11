@@ -324,6 +324,22 @@ impl Library {
         query_rows(&mut stmt, [], entry_from_row)
     }
 
+    /// Where each scanned spoken file (podcast, audiobook) was left, in one query: the files
+    /// never opened are not in it.
+    pub fn spoken_positions(&self) -> Result<std::collections::HashMap<MediaId, f64>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT media, position FROM playback
+                 WHERE media IN (SELECT media FROM audio_scan WHERE spoken = 1)",
+            )
+            .db()?;
+        let rows: Vec<(String, f64)> = query_rows(&mut stmt, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.into_iter()
+            .map(|(media, at)| Ok((parse_id(media)?, at)))
+            .collect()
+    }
+
     /// The tracks of one album (music), in album order. `artist` is [`Album::artist`].
     pub fn album_songs(&self, artist: &str, album: &str) -> Result<Vec<AudioEntry>> {
         let conn = self.lock();
