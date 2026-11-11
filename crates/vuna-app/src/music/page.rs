@@ -169,6 +169,9 @@ pub struct PageState {
     /// The last request made, and the scan generation the catalogue was read at, with when.
     requested: RefCell<Option<Query>>,
     loaded_gen: Rc<Cell<Option<u64>>>,
+    /// [`heard`] when the catalogue was last read: a podcast or audiobook played since moves
+    /// its Continue and progress, read again when the page comes back to the front.
+    heard_loaded: Cell<u64>,
     /// While the page is in front: wakes the window when the scan has written rows (the scan
     /// does not wake windows, and a page left alone gets no sync of its own).
     watch: slint::Timer,
@@ -199,6 +202,7 @@ impl Default for PageState {
             applied: Cell::new(0),
             requested: RefCell::new(None),
             loaded_gen: Rc::new(Cell::new(None)),
+            heard_loaded: Cell::new(0),
             watch: slint::Timer::default(),
             load_started: Cell::new(None),
             view: Cell::new(0),
@@ -291,6 +295,7 @@ fn spoken_row(s: &catalog::SpokenInfo) -> MusicSpoken {
         progress: s.progress(),
         left_minutes: left,
         started: s.in_progress(),
+        finished: s.finished(),
         hue: song.hue,
     }
 }
@@ -448,12 +453,28 @@ impl PageState {
     }
 }
 
-/// Keeps the page in step: reads the library again when the scan moved on, asks for the lists
+/// Bumped each time where a podcast or audiobook was left is saved (see [`heard`]).
+static HEARD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Where spoken audio was left was saved: the page reads the library again when it next comes
+/// to the front.
+pub fn note_heard() {
+    HEARD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn heard() -> u64 {
+    HEARD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Keeps the page in step: reads the library again when the scan moved on, or (on coming back
+/// to the front) when spoken audio was played meanwhile, asks for the lists
 /// when what is asked changed, and shows the lists and covers the workers made. Called from
 /// every sync of the window; it does nothing unless the Music page is in front.
 pub fn sync(app: &App) {
     let st = &app.music_page;
     let shown = app.showing_home && app.page.is_music();
+    // The timer runs while the page is in front: not running yet, the page has just come back.
+    let entered = shown && !st.watch.running();
     watch(st, shown, &app.ui);
     if !shown {
         return;
@@ -471,9 +492,12 @@ pub fn sync(app: &App) {
         .load_started
         .get()
         .map_or(std::time::Duration::MAX, |t| t.elapsed());
-    let reload = catalog::wants_reload(st.loaded_gen.get(), now, since);
+    let heard_now = heard();
+    let reload = catalog::wants_reload(st.loaded_gen.get(), now, since)
+        || (entered && st.heard_loaded.get() != heard_now);
     if reload || st.requested.borrow().as_ref() != Some(&query) {
         if reload {
+            st.heard_loaded.set(heard_now);
             st.loaded_gen.set(Some(now));
             st.load_started.set(Some(Instant::now()));
         }

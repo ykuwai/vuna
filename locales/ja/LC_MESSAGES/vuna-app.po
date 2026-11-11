@@ -7587,3 +7587,27 @@ msgstr "歌詞のない曲は、曲名・アーティスト・アルバム・長
 msgctxt "AlbumMissing"
 msgid "This album is no longer in your library"
 msgstr "このアルバムはライブラリにありません"
+
+msgctxt "SpokenControls"
+msgid "Back 10 seconds"
+msgstr "10 秒戻る"
+
+msgctxt "SpokenControls"
+msgid "Playback speed"
+msgstr "再生速度"
+
+msgctxt "SpokenControls"
+msgid "Forward 30 seconds"
+msgstr "30 秒進む"
+
+msgctxt "LyricsPanel"
+msgid "No chapters"
+msgstr "チャプターがありません"
+
+msgctxt "NowPlayingView"
+msgid "Chapters"
+msgstr "チャプター"
+
+msgctxt "SpokenRow"
+msgid "Played · {}"
+msgstr "再生済み · {}"

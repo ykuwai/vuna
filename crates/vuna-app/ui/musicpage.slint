@@ -714,8 +714,16 @@ component SpokenRow inherits Rectangle {
                     }
                 }
             }
+            if root.item.finished: VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.check;
+                    size: 14px;
+                    colorize: Theme.text-muted;
+                }
+            }
             Text {
-                text: root.item.started ? @tr("{} min left", root.item.left-minutes) : root.item.length;
+                text: root.item.started ? @tr("{} min left", root.item.left-minutes) : root.item.finished ? @tr("Played · {}", root.item.length) : root.item.length;
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
                 vertical-alignment: center;

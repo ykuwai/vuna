@@ -7,10 +7,17 @@
 // window, in place of it on a narrow one (the Lyrics chip switches). Synced lyrics show every
 // line, the one being sung bright and kept in view, the ones before dimmed; a click on a line
 // goes there. Rust (`music::nowplaying`) fills the `NowPlaying` global.
+//
+// Spoken audio (a podcast, an audiobook) also gets, under the names, a skip back 10 s, the
+// speed (which opens the gear menu's speed list) and a skip forward 30 s; and its chapters, when
+// the file has some and no lyrics, take the lyrics' place, followed and clicked the same way.
 
 import { Theme, KeyFocus, Ease } from "theme.slint";
-import { Chip } from "buttons.slint";
+import { Chip, RoundIconButton } from "buttons.slint";
+import { Icons } from "icons.slint";
+import { KeyHints } from "tip.slint";
 import { MusicVisual } from "musicvisual.slint";
+import { VideoView } from "videoview.slint";
 
 export global NowPlaying {
     // The tab in front plays audio: the view is up.
@@ -48,6 +55,80 @@ export global NowPlaying {
     in-out property <bool> lyrics-open;
     // A click on a synced line: play from it.
     callback seek-line(int);
+    // Spoken audio: the skips and the speed under the names.
+    in property <bool> spoken;
+    // The speed, as "1×" or "1.5×".
+    in property <string> speed: "1×";
+    // The lines are the file's chapters, not lyrics (spoken audio without lyrics).
+    in property <bool> chapters-listed;
+    // Seconds to skip, back when negative.
+    callback skip(float);
+}
+
+// A skip of `seconds`: the round arrow with the number inside it.
+component SkipButton inherits Rectangle {
+    in property <bool> back;
+    in property <int> seconds;
+    in property <string> label;
+    in property <string> key;
+    callback clicked;
+    width: 48px;
+    height: 48px;
+    button := RoundIconButton {
+        size: root.width;
+        icon-size: 36px;
+        icon: root.back ? Icons.replay-arc : Icons.forward-arc;
+        tip: root.label;
+        key: root.key;
+        clicked => {
+            root.clicked();
+            KeyFocus.focus();
+        }
+    }
+    // Where the arrow's own figures sit: a little below its middle.
+    Text {
+        y: root.height * 0.54 - self.height / 2;
+        width: root.width;
+        text: root.seconds;
+        font-size: 11px;
+        font-weight: Theme.weight-title;
+        color: button.hovered ? Theme.text : Theme.text-muted;
+        horizontal-alignment: center;
+    }
+}
+
+// Back 10 s, the speed, forward 30 s.
+component SpokenControls inherits HorizontalLayout {
+    alignment: center;
+    spacing: Theme.gap-xl;
+    SkipButton {
+        back: true;
+        seconds: 10;
+        label: @tr("Back 10 seconds");
+        key: KeyHints.seek-back;
+        clicked => {
+            NowPlaying.skip(-10);
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        Chip {
+            text: NowPlaying.speed;
+            icon: Icons.speed;
+            tip: @tr("Playback speed") + (KeyHints.speed != "" ? "  " + KeyHints.speed : "");
+            clicked => {
+                VideoView.settings-page = 1;
+                VideoView.settings-open = true;
+            }
+        }
+    }
+    SkipButton {
+        seconds: 30;
+        label: @tr("Forward 30 seconds");
+        clicked => {
+            NowPlaying.skip(30);
+        }
+    }
 }
 
 // The square picture: the cover, or the generated one. Rounded, with a soft shadow.
@@ -159,7 +240,7 @@ export component LyricsPanel inherits Rectangle {
     }
 
     if NowPlaying.lyrics-kind == 0 && !NowPlaying.loading: Text {
-        text: @tr("No lyrics");
+        text: NowPlaying.spoken ? @tr("No chapters") : @tr("No lyrics");
         font-size: Theme.font-lead;
         color: Theme.text-faint;
         horizontal-alignment: center;
@@ -272,7 +353,13 @@ export component NowPlayingView inherits Rectangle {
     property <length> top: clamp(root.height * 0.05, 16px, 56px);
     property <length> area-height: max(0px, root.height - root.bar-room - root.top - Theme.gap-xl);
     property <length> names-height: 104px;
-    property <length> chip-row: 48px;
+    // The skips and the speed of spoken audio.
+    property <length> controls-height: NowPlaying.spoken ? 64px : 0px;
+    property <length> info-height: root.names-height + root.controls-height;
+    // Spoken audio with neither lyrics nor chapters has no list to open.
+    property <bool> chip-shown: !NowPlaying.spoken || NowPlaying.lyrics-kind != 0;
+    property <length> chip-row: root.chip-shown ? 48px : 0px;
+    property <string> list-name: NowPlaying.chapters-listed ? @tr("Chapters") : @tr("Lyrics");
     background: Theme.bg;
 
     // The light behind the artwork (not behind the lyrics, which take its place on a narrow
@@ -289,18 +376,21 @@ export component NowPlayingView inherits Rectangle {
     // ---- wide: the artwork and the names on the left, the lyrics on the right ----
     property <length> gutter: clamp(root.width * 0.04, 24px, 72px);
     property <length> left-width: (root.width - 2 * root.pad - root.gutter) * 0.5;
-    property <length> wide-art: max(96px, min(root.left-width, root.area-height - root.names-height - Theme.gap-xl));
+    property <length> wide-art: max(96px, min(root.left-width, root.area-height - root.info-height - Theme.gap-xl));
     if root.wide: Artwork {
         size: root.wide-art;
         x: root.pad + (root.left-width - self.size) / 2;
-        y: root.top + max(0px, (root.area-height - self.size - root.names-height - Theme.gap-xl) / 2);
+        y: root.top + max(0px, (root.area-height - self.size - root.info-height - Theme.gap-xl) / 2);
     }
-    if root.wide: Names {
+    if root.wide: VerticalLayout {
         x: root.pad;
         width: root.left-width;
-        y: root.top + max(0px, (root.area-height - root.wide-art - root.names-height - Theme.gap-xl) / 2) + root.wide-art + Theme.gap-xl + 8px;
-        height: root.names-height - 8px;
+        y: root.top + max(0px, (root.area-height - root.wide-art - root.info-height - Theme.gap-xl) / 2) + root.wide-art + Theme.gap-xl + 8px;
+        height: root.info-height - 8px;
         alignment: start;
+        spacing: Theme.gap-l;
+        Names { }
+        if NowPlaying.spoken: SpokenControls { }
     }
     if root.wide: LyricsPanel {
         x: root.pad + root.left-width + root.gutter;
@@ -312,26 +402,27 @@ export component NowPlayingView inherits Rectangle {
 
     // ---- narrow: the artwork and the names, or the lyrics under a small header ----
     property <bool> narrow-lyrics: !root.wide && !root.compact && NowPlaying.lyrics-open;
-    property <length> narrow-art: max(64px, min(root.width - 2 * root.pad, root.area-height - root.names-height - root.chip-row - Theme.gap-xl));
+    property <length> narrow-art: max(64px, min(root.width - 2 * root.pad, root.area-height - root.info-height - root.chip-row - Theme.gap-xl));
     if !root.wide && !root.compact && !root.narrow-lyrics: Artwork {
         size: root.narrow-art;
         x: (root.width - self.size) / 2;
-        y: root.top + max(0px, (root.area-height - self.size - root.names-height - root.chip-row - Theme.gap-xl) / 2);
+        y: root.top + max(0px, (root.area-height - self.size - root.info-height - root.chip-row - Theme.gap-xl) / 2);
     }
     if !root.wide && !root.compact && !root.narrow-lyrics: VerticalLayout {
         x: root.pad;
         width: root.width - 2 * root.pad;
-        y: root.top + max(0px, (root.area-height - root.narrow-art - root.names-height - root.chip-row - Theme.gap-xl) / 2) + root.narrow-art + Theme.gap-xl;
-        height: root.names-height + root.chip-row;
+        y: root.top + max(0px, (root.area-height - root.narrow-art - root.info-height - root.chip-row - Theme.gap-xl) / 2) + root.narrow-art + Theme.gap-xl;
+        height: root.info-height + root.chip-row;
         alignment: start;
         spacing: Theme.gap-l;
         Names {
             title-size: 22px;
         }
-        HorizontalLayout {
+        if NowPlaying.spoken: SpokenControls { }
+        if root.chip-shown: HorizontalLayout {
             alignment: center;
             Chip {
-                text: @tr("Lyrics");
+                text: root.list-name;
                 clicked => {
                     NowPlaying.lyrics-open = true;
                     KeyFocus.focus();
@@ -357,7 +448,7 @@ export component NowPlayingView inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Chip {
-                text: @tr("Lyrics");
+                text: root.list-name;
                 selected: true;
                 clicked => {
                     NowPlaying.lyrics-open = false;

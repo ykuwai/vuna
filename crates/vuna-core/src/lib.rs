@@ -22,7 +22,7 @@ pub use media::MediaId;
 pub use previous::{PREVIOUS_AGAIN_WINDOW, PREVIOUS_RESTART_AFTER, PreviousMemo, PreviousPress};
 pub use records::{
     AudioRole, Bookmark, BookmarkKind, FavoriteScene, PlaybackRecord, ResumeCue, ResumeMode,
-    ResumePlan, audio_plan, resume_position,
+    ResumePlan, SpokenProgress, audio_plan, resume_position, spoken_progress,
 };
 pub use seek::{Clock, SeekTarget};
 pub use state::{
