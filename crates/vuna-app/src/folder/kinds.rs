@@ -7,13 +7,16 @@ use super::file_name;
 use std::path::Path;
 use vuna_core::kinds::{self, KindFacts};
 
-/// A kind of media vuna lists. Music will join (Video, Image, Audio, D-083), with its own
-/// extensions.
+/// A kind of media vuna knows (D-083).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaKind {
     Video,
     /// A still picture. `MediaKind::of` only goes by the name.
     Image,
+    /// Music or spoken audio. A scope of its own: it is never in [`MediaKinds::ALL_VISUAL`], so
+    /// the folder pages, search, the duplicates, the watcher and Home do not list it. Only the
+    /// music side asks for it, with [`MediaKinds::AUDIO`].
+    Audio,
     /// Stands in for a further kind in tests.
     #[cfg(test)]
     Probe,
@@ -43,14 +46,20 @@ impl MediaKind {
     }
 
     /// The kinds that have a table in `vuna_core::kinds`.
-    fn real() -> [MediaKind; 2] {
-        [MediaKind::Video, MediaKind::Image]
+    fn real() -> [MediaKind; 3] {
+        [MediaKind::Video, MediaKind::Image, MediaKind::Audio]
+    }
+
+    /// A video or a photo: what the folder pages and the viewer deal with.
+    pub fn is_visual(self) -> bool {
+        MediaKinds::ALL_VISUAL.overlaps(MediaKinds::of(self))
     }
 
     fn facts(self) -> &'static KindFacts {
         match self {
             MediaKind::Video => &kinds::VIDEO,
             MediaKind::Image => &kinds::IMAGE,
+            MediaKind::Audio => &kinds::AUDIO,
             #[cfg(test)]
             MediaKind::Probe => &PROBE,
         }
@@ -60,8 +69,9 @@ impl MediaKind {
         match self {
             MediaKind::Video => 1,
             MediaKind::Image => 2,
+            MediaKind::Audio => 4,
             #[cfg(test)]
-            MediaKind::Probe => 4,
+            MediaKind::Probe => 8,
         }
     }
 }
@@ -99,6 +109,8 @@ impl MediaKinds {
     pub const NONE: MediaKinds = MediaKinds(0);
     pub const VIDEO: MediaKinds = MediaKinds(1);
     pub const IMAGE: MediaKinds = MediaKinds(2);
+    /// Music and spoken audio, the scope of the music side (D-083).
+    pub const AUDIO: MediaKinds = MediaKinds(4);
     /// What the "all media" view shows: video and photos, but not music, which is a scope of
     /// its own (D-083).
     pub const ALL_VISUAL: MediaKinds = MediaKinds(1 | 2);
@@ -135,7 +147,8 @@ impl MediaKinds {
         self.0
     }
 
-    /// The set a number from the settings file names, if it names a known one.
+    /// The set a number from the settings file names, if it names a known one. The settings
+    /// only ever name a scope of the folder pages, so audio is refused.
     pub fn from_bits(bits: u8) -> Option<MediaKinds> {
         [MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL]
             .into_iter()
@@ -299,7 +312,6 @@ mod tests {
             ".mp4",
             ".hidden",
             "a.txt",
-            "a.mp3",
             "a.srt",
             // Partial downloads and backups keep the real name in front of another extension.
             "a.mp4.crdownload",
@@ -394,6 +406,43 @@ mod tests {
         }
         assert!(MediaKinds::IMAGE.extensions().contains(&"jpg"));
         assert!(!MediaKinds::VIDEO.extensions().contains(&"jpg"));
+    }
+
+    #[test]
+    fn audio_is_a_kind_of_its_own_and_never_visual() {
+        for name in [
+            "a.mp3", "A.MP3", "a.m4a", "book.m4b", "a.flac", "a.ogg", "a.opus", "a.wav", "a.aiff",
+            "a.wma",
+        ] {
+            assert_eq!(kind(name), Some(MediaKind::Audio), "{name}");
+            assert!(!MediaKind::Audio.is_visual());
+            assert!(
+                !is_media_file(Path::new(name), MediaKinds::ALL_VISUAL),
+                "{name}"
+            );
+            assert!(!is_media_file(Path::new(name), MediaKinds::VIDEO), "{name}");
+            assert!(!is_media_file(Path::new(name), MediaKinds::IMAGE), "{name}");
+            assert!(is_media_file(Path::new(name), MediaKinds::AUDIO), "{name}");
+            assert!(!is_video_file(Path::new(name)), "{name}");
+        }
+        assert!(MediaKind::Video.is_visual() && MediaKind::Image.is_visual());
+        // The view a page lists never takes in audio, nor do the file dialogs of the pages.
+        assert!(!active_media_kinds().overlaps(MediaKinds::AUDIO));
+        assert!(!MediaKinds::ALL_VISUAL.extensions().contains(&"mp3"));
+        assert!(MediaKinds::AUDIO.extensions().contains(&"mp3"));
+        // Not audio: a sidecar, a partial download, a macOS record, a tracker module.
+        for name in [
+            "song.lrc",
+            "a.mp3.part",
+            "._a.mp3",
+            "song.mod",
+            "a.cue",
+            "a.m3u",
+        ] {
+            assert_ne!(kind(name), Some(MediaKind::Audio), "{name}");
+        }
+        // The settings never name the audio scope.
+        assert_eq!(MediaKinds::from_bits(MediaKinds::AUDIO.bits()), None);
     }
 
     #[test]

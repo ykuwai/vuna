@@ -563,11 +563,15 @@ impl Scanner {
                     continue;
                 };
                 if kind.is_file() {
-                    if let Some(k) = MediaKind::of(&entry.path()) {
+                    // Audio is a scope of its own (D-083): a folder of songs counts as a folder
+                    // without media here, as it did before audio was a kind.
+                    if let Some(k) = MediaKind::of(&entry.path()).filter(|k| *k != MediaKind::Audio)
+                    {
                         seen.found = seen.found.union(MediaKinds::of(k));
                         match k {
                             MediaKind::Video => seen.videos += 1,
                             MediaKind::Image => seen.photos += 1,
+                            MediaKind::Audio => {}
                             #[cfg(test)]
                             MediaKind::Probe => {}
                         }
@@ -1165,6 +1169,64 @@ mod tests {
         assert_eq!(names(V.union(p)), ["only-probe/x", "only-video"]);
         assert!(is_media_file(&only_probe.join("x/a.probe"), p));
         assert!(!is_media_file(&only_probe.join("x/a.probe"), V));
+    }
+
+    #[test]
+    fn songs_change_nothing_on_the_folder_pages() {
+        // The same card with music and podcasts put in (D-083): a folder of songs only is a
+        // folder without media, and songs beside videos and photos count for nothing.
+        let plain = card();
+        let with = card();
+        let w = with.path();
+        touch(&w.join("music/album/01 song.mp3"));
+        touch(&w.join("music/album/02 song.FLAC"));
+        touch(&w.join("music/talk/episode.m4b"));
+        touch(&w.join("DCIM/100MSDCF/memo.m4a"));
+        touch(&w.join("mixed/one/voice.ogg"));
+        touch(&w.join("mixed/three/only.opus"));
+        touch(&w.join("song.wav"));
+        let shape = |root: &Path, kinds| {
+            page_entries(root, true, kinds, far())
+                .iter()
+                .map(|c| (c.names.join("/"), c.folders))
+                .collect::<Vec<_>>()
+        };
+        for kinds in [MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL] {
+            assert_eq!(shape(plain.path(), kinds), shape(w, kinds), "{kinds:?}");
+            let (p, s) = (
+                Scanner::new(Limits::default()),
+                Scanner::new(Limits::default()),
+            );
+            for sub in ["", "music", "music/album", "DCIM", "mixed", "mixed/three"] {
+                assert_eq!(
+                    p.media_below(&plain.path().join(sub), kinds, far()),
+                    s.media_below(&w.join(sub), kinds, far()),
+                    "{sub} {kinds:?}"
+                );
+            }
+        }
+        let (p, s) = (
+            Scanner::new(Limits::default()),
+            Scanner::new(Limits::default()),
+        );
+        assert_eq!(
+            p.census_below(plain.path(), far()),
+            s.census_below(w, far())
+        );
+        assert_eq!(
+            s.kinds_below(&w.join("music"), far()),
+            (MediaKinds::NONE, true)
+        );
+        // Both visual kinds next to a song still end the search early.
+        let tmp = tempfile::tempdir().unwrap();
+        touch(&tmp.path().join("a.jpg"));
+        touch(&tmp.path().join("b.mp4"));
+        touch(&tmp.path().join("c.mp3"));
+        let scanner = Scanner::new(Limits::default());
+        assert_eq!(
+            scanner.kinds_below(tmp.path(), far()),
+            (MediaKinds::ALL_VISUAL, true)
+        );
     }
 
     #[test]

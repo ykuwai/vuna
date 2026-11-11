@@ -3,6 +3,7 @@
 
 mod common;
 
+mod audio;
 mod bookmarks;
 mod concurrency;
 mod favorite_list;

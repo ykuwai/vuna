@@ -1,0 +1,370 @@
+//! Music and spoken audio: the `audio_scan` rows and the songs, albums and artists listed from
+//! them (D-083).
+
+use super::common::*;
+use vuna_library::{Album, Artist, AudioEntry, AudioMeta, AudioScope};
+
+struct Song<'a> {
+    path: &'a str,
+    title: Option<&'a str>,
+    artist: Option<&'a str>,
+    album: Option<&'a str>,
+    album_artist: Option<&'a str>,
+    disc: Option<u32>,
+    track: Option<u32>,
+    cover: bool,
+    spoken: bool,
+}
+
+const SONG: Song<'static> = Song {
+    path: "",
+    title: None,
+    artist: None,
+    album: None,
+    album_artist: None,
+    disc: None,
+    track: None,
+    cover: false,
+    spoken: false,
+};
+
+fn entry(n: u128, s: Song<'_>) -> AudioEntry {
+    AudioEntry {
+        path: PathBuf::from(s.path),
+        size: 100 + n as u64,
+        mtime_ns: 5_000,
+        meta: AudioMeta {
+            title: s.title.map(str::to_owned),
+            artist: s.artist.map(str::to_owned),
+            album: s.album.map(str::to_owned),
+            album_artist: s.album_artist.map(str::to_owned),
+            disc_no: s.disc,
+            track_no: s.track,
+            track_total: s.track.map(|_| 12),
+            year: Some(2000 + n as i32),
+            genre: Some("Rock".into()),
+            duration: Some(60.0),
+            has_embedded_cover: s.cover,
+            spoken: s.spoken,
+            ..AudioMeta::new(id(n))
+        },
+    }
+}
+
+/// Two albums of one band (one with a guest on a track, grouped by the album artist), a
+/// compilation, a loose song, a song without tags and a podcast episode.
+fn library() -> (tempfile::TempDir, Library) {
+    let (dir, lib) = open_temp();
+    let rows = vec![
+        entry(
+            1,
+            Song {
+                path: "/m/Band/First/02 b.mp3",
+                title: Some("Bee"),
+                artist: Some("Band"),
+                album: Some("First"),
+                track: Some(2),
+                ..SONG
+            },
+        ),
+        entry(
+            2,
+            Song {
+                path: "/m/Band/First/01 a.mp3",
+                title: Some("Ay"),
+                artist: Some("Band"),
+                album: Some("First"),
+                track: Some(1),
+                cover: true,
+                ..SONG
+            },
+        ),
+        entry(
+            3,
+            Song {
+                path: "/m/Band/First/10 guest.mp3",
+                title: Some("Guest"),
+                artist: Some("Band feat. Guest"),
+                album_artist: Some("Band"),
+                album: Some("First"),
+                track: Some(10),
+                ..SONG
+            },
+        ),
+        entry(
+            4,
+            Song {
+                path: "/m/Band/second/2-01.flac",
+                title: Some("Disc two"),
+                artist: Some("Band"),
+                album: Some("second"),
+                disc: Some(2),
+                track: Some(1),
+                cover: true,
+                ..SONG
+            },
+        ),
+        entry(
+            5,
+            Song {
+                path: "/m/Band/second/1-05.flac",
+                title: Some("Disc one"),
+                artist: Some("Band"),
+                album: Some("second"),
+                disc: Some(1),
+                track: Some(5),
+                ..SONG
+            },
+        ),
+        entry(
+            6,
+            Song {
+                path: "/m/Hits/01.m4a",
+                title: Some("Hit"),
+                artist: Some("Someone"),
+                album_artist: Some("Various Artists"),
+                album: Some("Hits"),
+                track: Some(1),
+                ..SONG
+            },
+        ),
+        entry(
+            7,
+            Song {
+                path: "/m/loose.mp3",
+                title: Some("Loose"),
+                artist: Some("Band"),
+                ..SONG
+            },
+        ),
+        entry(
+            8,
+            Song {
+                path: "/m/untagged song.ogg",
+                // Blank tags count as none.
+                artist: Some("  "),
+                album: Some(""),
+                ..SONG
+            },
+        ),
+        entry(
+            9,
+            Song {
+                path: "/p/Show/ep1.mp3",
+                title: Some("Episode 1"),
+                artist: Some("Host"),
+                album: Some("Show"),
+                spoken: true,
+                ..SONG
+            },
+        ),
+    ];
+    lib.upsert_audio_scans(&rows).unwrap();
+    (dir, lib)
+}
+
+fn titles(rows: &[AudioEntry]) -> Vec<String> {
+    rows.iter().map(|r| r.title()).collect()
+}
+
+#[test]
+fn songs_list_by_artist_album_disc_and_track() {
+    let (_d, lib) = library();
+    assert_eq!(
+        titles(&lib.songs(AudioScope::Music).unwrap()),
+        [
+            // No artist sorts first, as "".
+            "untagged song",
+            "Ay",
+            "Bee",
+            "Guest",
+            "Disc one",
+            "Disc two",
+            // Within an artist, the songs without an album come last.
+            "Loose",
+            "Hit",
+        ]
+    );
+    assert_eq!(
+        titles(&lib.songs(AudioScope::Spoken).unwrap()),
+        ["Episode 1"]
+    );
+    assert_eq!(lib.songs(AudioScope::Both).unwrap().len(), 9);
+    // Blank texts were stored as none.
+    let untagged = &lib.songs(AudioScope::Music).unwrap()[0];
+    assert_eq!(untagged.meta.artist, None);
+    assert_eq!(untagged.meta.album, None);
+    assert_eq!(untagged.group_artist(), "");
+}
+
+#[test]
+fn albums_group_by_the_album_artist_and_leave_out_spoken_audio() {
+    let (_d, lib) = library();
+    let albums = lib.albums().unwrap();
+    let names: Vec<(&str, &str, usize)> = albums
+        .iter()
+        .map(|a| (a.artist.as_str(), a.title.as_str(), a.tracks))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("Band", "First", 3),
+            ("Band", "second", 2),
+            ("Various Artists", "Hits", 1)
+        ]
+    );
+    let first: &Album = &albums[0];
+    assert_eq!(first.first_path, Path::new("/m/Band/First/01 a.mp3"));
+    assert_eq!(first.cover_media, Some(id(2)));
+    assert_eq!(first.duration, 180.0);
+    assert_eq!(first.year, Some(2003));
+    assert_eq!(albums[1].first_path, Path::new("/m/Band/second/1-05.flac"));
+    assert_eq!(albums[1].cover_media, Some(id(4)));
+    assert_eq!(albums[2].cover_media, None);
+    assert_eq!(
+        titles(&lib.album_songs("Band", "First").unwrap()),
+        ["Ay", "Bee", "Guest"]
+    );
+    assert_eq!(
+        titles(&lib.album_songs("Band", "second").unwrap()),
+        ["Disc one", "Disc two"]
+    );
+    assert!(lib.album_songs("Host", "Show").unwrap().is_empty());
+}
+
+#[test]
+fn artists_count_their_albums_and_songs() {
+    let (_d, lib) = library();
+    let artists: Vec<Artist> = lib.artists().unwrap();
+    let rows: Vec<(&str, usize, usize)> = artists
+        .iter()
+        .map(|a| (a.name.as_str(), a.albums, a.songs))
+        .collect();
+    assert_eq!(
+        rows,
+        [("", 0, 1), ("Band", 2, 6), ("Various Artists", 1, 1)]
+    );
+    assert_eq!(
+        titles(&lib.artist_songs("Band").unwrap()),
+        ["Ay", "Bee", "Guest", "Disc one", "Disc two", "Loose"]
+    );
+}
+
+#[test]
+fn a_row_counts_only_while_the_file_is_unchanged_and_follows_renames() {
+    let (_d, lib) = library();
+    let path = Path::new("/m/Band/First/01 a.mp3");
+    let row = lib.audio_scan(path, 102, 5_000).unwrap().unwrap();
+    assert_eq!(row.meta.media, id(2));
+    assert!(row.meta.has_embedded_cover);
+    assert!(lib.audio_scan(path, 102, 6_000).unwrap().is_none());
+    assert!(lib.audio_scan(path, 1, 5_000).unwrap().is_none());
+    assert_eq!(lib.audio_of(&id(2)).unwrap().unwrap().path, path);
+    assert!(lib.audio_of(&id(99)).unwrap().is_none());
+
+    let folder = lib.audio_in_folder(Path::new("/m/Band/First")).unwrap();
+    assert_eq!(titles(&folder), ["Ay", "Bee", "Guest"]);
+
+    let renamed = Path::new("/m/Band/First/01 renamed.mp3");
+    lib.rename_path(path, renamed).unwrap();
+    assert!(lib.audio_scan(path, 102, 5_000).unwrap().is_none());
+    assert!(lib.audio_scan(renamed, 102, 5_000).unwrap().is_some());
+
+    lib.rename_folder(Path::new("/m/Band"), Path::new("/m/The Band"))
+        .unwrap();
+    assert_eq!(
+        lib.audio_in_folder(Path::new("/m/The Band/First"))
+            .unwrap()
+            .len(),
+        3
+    );
+    assert!(
+        lib.audio_in_folder(Path::new("/m/Band/First"))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn lyrics_and_numbers_are_kept_as_scanned() {
+    let (_d, lib) = open_temp();
+    let lyrics = "[00:01.00]one\n[00:02.50]two";
+    let mut e = entry(1, SONG);
+    e.path = PathBuf::from("/m/x.flac");
+    e.meta.embedded_lyrics = Some(lyrics.into());
+    e.meta.disc_total = Some(2);
+    lib.upsert_audio_scans(&[e.clone()]).unwrap();
+    let back = lib
+        .audio_scan(&e.path, e.size, e.mtime_ns)
+        .unwrap()
+        .unwrap();
+    assert_eq!(back, e);
+    // A row for the same path is replaced.
+    e.meta.embedded_lyrics = None;
+    e.mtime_ns = 9;
+    lib.upsert_audio_scans(&[e.clone()]).unwrap();
+    assert_eq!(lib.songs(AudioScope::Both).unwrap(), [e]);
+}
+
+#[test]
+fn songs_never_show_in_the_video_and_photo_lists() {
+    let (_d, lib) = library();
+    let (video, song) = (id(50), id(51));
+    lib.record_open(&video, Path::new("/v/a.mp4"), "A", Some(60.0))
+        .unwrap();
+    lib.record_open_kind(
+        StoredKind::Audio,
+        &song,
+        Path::new("/m/played.mp3"),
+        "Played",
+        Some(30.0),
+    )
+    .unwrap();
+    lib.set_favorite(&song, true).unwrap();
+    assert_eq!(media_of(&lib.history(10, 0).unwrap()), [video.clone()]);
+    assert_eq!(
+        media_of(&lib.history_kinds(StoredKinds::ALL, 10, 0).unwrap()),
+        [video.clone()]
+    );
+    assert!(
+        lib.favorites_kinds(StoredKinds::ALL, 10, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        lib.search_kinds("played", StoredKinds::ALL, 10)
+            .unwrap()
+            .is_empty()
+    );
+    // Asked for, a played song is listed, as audio.
+    let audio = lib.history_kinds(StoredKinds::AUDIO, 10, 0).unwrap();
+    assert_eq!(media_of(&audio), [song.clone()]);
+    assert_eq!(audio[0].kind, StoredKind::Audio);
+    assert_eq!(
+        lib.history_kinds(StoredKinds::ALL.with(StoredKind::Audio), 10, 0)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        media_of(&lib.favorites_kinds(StoredKinds::AUDIO, 10, 0).unwrap()),
+        [song]
+    );
+}
+
+#[test]
+fn scans_of_files_that_are_gone_are_pruned() {
+    let (dir, lib) = open_temp();
+    let here = dir.path().join("here.mp3");
+    std::fs::write(&here, b"x").unwrap();
+    let gone = dir.path().join("gone.mp3");
+    let mut a = entry(1, SONG);
+    a.path = here.clone();
+    let mut b = entry(2, SONG);
+    b.path = gone;
+    lib.upsert_audio_scans(&[a, b]).unwrap();
+    assert_eq!(lib.prune_audio_scans().unwrap(), 1);
+    let left = lib.songs(AudioScope::Both).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].path, here);
+}

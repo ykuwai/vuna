@@ -30,7 +30,7 @@ const OTHER_ALLOWED: &[&str] = &[
 const FORBIDDEN_LITERALS: &[&str] = &["\"mkv\"", "\"mp4\"", "\"m2ts\"", "\"m4v\"", "\"webm\""];
 
 /// The names that hold extension lists; only the table files may use them.
-const FORBIDDEN_NAMES: &[&str] = &["VIDEO_EXTENSIONS", "IMAGE_EXTENSIONS"];
+const FORBIDDEN_NAMES: &[&str] = &["VIDEO_EXTENSIONS", "IMAGE_EXTENSIONS", "AUDIO_EXTENSIONS"];
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
