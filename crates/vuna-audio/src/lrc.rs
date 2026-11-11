@@ -31,6 +31,8 @@ impl Lyrics {
 /// Reads lyrics text: LRC when any line has a time tag, plain text otherwise.
 pub fn parse(text: &str) -> Lyrics {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // Windows (`\r\n`) and old Mac (`\r`) line ends are lines too.
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut offset = 0.0;
     let mut timed: Vec<(f64, String)> = Vec::new();
     for raw in text.lines() {
@@ -42,7 +44,9 @@ pub fn parse(text: &str) -> Lyrics {
             if let Some(t) = time_of(tag) {
                 times.push(t);
             } else if let Some(value) = tag_value(tag, "offset") {
-                if let Ok(ms) = value.trim().parse::<f64>() {
+                if let Ok(ms) = value.trim().parse::<f64>()
+                    && ms.is_finite()
+                {
                     offset = ms / 1000.0;
                 }
             } else if !is_id_tag(tag) {
@@ -60,8 +64,7 @@ pub fn parse(text: &str) -> Lyrics {
         }
     }
     if timed.is_empty() {
-        let plain = text.replace("\r\n", "\n");
-        let plain = plain.trim();
+        let plain = text.trim();
         return Lyrics {
             synced: None,
             plain: (!plain.is_empty()).then(|| plain.to_owned()),
@@ -185,11 +188,23 @@ pub fn sidecar(audio: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The lyrics of the `.lrc` file next to `audio`, if there is one with any text. UTF-8 (with or
-/// without a byte order mark) and UTF-16 with a byte order mark are read; anything else is read
-/// as UTF-8 with the bad bytes replaced.
+/// The largest `.lrc` file read: lyrics are a few kilobytes, a bigger file is something else.
+pub const MAX_SIDECAR_BYTES: u64 = 1024 * 1024;
+
+/// The lyrics of the `.lrc` file next to `audio`, if there is one with any text and at most
+/// [`MAX_SIDECAR_BYTES`]. UTF-8 (with or without a byte order mark) and UTF-16 with a byte order
+/// mark are read; anything else is read as UTF-8 with the bad bytes replaced.
 pub fn read_sidecar(audio: &Path) -> Option<Lyrics> {
-    let bytes = std::fs::read(sidecar(audio)?).ok()?;
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(sidecar(audio)?)
+        .ok()?
+        .take(MAX_SIDECAR_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_SIDECAR_BYTES {
+        return None;
+    }
     let lyrics = parse(&decode(&bytes));
     (!lyrics.is_empty()).then_some(lyrics)
 }
@@ -264,6 +279,19 @@ mod tests {
         assert_eq!(lines(&l), [(0.0, "a"), (1.5, "b")]);
         let l = parse("[00:01.00]a\n[offset:-1000]");
         assert_eq!(lines(&l), [(2.0, "a")]);
+        // An offset that is no number is not used.
+        for bad in ["nan", "inf", "-inf", "infinity", "NaN"] {
+            let l = parse(&format!("[offset:{bad}]\n[00:01.00]a\n[00:02.00]b"));
+            assert_eq!(lines(&l), [(1.0, "a"), (2.0, "b")], "{bad}");
+        }
+    }
+
+    #[test]
+    fn every_kind_of_line_end_separates_lines() {
+        let l = parse("[00:01.00]a\r\n[00:02.00]b\r[00:03.00]c\n[00:04.00]d");
+        assert_eq!(lines(&l), [(1.0, "a"), (2.0, "b"), (3.0, "c"), (4.0, "d")]);
+        let l = parse("one\rtwo\r\nthree");
+        assert_eq!(l.plain.as_deref(), Some("one\ntwo\nthree"));
     }
 
     #[test]
@@ -342,5 +370,13 @@ mod tests {
         // An empty file is no lyrics.
         std::fs::write(tmp.path().join("c.lrc"), "").unwrap();
         assert_eq!(read_sidecar(&tmp.path().join("c.ogg")), None);
+        // A file too big to be lyrics is not read; one just at the limit is.
+        let mut big = b"[00:01.00]hi\n".to_vec();
+        big.resize(MAX_SIDECAR_BYTES as usize, b' ');
+        std::fs::write(tmp.path().join("d.lrc"), &big).unwrap();
+        assert!(read_sidecar(&tmp.path().join("d.mp3")).is_some());
+        big.push(b' ');
+        std::fs::write(tmp.path().join("d.lrc"), &big).unwrap();
+        assert_eq!(read_sidecar(&tmp.path().join("d.mp3")), None);
     }
 }

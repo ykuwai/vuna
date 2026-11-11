@@ -688,6 +688,8 @@ impl App {
                     if let Err(e) = lib.remove_saved_folder(&dir) {
                         tracing::warn!("remove_saved_folder: {e}");
                     }
+                    // Its songs leave the music library (the pass drops them first).
+                    crate::music::scan::request(lib.clone());
                     self.tree_expanded.remove(&dir);
                     self.refresh_history();
                 }

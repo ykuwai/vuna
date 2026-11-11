@@ -417,35 +417,143 @@ impl Library {
         })
     }
 
-    /// Drops the scans of files below one of `roots` that no longer exist. Only pass folders
-    /// that are there now: on macOS the files of an unplugged drive are not found either, and
-    /// their rows must stay until it is back. A file that cannot be inspected for another
-    /// reason is kept. Files are checked without holding the lock. Returns how many scans were
-    /// removed.
-    pub fn prune_audio_scans(&self, roots: &[PathBuf]) -> Result<usize> {
+    /// Drops the scans of files below one of `roots` that no longer exist. Files are checked
+    /// without holding the lock; `pace` is called before each one (to wait or slow down), and
+    /// `still_there(root)` says whether a root may be looked at, before its files are checked
+    /// and again just before their rows are deleted (a drive ejected meanwhile keeps them).
+    ///
+    /// A file counts as gone only when the nearest folder above it that exists (the root at
+    /// most) has something in it. An unplugged drive's songs are not found either, and the
+    /// folder it was mounted on is left empty (Linux) or goes (macOS): its rows must stay until
+    /// it is back. The price: a folder emptied on purpose keeps the rows of its last files until
+    /// the folder itself goes. A file that cannot be inspected for another reason is kept.
+    /// Returns how many scans were removed.
+    pub fn prune_audio_scans(
+        &self,
+        roots: &[PathBuf],
+        mut pace: impl FnMut(),
+        still_there: impl Fn(&Path) -> bool,
+    ) -> Result<usize> {
+        let paths = self.audio_scan_paths()?;
+        let mut taken = vec![false; paths.len()];
+        let mut gone: Vec<&String> = Vec::new();
+        // Whether a folder that exists has anything in it, by folder.
+        let mut filled: std::collections::HashMap<PathBuf, bool> = Default::default();
+        for root in roots {
+            if !still_there(root) || !has_entries(root) {
+                continue;
+            }
+            let root_db = dir_to_db(root);
+            let root_path = Path::new(root_db.trim_end_matches(['/', '\\']));
+            let mut found: Vec<&String> = Vec::new();
+            for (i, p) in paths.iter().enumerate() {
+                if taken[i] || !below(p, &root_db) {
+                    continue;
+                }
+                taken[i] = true;
+                pace();
+                let missing = matches!(
+                    std::fs::metadata(p),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound
+                );
+                if missing && nearest_folder_has_entries(Path::new(p), root_path, &mut filled) {
+                    found.push(p);
+                }
+            }
+            if !found.is_empty() && still_there(root) && has_entries(root) {
+                gone.extend(found);
+            }
+        }
+        self.delete_audio_scans(&gone)
+    }
+
+    /// Drops the scans of every file that lies below none of `roots` (the saved folders, as
+    /// saved and as resolved): what a folder removed from the sidebar held. Nothing is looked
+    /// at on the disk, so a drive's songs go too when its folder was removed. With no roots,
+    /// every scan goes. Returns how many were removed.
+    pub fn drop_audio_scans_outside(&self, roots: &[PathBuf]) -> Result<usize> {
         let roots: Vec<String> = roots.iter().map(|r| dir_to_db(r)).collect();
-        let below = |p: &str| {
-            roots.iter().any(|r| {
-                p.strip_prefix(r.trim_end_matches(['/', '\\']))
-                    .is_some_and(|rest| rest.starts_with(['/', '\\']))
-            })
-        };
-        let paths: Vec<String> = {
-            let conn = self.lock();
-            let mut stmt = conn.prepare("SELECT path FROM audio_scan").db()?;
-            query_rows(&mut stmt, [], |r| r.get(0))?
-        };
-        let gone: Vec<&String> = paths
+        let paths = self.audio_scan_paths()?;
+        let outside: Vec<&String> = paths
             .iter()
-            .filter(|p| below(p))
-            .filter(|p| matches!(std::fs::metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
+            .filter(|p| !roots.iter().any(|r| below(p, r)))
             .collect();
+        self.delete_audio_scans(&outside)
+    }
+
+    /// The `v1` ids of every scanned file (what the cover cache is keyed by), each once.
+    pub fn audio_scan_media(&self) -> Result<Vec<MediaId>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare("SELECT DISTINCT media FROM audio_scan ORDER BY media")
+            .db()?;
+        let ids: Vec<String> = query_rows(&mut stmt, [], |r| r.get(0))?;
+        ids.into_iter().map(parse_id).collect()
+    }
+
+    fn audio_scan_paths(&self) -> Result<Vec<String>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare("SELECT path FROM audio_scan").db()?;
+        query_rows(&mut stmt, [], |r| r.get(0))
+    }
+
+    fn delete_audio_scans(&self, paths: &[&String]) -> Result<usize> {
+        if paths.is_empty() {
+            return Ok(0);
+        }
         self.write(|tx| {
-            for p in &gone {
+            for p in paths {
                 tx.execute("DELETE FROM audio_scan WHERE path = ?1", [p])
                     .db()?;
             }
-            Ok(gone.len())
+            Ok(paths.len())
         })
     }
+}
+
+/// The stored path `p` lies below the stored folder `root` (on a separator).
+fn below(p: &str, root: &str) -> bool {
+    p.strip_prefix(root.trim_end_matches(['/', '\\']))
+        .is_some_and(|rest| rest.starts_with(['/', '\\']))
+}
+
+/// `dir` can be listed and holds at least one entry.
+fn has_entries(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some())
+}
+
+/// For the missing file `file` below `root`: whether the nearest folder above it that exists
+/// has anything in it (then the file was really removed). `false` when that folder cannot be
+/// inspected, or when nothing exists up to the root. Answers are kept by folder in `filled`.
+fn nearest_folder_has_entries(
+    file: &Path,
+    root: &Path,
+    filled: &mut std::collections::HashMap<PathBuf, bool>,
+) -> bool {
+    let mut missing: Vec<&Path> = Vec::new();
+    let mut dir = file.parent();
+    let verdict = loop {
+        let Some(d) = dir.filter(|d| d.starts_with(root)) else {
+            break false;
+        };
+        if let Some(known) = filled.get(d) {
+            break *known;
+        }
+        match std::fs::metadata(d) {
+            Ok(m) if m.is_dir() => {
+                let v = has_entries(d);
+                filled.insert(d.to_path_buf(), v);
+                break v;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(d);
+                dir = d.parent();
+            }
+            _ => break false,
+        }
+    };
+    for d in missing {
+        filled.insert(d.to_path_buf(), verdict);
+    }
+    verdict
 }

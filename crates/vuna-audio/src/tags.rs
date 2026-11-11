@@ -12,7 +12,7 @@
 
 use crate::{Error, Result, lrc};
 use lofty::config::{ParseOptions, ParsingMode};
-use lofty::file::{AudioFile, FileType, TaggedFileExt};
+use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::id3::v2::{FrameId, SynchronizedTextFrame, TimestampFormat};
 use lofty::picture::PictureType;
 use lofty::prelude::{Accessor, ItemKey};
@@ -63,12 +63,22 @@ pub struct AudioTags {
 /// Reads the tags of the audio file at `path`. The format is found from the content, not the
 /// name. Blocking I/O: never call it on the UI thread.
 pub fn read(path: &Path) -> Result<AudioTags> {
-    let file = Probe::open(path)
+    let probe = Probe::open(path)
         .map_err(|e| Error::Tags(e.to_string()))?
         .options(options())
-        .guess_file_type()?
-        .read()
-        .map_err(|e| Error::Tags(e.to_string()))?;
+        .guess_file_type()?;
+    // An MP3 is read as one, so the ID3v2 frames the generic tag leaves out (`SYLT`, `TXXX`)
+    // come from the same parse.
+    let (file, (synced, user)) = if probe.file_type() == Some(FileType::Mpeg) {
+        let mut reader = probe.into_inner();
+        let mpeg = lofty::mpeg::MpegFile::read_from(&mut reader, options())
+            .map_err(|e| Error::Tags(e.to_string()))?;
+        let lyrics = mpeg.id3v2().map(id3_lyrics).unwrap_or_default();
+        (TaggedFile::from(mpeg), lyrics)
+    } else {
+        let file = probe.read().map_err(|e| Error::Tags(e.to_string()))?;
+        (file, (None, None))
+    };
     let mut tags: Vec<&Tag> = Vec::new();
     if let Some(t) = file.primary_tag() {
         tags.push(t);
@@ -99,8 +109,7 @@ pub fn read(path: &Path) -> Result<AudioTags> {
         cover: cover_of(&tags),
     };
     let timed = |l: &Option<String>| l.as_deref().is_some_and(|l| lrc::parse(l).synced.is_some());
-    if !timed(&out.lyrics) && file.file_type() == FileType::Mpeg {
-        let (synced, user) = id3_lyrics(path);
+    if !timed(&out.lyrics) {
         out.lyrics = synced.or(out.lyrics).or(user);
     }
     Ok(out)
@@ -151,16 +160,8 @@ fn cover_of(tags: &[&Tag]) -> Option<Picture> {
 
 /// The lyrics of an MP3 that `lofty` keeps out of its generic tag: the `SYLT` lines in
 /// milliseconds as LRC text, and the text of a `TXXX` frame named `USLT`, `LYRICS` or
-/// `UNSYNCEDLYRICS`. The ID3v2 tag is read again on its own (the audio is not).
-fn id3_lyrics(path: &Path) -> (Option<String>, Option<String>) {
-    let Some(mpeg) = std::fs::File::open(path).ok().and_then(|mut f| {
-        lofty::mpeg::MpegFile::read_from(&mut f, options().read_properties(false)).ok()
-    }) else {
-        return (None, None);
-    };
-    let Some(id3) = mpeg.id3v2() else {
-        return (None, None);
-    };
+/// `UNSYNCEDLYRICS`.
+fn id3_lyrics(id3: &lofty::id3::v2::Id3v2Tag) -> (Option<String>, Option<String>) {
     let user = ["USLT", "LYRICS", "UNSYNCEDLYRICS"]
         .into_iter()
         .find_map(|d| clean(id3.get_user_text(d)));
