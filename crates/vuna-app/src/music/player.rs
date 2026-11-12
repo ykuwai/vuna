@@ -71,6 +71,8 @@ pub struct MusicPlayer {
     pub rng: RefCell<Option<Rng>>,
     /// The song's length, for what the seek line says under the pointer.
     pub duration: std::rc::Rc<Cell<f64>>,
+    /// Lyrics candidates for the song (`music::hunt`).
+    pub hunt: RefCell<super::hunt::Hunt>,
 }
 
 impl MusicPlayer {

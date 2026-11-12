@@ -42,6 +42,8 @@ struct Key {
     /// The song has lyrics: online ones arriving after the open fill the view again, as the
     /// same song (the picture's clock goes on).
     lyrics: bool,
+    /// Bumped by a pick among the candidates (or "None of these"): other lyrics, same song.
+    picks: u64,
     /// The chapters listed in place of lyrics (spoken audio without any), as their starts and
     /// names: mpv reads them after the open, and the user may add some.
     chapters: Vec<(f64, String)>,
@@ -101,6 +103,7 @@ impl NowPlayingState {
 
 /// A click on a synced line (or a chapter) plays from it; the skips of spoken audio skip.
 pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    super::hunt::wire(ui, app);
     let a = app.clone();
     ui.global::<NowPlaying>().on_skip(move |secs| {
         let Ok(app) = a.try_borrow() else {
@@ -148,6 +151,7 @@ pub fn sync(app: &App) {
         read,
         loading,
         lyrics,
+        picks: app.music.hunt.borrow().picks,
         // Not the chapters of the file before, while the player has not reported this one.
         chapters: if spoken && !lyrics && !loading && tab.state_is_current() {
             chapter_lines(tab, &ui.global::<crate::Strings>().get_chapter())

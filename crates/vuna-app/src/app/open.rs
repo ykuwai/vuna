@@ -424,7 +424,7 @@ impl App {
                 crate::music::online::submit(crate::music::online::Job {
                     tab,
                     path,
-                    query,
+                    ask: crate::music::online::Ask::Get(query),
                     sink: self.pending_lyrics.clone(),
                     wake: Box::new(move || notify::tick(&weak)),
                 });
@@ -433,15 +433,23 @@ impl App {
     }
 
     /// Puts lyrics found online into the tabs still playing their songs (with the setting still
-    /// on); the now-playing view sees them in this same sync.
+    /// on), and candidates found into the music player's list of them; the now-playing view sees
+    /// them in this same sync.
     pub(super) fn finish_lyrics(&mut self) {
-        let found: Vec<crate::music::online::Done> =
+        let answers: Vec<crate::music::online::Done> =
             std::mem::take(&mut *self.pending_lyrics.locked());
         // Found just before the setting was switched off: not shown.
         if !self.online_lyrics_enabled() {
             return;
         }
-        for done in found {
+        for answer in answers {
+            let done = match answer {
+                crate::music::online::Done::Lyrics(done) => done,
+                crate::music::online::Done::Candidates(c) => {
+                    self.music_candidates_found(c);
+                    continue;
+                }
+            };
             let Some(tab) = self.video_by_id_mut(done.tab) else {
                 continue;
             };

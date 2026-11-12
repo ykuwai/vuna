@@ -23,6 +23,7 @@ mod language;
 mod lineup;
 mod listshuffle;
 mod live;
+mod lyrics_hunt;
 mod memory;
 mod menu;
 mod mixes;
@@ -217,7 +218,8 @@ pub struct App {
     /// `None` if the database could not be opened; vuna then just doesn't remember things.
     pub(crate) library: Option<Arc<Library>>,
     pending_opens: Arc<Mutex<Vec<OpenReady>>>,
-    /// Lyrics found online for the songs of this window's tabs (`music::online`).
+    /// Lyrics and lyrics candidates found online for the songs of this window's tabs
+    /// (`music::online`, `music::hunt`).
     pending_lyrics: crate::music::online::Sink,
     /// Videos autoplay chose for tabs whose video ended, waiting for the UI thread.
     pending_autoplay: Arc<Mutex<Vec<autoplay::Next>>>,
@@ -761,6 +763,7 @@ impl App {
         let lists = (self.view.home_applied.get(), self.view.panel_sig.get());
         self.cast_sync();
         view::sync(self);
+        self.music_hunt_sync();
         crate::music::nowplaying::sync(self);
         crate::music::bar::sync(self);
         crate::music::page::sync(self);
