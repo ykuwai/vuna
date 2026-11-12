@@ -267,7 +267,10 @@ impl App {
                 }
             }
             (MenuAction::PlayNext | MenuAction::Queue, _) => {
-                if let Some(p) = path {
+                // A song goes to the music player's Up next, never to the videos' queue (D-083).
+                if let Some(p) = path.as_ref().filter(|p| super::super::is_audio_path(p)) {
+                    self.music_add(p);
+                } else if let Some(p) = path {
                     let next = action == MenuAction::PlayNext;
                     super::super::selection::queue_videos(
                         &mut self.queue,
