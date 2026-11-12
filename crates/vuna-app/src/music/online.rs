@@ -13,7 +13,8 @@
 //! typed by the user; what it finds is only offered, never applied by itself. With the setting
 //! off nothing is asked: no ask is made, one made before the switch is dropped by the worker,
 //! and lyrics found just before it are not shown. While a rate limit is waited out the asks
-//! wait in the queue (the latest of each tab, [`QUEUE_MAX`] at most) and go out after it.
+//! wait in the queue (the latest lookup and search of each tab, [`QUEUE_MAX`] at most) and go
+//! out after it.
 
 use super::track::{FoundLyrics, LyricsSource, Track};
 use crate::sync::MutexExt as _;
@@ -160,17 +161,25 @@ struct Queue {
 }
 
 impl Job {
-    fn same_tab(&self, other: &Job) -> bool {
-        self.tab == other.tab && Arc::ptr_eq(&self.sink, &other.sink)
+    /// Whether this ask makes `older`, still waiting, needless: an ask of the same tab about
+    /// another song (the tab moved on: skipping through songs asks only about the one it stopped
+    /// at), or of the same kind about the same song (a search typed again). A search of the song
+    /// leaves its lookup waiting (the open's `/api/get` during a rate limit).
+    fn supersedes(&self, older: &Job) -> bool {
+        let same_tab = self.tab == older.tab && Arc::ptr_eq(&self.sink, &older.sink);
+        let same_kind = matches!(
+            (&self.ask, &older.ask),
+            (Ask::Get(_), Ask::Get(_)) | (Ask::Search { .. }, Ask::Search { .. })
+        );
+        same_tab && (self.path != older.path || same_kind)
     }
 }
 
 impl Queue {
-    /// Adds `job`. An ask of the same tab still waiting is dropped: the tab has moved on to
-    /// another song, and skipping through songs asks only about the one it stopped at.
+    /// Adds `job`, dropping the asks still waiting that it makes needless ([`Job::supersedes`]).
     fn push(&self, job: Job) {
         let mut jobs = self.jobs.locked();
-        jobs.retain(|j| !j.same_tab(&job));
+        jobs.retain(|j| !job.supersedes(j));
         jobs.push_back(job);
         while jobs.len() > QUEUE_MAX {
             jobs.pop_front();
@@ -178,11 +187,11 @@ impl Queue {
         self.ready.notify_one();
     }
 
-    /// Puts back, first in line, an ask a rate limit stopped, unless its tab has asked again
-    /// meanwhile (or the queue is full).
+    /// Puts back, first in line, an ask a rate limit stopped, unless an ask made meanwhile makes
+    /// it needless (or the queue is full).
     fn put_back(&self, job: Job) {
         let mut jobs = self.jobs.locked();
-        if jobs.len() < QUEUE_MAX && !jobs.iter().any(|j| j.same_tab(&job)) {
+        if jobs.len() < QUEUE_MAX && !jobs.iter().any(|j| j.supersedes(&job)) {
             jobs.push_front(job);
         }
     }
@@ -409,9 +418,13 @@ mod tests {
     }
 
     fn with(tab: TabId, sink: &Sink, ask: Ask) -> Job {
+        at("/music/song.mp3", tab, sink, ask)
+    }
+
+    fn at(path: &str, tab: TabId, sink: &Sink, ask: Ask) -> Job {
         Job {
             tab,
-            path: PathBuf::from("/music/song.mp3"),
+            path: PathBuf::from(path),
             ask,
             sink: sink.clone(),
             wake: Box::new(|| {}),
@@ -515,6 +528,37 @@ mod tests {
         assert_eq!(next.tab, 1);
         assert!(Arc::ptr_eq(&next.sink, &a));
         assert!(Arc::ptr_eq(&queue.pop(None).sink, &b));
+    }
+
+    #[test]
+    fn a_search_leaves_the_lookup_of_the_song_waiting() {
+        let sink = Sink::default();
+        let queue = Queue::default();
+        let search = || Ask::Search {
+            get: None,
+            search: search("Artist Song"),
+        };
+        // The open's lookup waits out a rate limit; the user searches meanwhile.
+        queue.push(job(1, &sink));
+        queue.push(with(1, &sink, search()));
+        assert_eq!(queue.len(), 2);
+        assert!(matches!(queue.pop(None).ask, Ask::Get(_)));
+        assert!(matches!(queue.pop(None).ask, Ask::Search { .. }));
+        // A search typed again replaces the one waiting; the lookup stays.
+        queue.push(job(1, &sink));
+        queue.push(with(1, &sink, search()));
+        queue.push(with(1, &sink, search()));
+        assert_eq!(queue.len(), 2);
+        // A lookup stopped by the rate limit is put back while the search waits.
+        let get = queue.pop(None);
+        queue.put_back(get);
+        assert_eq!(queue.len(), 2);
+        // Another song in the tab: both asks about the old one go.
+        queue.push(at("/music/other.mp3", 1, &sink, search()));
+        assert_eq!(queue.len(), 1);
+        queue.put_back(job(1, &sink));
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue.pop(None).path, PathBuf::from("/music/other.mp3"));
     }
 
     #[test]
