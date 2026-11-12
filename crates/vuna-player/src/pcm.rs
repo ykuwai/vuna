@@ -118,6 +118,48 @@ impl PcmReader {
     }
 }
 
+/// How old a piece of another process must be before [`sweep`] takes it: a reader's piece lives
+/// a few seconds ([`PIECE_TIMEOUT`] at most), so one this old is no live reader's.
+const LEFTOVER_AGE: Duration = Duration::from_secs(60);
+
+/// The name of the pieces' files: `piece-<pid>-<n>.pcm`.
+fn piece_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("piece-")?.strip_suffix(".pcm")?;
+    let (pid, n) = rest.split_once('-')?;
+    n.parse::<u64>().ok()?;
+    pid.parse().ok()
+}
+
+/// Deletes the pieces in `dir` that readers of other processes left there (a crash leaves its
+/// last piece behind), once they are a minute old. Returns how many went. Files of other names
+/// are left alone.
+pub fn sweep(dir: &Path) -> usize {
+    sweep_at(dir, std::process::id(), std::time::SystemTime::now())
+}
+
+fn sweep_at(dir: &Path, own: u32, now: std::time::SystemTime) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut gone = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(piece_pid) else {
+            continue;
+        };
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age >= LEFTOVER_AGE);
+        if pid != own && old && std::fs::remove_file(entry.path()).is_ok() {
+            gone += 1;
+        }
+    }
+    gone
+}
+
 impl Drop for PcmReader {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.out);
@@ -165,6 +207,42 @@ mod tests {
             .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
             .count();
         ups as f64 * f64::from(rate) / samples.len() as f64
+    }
+
+    #[test]
+    fn pieces_other_processes_left_are_swept_once_old() {
+        let tmp = tempfile::tempdir().unwrap();
+        let own = std::process::id();
+        let other = own.wrapping_add(1);
+        let now = std::time::SystemTime::now();
+        let touch = |name: &str, age: u64| {
+            let p = tmp.path().join(name);
+            std::fs::write(&p, b"x").unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(now - Duration::from_secs(age)).unwrap();
+        };
+        touch(&format!("piece-{other}-0.pcm"), 3600);
+        touch(&format!("piece-{other}-1.pcm"), 5);
+        touch(&format!("piece-{own}-0.pcm"), 3600);
+        touch("notes.pcm", 3600);
+        touch(&format!("piece-{other}-x.pcm"), 3600);
+        assert_eq!(sweep_at(tmp.path(), own, now), 1);
+        let mut left: Vec<String> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let mut want = vec![
+            format!("piece-{other}-1.pcm"),
+            format!("piece-{own}-0.pcm"),
+            "notes.pcm".to_owned(),
+            format!("piece-{other}-x.pcm"),
+        ];
+        want.sort();
+        assert_eq!(left, want);
+        // A folder that is not there.
+        assert_eq!(sweep(&tmp.path().join("none")), 0);
     }
 
     #[test]
