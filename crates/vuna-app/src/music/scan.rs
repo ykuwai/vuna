@@ -19,6 +19,9 @@
 //! The walk pauses a little after each folder and each file it reads, and waits while a video
 //! plays. Files and folders whose names are not UTF-8 are left out (the library keeps paths as
 //! text).
+//!
+//! Between passes, the same thread reads what the file watcher saw change in the sidebar
+//! folders ([`super::live`]), with the same reading code; a pass that is asked for goes first.
 
 use crate::folder::{MediaKind, canonical, file_name, media_tree::is_system_folder, outermost};
 use std::collections::{HashMap, VecDeque};
@@ -43,6 +46,9 @@ const DIR_PAUSE: Duration = Duration::from_millis(2);
 const FILE_PAUSE: Duration = Duration::from_millis(5);
 /// The prune waits [`DIR_PAUSE`] after this many files looked at.
 const PRUNE_STATS_PER_PAUSE: usize = 32;
+/// The longest sleep while the watcher's paths are not due yet: a pass asked for meanwhile
+/// starts after this at most.
+const LIVE_NAP: Duration = Duration::from_millis(500);
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static AGAIN: AtomicBool = AtomicBool::new(false);
@@ -75,6 +81,12 @@ impl Drop for ClearOnPanic {
 /// is done. Returns at once.
 pub fn request(lib: Arc<Library>) {
     AGAIN.store(true, Ordering::SeqCst);
+    wake(lib);
+}
+
+/// Starts the scan's thread if it is not running, for the paths the file watcher noted
+/// ([`super::live`]); a running one takes them when it is done. Returns at once.
+pub fn wake(lib: Arc<Library>) {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -85,15 +97,35 @@ pub fn request(lib: Arc<Library>) {
             tracing::debug!("the music scan keeps its priority: {e:?}");
         }
         loop {
-            while AGAIN.swap(false, Ordering::SeqCst) {
-                if crate::crashlog::caught(AssertUnwindSafe(|| run_pass(&lib))).is_err() {
-                    tracing::warn!("a music scan pass panicked; the next request starts again");
+            loop {
+                if AGAIN.swap(false, Ordering::SeqCst) {
+                    if crate::crashlog::caught(AssertUnwindSafe(|| run_pass(&lib))).is_err() {
+                        tracing::warn!("a music scan pass panicked; the next request starts again");
+                    }
+                    continue;
+                }
+                match super::live::next(std::time::Instant::now()) {
+                    super::live::Next::Idle => break,
+                    // Until the watcher's paths are due (a pass asked for meanwhile goes first).
+                    super::live::Next::Wait(wait) => std::thread::sleep(wait.min(LIVE_NAP)),
+                    super::live::Next::Run(super::live::Taken::Everything) => {
+                        AGAIN.store(true, Ordering::SeqCst);
+                    }
+                    super::live::Next::Run(super::live::Taken::Paths(paths)) => {
+                        let ran = crate::crashlog::caught(AssertUnwindSafe(|| {
+                            super::live::run(&lib, paths)
+                        }));
+                        if ran.is_err() {
+                            tracing::warn!("reading the watched changes into the music panicked");
+                        }
+                    }
                 }
             }
             RUNNING.store(false, Ordering::SeqCst);
-            // A request that came between the last check and the store above found the flag
-            // still set and left: take it here.
-            if !AGAIN.load(Ordering::SeqCst) || RUNNING.swap(true, Ordering::SeqCst) {
+            // A request (or a path) that came between the last check and the store above found
+            // the flag still set and left: take it here.
+            let more = AGAIN.load(Ordering::SeqCst) || super::live::has_pending();
+            if !more || RUNNING.swap(true, Ordering::SeqCst) {
                 break;
             }
         }
@@ -265,7 +297,7 @@ impl Options {
 }
 
 /// What a pass did.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     /// Audio files found.
     pub files: usize,
@@ -365,15 +397,15 @@ pub fn scan_roots(
                     tracing::debug!("music scan skips {:?}: not UTF-8", entry.path());
                     continue;
                 };
-                if name.starts_with('.') {
-                    continue;
-                }
                 let Ok(kind) = entry.file_type() else {
                     continue;
                 };
+                if left_out(name, kind.is_dir()) {
+                    continue;
+                }
                 let path = entry.path();
                 if kind.is_dir() {
-                    if depth < MAX_DEPTH && !is_system_folder(name) {
+                    if depth < MAX_DEPTH {
                         queue.push_back((path, depth + 1));
                     }
                 } else if kind.is_file() && MediaKind::of(&path) == Some(MediaKind::Audio) {
@@ -414,6 +446,93 @@ pub fn scan_roots(
     }
     batch.flush();
     stats
+}
+
+/// Whether the walk leaves out an entry of this name: hidden, or a system folder.
+fn left_out(name: &str, is_dir: bool) -> bool {
+    name.starts_with('.') || (is_dir && is_system_folder(name))
+}
+
+/// Whether the walk from `root` reaches `path` (a folder when `is_dir`): every name below the
+/// root UTF-8 and not left out, and no deeper than the walk goes.
+pub fn walked(path: &Path, root: &Path, is_dir: bool) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return false;
+    };
+    let names: Vec<&std::ffi::OsStr> = rel.iter().collect();
+    // The walk lists folders down to MAX_DEPTH below the root, and the files in them.
+    let deepest = if is_dir { MAX_DEPTH } else { MAX_DEPTH + 1 };
+    if names.len() > deepest {
+        return false;
+    }
+    names.iter().enumerate().all(|(i, name)| {
+        let last = i + 1 == names.len();
+        name.to_str()
+            .is_some_and(|name| !left_out(name, !last || is_dir))
+    })
+}
+
+/// Reads the audio files `files` that have no valid row (each with how many times it was read
+/// again before, see [`super::live`]), as [`scan_roots`] reads the files it finds. A file whose
+/// size or modification time changed while it was read (a copy still going on) gets no row:
+/// it is handed back, with its count. Returns what was done, the files written, and those.
+/// Blocking: a worker thread.
+pub fn scan_files(
+    lib: &Library,
+    files: &[(PathBuf, u32)],
+    allowed: impl Fn(&Path) -> bool,
+    covers: Option<&Path>,
+    opts: &Options,
+) -> (Stats, Vec<PathBuf>, Vec<(PathBuf, u32)>) {
+    let mut stats = Stats::default();
+    let mut written = Vec::new();
+    let mut changing = Vec::new();
+    let mut batch = Batch {
+        lib,
+        rows: Vec::with_capacity(BATCH),
+    };
+    let look = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| (m.len(), vuna_library::mtime_ns(&m)))
+    };
+    for (path, rereads) in files {
+        wait_while_playing();
+        if crate::volumes::is_released(path) || !allowed(path) {
+            continue;
+        }
+        let Some((size, mtime_ns)) = look(path) else {
+            continue;
+        };
+        stats.files += 1;
+        if lib
+            .audio_scan(path, size, mtime_ns)
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            continue;
+        }
+        let file = Found {
+            path: path.clone(),
+            size,
+            mtime_ns,
+        };
+        let Some(entry) = read_file(&file, covers, opts.read_tags) else {
+            continue;
+        };
+        if look(path) != Some((size, mtime_ns)) {
+            changing.push((path.clone(), *rereads));
+        } else {
+            stats.read += 1;
+            batch.push(entry);
+            written.push(path.clone());
+        }
+        opts.pause(opts.file_pause);
+    }
+    batch.flush();
+    (stats, written, changing)
 }
 
 /// The row for one file, its cover saved to `covers` on the way. `None` when the file cannot
@@ -571,6 +690,34 @@ mod tests {
         FLAG.store(true, Ordering::SeqCst);
         drop(ClearOnPanic(&FLAG));
         assert!(FLAG.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_path_is_walked_when_the_walk_from_its_root_would_reach_it() {
+        let root = Path::new("/m");
+        assert!(walked(Path::new("/m/a.mp3"), root, false));
+        assert!(walked(Path::new("/m/Album/CD1/a.mp3"), root, false));
+        assert!(walked(Path::new("/m/Album"), root, true));
+        // Hidden names and system folders are left out; a file may be named like one.
+        assert!(!walked(Path::new("/m/._a.mp3"), root, false));
+        assert!(!walked(Path::new("/m/.trash/a.mp3"), root, false));
+        assert!(!walked(Path::new("/m/@eaDir/a.mp3"), root, false));
+        assert!(!walked(Path::new("/m/@eaDir"), root, true));
+        assert!(walked(Path::new("/m/Album/@eaDir"), root, false));
+        // Outside the root.
+        assert!(!walked(Path::new("/other/a.mp3"), root, false));
+        // As deep as the walk goes, and no deeper.
+        let deep = |n: usize| {
+            let mut p = root.to_path_buf();
+            for _ in 0..n {
+                p.push("d");
+            }
+            p
+        };
+        assert!(walked(&deep(MAX_DEPTH), root, true));
+        assert!(!walked(&deep(MAX_DEPTH + 1), root, true));
+        assert!(walked(&deep(MAX_DEPTH).join("a.mp3"), root, false));
+        assert!(!walked(&deep(MAX_DEPTH + 1).join("a.mp3"), root, false));
     }
 
     #[test]
