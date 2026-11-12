@@ -44,5 +44,6 @@ jobs:
         run: cargo xtask dist
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 1
           name: vuna-Windows
           path: dist
