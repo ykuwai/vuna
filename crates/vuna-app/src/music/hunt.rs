@@ -258,6 +258,7 @@ mod tests {
             lyrics: None,
             lyrics_declined: false,
             name_guess: from_file_name(file),
+            heard: true,
             mood: Mood::from_tags("", "", "", "", None, false),
         }
     }
@@ -311,6 +312,26 @@ mod tests {
         declined.lyrics_declined = true;
         assert_eq!(declined.auto_search(), None);
         assert!(!declined.wants_online_lyrics());
+        // Not listened to yet (it may be a renamed voice memo): its name is not sent, but a
+        // song tagged with a title and an artist is searched by them.
+        let mut unheard = track("Call with Dr Sato.m4a", None, None);
+        unheard.heard = false;
+        assert_eq!(unheard.auto_search(), None);
+        let mut tagged = track("x.m4a", Some("Yellow"), Some("Coldplay"));
+        tagged.heard = false;
+        assert!(tagged.auto_search().is_some());
+    }
+
+    #[test]
+    fn songs_and_artists_named_by_a_number_are_still_looked_up() {
+        let t = track("01 1979.mp3", Some("1979"), Some("The Smashing Pumpkins"));
+        assert!(t.wants_online_lyrics());
+        assert_eq!(t.lyrics_query().unwrap().title, "1979");
+        let t = track("x.mp3", Some("Down"), Some("311"));
+        assert!(t.wants_online_lyrics());
+        assert_eq!(t.lyrics_query().unwrap().artist, "311");
+        let t = track("x.mp3", Some("Zoom"), Some("Fat Larry's Band"));
+        assert!(t.wants_online_lyrics());
     }
 
     #[test]

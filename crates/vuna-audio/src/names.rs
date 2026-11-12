@@ -183,8 +183,10 @@ fn letter_weight(s: &str) -> usize {
         .sum()
 }
 
-/// Tags that name nothing: "Unknown Artist", "<unknown>", "不明なアーティスト", "Track 01". A
-/// song tagged so is searched as if the tag were missing.
+/// Tags that name nothing: "Unknown Artist", "<unknown>", "不明なアーティスト", and a numbering
+/// word with a number ("Track 01", "トラック1"). A song tagged so is searched as if the tag were
+/// missing. A tag that is a number alone ("1979", "22", "311") is a real name: songs and
+/// artists are called so.
 pub fn is_placeholder(tag: &str) -> bool {
     let t = fold_width(tag).trim().to_lowercase();
     const NAMES: &[&str] = &[
@@ -201,8 +203,17 @@ pub fn is_placeholder(tag: &str) -> bool {
         "不明なアーティスト",
         "不明なアルバム",
         "不明なタイトル",
+        "名称未設定",
     ];
-    NAMES.contains(&t.as_str()) || is_machine_name(&t)
+    if t.is_empty() || NAMES.contains(&t.as_str()) {
+        return true;
+    }
+    ["audio track", "track", "トラック"].iter().any(|word| {
+        t.strip_prefix(word).is_some_and(|rest| {
+            let rest = rest.trim_start_matches([' ', '-', '_', '#', '.']);
+            !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+        })
+    })
 }
 
 /// Words that make a bracket group noise wherever they are in it ("(Official Video)", "[MV]",
@@ -842,7 +853,22 @@ mod tests {
         ] {
             assert!(is_placeholder(tag), "{tag}");
         }
-        for tag in ["Coldplay", "YOASOBI", "米津玄師", "Yellow"] {
+        // Numbers and short words are real names of songs and artists.
+        for tag in [
+            "Coldplay",
+            "YOASOBI",
+            "米津玄師",
+            "Yellow",
+            "1979",
+            "22",
+            "311",
+            "7",
+            "1/2",
+            "Zoom",
+            "Voice",
+            "Track and Field",
+            "雪",
+        ] {
             assert!(!is_placeholder(tag), "{tag}");
         }
     }

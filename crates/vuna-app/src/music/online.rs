@@ -395,6 +395,7 @@ mod tests {
             lyrics: None,
             lyrics_declined: false,
             name_guess: vuna_audio::names::from_file_name("song.mp3"),
+            heard: true,
             mood: Mood::from_tags("Song", "Artist", "Album", "", None, false),
         }
     }

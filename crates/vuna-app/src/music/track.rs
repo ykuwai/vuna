@@ -120,6 +120,9 @@ pub struct Track {
     pub lyrics_declined: bool,
     /// What the file's name says the song is (for a search when the tags do not say).
     pub name_guess: Guess,
+    /// The music scan has listened to the file (or its tags settled what it is): a file not
+    /// yet known not to be speech (a renamed voice memo) is not searched for by its name.
+    pub heard: bool,
     /// The generated picture's look, when there is no cover.
     pub mood: Mood,
 }
@@ -183,6 +186,9 @@ impl Track {
         }
         if let (Some(title), Some(artist)) = (self.named_title(), self.named_artist()) {
             return Search::fields(title, artist, self.duration);
+        }
+        if !self.heard {
+            return None;
         }
         Search::text(&self.search_words()?, self.duration)
     }
@@ -258,6 +264,9 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
         (Some(lib), Some(media)) => lib.audio_of(media).ok().flatten(),
         _ => None,
     };
+    let heard = scanned
+        .as_ref()
+        .is_some_and(|row| row.meta.content.is_some());
     let (title, artist, group, album, genre, year, spoken, lyrics_text, duration) = match scanned {
         Some(row) => {
             let m = row.meta;
@@ -324,6 +333,7 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
         lyrics,
         lyrics_declined,
         name_guess,
+        heard,
         title,
         artist,
         album,
