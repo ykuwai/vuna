@@ -77,6 +77,11 @@ pub fn is_excluded(path: &Path, roots: &[PathBuf]) -> bool {
     })
 }
 
+/// Whether `path` is named like an audio file (a song, a podcast, an audiobook).
+fn is_audio(path: &Path) -> bool {
+    crate::folder::MediaKind::of(path) == Some(crate::folder::MediaKind::Audio)
+}
+
 /// Sorts one event. `is_media` says whether a file name is one the search index lists (by name
 /// only, no file access); `roots` are the watched folders (see [`is_excluded`]).
 pub fn classify(event: &Event, is_media: &dyn Fn(&Path) -> bool, roots: &[PathBuf]) -> Verdict {
@@ -106,10 +111,18 @@ pub fn classify(event: &Event, is_media: &dyn Fn(&Path) -> bool, roots: &[PathBu
                 take(p, Hint::Finished, true);
             }
         }
-        // Opens, reads, attribute changes and writes in the middle of a file change nothing
-        // that is listed; a file that is growing is looked at again by the size check.
-        EventKind::Access(_) | EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_)) => {
+        // A song written over where it is (its tags edited, or a copy over it) is read into
+        // the music library again: macOS and Windows never say that a file was closed after
+        // writing, so the write itself is the only sign. It is looked at once the size check
+        // says it is still.
+        EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any) => {
+            for p in event.paths.iter().filter(|p| is_audio(p)) {
+                take(p, Hint::Touched, true);
+            }
         }
+        // Opens, reads, attribute changes and writes in the middle of other files change
+        // nothing that is listed; a file that is growing is looked at again by the size check.
+        EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(_)) => {}
         EventKind::Modify(ModifyKind::Name(mode)) => match (mode, event.paths.as_slice()) {
             (RenameMode::From, paths) => {
                 for p in paths {
@@ -300,6 +313,38 @@ mod tests {
             &["/data/Videos/song.mp3.part"],
         );
         assert_eq!(classify(&part, &on, &roots()), Verdict::Ignore);
+    }
+
+    #[test]
+    fn a_song_written_over_in_place_is_looked_at_again_and_a_video_is_not() {
+        // macOS and Windows say nothing when a file is closed after writing: a song whose tags
+        // were edited where it is would never be read again.
+        let on = super::super::watcher::Settings::default().is_media;
+        for kind in [
+            EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+            EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+            EventKind::Modify(ModifyKind::Any),
+        ] {
+            let song = ev(kind, &["/data/Videos/song.mp3"]);
+            assert_eq!(
+                classify(&song, &on, &roots()),
+                Verdict::Paths(vec![("/data/Videos/song.mp3".into(), Hint::Touched)])
+            );
+            // Videos and photos still wait for a close, a rename or the size check.
+            let video = ev(kind, &["/data/Videos/a.mp4"]);
+            assert_eq!(classify(&video, &on, &roots()), Verdict::Ignore);
+            // Nor a song still being written under a partial name, or in a hidden folder.
+            let part = ev(kind, &["/data/Videos/song.mp3.part"]);
+            assert_eq!(classify(&part, &on, &roots()), Verdict::Ignore);
+            let hidden = ev(kind, &["/data/Videos/.cache/song.mp3"]);
+            assert_eq!(classify(&hidden, &on, &roots()), Verdict::Ignore);
+        }
+        // Attribute changes stay noise.
+        let attrs = ev(
+            EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)),
+            &["/data/Videos/song.mp3"],
+        );
+        assert_eq!(classify(&attrs, &on, &roots()), Verdict::Ignore);
     }
 
     #[test]
