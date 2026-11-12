@@ -232,6 +232,15 @@ pub(super) fn map_streams(
         *i += 1;
     };
     for sp in ordered_streams(plan) {
+        // A song's cover goes only where the format can hold one.
+        let cover = index
+            .streams
+            .iter()
+            .find(|s| s.index == sp.stream)
+            .is_some_and(|s| s.attached_pic);
+        if cover && !container.takes_cover() {
+            continue;
+        }
         if mix_due && sp.kind != StreamKind::Video {
             map_mix(args, &mut i);
             mix_due = false;
@@ -288,7 +297,10 @@ pub(super) fn output_options(args: &mut Vec<OsString>, options: &crate::backend:
 
 /// Container options and the output file.
 pub(super) fn finish(args: &mut Vec<OsString>, container: &Container, out: &Path) {
-    if container.mp4_like {
+    if container.mp4_like && container.audio {
+        // A song's title, artist, album and cover stay iTunes tags, which players read.
+        push(args, &["-movflags", "+faststart"]);
+    } else if container.mp4_like {
         push(args, &["-movflags", "+faststart+use_metadata_tags"]);
     }
     if container.m2ts {
@@ -596,7 +608,11 @@ fn exact_graph(
                     .map_or(String::new(), |d| format!(",fps={}", graph::num(1.0 / d)));
                 format!(",setpts=PTS/{}{fps}", graph::num(k.speed))
             };
-            let _ = write!(g, "[{from}]{}{sped}[{name}t{i}];", graph::trim(is_audio, a, b));
+            let _ = write!(
+                g,
+                "[{from}]{}{sped}[{name}t{i}];",
+                graph::trim(is_audio, a, b)
+            );
         }
     }
     // A tail: the joined picture is padded, the mixed sound gets its last cut (`a<k>t<n>`).
@@ -631,7 +647,11 @@ fn exact_graph(
             .collect();
         let outs: Vec<(String, String)> = (0..audio.len())
             .map(|k| {
-                let out = if tailed(k) { format!("a{k}body") } else { format!("a{k}") };
+                let out = if tailed(k) {
+                    format!("a{k}body")
+                } else {
+                    format!("a{k}")
+                };
                 (format!("a{k}"), out)
             })
             .collect();
@@ -724,7 +744,17 @@ pub(super) fn exact_args(
         graph.push_str(&format!(";[v]scale=-2:{h}:flags=lanczos[vscaled]"));
     }
     push(&mut args, &["-filter_complex", &graph]);
-    push(&mut args, &["-map", if scaled_to.is_some() { "[vscaled]" } else { "[v]" }]);
+    push(
+        &mut args,
+        &[
+            "-map",
+            if scaled_to.is_some() {
+                "[vscaled]"
+            } else {
+                "[v]"
+            },
+        ],
+    );
     for k in 0..audio_count {
         push(&mut args, &["-map", &format!("[a{k}]")]);
     }
@@ -738,12 +768,26 @@ pub(super) fn exact_args(
     match encoder {
         VideoEncoder::X264 => push(
             &mut args,
-            &["-c:v", "libx264", "-preset", "medium", "-crf", &(18 + quality.crf_offset()).to_string()],
+            &[
+                "-c:v",
+                "libx264",
+                "-preset",
+                "medium",
+                "-crf",
+                &(18 + quality.crf_offset()).to_string(),
+            ],
         ),
         VideoEncoder::X265 => {
             push(
                 &mut args,
-                &["-c:v", "libx265", "-preset", "medium", "-crf", &(20 + quality.crf_offset()).to_string()],
+                &[
+                    "-c:v",
+                    "libx265",
+                    "-preset",
+                    "medium",
+                    "-crf",
+                    &(20 + quality.crf_offset()).to_string(),
+                ],
             );
             if container.mp4_like {
                 push(&mut args, &["-tag:v", "hvc1"]);
@@ -751,7 +795,14 @@ pub(super) fn exact_args(
         }
         VideoEncoder::Vp9 => push(
             &mut args,
-            &["-c:v", "libvpx-vp9", "-crf", &(30 + quality.crf_offset()).to_string(), "-b:v", "0"],
+            &[
+                "-c:v",
+                "libvpx-vp9",
+                "-crf",
+                &(30 + quality.crf_offset()).to_string(),
+                "-b:v",
+                "0",
+            ],
         ),
         VideoEncoder::VideoToolbox => push(
             &mut args,

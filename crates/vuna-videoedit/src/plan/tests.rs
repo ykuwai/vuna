@@ -680,9 +680,13 @@ fn errors_and_normalisation() {
         Err(PlanError::TooManySegments { max: 3 })
     );
     assert!(plan(&ix, &many[..3], &o3).is_ok());
-    // No video, no key frame.
+    // No video, no key frame. Sound only is cut by its sound (`plan/audio_only.rs`); with
+    // neither, there is nothing to cut by.
     let mut no_video = ix.clone();
     no_video.streams[0].kind = Some(StreamKind::Audio);
+    assert!(plan(&no_video, &[(1.0, 2.0)], &o).is_ok_and(|p| p.audio_only));
+    no_video.streams[0].kind = Some(StreamKind::Subtitle);
+    no_video.streams[1].kind = Some(StreamKind::Subtitle);
     assert_eq!(plan(&no_video, &[(1.0, 2.0)], &o), Err(PlanError::NoVideo));
     let mut no_key = ix.clone();
     no_key.packets[0].iter_mut().for_each(|p| p.key = false);

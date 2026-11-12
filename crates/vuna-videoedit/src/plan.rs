@@ -411,6 +411,10 @@ pub struct ExportPlan {
     /// is a plain cut). Empty without a transition.
     #[serde(default)]
     pub joins: Vec<Option<crate::transition::Join>>,
+    /// A file of sound only, cut by its first audio stream (`plan/audio_only.rs`): no picture
+    /// is promised, and the length is the sound's.
+    #[serde(default)]
+    pub audio_only: bool,
 }
 
 /// Plans an export of `keep` (media seconds, sorted, not overlapping; adjacent ranges are merged
@@ -1187,7 +1191,11 @@ fn plan_impl(
         Some(t) if precision == Precision::Exact && ranges.len() > 1 => {
             // The joins are those between the kept parts; the edges of speed parts inside one are
             // plain cuts of the same shot.
-            let part_of = |sub: &(f64, f64, f64)| ranges.iter().position(|r| sub.0 >= r.0 - 1e-9 && sub.1 <= r.1 + 1e-9);
+            let part_of = |sub: &(f64, f64, f64)| {
+                ranges
+                    .iter()
+                    .position(|r| sub.0 >= r.0 - 1e-9 && sub.1 <= r.1 + 1e-9)
+            };
             let mut lens = vec![0.0; ranges.len()];
             for sub in &exact_ranges {
                 if let Some(p) = part_of(sub) {
@@ -1245,7 +1253,10 @@ fn plan_impl(
             },
         });
     }
-    for p in subtitle_positions(index, options).into_iter().filter(|_| !sped) {
+    for p in subtitle_positions(index, options)
+        .into_iter()
+        .filter(|_| !sped)
+    {
         streams.push(StreamPlan {
             stream: index.streams[p].index,
             kind: StreamKind::Subtitle,
@@ -1405,6 +1416,8 @@ fn identity_ranges(index: &MediaIndex, pos: usize) -> Vec<PacketRange> {
     }]
 }
 
+mod audio_only;
+pub use audio_only::is_audio_only;
 mod masks;
 pub use masks::plan_with_masks;
 mod tail;

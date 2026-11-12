@@ -20,6 +20,20 @@ pub struct Container {
     pub mp4_like: bool,
     /// MPEG-TS with 192 byte packets (`.m2ts`, `.mts`).
     pub m2ts: bool,
+    /// A file of sound only (`.mp3`, `.m4a`, `.flac` ...): an MP4 one keeps the iTunes tags
+    /// players read, not Apple's metadata keys.
+    pub audio: bool,
+}
+
+impl Container {
+    /// Whether a cover picture (a stream with the `attached_pic` disposition) can be written.
+    /// Ogg, Opus, WAV and ADTS cannot hold one as a stream.
+    pub fn takes_cover(&self) -> bool {
+        matches!(
+            self.muxer,
+            "mp3" | "flac" | "mp4" | "mov" | "ipod" | "matroska"
+        )
+    }
 }
 
 /// The container for a source with this extension and ffprobe `format_name`. The source's
@@ -44,6 +58,17 @@ pub fn container_for(source: &Path, format_name: &str) -> Container {
         "flv" => ("flv", false, false, true),
         "wmv" | "asf" => ("asf", false, false, true),
         "mod" | "tod" | "mpg" | "mpeg" | "vob" | "m2p" | "ps" => ("matroska", false, false, false),
+        // Sound only: written in the source's own format, under its own extension.
+        "mp3" => ("mp3", false, false, true),
+        "m4a" | "m4b" => ("mp4", true, false, true),
+        "aac" => ("adts", false, false, true),
+        "flac" => ("flac", false, false, true),
+        "wav" => ("wav", false, false, true),
+        "ogg" | "oga" => ("ogg", false, false, true),
+        "opus" => ("opus", false, false, true),
+        "aif" | "aiff" => ("aiff", false, false, true),
+        "wma" => ("asf", false, false, true),
+        "mka" => ("matroska", false, false, true),
         _ => {
             // An unknown extension: the probed format name decides the few clear cases.
             match format_name.split(',').next().unwrap_or("") {
@@ -65,11 +90,28 @@ pub fn container_for(source: &Path, format_name: &str) -> Container {
         }
         .to_string()
     };
+    let audio = matches!(
+        lower.as_str(),
+        "mp3"
+            | "m4a"
+            | "m4b"
+            | "aac"
+            | "flac"
+            | "wav"
+            | "ogg"
+            | "oga"
+            | "opus"
+            | "aif"
+            | "aiff"
+            | "wma"
+            | "mka"
+    );
     Container {
         extension,
         muxer,
         mp4_like,
         m2ts,
+        audio,
     }
 }
 
@@ -152,6 +194,38 @@ mod tests {
         assert_eq!(c("a.flv", ""), ("flv".into(), "flv", false, false));
         assert_eq!(c("a.wmv", ""), ("wmv".into(), "asf", false, false));
         assert_eq!(c("a.asf", ""), ("asf".into(), "asf", false, false));
+    }
+
+    #[test]
+    fn sound_files_keep_their_format() {
+        for (name, ext, muxer, mp4) in [
+            ("a.mp3", "mp3", "mp3", false),
+            ("a.M4A", "M4A", "mp4", true),
+            ("a.m4b", "m4b", "mp4", true),
+            ("a.aac", "aac", "adts", false),
+            ("a.flac", "flac", "flac", false),
+            ("a.wav", "wav", "wav", false),
+            ("a.ogg", "ogg", "ogg", false),
+            ("a.oga", "oga", "ogg", false),
+            ("a.opus", "opus", "opus", false),
+            ("a.aiff", "aiff", "aiff", false),
+            ("a.aif", "aif", "aiff", false),
+            ("a.wma", "wma", "asf", false),
+        ] {
+            let k = container_for(Path::new(name), "");
+            assert_eq!(
+                (k.extension.as_str(), k.muxer, k.mp4_like),
+                (ext, muxer, mp4),
+                "{name}"
+            );
+            assert!(k.audio, "{name}");
+        }
+        assert!(!container_for(Path::new("a.mp4"), "").audio);
+        assert!(container_for(Path::new("a.mp3"), "").takes_cover());
+        assert!(container_for(Path::new("a.m4a"), "").takes_cover());
+        assert!(container_for(Path::new("a.flac"), "").takes_cover());
+        assert!(!container_for(Path::new("a.opus"), "").takes_cover());
+        assert!(!container_for(Path::new("a.wav"), "").takes_cover());
     }
 
     #[test]
