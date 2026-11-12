@@ -7,6 +7,7 @@ pub mod features;
 pub mod i18n;
 pub mod kinds;
 pub mod media;
+pub mod memo;
 pub mod names;
 pub mod previous;
 pub mod records;

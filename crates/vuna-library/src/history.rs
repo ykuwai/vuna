@@ -132,24 +132,7 @@ impl Library {
         kind: Option<StoredKind>,
     ) -> Result<()> {
         let now = now();
-        self.write(|tx| {
-            ensure_media(tx, media, now)?;
-            if let Some(kind) = kind {
-                tx.execute(
-                    "UPDATE media SET kind = ?2 WHERE id = ?1",
-                    params![media.as_str(), kind.id()],
-                )
-                .db()?;
-            }
-            tx.execute(
-                "INSERT INTO media_path (media, path, last_seen, seq, watched)
-                 VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM media_path), 0)
-                 ON CONFLICT (media, path) DO NOTHING",
-                params![media.as_str(), path_to_db(path), now],
-            )
-            .db()?;
-            Ok(())
-        })
+        self.write(|tx| remember_in(tx, media, path, kind, now))
     }
 
     pub fn playback(&self, media: &MediaId) -> Result<Option<PlaybackRecord>> {
@@ -596,4 +579,31 @@ fn remove_watched(conn: &Connection, media: &[MediaId]) -> Result<RemovedHistory
         });
     }
     Ok(removed)
+}
+
+/// [`Library::remember_path_kind`] inside a transaction (`kind` of `None` leaves the kind of an
+/// existing row alone and makes a new row a video).
+pub(crate) fn remember_in(
+    conn: &Connection,
+    media: &MediaId,
+    path: &Path,
+    kind: Option<StoredKind>,
+    now: i64,
+) -> Result<()> {
+    ensure_media(conn, media, now)?;
+    if let Some(kind) = kind {
+        conn.execute(
+            "UPDATE media SET kind = ?2 WHERE id = ?1",
+            params![media.as_str(), kind.id()],
+        )
+        .db()?;
+    }
+    conn.execute(
+        "INSERT INTO media_path (media, path, last_seen, seq, watched)
+         VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM media_path), 0)
+         ON CONFLICT (media, path) DO NOTHING",
+        params![media.as_str(), path_to_db(path), now],
+    )
+    .db()?;
+    Ok(())
 }

@@ -51,6 +51,8 @@ Settings, under AI assistant; ask them to turn it on.
 | Volume, mute | `set_volume`, `set_mute` |
 | Subtitles, audio track | `set_subtitles`, `set_audio_track` |
 | Bookmarks (they count as chapters) | `list_bookmarks`, `add_bookmark` |
+| The user's memo of a file (2+ lines starting `0:00 Title` become its chapters) | `get_memo`, `set_memo`, `list_chapters` |
+| Tags (`#travel`) | `list_file_tags`, `add_tags`, `remove_tags`, `list_tags`, `list_tagged_files` |
 
 A search result may say `not_interested: true`: the user set that video aside. Mention it, and do
 not open it unasked.

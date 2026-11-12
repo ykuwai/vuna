@@ -1,8 +1,9 @@
 //! The JSON the tools answer with.
 
-use crate::{SearchHit, SongHit};
+use crate::{SearchHit, SongHit, TagInfo, TaggedHit};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::path::Path;
 use vuna_core::{
     Bookmark, BrowseTabStatus, Chapter, Clock, MediaId, PhotoStatus, TabHost, TabStatus, Track,
     TrackKind,
@@ -176,6 +177,28 @@ pub(super) fn song_json(h: &SongHit) -> Value {
         out["album"] = json!(album);
     }
     out
+}
+
+pub(super) fn tag_json(t: &TagInfo) -> Value {
+    json!({ "name": t.name, "count": t.count })
+}
+
+/// The answer of the tools that read or change the tags of a file.
+pub(super) fn file_tags_json(path: &Path, tags: &[TagInfo]) -> Value {
+    json!({
+        "path": path.display().to_string(),
+        "tags": tags.iter().map(tag_json).collect::<Vec<_>>(),
+    })
+}
+
+pub(super) fn tagged_json(h: &TaggedHit) -> Value {
+    json!({
+        "path": h.path.display().to_string(),
+        "title": h.title,
+        "kind": h.kind.as_str(),
+        "duration": h.duration.map(secs),
+        "duration_text": h.duration.map(|d| Clock(d).to_string()),
+    })
 }
 
 #[cfg(test)]

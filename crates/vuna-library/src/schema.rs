@@ -326,8 +326,37 @@ ALTER TABLE audio_scan ADD COLUMN content INTEGER;
 CREATE INDEX audio_scan_unheard ON audio_scan(path) WHERE content IS NULL;
 ";
 
+/// The play page's description panel (memo) and tags. Both are keyed by the media id (the
+/// fingerprint, like the favorites), so they follow a file that is renamed or moved.
+///
+/// `memo` is one text per media; a blank memo has no row. `tag.name` is the name as the user
+/// typed it (width-folded, without a leading `#`), `tag.norm` the key that makes names unique:
+/// full-width ASCII and half-width katakana folded, Unicode lowercase (`notes::tag_key`).
+/// `file_tag` puts a tag on a media; a media has a tag at most once. Play counts
+/// (`playback.play_count`) and the date a file was added (`media.first_seen`) already exist.
+pub(crate) const V19: &str = "
+CREATE TABLE memo (
+    media      TEXT PRIMARY KEY NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    text       TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE tag (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    norm       TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE file_tag (
+    media    TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    tag      INTEGER NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (media, tag)
+);
+CREATE INDEX file_tag_tag ON file_tag(tag, added_at);
+";
+
 pub(crate) const MIGRATIONS: &[&str] = &[
-    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18,
+    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19,
 ];
 
 /// The schema version this build writes.
