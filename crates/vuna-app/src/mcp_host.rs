@@ -45,6 +45,13 @@ pub enum Request {
         serde_json::Value,
         Sender<Result<serde_json::Value, String>>,
     ),
+    /// "Make subtitles": `make` or `status`, its arguments, and the answer as JSON.
+    Subtitles(
+        Option<TabId>,
+        String,
+        serde_json::Value,
+        Sender<Result<serde_json::Value, String>>,
+    ),
 }
 
 impl Request {
@@ -54,7 +61,8 @@ impl Request {
             Request::Apply(tab, ..)
             | Request::Bookmarks(tab, _)
             | Request::AddBookmark(tab, ..)
-            | Request::Edit(tab, ..) => *tab,
+            | Request::Edit(tab, ..)
+            | Request::Subtitles(tab, ..) => *tab,
             Request::PlayPage(..) => None,
         }
     }
@@ -67,6 +75,7 @@ impl Request {
             Request::AddBookmark(.., tx) => drop(tx.send(Err(why.into()))),
             Request::Edit(.., tx) => drop(tx.send(Err(why.into()))),
             Request::PlayPage(.., tx) => drop(tx.send(Err(why.into()))),
+            Request::Subtitles(.., tx) => drop(tx.send(Err(why.into()))),
         }
     }
 }
@@ -220,6 +229,15 @@ impl Host for AppHost {
 
     fn play_page(&self, op: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
         self.call(|tx| Request::PlayPage(op.to_string(), args, tx))
+    }
+
+    fn subtitles(
+        &self,
+        tab: Option<TabId>,
+        op: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.call(|tx| Request::Subtitles(tab, op.to_string(), args, tx))
     }
 
     fn search(
@@ -463,6 +481,10 @@ pub fn run(app: &mut App, request: Request) {
         }
         Request::PlayPage(op, args, tx) => {
             let result = app.mcp_play_page(&op, &args);
+            answer_change(app, tx, result)
+        }
+        Request::Subtitles(tab, op, args, tx) => {
+            let result = app.mcp_subtitles(tab, &op, &args);
             answer_change(app, tx, result)
         }
     }

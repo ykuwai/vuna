@@ -76,13 +76,16 @@ export component SidePanel inherits Rectangle {
     // holds only some of them (-1: all of them).
     in property <int> offset;
     in property <int> total: -1;
-    // The list as it was before a shuffle. Its rows sit over the new order and fade out one
-    // after another from the top, like dominoes; the panel empties it when they are gone.
+    // The list as it was before a shuffle. Its rows sit over the new order, each on a cover of
+    // the panel's own colour, and go one after another from the top, like dominoes: first the
+    // old row's words, then the cover, so the new row comes in only where the old one is gone
+    // and two names are never seen over each other. The panel empties it when they are gone.
     in-out property <[PanelItem]> ghost-rows;
     in property <int> ghost-gen;
-    in property <duration> ghost-each: 280ms;
-    in property <duration> ghost-step: 28ms;
-    in property <int> ghost-reach: 9;
+    in property <duration> ghost-out: 130ms;
+    in property <duration> ghost-in: 200ms;
+    in property <duration> ghost-step: 20ms;
+    in property <int> ghost-reach: 8;
     in property <int> ghost-offset;
     property <bool> ghost-go;
     // Where the list was scrolled to, and its first row in sight, when the shuffle came.
@@ -104,7 +107,7 @@ export component SidePanel inherits Rectangle {
         }
     }
     ghost-end := Timer {
-        interval: root.ghost-each + root.ghost-step * root.ghost-reach + 60ms;
+        interval: root.ghost-out + root.ghost-in + root.ghost-step * root.ghost-reach + 60ms;
         running: false;
         triggered => {
             self.running = false;
@@ -577,18 +580,28 @@ export component SidePanel inherits Rectangle {
         height: flick.height;
         clip: true;
         for old[i] in root.ghost-rows: Rectangle {
-            property <float> alpha: root.ghost-go ? 0 : 1;
-            animate alpha {
-                duration: root.ghost-each;
-                delay: min(max(root.ghost-offset + i - root.ghost-first, 0), root.ghost-reach) * root.ghost-step;
+            property <duration> turn: min(max(root.ghost-offset + i - root.ghost-first, 0), root.ghost-reach) * root.ghost-step;
+            // The old row's words, then the cover under them.
+            property <float> words: root.ghost-go ? 0 : 1;
+            animate words {
+                duration: root.ghost-out;
+                delay: self.turn;
+                easing: ease-in-out;
+            }
+            property <float> cover: root.ghost-go ? 0 : 1;
+            animate cover {
+                duration: root.ghost-in;
+                delay: self.turn + root.ghost-out;
                 easing: ease-in-out;
             }
             y: root.ghost-y + (root.ghost-offset + i) * root.pitch;
             width: parent.width;
             height: root.pitch;
-            background: Theme.surface;
-            opacity: self.alpha;
-            visible: self.alpha > 0.01;
+            visible: self.cover > 0.01;
+            Rectangle {
+                background: Theme.surface;
+                opacity: parent.cover;
+            }
             PanelRow {
                 y: 0px;
                 width: parent.width;
@@ -596,6 +609,8 @@ export component SidePanel inherits Rectangle {
                 index: root.ghost-offset + i;
                 inert: true;
                 section: 0;
+                opacity: parent.words;
+                visible: parent.words > 0.01;
             }
         }
     }

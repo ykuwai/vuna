@@ -802,6 +802,8 @@ fn escape(app: &mut App) -> bool {
         app.palette_close();
     } else if app.cast_consent_open() {
         app.cast_consent(false);
+    } else if app.speech_sheet_open() {
+        app.speech_close_sheet();
     } else if ui.get_menu_open() {
         ui.set_menu_open(false);
     } else if app.dupe_confirm_open() {

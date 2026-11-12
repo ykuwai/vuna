@@ -312,6 +312,17 @@ pub trait Host: Send + Sync + 'static {
     fn tagged_files(&self, _name: &str, _limit: usize) -> Result<Vec<TaggedHit>, String> {
         Err(NOTES_UNAVAILABLE.into())
     }
+    /// "Make subtitles" (the `make_subtitles` and `subtitles_status` tools): `op` is `make` or
+    /// `status`, with the arguments as the tool checked them; the answer is JSON. The default
+    /// refuses.
+    fn subtitles(
+        &self,
+        _tab: Option<TabId>,
+        _op: &str,
+        _args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        Err("making subtitles is not available in this build of vuna".into())
+    }
 }
 
 #[derive(Debug, Clone)]

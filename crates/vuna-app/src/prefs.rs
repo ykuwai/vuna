@@ -232,6 +232,15 @@ pub struct Prefs {
     /// Settings, Playback, "Online lyrics (LRCLIB)" switched off (it is on by default): a song
     /// without lyrics of its own is not looked up on lrclib.net, and nothing is sent there.
     pub online_lyrics_off: bool,
+    /// Settings, Automatic subtitles: the engine, `apple` or `whisper`. Empty, or one this build
+    /// cannot run: Apple's where it runs, else Whisper.
+    pub speech_engine: String,
+    /// The Whisper model, an id of `vuna_speech::catalog`. Empty or unknown: the default.
+    pub speech_model: String,
+    /// The language of the subtitles, `ja` or `en`; empty for Automatic.
+    pub speech_language: String,
+    /// The sheet of the first "Make subtitles" was answered with yes: later ones start at once.
+    pub speech_confirmed: bool,
     /// What the file held when it was read (see `Origin`).
     #[serde(skip)]
     pub(crate) origin: Origin,

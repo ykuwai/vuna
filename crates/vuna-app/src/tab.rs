@@ -403,6 +403,17 @@ impl Tab {
         }
     }
 
+    /// Adds a subtitle file in `language` (a code) to the video and shows it.
+    pub fn add_subtitle_in(&mut self, path: &std::path::Path, language: Option<&str>) {
+        match (language, &self.player, &self.waking) {
+            (Some(l), Some(p), None) => {
+                self.added_subtitles.push(path.to_path_buf());
+                p.add_subtitle_in(path, l);
+            }
+            _ => self.add_subtitle(path),
+        }
+    }
+
     /// Adds a subtitle file to the video and shows it.
     pub fn add_subtitle(&mut self, path: &std::path::Path) {
         self.added_subtitles.push(path.to_path_buf());

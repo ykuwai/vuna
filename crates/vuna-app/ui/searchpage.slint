@@ -37,6 +37,7 @@ export component SearchPage inherits VerticalLayout {
             for item[i] in root.page-videos: SearchRow {
                 item: item;
                 index: i;
+                arrive-alpha: ShuffleFade.arrive(i);
                 selected: root.search-active && i == root.search-selected;
                 keyboard: root.search-active;
                 thumb-width: root.result-thumb;

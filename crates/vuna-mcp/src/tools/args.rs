@@ -579,3 +579,27 @@ pub(super) struct TaggedFilesArgs {
     #[schemars(description = "Maximum number of results, 1 to 100. Default 20.")]
     pub(super) limit: Option<u32>,
 }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct MakeSubtitlesArgs {
+    #[schemars(
+        description = "`apple` (macOS's own on-device recognition, nothing to download) or \
+        `whisper` (whisper.cpp with a downloaded model). Omit to use the one chosen in vuna's \
+        settings. The choice is remembered."
+    )]
+    pub(super) engine: Option<String>,
+    #[schemars(
+        description = "The Whisper model id (see subtitles_status `models`), such as \
+        `small-q5_1`, `large-v3-turbo-q5_0` or `kotoba-v2.0-q5_0` (Japanese only). Remembered."
+    )]
+    pub(super) model: Option<String>,
+    #[schemars(description = "`ja`, `en` or `auto`. Remembered.")]
+    pub(super) language: Option<String>,
+    #[schemars(
+        description = "Allow downloading the Whisper model from Hugging Face first when it is \
+        not on this computer yet (it can be large). Default false: the call is refused instead."
+    )]
+    pub(super) download: Option<bool>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}

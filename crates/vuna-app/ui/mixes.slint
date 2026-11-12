@@ -15,6 +15,8 @@ export component MixGrid inherits Rectangle {
     // The old suggestions of a Shuffle, drawn over the new ones while they fade away (see
     // ShuffleFade): they take no clicks.
     in property <bool> ghost;
+    // The grid a Shuffle's old suggestions are drawn over: its cards come in as those go.
+    in property <bool> arriving;
     callback open(int);
     callback play(int);
     callback menu(int, length, length);
@@ -52,7 +54,7 @@ export component MixGrid inherits Rectangle {
         height: root.card-height;
         tile: tile;
         interactive: !root.ghost;
-        opacity: root.ghost ? ShuffleFade.alpha(i) : 1;
+        opacity: root.ghost ? ShuffleFade.alpha(i) : root.arriving ? ShuffleFade.arrive(i) : 1;
         draggable: false;
         detail: @tr("See the whole mix list");
         more-tip: @tr("Play, save as a playlist or don't suggest");

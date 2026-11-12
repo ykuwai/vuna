@@ -338,6 +338,8 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Until the last window closes (see `windows::close`), or on macOS until Quit.
     slint::run_event_loop_until_quit()?;
+    // First: a subtitle run still going is stopped and its thread waited for (see the function).
+    app::speech::shutdown();
     edit_host::clean_at_quit();
     dupes::get().shutdown();
     watch::shutdown();

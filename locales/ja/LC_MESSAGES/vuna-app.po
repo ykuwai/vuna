@@ -7951,3 +7951,231 @@ msgstr "埋め込みチャプター · {} 件"
 msgctxt "PlayState"
 msgid "From the memo's timestamps · {}"
 msgstr "メモのタイムスタンプから · {} 件"
+
+msgctxt "ModelRow"
+msgid "Compressed"
+msgstr "軽量版"
+
+msgctxt "ModelRow"
+msgid "Delete"
+msgstr "削除"
+
+msgctxt "ModelRow"
+msgid "Download"
+msgstr "ダウンロード"
+
+msgctxt "ModelRow"
+msgid "Downloaded"
+msgstr "ダウンロード済み"
+
+msgctxt "ModelRow"
+msgid "Stop"
+msgstr "停止"
+
+msgctxt "Preferences"
+msgid "'Make subtitles' in a video's settings menu writes subtitles from what is said in it. Everything happens on this computer: the sound is never sent anywhere. Only a Whisper model is downloaded, from Hugging Face, when you ask for it."
+msgstr "動画の設定メニューの「字幕を作る」で、話している内容から字幕を作れます。処理はすべてこのパソコンの中で行われ、音声がどこかに送られることはありません。ダウンロードするのは、指示したときの Whisper モデル（Hugging Face から）だけです。"
+
+msgctxt "Preferences"
+msgid "Automatic subtitles"
+msgstr "字幕の自動生成"
+
+msgctxt "Preferences"
+msgid "This build of vuna has no speech recognition."
+msgstr "この vuna には音声認識が組み込まれていません。"
+
+msgctxt "SettingsMenu"
+msgid "Make subtitles"
+msgstr "字幕を作る"
+
+msgctxt "SpeechBadge"
+msgid "Downloading the model {}%"
+msgstr "モデルをダウンロード中 {}%"
+
+msgctxt "SpeechBadge"
+msgid "Getting ready to make subtitles"
+msgstr "字幕を作る準備をしています"
+
+msgctxt "SpeechBadge"
+msgid "Making subtitles {}%"
+msgstr "字幕を作成中 {}%"
+
+msgctxt "SpeechBadge"
+msgid "Stop making subtitles"
+msgstr "字幕の作成を中止"
+
+msgctxt "SpeechBadge"
+msgid "macOS is getting its speech model ready"
+msgstr "macOS が音声モデルを準備しています"
+
+msgctxt "SpeechChoices"
+msgid "An open model (whisper.cpp) that runs on this computer and tells the language by itself. Needs a model file, from 32 MB to 1.6 GB"
+msgstr "このパソコン上で動くオープンなモデル（whisper.cpp）で、言語を自動で判別します。32 MB から 1.6 GB のモデルファイルが必要です"
+
+msgctxt "SpeechChoices"
+msgid "Apple speech recognition"
+msgstr "Apple の音声認識"
+
+msgctxt "SpeechChoices"
+msgid "Apple's engine does not tell the language: Automatic uses the language of the video's sound track when the file names it, else the language of this computer"
+msgstr "Apple のエンジンは言語を判別しません。「自動」では、ファイルに音声トラックの言語が記されていればその言語を、なければこのパソコンの言語を使います"
+
+msgctxt "SpeechChoices"
+msgid "Automatic"
+msgstr "自動"
+
+msgctxt "SpeechChoices"
+msgid "Automatic ({})"
+msgstr "自動（{}）"
+
+msgctxt "SpeechChoices"
+msgid "Built into macOS: fast and accurate, nothing to download. macOS may fetch its speech model for the language the first time. It cannot tell the language by itself"
+msgstr "macOS に内蔵。速くて正確で、ダウンロードは不要です。初回は macOS がその言語の音声モデルを取得することがあります。言語の自動判別はできません"
+
+msgctxt "SpeechChoices"
+msgid "Downloaded models take {} in vuna's data folder"
+msgstr "ダウンロードしたモデルは vuna のデータフォルダで {} を使っています"
+
+msgctxt "SpeechChoices"
+msgid "Engine"
+msgstr "エンジン"
+
+msgctxt "SpeechChoices"
+msgid "English"
+msgstr "英語"
+
+msgctxt "SpeechChoices"
+msgid "Japanese"
+msgstr "日本語"
+
+msgctxt "SpeechChoices"
+msgid "Language"
+msgstr "言語"
+
+msgctxt "SpeechChoices"
+msgid "Larger models are more accurate and slower. A model is downloaded once from Hugging Face and kept for every video"
+msgstr "大きいモデルほど正確ですが、時間がかかります。モデルは Hugging Face から一度だけダウンロードし、すべての動画で使います"
+
+msgctxt "SpeechChoices"
+msgid "Model"
+msgstr "モデル"
+
+msgctxt "SpeechChoices"
+msgid "Whisper"
+msgstr "Whisper"
+
+msgctxt "SpeechModels"
+msgid "A good balance of speed and accuracy for clear speech"
+msgstr "はっきりした話し声なら、速さと精度のバランスが良好です"
+
+msgctxt "SpeechModels"
+msgid "Accurate, slow without a fast graphics chip"
+msgstr "精度は高め。高速な GPU がないと時間がかかります"
+
+msgctxt "SpeechModels"
+msgid "Base"
+msgstr "Base"
+
+msgctxt "SpeechModels"
+msgid "Fast, but often wrong with names and noisy sound"
+msgstr "速いものの、固有名詞や雑音の多い音声はよく間違えます"
+
+msgctxt "SpeechModels"
+msgid "Fastest and least accurate. For a quick try"
+msgstr "最も速く、精度は最も低め。お試し向けです"
+
+msgctxt "SpeechModels"
+msgid "Large v3 Turbo"
+msgstr "Large v3 Turbo"
+
+msgctxt "SpeechModels"
+msgid "Medium"
+msgstr "Medium"
+
+msgctxt "SpeechModels"
+msgid "Small"
+msgstr "Small"
+
+msgctxt "SpeechModels"
+msgid "The most accurate for Japanese. Writes Japanese only"
+msgstr "日本語で最も高精度。日本語だけを書き出します"
+
+msgctxt "SpeechModels"
+msgid "The most accurate. Fast with a graphics chip, slow on the processor alone"
+msgstr "最も高精度。GPU があれば速く、CPU だけでは時間がかかります"
+
+msgctxt "SpeechModels"
+msgid "Tiny"
+msgstr "Tiny"
+
+msgctxt "SpeechModels"
+msgid "kotoba-whisper (Japanese)"
+msgstr "kotoba-whisper（日本語）"
+
+msgctxt "SpeechSheet"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "SpeechSheet"
+msgid "Download {} and make subtitles"
+msgstr "{} をダウンロードして字幕を作る"
+
+msgctxt "SpeechSheet"
+msgid "Everything happens on this computer: the sound of the video is never sent anywhere. You can change these choices in Settings, Automatic subtitles."
+msgstr "処理はすべてこのパソコンの中で行われ、動画の音声がどこかに送られることはありません。これらの選択は「設定」の「字幕の自動生成」でいつでも変えられます。"
+
+msgctxt "SpeechSheet"
+msgid "Make subtitles"
+msgstr "字幕を作る"
+
+msgctxt "SpeechSheet"
+msgid "vuna listens to {} and writes what is said as subtitles, saved next to the video so it shows them whenever it plays."
+msgstr "vuna が「{}」の音声を聞き取って字幕にします。字幕は動画の隣に保存され、再生するたびに表示されます。"
+
+msgctxt "SpeechState"
+msgid "Apple's speech recognition does not know this language. Choose another one or Whisper"
+msgstr "Apple の音声認識はこの言語に対応していません。別の言語か Whisper を選んでください"
+
+msgctxt "SpeechState"
+msgid "Making subtitles needs ffmpeg. Install it, or set its place in the video editor's settings"
+msgstr "字幕を作るには ffmpeg が必要です。インストールするか、動画編集の設定で場所を指定してください"
+
+msgctxt "SpeechState"
+msgid "Making subtitles was cancelled"
+msgstr "字幕の作成を中止しました"
+
+msgctxt "SpeechState"
+msgid "No speech was heard in this video"
+msgstr "この動画からは話し声が聞き取れませんでした"
+
+msgctxt "SpeechState"
+msgid "Speech recognition is not allowed for vuna. Allow it in System Settings, Privacy & Security"
+msgstr "vuna に音声認識が許可されていません。システム設定の「プライバシーとセキュリティ」で許可してください"
+
+msgctxt "SpeechState"
+msgid "Subtitles are being made for another video. Wait until they are ready"
+msgstr "別の動画の字幕を作成中です。終わるまでお待ちください"
+
+msgctxt "SpeechState"
+msgid "Subtitles can be made for a video on this computer only"
+msgstr "字幕を作れるのはこのパソコン上の動画だけです"
+
+msgctxt "SpeechState"
+msgid "The model could not be downloaded"
+msgstr "モデルをダウンロードできませんでした"
+
+msgctxt "SpeechState"
+msgid "The subtitles are ready"
+msgstr "字幕ができました"
+
+msgctxt "SpeechState"
+msgid "The subtitles could not be made"
+msgstr "字幕を作れませんでした"
+
+msgctxt "SpeechState"
+msgid "This video has no sound to make subtitles from"
+msgstr "この動画には字幕にできる音声がありません"
+
+msgctxt "SpeechState"
+msgid "This model is in use. Delete it when the subtitles are ready"
+msgstr "このモデルは使用中です。字幕ができてから削除してください"
