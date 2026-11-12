@@ -156,14 +156,15 @@ impl Track {
             && self.named_artist().is_some()
     }
 
-    /// The title from the tags, unless it is a placeholder ("Track 01", "Untitled").
+    /// The title from the tags, unless it is a placeholder ("Track 01", "Untitled") or a
+    /// recorder's ("New Recording 3", "IMG_1234", "録音 2023-05-01"): such a title is never sent.
     fn named_title(&self) -> Option<&str> {
-        self.title.as_deref().filter(|t| !names::is_placeholder(t))
+        self.title.as_deref().filter(|t| is_a_name(t))
     }
 
-    /// The artist from the tags, unless it is a placeholder ("Unknown Artist").
+    /// The artist from the tags, unless it is a placeholder ("Unknown Artist") or a recorder's.
     fn named_artist(&self) -> Option<&str> {
-        self.artist.as_deref().filter(|a| !names::is_placeholder(a))
+        self.artist.as_deref().filter(|a| is_a_name(a))
     }
 
     /// What LRCLIB is asked about this song: its title, artist, album and length, nothing else.
@@ -206,6 +207,11 @@ impl Track {
             None => title.to_owned(),
         })
     }
+}
+
+/// Whether a tag names a song or a singer: not a placeholder, not a recorder's name.
+fn is_a_name(tag: &str) -> bool {
+    !names::is_placeholder(tag) && !names::is_junk_tag(tag)
 }
 
 /// The lyrics found without the network: the `.lrc` beside the song first (it is what the user

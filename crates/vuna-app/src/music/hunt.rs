@@ -241,6 +241,7 @@ pub fn show(ui: &AppWindow, hunt: &Hunt, track: Option<&Track>, enabled: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::music::online::query_for;
     use crate::music::track::{FoundLyrics, LyricsSource};
     use vuna_audio::mood::Mood;
     use vuna_audio::names::from_file_name;
@@ -320,6 +321,30 @@ mod tests {
         let mut tagged = track("x.m4a", Some("Yellow"), Some("Coldplay"));
         tagged.heard = false;
         assert!(tagged.auto_search().is_some());
+    }
+
+    #[test]
+    fn titles_a_recorder_gave_are_never_sent() {
+        for title in [
+            "New Recording 3",
+            "録音 2023-05-01",
+            "IMG_1234",
+            "REC_20230501_101010",
+            "2023-05-01 録音",
+        ] {
+            // Not looked up at the open, not searched for by itself, no words for the field.
+            let t = track("IMG_1234.m4a", Some(title), Some("Coldplay"));
+            assert_eq!(t.lyrics_query(), None, "{title}");
+            assert!(!t.wants_online_lyrics(), "{title}");
+            assert_eq!(query_for(&t, true), None, "{title}");
+            let t = track("New Recording 3.m4a", Some(title), None);
+            assert_eq!(t.auto_search(), None, "{title}");
+            assert_eq!(t.search_words(), None, "{title}");
+        }
+        // An artist a recorder gave is no artist.
+        let t = track("x.m4a", Some("Yellow"), Some("REC_20230501"));
+        assert_eq!(t.lyrics_query(), None);
+        assert_eq!(words(&t).as_deref(), Some("Yellow"));
     }
 
     #[test]
