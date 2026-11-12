@@ -20,7 +20,7 @@
 
 use super::hwhold::Holder;
 use super::latest::Latest;
-use libmpv2::Mpv;
+use crate::mpv::Mpv;
 use serde::Deserialize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

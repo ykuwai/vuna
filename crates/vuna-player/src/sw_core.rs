@@ -10,8 +10,8 @@ use std::ptr;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use libmpv2::Mpv;
-use libmpv2_sys as sys;
+use crate::mpv::Mpv;
+use crate::mpv::sys;
 
 /// Pixel format requested from the software renderer: 4 bytes per pixel, R at the lowest
 /// address, the 4th byte undefined.
@@ -114,33 +114,27 @@ impl<U> SwCore<U> {
         // the pointee exists.
         let ctx = Arc::as_ptr(&core.shared) as *mut c_void;
         // SAFETY: valid handle; `ctx` is valid as argued above.
-        unsafe {
-            sys::mpv_set_wakeup_callback(core.mpv.ctx.as_ptr(), Some(on_mpv_wakeup::<U>), ctx)
-        };
+        unsafe { sys::mpv_set_wakeup_callback(core.mpv.ctx(), Some(on_mpv_wakeup::<U>), ctx) };
 
         let mut params = [
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_API_TYPE,
+                type_: sys::MPV_RENDER_PARAM_API_TYPE,
                 data: c"sw".as_ptr() as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_INVALID,
+                type_: sys::MPV_RENDER_PARAM_INVALID,
                 data: ptr::null_mut(),
             },
         ];
         // SAFETY: valid handle; params are terminated by INVALID and alive for the call.
         let err = unsafe {
-            sys::mpv_render_context_create(
-                &mut core.render,
-                core.mpv.ctx.as_ptr(),
-                params.as_mut_ptr(),
-            )
+            sys::mpv_render_context_create(&mut core.render, core.mpv.ctx(), params.as_mut_ptr())
         };
         if err < 0 || core.render.is_null() {
             core.render = ptr::null_mut();
             return Err(format!(
                 "mpv_render_context_create(sw) failed: {}",
-                sys::mpv_error_str(err)
+                crate::mpv::error_str(err)
             ));
         }
         // SAFETY: valid render context; `ctx` is valid as argued above.
@@ -194,7 +188,7 @@ impl<U> SwCore<U> {
     pub(crate) fn frame_ready(&self) -> bool {
         // SAFETY: valid render context, called from the only thread that renders.
         let flags = unsafe { sys::mpv_render_context_update(self.render) };
-        flags & u64::from(sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME) != 0
+        flags & sys::MPV_RENDER_UPDATE_FRAME != 0
     }
 
     /// What the frame `mpv_render_context_render` would draw next is; `None` if mpv can't say.
@@ -204,7 +198,7 @@ impl<U> SwCore<U> {
             target_time: 0,
         };
         let param = sys::mpv_render_param {
-            type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_NEXT_FRAME_INFO,
+            type_: sys::MPV_RENDER_PARAM_NEXT_FRAME_INFO,
             data: &mut info as *mut sys::mpv_render_frame_info as *mut c_void,
         };
         // SAFETY: valid render context; `param.data` points to a live `mpv_render_frame_info`.
@@ -221,27 +215,27 @@ impl<U> SwCore<U> {
         let mut block: c_int = 0;
         let mut params = [
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_SIZE,
+                type_: sys::MPV_RENDER_PARAM_SW_SIZE,
                 data: size.as_mut_ptr() as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_FORMAT,
+                type_: sys::MPV_RENDER_PARAM_SW_FORMAT,
                 data: SW_FORMAT.as_ptr() as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_STRIDE,
+                type_: sys::MPV_RENDER_PARAM_SW_STRIDE,
                 data: &mut stride as *mut usize as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_POINTER,
+                type_: sys::MPV_RENDER_PARAM_SW_POINTER,
                 data: target as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                type_: sys::MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
                 data: &mut block as *mut c_int as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_INVALID,
+                type_: sys::MPV_RENDER_PARAM_INVALID,
                 data: ptr::null_mut(),
             },
         ];
@@ -252,7 +246,7 @@ impl<U> SwCore<U> {
         if err < 0 {
             return Err(Exit::Failed(format!(
                 "mpv_render_context_render failed: {}",
-                sys::mpv_error_str(err)
+                crate::mpv::error_str(err)
             )));
         }
         Ok(())
@@ -309,7 +303,7 @@ impl<U> Drop for SwCore<U> {
             if !self.render.is_null() {
                 sys::mpv_render_context_free(self.render);
             }
-            sys::mpv_set_wakeup_callback(self.mpv.ctx.as_ptr(), None, ptr::null_mut());
+            sys::mpv_set_wakeup_callback(self.mpv.ctx(), None, ptr::null_mut());
         }
     }
 }
