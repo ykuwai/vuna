@@ -1,0 +1,41 @@
+[package]
+name = "vuna-speech"
+description = "Subtitles made from what is said in a video, on the user's own computer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# whisper.cpp (MIT) through whisper-rs (Unlicense), built from source with cmake and a C++
+# compiler. Without it only Apple's engine (macOS) is offered.
+whisper = ["dep:whisper-rs"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# ffmpeg and ffprobe are found and run as the editor runs them (cancel, child killed with vuna).
+vuna-videoedit.workspace = true
+# The model files are checked against the SHA-256 Hugging Face lists for them (MIT or Apache-2.0).
+sha2 = "0.10"
+# Model downloads from Hugging Face over HTTPS (MIT or Apache-2.0). rustls with the ring provider,
+# as vuna-cast already builds; the roots are Mozilla's list (webpki-roots, CDLA-Permissive-2.0).
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+# Metal on Apple computers: the GPU does the heavy part. The shader library is embedded in the
+# binary, so there is nothing more to bundle.
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", optional = true, features = ["metal"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+whisper-rs = { version = "0.16", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
