@@ -7,10 +7,10 @@ mod json;
 
 use crate::Host;
 use args::{
-    AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs, EditOpenArgs,
-    EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditTransitionArgs, EditSplitArgs,
-    MusicSearchArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs,
-    SpeedArgs, SubtitleArgs, TabArgs, VolumeArgs,
+    AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
+    EditOpenArgs, EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditSplitArgs,
+    EditTransitionArgs, MusicSearchArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs, SpeedArgs,
+    SubtitleArgs, TabArgs, VolumeArgs,
 };
 use json::{bookmark_json, browse_tab_json, hit_json, song_json, tab_json};
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
@@ -96,10 +96,7 @@ impl VunaServer {
 
     /// One step of the video editor.
     async fn edit(&self, tab: Option<TabId>, op: &'static str, args: Value) -> CallToolResult {
-        reply(async {
-            self.host_call(move |host| host.edit(tab, op, args)).await?
-        })
-        .await
+        reply(async { self.host_call(move |host| host.edit(tab, op, args)).await? }).await
     }
 
     async fn status(&self) -> Result<AppStatus, String> {
@@ -484,10 +481,15 @@ impl VunaServer {
         front): only cutting applies to sound, and the export copies it in its own format with \
         its tags. The editor reads the file first; call edit_status until `ready` is true before \
         editing. Does nothing when it is open already.",
-        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn edit_open(&self, Parameters(args): Parameters<EditOpenArgs>) -> CallToolResult {
-        self.edit(args.tab, "open", json!({ "path": args.path })).await
+        self.edit(args.tab, "open", json!({ "path": args.path }))
+            .await
     }
 
     #[tool(
@@ -504,7 +506,8 @@ impl VunaServer {
             .iter()
             .map(|r| json!({ "start": r.start, "end": r.end }))
             .collect();
-        self.edit(args.tab, "cut", json!({ "ranges": ranges })).await
+        self.edit(args.tab, "cut", json!({ "ranges": ranges }))
+            .await
     }
 
     #[tool(
@@ -513,8 +516,12 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn edit_keep_only(&self, Parameters(args): Parameters<EditKeepArgs>) -> CallToolResult {
-        self.edit(args.tab, "keep_only", json!({ "start": args.start, "end": args.end }))
-            .await
+        self.edit(
+            args.tab,
+            "keep_only",
+            json!({ "start": args.start, "end": args.end }),
+        )
+        .await
     }
 
     #[tool(
@@ -523,7 +530,8 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn edit_split(&self, Parameters(args): Parameters<EditSplitArgs>) -> CallToolResult {
-        self.edit(args.tab, "split", json!({ "time": args.time })).await
+        self.edit(args.tab, "split", json!({ "time": args.time }))
+            .await
     }
 
     #[tool(
@@ -532,7 +540,11 @@ impl VunaServer {
         The sound keeps its pitch. The result gets shorter (`result_duration` in edit_status). \
         Parts do not overlap: a new one replaces what it covers. The export is made again in \
         full. Can be undone with edit_undo.",
-        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn edit_speed(&self, Parameters(args): Parameters<EditSpeedArgs>) -> CallToolResult {
         self.edit(
@@ -547,11 +559,22 @@ impl VunaServer {
         description = "Set the transition made where kept parts meet (after cuts): a dissolve, a \
         wipe, a slide... one effect and length for every join, `none` for plain cuts. Seen in \
         the exported file, not in the player. Needs two or more kept parts to do anything.",
-        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
-    async fn edit_transition(&self, Parameters(args): Parameters<EditTransitionArgs>) -> CallToolResult {
-        self.edit(args.tab, "transition", json!({ "kind": args.kind, "seconds": args.seconds }))
-            .await
+    async fn edit_transition(
+        &self,
+        Parameters(args): Parameters<EditTransitionArgs>,
+    ) -> CallToolResult {
+        self.edit(
+            args.tab,
+            "transition",
+            json!({ "kind": args.kind, "seconds": args.seconds }),
+        )
+        .await
     }
 
     #[tool(
@@ -574,7 +597,11 @@ impl VunaServer {
     #[tool(
         description = "Change the volume, mute or fades (in and out) of the video's own sound (`original`) or of \
         a recorded or dropped sound clip, in the result. Give any of volume_db, muted, fade_in, fade_out.",
-        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn edit_set_sound(&self, Parameters(args): Parameters<EditSoundArgs>) -> CallToolResult {
         if args.volume_db.is_none()
@@ -608,9 +635,16 @@ impl VunaServer {
         and show in edit_status (`sound.original.fixes`, with the places) shortly after. \
         `off` turns fixes off. For speech, a good start is `{\"compressor\": {\"preset\": \"voice\"}}`, \
         adding `noise` when a hiss is heard and `plosives` for a close microphone.",
-        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
-    async fn edit_sound_fix(&self, Parameters(args): Parameters<EditSoundFixArgs>) -> CallToolResult {
+    async fn edit_sound_fix(
+        &self,
+        Parameters(args): Parameters<EditSoundFixArgs>,
+    ) -> CallToolResult {
         let body = json!({
             "target": args.target,
             "compressor": args.compressor.as_ref().map(|c| json!({
@@ -657,8 +691,12 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn edit_export(&self, Parameters(args): Parameters<EditExportArgs>) -> CallToolResult {
-        self.edit(args.tab, "export", json!({ "name": args.name, "quality": args.quality, "max_height": args.max_height }))
-            .await
+        self.edit(
+            args.tab,
+            "export",
+            json!({ "name": args.name, "quality": args.quality, "max_height": args.max_height }),
+        )
+        .await
     }
 }
 

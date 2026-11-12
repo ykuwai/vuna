@@ -73,9 +73,11 @@ impl App {
 
     /// A click on a band: its part is the dragged range.
     fn video_edit_pick_speed(&mut self, index: i32) {
-        let part = self
-            .front_editor()
-            .and_then(|e| usize::try_from(index).ok().and_then(|i| e.edl.speeds().get(i).copied()));
+        let part = self.front_editor().and_then(|e| {
+            usize::try_from(index)
+                .ok()
+                .and_then(|i| e.edl.speeds().get(i).copied())
+        });
         if let Some(p) = part {
             self.video_edit_range(p.start, p.end);
         }

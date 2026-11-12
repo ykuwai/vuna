@@ -457,7 +457,10 @@ impl App {
             return;
         }
         // Already in front with its editor: nothing to do.
-        if self.front_editor().is_some_and(|e| e.path == crate::folder::canonical(path)) {
+        if self
+            .front_editor()
+            .is_some_and(|e| e.path == crate::folder::canonical(path))
+        {
             return;
         }
         self.open_edit_of(path);

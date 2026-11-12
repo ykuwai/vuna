@@ -38,15 +38,15 @@ mod leave;
 mod mictest;
 /// Recording a take over the dragged range (`vuna-record`).
 mod record;
-/// The clips under the picture, the take's controls, hearing the edited sound.
-mod sound;
 /// The time after the end of the video while a clip runs on.
 mod snap;
+/// The clips under the picture, the take's controls, hearing the edited sound.
+mod sound;
 mod speed;
 mod tail;
-mod transition;
 /// The sound tracks: their header column and menu.
 mod tracks;
+mod transition;
 use crate::app::App;
 use crate::chapter_thumbs::ChapterThumbs;
 use crate::sync::MutexExt;
@@ -66,12 +66,12 @@ use vuna_videoedit::{
     Sidecar, StreamKind, TempLedger, VerifyProblem, naming, plan_with_masks, sidecar,
 };
 
+/// The keys and tool buttons.
+mod hold;
 /// The packet index, the waveform, the ffmpeg in use.
 mod index;
 /// The export, its sheet and the question before closing what exports.
 mod job;
-/// The keys and tool buttons.
-mod hold;
 pub(crate) mod mcp;
 pub(crate) use hold::{hold_speed, set_hold_speed_index};
 
@@ -946,7 +946,11 @@ impl App {
                 e.entered = None;
             } else if was > 3.0 && position < 1.0 && waited > Duration::from_millis(50) {
                 e.entered = None;
-                let back = if playing { was + waited.as_secs_f64() } else { was };
+                let back = if playing {
+                    was + waited.as_secs_f64()
+                } else {
+                    was
+                };
                 seek = Some(back.min(e.edl.duration()));
             }
         }
@@ -958,7 +962,13 @@ impl App {
         // A seek by key shows its target until the player is there (a long-GOP video reports
         // the keyframe before the frame meanwhile, which showed as a jolt).
         let position = match e.expected {
-            Some((t, at)) if paused && (position - t).abs() > 0.05 && at.elapsed() < Duration::from_millis(1500) => t,
+            Some((t, at))
+                if paused
+                    && (position - t).abs() > 0.05
+                    && at.elapsed() < Duration::from_millis(1500) =>
+            {
+                t
+            }
             Some(_) => {
                 e.expected = None;
                 position
@@ -1013,7 +1023,9 @@ impl App {
             })
             .unwrap_or_default();
         let artist = track.and_then(|t| t.artist.clone()).unwrap_or_default();
-        let cover = track.and_then(|t| t.cover_pixels.as_ref()).map(|c| c.pixels.clone());
+        let cover = track
+            .and_then(|t| t.cover_pixels.as_ref())
+            .map(|c| c.pixels.clone());
         let ui = self.ui();
         let Some(e) = self.front_editor_mut().filter(|e| e.audio) else {
             return;
@@ -1155,9 +1167,12 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_close, |a| a.video_edit_close());
     let sound = ui.global::<crate::VideoSoundState>();
     on!(app, sound.on_go_to, |a, t| a.video_edit_go_to(f64::from(t)));
-    on!(app, st.on_ruler_press, |a, t| a.video_edit_ruler_press(f64::from(t)));
-    on!(app, st.on_ruler_release, |a, t| a.video_edit_ruler_release(f64::from(t)));
-    on!(app, st.on_play_at, |a, t| a.video_edit_play_at(f64::from(t)));
+    on!(app, st.on_ruler_press, |a, t| a
+        .video_edit_ruler_press(f64::from(t)));
+    on!(app, st.on_ruler_release, |a, t| a
+        .video_edit_ruler_release(f64::from(t)));
+    on!(app, st.on_play_at, |a, t| a
+        .video_edit_play_at(f64::from(t)));
     on!(app, st.on_split, |a| a.video_edit_key(EditKey::Split));
     on!(app, st.on_split_range, |a| a.video_edit_split_range());
     on!(app, st.on_toggle_selected, |a| a
@@ -1191,8 +1206,10 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_set_move, |a, on| a.video_edit_set_move(on));
     on!(app, st.on_browse_move, |a| a.video_edit_browse_folder(1));
     on!(app, st.on_set_trash, |a, on| a.video_edit_set_trash(on));
-    on!(app, st.on_set_open_result, |a, on| a.video_edit_set_open_result(on));
-    on!(app, st.on_set_move_ask, |a, ask| a.video_edit_set_move_ask(ask));
+    on!(app, st.on_set_open_result, |a, on| a
+        .video_edit_set_open_result(on));
+    on!(app, st.on_set_move_ask, |a, ask| a
+        .video_edit_set_move_ask(ask));
     on!(app, st.on_move_change, |a| a.video_edit_browse_folder(2));
     on!(app, st.on_move_yes, |a| a.video_edit_move_yes());
     on!(app, st.on_move_no, |a| a.video_edit_move_no());

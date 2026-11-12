@@ -11,6 +11,7 @@ mod budget;
 mod cast;
 mod chapter_thumbs;
 mod clipboard;
+mod cliptext;
 mod cloud;
 mod codes;
 mod crashlog;
@@ -31,20 +32,17 @@ mod keymap;
 mod keys;
 #[cfg(test)]
 mod lane_drag_tests;
+mod language;
 #[cfg(test)]
 mod lyrics_tests;
-#[cfg(test)]
-mod music_bar_tests;
-#[cfg(test)]
-mod tab_focus_tests;
-mod language;
 mod marks;
-mod cliptext;
-mod mediakeys;
 mod mcp_host;
+mod mediakeys;
 mod menubar;
 mod mixes;
 mod music;
+#[cfg(test)]
+mod music_bar_tests;
 mod photo;
 mod pip;
 mod png_cache;
@@ -65,6 +63,8 @@ mod spawn;
 mod surface;
 mod sync;
 mod tab;
+#[cfg(test)]
+mod tab_focus_tests;
 mod tabdrag;
 mod tabdrive;
 mod tabghost;

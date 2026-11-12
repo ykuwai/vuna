@@ -118,7 +118,9 @@ pub(super) fn start_load(
             Err(ToolProblem::Old(why)) => Load::OldTool(why),
             Ok(tools) => match tools.probe(&path, &flag) {
                 // A video, or a song (cut by its sound).
-                Ok(index) if index.main_video().is_some() || vuna_videoedit::is_audio_only(&index) => {
+                Ok(index)
+                    if index.main_video().is_some() || vuna_videoedit::is_audio_only(&index) =>
+                {
                     let index = Arc::new(index);
                     if let Some(key) = key {
                         let mut cache = index_cache().locked();

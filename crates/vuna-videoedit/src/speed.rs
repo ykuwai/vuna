@@ -63,7 +63,9 @@ pub fn tidy(list: &[SpeedRange]) -> Vec<SpeedRange> {
             continue;
         }
         match out.last_mut() {
-            Some(last) if (last.end - r.start).abs() < 1e-6 && (last.factor - r.factor).abs() < 1e-9 => {
+            Some(last)
+                if (last.end - r.start).abs() < 1e-6 && (last.factor - r.factor).abs() < 1e-9 =>
+            {
                 last.end = r.end;
             }
             _ => out.push(r),
@@ -187,7 +189,10 @@ mod tests {
         assert_eq!(l, vec![r(10.0, 15.0, 2.0), r(15.0, 25.0, 4.0)]);
         // The middle put back to normal splits a part in two.
         assert!(set(&mut l, 17.0, 19.0, 1.0));
-        assert_eq!(l, vec![r(10.0, 15.0, 2.0), r(15.0, 17.0, 4.0), r(19.0, 25.0, 4.0)]);
+        assert_eq!(
+            l,
+            vec![r(10.0, 15.0, 2.0), r(15.0, 17.0, 4.0), r(19.0, 25.0, 4.0)]
+        );
         // Neighbours of one speed are one part.
         assert!(set(&mut l, 17.0, 19.0, 4.0));
         assert_eq!(l, vec![r(10.0, 15.0, 2.0), r(15.0, 25.0, 4.0)]);

@@ -147,7 +147,11 @@ fn make_picture_in(e: &mut VideoEntry, dir: &Path) -> bool {
 /// The covers the library's songs show on their cards: every cover the music scan keeps (in
 /// `covers`, the `audio-covers` cache) and the cover picture of every folder that holds a
 /// scanned song. `between` runs before each folder is read (the scan's pauses). Blocking.
-pub fn shown_covers(lib: &Library, covers: Option<&Path>, mut between: impl FnMut()) -> Vec<PathBuf> {
+pub fn shown_covers(
+    lib: &Library,
+    covers: Option<&Path>,
+    mut between: impl FnMut(),
+) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = covers
         .and_then(|d| std::fs::read_dir(d).ok())
         .into_iter()
