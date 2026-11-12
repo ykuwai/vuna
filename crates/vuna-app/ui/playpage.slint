@@ -367,7 +367,7 @@ component Actions inherits HorizontalLayout {
             KeyFocus.focus();
         }
     }
-    if PlayState.kind == 0: save := Chip {
+    if PlayState.kind != 2: save := Chip {
         chip-height: 36px;
         icon: Icons.playlist-add;
         text: @tr("Save");

@@ -1,0 +1,44 @@
+// The head of a tag page (`Page::Tag`, the page id 14 of `StartScreen`): how many files of each
+// kind have the tag, and the tags it shares files with, each opening its own page. The title
+// (#name), the kind chips, Play all, Shuffle and the cards are the list page's own.
+
+import { Theme, KeyFocus } from "theme.slint";
+import { Chip } from "buttons.slint";
+
+export component TagHead inherits VerticalLayout {
+    in property <int> videos;
+    in property <int> photos;
+    in property <int> songs;
+    in property <[string]> related;
+    callback open-tag(string);
+    property <string> counts: (root.videos > 0 ? @tr("{} video" | "{} videos" % root.videos, root.videos) : "")
+        + (root.videos > 0 && root.photos > 0 ? " · " : "")
+        + (root.photos > 0 ? @tr("{} photo" | "{} photos" % root.photos, root.photos) : "")
+        + ((root.videos > 0 || root.photos > 0) && root.songs > 0 ? " · " : "")
+        + (root.songs > 0 ? @tr("{} song" | "{} songs" % root.songs, root.songs) : "");
+    spacing: Theme.gap-m;
+    padding-bottom: Theme.gap-m;
+    if root.counts != "": Text {
+        text: root.counts;
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+    }
+    if root.related.length > 0: HorizontalLayout {
+        spacing: Theme.gap-s;
+        alignment: start;
+        Text {
+            text: @tr("Related tags");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+        }
+        for t in root.related: Chip {
+            text: "#" + t;
+            chip-height: 28px;
+            clicked => {
+                root.open-tag(t);
+                KeyFocus.focus();
+            }
+        }
+    }
+}

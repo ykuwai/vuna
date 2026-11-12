@@ -32,6 +32,12 @@ pub(super) struct PlayPageOpenArgs {
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct TagPageArgs {
+    #[schemars(description = "The tag, with or without `#`, e.g. `travel`.")]
+    pub(super) tag: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 pub(super) struct NavArgs {
     #[schemars(description = "Go forward instead of back (the Forward button).")]
     pub(super) forward: Option<bool>,

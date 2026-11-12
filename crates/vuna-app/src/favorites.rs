@@ -132,6 +132,92 @@ pub fn list(
     }
 }
 
+/// The head of the tag page: how many files of each kind have the tag, and the tags it shares
+/// files with (most shared first).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TagHead {
+    pub videos: usize,
+    pub photos: usize,
+    pub songs: usize,
+    pub related: Vec<String>,
+}
+
+/// What [`list_tagged`] gives.
+pub struct Tagged {
+    pub entries: Vec<VideoEntry>,
+    /// The kinds the tag's files hold (what the chips offer).
+    pub present: MediaKinds,
+    /// `None` when there is no such tag.
+    pub head: Option<TagHead>,
+}
+
+/// The tag page: the files with the tag `name`, most recently tagged first, of the kinds the
+/// chip `chip` shows (All shows every kind, songs included); a photo's card is made as the
+/// favorites make it. Blocking: call on a worker.
+pub fn list_tagged(
+    lib: &Library,
+    name: &str,
+    chip: MediaKinds,
+    limit: usize,
+    allowed: &dyn Fn(&Path) -> bool,
+) -> Tagged {
+    let Some(tag) = lib.tag_named(name).ok().flatten() else {
+        return Tagged {
+            entries: Vec::new(),
+            present: MediaKinds::NONE,
+            head: None,
+        };
+    };
+    let kinds = StoredKinds::ALL.with(StoredKind::Audio);
+    let files: Vec<KnownMedia> = lib
+        .files_with_tag(tag.id, kinds, limit, 0)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| t.known)
+        .filter(|k| k.path.is_file())
+        .collect();
+    let counts = lib.tag_kind_counts(tag.id).unwrap_or_default();
+    let related = lib
+        .related_tags(tag.id, 12)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.tag.name)
+        .collect();
+    let count = |k: StoredKind| files.iter().filter(|f| f.kind == k).count();
+    let mut present = MediaKinds::from_counts(count(StoredKind::Video), count(StoredKind::Image));
+    if count(StoredKind::Audio) > 0 {
+        present = present.union(MediaKinds::AUDIO);
+    }
+    let shown = chip.effective(present, true);
+    let all = chip.is_all();
+    let mut budget = SCAN_BUDGET;
+    let entries = files
+        .into_iter()
+        .filter_map(|k| match k.kind {
+            StoredKind::Video if shown.has_videos() => known_entries(lib, vec![k]).pop(),
+            StoredKind::Image if shown.has_images() => photo_entry(lib, &k, allowed, &mut budget),
+            StoredKind::Audio if all || shown.has_audio() => Some(VideoEntry {
+                kind: EntryKind::Audio,
+                title: crate::folder::title_or_name(&k.title, &k.path),
+                duration: k.duration,
+                media: Some(k.media.clone()),
+                ..file_entry(&k.path)
+            }),
+            _ => None,
+        })
+        .collect();
+    Tagged {
+        entries,
+        present,
+        head: Some(TagHead {
+            videos: counts.video,
+            photos: counts.image,
+            songs: counts.audio,
+            related,
+        }),
+    }
+}
+
 /// The Favorites page: two sections in one list. First the videos and photos favorited as a
 /// whole, newest favorite first; then the videos that have favorite scenes (each with its
 /// times), newest scene first. A video that is both is in both. Chips and `allowed` work as in

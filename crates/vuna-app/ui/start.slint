@@ -18,6 +18,7 @@ import { MixesPage } from "mixespage.slint";
 import { VideoEditsPage } from "videoedits.slint";
 import { VideoEditsState } from "videoeditsstate.slint";
 import { MusicPage } from "musicpage.slint";
+import { TagHead } from "tagpage.slint";
 import { FolderSortOverlay, FolderToolbar } from "listtoolbar.slint";
 import { FilterState } from "filterstate.slint";
 import { PhotoFoldersPage } from "photopages.slint";
@@ -135,6 +136,12 @@ export component StartScreen inherits Rectangle {
     callback save-page-folder;
     callback clear-history;
     callback play-all;
+    // The tag page (14): its counts per kind and the tags it shares files with.
+    in property <int> tag-videos;
+    in property <int> tag-photos;
+    in property <int> tag-songs;
+    in property <[string]> tag-related;
+    callback open-tag(string);
     callback item-menu(int, int, length, length);   // section (-1 recent, -2 page), index, x, y
     callback folder-menu(int, length, length);
     callback open-crumb(int);
@@ -366,7 +373,7 @@ export component StartScreen inherits Rectangle {
                                 }
                             }
                         }
-                        if (root.page == 8 ? root.mixes.length > 1 : (root.page == 1 || root.page == 4 || root.page == 6 || root.page == 9 || root.page == 10 || root.page == 11) && root.page-videos.length > 1): VerticalLayout {
+                        if (root.page == 8 ? root.mixes.length > 1 : (root.page == 1 || root.page == 4 || root.page == 6 || root.page == 9 || root.page == 10 || root.page == 11 || root.page == 14) && root.page-videos.length > 1): VerticalLayout {
                             alignment: center;
                             ShuffleChip {
                                 selected: root.list-shuffled;
@@ -388,7 +395,7 @@ export component StartScreen inherits Rectangle {
                                 root.save-mix-page();
                             }
                         }
-                        if (root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11) && root.page-videos.length > 0: GhostButton {
+                        if (root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11 || root.page == 14) && root.page-videos.length > 0: GhostButton {
                             icon: Icons.play;
                             text: @tr("Play all");
                             clicked => {
@@ -699,7 +706,16 @@ export component StartScreen inherits Rectangle {
                             root.reveal-glide(y, h);
                         }
                     }
-                    if root.page == 1 || root.page == 3 || root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11: ListPage {
+                    if root.page == 14: TagHead {
+                        videos: root.tag-videos;
+                        photos: root.tag-photos;
+                        songs: root.tag-songs;
+                        related: root.tag-related;
+                        open-tag(t) => {
+                            root.open-tag(t);
+                        }
+                    }
+                    if root.page == 1 || root.page == 3 || root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11 || root.page == 14: ListPage {
                         page: root.page;
                         shuffled: root.list-shuffled;
                         page-videos: root.page-videos;

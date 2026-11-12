@@ -252,6 +252,12 @@ export component AppWindow inherits Window {
     in-out property <int> home-page;         // 0 Home, 1 History, 2 Folder
     in-out property <bool> sidebar-collapsed;
     in property <string> home-page-title;
+    // The tag page's head (start.slint).
+    in property <int> tag-videos;
+    in property <int> tag-photos;
+    in property <int> tag-songs;
+    in property <[string]> tag-related;
+    callback open-tag(string);
     in property <[FolderSection]> home-folders;
     in property <[PlaylistTile]> home-mixes;
     in property <bool> home-mixes-ready;
@@ -910,6 +916,13 @@ export component AppWindow inherits Window {
         restore-serial: root.home-restore-serial;
         fade-serial: root.home-fade-serial;
         page-title: root.home-page-title;
+        tag-videos: root.tag-videos;
+        tag-photos: root.tag-photos;
+        tag-songs: root.tag-songs;
+        tag-related: root.tag-related;
+        open-tag(t) => {
+            root.open-tag(t);
+        }
         recent: root.recent-items;
         next-up: root.next-up-items;
         folders: root.home-folders;

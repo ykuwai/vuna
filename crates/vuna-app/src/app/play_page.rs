@@ -78,7 +78,7 @@ pub(crate) struct PlayPage {
     pub(super) mini: Option<Mini>,
     /// Where the video of a play page that was left stood (its tab, its file, the time): it
     /// comes back there.
-    left_at: Option<(TabId, PathBuf, f64)>,
+    left_at: Vec<(TabId, PathBuf, f64)>,
     /// Where the next video the viewer plays starts, when it is this file.
     next_start: Option<(PathBuf, f64)>,
     /// The viewer's item of the mini player while a video or photo tab is in front: put away
@@ -86,6 +86,8 @@ pub(crate) struct PlayPage {
     parked: Option<Parked>,
     /// When the song was paused because its page was left.
     song_paused_at: Option<Instant>,
+    /// Lists made on a worker, waiting for the next sync.
+    inbox: Arc<std::sync::Mutex<Option<Delivered>>>,
     /// The file the memo being written belongs to (taken when the editor opened).
     memo_target: Option<PathBuf>,
     /// The viewer's layer in front was opened again for this tab and file: not tried again.
@@ -139,6 +141,24 @@ struct ChapterSig {
     titles: Vec<Option<String>>,
     current: Option<usize>,
     made: usize,
+}
+
+/// A list a worker made for the page.
+enum Delivered {
+    /// For the viewer's item `current`: its new list, and the chip that asked (`None`: the
+    /// folder of a page MCP opened, which becomes All).
+    Viewer {
+        current: PathBuf,
+        list: Vec<PathBuf>,
+        chip: Option<usize>,
+    },
+    /// For the song `current`.
+    Song {
+        current: PathBuf,
+        songs: Vec<crate::music::player::SongInfo>,
+        name: String,
+        chip: usize,
+    },
 }
 
 /// The mini player's item put away while a tab is in front.
@@ -432,6 +452,7 @@ impl App {
     /// it again; the viewer's layer of an entry come back to (another tab, Forward) opens again;
     /// the song page names the song playing. Then fills `PlayState`.
     pub(super) fn play_page_sync(&mut self) {
+        self.take_delivered();
         let front = self.play_front();
         // The song's page.
         match &front {
@@ -545,17 +566,26 @@ impl App {
         };
         let (host, path) = (o.host.0, o.session.path().map(Path::to_path_buf));
         if let (Some(path), Some(at)) = (path, self.overlay_video_position()) {
-            self.play.left_at = Some((host, path, at));
+            // One per page left (the newest last), a few dozen at most.
+            self.play
+                .left_at
+                .retain(|(t, p, _)| !(*t == host && *p == path));
+            self.play.left_at.push((host, path, at));
+            if self.play.left_at.len() > 64 {
+                self.play.left_at.remove(0);
+            }
         }
     }
 
     /// Where the video of the play page of `tab` showing `path` stood when the page was left, for
     /// its return (taken once).
     pub(super) fn take_left_at(&mut self, tab: TabId, path: &Path) -> Option<f64> {
-        self.play
+        let i = self
+            .play
             .left_at
-            .take_if(|(t, p, _)| *t == tab && p == path)
-            .map(|(_, _, at)| at)
+            .iter()
+            .position(|(t, p, _)| *t == tab && p == path)?;
+        Some(self.play.left_at.remove(i).2)
     }
 
     /// The viewer's next video starts at `at` when it is `path` (set before it opens).
@@ -931,53 +961,72 @@ impl App {
             .base
             .clone()
             .unwrap_or_else(|| o.session.list.clone());
-        let video = kind == 0;
-        let same_kind = |p: &PathBuf| crate::viewer::is_video(p) == video;
-        let folder = || -> Vec<PathBuf> {
-            let Some(dir) = current.parent() else {
-                return Vec::new();
-            };
-            let sort = self.prefs.borrow().panel_sort(dir);
-            crate::folder::list_folder(self.library.as_deref(), dir, sort, None)
-                .files
-                .into_iter()
-                .filter(|p| same_kind(p))
-                .collect()
-        };
-        let mut list: Vec<PathBuf> = match chip {
-            Chip::All => base.to_vec(),
-            Chip::Folder => folder(),
-            Chip::Unwatched => {
-                let infos = self.sibling_thumbs.locked();
-                let mut all = base.to_vec();
-                for p in folder() {
-                    if !all.contains(&p) {
-                        all.push(p);
-                    }
-                }
-                all.into_iter()
-                    .filter(|p| *p == current || infos.get(p).is_none_or(|e| e.progress <= 0.0))
-                    .filter(same_kind)
+        self.list_on_worker(current, base, kind == 0, chip, Some(index));
+    }
+
+    /// Makes the list a chip asks for on a worker (it reads the folder and the files' times);
+    /// it is taken in by the next sync while the same item is on show.
+    fn list_on_worker(
+        &self,
+        current: PathBuf,
+        base: Arc<Vec<PathBuf>>,
+        video: bool,
+        chip: Chip,
+        index: Option<usize>,
+    ) {
+        let sort = current
+            .parent()
+            .map(|dir| self.prefs.borrow().panel_sort(dir));
+        let (lib, infos, inbox, weak) = (
+            self.library.clone(),
+            self.sibling_thumbs.clone(),
+            self.play.inbox.clone(),
+            self.ui.clone(),
+        );
+        crate::spawn::named("vuna-play-list", move || {
+            let same_kind = |p: &PathBuf| crate::viewer::is_video(p) == video;
+            let folder = || -> Vec<PathBuf> {
+                let (Some(dir), Some(sort)) = (current.parent(), sort) else {
+                    return Vec::new();
+                };
+                crate::folder::list_folder(lib.as_deref(), dir, sort, None)
+                    .files
+                    .into_iter()
+                    .filter(|p| same_kind(p))
                     .collect()
-            }
-            Chip::Recent => {
+            };
+            let with_folder = || {
                 let mut all: Vec<PathBuf> = base.iter().filter(|p| same_kind(p)).cloned().collect();
                 for p in folder() {
                     if !all.contains(&p) {
                         all.push(p);
                     }
                 }
-                newest_first(&all)
+                all
+            };
+            let mut list: Vec<PathBuf> = match chip {
+                Chip::All => base.to_vec(),
+                Chip::Folder => folder(),
+                Chip::Unwatched => {
+                    let all = with_folder();
+                    let infos = infos.locked();
+                    all.into_iter()
+                        .filter(|p| *p == current || infos.get(p).is_none_or(|e| e.progress <= 0.0))
+                        .collect()
+                }
+                Chip::Recent => newest_first(&with_folder()),
+                Chip::Album | Chip::Artist => return,
+            };
+            if !list.contains(&current) {
+                list.insert(0, current.clone());
             }
-            Chip::Album | Chip::Artist => return,
-        };
-        if !list.contains(&current) {
-            list.insert(0, current);
-        }
-        self.play.chip = index;
-        let order = crate::viewer::panel::PanelOrder::Arranged;
-        self.with_photo(|s, _| s.reorder(list, order));
-        self.photo_panel_changed();
+            *inbox.locked() = Some(Delivered::Viewer {
+                current,
+                list,
+                chip: index,
+            });
+            super::notify::tick(&weak);
+        });
     }
 
     fn song_chip(&mut self, index: usize, path: &Path) {
@@ -995,69 +1044,127 @@ impl App {
                 .and_then(|a| a.group.clone().or_else(|| a.artist.clone()))
                 .unwrap_or_default(),
         );
-        let catalog: Vec<crate::music::catalog::Song> = self
-            .library
-            .as_ref()
-            .and_then(|lib| lib.songs(vuna_library::AudioScope::Music).ok())
-            .unwrap_or_default()
-            .iter()
-            .filter(|e| !e.meta.spoken)
-            .map(crate::music::catalog::Song::from_entry)
-            .collect();
-        let (songs, name): (Vec<crate::music::player::SongInfo>, String) = match chip {
-            Chip::All => {
-                let Some((rows, name)) = self.play.song_base.clone() else {
-                    return;
-                };
-                (
-                    rows.iter()
-                        .map(|p| {
-                            self.music
-                                .info
-                                .get(p)
-                                .cloned()
-                                .unwrap_or_else(|| crate::music::player::SongInfo::bare(p))
-                        })
-                        .collect(),
-                    name,
-                )
-            }
-            Chip::Album if !album.is_empty() => (
-                catalog
-                    .iter()
-                    .filter(|s| s.album == album && (artist.is_empty() || s.group == artist))
-                    .map(crate::music::player::SongInfo::of)
-                    .collect(),
-                album.clone(),
-            ),
-            Chip::Artist if !artist.is_empty() => (
-                catalog
-                    .iter()
-                    .filter(|s| s.group == artist || s.artist == artist)
-                    .map(crate::music::player::SongInfo::of)
-                    .collect(),
-                artist.clone(),
-            ),
-            Chip::Recent => {
-                let mut newest: Vec<&crate::music::catalog::Song> =
-                    catalog.iter().filter(|s| !s.spoken).collect();
-                newest.sort_by_key(|s| std::cmp::Reverse(s.added));
-                (
-                    newest
-                        .into_iter()
-                        .take(100)
-                        .map(crate::music::player::SongInfo::of)
-                        .collect(),
-                    self.ui().global::<PlayState>().get_recent_name().into(),
-                )
-            }
-            _ => return,
-        };
-        if songs.is_empty() {
+        // All goes back to the list the song came with: no library to read.
+        if chip == Chip::All {
+            let Some((rows, name)) = self.play.song_base.clone() else {
+                return;
+            };
+            let songs: Vec<crate::music::player::SongInfo> = rows
+                .iter()
+                .map(|p| {
+                    self.music
+                        .info
+                        .get(p)
+                        .cloned()
+                        .unwrap_or_else(|| crate::music::player::SongInfo::bare(p))
+                })
+                .collect();
+            self.play.song_chip = index;
+            self.music_relist(songs, path, &name);
             return;
         }
-        self.play.song_chip = index;
-        self.music_relist(songs, path, &name);
+        let recent_name: String = self.ui().global::<PlayState>().get_recent_name().into();
+        let (lib, inbox, weak, current) = (
+            self.library.clone(),
+            self.play.inbox.clone(),
+            self.ui.clone(),
+            path.to_path_buf(),
+        );
+        // The library's songs are read on a worker.
+        crate::spawn::named("vuna-play-songs", move || {
+            let catalog: Vec<crate::music::catalog::Song> = lib
+                .as_ref()
+                .and_then(|lib| lib.songs(vuna_library::AudioScope::Music).ok())
+                .unwrap_or_default()
+                .iter()
+                .filter(|e| !e.meta.spoken)
+                .map(crate::music::catalog::Song::from_entry)
+                .collect();
+            let (songs, name): (Vec<crate::music::player::SongInfo>, String) = match chip {
+                Chip::Album if !album.is_empty() => (
+                    catalog
+                        .iter()
+                        .filter(|s| s.album == album && (artist.is_empty() || s.group == artist))
+                        .map(crate::music::player::SongInfo::of)
+                        .collect(),
+                    album.clone(),
+                ),
+                Chip::Artist if !artist.is_empty() => (
+                    catalog
+                        .iter()
+                        .filter(|s| s.group == artist || s.artist == artist)
+                        .map(crate::music::player::SongInfo::of)
+                        .collect(),
+                    artist.clone(),
+                ),
+                Chip::Recent => {
+                    let mut newest: Vec<&crate::music::catalog::Song> = catalog.iter().collect();
+                    newest.sort_by_key(|s| std::cmp::Reverse(s.added));
+                    (
+                        newest
+                            .into_iter()
+                            .take(100)
+                            .map(crate::music::player::SongInfo::of)
+                            .collect(),
+                        recent_name,
+                    )
+                }
+                _ => return,
+            };
+            if songs.is_empty() {
+                return;
+            }
+            *inbox.locked() = Some(Delivered::Song {
+                current,
+                songs,
+                name,
+                chip: index,
+            });
+            super::notify::tick(&weak);
+        });
+    }
+
+    /// In every sync: a list a worker made for a chip (or for a page MCP opened) is taken in
+    /// while the item it was made for is still on show.
+    fn take_delivered(&mut self) {
+        let Some(d) = self.play.inbox.locked().take() else {
+            return;
+        };
+        match d {
+            Delivered::Viewer {
+                current,
+                list,
+                chip,
+            } => {
+                let on_show = self
+                    .photo_overlay
+                    .as_ref()
+                    .and_then(|o| o.session.path())
+                    .is_some_and(|p| p == current);
+                if !on_show {
+                    return;
+                }
+                match chip {
+                    Some(i) => self.play.chip = i,
+                    None => self.play.base = Some(Arc::new(list.clone())),
+                }
+                let order = crate::viewer::panel::PanelOrder::Arranged;
+                self.with_photo(|s, _| s.reorder(list, order));
+                self.photo_panel_changed();
+            }
+            Delivered::Song {
+                current,
+                songs,
+                name,
+                chip,
+            } => {
+                if self.music.queue.current() != Some(current.as_path()) {
+                    return;
+                }
+                self.play.song_chip = chip;
+                self.music_relist(songs, &current, &name);
+            }
+        }
     }
 
     // ---- what the page says ----
@@ -1355,10 +1462,31 @@ impl App {
         if !self.showing_home {
             self.go_home();
         }
-        self.show_page(crate::home::Page::Search(
-            format!("#{name}"),
-            Default::default(),
-        ));
+        let page = crate::home::Page::Tag(name.to_owned());
+        let kinds = self.kinds_for_new_page(&page);
+        self.show_page_with(page, kinds);
+    }
+
+    /// Save: the playlists, to put the item in one (a song's too, which has no menu of its own
+    /// here).
+    pub fn play_save(&mut self, x: f32, y: f32) {
+        match self.play_front() {
+            Front::Song(_) => {
+                let Some(path) = self.music_tab().and_then(|t| t.path.clone()) else {
+                    return;
+                };
+                let ui = self.ui();
+                ui.set_menu_x(x);
+                ui.set_menu_y(y);
+                self.menu_target = Some(super::menu::Target::Video {
+                    time: 0.0,
+                    path: Some(path),
+                    overlay: false,
+                });
+                self.menu_action(super::menu::MenuAction::Playlists.as_str(), 0);
+            }
+            _ => self.open_menu(crate::app::MenuKind::Photo, 0, 0, x, y),
+        }
     }
 
     /// The memo's editor opened: what it saves to is this file.
@@ -1905,26 +2033,30 @@ impl App {
                     if !self.showing_home || self.browse.is_empty() {
                         self.go_home();
                     }
+                    // The page opens at once with the file alone; its folder, read on a worker,
+                    // becomes its list when it is in.
+                    let alone = Arc::new(vec![path.clone()]);
+                    self.open_video_layer(&path, alone.clone(), String::new(), start);
                     let video = crate::viewer::is_video(&path);
-                    let list: Vec<PathBuf> = path
-                        .parent()
-                        .map(|dir| {
-                            let sort = self.prefs.borrow().panel_sort(dir);
-                            crate::folder::list_folder(self.library.as_deref(), dir, sort, None)
-                                .files
-                                .into_iter()
-                                .filter(|p| !is_audio_path(p))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let _ = video;
-                    self.open_video_layer(&path, Arc::new(list), String::new(), start);
+                    self.list_on_worker(path.clone(), alone, video, Chip::Folder, None);
                 } else {
                     return Err(format!(
                         "not a video, a photo or a song: {}",
                         path.display()
                     ));
                 }
+            }
+            "tag" => {
+                let raw = args.get("tag").and_then(|t| t.as_str()).unwrap_or_default();
+                let name = vuna_library::tag_name(raw).ok_or("tag must not be empty")?;
+                let tag = self
+                    .library
+                    .as_ref()
+                    .and_then(|lib| lib.tag_named(&name).ok().flatten())
+                    .ok_or_else(|| format!("no file has the tag {name:?}"))?;
+                self.play_open_tag(&tag.name);
+                self.sync();
+                return Ok(serde_json::json!({ "ok": true, "tag": tag.name, "count": tag.count }));
             }
             "back" | "forward" => {
                 if !self.showing_home {
@@ -2048,11 +2180,18 @@ pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
             app.photo_panel_moved(first, end);
         }
     });
+    // A related tag on a tag page.
+    let a = app.clone();
+    ui.on_open_tag(move |text| {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.play_open_tag(&text);
+        }
+    });
     // Save and More open the menu of the item on the page (the playlists are in it).
     let a = app.clone();
     st.on_save(move |x, y| {
         if let Ok(mut app) = a.try_borrow_mut() {
-            app.open_menu(crate::app::MenuKind::Photo, 0, 0, x, y);
+            app.play_save(x, y);
         }
     });
     let a = app.clone();

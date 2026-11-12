@@ -71,6 +71,8 @@ struct PageModels {
     /// The page's own lists are for the page being shown.
     loaded: bool,
     page_changed: bool,
+    /// The tag page's counts and related tags.
+    tag_head: Option<crate::favorites::TagHead>,
 }
 
 /// Home pages: recent cards, folder sections, the sidebar's saved folders, History/folder page.
@@ -325,6 +327,10 @@ pub(super) fn sync_history(app: &App) {
         ui.set_folder_listed(listed);
     }
     let cards_built = home.page_videos.len();
+    let tag_head = match &app.page {
+        Page::Tag(_) if loaded => home.tag.clone(),
+        _ => None,
+    };
     drop(home);
     // The results page's conditions (D-059).
     app.sync_filters(&search_summary);
@@ -347,6 +353,7 @@ pub(super) fn sync_history(app: &App) {
             favorites_total,
             loaded,
             page_changed,
+            tag_head,
         },
     );
     if on_folder {
@@ -929,6 +936,7 @@ fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
                 .unwrap_or_default(),
             false,
         ),
+        Page::Tag(name) => (14, format!("#{name}"), false),
         // The text the results on screen are for (see `loaded`).
         Page::Search(query, _) => match &home.page {
             Page::Search(shown, _) => (6, shown.clone(), false),
@@ -939,6 +947,20 @@ fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
         page,
         title,
         saved_here,
+    }
+}
+
+/// The tag page's head: its counts per kind and the tags it shares files with.
+fn publish_tag_head(ui: &AppWindow, head: Option<crate::favorites::TagHead>) {
+    use slint::Model as _;
+    let head = head.unwrap_or_default();
+    let n = |v: usize| i32::try_from(v).unwrap_or(i32::MAX);
+    ui.set_tag_videos(n(head.videos));
+    ui.set_tag_photos(n(head.photos));
+    ui.set_tag_songs(n(head.songs));
+    let related: Vec<slint::SharedString> = head.related.iter().map(|t| t.into()).collect();
+    if ui.get_tag_related().iter().ne(related.iter().cloned()) {
+        ui.set_tag_related(slint::ModelRc::new(slint::VecModel::from(related)));
     }
 }
 
@@ -953,6 +975,7 @@ fn write_page_models(ui: &AppWindow, m: PageModels) {
         favorites_total,
         loaded,
         page_changed,
+        tag_head,
     } = m;
     set_model(
         ui,
@@ -1016,6 +1039,7 @@ fn write_page_models(ui: &AppWindow, m: PageModels) {
     if ui.get_home_page_title() != identity.title.as_str() {
         ui.set_home_page_title(identity.title.into());
     }
+    publish_tag_head(ui, tag_head);
     ui.set_page_folder_saved(identity.saved_here);
     set_model(
         ui,
