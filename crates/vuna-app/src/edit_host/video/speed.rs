@@ -55,6 +55,7 @@ impl App {
         if let Some(e) = self.front_editor_mut()
             && !e.sound.recording()
             && !e.exporting()
+            && !e.audio
         {
             e.set_range_speed(f64::from(factor));
         }

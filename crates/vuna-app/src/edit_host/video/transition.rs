@@ -31,6 +31,7 @@ impl App {
     fn set_transition_kind(&mut self, index: i32) {
         if let Some(e) = self.front_editor_mut()
             && !e.sound.recording()
+            && !e.audio
         {
             let kind = usize::try_from(index).ok().and_then(|i| Kind::ALL.get(i));
             let secs = e.edl.transition().map_or(DEFAULT_SECS, |t| t.secs);
