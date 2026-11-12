@@ -395,7 +395,9 @@ impl App {
         }
         // The details (fingerprint, resume point, chapters, favorite scenes, the folder's speed)
         // are looked up as for a tab, and the file goes to mpv when they are in.
-        self.start_open_in(Slot::Overlay, &path, start, false);
+        // A mini player's video put away paused comes back paused.
+        let paused = self.take_play_paused(&path);
+        self.start_open_in(Slot::Overlay, &path, start, paused);
         self.poke();
     }
 
