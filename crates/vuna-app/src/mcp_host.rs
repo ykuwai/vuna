@@ -36,6 +36,13 @@ pub enum Request {
         serde_json::Value,
         Sender<Result<serde_json::Value, String>>,
     ),
+    /// "Make subtitles": `make` or `status`, its arguments, and the answer as JSON.
+    Subtitles(
+        Option<TabId>,
+        String,
+        serde_json::Value,
+        Sender<Result<serde_json::Value, String>>,
+    ),
 }
 
 impl Request {
@@ -45,7 +52,8 @@ impl Request {
             Request::Apply(tab, ..)
             | Request::Bookmarks(tab, _)
             | Request::AddBookmark(tab, ..)
-            | Request::Edit(tab, ..) => *tab,
+            | Request::Edit(tab, ..)
+            | Request::Subtitles(tab, ..) => *tab,
         }
     }
 
@@ -56,6 +64,7 @@ impl Request {
             Request::Bookmarks(_, tx) => drop(tx.send(Err(why.into()))),
             Request::AddBookmark(.., tx) => drop(tx.send(Err(why.into()))),
             Request::Edit(.., tx) => drop(tx.send(Err(why.into()))),
+            Request::Subtitles(.., tx) => drop(tx.send(Err(why.into()))),
         }
     }
 }
@@ -206,6 +215,15 @@ impl Host for AppHost {
         self.call(|tx| Request::Edit(tab, op.to_string(), args, tx))
     }
 
+    fn subtitles(
+        &self,
+        tab: Option<TabId>,
+        op: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.call(|tx| Request::Subtitles(tab, op.to_string(), args, tx))
+    }
+
     fn search(
         &self,
         query: &str,
@@ -284,6 +302,10 @@ pub fn run(app: &mut App, request: Request) {
         }
         Request::Edit(tab, op, args, tx) => {
             let result = crate::edit_host::mcp_edit(app, tab, &op, &args);
+            answer_change(app, tx, result)
+        }
+        Request::Subtitles(tab, op, args, tx) => {
+            let result = app.mcp_subtitles(tab, &op, &args);
             answer_change(app, tx, result)
         }
     }
