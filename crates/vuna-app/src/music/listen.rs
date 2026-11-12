@@ -11,15 +11,16 @@
 //! It runs on the scan's thread, at its low priority, with its pauses, and waits while a video
 //! plays. A file of a removable volume outside the saved folders, a file still in the cloud
 //! (reading it would download it), one being ejected or one changed since its row was written is
-//! left for a later pass. A file that cannot be decoded is kept as unknown, so it is not tried
-//! on every pass.
+//! left for a later pass. A file that could not be decoded (or took too long, or the decoder
+//! broke) is listened to again at the next passes, three times in all, then kept as unknown, so
+//! it is not tried on every pass.
 
 use super::scan::Options;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use vuna_audio::AudioTags;
 use vuna_audio::content::{self, Content};
-use vuna_library::{AudioEntry, AudioMeta, CONTENT_BY_TAGS, Library};
+use vuna_library::{AudioEntry, AudioMeta, CONTENT_BY_TAGS, CONTENT_FAILED, Library};
 
 /// Rows asked of the library at a time.
 const PAGE: usize = 200;
@@ -35,6 +36,8 @@ pub struct Heard {
     pub music: usize,
     pub speech: usize,
     pub unknown: usize,
+    /// Files that could not be listened to this time (listened to again at a later pass).
+    pub failed: usize,
     /// Rows whose `spoken` changed.
     pub flipped: usize,
 }
@@ -108,8 +111,8 @@ pub fn listen_pass(
                 let found = crate::crashlog::caught(AssertUnwindSafe(|| {
                     listen(&mut reader, scratch, &row.path, duration)
                 }));
-                let found = match found {
-                    Ok(Some(found)) => found,
+                let listened = match found {
+                    Ok(Some(listened)) => listened,
                     Ok(None) => {
                         // mpv cannot be started here: nothing more is listened to this pass.
                         broken = true;
@@ -118,16 +121,27 @@ pub fn listen_pass(
                     Err(_) => {
                         tracing::warn!("listening to {} panicked", row.path.display());
                         reader = None;
-                        Content::Unknown
+                        Listened::Failed
                     }
                 };
-                match found {
-                    Content::Music => heard.music += 1,
-                    Content::Speech => heard.speech += 1,
-                    Content::Unknown => heard.unknown += 1,
-                }
+                let code = match listened {
+                    Listened::Heard(found) => {
+                        match found {
+                            Content::Music => heard.music += 1,
+                            Content::Speech => heard.speech += 1,
+                            Content::Unknown => heard.unknown += 1,
+                        }
+                        found.code()
+                    }
+                    Listened::Failed => {
+                        heard.failed += 1;
+                        after_failure(row.meta.content)
+                    }
+                };
+                // Until it is heard, the tags decide.
+                let found = Content::from_code(code);
                 let spoken = vuna_audio::spoken::decide(&tags, &row.path, duration, found);
-                answers.push((row, found.code(), spoken));
+                answers.push((row, code, spoken));
             }
             if answers.len() >= BATCH {
                 flush(&mut answers, &mut heard);
@@ -150,17 +164,36 @@ fn may_listen(row: &AudioEntry, allowed: &impl Fn(&Path) -> bool) -> bool {
         .is_ok_and(|m| m.len() == row.size && vuna_library::mtime_ns(&m) == row.mtime_ns)
 }
 
-/// Listens to the file at `path`. `None` when no decoder can be made (mpv does not start);
-/// otherwise the answer, unknown for a file that could not be decoded.
+/// What came of listening to one file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Listened {
+    /// An answer, for good: what it sounds like, or unknown when the sound does not say or the
+    /// file is too short (or of unknown length) to be listened to.
+    Heard(Content),
+    /// It could not be decoded, or not in time: maybe only this time.
+    Failed,
+}
+
+/// The `content` of a row listening to which failed again, after `before`: failed once, then
+/// twice, then unknown for good.
+fn after_failure(before: Option<u8>) -> u8 {
+    match before {
+        Some(c) if c == CONTENT_FAILED[1] => Content::Unknown.code(),
+        Some(c) if c == CONTENT_FAILED[0] => CONTENT_FAILED[1],
+        _ => CONTENT_FAILED[0],
+    }
+}
+
+/// Listens to the file at `path`. `None` when no decoder can be made (mpv does not start).
 fn listen(
     reader: &mut Option<vuna_player::PcmReader>,
     scratch: Option<&Path>,
     path: &Path,
     duration: Option<f64>,
-) -> Option<Content> {
+) -> Option<Listened> {
     let starts = content::windows(duration);
     if starts.is_empty() {
-        return Some(Content::Unknown);
+        return Some(Listened::Heard(Content::Unknown));
     }
     if reader.is_none() {
         let dir = scratch?;
@@ -178,11 +211,11 @@ fn listen(
                 // A file that does not decode: its other windows will not either. A decoder
                 // that timed out is made again for the next file.
                 *reader = None;
-                return Some(Content::Unknown);
+                return Some(Listened::Failed);
             }
         }
     }
-    Some(content::classify(&windows))
+    Some(Listened::Heard(content::classify(&windows)))
 }
 
 /// Where the decoder writes its pieces: a folder of the app's cache.
@@ -291,17 +324,29 @@ mod tests {
         };
         assert_eq!(get(&song).content, Some(CONTENT_BY_TAGS));
         assert_eq!(heard.by_tags, 1);
-        if heard.music + heard.speech + heard.unknown == 0 {
+        if heard.music + heard.speech + heard.unknown + heard.failed == 0 {
             eprintln!("skipping the rest: libmpv could not be started");
             return;
         }
         // The mix sounds like music, past the windows of its claimed length: its windows past the
-        // end decode nothing, so it is unknown and keeps the old answer.
+        // end decode nothing, so it failed, as the broken file did, and keeps the old answer.
+        assert_eq!(heard.failed, 2);
+        let mix_meta = get(&mix);
+        assert_eq!(mix_meta.content, Some(CONTENT_FAILED[0]));
+        assert!(mix_meta.spoken, "a failure keeps the rule of the tags");
+        assert_eq!(get(&broken).content, Some(CONTENT_FAILED[0]));
+        // A failure may be a sleeping disk: listened to again at the next passes, three times
+        // in all, then unknown for good.
+        let again = listen_pass(&lib, |_| true, Some(&scratch), &quick());
+        assert_eq!(again.failed, 2);
+        assert_eq!(get(&broken).content, Some(CONTENT_FAILED[1]));
+        let last = listen_pass(&lib, |_| true, Some(&scratch), &quick());
+        assert_eq!(last.failed, 2);
+        assert_eq!(get(&broken).content, Some(Content::Unknown.code()));
         let mix_meta = get(&mix);
         assert_eq!(mix_meta.content, Some(Content::Unknown.code()));
         assert!(mix_meta.spoken, "unknown keeps the rule of the tags");
-        assert_eq!(get(&broken).content, Some(Content::Unknown.code()));
-        // Nothing is listened to twice.
+        // Nothing is listened to again.
         let again = listen_pass(&lib, |_| true, Some(&scratch), &quick());
         assert_eq!(again, Heard::default());
         // A long piece of music the old rule called spoken is music once heard.
@@ -378,14 +423,14 @@ mod tests {
             for file in files {
                 let duration = vuna_audio::tags::read(&file).ok().and_then(|t| t.duration);
                 let began = std::time::Instant::now();
-                let found = listen(&mut reader, Some(scratch.path()), &file, duration)
-                    .unwrap_or(Content::Unknown);
+                let found = listen(&mut reader, Some(scratch.path()), &file, duration);
                 let ms = began.elapsed().as_secs_f64() * 1000.0;
                 times.push(ms);
                 let name = match found {
-                    Content::Music => "music",
-                    Content::Speech => "speech",
-                    Content::Unknown => "unknown",
+                    Some(Listened::Heard(Content::Music)) => "music",
+                    Some(Listened::Heard(Content::Speech)) => "speech",
+                    Some(Listened::Heard(Content::Unknown)) => "unknown",
+                    Some(Listened::Failed) | None => "failed",
                 };
                 *table.entry((label.clone(), name)).or_default() += 1;
                 println!(
@@ -408,6 +453,28 @@ mod tests {
                 at(1.0)
             );
         }
+    }
+
+    #[test]
+    fn a_failure_is_tried_again_twice_then_left_as_unknown() {
+        assert_eq!(after_failure(None), CONTENT_FAILED[0]);
+        assert_eq!(after_failure(Some(CONTENT_FAILED[0])), CONTENT_FAILED[1]);
+        assert_eq!(
+            after_failure(Some(CONTENT_FAILED[1])),
+            Content::Unknown.code()
+        );
+        // A failed row is not known yet: the tags decide.
+        assert_eq!(Content::from_code(CONTENT_FAILED[0]), Content::Unknown);
+        // A file too short to be listened to is unknown at once, with no decoder made.
+        let mut reader = None;
+        assert_eq!(
+            listen(&mut reader, None, Path::new("/nowhere.mp3"), Some(5.0)),
+            Some(Listened::Heard(Content::Unknown))
+        );
+        assert_eq!(
+            listen(&mut reader, None, Path::new("/nowhere.mp3"), None),
+            Some(Listened::Heard(Content::Unknown))
+        );
     }
 
     #[test]

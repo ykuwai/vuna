@@ -38,7 +38,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use vuna_core::MediaId;
 
-pub use audio::{Album, Artist, AudioEntry, AudioMeta, AudioScope, CONTENT_BY_TAGS};
+pub use audio::{
+    Album, Artist, AudioEntry, AudioMeta, AudioScope, CONTENT_BY_TAGS, CONTENT_FAILED,
+};
 pub use duplicates::{
     CleanupPlan, FileCopy, FileInfo, Group as DuplicateGroup, GroupKind as DuplicateKind,
     MIN_CONTRAST, Outcome as CleanupOutcome, Phase, PhotoScan, PhotoSig, Progress, Refusal, Scan,

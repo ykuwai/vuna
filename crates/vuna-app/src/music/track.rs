@@ -120,8 +120,9 @@ pub struct Track {
     pub lyrics_declined: bool,
     /// What the file's name says the song is (for a search when the tags do not say).
     pub name_guess: Guess,
-    /// The music scan has listened to the file (or its tags settled what it is): a file not
-    /// yet known not to be speech (a renamed voice memo) is not searched for by its name.
+    /// The music scan heard music in the file (or its tags settled that it is music): any other
+    /// (not listened to yet, unknown, speech, a file that could not be decoded, a renamed voice
+    /// memo) is not searched for by its name.
     pub heard: bool,
     /// The generated picture's look, when there is no cover.
     pub mood: Mood,
@@ -209,6 +210,18 @@ impl Track {
     }
 }
 
+/// Whether what the music scan found of a file (its row's `content` and `spoken`) says it is
+/// music: heard as music, or settled as music by its tags. Not when it was not listened to yet,
+/// is to be listened to again, sounded like speech or gave no clear answer (too short, of
+/// unknown length, undecided).
+pub fn heard_as_music(content: Option<u8>, spoken: bool) -> bool {
+    match content {
+        Some(c) if c == vuna_audio::content::Content::Music.code() => true,
+        Some(vuna_library::CONTENT_BY_TAGS) => !spoken,
+        _ => false,
+    }
+}
+
 /// Whether a tag names a song or a singer: not a placeholder, not a recorder's name.
 fn is_a_name(tag: &str) -> bool {
     !names::is_placeholder(tag) && !names::is_junk_tag(tag)
@@ -272,7 +285,7 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
     };
     let heard = scanned
         .as_ref()
-        .is_some_and(|row| row.meta.content.is_some());
+        .is_some_and(|row| heard_as_music(row.meta.content, row.meta.spoken));
     let (title, artist, group, album, genre, year, spoken, lyrics_text, duration) = match scanned {
         Some(row) => {
             let m = row.meta;
@@ -361,6 +374,22 @@ mod tests {
             .join("../../testdata/audio")
             .join(name);
         p.is_file().then_some(p)
+    }
+
+    #[test]
+    fn only_music_counts_as_heard() {
+        use vuna_audio::content::Content;
+        assert!(heard_as_music(Some(Content::Music.code()), false));
+        assert!(heard_as_music(Some(vuna_library::CONTENT_BY_TAGS), false));
+        // Settled by its tags as spoken audio, heard as speech, unknown (too short, of unknown
+        // length, undecided), to be listened to again, or not listened to yet.
+        assert!(!heard_as_music(Some(vuna_library::CONTENT_BY_TAGS), true));
+        assert!(!heard_as_music(Some(Content::Speech.code()), false));
+        assert!(!heard_as_music(Some(Content::Unknown.code()), false));
+        for failed in vuna_library::CONTENT_FAILED {
+            assert!(!heard_as_music(Some(failed), false));
+        }
+        assert!(!heard_as_music(None, false));
     }
 
     #[test]
