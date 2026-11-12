@@ -42,6 +42,28 @@ pub fn run(os: TargetOs) -> Result<()> {
         ffmpeg_line.unwrap_or(&hint),
     );
 
+    // whisper.cpp ("Make subtitles", the default `speech-whisper` feature) is built from source.
+    let cmake = util::which("cmake").and_then(|path| util::output(path, &["--version"]));
+    let cmake_hint = match os {
+        TargetOs::Windows => {
+            "not found; install CMake (winget install Kitware.CMake) or build with --no-default-features --features edit"
+        }
+        TargetOs::MacOs => {
+            "not found; brew install cmake, or build with --no-default-features --features edit"
+        }
+        TargetOs::Linux | TargetOs::Other => {
+            "not found; apt install cmake (or your distribution's), or build with --no-default-features --features edit"
+        }
+    };
+    check(
+        cmake.is_some(),
+        "cmake",
+        cmake
+            .as_deref()
+            .and_then(|v| v.lines().next())
+            .unwrap_or(cmake_hint),
+    );
+
     match libmpv::probe(os) {
         Probe::Found(detail) => check(true, "libmpv", &detail),
         Probe::Missing(hint) => check(false, "libmpv", &format!("not found; {hint}")),
