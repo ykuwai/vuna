@@ -11,6 +11,8 @@ sha2 = "0.10"
 # Reads the catalogues the way Slint's build does (the same version is in the tree already).
 rspolib = "0.1"
 vuna-core.workspace = true
+# Renders the app icons from SVG (`cargo xtask icons`); the same version Slint uses, without text.
+resvg = { version = "0.48", default-features = false }
 
 [lints]
 workspace = true

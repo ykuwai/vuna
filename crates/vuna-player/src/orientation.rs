@@ -5,7 +5,7 @@
 //! into CPU memory therefore sets `video-rotate=no`, which keeps the rotation out of the render
 //! path, and straightens the pixels itself with [`Orientation::apply`].
 
-use libmpv2::Mpv;
+use crate::mpv::Mpv;
 
 /// How a decoded frame has to be turned to be shown the right way up: mirrored left to right
 /// first when `flip_x`, then rotated clockwise by `rotate` degrees.

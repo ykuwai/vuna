@@ -1,4 +1,4 @@
-// Tell the linker where libmpv lives on each OS (libmpv2-sys emits `-l mpv`).
+// Tell the linker where libmpv lives on each OS (`mpv::sys` links `mpv`).
 // Search paths from this build script apply to every binary that depends on vuna-player.
 use std::env;
 use std::fs;

@@ -33,6 +33,7 @@ export component MixesPage inherits VerticalLayout {
         grid := MixGrid {
             width: parent.width;
             tiles: root.tiles;
+            arriving: true;
             open(i) => {
                 root.open(i);
             }

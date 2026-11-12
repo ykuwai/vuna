@@ -1,6 +1,6 @@
 //! Small helpers for building the C structures libmpv's node API expects.
 
-use libmpv2_sys as sys;
+use crate::mpv::sys;
 use std::ffi::{CString, c_char, c_int};
 
 /// A node holding a list of strings, either an array (for `mpv_command_node`) or a map from
@@ -20,14 +20,14 @@ pub(crate) struct StrNodeList {
 impl StrNodeList {
     /// `["a", "b", ...]`.
     pub(crate) fn array(items: &[&str]) -> Result<Self, String> {
-        Self::build(&[], items, sys::mpv_format_MPV_FORMAT_NODE_ARRAY)
+        Self::build(&[], items, sys::MPV_FORMAT_NODE_ARRAY)
     }
 
     /// `{"key": "value", ...}`.
     pub(crate) fn map(items: &[(&str, &str)]) -> Result<Self, String> {
         let keys: Vec<&str> = items.iter().map(|(k, _)| *k).collect();
         let values: Vec<&str> = items.iter().map(|(_, v)| *v).collect();
-        Self::build(&keys, &values, sys::mpv_format_MPV_FORMAT_NODE_MAP)
+        Self::build(&keys, &values, sys::MPV_FORMAT_NODE_MAP)
     }
 
     /// `keys` is empty for an array, else as long as `values`.
@@ -45,10 +45,10 @@ impl StrNodeList {
         let mut value_nodes: Vec<sys::mpv_node> = values
             .iter()
             .map(|v| sys::mpv_node {
-                u: sys::mpv_node__bindgen_ty_1 {
+                u: sys::mpv_node_u {
                     string: v.as_ptr().cast_mut(),
                 },
-                format: sys::mpv_format_MPV_FORMAT_STRING,
+                format: sys::MPV_FORMAT_STRING,
             })
             .collect();
         let mut list = Box::new(sys::mpv_node_list {
@@ -61,7 +61,7 @@ impl StrNodeList {
             },
         });
         let node = sys::mpv_node {
-            u: sys::mpv_node__bindgen_ty_1 { list: &mut *list },
+            u: sys::mpv_node_u { list: &mut *list },
             format,
         };
         Ok(Self {
@@ -87,14 +87,13 @@ mod tests {
 
     /// Runs `node` as a command on a bare mpv core and returns the string it answers with.
     fn run(mut node: StrNodeList) -> String {
-        let mpv = libmpv2::Mpv::new().expect("create mpv");
+        let mpv = crate::mpv::Mpv::new().expect("create mpv");
         // SAFETY: an all-zero mpv_node is the documented empty node.
         let mut result: sys::mpv_node = unsafe { std::mem::zeroed() };
         // SAFETY: valid handle and node; `result` is freed below.
-        let err =
-            unsafe { sys::mpv_command_node(mpv.ctx.as_ptr(), node.as_mut_ptr(), &mut result) };
-        assert!(err >= 0, "{}", sys::mpv_error_str(err));
-        assert_eq!(result.format, sys::mpv_format_MPV_FORMAT_STRING);
+        let err = unsafe { sys::mpv_command_node(mpv.ctx(), node.as_mut_ptr(), &mut result) };
+        assert!(err >= 0, "{}", crate::mpv::error_str(err));
+        assert_eq!(result.format, sys::MPV_FORMAT_STRING);
         // SAFETY: the format says the node holds a NUL-terminated string.
         let text = unsafe { CStr::from_ptr(result.u.string) }
             .to_string_lossy()

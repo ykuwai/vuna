@@ -9,8 +9,6 @@ rust-version.workspace = true
 
 [dependencies]
 vuna-core.workspace = true
-libmpv2 = "6"
-libmpv2-sys = "4"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
