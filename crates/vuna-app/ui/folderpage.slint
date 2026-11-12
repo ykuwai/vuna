@@ -353,7 +353,7 @@ export component FolderPage inherits VerticalLayout {
             spacing: Theme.gap-l;
             padding-top: Theme.gap-xl;
             Text {
-                text: root.folder-kinds == 1 ? @tr("No videos in this folder") : root.folder-kinds == 2 ? @tr("No photos in this folder") : @tr("No videos or photos in this folder");
+                text: root.folder-kinds == 1 ? @tr("No videos in this folder") : root.folder-kinds == 2 ? @tr("No photos in this folder") : @tr("No videos, photos or audio in this folder");
                 wrap: word-wrap;
                 color: Theme.text-muted;
                 horizontal-alignment: center;

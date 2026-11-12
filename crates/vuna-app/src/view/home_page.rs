@@ -139,9 +139,11 @@ pub(super) fn sync_history(app: &App) {
     }
     // The kinds of media the page shows, for the chips: outside the version check too, so a chip
     // lights up at once (D-111).
+    // The chips are about videos and photos: the audio a folder page lists beside them is not
+    // a chip of its own.
     let kinds = app.media_kinds_with(&home);
-    let present = app.folder_present(&home);
-    let kinds_number = i32::from(kinds.bits());
+    let present = app.folder_present(&home).visual();
+    let kinds_number = i32::from(kinds.visual().bits());
     if ui.get_folder_kinds() != kinds_number {
         ui.set_folder_kinds(kinds_number);
     }
@@ -509,7 +511,7 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
             || list
             || vec
                 .row_data(row)
-                .is_some_and(|c| c.kind == 0 && c.has_thumb);
+                .is_some_and(|c| c.kind != 1 && c.has_thumb);
         let mut item = page_video_card(
             &app.page,
             strings,
@@ -589,6 +591,17 @@ fn page_video_card(
     // A photo's card has no resume point, length or progress: only what it is.
     if e.kind == EntryKind::Photo {
         let mut item = photo_grid::card(photos, e, caption);
+        item.rel = rel.into();
+        if list {
+            list_facts(&mut item, e);
+        }
+        return item;
+    }
+    // A song's card: its cover (or an icon) and its length, no resume point (D-083).
+    if e.kind == EntryKind::Audio {
+        let mut item = card_with(images, e, caption, picture);
+        item.kind = 2;
+        item.spoken = e.spoken;
         item.rel = rel.into();
         if list {
             list_facts(&mut item, e);
@@ -743,16 +756,28 @@ fn build_page_tiles(
             // one it has. The whole subtree counts when it was read (a folder whose files are
             // all deeper), else only what lies directly in it.
             let (videos, photos) = f.below.unwrap_or((f.videos, f.photos));
-            let own = if videos > 0 && photos > 0 {
-                Some(format!(
-                    "{} {videos} / {} {photos}",
-                    strings.get_kind_videos(),
-                    strings.get_kind_photos()
-                ))
+            let songs = f.songs;
+            let kinds = [videos, photos, songs].iter().filter(|n| **n > 0).count();
+            let own = if kinds > 1 {
+                let named = [
+                    (videos, strings.get_kind_videos()),
+                    (photos, strings.get_kind_photos()),
+                    (songs, strings.get_kind_audio()),
+                ];
+                Some(
+                    named
+                        .iter()
+                        .filter(|(n, _)| *n > 0)
+                        .map(|(n, name)| format!("{name} {n}"))
+                        .collect::<Vec<_>>()
+                        .join(" / "),
+                )
             } else if videos > 0 {
                 Some(count_text(videos, &videos_unit))
             } else if photos > 0 {
                 Some(count_text(photos, &photos_unit))
+            } else if songs > 0 {
+                Some(count_text(songs, &strings.get_audio_unit()))
             } else {
                 None
             };
@@ -766,7 +791,7 @@ fn build_page_tiles(
             };
             let (length, size) = totals_text(f.totals.as_ref());
             crate::FolderTile {
-                empty: f.counted && videos == 0 && photos == 0 && f.folders == 0,
+                empty: f.counted && videos == 0 && photos == 0 && songs == 0 && f.folders == 0,
                 length: length.into(),
                 size: size.into(),
                 name: f.name.as_str().into(),

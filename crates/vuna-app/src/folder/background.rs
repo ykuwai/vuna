@@ -202,6 +202,13 @@ pub fn jobs(data: &HomeData, page_only: bool) -> (Vec<Job>, Vec<Job>) {
     let mut seen = std::collections::HashSet::new();
     let (mut pictures, mut lengths) = (Vec::new(), Vec::new());
     let mut add = |row: Option<usize>, e: &VideoEntry| {
+        // A song's card wants the small picture of its cover, if it has one (and nothing else).
+        if e.kind == EntryKind::Audio {
+            if e.thumbnail.is_none() && e.cover.is_some() && seen.insert(e.path.clone()) {
+                pictures.push(Job::new(row, e.clone()));
+            }
+            return;
+        }
         if e.kind != EntryKind::Video {
             return;
         }
@@ -647,6 +654,18 @@ fn make_picture(
 ) -> Option<Option<crate::home::Replaced>> {
     use crate::home::Picture;
     let mut entry = job.entry.clone();
+    if entry.kind == crate::photo::EntryKind::Audio {
+        // A song's cover: made once, never tried again, and no length to look for.
+        let _reading = crate::volumes::read_guard(&entry.path);
+        if !crate::music::cards::make_picture(&mut entry) {
+            return (w.latest)().then_some(None);
+        }
+        let mut home = w.slot.locked();
+        if !(w.latest)() {
+            return None;
+        }
+        return Some(Some(home.replace_entry(&entry, job.row)));
+    }
     let began = Instant::now();
     let outcome = crate::home::complete_picture(w.lib, &mut entry, job.attempt);
     tracing::debug!(

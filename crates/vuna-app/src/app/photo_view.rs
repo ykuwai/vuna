@@ -267,14 +267,26 @@ impl App {
     /// The photos and the videos of the page being shown, in the page's order (the videos
     /// folded away as "not interested" only while their fold is open).
     pub(super) fn page_media_list(&self) -> Arc<Vec<PathBuf>> {
+        Arc::new(self.page_list_of(|kind| kind != crate::photo::EntryKind::Audio))
+    }
+
+    /// The songs of the page's list, as shown: what a song played from the page goes through in
+    /// the music player (the videos and photos go through the rest, see `page_media_list`).
+    pub(super) fn page_song_list(&self) -> Vec<PathBuf> {
+        self.page_list_of(|kind| kind == crate::photo::EntryKind::Audio)
+    }
+
+    /// The files of the page's list that are shown (not folded away), of the kinds `wanted`.
+    fn page_list_of(&self, wanted: impl Fn(crate::photo::EntryKind) -> bool) -> Vec<PathBuf> {
         let shown = self.with_home(|h| self.pick_visible(h));
-        Arc::new(self.with_home(|h| {
+        self.with_home(|h| {
             h.page_videos
                 .iter()
                 .take(shown)
+                .filter(|e| wanted(e.kind))
                 .map(|e| e.path.clone())
                 .collect::<Vec<_>>()
-        }))
+        })
     }
 
     /// Opens `path` over the page in front, with `list` (the photos the page is about) to go

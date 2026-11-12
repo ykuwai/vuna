@@ -6,9 +6,11 @@
 //! without any ([`online`]). The Music page lists them by song, album and artist ([`catalog`],
 //! [`page`]).
 //!
-//! Audio is a scope of its own: nothing here changes what the video and photo pages list.
+//! Audio is a scope of its own: nothing here changes what the video and photo pages list. A folder
+//! page lists its audio files beside them, as cards of their own ([`cards`]).
 
 pub mod bar;
+pub mod cards;
 pub mod catalog;
 pub mod covers;
 pub mod nowplaying;
