@@ -1555,8 +1555,8 @@ component EditStrip inherits Rectangle {
             opacity: 0.25;
         }
     }
-    // (A bar under 0 is in a muted part: none is drawn.)
-    for v[i] in VideoEditState.wave-bars: Rectangle {
+    // (A bar under 0 is in a muted part: none is drawn.) A song's waveform is drawn above.
+    for v[i] in VideoEditState.audio ? [] : VideoEditState.wave-bars: Rectangle {
         visible: v >= 0;
         property <length> bar-w: root.width / max(1, VideoEditState.wave-bars.length);
         x: i * self.bar-w;

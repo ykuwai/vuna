@@ -50,7 +50,8 @@ impl Editor {
     /// Pastes the copy so that it starts at `at`: a new one, chosen, on the lowest free lane.
     /// `false` when there is no copy (or the picture is not read yet).
     pub(super) fn paste_track(&mut self, at: f64) -> bool {
-        if self.index.is_none() || self.sound.recording() {
+        // A song is only cut: a mask or an overlay copied from a video is not pasted on it.
+        if self.index.is_none() || self.sound.recording() || self.audio {
             return false;
         }
         let Some(copied) = COPIED.with(|c| c.borrow().clone()) else {
@@ -109,7 +110,10 @@ impl App {
 
     /// Whether a copy waits to be pasted (for the strip's menu).
     pub fn video_edit_can_paste(&self) -> bool {
-        has_copy() && self.front_editor().is_some_and(|e| e.index.is_some())
+        has_copy()
+            && self
+                .front_editor()
+                .is_some_and(|e| e.index.is_some() && !e.audio)
     }
 }
 
