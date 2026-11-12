@@ -8429,6 +8429,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "resvg",
  "rspolib",
  "serde_json",
  "sha2",
