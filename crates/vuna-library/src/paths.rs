@@ -41,9 +41,14 @@ impl Library {
                 params![old, new],
             )
             .db()?;
-            // The scan of a photo follows its file (it is valid while size and time match).
+            // The scan of a photo or a song follows its file (it is valid while size and time match).
             tx.execute(
                 "UPDATE OR REPLACE image_scan SET path = ?2, folder = ?3 WHERE path = ?1",
+                params![old, new, parent_dir(&new).unwrap_or_default()],
+            )
+            .db()?;
+            tx.execute(
+                "UPDATE OR REPLACE audio_scan SET path = ?2, folder = ?3 WHERE path = ?1",
                 params![old, new, parent_dir(&new).unwrap_or_default()],
             )
             .db()?;
@@ -67,7 +72,7 @@ impl Library {
     }
 
     /// A folder was renamed inside vuna: everything the library knows under `old` (files of the
-    /// media, photo scans, the order of a folder's files, saved, hidden and speed-set folders)
+    /// media, photo and audio scans, the order of a folder's files, saved, hidden and speed-set folders)
     /// moves under `new`. Missing rows are not an error.
     pub fn rename_folder(&self, old: &Path, new: &Path) -> Result<()> {
         let (old, new) = (path_to_db(old), path_to_db(new));
@@ -82,6 +87,8 @@ impl Library {
                 ("media_path", "path"),
                 ("image_scan", "path"),
                 ("image_scan", "folder"),
+                ("audio_scan", "path"),
+                ("audio_scan", "folder"),
                 ("file_scan", "path"),
                 ("photo_hash", "path"),
                 ("folder_order", "path"),
@@ -145,11 +152,17 @@ impl Library {
         })
     }
 
-    /// Every path the library knows a media at (opened or remembered), each once, in no
-    /// particular order. The duplicate finder starts from these (D-069).
+    /// Every path the library knows a video or a photo at (opened or remembered), each once, in
+    /// no particular order. The duplicate finder starts from these (D-069). Songs are not
+    /// among them: audio is a scope of its own (D-083).
     pub fn known_paths(&self) -> Result<Vec<PathBuf>> {
         let conn = self.lock();
-        let mut stmt = conn.prepare("SELECT DISTINCT path FROM media_path").db()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT DISTINCT p.path FROM media_path p JOIN media m ON m.id = p.media
+                 WHERE m.kind IN (0, 1)",
+            )
+            .db()?;
         query_rows(&mut stmt, [], |row| {
             row.get::<_, String>(0).map(PathBuf::from)
         })
@@ -202,26 +215,41 @@ pub(crate) fn dir_to_db(dir: &Path) -> String {
     normalize_dir(&path_to_db(dir))
 }
 
+/// The statement of [`forget_unused_paths`], with `$filter` narrowing the rows.
+macro_rules! forget_sql {
+    ($filter:literal) => {
+        concat!(
+            "DELETE FROM media_path WHERE watched = 0 ",
+            $filter,
+            " AND NOT EXISTS (SELECT 1 FROM favorite f WHERE f.media = media_path.media)
+              AND NOT EXISTS (SELECT 1 FROM playlist_item i WHERE i.media = media_path.media)
+              AND NOT EXISTS (SELECT 1 FROM not_interested n WHERE n.media = media_path.media)
+              AND NOT EXISTS (SELECT 1 FROM file_tag t WHERE t.media = media_path.media)
+              AND NOT EXISTS (SELECT 1 FROM memo o WHERE o.media = media_path.media)"
+        )
+    };
+}
+
 /// Forgets the only remembered paths (`watched = 0`) of media that are now in neither a
-/// playlist nor the favorites and not marked not interested: of `media`, or of every media
-/// when `None`. Such a path was kept only so those lists could show (or recognize) the video.
+/// playlist nor the favorites, not marked not interested, without tags and without a memo: of
+/// `media`, or of every media when `None`. Such a path was kept only so those lists could show (or recognize) the video.
 /// Two statements, so the per-media one can use the `media` index.
 pub(crate) fn forget_unused_paths(conn: &Connection, media: Option<&MediaId>) -> Result<()> {
-    macro_rules! forget_sql {
-        ($filter:literal) => {
-            concat!(
-                "DELETE FROM media_path WHERE watched = 0 ",
-                $filter,
-                " AND NOT EXISTS (SELECT 1 FROM favorite f WHERE f.media = media_path.media)
-                  AND NOT EXISTS (SELECT 1 FROM playlist_item i WHERE i.media = media_path.media)
-                  AND NOT EXISTS (SELECT 1 FROM not_interested n WHERE n.media = media_path.media)"
-            )
-        };
-    }
     match media {
         Some(media) => conn.execute(forget_sql!("AND media = ?1"), [media.as_str()]),
         None => conn.execute(forget_sql!(""), []),
     }
+    .db()?;
+    Ok(())
+}
+
+/// [`forget_unused_paths`] for every media of a visual kind (videos and photos), what the
+/// History page's clear takes: songs and spoken audio keep their paths (D-083).
+pub(crate) fn forget_unused_visual_paths(conn: &Connection) -> Result<()> {
+    conn.execute(
+        forget_sql!("AND media IN (SELECT id FROM media WHERE kind IN (0, 1))"),
+        [],
+    )
     .db()?;
     Ok(())
 }

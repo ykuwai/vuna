@@ -3,6 +3,7 @@
 
 mod common;
 
+mod audio;
 mod bookmarks;
 mod concurrency;
 mod favorite_list;
@@ -15,6 +16,7 @@ mod history;
 mod history_edits;
 mod images;
 mod not_interested;
+mod notes;
 mod paths;
 mod playback;
 mod playlists;

@@ -1,6 +1,6 @@
 //! The arguments of each tool: what the model sends, and the schema it reads.
 
-use crate::{SearchOptions, SearchSort, WatchState};
+use crate::{SearchOptions, SearchSort, SongScope, WatchState};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -13,6 +13,50 @@ tab of the most recently used window).";
 pub(super) struct TabArgs {
     #[schemars(description = TAB_DESCRIPTION)]
     pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct PlayPageOpenArgs {
+    #[schemars(
+        description = "Absolute path of a video, a photo or a song to open on the play page of \
+        the browse tab in front (a page of its history: navigate_back returns to the page it was \
+        opened from). A video or a photo goes through the files of its folder; a song through \
+        the songs of its folder."
+    )]
+    pub(super) path: String,
+    #[schemars(
+        description = "Where a video or a song starts, from the beginning: `12:34`, `1:02:03`, \
+        `90s`. Omit to resume where the user left off."
+    )]
+    pub(super) start: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct TagPageArgs {
+    #[schemars(description = "The tag, with or without `#`, e.g. `travel`.")]
+    pub(super) tag: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct NavArgs {
+    #[schemars(description = "Go forward instead of back (the Forward button).")]
+    pub(super) forward: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct MiniArgs {
+    #[schemars(description = "Close the mini player instead of toggling it.")]
+    pub(super) close: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct EditOpenArgs {
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+    #[schemars(
+        description = "Absolute path of a song, podcast or audiobook to trim (a `path` from         search_music). It opens in a tab of its own with the editor, and the music pauses. Omit         to edit the video in front, or, while a page is in front, the song the music player has."
+    )]
+    pub(super) path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -96,8 +140,8 @@ pub(super) struct AudioArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct OpenArgs {
     #[schemars(
-        description = "Absolute path of a local video file, for example a `path` returned by \
-        search_library."
+        description = "Absolute path of a local video or audio file, for example a `path` \
+        returned by search_library or search_music."
     )]
     pub(super) path: String,
     #[schemars(
@@ -150,6 +194,44 @@ pub(super) struct SearchArgs {
     pub(super) favorite: Option<bool>,
     #[schemars(description = sort_description())]
     pub(super) sort: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct MusicSearchArgs {
+    #[schemars(
+        description = "Words to look for in the title, artist, album and file name, e.g. \
+        `beatles` or `abbey road`. Omit it, or leave it empty, to list the songs from the start \
+        (by artist, album and track)."
+    )]
+    pub(super) query: Option<String>,
+    #[schemars(description = song_scope_description())]
+    pub(super) scope: Option<String>,
+    #[schemars(description = "Maximum number of results, 1 to 100. Default 20.")]
+    pub(super) limit: Option<u32>,
+}
+
+fn song_scope_description() -> String {
+    format!(
+        "What to look in: {}. Default `music`.",
+        one_of(SongScope::ALL.map(|s| {
+            let note = match s {
+                SongScope::Music => " (songs)",
+                SongScope::Spoken => " (podcasts and audiobooks)",
+                SongScope::All => " (both)",
+            };
+            format!("`{}`{note}", s.as_str())
+        }))
+    )
+}
+
+impl MusicSearchArgs {
+    /// The scope asked for, checked.
+    pub(super) fn scope(&self) -> Result<SongScope, String> {
+        Ok(
+            checked("scope", &self.scope, SongScope::ALL.map(SongScope::as_str))?
+                .unwrap_or_default(),
+        )
+    }
 }
 
 /// "`a`, `b` or `c`".
@@ -294,7 +376,9 @@ pub(super) struct EditSoundArgs {
         (recorded or dropped sound; ids are in `edit_status`)."
     )]
     pub(super) target: String,
-    #[schemars(description = "Volume change in dB: 0 is the sound as it is, -6 half as loud, +6 twice. From -60 (silent) to +24.")]
+    #[schemars(
+        description = "Volume change in dB: 0 is the sound as it is, -6 half as loud, +6 twice. From -60 (silent) to +24."
+    )]
     pub(super) volume_db: Option<f64>,
     #[schemars(description = "true to mute it, false to turn it on again.")]
     pub(super) muted: Option<bool>,
@@ -304,7 +388,9 @@ pub(super) struct EditSoundArgs {
         the start of the clip."
     )]
     pub(super) fade_in: Option<f64>,
-    #[schemars(description = "Fade out, seconds (0 to 60): the sound falls to silence at the end of the result (`original`) or of the clip.")]
+    #[schemars(
+        description = "Fade out, seconds (0 to 60): the sound falls to silence at the end of the result (`original`) or of the clip."
+    )]
     pub(super) fade_out: Option<f64>,
     #[schemars(description = TAB_DESCRIPTION)]
     pub(super) tab: Option<TabId>,
@@ -321,7 +407,9 @@ pub(super) struct CompressorArgs {
     pub(super) preset: Option<String>,
     #[schemars(description = "Above this level (dBFS, -50 to -3) the sound is turned down.")]
     pub(super) threshold_db: Option<f64>,
-    #[schemars(description = "How much (1 to 20): 3 means 3 dB over the threshold comes out 1 dB over.")]
+    #[schemars(
+        description = "How much (1 to 20): 3 means 3 dB over the threshold comes out 1 dB over."
+    )]
     pub(super) ratio: Option<f64>,
     #[schemars(description = "How fast it reacts to a loud part, milliseconds (1 to 200).")]
     pub(super) attack_ms: Option<f64>,
@@ -348,9 +436,13 @@ pub(super) struct NoiseArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct PlosiveArgs {
-    #[schemars(description = "How sure the search is before it marks one, 0 to 1 (default 0.5). Higher finds fainter ones.")]
+    #[schemars(
+        description = "How sure the search is before it marks one, 0 to 1 (default 0.5). Higher finds fainter ones."
+    )]
     pub(super) sensitivity: Option<f64>,
-    #[schemars(description = "The low sound below this is turned down inside a plosive, Hz (60 to 300, default 150).")]
+    #[schemars(
+        description = "The low sound below this is turned down inside a plosive, Hz (60 to 300, default 150)."
+    )]
     pub(super) cutoff_hz: Option<f64>,
     #[schemars(description = "By how much, dB (6 to 40, default 24).")]
     pub(super) depth_db: Option<f64>,
@@ -358,18 +450,26 @@ pub(super) struct PlosiveArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct EditSoundFixArgs {
-    #[schemars(description = "Whose sound: `original` (the video's own) or a clip id from `edit_status`.")]
+    #[schemars(
+        description = "Whose sound: `original` (the video's own) or a clip id from `edit_status`."
+    )]
     pub(super) target: String,
-    #[schemars(description = "Turn the compressor on (or change it): evens out loud and soft parts.")]
+    #[schemars(
+        description = "Turn the compressor on (or change it): evens out loud and soft parts."
+    )]
     pub(super) compressor: Option<CompressorArgs>,
-    #[schemars(description = "Turn noise reduction on (or change it): takes out steady hiss (white noise).")]
+    #[schemars(
+        description = "Turn noise reduction on (or change it): takes out steady hiss (white noise)."
+    )]
     pub(super) noise: Option<NoiseArgs>,
     #[schemars(
         description = "Turn plosive repair on (or change it): turns down the low thump of \
         breath on the microphone where it is found automatically."
     )]
     pub(super) plosives: Option<PlosiveArgs>,
-    #[schemars(description = "true to repair clipped (flattened) peaks where they are found automatically.")]
+    #[schemars(
+        description = "true to repair clipped (flattened) peaks where they are found automatically."
+    )]
     pub(super) clipping: Option<bool>,
     #[schemars(
         description = "Fixes to turn off: any of `compressor`, `noise`, `plosives`, `clipping`."
@@ -385,7 +485,9 @@ pub(super) struct EditMaskArgs {
     pub(super) start: f64,
     #[schemars(description = "When the mask ends, seconds from the start of the video.")]
     pub(super) end: f64,
-    #[schemars(description = "Left edge of the covered part, as a fraction of the picture's width (0 to 1).")]
+    #[schemars(
+        description = "Left edge of the covered part, as a fraction of the picture's width (0 to 1)."
+    )]
     pub(super) x: f64,
     #[schemars(description = "Top edge, as a fraction of the picture's height (0 to 1).")]
     pub(super) y: f64,
@@ -434,6 +536,54 @@ pub(super) struct EditExportArgs {
     pub(super) name: Option<String>,
     #[schemars(description = TAB_DESCRIPTION)]
     pub(super) tab: Option<TabId>,
+}
+
+pub(super) const FILE_PATH_DESCRIPTION: &str = "Absolute path of a local video, photo or audio \
+file (a `path` from search_library, search_music, list_tagged_files or get_status). Omit to use \
+the file of the tab (`tab`, else the active one).";
+
+/// A file named by its path, or the file of a tab.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct FileArgs {
+    #[schemars(description = FILE_PATH_DESCRIPTION)]
+    pub(super) path: Option<String>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct SetMemoArgs {
+    #[schemars(
+        description = "The whole memo (it replaces the old one). Lines that start with a time \
+        such as `0:00 Intro` or `1:02:03 - Part 2` become links, and two or more of them become \
+        the file's chapters. An empty text deletes the memo."
+    )]
+    pub(super) text: String,
+    #[schemars(description = FILE_PATH_DESCRIPTION)]
+    pub(super) path: Option<String>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct TagsArgs {
+    #[schemars(
+        description = "Tag names, with or without `#`, e.g. [\"travel\", \"#京都\"]. Case and \
+        full-width letters do not matter: `Travel` and `ｔｒａｖｅｌ` are the tag `travel`."
+    )]
+    pub(super) tags: Vec<String>,
+    #[schemars(description = FILE_PATH_DESCRIPTION)]
+    pub(super) path: Option<String>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct TaggedFilesArgs {
+    #[schemars(description = "The tag, with or without `#`, e.g. `travel`.")]
+    pub(super) tag: String,
+    #[schemars(description = "Maximum number of results, 1 to 100. Default 20.")]
+    pub(super) limit: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

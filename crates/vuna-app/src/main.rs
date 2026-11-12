@@ -11,6 +11,7 @@ mod budget;
 mod cast;
 mod chapter_thumbs;
 mod clipboard;
+mod cliptext;
 mod cloud;
 mod codes;
 mod crashlog;
@@ -31,17 +32,19 @@ mod keymap;
 mod keys;
 #[cfg(test)]
 mod lane_drag_tests;
-#[cfg(test)]
-mod tab_focus_tests;
 mod language;
+#[cfg(test)]
+mod lyrics_tests;
 mod marks;
-mod cliptext;
-mod mediakeys;
 mod mcp_host;
+mod mediakeys;
 mod menubar;
 mod mixes;
+mod music;
 mod photo;
 mod pip;
+#[cfg(test)]
+mod play_page_tests;
 mod png_cache;
 mod pointer;
 mod prefs;
@@ -60,6 +63,8 @@ mod spawn;
 mod surface;
 mod sync;
 mod tab;
+#[cfg(test)]
+mod tab_focus_tests;
 mod tabdrag;
 mod tabdrive;
 mod tabghost;
@@ -252,6 +257,8 @@ fn main() -> Result<(), slint::PlatformError> {
     windows::init(shared.clone());
     // The play-on-a-device button shows only when there is a device (D-216).
     app::cast::probe_devices_at_start(!shared.prefs.borrow().cast_off);
+    // Online lyrics: the worker follows the setting (music/online.rs).
+    music::online::set_enabled(!shared.prefs.borrow().online_lyrics_off);
     // Light or dark and the zoom, before the first window shows.
     appearance::init(shared.prefs.borrow().theme);
     zoom::init(shared.prefs.borrow().zoom);
@@ -299,6 +306,16 @@ fn main() -> Result<(), slint::PlatformError> {
         slint::Timer::single_shot(app::duplicates::FIRST_SCAN_AFTER, move || {
             app::duplicates::start_scan(library);
         });
+    }
+    // The songs of the sidebar folders are read into the library in the background, after the
+    // duplicate scan has started (D-083).
+    if let Some(library) = shared.library.clone() {
+        // From then on, songs the file watcher sees come and go in them follow.
+        music::live::follow(library.clone());
+        slint::Timer::single_shot(
+            app::duplicates::FIRST_SCAN_AFTER + std::time::Duration::from_secs(4),
+            move || music::scan::request(library),
+        );
     }
 
     // Unfinished files of video exports cut short by a crash or a kill, from the list the

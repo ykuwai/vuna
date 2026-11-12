@@ -3,6 +3,8 @@
 //! Tasks are written in Rust instead of shell scripts so they behave the same
 //! on Windows, macOS and Linux.
 
+#[path = "testdata/audio.rs"]
+mod audio_data;
 mod demo_media;
 mod desktop;
 mod dist;
@@ -35,6 +37,8 @@ Tasks:
   testdata [--force]       Generate synthetic test media into testdata/ (needs ffmpeg)
   testdata-dupes [--force] Only the folder tree for the duplicate finder (testdata/dupes/)
   testdata-compact [--force] Only the folder tree for compact folders (testdata/compact/)
+  testdata-audio [--force] Tagged songs, a podcast, an audiobook and an .lrc for vuna-audio into
+                           testdata/audio/ (needs ffmpeg; also made by testdata)
   testdata-photos [--force] Synthetic pictures for vuna-image into testdata/photos/ (needs ffmpeg)
   testdata-photo-dupes [--force]
                            Pictures saved in many ways (copies, resized, other formats, turned,
@@ -106,6 +110,7 @@ fn run() -> Result<()> {
         "testdata" => testdata::run(opts.force),
         "testdata-dupes" => testdata::run_dupes(opts.force),
         "testdata-compact" => testdata::run_compact(opts.force),
+        "testdata-audio" => audio_data::run(opts.force),
         "testdata-photos" => photos::run(opts.force),
         "testdata-photo-folders" => photo_folders::run(opts.force),
         "testdata-photo-dupes" => photo_dupes::run(opts.force),

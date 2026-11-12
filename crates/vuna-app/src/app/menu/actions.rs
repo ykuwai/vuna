@@ -1,7 +1,7 @@
 //! Running the chosen menu row: what each action does to the app.
 
 use super::target::{
-    after_line, field, file_stem, heading, item, move_target, playlist_choices, window_choices,
+    after_line, field, heading, item, move_target, playlist_choices, window_choices,
 };
 use super::{Input, MenuAction, Target};
 use crate::app::App;
@@ -156,6 +156,12 @@ impl App {
                     self.play_mix(at);
                 }
             }
+            // A song's card: its editor, in a tab of its own.
+            (MenuAction::TrimAudio, _) => {
+                if let Some(p) = path {
+                    self.audio_edit_open(&p);
+                }
+            }
             // The rows of the Video editing page.
             (MenuAction::OpenEdit, Target::VideoEdit(p)) => {
                 self.video_edit_row_do(EditRowAction::Open, p);
@@ -211,7 +217,7 @@ impl App {
             (MenuAction::RenameFile, _) => match route(&target, path) {
                 Some(Route::Inline { section, path }) => self.begin_inline_rename(section, path),
                 Some(Route::MenuField(p)) => {
-                    let stem = file_stem(&p);
+                    let stem = crate::folder::stem_title(&p);
                     self.menu_input = Some(Input::RenameFile(p));
                     self.reopen_menu(target, vec![field(MenuAction::NameFile, &stem)]);
                 }
@@ -267,7 +273,14 @@ impl App {
                 }
             }
             (MenuAction::PlayNext | MenuAction::Queue, _) => {
-                if let Some(p) = path {
+                // A song goes to the music player's Up next, never to the videos' queue (D-083).
+                if let Some(p) = path.as_ref().filter(|p| super::super::is_audio_path(p)) {
+                    if action == MenuAction::PlayNext {
+                        self.music_play_next(std::slice::from_ref(p));
+                    } else {
+                        self.music_add(p);
+                    }
+                } else if let Some(p) = path {
                     let next = action == MenuAction::PlayNext;
                     super::super::selection::queue_videos(
                         &mut self.queue,
@@ -688,6 +701,8 @@ impl App {
                     if let Err(e) = lib.remove_saved_folder(&dir) {
                         tracing::warn!("remove_saved_folder: {e}");
                     }
+                    // Its songs leave the music library (the pass drops them first).
+                    crate::music::scan::request(lib.clone());
                     self.tree_expanded.remove(&dir);
                     self.refresh_history();
                 }
@@ -913,13 +928,21 @@ impl App {
 /// Records where a video added to a playlist or the favorites lives, so those lists show it
 /// even if it was never opened. Canonicalized like `App::open_at` does before recording an
 /// open, so adding a file and opening it later store one path, not two spellings of it.
+///
+/// A song or spoken audio (the side panel lists a song's folder) is remembered as audio, and a
+/// row an older build made a video is turned back into one: it never shows on the video pages
+/// (D-083). Every favorite, playlist and not-interested write of a path goes through here.
 pub(in crate::app) fn remember_path(
     lib: &vuna_library::Library,
     media: &MediaId,
     path: &std::path::Path,
 ) -> vuna_library::Result<()> {
     let path = crate::folder::canonical(path);
-    lib.remember_path(media, &path)
+    if crate::folder::MediaKind::of(&path) == Some(crate::folder::MediaKind::Audio) {
+        lib.remember_path_kind(vuna_library::StoredKind::Audio, media, &path)
+    } else {
+        lib.remember_path(media, &path)
+    }
 }
 
 /// [`remember_path`] for a photo, so the library lists it as a photo (and not in the history).
@@ -935,4 +958,63 @@ pub(in crate::app) fn remember_photo_path(
 /// The path is a picture, not a video.
 fn is_photo_path(path: &std::path::Path) -> bool {
     crate::folder::is_media_file(path, crate::folder::MediaKinds::IMAGE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remember_path;
+    use vuna_core::MediaId;
+    use vuna_library::{Library, StoredKinds};
+
+    /// A song starred or playlisted from the side panel (its folder's list) before it was ever
+    /// opened is stored as audio: it never shows on the video pages, and a video stays a video.
+    #[test]
+    fn a_song_remembered_from_the_panel_is_stored_as_audio() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open(&tmp.path().join("library.sqlite3")).unwrap();
+        let (song, video, older) = (MediaId::v1(1, 1), MediaId::v1(1, 2), MediaId::v1(1, 3));
+        let (song_path, video_path) = (tmp.path().join("a.mp3"), tmp.path().join("b.mp4"));
+        let older_path = tmp.path().join("c.flac");
+        for p in [&song_path, &video_path, &older_path] {
+            std::fs::write(p, b"x").unwrap();
+        }
+        // Favorite.
+        remember_path(&lib, &song, &song_path).unwrap();
+        lib.set_favorite(&song, true).unwrap();
+        // Playlist.
+        let list = lib.create_playlist("Mix").unwrap();
+        remember_path(&lib, &video, &video_path).unwrap();
+        lib.add_to_playlist(list, &video).unwrap();
+        remember_path(&lib, &song, &song_path).unwrap();
+        lib.add_to_playlist(list, &song).unwrap();
+        // A row an older build made a video (kind 0) is repaired by the next remember.
+        lib.remember_path(&older, &older_path).unwrap();
+        lib.set_favorite(&older, true).unwrap();
+        remember_path(&lib, &older, &older_path).unwrap();
+
+        assert!(lib.favorites(10, 0).unwrap().is_empty());
+        let listed: Vec<MediaId> = lib
+            .playlist_items(list)
+            .unwrap()
+            .into_iter()
+            .map(|k| k.media)
+            .collect();
+        assert_eq!(listed, [video]);
+        let mut audio: Vec<MediaId> = lib
+            .favorites_kinds(StoredKinds::AUDIO, 10, 0)
+            .unwrap()
+            .into_iter()
+            .map(|k| k.media)
+            .collect();
+        audio.sort();
+        assert_eq!(audio, [song.clone(), older]);
+        assert_eq!(
+            lib.playlist_items_kinds(list, StoredKinds::AUDIO)
+                .unwrap()
+                .into_iter()
+                .map(|k| k.media)
+                .collect::<Vec<_>>(),
+            [song]
+        );
+    }
 }

@@ -28,7 +28,11 @@ fn every_kind_joins_two_parts_into_a_shorter_clean_file() {
         assert_eq!(case.plan.joins.len(), 1, "{id}");
         assert!((case.plan.duration - 3.5).abs() < 1e-6, "{id}");
         assert!((case.plan.kept[1].out_start - 1.5).abs() < 1e-6, "{id}");
-        assert!(case.result.report.ok(), "{id}: {:?}", case.result.report.problems);
+        assert!(
+            case.result.report.ok(),
+            "{id}: {:?}",
+            case.result.report.problems
+        );
         let v = span_of(&case.index, StreamKind::Video);
         assert!((v - 3.5).abs() < 0.1, "{id}: picture {v} s");
         let a = span_of(&case.index, StreamKind::Audio);

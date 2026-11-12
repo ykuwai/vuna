@@ -7,6 +7,7 @@ pub mod features;
 pub mod i18n;
 pub mod kinds;
 pub mod media;
+pub mod memo;
 pub mod names;
 pub mod previous;
 pub mod records;
@@ -21,13 +22,14 @@ pub use command::{PlayerCommand, TrackSelection};
 pub use media::MediaId;
 pub use previous::{PREVIOUS_AGAIN_WINDOW, PREVIOUS_RESTART_AFTER, PreviousMemo, PreviousPress};
 pub use records::{
-    Bookmark, BookmarkKind, FavoriteScene, PlaybackRecord, ResumeCue, ResumeMode, ResumePlan, resume_position,
+    AudioRole, Bookmark, BookmarkKind, FavoriteScene, PlaybackRecord, ResumeCue, ResumeMode,
+    ResumePlan, SpokenProgress, audio_plan, resume_position, spoken_progress,
 };
 pub use seek::{Clock, SeekTarget};
 pub use state::{
-    AppStatus, BrowseKind, BrowseTabStatus, Chapter, ListKind, ListStatus, MediaInfo, PhotoStatus,
-    PlayerState, SlideshowStatus, TabHost, TabId, TabStatus, Track, TrackKind, WindowId,
-    WindowStatus,
+    AppStatus, AudioStatus, BrowseKind, BrowseTabStatus, Chapter, ListKind, ListStatus, MediaInfo,
+    PhotoStatus, PlayItemKind, PlayItemStatus, PlayerState, SlideshowStatus, TabHost, TabId,
+    TabStatus, Track, TrackKind, WindowId, WindowStatus,
 };
 
 /// The environment variable that makes the tests that need ffmpeg or mpv fail where those are

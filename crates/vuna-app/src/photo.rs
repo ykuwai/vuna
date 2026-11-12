@@ -111,6 +111,9 @@ pub enum EntryKind {
     #[default]
     Video,
     Photo,
+    /// A song or spoken audio on a folder page (D-083): played in the music player, its picture
+    /// the cover (see `music::cards`).
+    Audio,
 }
 
 /// What is known of a photo without opening it for display: the file as the folder listing saw

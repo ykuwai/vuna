@@ -11,19 +11,19 @@
 
 /// Dragging, trimming and deleting the clips; files dropped on the band.
 mod clips;
+/// The sound fixes panel: compressor, noise, plosives, clipping.
+mod fx;
 /// The mix the preview plays.
 mod preview;
 /// Recording a take, and the microphone's settings.
 mod take;
 /// The volume popover.
 mod volume;
-/// The sound fixes panel: compressor, noise, plosives, clipping.
-mod fx;
 pub(super) use clips::*;
+pub(super) use fx::{FxOf, FxPanel};
 pub(super) use preview::*;
 pub(super) use take::*;
 pub(super) use volume::*;
-pub(super) use fx::{FxOf, FxPanel};
 
 use super::mictest::{self, MicTest};
 use super::record::{self, Ended, PlayerStep, Recording};
@@ -523,7 +523,11 @@ impl LiveWave {
     /// How many steps a bar holds: a power of two, so the bars already drawn are joined in pairs
     /// when there are too many and never regrouped at each new step (that shook the whole take).
     fn per(&self) -> usize {
-        self.steps.len().div_ceil(LIVE_BARS).max(1).next_power_of_two()
+        self.steps
+            .len()
+            .div_ceil(LIVE_BARS)
+            .max(1)
+            .next_power_of_two()
     }
 
     /// The time the bars cover, seconds: a whole number of bars, so each keeps its width and
@@ -942,8 +946,13 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_fx_open, |a| a.fx_open_for_volume());
     let fx = ui.global::<crate::SoundFxState>();
     on!(app, fx.on_close, |a| a.fx_closed());
-    on!(app, fx.on_toggle, |a, section, on| a.fx_toggled(section, on));
-    on!(app, fx.on_set, |a, which, v, done| a.fx_changed(which, f64::from(v), done));
+    on!(app, fx.on_toggle, |a, section, on| a
+        .fx_toggled(section, on));
+    on!(app, fx.on_set, |a, which, v, done| a.fx_changed(
+        which,
+        f64::from(v),
+        done
+    ));
     on!(app, fx.on_preset, |a, i| a.fx_preset_chosen(i));
     on!(app, fx.on_rescan, |a| a.fx_rescan());
     on!(app, fx.on_noise_auto, |a| a.fx_noise_auto());

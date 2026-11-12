@@ -11,7 +11,6 @@ mod target;
 mod video;
 
 pub(super) use actions::{remember_path, remember_photo_path};
-pub(super) use target::file_stem;
 pub use target::{Input, Target};
 
 named_enum! {
@@ -148,6 +147,7 @@ named_enum! {
         OpenPlaylist = "open-playlist",
         PlayAll = "play-all",
         OpenEdit = "open-edit",
+        TrimAudio = "trim-audio",
         ArchiveEdit = "archive-edit",
         UnarchiveEdit = "unarchive-edit",
         DiscardEdit = "discard-edit",

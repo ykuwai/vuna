@@ -7,13 +7,17 @@ use super::file_name;
 use std::path::Path;
 use vuna_core::kinds::{self, KindFacts};
 
-/// A kind of media vuna lists. Music will join (Video, Image, Audio, D-083), with its own
-/// extensions.
+/// A kind of media vuna knows (D-083).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaKind {
     Video,
     /// A still picture. `MediaKind::of` only goes by the name.
     Image,
+    /// Music or spoken audio. A scope of its own: it is never in [`MediaKinds::ALL_VISUAL`], so
+    /// search, the duplicates, the watcher and Home do not list it. The music side asks for it
+    /// with [`MediaKinds::AUDIO`], and a folder page lists it beside its videos and photos (see
+    /// [`MediaKinds::shown_in`]).
+    Audio,
     /// Stands in for a further kind in tests.
     #[cfg(test)]
     Probe,
@@ -43,14 +47,20 @@ impl MediaKind {
     }
 
     /// The kinds that have a table in `vuna_core::kinds`.
-    fn real() -> [MediaKind; 2] {
-        [MediaKind::Video, MediaKind::Image]
+    fn real() -> [MediaKind; 3] {
+        [MediaKind::Video, MediaKind::Image, MediaKind::Audio]
+    }
+
+    /// A video or a photo: what the folder pages and the viewer deal with.
+    pub fn is_visual(self) -> bool {
+        MediaKinds::ALL_VISUAL.overlaps(MediaKinds::of(self))
     }
 
     fn facts(self) -> &'static KindFacts {
         match self {
             MediaKind::Video => &kinds::VIDEO,
             MediaKind::Image => &kinds::IMAGE,
+            MediaKind::Audio => &kinds::AUDIO,
             #[cfg(test)]
             MediaKind::Probe => &PROBE,
         }
@@ -60,8 +70,9 @@ impl MediaKind {
         match self {
             MediaKind::Video => 1,
             MediaKind::Image => 2,
+            MediaKind::Audio => 4,
             #[cfg(test)]
-            MediaKind::Probe => 4,
+            MediaKind::Probe => 8,
         }
     }
 }
@@ -99,9 +110,14 @@ impl MediaKinds {
     pub const NONE: MediaKinds = MediaKinds(0);
     pub const VIDEO: MediaKinds = MediaKinds(1);
     pub const IMAGE: MediaKinds = MediaKinds(2);
+    /// Music and spoken audio, the scope of the music side (D-083), which folder pages list too.
+    pub const AUDIO: MediaKinds = MediaKinds(4);
     /// What the "all media" view shows: video and photos, but not music, which is a scope of
     /// its own (D-083).
     pub const ALL_VISUAL: MediaKinds = MediaKinds(1 | 2);
+    /// Every kind: videos, photos and audio. What the watcher follows and the sidebar tree
+    /// lists folders for.
+    pub const EVERYTHING: MediaKinds = MediaKinds(1 | 2 | 4);
 
     pub fn of(kind: MediaKind) -> MediaKinds {
         MediaKinds(kind.bit())
@@ -130,48 +146,116 @@ impl MediaKinds {
         self.overlaps(MediaKinds::VIDEO)
     }
 
-    /// The set as a number, for the settings file (1 videos, 2 photos, 3 both).
+    /// Songs or spoken audio are in the set.
+    pub fn has_audio(self) -> bool {
+        self.overlaps(MediaKinds::AUDIO)
+    }
+
+    /// The videos and photos of the set: what the kinds chips are about.
+    pub fn visual(self) -> MediaKinds {
+        MediaKinds(self.0 & MediaKinds::ALL_VISUAL.0)
+    }
+
+    /// The kinds of the set among videos, photos and audio (what the chips are about).
+    fn chip_bits(self) -> u8 {
+        self.0 & MediaKinds::EVERYTHING.0
+    }
+
+    /// How many of videos, photos and audio are in the set.
+    pub fn kind_count(self) -> u32 {
+        self.chip_bits().count_ones()
+    }
+
+    /// The chip choice "All" (stored as videos and photos, 3, as it always was): everything the
+    /// folder holds, its audio included.
+    pub fn is_all(self) -> bool {
+        self.visual() == MediaKinds::ALL_VISUAL
+    }
+
+    /// The set as a number, for the settings file (1 videos, 2 photos, 3 all, 4 audio).
     pub fn bits(self) -> u8 {
         self.0
     }
 
-    /// The set a number from the settings file names, if it names a known one.
+    /// The set a number from the settings file names, if it names a chip of the folder pages:
+    /// videos, photos, all, or audio.
     pub fn from_bits(bits: u8) -> Option<MediaKinds> {
-        [MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL]
-            .into_iter()
-            .find(|k| k.0 == bits)
+        [
+            MediaKinds::VIDEO,
+            MediaKinds::IMAGE,
+            MediaKinds::ALL_VISUAL,
+            MediaKinds::AUDIO,
+        ]
+        .into_iter()
+        .find(|k| k.0 == bits)
     }
 
     /// What a folder page shows, given the chip choice `self` and the kinds the folder holds
-    /// directly (`present`). A folder that holds only one kind shows that kind whatever the
-    /// chip says, so a stored choice never empties it; a mixed folder (and one with nothing of
-    /// either kind) follows the chip.
+    /// (`present`). A folder that holds one kind of media (or none) shows it whatever the chip
+    /// says, so a stored choice never empties it, and the chips are not offered there. A folder
+    /// of several kinds follows the chip: All shows everything it holds, and one kind picked
+    /// (videos, photos or audio) shows only that kind; a picked kind the folder lacks shows
+    /// everything.
     pub fn shown_in(self, present: MediaKinds) -> MediaKinds {
-        if present == MediaKinds::VIDEO || present == MediaKinds::IMAGE {
-            present
-        } else {
-            self
+        let have = present.chip_bits();
+        match have.count_ones() {
+            0 => self,
+            1 => MediaKinds(have),
+            _ if !self.is_all() && self.chip_bits() & have != 0 => {
+                MediaKinds(self.chip_bits() & have)
+            }
+            _ => MediaKinds(have),
         }
     }
 
     /// What a folder page shows, given the chip choice `self` and the kinds the folder holds
     /// directly or anywhere below it (`present`). With `complete` the whole subtree was seen,
     /// so a folder of one kind shows that kind. Otherwise `present` is only what was found so
-    /// far: a choice that finds nothing of it still shows everything, and a choice that finds
+    /// far: a picked kind that finds nothing of it still shows everything, and one that finds
     /// something is kept. Either way a stale choice never gives an empty-looking page.
     pub fn effective(self, present: MediaKinds, complete: bool) -> MediaKinds {
+        let everything = MediaKinds::ALL_VISUAL.union(MediaKinds(present.0 & MediaKinds::AUDIO.0));
         if complete {
             self.shown_in(present)
-        } else if present.is_empty() || self.overlaps(present) {
+        } else if self.is_all() {
+            everything
+        } else if present.chip_bits() == 0 || self.overlaps(present) {
             self
         } else {
-            MediaKinds::ALL_VISUAL
+            everything
         }
     }
 
-    /// The kinds of `self` that are not in `other`.
-    pub fn without(self, other: MediaKinds) -> MediaKinds {
-        MediaKinds(self.0 & !other.0)
+    /// What a page shows (`self`) as the window's number: the kind when it is one (1 videos,
+    /// 2 photos, 4 audio), 3 for several. It lights that chip, or All, where chips are offered.
+    pub fn chip_number(self) -> u8 {
+        if self.kind_count() == 1 {
+            self.chip_bits()
+        } else {
+            MediaKinds::ALL_VISUAL.0
+        }
+    }
+
+    /// The kinds of subfolders a folder page holding `present` shows as tiles for the chip
+    /// choice `self`: only the folders that hold the picked kind where one of several was
+    /// picked (the others are counted in a note), every folder with media otherwise.
+    pub fn tiles_in(self, present: MediaKinds) -> MediaKinds {
+        let picked = self.chip_bits() & present.chip_bits();
+        if present.kind_count() >= 2 && !self.is_all() && picked != 0 {
+            MediaKinds(picked)
+        } else {
+            MediaKinds::EVERYTHING
+        }
+    }
+
+    /// The set made of the kinds that have a non-zero count, and audio when `audio` is.
+    pub fn from_census(videos: usize, photos: usize, audio: usize) -> MediaKinds {
+        let kinds = MediaKinds::from_counts(videos, photos);
+        if audio > 0 {
+            kinds.union(MediaKinds::AUDIO)
+        } else {
+            kinds
+        }
     }
 
     /// The set made of the kinds that have a non-zero count.
@@ -269,6 +353,59 @@ mod tests {
     }
 
     #[test]
+    fn audio_is_a_chip_of_its_own_where_the_folder_holds_another_kind_too() {
+        let (v, i, all, a) = (
+            MediaKinds::VIDEO,
+            MediaKinds::IMAGE,
+            MediaKinds::ALL_VISUAL,
+            MediaKinds::AUDIO,
+        );
+        let every = all.union(a);
+        assert_eq!(MediaKinds::from_bits(4), Some(a));
+        assert_eq!(MediaKinds::from_bits(7), None);
+        for chip in [v, i, all, a] {
+            // Only songs: the songs, whatever the chip (no chips are offered).
+            assert_eq!(chip.shown_in(a), a, "{chip:?}");
+            assert_eq!(chip.shown_in(a).chip_number(), 4);
+            // No songs: as before.
+            assert!(!chip.shown_in(all).has_audio());
+            assert_eq!(chip.shown_in(v), v);
+        }
+        // Several kinds: All shows everything, a picked kind only that kind, a picked kind the
+        // folder lacks everything.
+        assert_eq!(all.shown_in(v.union(a)), v.union(a));
+        assert_eq!(v.shown_in(v.union(a)), v);
+        assert_eq!(a.shown_in(v.union(a)), a);
+        assert_eq!(i.shown_in(v.union(a)), v.union(a));
+        assert_eq!(a.shown_in(all), all);
+        assert_eq!(all.shown_in(every), every);
+        assert_eq!(v.shown_in(every), v);
+        assert_eq!(i.shown_in(every), i);
+        assert_eq!(a.shown_in(every), a);
+        // The window's number lights the chip of the one kind shown, else All.
+        assert_eq!(a.shown_in(every).chip_number(), 4);
+        assert_eq!(all.shown_in(every).chip_number(), 3);
+        assert_eq!(v.shown_in(v.union(a)).chip_number(), 1);
+        // A partial census keeps the same rule.
+        assert_eq!(v.effective(a, false), all.union(a));
+        assert_eq!(a.effective(a, false), a);
+        assert_eq!(i.effective(v.union(a), false), all.union(a));
+        assert_eq!(v.effective(every, false), v);
+        assert_eq!(a.effective(every, false), a);
+        assert_eq!(all.effective(every, false), every);
+        assert_eq!(all.effective(all, false), all);
+        // The tiles: every folder with media, unless one of several kinds was picked.
+        assert_eq!(all.tiles_in(every), MediaKinds::EVERYTHING);
+        assert_eq!(v.tiles_in(every), v);
+        assert_eq!(a.tiles_in(v.union(a)), a);
+        assert_eq!(a.tiles_in(all), MediaKinds::EVERYTHING);
+        assert_eq!(v.tiles_in(v), MediaKinds::EVERYTHING);
+        assert_eq!(MediaKinds::from_census(0, 0, 3), a);
+        assert_eq!(MediaKinds::from_census(1, 1, 1), every);
+        assert_eq!(every.visual(), all);
+    }
+
+    #[test]
     fn kinds_from_counts() {
         assert_eq!(MediaKinds::from_counts(0, 0), MediaKinds::NONE);
         assert_eq!(MediaKinds::from_counts(3, 0), MediaKinds::VIDEO);
@@ -299,7 +436,6 @@ mod tests {
             ".mp4",
             ".hidden",
             "a.txt",
-            "a.mp3",
             "a.srt",
             // Partial downloads and backups keep the real name in front of another extension.
             "a.mp4.crdownload",
@@ -397,12 +533,57 @@ mod tests {
     }
 
     #[test]
+    fn audio_is_a_kind_of_its_own_and_never_visual() {
+        for name in [
+            "a.mp3", "A.MP3", "a.m4a", "book.m4b", "a.flac", "a.ogg", "a.opus", "a.wav", "a.aiff",
+            "a.wma",
+        ] {
+            assert_eq!(kind(name), Some(MediaKind::Audio), "{name}");
+            assert!(!MediaKind::Audio.is_visual());
+            assert!(
+                !is_media_file(Path::new(name), MediaKinds::ALL_VISUAL),
+                "{name}"
+            );
+            assert!(!is_media_file(Path::new(name), MediaKinds::VIDEO), "{name}");
+            assert!(!is_media_file(Path::new(name), MediaKinds::IMAGE), "{name}");
+            assert!(is_media_file(Path::new(name), MediaKinds::AUDIO), "{name}");
+            assert!(!is_video_file(Path::new(name)), "{name}");
+        }
+        assert!(MediaKind::Video.is_visual() && MediaKind::Image.is_visual());
+        // The view a page lists never takes in audio, nor do the file dialogs of the pages.
+        assert!(!active_media_kinds().overlaps(MediaKinds::AUDIO));
+        assert!(!MediaKinds::ALL_VISUAL.extensions().contains(&"mp3"));
+        assert!(MediaKinds::AUDIO.extensions().contains(&"mp3"));
+        // Not audio: a sidecar, a partial download, a macOS record, a tracker module.
+        for name in [
+            "song.lrc",
+            "a.mp3.part",
+            "._a.mp3",
+            "song.mod",
+            "a.cue",
+            "a.m3u",
+        ] {
+            assert_ne!(kind(name), Some(MediaKind::Audio), "{name}");
+        }
+        // The settings name it as the folder pages' Audio chip.
+        assert_eq!(
+            MediaKinds::from_bits(MediaKinds::AUDIO.bits()),
+            Some(MediaKinds::AUDIO)
+        );
+    }
+
+    #[test]
     fn scope_numbers_round_trip_and_unknown_ones_are_refused() {
-        for k in [MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL] {
+        for k in [
+            MediaKinds::VIDEO,
+            MediaKinds::IMAGE,
+            MediaKinds::ALL_VISUAL,
+            MediaKinds::AUDIO,
+        ] {
             assert_eq!(MediaKinds::from_bits(k.bits()), Some(k));
         }
         assert_eq!(MediaKinds::from_bits(0), None);
-        assert_eq!(MediaKinds::from_bits(4), None);
+        assert_eq!(MediaKinds::from_bits(7), None);
         assert_eq!(MediaKinds::from_bits(255), None);
     }
 

@@ -34,7 +34,11 @@ fn a_part_played_twice_as_fast_is_half_as_long_with_the_pitch_kept() {
         },
     );
     assert_eq!(case.plan.precision, Precision::Exact);
-    assert!((case.plan.duration - 10.0).abs() < 1e-6, "{}", case.plan.duration);
+    assert!(
+        (case.plan.duration - 10.0).abs() < 1e-6,
+        "{}",
+        case.plan.duration
+    );
     assert_eq!(case.plan.kept.len(), 3);
     assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
     let v = span_of(&case.index, StreamKind::Video);
@@ -75,7 +79,11 @@ fn speed_and_a_transition_make_one_clean_file() {
         },
     );
     // 4 s + 2 s + 4 s at 4x = 7 s, minus the one real join of 0.5 s.
-    assert!((case.plan.duration - 6.5).abs() < 1e-6, "{}", case.plan.duration);
+    assert!(
+        (case.plan.duration - 6.5).abs() < 1e-6,
+        "{}",
+        case.plan.duration
+    );
     assert_eq!(case.plan.joins.iter().flatten().count(), 1);
     assert!(case.result.report.ok(), "{:?}", case.result.report.problems);
     assert_eq!(decode_errors(&ff, &case.result.path), "");
@@ -105,7 +113,11 @@ fn export_options(ff: &vuna_videoedit::Ffmpeg, src: &std::path::Path, o: ExportO
     let kept = out.keep();
     let _ = kept;
     let index = index_of(ff, &result.path);
-    Case { plan, result, index }
+    Case {
+        plan,
+        result,
+        index,
+    }
 }
 
 #[test]
@@ -131,10 +143,18 @@ fn a_height_scales_the_picture_down_and_a_lower_quality_makes_a_smaller_file() {
         },
     );
     let size = |c: &Case| std::fs::metadata(&c.result.path).unwrap().len();
-    assert!(size(&small) < size(&high), "{} against {}", size(&small), size(&high));
+    assert!(
+        size(&small) < size(&high),
+        "{} against {}",
+        size(&small),
+        size(&high)
+    );
     let v = |c: &Case| {
         let i = c.index.main_video().unwrap();
-        (c.index.streams[i].width.unwrap(), c.index.streams[i].height.unwrap())
+        (
+            c.index.streams[i].width.unwrap(),
+            c.index.streams[i].height.unwrap(),
+        )
     };
     assert_eq!(v(&high), (640, 360));
     assert_eq!(v(&small), (320, 180));

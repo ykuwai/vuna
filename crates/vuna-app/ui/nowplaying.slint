@@ -1,0 +1,601 @@
+// The pieces of the music player's now-playing overlay (D-083, musicbar.slint): the song that
+// the app-wide music player plays, its square artwork (the song's cover, else a picture generated
+// from its mood, see musicvisual.slint), the title, artist and album, and the lyrics. Synced
+// lyrics show every line, the one being sung bright and kept in view, the ones before dimmed; a
+// click on a line goes there. Spoken audio (a podcast, an audiobook) lists its chapters, when the
+// file has some and no lyrics, in the lyrics' place, followed and clicked the same way. Rust
+// (`music::nowplaying`) fills the `NowPlaying` global.
+
+import { Theme, KeyFocus, Ease } from "theme.slint";
+import { RoundIconButton, PillButton, PillKind } from "buttons.slint";
+import { Icon, Icons } from "icons.slint";
+import { MusicVisual } from "musicvisual.slint";
+import { EditMenu } from "editmenu.slint";
+
+// One of LRCLIB's entries offered for a song without lyrics (`music::hunt`).
+export struct LyricsCandidate {
+    title: string,
+    artist: string,
+    // Empty when the entry names none.
+    album: string,
+    length: string,
+    synced: bool,
+}
+
+export global NowPlaying {
+    // The music player has a song loaded.
+    in property <bool> active;
+    // The song is being opened and not read yet: a plain artwork and no word about lyrics,
+    // rather than the song before's.
+    in property <bool> loading;
+    in property <string> title;
+    // Empty when the tags do not say.
+    in property <string> artist;
+    in property <string> album;
+    in property <image> cover;
+    in property <bool> has-cover;
+    // A soft light behind the artwork: the cover's own colour, or the mood's.
+    in property <color> tint: transparent;
+    // 0 no lyrics, 1 synced lines, 2 plain text.
+    in property <int> lyrics-kind;
+    in property <[string]> lines;
+    // So many lines (a long talk) that each row is kept plain: no dimming of the lines sung and
+    // no animation, so a new line touches two rows and not all of them.
+    in property <bool> many-lines;
+    in property <string> plain;
+    // The line being sung (-1 before the first).
+    in property <int> current: -1;
+    // The generated picture (see `MusicVisual` for each one).
+    in property <float> time;
+    in property <float> level: -1;
+    in property <float> energy: 0.5;
+    in property <float> hue: 210;
+    in property <float> hue2: 280;
+    in property <int> seed: 1;
+    in property <int> style: 0;
+    in property <bool> playing;
+    // A click on a synced line: play from it.
+    callback seek-line(int);
+    // Spoken audio: the skips and the speed under the names.
+    in property <bool> spoken;
+    // The speed, as "1×" or "1.5×".
+    in property <string> speed: "1×";
+    // The lines are the file's chapters, not lyrics (spoken audio without lyrics).
+    in property <bool> chapters-listed;
+    // Seconds to skip, back when negative.
+    callback skip(float);
+
+    // Lyrics candidates from LRCLIB (`music::hunt`): 0 none shown, 1 "No lyrics" with a search
+    // button, 2 searching, 3 the candidates, 4 nothing found, 5 the search failed, 6 the search
+    // field alone. From 2 on they take the lyrics' place.
+    in property <int> hunt;
+    in property <[LyricsCandidate]> candidates;
+    // The words of the search field.
+    in-out property <string> hunt-words;
+    // The lyrics shown came from LRCLIB: "Change lyrics" is offered.
+    in property <bool> can-change-lyrics;
+    // The candidates are open over lyrics already shown: "Cancel" goes back to them.
+    in property <bool> changing-lyrics;
+    // The Lyrics tab was made (the user looks at it): the candidates may be searched for.
+    callback lyrics-shown();
+    // "Search lyrics…" or "Change lyrics".
+    callback hunt-start();
+    callback hunt-search(string);
+    callback hunt-pick(int);
+    // "None of these".
+    callback hunt-none();
+    callback hunt-cancel();
+}
+
+// A candidate: its title, artist and album, a mark for synced lyrics, and its length. A click
+// uses its lyrics.
+component CandidateRow inherits Rectangle {
+    in property <LyricsCandidate> item;
+    callback clicked <=> hit.clicked;
+    height: 56px;
+    border-radius: Theme.radius-control;
+    background: hit.pressed ? Theme.hover-fill : hit.has-hover ? Theme.hover-soft : transparent;
+    animate background { duration: Theme.quick; }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: Theme.gap-l;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.item.title;
+                font-size: Theme.font-lead;
+                font-weight: Theme.weight-medium;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.album == "" ? root.item.artist : root.item.artist + " · " + root.item.album;
+                font-size: Theme.font-label;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+        if root.item.synced: Rectangle {
+            horizontal-stretch: 0;
+            width: synced.preferred-width + 12px;
+            height: 20px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-tiny;
+            background: Theme.accent-wash;
+            synced := Text {
+                text: @tr("Synced");
+                font-size: Theme.font-caption;
+                font-weight: Theme.weight-medium;
+                color: Theme.accent-ink;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+        }
+        Text {
+            text: root.item.length;
+            font-size: Theme.font-label;
+            color: Theme.text-muted;
+            horizontal-stretch: 0;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            min-width: 36px;
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+    }
+}
+
+// The search field of the candidates: Enter searches, Esc leaves it. The player's keys never
+// see what is typed (the focus is in the field).
+component HuntField inherits Rectangle {
+    callback search;
+    property <bool> active: input.has-focus;
+    height: 36px;
+    border-radius: self.height / 2;
+    background: root.active ? Theme.field : ta.has-hover ? Theme.field-hover : Theme.well;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent-ink.transparentize(35%) : Theme.field-border;
+    animate background, border-color { duration: Theme.quick; }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            input.focus();
+        }
+    }
+    Icon {
+        x: 12px;
+        y: (parent.height - self.size) / 2;
+        source: Icons.search;
+        size: 18px;
+        colorize: Theme.text-muted;
+    }
+    if NowPlaying.hunt-words == "" && input.preedit-text == "": Text {
+        x: 38px;
+        width: parent.width - 50px;
+        height: parent.height;
+        text: @tr("Title and artist");
+        color: Theme.text-muted;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    FocusScope {
+        x: 38px;
+        width: parent.width - 50px;
+        capture-key-pressed(e) => {
+            if e.text == Key.Return {
+                root.search();
+                return accept;
+            }
+            if e.text == Key.Escape {
+                KeyFocus.focus();
+                return accept;
+            }
+            reject
+        }
+        input := TextInput {
+            text <=> NowPlaying.hunt-words;
+            color: Theme.text;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+            single-line: true;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.selection-text;
+        }
+        EditMenu {
+            cut => {
+                input.cut();
+            }
+            copy => {
+                input.copy();
+            }
+            paste => {
+                input.paste();
+            }
+            select-all => {
+                input.select-all();
+            }
+        }
+    }
+}
+
+// The candidates in the lyrics' place: the search field, what the search found ("Lyrics
+// candidates"), or that it is under way, found nothing or failed, and "None of these" (and
+// "Cancel" over lyrics already shown).
+export component LyricsHunt inherits Rectangle {
+    VerticalLayout {
+        padding-top: Theme.gap-m;
+        padding-bottom: Theme.gap-l;
+        spacing: Theme.gap-l;
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: Theme.gap-m;
+            field := HuntField {
+                horizontal-stretch: 1;
+                search => {
+                    NowPlaying.hunt-search(NowPlaying.hunt-words);
+                }
+            }
+            PillButton {
+                text: @tr("Search");
+                pill-height: 36px;
+                pad: 28px;
+                clicked => {
+                    NowPlaying.hunt-search(NowPlaying.hunt-words);
+                    KeyFocus.focus();
+                }
+            }
+        }
+        Text {
+            text: NowPlaying.hunt == 3 ? @tr("Lyrics candidates")
+                : NowPlaying.hunt == 2 ? @tr("Searching LRCLIB…")
+                : NowPlaying.hunt == 4 ? @tr("Nothing found. Try other words.")
+                : NowPlaying.hunt == 5 ? @tr("Could not search. Try again later.")
+                : @tr("Type a title and an artist to search LRCLIB.");
+            font-size: NowPlaying.hunt == 3 ? Theme.font-section : Theme.font-body;
+            font-weight: NowPlaying.hunt == 3 ? Theme.weight-title : 400;
+            color: NowPlaying.hunt == 3 ? Theme.text : Theme.text-muted;
+            wrap: word-wrap;
+            vertical-stretch: 0;
+        }
+        Flickable {
+            vertical-stretch: 1;
+            visible: NowPlaying.hunt == 3;
+            content-height: rows.preferred-height;
+            rows := VerticalLayout {
+                alignment: start;
+                spacing: 2px;
+                for item[i] in NowPlaying.candidates: CandidateRow {
+                    item: item;
+                    clicked => {
+                        NowPlaying.hunt-pick(i);
+                        KeyFocus.focus();
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: start;
+            spacing: Theme.gap-m;
+            if NowPlaying.hunt == 3 || NowPlaying.hunt == 4: PillButton {
+                kind: PillKind.ghost;
+                muted: true;
+                text: @tr("None of these");
+                pill-height: 32px;
+                pad: 24px;
+                font-size: Theme.font-label;
+                clicked => {
+                    NowPlaying.hunt-none();
+                    KeyFocus.focus();
+                }
+            }
+            if NowPlaying.changing-lyrics: PillButton {
+                kind: PillKind.ghost;
+                muted: true;
+                text: @tr("Cancel");
+                pill-height: 32px;
+                pad: 24px;
+                font-size: Theme.font-label;
+                clicked => {
+                    NowPlaying.hunt-cancel();
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+}
+
+// A skip of `seconds`: the round arrow with the number inside it.
+export component SkipButton inherits Rectangle {
+    in property <bool> back;
+    in property <int> seconds;
+    in property <string> label;
+    in property <string> key;
+    callback clicked;
+    width: 48px;
+    height: 48px;
+    button := RoundIconButton {
+        size: root.width;
+        icon-size: 36px;
+        icon: root.back ? Icons.replay-arc : Icons.forward-arc;
+        tip: root.label;
+        key: root.key;
+        clicked => {
+            root.clicked();
+            KeyFocus.focus();
+        }
+    }
+    // Where the arrow's own figures sit: a little below its middle.
+    Text {
+        y: root.height * 0.54 - self.height / 2;
+        width: root.width;
+        text: root.seconds;
+        font-size: 11px;
+        font-weight: Theme.weight-title;
+        color: button.hovered ? Theme.text : Theme.text-muted;
+        horizontal-alignment: center;
+    }
+}
+
+// The square picture: the cover, or the generated one. Rounded, with a soft shadow.
+export component Artwork inherits Rectangle {
+    in property <length> size;
+    in property <length> radius: Theme.radius-panel;
+    width: root.size;
+    height: root.size;
+    // The shadow is drawn by a plain rectangle under the clip (a clipped one draws none).
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.radius;
+        background: Theme.surface-raised;
+        drop-shadow-blur: root.size > 120px ? 28px : 8px;
+        drop-shadow-offset-y: root.size > 120px ? 10px : 2px;
+        drop-shadow-color: Theme.shadow-soft;
+    }
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.radius;
+        clip: true;
+        if NowPlaying.has-cover: Image {
+            width: 100%;
+            height: 100%;
+            source: NowPlaying.cover;
+            image-fit: cover;
+        }
+        if !NowPlaying.has-cover && !NowPlaying.loading: MusicVisual {
+            width: 100%;
+            height: 100%;
+            time: NowPlaying.time;
+            level: NowPlaying.level;
+            energy: NowPlaying.energy;
+            hue: NowPlaying.hue;
+            hue2: NowPlaying.hue2;
+            seed: NowPlaying.seed;
+            style: NowPlaying.style;
+            dark: Theme.dark;
+            playing: NowPlaying.playing;
+        }
+    }
+}
+
+// Title, artist and album, one line each.
+export component Names inherits VerticalLayout {
+    in property <TextHorizontalAlignment> align: center;
+    in property <length> title-size: 26px;
+    spacing: Theme.gap-xs;
+    Text {
+        text: NowPlaying.title;
+        font-size: root.title-size;
+        font-weight: Theme.weight-title;
+        color: Theme.text;
+        horizontal-alignment: root.align;
+        overflow: elide;
+    }
+    if NowPlaying.artist != "": Text {
+        text: NowPlaying.artist;
+        font-size: root.title-size >= 22px ? Theme.font-section : Theme.font-body;
+        font-weight: Theme.weight-medium;
+        color: Theme.text-muted;
+        horizontal-alignment: root.align;
+        overflow: elide;
+    }
+    if NowPlaying.album != "": Text {
+        text: NowPlaying.album;
+        font-size: root.title-size >= 22px ? Theme.font-body : Theme.font-label;
+        color: Theme.text-faint;
+        horizontal-alignment: root.align;
+        overflow: elide;
+    }
+}
+
+// The lyrics: synced lines that follow the song, plain text, or a quiet note that there are none.
+export component LyricsPanel inherits Rectangle {
+    in property <length> font-size: 24px;
+    in property <TextHorizontalAlignment> align: left;
+    // Where the current line is kept, as a share of the panel's height from its top.
+    in property <float> anchor: 0.38;
+    // The scroll the view follows to (for the tests), and whether the user scrolled away.
+    out property <length> scroll: flick.content-y;
+    // Until then the view does not follow the song: the user scrolled the lines.
+    property <duration> held-until: 0ms;
+    // Bumped once just after the panel is made and laid out: a panel that opens in the middle
+    // of a song (the Lyrics chip, a resize across the wide layout, the tab coming back) goes
+    // to the line already being sung, which no `changed` reports.
+    property <int> laid-out;
+    // The candidates take the lyrics' place.
+    property <bool> hunting: NowPlaying.hunt >= 2;
+    init => {
+        NowPlaying.lyrics-shown();
+    }
+    Timer {
+        interval: 30ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.laid-out += 1;
+        }
+    }
+
+    // Brings the line at `y` (`h` high, in the list's coordinates) to the anchor, inside the
+    // list's bounds.
+    public function follow(y: length, h: length) {
+        if animation-tick() < root.held-until {
+            return;
+        }
+        flick.content-y = root.target(y, h);
+    }
+    pure public function target(y: length, h: length) -> length {
+        return clamp(root.height * root.anchor - (y + h / 2), min(0px, root.height - flick.content-height), 0px);
+    }
+
+    if NowPlaying.lyrics-kind == 0 && !NowPlaying.loading && NowPlaying.hunt != 1 && !root.hunting: Text {
+        text: NowPlaying.spoken ? @tr("No chapters") : @tr("No lyrics");
+        font-size: Theme.font-lead;
+        color: Theme.text-faint;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    // No lyrics, and LRCLIB may be searched.
+    if NowPlaying.lyrics-kind == 0 && !NowPlaying.loading && NowPlaying.hunt == 1: VerticalLayout {
+        alignment: center;
+        spacing: Theme.gap-l;
+        Text {
+            text: @tr("No lyrics");
+            font-size: Theme.font-lead;
+            color: Theme.text-faint;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            PillButton {
+                text: @tr("Search lyrics…");
+                icon: Icons.search;
+                pill-height: 34px;
+                pad: 28px;
+                clicked => {
+                    NowPlaying.hunt-start();
+                }
+            }
+        }
+    }
+    if root.hunting: LyricsHunt {
+        width: root.width;
+        height: root.height;
+    }
+
+    flick := Flickable {
+        visible: NowPlaying.lyrics-kind == 1 && !root.hunting;
+        content-height: lines.preferred-height;
+        animate content-y { duration: 450ms; easing: Ease.standard; }
+        flicked => {
+            // Left alone for a few seconds; the next line brings the view back.
+            root.held-until = animation-tick() + 4s;
+        }
+        lines := VerticalLayout {
+            padding-top: max(0px, root.height * root.anchor - root.font-size);
+            padding-bottom: root.height * (1 - root.anchor);
+            spacing: 2px;
+            for line[i] in NowPlaying.lines: row := Rectangle {
+                property <bool> now: i == NowPlaying.current;
+                property <int> laid-out: root.laid-out;
+                changed laid-out => {
+                    if self.now {
+                        root.follow(self.y, self.height);
+                    }
+                }
+                changed now => {
+                    if self.now {
+                        root.follow(self.y, self.height);
+                    }
+                }
+                // The list was laid out again (a resize): the line stays where it was kept.
+                changed y => {
+                    if self.now {
+                        root.follow(self.y, self.height);
+                    }
+                }
+                border-radius: Theme.radius-control;
+                background: hit.has-hover ? Theme.hover-soft : transparent;
+                animate background { duration: NowPlaying.many-lines ? 0ms : Theme.quick; }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    Text {
+                        // A pause in the singing.
+                        text: line == "" ? "♪" : line;
+                        wrap: word-wrap;
+                        font-size: root.font-size;
+                        font-weight: Theme.weight-title;
+                        horizontal-alignment: root.align;
+                        color: row.now ? Theme.text : !NowPlaying.many-lines && i < NowPlaying.current ? Theme.text-faint : Theme.text-muted;
+                        opacity: row.now ? 1 : !NowPlaying.many-lines && i < NowPlaying.current ? 0.55 : 0.8;
+                        animate color, opacity { duration: NowPlaying.many-lines ? 0ms : 250ms; }
+                    }
+                }
+                hit := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        NowPlaying.seek-line(i);
+                        KeyFocus.focus();
+                    }
+                }
+            }
+        }
+    }
+
+    if NowPlaying.lyrics-kind == 2 && !root.hunting: Flickable {
+        content-height: plain.preferred-height;
+        plain := VerticalLayout {
+            // Below the soft edge at the top.
+            padding-top: min(56px, root.height / 6);
+            padding-bottom: 48px;
+            padding-left: 10px;
+            padding-right: 10px;
+            Text {
+                text: NowPlaying.plain;
+                wrap: word-wrap;
+                font-size: root.font-size * 0.75;
+                font-weight: Theme.weight-medium;
+                horizontal-alignment: root.align;
+                color: Theme.text;
+            }
+        }
+    }
+
+    // The lines come in and go out softly at the edges.
+    if NowPlaying.lyrics-kind != 0 && !root.hunting: Rectangle {
+        y: 0;
+        height: min(56px, root.height / 6);
+        background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg.transparentize(100%) 100%);
+    }
+    if NowPlaying.lyrics-kind != 0 && !root.hunting: Rectangle {
+        y: root.height - self.height;
+        height: min(72px, root.height / 5);
+        background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg.transparentize(100%) 100%);
+    }
+    // Lyrics LRCLIB gave may be changed for other candidates.
+    if NowPlaying.lyrics-kind != 0 && NowPlaying.can-change-lyrics && !root.hunting: PillButton {
+        x: root.width - self.width;
+        y: root.height - self.height - 4px;
+        kind: PillKind.ghost;
+        muted: true;
+        icon: Icons.search;
+        icon-size: 16px;
+        text: @tr("Change lyrics");
+        pill-height: 30px;
+        pad: 22px;
+        font-size: Theme.font-label;
+        clicked => {
+            NowPlaying.hunt-start();
+        }
+    }
+}

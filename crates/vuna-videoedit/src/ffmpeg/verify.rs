@@ -140,7 +140,7 @@ pub(super) fn check(index: &MediaIndex, plan: &ExportPlan) -> VerifyReport {
     } else {
         plan.audio_streams.len()
     } + usize::from(plan.audio_mix.as_ref().is_some_and(|m| m.stream.is_none()));
-    if video.is_empty() {
+    if video.is_empty() && !plan.audio_only {
         problems.push(VerifyProblem::MissingStream(StreamKind::Video));
     }
     if audio.len() < want_audio {
@@ -188,6 +188,20 @@ pub(super) fn check(index: &MediaIndex, plan: &ExportPlan) -> VerifyReport {
             _ => frame + 2.0 * tick,
         };
         if (report.duration - plan.duration).abs() > tolerance {
+            problems.push(VerifyProblem::DurationOff {
+                expected: plan.duration,
+                actual: report.duration,
+            });
+        }
+    }
+
+    // A file of sound only: the length of its first sound, within one of its packets.
+    if plan.audio_only
+        && main_video.is_none()
+        && let Some(a) = atl.first()
+    {
+        report.duration = a.end - a.first.min(a.starts[0]);
+        if (report.duration - plan.duration).abs() > largest_audio + 2.0 * tick {
             problems.push(VerifyProblem::DurationOff {
                 expected: plan.duration,
                 actual: report.duration,

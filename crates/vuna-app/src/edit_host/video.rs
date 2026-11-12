@@ -38,15 +38,15 @@ mod leave;
 mod mictest;
 /// Recording a take over the dragged range (`vuna-record`).
 mod record;
-/// The clips under the picture, the take's controls, hearing the edited sound.
-mod sound;
 /// The time after the end of the video while a clip runs on.
 mod snap;
+/// The clips under the picture, the take's controls, hearing the edited sound.
+mod sound;
 mod speed;
 mod tail;
-mod transition;
 /// The sound tracks: their header column and menu.
 mod tracks;
+mod transition;
 use crate::app::App;
 use crate::chapter_thumbs::ChapterThumbs;
 use crate::sync::MutexExt;
@@ -66,12 +66,12 @@ use vuna_videoedit::{
     Sidecar, StreamKind, TempLedger, VerifyProblem, naming, plan_with_masks, sidecar,
 };
 
+/// The keys and tool buttons.
+mod hold;
 /// The packet index, the waveform, the ffmpeg in use.
 mod index;
 /// The export, its sheet and the question before closing what exports.
 mod job;
-/// The keys and tool buttons.
-mod hold;
 pub(crate) mod mcp;
 pub(crate) use hold::{hold_speed, set_hold_speed_index};
 
@@ -159,6 +159,9 @@ pub(crate) struct Slot {
 struct Editor {
     tab: TabId,
     path: PathBuf,
+    /// A song, a podcast, an audiobook: a file of sound only, trimmed. The strip shows its
+    /// waveform instead of frames, and only the tools that cut are offered.
+    audio: bool,
     edl: EditList,
     load: Arc<Mutex<Load>>,
     load_cancel: CancelFlag,
@@ -199,6 +202,8 @@ struct Editor {
     popovers_seen: Vec<popovers::Popover>,
     /// What the window last got, so an unchanged state is not pushed again.
     pushed: Last<Pushed>,
+    /// The song's title, artist and whether its cover was given, as the window last got them.
+    song_pushed: Last<(String, String, bool)>,
     /// The name a saved edit that did not fit the video was set aside as, for the window to say.
     set_aside: Option<String>,
     sound: sound::Sound,
@@ -339,6 +344,7 @@ impl Editor {
         let edl = edl.unwrap_or_else(|| EditList::new(duration.max(0.001)));
         Editor {
             tab,
+            audio: crate::app::is_audio_path(&path),
             path,
             load,
             load_cancel,
@@ -363,6 +369,7 @@ impl Editor {
             edits: 0,
             popovers_seen: Vec::new(),
             pushed: Last::default(),
+            song_pushed: Last::default(),
             set_aside: None,
             sound: sound::Sound::new(),
             masks: masks::Masks::default(),
@@ -826,10 +833,20 @@ impl App {
     }
 
     fn video_edit_close_now(&mut self) {
+        // A song's tab was opened for its editor: it goes with it, back to the page.
+        let song_tab = self
+            .slot()
+            .editor
+            .as_ref()
+            .filter(|e| e.audio)
+            .map(|e| e.tab);
         self.stash_editor();
         let ui = self.ui();
         ui.global::<VideoEditState>().set_open(false);
         ui.global::<VideoEditState>().set_sheet_open(false);
+        if let Some(tab) = song_tab {
+            self.close_edit_tab(tab);
+        }
     }
 
     /// Runs on every sync of the window: follows the tab in front, picks up the workers' news,
@@ -929,7 +946,11 @@ impl App {
                 e.entered = None;
             } else if was > 3.0 && position < 1.0 && waited > Duration::from_millis(50) {
                 e.entered = None;
-                let back = if playing { was + waited.as_secs_f64() } else { was };
+                let back = if playing {
+                    was + waited.as_secs_f64()
+                } else {
+                    was
+                };
                 seek = Some(back.min(e.edl.duration()));
             }
         }
@@ -941,7 +962,13 @@ impl App {
         // A seek by key shows its target until the player is there (a long-GOP video reports
         // the keyframe before the frame meanwhile, which showed as a jolt).
         let position = match e.expected {
-            Some((t, at)) if paused && (position - t).abs() > 0.05 && at.elapsed() < Duration::from_millis(1500) => t,
+            Some((t, at))
+                if paused
+                    && (position - t).abs() > 0.05
+                    && at.elapsed() < Duration::from_millis(1500) =>
+            {
+                t
+            }
             Some(_) => {
                 e.expected = None;
                 position
@@ -970,12 +997,50 @@ impl App {
         if pause {
             self.apply(PlayerCommand::Pause);
         }
+        self.push_song();
         self.tail_sync(position);
         self.transition_sync();
         self.masks_sync();
         self.overlays_sync();
         self.motion_sync();
         self.want_strip_frames();
+    }
+}
+
+impl App {
+    /// A song being trimmed: its cover, title and artist for the place of the picture, once
+    /// the open worker has read them (and again only when they change).
+    fn push_song(&mut self) {
+        let tab = self.tab();
+        let track = tab.audio.as_deref();
+        let title = track
+            .and_then(|t| t.title.clone())
+            .or_else(|| {
+                tab.path
+                    .as_deref()
+                    .and_then(Path::file_stem)
+                    .map(|s| s.to_string_lossy().into_owned())
+            })
+            .unwrap_or_default();
+        let artist = track.and_then(|t| t.artist.clone()).unwrap_or_default();
+        let cover = track
+            .and_then(|t| t.cover_pixels.as_ref())
+            .map(|c| c.pixels.clone());
+        let ui = self.ui();
+        let Some(e) = self.front_editor_mut().filter(|e| e.audio) else {
+            return;
+        };
+        if !e
+            .song_pushed
+            .changed((title.clone(), artist.clone(), cover.is_some()))
+        {
+            return;
+        }
+        let st = ui.global::<VideoEditState>();
+        st.set_song_title(title.into());
+        st.set_song_artist(artist.into());
+        st.set_song_has_cover(cover.is_some());
+        st.set_song_cover(cover.map(slint::Image::from_rgba8).unwrap_or_default());
     }
 }
 
@@ -1033,6 +1098,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     let total = e.edl.duration();
     st.set_duration(e.extent() as f32);
     st.set_ready(e.index.is_some());
+    st.set_audio(e.audio);
     st.set_state(e.load_state());
     let detail = match &*e.load.locked() {
         Load::Failed(why) | Load::OldTool(why) => why.clone(),
@@ -1101,9 +1167,12 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_close, |a| a.video_edit_close());
     let sound = ui.global::<crate::VideoSoundState>();
     on!(app, sound.on_go_to, |a, t| a.video_edit_go_to(f64::from(t)));
-    on!(app, st.on_ruler_press, |a, t| a.video_edit_ruler_press(f64::from(t)));
-    on!(app, st.on_ruler_release, |a, t| a.video_edit_ruler_release(f64::from(t)));
-    on!(app, st.on_play_at, |a, t| a.video_edit_play_at(f64::from(t)));
+    on!(app, st.on_ruler_press, |a, t| a
+        .video_edit_ruler_press(f64::from(t)));
+    on!(app, st.on_ruler_release, |a, t| a
+        .video_edit_ruler_release(f64::from(t)));
+    on!(app, st.on_play_at, |a, t| a
+        .video_edit_play_at(f64::from(t)));
     on!(app, st.on_split, |a| a.video_edit_key(EditKey::Split));
     on!(app, st.on_split_range, |a| a.video_edit_split_range());
     on!(app, st.on_toggle_selected, |a| a
@@ -1137,8 +1206,10 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_set_move, |a, on| a.video_edit_set_move(on));
     on!(app, st.on_browse_move, |a| a.video_edit_browse_folder(1));
     on!(app, st.on_set_trash, |a, on| a.video_edit_set_trash(on));
-    on!(app, st.on_set_open_result, |a, on| a.video_edit_set_open_result(on));
-    on!(app, st.on_set_move_ask, |a, ask| a.video_edit_set_move_ask(ask));
+    on!(app, st.on_set_open_result, |a, on| a
+        .video_edit_set_open_result(on));
+    on!(app, st.on_set_move_ask, |a, ask| a
+        .video_edit_set_move_ask(ask));
     on!(app, st.on_move_change, |a| a.video_edit_browse_folder(2));
     on!(app, st.on_move_yes, |a| a.video_edit_move_yes());
     on!(app, st.on_move_no, |a| a.video_edit_move_no());

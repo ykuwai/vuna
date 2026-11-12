@@ -8,20 +8,32 @@ mod json;
 use crate::Host;
 use args::{
     AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
-    EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditTransitionArgs, EditSplitArgs, MakeSubtitlesArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs,
-    SpeedArgs, SubtitleArgs, TabArgs, VolumeArgs,
+    EditOpenArgs, EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditSplitArgs,
+    EditTransitionArgs, FileArgs, MakeSubtitlesArgs, MiniArgs, MusicSearchArgs, MuteArgs, NavArgs,
+    OpenArgs, PlayPageOpenArgs, SearchArgs, SeekArgs, SetMemoArgs, SpeedArgs, SubtitleArgs,
+    TabArgs, TagPageArgs, TaggedFilesArgs, TagsArgs, VolumeArgs,
 };
-use json::{bookmark_json, browse_tab_json, hit_json, tab_json};
+use json::{
+    bookmark_json, browse_tab_json, chapter_json, file_tags_json, hit_json, play_item_json,
+    song_json, tab_json, tag_json, tagged_json,
+};
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use vuna_core::memo::{MIN_MEMO_CHAPTERS, choose_chapters, memo_chapters, memo_timestamps};
 use vuna_core::{AppStatus, PlayerCommand, SeekTarget, TabId, TabStatus, TrackSelection};
 
 pub(crate) const INSTRUCTIONS: &str = "vuna is a local video player on the user's computer. \
 These tools control it: play/pause, seek, speed, volume, subtitles and audio tracks, chapters, \
-bookmarks, opening files and searching the user's video library, and the video editor \
+bookmarks, opening files, the user's memos and tags of files and the chapters their memos \
+give (get_memo, set_memo, list_file_tags, add_tags, remove_tags, list_tags, list_tagged_files, \
+list_chapters), searching the user's video library and their music, podcasts and \
+audiobooks (search_music; a song plays in vuna's music player, listed by get_status with kind \
+`audio` and `host` `music`), the play page (a video, photo or song opened as the next page of a \
+browse tab: play_page_open, navigate_back, mini_player_toggle), and the video editor \
 (`edit_*`: cut and keep parts, fix the sound, hide parts of the picture, export a new file; \
 start with edit_open and edit_status), and subtitles made from what is said in a video \
 (make_subtitles, on this computer). Each window can hold several \
@@ -94,10 +106,7 @@ impl VunaServer {
 
     /// One step of the video editor.
     async fn edit(&self, tab: Option<TabId>, op: &'static str, args: Value) -> CallToolResult {
-        reply(async {
-            self.host_call(move |host| host.edit(tab, op, args)).await?
-        })
-        .await
+        reply(async { self.host_call(move |host| host.edit(tab, op, args)).await? }).await
     }
 
     async fn status(&self) -> Result<AppStatus, String> {
@@ -111,18 +120,29 @@ impl VunaServer {
         description = "What vuna is showing: for every open video tab, the video (title, path), \
         position and duration (seconds and `12:34` text), paused, speed, volume, mute, the \
         subtitle and audio tracks (available and selected) and the chapters. A video playing over \
-        a page (opened from a viewer's sequence) is listed too, with `host` `overlay`; while it \
-        plays it is the one in front, and commands that name no tab go to it. A tab that shows photos \
+        a page (on the play page of a browse tab, or in the mini player) is listed too, with \
+        `host` `overlay`; while it plays it is the one in front, and commands that name no tab \
+        go to it. A tab that shows photos \
         has kind `photo` and gives the `path`, the `index` and `count` in its folder and the `zoom` \
-        in percent; while a slideshow is on, `slideshow` says it is `running` (always true: it has no \
+        in percent. While a slideshow is on, `slideshow` says it is `running` (always true: it has no \
         pause, it is on or off), its `interval_secs`, `shuffle`, `loop`, and the `index` and `count` it is at. \
+        Songs, podcasts and audiobooks play in the music player, not in a tab: it is listed while \
+        a song is loaded, with kind `audio`, `host` `music`, the same fields as a video, the \
+        `artist` and `album` its tags name when they do, `spoken` (a podcast or an audiobook, \
+        which resumes where it stopped) and `queue_source` (the list it goes through: its name, \
+        the place in it and the count). While a page is in front (no video tab), it is `active` \
+        and commands that name no tab go to it; pass its `tab` to reach it otherwise. \
         `browse_tabs` lists the \
         tabs that show a page instead of a video (kind `browse`, `page` `home`, `library`, \
-        `history`, `favorites`, `duplicates`, `folder`, `playlist` or `search`, and the location; \
-        a photo floating over the page has its fields in `overlay_photo`, and `selected` counts the \
-        cards picked on it, without saying which). vuna can have several windows: every \
-        tab names its `window`, and `windows` lists them (`active` is the window used last, whose \
-        tab in front gets the commands that name no tab). Tab ids are unique across windows. Pass \
+        `history`, `favorites`, `duplicates`, `mixes`, `video_edits`, `music`, `folder`, \
+        `playlist` or `search`, and the location: the folder path, the playlist id, a mix's key, \
+        the search text, or on the music page the album's title or the artist's name, else empty; \
+        a photo on the page has its fields in `overlay_photo`, `play_page` gives the item of the \
+        play page in front of the tab (`kind` `video`, `photo` or `audio`, `path`, `playing`), \
+        and `selected` counts the cards picked on it, without saying which). vuna can have \
+        several windows: every tab names its `window`, and `windows` lists them (`active` is the \
+        window used last, whose tab in front gets the commands that name no tab; `mini_player` \
+        is the item playing small in its corner, as `play_page`). Tab ids are unique across windows. Pass \
         `tab` to get just that video tab.",
         annotations(read_only_hint = true)
     )]
@@ -139,7 +159,13 @@ impl VunaServer {
                 out["windows"] = status
                     .windows
                     .iter()
-                    .map(|w| json!({ "window": w.window, "active": w.active }))
+                    .map(|w| {
+                        let mut out = json!({ "window": w.window, "active": w.active });
+                        if let Some(mini) = &w.mini_player {
+                            out["mini_player"] = play_item_json(mini);
+                        }
+                        out
+                    })
                     .collect();
             }
             if tabs.is_empty() {
@@ -322,8 +348,12 @@ impl VunaServer {
     }
 
     #[tool(
-        description = "Open a local video file in vuna, replacing the video in the tab. By \
-        default playback resumes where the user left off; pass `start` to choose the time.",
+        description = "Open a local video or audio file in vuna. A video replaces the video in the \
+        tab; a song, a podcast or an audiobook plays in the music player (the songs of its folder \
+        follow it), on its play page. To open a video or a photo on the play page of a browse \
+        tab instead of a tab of its own, use play_page_open. By default playback resumes where the user left off (a \
+        song starts at the beginning; a podcast or an audiobook resumes); pass `start` to choose \
+        the time.",
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn open(&self, Parameters(args): Parameters<OpenArgs>) -> CallToolResult {
@@ -348,6 +378,97 @@ impl VunaServer {
                 start,
             };
             self.apply(args.tab, vec![cmd]).await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Open a video, a photo or a song on the play page: the next page of the \
+        browse tab in front of the window used last, as a click on its card does (the player \
+        with the title, the info, the chapters or the lyrics, and what plays next). Back \
+        (navigate_back) returns to the page it was opened from and pauses it; Forward comes \
+        back to it.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn play_page_open(
+        &self,
+        Parameters(args): Parameters<PlayPageOpenArgs>,
+    ) -> CallToolResult {
+        reply(async {
+            if args.path.trim().is_empty() {
+                return Err("path must not be empty".to_owned());
+            }
+            let start = match args.start.as_deref() {
+                None => None,
+                Some(s) => match s.parse::<SeekTarget>().map_err(|e| format!("{e}"))? {
+                    SeekTarget::Absolute(t) => Some(t),
+                    _ => {
+                        return Err(format!(
+                            "start must be a time from the beginning, got {s:?}"
+                        ));
+                    }
+                },
+            };
+            let body = json!({ "path": args.path, "start": start });
+            self.host_call(move |host| host.play_page("open", body))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Back on the browse tab in front of the window used last, as the Back \
+        button: from a play page to the page it was opened from (what played there pauses), or \
+        to the page before. Pass `forward: true` for the Forward button (a play page come back \
+        to plays on where it was).",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn navigate_back(&self, Parameters(args): Parameters<NavArgs>) -> CallToolResult {
+        let op = if args.forward.unwrap_or(false) {
+            "forward"
+        } else {
+            "back"
+        };
+        reply(async {
+            self.host_call(move |host| host.play_page(op, json!({})))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Open the tag page of a tag, the next page of the browse tab in front of \
+        the window used last: its files of every kind (videos, photos, songs) as cards, its \
+        counts per kind, Play all and Shuffle, and the tags it shares files with. get_status \
+        then lists the tab with `page` `tag` and the tag as its `location`. An error when no file \
+        has the tag.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn open_tag_page(&self, Parameters(args): Parameters<TagPageArgs>) -> CallToolResult {
+        reply(async {
+            let body = json!({ "tag": args.tag });
+            self.host_call(move |host| host.play_page("tag", body))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The I key: the play page in front goes into the mini player in the \
+        bottom-right corner, where it keeps playing while the user browses (the tab goes back \
+        to the page it was opened from); with the mini player up, its play page comes back. \
+        Pass `close: true` to close the mini player instead (what it plays stops).",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn mini_player_toggle(&self, Parameters(args): Parameters<MiniArgs>) -> CallToolResult {
+        let op = if args.close.unwrap_or(false) {
+            "close_mini"
+        } else {
+            "mini"
+        };
+        reply(async {
+            self.host_call(move |host| host.play_page(op, json!({})))
+                .await?
         })
         .await
     }
@@ -425,6 +546,234 @@ impl VunaServer {
         .await
     }
 
+    #[tool(
+        description = "Search the user's music, podcasts and audiobooks: the audio files in the \
+        folders they added to vuna's sidebar, as vuna's Music page lists them. Matches the title, \
+        artist, album and file name; without a query it lists the songs by artist, album and \
+        track. Each result gives the `path` to pass to `open`, the `title`, the `artist` and \
+        `album` the tags name, `spoken` (a podcast or an audiobook) and the `duration`. A file \
+        is found once vuna has read its tags, a little after it starts or a folder is added.",
+        annotations(read_only_hint = true)
+    )]
+    async fn search_music(&self, Parameters(args): Parameters<MusicSearchArgs>) -> CallToolResult {
+        reply(async {
+            let scope = args.scope()?;
+            let query = args.query.as_deref().unwrap_or("").trim().to_owned();
+            let limit = args
+                .limit
+                .map_or(SEARCH_LIMIT_DEFAULT, |l| l as usize)
+                .clamp(1, SEARCH_LIMIT_MAX);
+            let hits = self
+                .host_call(move |host| host.search_songs(&query, scope, limit))
+                .await??;
+            let results: Vec<Value> = hits.iter().take(limit).map(song_json).collect();
+            Ok(json!({ "count": results.len(), "results": results }))
+        })
+        .await
+    }
+
+    // ---- the play page: memo, tags and chapters ----
+
+    #[tool(
+        description = "The user's memo of a file (the text under the player on vuna's play \
+        page), or null when it has none. Lines that start with a time (`0:00 Intro`) are links \
+        there, and two or more of them are the file's chapters (see list_chapters).",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_memo(&self, Parameters(args): Parameters<FileArgs>) -> CallToolResult {
+        reply(async {
+            let path = self.file_path(args.path, args.tab).await?;
+            let p = path.clone();
+            let memo = self.host_call(move |host| host.memo(&p)).await??;
+            let stamps = memo.as_deref().map(memo_timestamps).unwrap_or_default();
+            Ok(json!({
+                "path": path.display().to_string(),
+                "memo": memo,
+                "timestamp_lines": stamps.len(),
+            }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Write the user's memo of a file, replacing it (an empty text deletes \
+        it). Lines that start with a time such as `0:00 Intro` or `1:02:03 - Part 2` become \
+        links that seek, and two or more of them replace the file's own chapters on the play \
+        page. The file itself is never changed: the memo is kept in vuna's library.",
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn set_memo(&self, Parameters(args): Parameters<SetMemoArgs>) -> CallToolResult {
+        reply(async {
+            let path = self.file_path(args.path, args.tab).await?;
+            let p = path.clone();
+            let text = args.text;
+            // What the play page gets from it (before the file's length is taken into account).
+            let chapters = Some(memo_chapters(&text, None).len())
+                .filter(|n| *n >= MIN_MEMO_CHAPTERS)
+                .unwrap_or(0);
+            let cleared = text.trim().is_empty();
+            self.host_call(move |host| host.set_memo(&p, &text))
+                .await??;
+            Ok(json!({
+                "ok": true,
+                "path": path.display().to_string(),
+                "cleared": cleared,
+                "chapters_from_memo": chapters,
+            }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The tags of a file (vuna's own labels such as `travel`; shown as \
+        `#travel`), each with how many files have it.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_file_tags(&self, Parameters(args): Parameters<FileArgs>) -> CallToolResult {
+        reply(async {
+            let path = self.file_path(args.path, args.tab).await?;
+            let p = path.clone();
+            let tags = self.host_call(move |host| host.file_tags(&p)).await??;
+            Ok(file_tags_json(&path, &tags))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Add tags to a file. A new name makes a new tag; an existing one (in any \
+        case or width) is reused. Returns the file's tags. Only vuna's library changes, never the \
+        file.",
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn add_tags(&self, Parameters(args): Parameters<TagsArgs>) -> CallToolResult {
+        reply(async {
+            let names = tag_names(args.tags)?;
+            let path = self.file_path(args.path, args.tab).await?;
+            let p = path.clone();
+            let tags = self
+                .host_call(move |host| host.add_tags(&p, &names))
+                .await??;
+            Ok(file_tags_json(&path, &tags))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Take tags off a file (names it does not have are ignored). A tag that no \
+        file has any more is deleted. Returns the file's tags.",
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn remove_tags(&self, Parameters(args): Parameters<TagsArgs>) -> CallToolResult {
+        reply(async {
+            let names = tag_names(args.tags)?;
+            let path = self.file_path(args.path, args.tab).await?;
+            let p = path.clone();
+            let tags = self
+                .host_call(move |host| host.remove_tags(&p, &names))
+                .await??;
+            Ok(file_tags_json(&path, &tags))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Every tag the user's files have, most used first, with how many files \
+        have each.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_tags(&self) -> CallToolResult {
+        reply(async {
+            let tags = self.host_call(|host| host.all_tags()).await??;
+            Ok(json!({
+                "count": tags.len(),
+                "tags": tags.iter().map(tag_json).collect::<Vec<_>>(),
+            }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The files with a tag, most recently tagged first: videos, photos and \
+        audio, each with its `kind`, `path` (to pass to `open`), `title` and `duration`.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_tagged_files(
+        &self,
+        Parameters(args): Parameters<TaggedFilesArgs>,
+    ) -> CallToolResult {
+        reply(async {
+            let name = args.tag.trim().to_owned();
+            if name.trim_start_matches(['#', '＃']).trim().is_empty() {
+                return Err("tag must not be empty".to_owned());
+            }
+            let limit = args
+                .limit
+                .map_or(SEARCH_LIMIT_DEFAULT, |l| l as usize)
+                .clamp(1, SEARCH_LIMIT_MAX);
+            let files = self
+                .host_call(move |host| host.tagged_files(&name, limit))
+                .await??;
+            let results: Vec<Value> = files.iter().take(limit).map(tagged_json).collect();
+            Ok(json!({ "count": results.len(), "results": results }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The chapters vuna's play page shows for a file, and where they come from \
+        (`source`): `memo` when the user's memo has two or more lines starting with a time (they \
+        win), else `embedded` (the chapters stored in the file). The embedded chapters are only \
+        known for a file open in a tab (`embedded_known`); for another file only the memo's are \
+        listed.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_chapters(&self, Parameters(args): Parameters<FileArgs>) -> CallToolResult {
+        reply(async {
+            let status = self.status().await?;
+            let path = file_path_in(&status, args.path, args.tab)?;
+            // The tab named (or in front) when it shows the file, else any tab that does.
+            let open = find_tab(&status, args.tab)
+                .ok()
+                .filter(|t| t.state.media.as_ref().is_some_and(|m| m.path == path))
+                .or_else(|| {
+                    status
+                        .tabs
+                        .iter()
+                        .find(|t| t.state.media.as_ref().is_some_and(|m| m.path == path))
+                });
+            let p = path.clone();
+            let memo = self.host_call(move |host| host.memo(&p)).await??;
+            let (embedded, duration) = match open {
+                Some(t) => (
+                    t.state.chapters.clone(),
+                    t.state.media.as_ref().and_then(|m| m.duration),
+                ),
+                None => (Vec::new(), None),
+            };
+            let choice = choose_chapters(memo.as_deref(), &embedded, duration);
+            Ok(json!({
+                "path": path.display().to_string(),
+                "source": choice.source.as_str(),
+                "count": choice.chapters.len(),
+                "chapters": choice.chapters.iter().map(chapter_json).collect::<Vec<_>>(),
+                "embedded_known": open.is_some(),
+            }))
+        })
+        .await
+    }
+
     // ---- the video editor ----
 
     #[tool(
@@ -440,13 +789,20 @@ impl VunaServer {
     }
 
     #[tool(
-        description = "Open the video editor on the video in front (like the E key). The editor \
-        reads the file first; call edit_status until `ready` is true before editing. Does nothing \
-        when it is open already.",
-        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        description = "Open the video editor on the video in front (like the E key), or trim a \
+        song, podcast or audiobook (`path`, or the music player's song while a page is in \
+        front): only cutting applies to sound, and the export copies it in its own format with \
+        its tags. The editor reads the file first; call edit_status until `ready` is true before \
+        editing. Does nothing when it is open already.",
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
-    async fn edit_open(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
-        self.edit(args.tab, "open", json!({})).await
+    async fn edit_open(&self, Parameters(args): Parameters<EditOpenArgs>) -> CallToolResult {
+        self.edit(args.tab, "open", json!({ "path": args.path }))
+            .await
     }
 
     #[tool(
@@ -463,7 +819,8 @@ impl VunaServer {
             .iter()
             .map(|r| json!({ "start": r.start, "end": r.end }))
             .collect();
-        self.edit(args.tab, "cut", json!({ "ranges": ranges })).await
+        self.edit(args.tab, "cut", json!({ "ranges": ranges }))
+            .await
     }
 
     #[tool(
@@ -472,8 +829,12 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn edit_keep_only(&self, Parameters(args): Parameters<EditKeepArgs>) -> CallToolResult {
-        self.edit(args.tab, "keep_only", json!({ "start": args.start, "end": args.end }))
-            .await
+        self.edit(
+            args.tab,
+            "keep_only",
+            json!({ "start": args.start, "end": args.end }),
+        )
+        .await
     }
 
     #[tool(
@@ -482,7 +843,8 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn edit_split(&self, Parameters(args): Parameters<EditSplitArgs>) -> CallToolResult {
-        self.edit(args.tab, "split", json!({ "time": args.time })).await
+        self.edit(args.tab, "split", json!({ "time": args.time }))
+            .await
     }
 
     #[tool(
@@ -491,7 +853,11 @@ impl VunaServer {
         The sound keeps its pitch. The result gets shorter (`result_duration` in edit_status). \
         Parts do not overlap: a new one replaces what it covers. The export is made again in \
         full. Can be undone with edit_undo.",
-        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn edit_speed(&self, Parameters(args): Parameters<EditSpeedArgs>) -> CallToolResult {
         self.edit(
@@ -506,11 +872,22 @@ impl VunaServer {
         description = "Set the transition made where kept parts meet (after cuts): a dissolve, a \
         wipe, a slide... one effect and length for every join, `none` for plain cuts. Seen in \
         the exported file, not in the player. Needs two or more kept parts to do anything.",
-        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
-    async fn edit_transition(&self, Parameters(args): Parameters<EditTransitionArgs>) -> CallToolResult {
-        self.edit(args.tab, "transition", json!({ "kind": args.kind, "seconds": args.seconds }))
-            .await
+    async fn edit_transition(
+        &self,
+        Parameters(args): Parameters<EditTransitionArgs>,
+    ) -> CallToolResult {
+        self.edit(
+            args.tab,
+            "transition",
+            json!({ "kind": args.kind, "seconds": args.seconds }),
+        )
+        .await
     }
 
     #[tool(
@@ -533,7 +910,11 @@ impl VunaServer {
     #[tool(
         description = "Change the volume, mute or fades (in and out) of the video's own sound (`original`) or of \
         a recorded or dropped sound clip, in the result. Give any of volume_db, muted, fade_in, fade_out.",
-        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn edit_set_sound(&self, Parameters(args): Parameters<EditSoundArgs>) -> CallToolResult {
         if args.volume_db.is_none()
@@ -567,9 +948,16 @@ impl VunaServer {
         and show in edit_status (`sound.original.fixes`, with the places) shortly after. \
         `off` turns fixes off. For speech, a good start is `{\"compressor\": {\"preset\": \"voice\"}}`, \
         adding `noise` when a hiss is heard and `plosives` for a close microphone.",
-        annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
-    async fn edit_sound_fix(&self, Parameters(args): Parameters<EditSoundFixArgs>) -> CallToolResult {
+    async fn edit_sound_fix(
+        &self,
+        Parameters(args): Parameters<EditSoundFixArgs>,
+    ) -> CallToolResult {
         let body = json!({
             "target": args.target,
             "compressor": args.compressor.as_ref().map(|c| json!({
@@ -616,8 +1004,12 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn edit_export(&self, Parameters(args): Parameters<EditExportArgs>) -> CallToolResult {
-        self.edit(args.tab, "export", json!({ "name": args.name, "quality": args.quality, "max_height": args.max_height }))
-            .await
+        self.edit(
+            args.tab,
+            "export",
+            json!({ "name": args.name, "quality": args.quality, "max_height": args.max_height }),
+        )
+        .await
     }
 
     // ---- subtitles from speech ----
@@ -642,8 +1034,11 @@ impl VunaServer {
             "language": args.language,
             "download": args.download,
         });
-        reply(async { self.host_call(move |host| host.subtitles(tab, "make", body)).await? })
-            .await
+        reply(async {
+            self.host_call(move |host| host.subtitles(tab, "make", body))
+                .await?
+        })
+        .await
     }
 
     #[tool(
@@ -676,6 +1071,15 @@ impl VunaServer {
 }
 
 impl VunaServer {
+    /// The file a memo or tag tool is about: `path`, else the file of the tab.
+    async fn file_path(&self, path: Option<String>, tab: Option<TabId>) -> Result<PathBuf, String> {
+        if let Some(path) = checked_path(path)? {
+            return Ok(path);
+        }
+        let status = self.status().await?;
+        file_path_in(&status, None, tab)
+    }
+
     /// Resolves a bookmark time. Relative and percent times need the tab's position/duration.
     async fn resolve_time(&self, tab: Option<TabId>, target: SeekTarget) -> Result<f64, String> {
         if let SeekTarget::Absolute(t) = target {
@@ -744,6 +1148,55 @@ fn selection(
         (None, Some(id)) => Ok(Some(TrackSelection::Id(id))),
         (None, None) => Ok(None),
     }
+}
+
+/// A `path` argument: `None` when omitted, an error when it is blank or not absolute.
+fn checked_path(path: Option<String>) -> Result<Option<PathBuf>, String> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("path must not be empty; omit it to use the file of the tab".to_owned());
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() {
+        return Err(format!("path must be absolute, got {trimmed:?}"));
+    }
+    Ok(Some(path))
+}
+
+/// `path`, else the file shown in `tab` (the active tab without one).
+fn file_path_in(
+    status: &AppStatus,
+    path: Option<String>,
+    tab: Option<TabId>,
+) -> Result<PathBuf, String> {
+    if let Some(path) = checked_path(path)? {
+        return Ok(path);
+    }
+    find_tab(status, tab)?
+        .state
+        .media
+        .as_ref()
+        .map(|m| m.path.clone())
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| "the tab shows no file; pass `path`".to_owned())
+}
+
+/// The `tags` argument, trimmed, each with something besides `#`.
+fn tag_names(tags: Vec<String>) -> Result<Vec<String>, String> {
+    let names: Vec<String> = tags.into_iter().map(|t| t.trim().to_owned()).collect();
+    if names.is_empty() {
+        return Err("give at least one tag".to_owned());
+    }
+    if let Some(bad) = names
+        .iter()
+        .find(|n| n.trim_start_matches(['#', '＃']).trim().is_empty())
+    {
+        return Err(format!("{bad:?} is not a tag name"));
+    }
+    Ok(names)
 }
 
 fn find_tab(status: &AppStatus, tab: Option<TabId>) -> Result<&TabStatus, String> {

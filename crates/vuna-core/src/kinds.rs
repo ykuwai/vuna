@@ -35,6 +35,16 @@ pub const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "hif",
 ];
 
+/// Music and spoken audio (D-083): a scope of its own, never part of what the video and photo
+/// pages list. ALAC lives in `m4a` and Audible-style audiobooks in `m4b`; tracker modules
+/// (`mod`) are not listed, that name belongs to camcorders.
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "m4a", "m4b", "aac", "flac", "ogg", "oga", "opus", "wav", "aif", "aiff", "wma",
+];
+
+/// Audio extensions that hold spoken audio by convention (audiobooks), whatever the tags say.
+pub const SPOKEN_EXTENSIONS: &[&str] = &["m4b"];
+
 pub const VIDEO_MIME_TYPES: &[&str] = &[
     "video/mp4",
     "video/x-matroska",
@@ -60,6 +70,25 @@ pub const VIDEO_MIME_TYPES: &[&str] = &[
 /// `.desktop` stays what it was.
 pub const IMAGE_MIME_TYPES: &[&str] = &[];
 
+/// The MIME types of the audio formats, for whoever needs to name them (a server, a file
+/// dialog). They are not registered in the desktop entry yet: see [`REGISTERED`].
+pub const AUDIO_MIME_TYPES: &[&str] = &[
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/x-m4a",
+    "audio/x-m4b",
+    "audio/aac",
+    "audio/flac",
+    "audio/x-flac",
+    "audio/ogg",
+    "audio/opus",
+    "audio/wav",
+    "audio/x-wav",
+    "audio/aiff",
+    "audio/x-aiff",
+    "audio/x-ms-wma",
+];
+
 pub const VIDEO: KindFacts = KindFacts {
     name: "video",
     extensions: VIDEO_EXTENSIONS,
@@ -72,13 +101,25 @@ pub const IMAGE: KindFacts = KindFacts {
     mime_types: IMAGE_MIME_TYPES,
 };
 
-/// All kinds, in the order of the `MediaKind` variants.
-pub const ALL: &[KindFacts] = &[VIDEO, IMAGE];
+pub const AUDIO: KindFacts = KindFacts {
+    name: "audio",
+    extensions: AUDIO_EXTENSIONS,
+    mime_types: AUDIO_MIME_TYPES,
+};
 
-/// The `MimeType=` value of the desktop entry: every type of every kind, each followed by a
-/// semicolon.
+/// All kinds, in the order of the `MediaKind` variants.
+pub const ALL: &[KindFacts] = &[VIDEO, IMAGE, AUDIO];
+
+/// The kinds vuna registers for in the desktop entry. Audio joins once vuna has a page that
+/// opens a song by itself; until then registering would make vuna the handler of music files
+/// it only plays as a video without a picture.
+pub const REGISTERED: &[KindFacts] = &[VIDEO, IMAGE];
+
+/// The `MimeType=` value of the desktop entry: every type of every registered kind, each
+/// followed by a semicolon.
 pub fn desktop_mime_types() -> String {
-    ALL.iter()
+    REGISTERED
+        .iter()
         .flat_map(|k| k.mime_types.iter())
         .map(|m| format!("{m};"))
         .collect()
@@ -104,6 +145,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn audio_is_its_own_kind() {
+        for e in [
+            "mp3", "m4a", "m4b", "flac", "ogg", "opus", "wav", "aiff", "wma",
+        ] {
+            assert!(AUDIO.extensions.contains(&e), "{e}");
+            assert!(!VIDEO.extensions.contains(&e), "{e}");
+        }
+        // A tracker module is not taken for music: the name is a camcorder's.
+        assert!(!AUDIO.extensions.contains(&"mod"));
+        for e in SPOKEN_EXTENSIONS {
+            assert!(AUDIO.extensions.contains(e), "{e}");
+        }
+        assert!(!AUDIO.mime_types.is_empty());
     }
 
     #[test]

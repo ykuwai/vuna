@@ -28,6 +28,74 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(6);
 /// an older rule (some of them black) are not used again.
 const CACHE_DIR: &str = "chapter-thumbs-2";
 
+/// Width of the play page's chapter frames: its rows show them in a 112×63 slot, so 224 for
+/// HiDPI (a 16:9 video gives 224×126; another shape keeps its own proportions).
+pub const PLAY_PAGE_WIDTH: u32 = 224;
+
+/// The cache folder of the play page's chapter frames (`<cache>/play-chapter-thumbs-1`, one PNG
+/// per media and millisecond like the other frame caches). Pruned by [`prune_in`].
+pub const PLAY_PAGE_CACHE_DIR: &str = "play-chapter-thumbs-1";
+
+/// How long a frame of a media the library does not know is let alone by [`prune_in`] (as long
+/// as the music caches give a cover: one made for a file opened just now, for instance).
+pub const PRUNE_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// What to ask [`ChapterThumbs::for_play_page`] for the chapters starting at `starts` (sorted,
+/// in seconds) of a file `duration` long: each a chapter ending where the next starts (the last
+/// at `duration`), so its frame is taken from within it and is not black.
+pub fn play_page_wants(starts: &[f64], duration: Option<f64>) -> Vec<Wanted> {
+    starts
+        .iter()
+        .enumerate()
+        .map(|(i, &time)| Wanted {
+            time,
+            chapter: Some(starts.get(i + 1).copied().or(duration)),
+        })
+        .collect()
+}
+
+/// Deletes the frames in the cache folder `dir` whose media is none of `keep` (the media the
+/// library knows a path for), unless written less than `grace` ago, as the music caches are
+/// pruned. Files of other names, and `.part` files younger than `grace`, are left alone. Returns
+/// how many were deleted.
+pub fn prune_in(dir: &Path, keep: &[MediaId], grace: Duration) -> usize {
+    let keep: HashSet<String> = keep.iter().map(|m| m.as_str().replace(':', "_")).collect();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.filter_map(|e| e.ok()) {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        // `<media>-<ms>.png`, or `.png.part` from a write that did not end.
+        let Some(stem) = name
+            .strip_suffix(".png")
+            .or_else(|| name.strip_suffix(".png.part"))
+        else {
+            continue;
+        };
+        let Some((media, ms)) = stem.rsplit_once('-') else {
+            continue;
+        };
+        if ms.parse::<i64>().is_err() || keep.contains(media) {
+            continue;
+        }
+        let recent = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_none_or(|age| age < grace);
+        if !recent && entry.file_type().is_ok_and(|t| t.is_file()) {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => removed += 1,
+                Err(e) => tracing::debug!("chapter frame {name}: {e}"),
+            }
+        }
+    }
+    removed
+}
+
 /// A frame asked for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Wanted {
@@ -90,6 +158,33 @@ impl ChapterThumbs {
         } else {
             format!("strip-thumbs-1-{width}")
         };
+        Self::in_dir(media, path, width, dir, wake)
+    }
+
+    /// The frames of the play page's chapter rows ([`PLAY_PAGE_WIDTH`] wide, in
+    /// [`PLAY_PAGE_CACHE_DIR`]). Ask with [`play_page_wants`] and [`ChapterThumbs::want_with`],
+    /// visible rows first; read with [`ChapterThumbs::images_for`] when `wake` is called (from
+    /// the worker thread: hop to the UI thread, e.g. `crate::app::notify::tick`). The worker
+    /// starts mpv only for a frame missing from the cache, makes one frame at a time and rests
+    /// while nothing is asked (call [`ChapterThumbs::idle`] when the panel closes); dropping
+    /// this stops it.
+    pub fn for_play_page(media: MediaId, path: &Path, wake: impl Fn() + Send + 'static) -> Self {
+        Self::in_dir(
+            media,
+            path,
+            PLAY_PAGE_WIDTH,
+            PLAY_PAGE_CACHE_DIR.to_string(),
+            wake,
+        )
+    }
+
+    fn in_dir(
+        media: MediaId,
+        path: &Path,
+        width: u32,
+        dir: String,
+        wake: impl Fn() + Send + 'static,
+    ) -> Self {
         let shared = Arc::new(Shared::default());
         let worker = shared.clone();
         let video = path.to_path_buf();
@@ -349,5 +444,55 @@ mod tests {
         assert_eq!(got.rgba[0], 90);
         let mut none = |_: f64, _| None;
         assert_eq!(brighter(flat(7), 0.0, None, &mut none).rgba[0], 7);
+    }
+
+    #[test]
+    fn play_page_chapters_end_where_the_next_begins() {
+        let wants = play_page_wants(&[0.0, 30.0, 90.0], Some(120.0));
+        let ends: Vec<_> = wants.iter().map(|w| (w.time, w.chapter)).collect();
+        assert_eq!(
+            ends,
+            [
+                (0.0, Some(Some(30.0))),
+                (30.0, Some(Some(90.0))),
+                (90.0, Some(Some(120.0)))
+            ]
+        );
+        assert_eq!(play_page_wants(&[5.0], None)[0].chapter, Some(None));
+        assert!(play_page_wants(&[], Some(1.0)).is_empty());
+        // The play page's frames are a size and a folder of their own.
+        assert_eq!(PLAY_PAGE_WIDTH, 224);
+        assert_ne!(PLAY_PAGE_CACHE_DIR, CACHE_DIR);
+    }
+
+    #[test]
+    fn frames_of_media_the_library_forgot_are_pruned_after_a_while() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (kept, gone) = (MediaId::v1(1, 1), MediaId::v1(2, 2));
+        let write = |name: String| std::fs::write(dir.join(name), b"x").unwrap();
+        write(png_cache::file_name(&kept, 1000));
+        write(png_cache::file_name(&gone, 0));
+        write(png_cache::file_name(&gone, 2500));
+        write(format!("{}.part", png_cache::file_name(&gone, 9)));
+        write("notes.txt".into());
+        write("no-time.png".into());
+        let none = Duration::ZERO;
+        // Everything is recent for a long grace.
+        assert_eq!(prune_in(dir, std::slice::from_ref(&kept), PRUNE_GRACE), 0);
+        assert_eq!(prune_in(dir, std::slice::from_ref(&kept), none), 3);
+        let mut left: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let mut want = vec![
+            png_cache::file_name(&kept, 1000),
+            "no-time.png".to_owned(),
+            "notes.txt".to_owned(),
+        ];
+        want.sort();
+        assert_eq!(left, want);
+        assert_eq!(prune_in(&dir.join("missing"), &[], none), 0);
     }
 }

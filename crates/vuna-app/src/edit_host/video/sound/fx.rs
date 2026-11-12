@@ -11,7 +11,7 @@
 use super::*;
 use crate::{EditMark, SoundFxState};
 use vuna_videoedit::fx::{
-    AudioFx, Compressor, CompressorPreset, Declip, Denoise, PopFix, Span, MAX_POPS,
+    AudioFx, Compressor, CompressorPreset, Declip, Denoise, MAX_POPS, PopFix, Span,
 };
 use vuna_videoedit::scan::{AudioScan, DEFAULT_SENSITIVITY};
 
@@ -130,7 +130,12 @@ impl Editor {
     }
 
     /// Sets one of the fades of `target` (in when `fade_in`), as one undo step.
-    pub(in crate::edit_host::video) fn set_fade(&mut self, target: FxOf, fade_in: bool, secs: f64) -> bool {
+    pub(in crate::edit_host::video) fn set_fade(
+        &mut self,
+        target: FxOf,
+        fade_in: bool,
+        secs: f64,
+    ) -> bool {
         let (i, o) = self.fades_of(target);
         let (i, o) = if fade_in { (secs, o) } else { (i, secs) };
         let done = self.edl.edit_audio(|a| match target {
@@ -177,7 +182,14 @@ impl Editor {
 
     /// Starts reading the sound of `target` unless that is done or under way.
     fn fx_scan(&mut self, target: FxOf, force: bool) {
-        if !force && self.sound.fx.scan.as_ref().is_some_and(|(t, _)| *t == target) {
+        if !force
+            && self
+                .sound
+                .fx
+                .scan
+                .as_ref()
+                .is_some_and(|(t, _)| *t == target)
+        {
             return;
         }
         if self
@@ -582,7 +594,9 @@ impl Editor {
         let mut marks = Vec::new();
         let (lo, hi) = match target {
             FxOf::Original => (0.0, f64::MAX),
-            FxOf::Clip(id) => a.clip(id).map_or((0.0, 0.0), |c| (c.source_in, c.source_out)),
+            FxOf::Clip(id) => a
+                .clip(id)
+                .map_or((0.0, 0.0), |c| (c.source_in, c.source_out)),
         };
         let mut add = |spans: &[Span], kind: i32| {
             for s in spans.iter().filter(|s| s.end > lo && s.start < hi) {
@@ -627,16 +641,15 @@ pub(in crate::edit_host::video) fn push(e: &mut Editor, ui: &AppWindow) {
         sound.set_fx_marks(ModelRc::default());
         return;
     };
-    let scanned = e
-        .sound
-        .fx
-        .scan
-        .as_ref()
-        .is_some_and(|(t, _)| *t == target);
+    let scanned = e.sound.fx.scan.as_ref().is_some_and(|(t, _)| *t == target);
     st.set_open(true);
     st.set_kind(i32::from(matches!(target, FxOf::Clip(_))));
     let title = e.fx_title(target);
-    st.set_title(if title.is_empty() { SharedString::default() } else { title.into() });
+    st.set_title(if title.is_empty() {
+        SharedString::default()
+    } else {
+        title.into()
+    });
     st.set_scanned(scanned);
     let (scanning, progress) = match &e.sound.fx.job {
         Some(j) => match &*j.state.locked() {
@@ -675,7 +688,11 @@ pub(in crate::edit_host::video) fn push(e: &mut Editor, ui: &AppWindow) {
     st.set_noise_amount(nv.amount_db as f32);
     st.set_noise_floor(nv.floor_db as f32);
     st.set_noise_follow(nv.follow);
-    st.set_noise_source(if n.is_some() { e.sound.fx.noise_source } else { 0 });
+    st.set_noise_source(if n.is_some() {
+        e.sound.fx.noise_source
+    } else {
+        0
+    });
     st.set_pops_on(fx.pops.is_some());
     let pv = fx.pops.clone().unwrap_or_default();
     st.set_pops_count(pv.spans.len().min(MAX_POPS) as i32);
@@ -699,11 +716,23 @@ impl Editor {
         let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64);
         let flag = |v: &Value, k: &str| v.get(k).and_then(Value::as_bool);
         if self.fx_get(target).is_none() {
-            return Err("there is no such sound; use `original` or a clip id from edit_status".into());
+            return Err(
+                "there is no such sound; use `original` or a clip id from edit_status".into(),
+            );
         }
         // What was read, or is being read, for another sound is let go of first.
-        let known = self.sound.fx.scan.as_ref().is_some_and(|(t, _)| *t == target)
-            || self.sound.fx.job.as_ref().is_some_and(|j| j.target == target);
+        let known = self
+            .sound
+            .fx
+            .scan
+            .as_ref()
+            .is_some_and(|(t, _)| *t == target)
+            || self
+                .sound
+                .fx
+                .job
+                .as_ref()
+                .is_some_and(|j| j.target == target);
         if !known {
             self.sound.fx.reset();
         }
@@ -720,7 +749,11 @@ impl Editor {
                 "plosives" => PLOSIVES,
                 "noise" => NOISE,
                 "compressor" => COMPRESSOR,
-                other => return Err(format!("`{other}` is not a fix; use compressor, noise, plosives or clipping")),
+                other => {
+                    return Err(format!(
+                        "`{other}` is not a fix; use compressor, noise, plosives or clipping"
+                    ));
+                }
             };
             self.fx_toggle(target, section, false);
         }
@@ -741,7 +774,11 @@ impl Editor {
                     "lecture" => 2,
                     "strong" => 3,
                     "peaks_only" => 4,
-                    other => return Err(format!("`{other}` is not a preset; use gentle, voice, lecture, strong or peaks_only")),
+                    other => {
+                        return Err(format!(
+                            "`{other}` is not a preset; use gentle, voice, lecture, strong or peaks_only"
+                        ));
+                    }
                 };
                 self.fx_preset(target, index);
             } else if !on(self.fx_get(target), COMPRESSOR) {
@@ -941,7 +978,11 @@ mod tests {
         let marks = e.fx_marks();
         assert_eq!(marks.len(), 2);
         assert!(marks.iter().all(|m| m.row == -1));
-        assert!(marks.iter().any(|m| m.kind == 1 && (m.start - 2.0).abs() < 1e-4));
+        assert!(
+            marks
+                .iter()
+                .any(|m| m.kind == 1 && (m.start - 2.0).abs() < 1e-4)
+        );
         assert!(marks.iter().any(|m| m.kind == 2));
         e.fx_close();
         assert!(e.fx_marks().is_empty());

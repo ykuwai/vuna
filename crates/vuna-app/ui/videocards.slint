@@ -6,7 +6,7 @@ import { CardEdit, PreviewGate, PreviewState, VideoDrag } from "preview.slint";
 import { RenameField } from "renamefield.slint";
 import { CardLayout, Ease, Theme, WindowResize } from "theme.slint";
 import { FavoriteMark, SceneMark } from "favoritemark.slint";
-import { Icon, Icons } from "icons.slint";
+import { Icon, Icons, ItemIcon } from "icons.slint";
 import { RecentItem } from "types.slint";
 import { ResumeNote } from "resumenote.slint";
 import { FocusRing, PickCheck, PickRing, Selection, TileFocus } from "selection.slint";
@@ -185,7 +185,7 @@ export component RecentCard inherits Rectangle {
         picture: root.item.thumb;
         has-picture: root.item.has-thumb;
         whole: true;
-        placeholder-icon: root.item.kind == 1 ? Icons.image : Icons.movie;
+        placeholder-icon: ItemIcon.of(root.item.kind, root.item.spoken);
         placeholder-text: root.item.kind == 1 ? root.item.ext : "";
         // Length, or the time left while previewing (YouTube counts down). It steps up out of
         // the seek bar's way, and hides while the mini window is up. A photo says its format

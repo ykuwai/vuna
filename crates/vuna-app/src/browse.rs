@@ -43,13 +43,16 @@ pub enum Layer {
         /// folder, which is named for itself.
         name: String,
     },
+    /// The play page of a song: the music player's song `path` (it follows the player as the
+    /// songs go on, in place, so Back leaves the page and not each song).
+    Song { path: PathBuf },
 }
 
 impl Layer {
     /// The file the layer shows, for the list under Back and for the window's title.
     pub fn path(&self) -> &Path {
         match self {
-            Layer::Viewer { path, .. } => path,
+            Layer::Viewer { path, .. } | Layer::Song { path } => path,
         }
     }
 }
@@ -170,6 +173,45 @@ impl BrowseTab {
             self.push_layer(next);
         }
         true
+    }
+
+    /// The music player went on to `path`: the song layer in front names it, in place (no entry of
+    /// its own). False when the entry has no song layer or already names `path`.
+    pub fn follow_song(&mut self, path: &Path) -> bool {
+        match self.history[self.at].layer.as_mut() {
+            Some(Layer::Song { path: p }) if p != path => {
+                *p = path.to_path_buf();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The entry after the one showing becomes `layer` over the same page, and the ones after it
+    /// go: Forward comes to that layer. (I on a play page: Forward is the item the mini player
+    /// shows, however far autoplay went.)
+    pub fn set_layer_ahead(&mut self, layer: Layer) {
+        let here = &self.history[self.at];
+        let entry = Entry {
+            page: here.page.clone(),
+            scroll: here.scroll,
+            kinds: here.kinds,
+            layer: Some(layer),
+        };
+        self.history.truncate(self.at + 1);
+        self.history.push(entry);
+        if self.history.len() > HISTORY_LIMIT {
+            self.history.remove(0);
+            self.at -= 1;
+        }
+    }
+
+    /// The entry after the one showing has `layer` over the same page: Forward would show it.
+    pub fn layer_ahead(&self) -> Option<&Layer> {
+        let next = self.history.get(self.at + 1)?;
+        (next.page == self.history[self.at].page)
+            .then_some(next.layer.as_ref())
+            .flatten()
     }
 
     /// Steps back out of the layers to the entry that shows the page alone (Esc, the close
@@ -375,7 +417,8 @@ pub fn strip_order(browse: &[(usize, u64)], videos: &[(usize, u64)]) -> Vec<TabR
 pub const PHOTO_KIND: i32 = 9;
 
 /// The kind of a strip tab as the UI numbers it, for the tab's icon: 1 Home, 2 Library,
-/// 3 History, 4 Favorites, 5 folder, 6 playlist, 7 search, 8 duplicates, 10 mix lists, 11 video editing; `None` is
+/// 3 History, 4 Favorites, 5 folder, 6 playlist, 7 search, 8 duplicates, 10 mix lists, 11 video editing,
+/// 12 music; `None` is
 /// a video tab (0).
 pub fn kind_code(kind: Option<BrowseKind>) -> i32 {
     match kind {
@@ -390,6 +433,8 @@ pub fn kind_code(kind: Option<BrowseKind>) -> i32 {
         Some(BrowseKind::Duplicates) => 8,
         Some(BrowseKind::Mixes) => 10,
         Some(BrowseKind::VideoEdits) => 11,
+        Some(BrowseKind::Music) => 12,
+        Some(BrowseKind::Tag) => 13,
     }
 }
 

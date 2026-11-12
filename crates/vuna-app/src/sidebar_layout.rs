@@ -17,13 +17,29 @@ pub enum NavId {
     Mixes,
     History,
     Duplicates,
+    /// The music and spoken audio of the sidebar folders (D-083).
+    Music,
 }
 
 impl NavId {
-    /// Every page, in the order of the default layout (main list, then More).
-    pub const ALL: [NavId; 7] = [
+    /// Every page, by the number `sidebar.slint` knows it by: a page added later comes last
+    /// here, so the numbers of the others stay.
+    pub const ALL: [NavId; 8] = [
         NavId::Library,
         NavId::Photos,
+        NavId::Favorites,
+        NavId::VideoEditing,
+        NavId::Mixes,
+        NavId::History,
+        NavId::Duplicates,
+        NavId::Music,
+    ];
+
+    /// Every page in the order of the default layout (main list, then More).
+    pub const DEFAULT: [NavId; 8] = [
+        NavId::Library,
+        NavId::Photos,
+        NavId::Music,
         NavId::Favorites,
         NavId::VideoEditing,
         NavId::Mixes,
@@ -50,11 +66,21 @@ impl NavId {
             NavId::Mixes => "mixes",
             NavId::History => "history",
             NavId::Duplicates => "duplicates",
+            NavId::Music => "music",
         }
     }
 
     pub fn from_key(key: &str) -> Option<NavId> {
         Self::ALL.iter().copied().find(|p| p.key() == key)
+    }
+
+    /// The page a page added in a later build is put after, for a layout saved before it: Music
+    /// sits beside Photos.
+    pub fn default_after(self) -> Option<NavId> {
+        match self {
+            NavId::Music => Some(NavId::Photos),
+            _ => None,
+        }
     }
 
     /// Whether the page sits under "More" until the user moves it.
@@ -81,11 +107,11 @@ pub struct Layout {
 impl Default for Layout {
     fn default() -> Self {
         Layout {
-            main: NavId::ALL
+            main: NavId::DEFAULT
                 .into_iter()
                 .filter(|p| !p.default_more())
                 .collect(),
-            more: NavId::ALL
+            more: NavId::DEFAULT
                 .into_iter()
                 .filter(|p| p.default_more())
                 .collect(),
@@ -123,8 +149,9 @@ impl Layout {
         *self == Layout::default()
     }
 
-    /// Reads the settings. Unknown and repeated keys are dropped; pages that are not named
-    /// (new in this build) are appended to the list they belong to by default.
+    /// Reads the settings. Unknown and repeated keys are dropped; a page that is not named (new
+    /// in this build) goes into the list it belongs to by default: after the page it follows
+    /// by default ([`NavId::default_after`]) when that page is in the list, else at its end.
     pub fn from_stored(stored: &Stored) -> Layout {
         let mut layout = Layout {
             main: Vec::new(),
@@ -148,12 +175,20 @@ impl Layout {
         take(&stored.main, false);
         take(&stored.more, true);
         for id in NavId::ALL {
-            if !layout.main.contains(&id) && !layout.more.contains(&id) {
-                if id.default_more() {
-                    layout.more.push(id);
-                } else {
-                    layout.main.push(id);
-                }
+            if layout.main.contains(&id) || layout.more.contains(&id) {
+                continue;
+            }
+            let list = if id.default_more() {
+                &mut layout.more
+            } else {
+                &mut layout.main
+            };
+            let after = id
+                .default_after()
+                .and_then(|p| list.iter().position(|q| *q == p));
+            match after {
+                Some(at) => list.insert(at + 1, id),
+                None => list.push(id),
             }
         }
         layout
@@ -265,7 +300,13 @@ mod tests {
             assert_eq!(NavId::from_key(id.key()), Some(id));
         }
         assert_eq!(NavId::from_code(-1), None);
-        assert_eq!(NavId::from_code(7), None);
+        assert_eq!(NavId::from_code(8), None);
+        // The numbers the sidebar knows the pages by stay where they were.
+        assert_eq!(NavId::Duplicates.code(), 6);
+        assert_eq!(NavId::Music.code(), 7);
+        let mut sorted = NavId::DEFAULT.to_vec();
+        sorted.sort_by_key(|p| p.code());
+        assert_eq!(sorted, NavId::ALL);
         assert_eq!(NavId::from_key("home"), None);
     }
 
@@ -273,7 +314,10 @@ mod tests {
     fn a_page_moves_out_of_more_into_the_bar_at_the_place_dropped() {
         let mut l = Layout::default();
         assert!(l.move_to(Mixes, false, 1));
-        assert_eq!(l.main(), [Library, Mixes, Photos, Favorites, VideoEditing]);
+        assert_eq!(
+            l.main(),
+            [Library, Mixes, Photos, Music, Favorites, VideoEditing]
+        );
         assert_eq!(l.more(), [History, Duplicates]);
     }
 
@@ -281,7 +325,7 @@ mod tests {
     fn a_page_moves_from_the_bar_into_more() {
         let mut l = Layout::default();
         assert!(l.move_to(Photos, true, 0));
-        assert_eq!(l.main(), [Library, Favorites, VideoEditing]);
+        assert_eq!(l.main(), [Library, Music, Favorites, VideoEditing]);
         assert_eq!(l.more(), [Photos, Mixes, History, Duplicates]);
         // Past the end is the end.
         assert!(l.move_to(Library, true, 99));
@@ -297,6 +341,7 @@ mod tests {
     #[test]
     fn reordering_inside_a_list_counts_the_insertion_point_between_rows() {
         let mut l = Layout::default();
+        assert!(l.move_to(Music, true, 99));
         // Drop Library after Favorites: the point between Favorites and Video editing is 3.
         assert!(l.move_to(Library, false, 3));
         assert_eq!(l.main(), [Photos, Favorites, Library, VideoEditing]);
@@ -311,7 +356,7 @@ mod tests {
         assert_eq!(l.main(), [Photos, Favorites, Library, VideoEditing]);
         // Inside More as well.
         assert!(l.move_to(Duplicates, true, 0));
-        assert_eq!(l.more(), [Duplicates, Mixes, History]);
+        assert_eq!(l.more(), [Duplicates, Mixes, History, Music]);
     }
 
     #[test]
@@ -329,11 +374,11 @@ mod tests {
         l.move_to(Photos, true, 0);
         let slots = l.slots();
         let ids: Vec<i32> = slots.iter().map(|s| s.id).collect();
-        assert_eq!(ids, [0, 2, 3, -1, 1, 4, 5, 6]);
-        let marker = slots[3];
-        assert_eq!((marker.more, marker.pos), (false, 3));
-        assert!(slots[4].more && slots[4].pos == 0);
-        assert!(slots[6].more && slots[6].pos == 2);
+        assert_eq!(ids, [0, 7, 2, 3, -1, 1, 4, 5, 6]);
+        let marker = slots[4];
+        assert_eq!((marker.more, marker.pos), (false, 4));
+        assert!(slots[5].more && slots[5].pos == 0);
+        assert!(slots[7].more && slots[7].pos == 2);
     }
 
     #[test]
@@ -361,9 +406,22 @@ mod tests {
             more: s(&["mixes", "library", "photos"]),
         };
         let l = Layout::from_stored(&stored);
-        assert_eq!(l.main(), [Favorites, Library, VideoEditing]);
+        // Photos is in More here: Music goes to the end of the bar.
+        assert_eq!(l.main(), [Favorites, Library, VideoEditing, Music]);
         assert_eq!(l.more(), [Mixes, Photos, History, Duplicates]);
         assert_eq!(l.main().len() + l.more().len(), NavId::ALL.len());
+    }
+
+    #[test]
+    fn music_comes_after_photos_for_a_layout_saved_before_it() {
+        let s = |v: &[&str]| v.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        let stored = Stored {
+            main: s(&["favorites", "photos", "library", "video-editing"]),
+            more: s(&["mixes", "history", "duplicates"]),
+        };
+        let l = Layout::from_stored(&stored);
+        assert_eq!(l.main(), [Favorites, Photos, Music, Library, VideoEditing]);
+        assert_eq!(Layout::default().main()[2], Music);
     }
 
     #[test]

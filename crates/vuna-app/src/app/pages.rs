@@ -542,8 +542,9 @@ impl App {
     /// video: playing, renaming, queueing and the card's menu all go through this, so none of
     /// them ever sees one (D-112).
     pub fn home_video(&self, section: Section, index: usize) -> Option<PathBuf> {
+        // A song's card plays like a video's (in the music player); a photo's opens the viewer.
         self.home_entry(section, index)
-            .filter(|e| e.kind == crate::photo::EntryKind::Video)
+            .filter(|e| e.kind != crate::photo::EntryKind::Photo)
             .map(|e| e.path)
     }
 
@@ -717,10 +718,11 @@ impl App {
 
     /// Keeps `dir` in the sidebar (the library's list of saved folders).
     pub(super) fn remember_folder(&self, dir: &Path) {
-        if let Some(lib) = &self.library
-            && let Err(e) = lib.save_folder(dir)
-        {
-            tracing::warn!("save_folder: {e}");
+        let Some(lib) = &self.library else { return };
+        match lib.save_folder(dir) {
+            // Its songs are read into the library in the background (D-083).
+            Ok(_) => crate::music::scan::request(lib.clone()),
+            Err(e) => tracing::warn!("save_folder: {e}"),
         }
     }
 
@@ -939,6 +941,7 @@ mod carry_tests {
             videos: 1,
             folders: 0,
             photos: 0,
+            songs: 0,
             cover: None,
             below: None,
             totals: bytes.map(|bytes| Totals {

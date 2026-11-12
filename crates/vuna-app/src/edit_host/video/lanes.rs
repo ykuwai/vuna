@@ -431,7 +431,9 @@ impl Editor {
 impl App {
     /// The editor in front, once its video is read (masks and overlays need its picture).
     pub(super) fn picture_editor(&mut self) -> Option<&mut Editor> {
-        self.front_editor_mut().filter(|e| e.index.is_some())
+        // A song has no picture: nothing goes over it.
+        self.front_editor_mut()
+            .filter(|e| e.index.is_some() && !e.audio)
     }
 
     /// A bar or a box was chosen. Where `at` says so the playhead goes inside it, so its box

@@ -1,12 +1,13 @@
 ---
 name: vuna
-description: Drive the vuna video and photo player and its video editor over MCP. Use it when the user wants to play, search or open their local videos, jump to a time, change speed, volume, subtitles or audio tracks, add bookmarks, or edit a video: cut parts out, fix the sound (compressor, white-noise reduction, breath pops, clipping), hide faces or numbers with a mosaic, and export a new file.
+description: Drive the vuna video, photo and music player and its video editor over MCP. Use it when the user wants to play, search or open their local videos, songs, podcasts or audiobooks, jump to a time, change speed, volume, subtitles or audio tracks, add bookmarks, or edit a video: cut parts out, fix the sound (compressor, white-noise reduction, breath pops, clipping), hide faces or numbers with a mosaic, and export a new file.
 ---
 
 # vuna
 
-vuna is a local player and editor for the user's own videos and photos. It runs on the user's
-computer (Windows, macOS or Linux) and exposes an MCP server. You never touch the files
+vuna is a local player and editor for the user's own videos, photos and music (songs, podcasts
+and audiobooks). It runs on the user's computer (Windows, macOS or Linux) and exposes an MCP
+server. You never touch the files
 yourself: you call the tools below, and vuna does the work in its window, where the user can see
 it and undo it.
 
@@ -41,7 +42,11 @@ Settings, under AI assistant; ask them to turn it on.
 |---|---|
 | What is open and where | `get_status` |
 | Find videos the user has | `search_library` (`query`, optional `folder`, `min_duration_sec`, `sort` ...) |
-| Open a file | `open` (`path`, optional `start`) |
+| Find songs, podcasts, audiobooks | `search_music` (optional `query`, `scope`, `limit`) |
+| Open a file (video or audio) | `open` (`path`, optional `start`) |
+| Open a video, photo or song on the play page of a browse tab | `play_page_open` (`path`, optional `start`) |
+| Back (a play page goes back to the page it came from, paused) or Forward (it plays on) | `navigate_back` (optional `forward`) |
+| The mini player (the `I` key): play page to the corner and back, or close it | `mini_player_toggle` (optional `close`) |
 | Play / pause | `play`, `pause`, `toggle_pause` |
 | Go to a time | `seek` (`12:34`, `+30s`, `50%`) |
 | Chapters | `next_chapter`, `previous_chapter` |
@@ -49,6 +54,8 @@ Settings, under AI assistant; ask them to turn it on.
 | Volume, mute | `set_volume`, `set_mute` |
 | Subtitles, audio track | `set_subtitles`, `set_audio_track` |
 | Bookmarks (they count as chapters) | `list_bookmarks`, `add_bookmark` |
+| The user's memo of a file (2+ lines starting `0:00 Title` become its chapters) | `get_memo`, `set_memo`, `list_chapters` |
+| Tags (`#travel`) | `list_file_tags`, `add_tags`, `remove_tags`, `list_tags`, `list_tagged_files` |
 | Make subtitles from what is said (on this computer) | `make_subtitles` (`engine`, `model`, `language`, `download`), then poll `subtitles_status` until `running.finished` |
 
 `make_subtitles` never downloads a Whisper model unless you pass `download: true`; ask the user
@@ -56,6 +63,37 @@ first (models are 32 MB to 1.6 GB). The new `.srt` is loaded into the video when
 
 A search result may say `not_interested: true`: the user set that video aside. Mention it, and do
 not open it unasked.
+
+## Music, podcasts and audiobooks
+
+vuna plays audio files too, in its music player rather than in a tab. A song shows on its play
+page (the cover or a generated animation, the lyrics when it has them, and the songs up next),
+the next page of the browse tab in front; the `I` key or `mini_player_toggle` keeps it playing in
+the small player in the corner while the user browses. A video that starts playing pauses the
+music.
+
+- **Find** with `search_music`. It matches the title, artist, album and file name, and an empty
+  `query` lists the songs by artist, album and track. `scope` is `music` (the default), `spoken`
+  (podcasts and audiobooks) or `all`. Each result has `path`, `title`, `artist` and `album` (when
+  the tags name them), `spoken` and `duration`. It covers the audio files in the folders the user
+  added to vuna's sidebar, once vuna has read their tags (a little after it starts or a folder is
+  added). `search_library` finds videos only, never songs.
+- **Play** with `open` (or `play_page_open`) and the `path`: it plays in the music player on its
+  play page, and the other songs of its folder follow it. The usual tools work on it: `play`, `pause`, `seek`, `set_speed`,
+  `set_volume`, `next_chapter` and `previous_chapter`. Without `tab` they reach it while a page is
+  in front; while a video tab is in front, pass the music player's `tab` id. A song starts at the
+  beginning; a podcast or an audiobook resumes where it stopped. `open` starts one file: no tool
+  queues songs or plays a whole album (the user does that from the Music page).
+- **Status**: in `get_status` the music player is listed among the tabs with `kind: "audio"` and
+  `host: "music"`, the same fields as a video (position, duration, `paused`, `speed`, `chapters`
+  ...), `artist` and `album` when the tags name them, `spoken`, and `queue_source` (the list it
+  goes through, the place in it and the count). A tab on the Music page is in `browse_tabs` with `page: "music"`; its
+  `location` is empty, or the album's title or the artist's name on their pages. A browse tab
+  showing a play page has `play_page` (`kind` `video`, `photo` or `audio`, `path`, `playing`), and
+  a window with the mini player up has `mini_player` in `windows`.
+- The video editor (`edit_*`) is for videos; do not use it on a song.
+- Not reachable over MCP: the lyrics, the cover, albums and artists as lists, changing the Up next
+  list, shuffle and repeat, and moving to the Music page. Tell the user where to find them in vuna instead.
 
 ## Editing a video
 
@@ -148,7 +186,9 @@ so, and the user can install it (vuna's editor shows the steps for their system)
 
 - "the editor is not open on the video in front": call `edit_open`, then wait for `ready`.
 - "an export is running": wait; do not start another.
-- "no video is open": use `open` with a path from `search_library`.
+- "no video is open": use `open` with a path from `search_library` (or `search_music`).
+- `search_music` finds nothing: the folder may not be in vuna's sidebar yet, or vuna has not read
+  it yet. Ask the user to add the folder, or wait a little and search again.
 - A tool says the app did not respond in time: vuna may be busy or showing a dialog; ask the
   user to look at its window, then retry once.
 

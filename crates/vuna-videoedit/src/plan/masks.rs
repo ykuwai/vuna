@@ -36,6 +36,10 @@ pub fn plan_with_masks(
     options: &PlanOptions,
     masks: &[Mask],
 ) -> Result<ExportPlan, PlanError> {
+    // A song, a podcast: cut by its sound, copied as it is.
+    if super::is_audio_only(index) {
+        return super::audio_only::plan(index, keep, options);
+    }
     // A blended join is made again in full, whatever precision was asked.
     let forced;
     let kept = super::normalize(keep, index.duration_secs);

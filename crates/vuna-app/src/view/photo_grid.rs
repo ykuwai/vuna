@@ -94,8 +94,9 @@ pub(crate) fn sync_video_pictures(app: &App) {
         (minus(&new, &old), minus(&old, &new))
     };
     for row in leaving.into_iter().flatten() {
+        // Video and song cards; a photo's picture is held apart (see `PhotoView`).
         if let Some(mut item) = vec.row_data(row)
-            && item.kind == 0
+            && item.kind != 1
             && item.has_thumb
         {
             item.has_thumb = false;
@@ -115,7 +116,7 @@ pub(crate) fn sync_video_pictures(app: &App) {
             let (Some(png), Some(mut item)) = (e.thumbnail.as_deref(), vec.row_data(row)) else {
                 continue;
             };
-            if item.kind != 0 || item.has_thumb {
+            if item.kind == 1 || item.has_thumb {
                 continue;
             }
             if let Some(image) = super::cached_image(&mut images, png) {
@@ -218,6 +219,9 @@ pub fn layout_items(entries: &[VideoEntry], shown: usize, names: bool) -> Vec<En
                     e.photo.width > 0 && e.photo.height > 0,
                 ),
                 EntryKind::Video => (Item::video_with(e.aspect, names), e.aspect.is_some()),
+                // A song's card is square (its cover, or a tile with an icon) from the start.
+                // Its title is always under it: a cover says less than a photo does.
+                EntryKind::Audio => (Item::video_with(Some(1.0), true), true),
             };
             Entry {
                 key: key_of(&e.path),

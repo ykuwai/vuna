@@ -18,6 +18,8 @@ pub struct OpenReady {
     scenes_outdated: bool,
     /// The speed remembered for the file's folder (D-044); `None` means normal speed.
     speed: Option<f64>,
+    /// A song or spoken audio: what its tags, cover and lyrics say (D-083).
+    audio: Option<Box<crate::music::track::Track>>,
 }
 
 impl App {
@@ -154,6 +156,12 @@ impl App {
             self.open_photo(path, None, photo_view::Target::Tab(index));
             return;
         }
+        // A song plays in the music player, never in a tab (D-083), unless it is opened to be
+        // edited (its tab holds the editor).
+        if is_audio_path(path) && !self.audio_into_tab {
+            self.music_play_file(path, start);
+            return;
+        }
         if show {
             self.save_browse_scroll();
         }
@@ -195,6 +203,7 @@ impl App {
         match slot {
             Slot::Tab(i) => self.tabs.get_mut(i),
             Slot::Overlay => self.overlay_video.as_mut().map(|ov| &mut ov.tab),
+            Slot::Music => self.music.tab.as_mut(),
         }
     }
 
@@ -218,6 +227,7 @@ impl App {
         let into = match slot {
             Slot::Tab(i) => self.tabs.get(i).map(|t| t.id),
             Slot::Overlay => self.overlay_video.as_ref().map(|ov| ov.tab.id),
+            Slot::Music => self.music.tab.as_ref().map(|t| t.id),
         };
         if super::resume::open_ends_cue(into, self.front_tab_id(), self.resume_offer_tab()) {
             self.dismiss_resume_offer();
@@ -232,7 +242,7 @@ impl App {
                 .get(i)
                 .is_some_and(|t| !t.loaded)
                 .then(|| self.next_strip_seq()),
-            Slot::Overlay => None,
+            Slot::Overlay | Slot::Music => None,
         };
         let Some(tab) = self.slot_tab_mut(slot) else {
             return;
@@ -251,6 +261,8 @@ impl App {
         tab.loaded = true;
         tab.opening = Some(path.clone());
         tab.path = Some(path.clone());
+        // The file's kind, decided here once (see `Tab::is_audio`).
+        tab.is_audio();
         tab.open_paused = background;
         let tab_id = tab.id;
         // A worker that cannot start would leave the tab "opening" for ever.
@@ -277,6 +289,11 @@ impl App {
         }
         if photo_view::is_photo(path) {
             self.open_photo(path, None, photo_view::Target::Background);
+            return;
+        }
+        // A song asked for in the background joins the music's Up next.
+        if is_audio_path(path) {
+            self.music_add(path);
             return;
         }
         let wanted = canonical(path);
@@ -308,6 +325,8 @@ impl App {
         let ready: Vec<OpenReady> = std::mem::take(&mut *self.pending_opens.locked());
         let mut rescan = Vec::new();
         let mut cast_probe_due = false;
+        let online_lyrics = !self.prefs.borrow().online_lyrics_off;
+        let mut lyrics_wanted = Vec::new();
         for r in ready {
             let pending_start = self.pending_start;
             let in_front = self.front_video().is_some_and(|t| t.id == r.tab);
@@ -331,6 +350,17 @@ impl App {
             };
             let offered = r.offer.filter(|_| !forced && !tab.open_paused);
             tab.opening = None;
+            tab.audio = r.audio;
+            // No lyrics in the file or beside it: looked up online (D-083).
+            if let Some(query) = tab
+                .audio
+                .as_deref()
+                .and_then(|t| crate::music::online::query_for(t, online_lyrics))
+            {
+                lyrics_wanted.push((tab.id, r.path.clone(), query));
+            }
+            // The player loads a song without its cover as the picture, and measures it.
+            tab.sync_audio_view();
             tab.media = r.media;
             tab.bookmarks = r.bookmarks;
             tab.favorite_scenes = r.favorite_scenes;
@@ -388,6 +418,56 @@ impl App {
         if self.front_video().is_some_and(|t| rescan.contains(&t.id)) {
             self.detect_scenes();
         }
+        if !lyrics_wanted.is_empty() {
+            let weak = self.ui().as_weak();
+            for (tab, path, query) in lyrics_wanted {
+                let weak = weak.clone();
+                crate::music::online::submit(crate::music::online::Job {
+                    tab,
+                    path,
+                    ask: crate::music::online::Ask::Get(query),
+                    sink: self.pending_lyrics.clone(),
+                    wake: Box::new(move || notify::tick(&weak)),
+                });
+            }
+        }
+    }
+
+    /// Puts lyrics found online into the tabs still playing their songs (with the setting still
+    /// on), and candidates found into the music player's list of them; the now-playing view sees
+    /// them in this same sync.
+    pub(super) fn finish_lyrics(&mut self) {
+        let answers: Vec<crate::music::online::Done> =
+            std::mem::take(&mut *self.pending_lyrics.locked());
+        // Found just before the setting was switched off: not shown.
+        if !self.online_lyrics_enabled() {
+            return;
+        }
+        for answer in answers {
+            let done = match answer {
+                crate::music::online::Done::Lyrics(done) => done,
+                crate::music::online::Done::Candidates(c) => {
+                    self.music_candidates_found(c);
+                    continue;
+                }
+            };
+            // Found by the lookup a search began with: no candidates come for that search.
+            if let Some(search) = &done.for_search {
+                self.music_search_answered(done.tab, &done.path, search);
+            }
+            let Some(tab) = self.video_by_id_mut(done.tab) else {
+                continue;
+            };
+            let applies = crate::music::online::applies(
+                tab.path.as_deref(),
+                tab.opening.is_some(),
+                tab.audio.as_deref(),
+                &done,
+            );
+            if applies && let Some(audio) = tab.audio.as_deref_mut() {
+                crate::music::online::put(audio, done);
+            }
+        }
     }
 }
 
@@ -409,8 +489,18 @@ fn prepare_open(
         scenes_done: false,
         scenes_outdated: false,
         speed: None,
+        audio: None,
     };
+    let is_audio =
+        crate::folder::MediaKind::of(&ready.path) == Some(crate::folder::MediaKind::Audio);
     let Some(lib) = library else {
+        if is_audio {
+            ready.audio = Some(Box::new(crate::music::track::gather(
+                None,
+                None,
+                &ready.path,
+            )));
+        }
         return ready;
     };
     ready.speed = ready
@@ -423,20 +513,45 @@ fn prepare_open(
         Ok(id) => id,
         Err(e) => {
             tracing::warn!("fingerprint {}: {e}", ready.path.display());
+            if is_audio {
+                let track = crate::music::track::gather(None, None, &ready.path);
+                ready.audio = Some(Box::new(track));
+            }
             return ready;
         }
     };
     let title = crate::folder::file_name(&ready.path);
-    // Not in the history yet: a video enters it once it has been played for a while.
-    if let Err(e) = lib.remember_details(&id, &ready.path, &title, None) {
+    // Not in the history yet: a video enters it once it has been played for a while. A song is
+    // stored as audio from this first write on, so it never shows on the video pages (D-083).
+    let remembered = if is_audio {
+        lib.remember_details_kind(
+            vuna_library::StoredKind::Audio,
+            &id,
+            &ready.path,
+            &title,
+            None,
+        )
+    } else {
+        lib.remember_details(&id, &ready.path, &title, None)
+    };
+    if let Err(e) = remembered {
         tracing::warn!("remember_details: {e}");
     }
-    let plan = mode.plan(lib.playback(&id).ok().flatten().as_ref());
+    let saved = lib.playback(&id).ok().flatten();
+    let plan = if is_audio {
+        let track = crate::music::track::gather(Some(lib), Some(&id), &ready.path);
+        let plan = vuna_core::audio_plan(track.role(), saved.as_ref());
+        ready.audio = Some(Box::new(track));
+        plan
+    } else {
+        mode.plan(saved.as_ref())
+    };
     ready.start = plan.start;
     ready.offer = plan.cue;
     ready.bookmarks = lib.bookmarks(&id).unwrap_or_default();
     ready.favorite_scenes = lib.favorite_scenes(&id).unwrap_or_default();
-    ready.scenes_outdated = lib.scenes_outdated(&id).unwrap_or(false);
+    // Songs get no chapters from scene changes: they have no scenes.
+    ready.scenes_outdated = !is_audio && lib.scenes_outdated(&id).unwrap_or(false);
     ready.scenes_done = !ready.scenes_outdated && lib.scenes_scanned(&id).unwrap_or(false);
     ready.media = Some(id);
     ready

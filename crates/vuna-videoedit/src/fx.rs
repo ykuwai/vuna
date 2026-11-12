@@ -156,11 +156,7 @@ impl Compressor {
 
     fn normalise(&mut self) {
         fn fix(v: &mut f64, r: (f64, f64), or: f64) {
-            *v = if v.is_finite() {
-                v.clamp(r.0, r.1)
-            } else {
-                or
-            };
+            *v = if v.is_finite() { v.clamp(r.0, r.1) } else { or };
         }
         fix(&mut self.threshold_db, THRESHOLD_RANGE, -18.0);
         fix(&mut self.ratio, RATIO_RANGE, 3.0);
@@ -422,11 +418,7 @@ fn denoise_filter(d: &Denoise, ctx: &FxContext) -> String {
     if ctx.denoise_latency > 0 {
         // What the filter makes lags its timestamps; they are put back by the lag, so the
         // sound is where it was (the first moments, made of nothing, fall before the start).
-        let _ = write!(
-            f,
-            ",asetpts=PTS-{}/{}/TB",
-            ctx.denoise_latency, ctx.rate
-        );
+        let _ = write!(f, ",asetpts=PTS-{}/{}/TB", ctx.denoise_latency, ctx.rate);
     }
     f
 }
@@ -467,10 +459,7 @@ fn pop_graph(p: &PopFix, ctx: &FxContext, tag: &str) -> Option<String> {
         }
         let (a, b) = (s.start + ctx.offset_secs, s.end + ctx.offset_secs);
         // Each plosive: 1 inside, rising and falling over EDGE seconds at its two ends.
-        let _ = write!(
-            env,
-            "clip(min((t-{a:.4})/{EDGE},({b:.4}-t)/{EDGE}),0,1)"
-        );
+        let _ = write!(env, "clip(min((t-{a:.4})/{EDGE},({b:.4}-t)/{EDGE}),0,1)");
     }
     let hp = p.cutoff_hz;
     Some(format!(
@@ -542,7 +531,9 @@ mod tests {
             tidy_spans(&spans, MAX_SPANS),
             vec![Span::new(1.0, 2.5), Span::new(5.0, 6.0)]
         );
-        let many: Vec<Span> = (0..400).map(|i| Span::new(i as f64, i as f64 + 0.1)).collect();
+        let many: Vec<Span> = (0..400)
+            .map(|i| Span::new(i as f64, i as f64 + 0.1))
+            .collect();
         assert_eq!(tidy_spans(&many, MAX_SPANS).len(), MAX_SPANS);
         assert_eq!(tidy_spans(&many, MAX_POPS).len(), MAX_POPS);
     }
@@ -569,7 +560,13 @@ mod tests {
         fx.normalise();
         let c = fx.compressor.unwrap();
         assert_eq!(
-            (c.threshold_db, c.ratio, c.attack_ms, c.release_ms, c.makeup_db),
+            (
+                c.threshold_db,
+                c.ratio,
+                c.attack_ms,
+                c.release_ms,
+                c.makeup_db
+            ),
             (-18.0, 20.0, 1.0, 1000.0, 0.0)
         );
         let d = fx.denoise.unwrap();
@@ -619,7 +616,10 @@ mod tests {
             ..AudioFx::default()
         };
         let g = fx.graph("a", "b", &ctx, "z").unwrap();
-        assert!(g.contains("(t-11.0000)/0.012") && g.contains("(11.2000-t)/0.012"), "{g}");
+        assert!(
+            g.contains("(t-11.0000)/0.012") && g.contains("(11.2000-t)/0.012"),
+            "{g}"
+        );
     }
 
     #[test]
@@ -633,6 +633,9 @@ mod tests {
             ..AudioFx::default()
         };
         let g = fx.graph("a", "b", &ctx, "z").unwrap();
-        assert!(g.contains("afftdn=nr=12.0:nf=-50.0:nt=w,asetpts=PTS-1200/48000/TB"), "{g}");
+        assert!(
+            g.contains("afftdn=nr=12.0:nf=-50.0:nt=w,asetpts=PTS-1200/48000/TB"),
+            "{g}"
+        );
     }
 }

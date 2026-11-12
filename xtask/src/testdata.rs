@@ -249,7 +249,7 @@ pub fn run(force: bool) -> Result<()> {
     generator.rotated_files(&dir.join(rotated::DIR))?;
 
     generator.print_summary();
-    Ok(())
+    crate::audio_data::run(force)
 }
 
 struct Capabilities {

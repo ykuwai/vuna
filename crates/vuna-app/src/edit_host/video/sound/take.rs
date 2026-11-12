@@ -227,7 +227,8 @@ impl App {
         let paused = self.state().paused;
         let muted = self.state().muted;
         let weak = self.ui.clone();
-        let Some(e) = self.front_editor_mut() else {
+        // A song is only cut: no take over it.
+        let Some(e) = self.front_editor_mut().filter(|e| !e.audio) else {
             return;
         };
         if e.sound.record.is_some() || e.exporting() || e.index.is_none() {

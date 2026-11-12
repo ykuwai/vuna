@@ -104,22 +104,36 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         vuna_core::seek_end::EndStop::from_index(choice)
     ));
     ui.set_resume_mode(prefs.borrow().resume_mode.to_index());
-    ui.global::<crate::ResumeNote>()
-        .set_mode_beginning(prefs.borrow().resume_mode.resolved() == vuna_core::ResumeMode::Beginning);
+    ui.global::<crate::ResumeNote>().set_mode_beginning(
+        prefs.borrow().resume_mode.resolved() == vuna_core::ResumeMode::Beginning,
+    );
     on!(app, ui.on_set_resume_mode, |a, choice| a
         .set_resume_mode(vuna_core::ResumeMode::from_index(choice)));
     let resume_note = ui.global::<crate::ResumeNote>();
     on!(app, resume_note.on_start_over, |a, tab| a.start_over(tab));
-    on!(app, resume_note.on_continue_from, |a, tab, at| a.continue_from(tab, at));
-    on!(app, resume_note.on_open_folder, |a, s, i| if let Some(section) = crate::codes::Section::from_i32(s) {
-        a.open_card_folder(section, i.max(0) as usize);
-    });
-    on!(app, resume_note.on_start_card, |a, s, i| if let Some(section) = crate::codes::Section::from_i32(s) {
-        a.start_card(section, i.max(0) as usize);
-    });
-    on!(app, resume_note.on_resume_card, |a, s, i| if let Some(section) = crate::codes::Section::from_i32(s) {
-        a.resume_card(section, i.max(0) as usize);
-    });
+    on!(app, resume_note.on_continue_from, |a, tab, at| a
+        .continue_from(tab, at));
+    on!(
+        app,
+        resume_note.on_open_folder,
+        |a, s, i| if let Some(section) = crate::codes::Section::from_i32(s) {
+            a.open_card_folder(section, i.max(0) as usize);
+        }
+    );
+    on!(
+        app,
+        resume_note.on_start_card,
+        |a, s, i| if let Some(section) = crate::codes::Section::from_i32(s) {
+            a.start_card(section, i.max(0) as usize);
+        }
+    );
+    on!(
+        app,
+        resume_note.on_resume_card,
+        |a, s, i| if let Some(section) = crate::codes::Section::from_i32(s) {
+            a.resume_card(section, i.max(0) as usize);
+        }
+    );
     ui.set_tabs_left(prefs.borrow().tabs_left);
     ui.set_tab_col_collapsed(prefs.borrow().tab_column_collapsed);
     on!(app, ui.on_set_tabs_left, |a, left| a.set_tabs_left(left));
@@ -142,6 +156,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     on!(app, ui.on_toggle_video_zoom, |a| {
         let on = !a.video_zoom_enabled();
         a.set_video_zoom_enabled(on);
+    });
+    ui.set_online_lyrics(!prefs.borrow().online_lyrics_off);
+    on!(app, ui.on_toggle_online_lyrics, |a| {
+        let on = !a.online_lyrics_enabled();
+        a.set_online_lyrics_enabled(on);
     });
     on!(app, ui.on_toggle_photo_names, |a| {
         let on = !a.photo_names();

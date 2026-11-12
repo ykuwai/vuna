@@ -69,6 +69,24 @@ impl App {
         self.resume_override = None;
     }
 
+    /// Opens a song in a tab of the strip, from its start, for its editor: the editor follows a
+    /// tab, and the music player has none to show. The music pauses first (two sounds at once
+    /// would be heard), its view goes down, and it is not played again by itself; starting the
+    /// edit's preview pauses it anyway, as a video starting does.
+    #[cfg_attr(not(feature = "edit"), allow(dead_code))]
+    pub(crate) fn open_audio_for_edit(&mut self, path: &Path) {
+        self.music_pause();
+        crate::windows::each_other_app(|other| other.music_pause());
+        // The tab in front waits too (another song being trimmed, a video): it would play on
+        // behind the new tab.
+        if self.has_media() && !self.photo_mode() && !self.tab().state.paused {
+            self.apply(PlayerCommand::Pause);
+        }
+        self.audio_into_tab = true;
+        self.open_in_new_tab_at(path, 0.0);
+        self.audio_into_tab = false;
+    }
+
     /// The video in tab `tab` has a saved position: the corner says for a few seconds how it
     /// started and offers the other way ("Start over" after a continued one, "Continue from
     /// 12:34" after one from the beginning). Playback is never held up for the answer.

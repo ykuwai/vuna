@@ -209,11 +209,7 @@ pub fn join_graph(
             };
             match join {
                 Some(x) => {
-                    let _ = write!(
-                        g,
-                        "[{cur}][{next}]acrossfade=d={}:c1=tri:c2=tri",
-                        x.secs
-                    );
+                    let _ = write!(g, "[{cur}][{next}]acrossfade=d={}:c1=tri:c2=tri", x.secs);
                 }
                 None => {
                     let _ = write!(g, "[{cur}][{next}]concat=n=2:v=0:a=1");
@@ -264,10 +260,22 @@ mod tests {
         let lens = [5.0, 5.0, 5.0];
         let j = joins(t, &lens);
         let g = join_graph(&j, &lens, Some(("v", "v")), &[("a0".into(), "a0".into())]);
-        assert!(g.contains("[vt0][vt1]xfade=transition=fade:duration=1:offset=4[vj1];"), "{g}");
-        assert!(g.contains("[vj1][vt2]xfade=transition=fade:duration=1:offset=8[v];"), "{g}");
-        assert!(g.contains("[a0t0][a0t1]acrossfade=d=1:c1=tri:c2=tri[a0j1];"), "{g}");
-        assert!(g.contains("[a0j1][a0t2]acrossfade=d=1:c1=tri:c2=tri[a0];"), "{g}");
+        assert!(
+            g.contains("[vt0][vt1]xfade=transition=fade:duration=1:offset=4[vj1];"),
+            "{g}"
+        );
+        assert!(
+            g.contains("[vj1][vt2]xfade=transition=fade:duration=1:offset=8[v];"),
+            "{g}"
+        );
+        assert!(
+            g.contains("[a0t0][a0t1]acrossfade=d=1:c1=tri:c2=tri[a0j1];"),
+            "{g}"
+        );
+        assert!(
+            g.contains("[a0j1][a0t2]acrossfade=d=1:c1=tri:c2=tri[a0];"),
+            "{g}"
+        );
     }
 
     #[test]

@@ -63,6 +63,37 @@ pub fn stem_title(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// A `file://` URL for `path`, as a drag to another app (`text/uri-list`) and the system's media
+/// controls (the cover) want it: every byte that is not plain ASCII or a separator written as
+/// `%XX` (spaces, names in Japanese). A Unix path is taken as its raw bytes, so a name that is
+/// not UTF-8 survives; a Windows path gets `/` separators and the third slash of `file:///C:/`.
+pub fn file_uri(path: &Path) -> String {
+    #[cfg(unix)]
+    let bytes: Vec<u8> = {
+        use std::os::unix::ffi::OsStrExt;
+        path.as_os_str().as_bytes().to_vec()
+    };
+    #[cfg(not(unix))]
+    let bytes: Vec<u8> = {
+        let mut text = path.to_string_lossy().replace('\\', "/");
+        if !text.starts_with('/') {
+            text.insert(0, '/');
+        }
+        text.into_bytes()
+    };
+    let mut out = String::from("file://");
+    for (i, &b) in bytes.iter().enumerate() {
+        // The colon of a drive letter (`/C:/`) stays as it is.
+        let drive = b == b':' && i == 2 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic();
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) || drive {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// `title`, or the file's name when the library holds none.
 pub fn title_or_name(title: &str, path: &Path) -> String {
     if title.is_empty() {
@@ -334,7 +365,8 @@ pub struct FolderList {
 }
 
 /// Lists `dir` for the panel, Shift+N / Shift+P and autoplay, which all follow this one order:
-/// the custom order kept in the library if there is one, else `sort`. Videos marked not
+/// the custom order kept in the library if there is one, else `sort`. While a song plays, the
+/// folder's songs in album order instead (see `music::order`). Videos marked not
 /// interested are left out, except `playing`. Blocking (the disk and the database): call on a
 /// worker where the folder can be large.
 pub fn list_folder(
@@ -343,6 +375,14 @@ pub fn list_folder(
     sort: FolderSort,
     playing: Option<&Path>,
 ) -> FolderList {
+    // A song plays among the songs of its folder, in album order (D-083).
+    if playing.is_some_and(|p| MediaKind::of(p) == Some(MediaKind::Audio)) {
+        return FolderList {
+            files: crate::music::order::songs_in(lib, dir),
+            custom: false,
+            kept_playing: None,
+        };
+    }
     let mut files = videos_in(dir);
     sort_paths(lib, dir, &mut files, sort);
     let mut custom = false;
@@ -431,6 +471,30 @@ fn take_number(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_path_becomes_a_file_uri() {
+        use std::path::Path;
+        assert_eq!(
+            super::file_uri(Path::new("/Music/a b/カバー.jpg")),
+            "file:///Music/a%20b/%E3%82%AB%E3%83%90%E3%83%BC.jpg"
+        );
+        assert_eq!(
+            super::file_uri(Path::new("/c/x#1:2.png")),
+            "file:///c/x%231%3A2.png"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let raw = std::ffi::OsStr::from_bytes(b"/m/\xff\xfe.mp3");
+            assert_eq!(super::file_uri(Path::new(raw)), "file:///m/%FF%FE.mp3");
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            super::file_uri(Path::new(r"C:\Music\a b.mp3")),
+            "file:///C:/Music/a%20b.mp3"
+        );
+    }
+
     use super::*;
 
     /// What autoplay in a folder skips: missing files and the ones marked not interested (D-034).

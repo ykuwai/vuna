@@ -229,6 +229,9 @@ pub struct Prefs {
     pub cast_off: bool,
     /// The question before the first send to a device was answered with yes (D-205). Asked once.
     pub cast_consented: bool,
+    /// Settings, Playback, "Online lyrics (LRCLIB)" switched off (it is on by default): a song
+    /// without lyrics of its own is not looked up on lrclib.net, and nothing is sent there.
+    pub online_lyrics_off: bool,
     /// Settings, Automatic subtitles: the engine, `apple` or `whisper`. Empty, or one this build
     /// cannot run: Apple's where it runs, else Whisper.
     pub speech_engine: String,
@@ -746,6 +749,16 @@ mod tests {
     }
 
     #[test]
+    fn online_lyrics_are_on_until_the_settings_say_otherwise() {
+        assert!(!Prefs::default().online_lyrics_off);
+        assert!(!parse(r#"{"theme":"dark"}"#).online_lyrics_off);
+        let off = parse(r#"{"online_lyrics_off":true}"#);
+        assert!(off.online_lyrics_off);
+        let text = serde_json::to_string(&off).unwrap();
+        assert!(parse(&text).online_lyrics_off);
+    }
+
+    #[test]
     fn play_on_a_device_is_on_and_unasked_until_the_settings_say_otherwise() {
         let p = Prefs::default();
         assert!(!p.cast_off && !p.cast_consented);
@@ -812,13 +825,18 @@ mod tests {
 
     #[test]
     fn a_number_this_build_does_not_know_means_everything() {
-        for bits in [0u8, 4, 200] {
+        for bits in [0u8, 7, 200] {
             let prefs = parse(&format!(r#"{{"media_filter":{bits}}}"#));
             assert_eq!(prefs.media_filter(), MediaKinds::ALL_VISUAL, "{bits}");
         }
         assert_eq!(
             parse(r#"{"media_filter":2}"#).media_filter(),
             MediaKinds::IMAGE
+        );
+        // The Audio chip.
+        assert_eq!(
+            parse(r#"{"media_filter":4}"#).media_filter(),
+            MediaKinds::AUDIO
         );
     }
 

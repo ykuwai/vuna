@@ -16,7 +16,7 @@ impl Rng {
         Self(seed)
     }
 
-    fn from_system() -> Self {
+    pub fn from_system() -> Self {
         let mut bytes = [0u8; 8];
         if getrandom::fill(&mut bytes).is_err() {
             let now = std::time::SystemTime::now()

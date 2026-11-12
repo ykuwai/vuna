@@ -31,6 +31,7 @@ impl App {
     fn set_transition_kind(&mut self, index: i32) {
         if let Some(e) = self.front_editor_mut()
             && !e.sound.recording()
+            && !e.audio
         {
             let kind = usize::try_from(index).ok().and_then(|i| Kind::ALL.get(i));
             let secs = e.edl.transition().map_or(DEFAULT_SECS, |t| t.secs);
@@ -50,7 +51,8 @@ impl App {
         if let Some(e) = self.front_editor_mut()
             && !e.sound.recording()
             && let Some(t) = e.edl.transition()
-            && e.edl.set_transition(Some(Transition::new(t.kind, f64::from(secs))))
+            && e.edl
+                .set_transition(Some(Transition::new(t.kind, f64::from(secs))))
         {
             e.changed_keeping_range();
         }
@@ -62,7 +64,8 @@ impl App {
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<TransitionState>();
     on!(app, st.on_set_kind, |a, i| a.set_transition_kind(i));
-    on!(app, st.on_set_secs, |a, v, done| a.set_transition_secs(v, done));
+    on!(app, st.on_set_secs, |a, v, done| a
+        .set_transition_secs(v, done));
     let weak = ui.as_weak();
     st.on_close(move || {
         if let Some(ui) = weak.upgrade() {

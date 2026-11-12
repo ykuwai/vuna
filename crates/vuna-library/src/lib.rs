@@ -18,15 +18,20 @@
 //!   paths; favorites, playlists, the not-interested marks and non-empty searches use any known
 //!   path. A media in neither the history nor a playlist nor the favorites, and not marked not
 //!   interested, keeps no path.
-//! - Media have a kind (`media.kind`, [`StoredKind`]): video or photo. The plain queries
+//! - Media have a kind (`media.kind`, [`StoredKind`]): video, photo or audio. The plain queries
 //!   (`history`, `search`, `favorites`, `playlists`, `playlist_items`, `recent_folders`) list
 //!   videos only; each has a `*_kinds` twin that takes a [`StoredKinds`]. Photos are listed by
 //!   folder from the `image_scan` table (see [`ImageMeta`]) and are identified by a provisional
-//!   id until a worker fingerprints them (see [`Library::record_view_image`]).
+//!   id until a worker fingerprints them (see [`Library::record_view_image`]). Audio (music and
+//!   spoken audio) is listed from the `audio_scan` table (see [`AudioMeta`]) and never by the
+//!   plain queries, nor by [`StoredKinds::ALL`], which is the visual kinds.
 //! - Chapters are the `bookmark` rows (a historical name). They have a kind: `user` (added,
 //!   moved or named by the user) or `scene` (found by scene detection and replaced wholesale by
 //!   [`Library::replace_scene_bookmarks`]). Favorite scenes are a separate list
 //!   ([`Library::favorite_scenes`]) that scene detection never touches.
+//! - The play page's memo and tags (`notes`) are per media like the favorites; see
+//!   [`Library::set_memo`] and [`Library::add_tag`]. Chapters read from a memo are
+//!   `vuna_core::memo`'s job.
 
 use paths::parent_dir;
 use rusqlite::functions::FunctionFlags;
@@ -36,6 +41,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use vuna_core::MediaId;
 
+pub use audio::{
+    Album, Artist, AudioEntry, AudioMeta, AudioScope, CONTENT_BY_TAGS, CONTENT_FAILED,
+};
 pub use duplicates::{
     CleanupPlan, FileCopy, FileInfo, Group as DuplicateGroup, GroupKind as DuplicateKind,
     MIN_CONTRAST, Outcome as CleanupOutcome, Phase, PhotoScan, PhotoSig, Progress, Refusal, Scan,
@@ -51,6 +59,10 @@ pub use folders::FolderEntry;
 pub use history::RemovedHistory;
 pub use images::{ImageEntry, ImageFacts, ImageMeta, ImageOrder, PendingFingerprint};
 pub use kinds::{StoredKind, StoredKinds};
+pub use notes::{
+    Memo, PlayFacts, RelatedTag, TAG_NAME_MAX, Tag, TagKindCounts, TaggedFile, tag_key, tag_name,
+    tag_query,
+};
 pub use playlists::Playlist;
 
 #[derive(Debug, thiserror::Error)]
@@ -147,11 +159,16 @@ macro_rules! by_kinds {
             0 => $sql!("0"),
             1 => $sql!("m.kind = 0"),
             2 => $sql!("m.kind = 1"),
-            _ => $sql!("1"),
+            3 => $sql!("m.kind IN (0, 1)"),
+            4 => $sql!("m.kind = 2"),
+            5 => $sql!("m.kind IN (0, 2)"),
+            6 => $sql!("m.kind IN (1, 2)"),
+            _ => $sql!("m.kind IN (0, 1, 2)"),
         }
     };
 }
 
+mod audio;
 mod bookmarks;
 mod duplicates;
 mod favorite_scenes;
@@ -163,6 +180,7 @@ mod images;
 mod kinds;
 mod marks;
 pub mod mixes;
+mod notes;
 mod paths;
 mod playlists;
 pub mod profile;

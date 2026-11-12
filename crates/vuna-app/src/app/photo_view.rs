@@ -96,6 +96,9 @@ pub(super) struct Overlay {
     /// What its list is called in the side panel when the list is not a folder's (a row of Home,
     /// the favorites): empty when the list names itself.
     pub(super) list_name: String,
+    /// The item plays in the mini player (the I key): it stays while the user browses the
+    /// window, takes no keys, and is drawn small in the corner (`play_page`).
+    pub(super) mini: bool,
 }
 
 impl Drop for Overlay {
@@ -147,12 +150,12 @@ impl App {
 
     /// An overlay is open and takes input (not one that is fading out).
     pub fn overlay_open(&self) -> bool {
-        self.live_overlay().is_some()
+        self.live_overlay().is_some_and(|o| !o.mini)
     }
 
     /// An overlay is on screen, fading out or not: it owns the screen and the keyboard.
     pub fn overlay_exists(&self) -> bool {
-        self.photo_overlay.is_some()
+        self.photo_overlay.as_ref().is_some_and(|o| !o.mini)
     }
 
     /// An overlay is on screen and fading out: input is ignored until it is gone.
@@ -227,7 +230,17 @@ impl App {
             .image_of(&entry.path)
             .map(|image| (image, (entry.photo.width, entry.photo.height)));
         match place {
-            Place::Overlay => self.open_overlay(&entry.path, list, preview, false),
+            // A plain click: the play page, as the next page of the tab (like a video's).
+            Place::Overlay => {
+                let list = list.unwrap_or_else(|| Arc::new(vec![entry.path.clone()]));
+                let name = self.section_list_name(section);
+                self.open_video_layer(&entry.path, list, name, None);
+                if let Some((image, size)) = preview
+                    && let Some(o) = self.photo_overlay.as_mut()
+                {
+                    o.session.set_preview(image, size);
+                }
+            }
             Place::FrontTab => self.open_photo_with(&entry.path, list, Target::Front, preview),
             Place::BackgroundTab => {
                 self.open_photo_with(&entry.path, list, Target::Background, preview)
@@ -267,14 +280,26 @@ impl App {
     /// The photos and the videos of the page being shown, in the page's order (the videos
     /// folded away as "not interested" only while their fold is open).
     pub(super) fn page_media_list(&self) -> Arc<Vec<PathBuf>> {
+        Arc::new(self.page_list_of(|kind| kind != crate::photo::EntryKind::Audio))
+    }
+
+    /// The songs of the page's list, as shown: what a song played from the page goes through in
+    /// the music player (the videos and photos go through the rest, see `page_media_list`).
+    pub(super) fn page_song_list(&self) -> Vec<PathBuf> {
+        self.page_list_of(|kind| kind == crate::photo::EntryKind::Audio)
+    }
+
+    /// The files of the page's list that are shown (not folded away), of the kinds `wanted`.
+    fn page_list_of(&self, wanted: impl Fn(crate::photo::EntryKind) -> bool) -> Vec<PathBuf> {
         let shown = self.with_home(|h| self.pick_visible(h));
-        Arc::new(self.with_home(|h| {
+        self.with_home(|h| {
             h.page_videos
                 .iter()
                 .take(shown)
+                .filter(|e| wanted(e.kind))
                 .map(|e| e.path.clone())
                 .collect::<Vec<_>>()
-        }))
+        })
     }
 
     /// Opens `path` over the page in front, with `list` (the photos the page is about) to go
@@ -298,6 +323,9 @@ impl App {
         let Some(host) = self.browse.get(self.active_browse).map(|t| t.id) else {
             return;
         };
+        // A play page replaced by another (Back or Forward between two of them) comes back where
+        // it was left.
+        self.note_page_left();
         let list = photo_list(path, list);
         let at = list.iter().position(|p| p == path).unwrap_or(0);
         // The cards under the overlay do not play.
@@ -319,6 +347,7 @@ impl App {
             layered,
             start: None,
             list_name: String::new(),
+            mini: false,
         });
         self.overlay_timer.stop();
         self.photo_presented.set(Presented::default());
@@ -328,10 +357,10 @@ impl App {
     }
 
     /// Tells Slint whether an overlay is open and gives the keyboard to the window's key scope.
-    fn overlay_changed(&self) {
+    pub(super) fn overlay_changed(&self) {
         let ui = self.ui();
         let st = ui.global::<PhotoState>();
-        st.set_overlay(self.overlay_exists());
+        st.set_overlay(self.photo_overlay.is_some());
         st.set_overlay_open(self.overlay_open());
         let (fade_in, fade_out) = self
             .photo_overlay
@@ -349,6 +378,13 @@ impl App {
     /// [`App::overlay_tick`]). False when there is no overlay or it is already closing, so no
     /// route closes it twice.
     pub(super) fn begin_close_overlay(&mut self) -> bool {
+        self.begin_close_overlay_from(true)
+    }
+
+    /// [`App::begin_close_overlay`]; `step_back`: the history's entry for a layer is stepped back
+    /// from (Esc, the close button). A play page that is only left (another tab or page came in
+    /// front) or the mini player's close button keep the history as it is.
+    pub(super) fn begin_close_overlay_from(&mut self, step_back: bool) -> bool {
         let now = Instant::now();
         let Some(overlay) = self.photo_overlay.as_mut() else {
             return false;
@@ -356,13 +392,18 @@ impl App {
         if !overlay.life.close(now) {
             return false;
         }
+        // A play page that is only left comes back where it was, however short the video (the
+        // library's resume rule leaves out videos under a minute).
+        self.note_page_left();
         // The sound stops with the click, not after the fade.
         self.overlay_video_stop();
         let Some(overlay) = self.photo_overlay.as_mut() else {
             return false;
         };
         let after = overlay.life.release_in(now).unwrap_or_default();
-        self.leave_video_layer();
+        if step_back {
+            self.leave_video_layer();
+        }
         self.overlay_changed();
         self.release_overlay_in(after);
         if after.is_zero() {
@@ -450,21 +491,26 @@ impl App {
     /// overlay is not part of the history yet.
     fn close_stale_overlay(&mut self) {
         let here = self.browse.get(self.active_browse).map(|t| t.id);
+        // A song's page over the same page is no viewer's layer.
         let layer_here = self
             .browse
             .get(self.active_browse)
-            .is_some_and(|t| t.layer().is_some());
+            .is_some_and(|t| matches!(t.layer(), Some(crate::browse::Layer::Viewer { .. })));
         let stale = self.photo_overlay.as_ref().is_some_and(|o| {
-            super::video_layer::overlay_is_stale(super::video_layer::Over {
-                page_in_front: self.showing_home,
-                same_tab: Some(o.host.0) == here,
-                same_page: o.host.1 == self.page,
-                layered: o.layered,
-                layer_in_front: layer_here,
-            })
+            !o.mini
+                && super::video_layer::overlay_is_stale(super::video_layer::Over {
+                    page_in_front: self.showing_home,
+                    same_tab: Some(o.host.0) == here,
+                    same_page: o.host.1 == self.page,
+                    layered: o.layered,
+                    layer_in_front: layer_here,
+                })
         });
         if stale {
-            self.begin_close_overlay();
+            // A play page that was left is put away (its video stops where it was, and its
+            // entry stays in the history, which opens it again when it comes back).
+            let layered = self.photo_overlay.as_ref().is_some_and(|o| o.layered);
+            self.begin_close_overlay_from(!layered);
         }
     }
 

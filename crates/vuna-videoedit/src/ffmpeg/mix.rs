@@ -106,7 +106,13 @@ fn piece_chain(g: &mut String, mix: &AudioMix, p: &Piece) {
 /// The sound fixes of a layer as a stage of the graph: the stream `input` formatted as the mix,
 /// run through [`crate::fx::AudioFx::graph`], the label of what comes out. `None` when the layer
 /// has none.
-fn fx_stage(g: &mut String, mix: &AudioMix, layer: Layer, input: &str, tag: &str) -> Option<String> {
+fn fx_stage(
+    g: &mut String,
+    mix: &AudioMix,
+    layer: Layer,
+    input: &str,
+    tag: &str,
+) -> Option<String> {
     let fx = mix.timeline.fx_of(layer);
     if !fx.changes_sound() {
         return None;
@@ -179,7 +185,10 @@ fn heard_pieces(mix: &AudioMix) -> Vec<Piece> {
 /// and the last one, wherever the cuts put them. What lies outside is never heard, so the pieces
 /// are cut there and the fades sit on their new edges.
 fn anchor_original_fades(mix: &AudioMix, pieces: &mut [Piece]) {
-    let (fi, fo) = (mix.timeline.original.fade_in, mix.timeline.original.fade_out);
+    let (fi, fo) = (
+        mix.timeline.original.fade_in,
+        mix.timeline.original.fade_out,
+    );
     let (Some(first), Some(last)) = (mix.cuts.first(), mix.cuts.last()) else {
         return;
     };

@@ -248,7 +248,8 @@ impl App {
     /// on the strip (or at the playhead). `false` when the editor is not in front, so the drop
     /// goes its usual way.
     pub fn video_edit_drop_sound(&mut self, path: &Path) -> bool {
-        if self.front_editor().is_none() {
+        // A song is only cut: a file dropped on it goes its usual way.
+        if self.front_editor().is_none_or(|e| e.audio) {
             return false;
         }
         let ui = self.ui();
@@ -281,7 +282,7 @@ impl App {
         let future = dialog.set_title("Sound").pick_file();
         crate::dialog::raise_when_shown(parent);
         let weak = self.ui.clone();
-        let Some(e) = self.front_editor_mut() else {
+        let Some(e) = self.front_editor_mut().filter(|e| !e.audio) else {
             return;
         };
         let at = position.clamp(0.0, e.edl.duration());

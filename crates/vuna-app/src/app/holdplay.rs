@@ -51,9 +51,14 @@ impl App {
                 speed_before: 0.0,
                 reverse: true,
             });
+            // Weakly: a stopped timer keeps its callback, and the player must go with its tab
+            // (dropped on the worker that closes it, not here at the next start).
+            let player = std::sync::Arc::downgrade(&player);
             self.play_hold_timer
                 .start(slint::TimerMode::Repeated, every, move || {
-                    player.apply(PlayerCommand::FrameStep { forward: false });
+                    if let Some(player) = player.upgrade() {
+                        player.apply(PlayerCommand::FrameStep { forward: false });
+                    }
                 });
             return true;
         }
@@ -95,8 +100,14 @@ mod tests {
 
     #[test]
     fn a_held_comma_steps_back_as_often_as_the_speed_has_frames_go_by() {
-        assert_eq!(back_interval(30.0, 1.0), Duration::from_secs_f64(1.0 / 30.0));
-        assert_eq!(back_interval(30.0, 0.5), Duration::from_secs_f64(1.0 / 15.0));
+        assert_eq!(
+            back_interval(30.0, 1.0),
+            Duration::from_secs_f64(1.0 / 30.0)
+        );
+        assert_eq!(
+            back_interval(30.0, 0.5),
+            Duration::from_secs_f64(1.0 / 15.0)
+        );
         // An unknown rate counts as 30; a very fast one is not stepped faster than 200 a second.
         assert_eq!(back_interval(0.0, 1.0), Duration::from_secs_f64(1.0 / 30.0));
         assert_eq!(back_interval(240.0, 3.0), Duration::from_millis(5));
