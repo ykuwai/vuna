@@ -133,39 +133,192 @@ const MACHINE_PREFIXES: &[&str] = &[
     "無題",
 ];
 
-/// Whether `name` (a file name without its extension, or a tag) is clearly not a song's:
-/// nothing in it but numbers, dates, times and separators; a hex id; a camera's, a phone's or a
-/// recorder's name ([`MACHINE_PREFIXES`]); fewer than two letters.
-pub fn is_machine_name(name: &str) -> bool {
-    let s = fold_width(name).replace('_', " ");
-    let lower = s.trim().to_lowercase();
-    if lower.is_empty() {
-        return true;
-    }
-    for prefix in MACHINE_PREFIXES {
-        if let Some(rest) = lower.strip_prefix(prefix) {
-            let boundary = rest.chars().next().is_none_or(|c| !c.is_alphabetic());
-            // What follows has no word longer than two letters ("WA0001", "(3)").
-            let short_codes = rest
-                .split(|c: char| !c.is_alphabetic())
-                .all(|run| run.chars().count() <= 2);
-            if boundary && short_codes {
-                return true;
+/// Words of recordings that are no songs: a meeting, a call, a lecture, a memo. With a date or a
+/// time anywhere in a name ("2023-05-01 録音", "20230501 会議メモ", "Meeting 2023-05-01"), the
+/// name is a recording's. Latin ones are whole words ("Memories" is not "memo").
+const RECORDING_WORDS: &[&str] = &[
+    "recording",
+    "recorded",
+    "rec",
+    "memo",
+    "memos",
+    "voice",
+    "voicemail",
+    "dictation",
+    "meeting",
+    "call",
+    "interview",
+    "lecture",
+    "class",
+    "seminar",
+    "webinar",
+    "conference",
+    "note",
+    "notes",
+    "zoom",
+];
+
+/// The same in Japanese, found anywhere in a name ("会議メモ").
+const RECORDING_TEXT: &[&str] = &[
+    "録音",
+    "会議",
+    "議事録",
+    "メモ",
+    "打ち合わせ",
+    "打合せ",
+    "ミーティング",
+    "面談",
+    "面接",
+    "通話",
+    "電話",
+    "講義",
+    "授業",
+    "音声",
+    "ボイス",
+    "インタビュー",
+    "取材",
+    "セミナー",
+    "説明会",
+    "商談",
+    "定例",
+];
+
+/// What the dates and times in a name look like.
+#[derive(Default)]
+struct Stamps {
+    /// A date (2023-05-01, 2023.5.1, 01/05/2023, 20230501, 5月1日, 2023年) or a time with its
+    /// seconds (10:32:11, 10.32.11, 103211).
+    stamp: bool,
+    /// A time of hours and minutes (10:32), which a title may be ("12:51").
+    clock: bool,
+}
+
+/// Finds the dates and times in `s`: runs of digits joined by one `-`, `.`, `/` or `:` each.
+fn stamps(s: &str) -> Stamps {
+    let chars: Vec<char> = s.chars().collect();
+    let mut found = Stamps::default();
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let mut groups: Vec<usize> = Vec::new();
+        let mut seps: Vec<char> = Vec::new();
+        let mut j = i;
+        loop {
+            let start = j;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                j += 1;
+            }
+            groups.push(j - start);
+            match (chars.get(j), chars.get(j + 1)) {
+                (Some(&sep @ ('-' | '.' | '/' | ':')), Some(next)) if next.is_ascii_digit() => {
+                    seps.push(sep);
+                    j += 1;
+                }
+                _ => break,
             }
         }
+        let long = groups.iter().any(|&g| g >= 6);
+        let date = groups.len() >= 3
+            && groups[..3].iter().all(|&g| (1..=4).contains(&g))
+            && (groups[0] == 4 || groups[2] == 4);
+        let seconds = groups.len() >= 3
+            && groups[..3] == [2, 2, 2]
+            && seps[..2]
+                .iter()
+                .all(|&c| c == seps[0] && matches!(c, ':' | '.'));
+        let kanji = matches!(chars.get(j), Some('年' | '月' | '日'));
+        if long || date || seconds || kanji {
+            found.stamp = true;
+        } else if groups.len() >= 2 && seps[0] == ':' && groups[0] <= 2 && groups[1] == 2 {
+            found.clock = true;
+        }
+        i = j;
     }
-    // A hex id (a UUID, a hash) with digits in it.
+    found
+}
+
+/// Whether `lower` (folded, in lower case) is a recording's name: a date or a time with a word
+/// of a recording ([`RECORDING_WORDS`], [`RECORDING_TEXT`]) anywhere in it.
+fn is_recording_name(lower: &str) -> bool {
+    let at = stamps(lower);
+    if !(at.stamp || at.clock) {
+        return false;
+    }
+    lower
+        .split(|c: char| !c.is_alphabetic() || !c.is_ascii())
+        .any(|w| RECORDING_WORDS.contains(&w))
+        || RECORDING_TEXT.iter().any(|t| lower.contains(t))
+}
+
+/// What follows the start of a camera's, a phone's or a recorder's name in `lower`
+/// ([`MACHINE_PREFIXES`]), when that is all numbers and short codes ("IMG_1234" → " 1234").
+fn machine_rest(lower: &str) -> Option<(&'static str, &str)> {
+    MACHINE_PREFIXES.iter().find_map(|prefix| {
+        let rest = lower.strip_prefix(prefix)?;
+        let boundary = rest.chars().next().is_none_or(|c| !c.is_alphabetic());
+        // What follows has no word longer than two letters ("WA0001", "(3)").
+        let short_codes = rest
+            .split(|c: char| !c.is_alphabetic())
+            .all(|run| run.chars().count() <= 2);
+        (boundary && short_codes).then_some((*prefix, rest))
+    })
+}
+
+/// A hex id (a UUID, a hash) with digits in it.
+fn is_hex_id(lower: &str) -> bool {
     let compact: String = lower
         .chars()
         .filter(|c| !matches!(c, '-' | ' ' | '.' | '{' | '}'))
         .collect();
-    if compact.len() >= 12
+    compact.len() >= 12
         && compact.chars().all(|c| c.is_ascii_hexdigit())
         && compact.chars().any(|c| c.is_ascii_digit())
-    {
+}
+
+/// `name` folded, `_` made a space, trimmed and in lower case.
+fn lowered(name: &str) -> String {
+    fold_width(name).replace('_', " ").trim().to_lowercase()
+}
+
+/// Whether `name` (a file name without its extension, or a tag) is clearly not a song's:
+/// nothing in it but numbers, dates, times and separators; a hex id; a camera's, a phone's or a
+/// recorder's name ([`MACHINE_PREFIXES`]); a date or a time with a word of a recording
+/// ("2023-05-01 録音", "20230501 会議メモ"); fewer than two letters.
+pub fn is_machine_name(name: &str) -> bool {
+    let lower = lowered(name);
+    if lower.is_empty() {
         return true;
     }
-    letter_weight(&lower) < 2
+    machine_rest(&lower).is_some()
+        || is_hex_id(&lower)
+        || is_recording_name(&lower)
+        || letter_weight(&lower) < 2
+}
+
+/// Whether a title or an artist from the tags is a camera's, a phone's or a recorder's name
+/// rather than a song's or a singer's: a recorder's name with a number ("New Recording 3",
+/// "IMG_1234", "REC_20230501_101010", "録音 2023-05-01") or alone when it is a phrase
+/// ("New Recording", "ボイスメモ"), a hex id, a date ("2023-05-01"), or a date or a time with a
+/// word of a recording. Unlike [`is_machine_name`], a number ("1979", "311") or a word
+/// ("Zoom", "Voice") alone is a real name. Such a tag is never sent to LRCLIB.
+pub fn is_junk_tag(tag: &str) -> bool {
+    let lower = lowered(tag);
+    if lower.is_empty() {
+        return false;
+    }
+    if is_hex_id(&lower) || is_recording_name(&lower) {
+        return true;
+    }
+    if letter_weight(&lower) < 2 && stamps(&lower).stamp {
+        return true;
+    }
+    machine_rest(&lower).is_some_and(|(prefix, rest)| {
+        let phrase = prefix.contains(' ') || !prefix.is_ascii();
+        rest.chars().any(|c| c.is_ascii_digit()) || (phrase && rest.trim().is_empty())
+    })
 }
 
 /// The letters of `s`, an ideograph or kana counting two (one is a word: 雪, 桜).
@@ -800,8 +953,78 @@ mod tests {
             "Untitled.mp3",
             "A 01.mp3",
             "--.mp3",
+            // A date or a time with a word of a recording, wherever they are.
+            "2023-05-01 録音.m4a",
+            "20230501 会議メモ.m4a",
+            "5月1日 打ち合わせ.m4a",
+            "定例ミーティング 2023.05.01.m4a",
+            "Meeting 2023-05-01.m4a",
+            "Team call 2023-05-01 10.30.m4a",
+            "Lecture notes 20230501.mp3",
+            "2023-05-01 Zoom Meeting.m4a",
         ] {
             assert_eq!(from_file_name(name), Guess::NotSong, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_word_of_a_recording_without_a_date_is_a_title() {
+        check("Memories.mp3", None, "Memories");
+        check(
+            "Meeting in the Ladies Room.mp3",
+            None,
+            "Meeting in the Ladies Room",
+        );
+        check("Call Me Maybe.mp3", None, "Call Me Maybe");
+        check("1999 Recording Angel.mp3", None, "1999 Recording Angel");
+        check(
+            "Voice Notes - Interlude.mp3",
+            Some("Voice Notes"),
+            "Interlude",
+        );
+    }
+
+    #[test]
+    fn tags_of_recorders_are_junk_and_short_names_are_not() {
+        for tag in [
+            "New Recording 3",
+            "New Recording",
+            "録音 2023-05-01",
+            "2023-05-01 録音",
+            "20230501 会議メモ",
+            "Team call 10:30",
+            "IMG_1234",
+            "REC_20230501_101010",
+            "Voice 001",
+            "ボイスメモ",
+            "新規録音 3",
+            "2023-05-01",
+            "20230501_101010",
+            "WhatsApp Audio 2023-05-01 at 10.32.11",
+            "3f2a9c1e-7b4d-4c3a-9e2f-1a2b3c4d5e6f",
+        ] {
+            assert!(is_junk_tag(tag), "{tag}");
+        }
+        for tag in [
+            "1979",
+            "311",
+            "22",
+            "7",
+            "1/2",
+            "12:51",
+            "4:44",
+            "Zoom",
+            "Voice",
+            "Recording",
+            "U2",
+            "M83",
+            "Memories",
+            "Track and Field",
+            "雪",
+            "Coldplay",
+            "",
+        ] {
+            assert!(!is_junk_tag(tag), "{tag}");
         }
     }
 
