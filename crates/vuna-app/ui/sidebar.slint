@@ -1025,6 +1025,61 @@ export component AppSidebar inherits Rectangle {
         }
     }
 
+    // The logo and the name beside ≡ while the sidebar is open, as on YouTube; a click goes Home.
+    // It lies over the menu row rather than in it, so neither ≡ nor the rows below move, and it
+    // fades with the rows' labels as the sidebar folds to the rail. Proportions after
+    // vuna-logo.svg: a 24 px mark and the name 14 px high, 27 px from the mark's left, in the text
+    // colour. A width with room for the mark only leaves the name out.
+    property <bool> logo-shown: !root.rail;
+    property <bool> name-shown: root.expanded-width >= 160px;
+    logo-home := Rectangle {
+        x: 10px + 52px;
+        y: 12px;
+        width: 4px + (root.name-shown ? 27px + 54px : 24px) + 4px;
+        height: 40px;
+        visible: self.opacity > 0;
+        opacity: root.logo-shown ? 1 : 0;
+        animate opacity { duration: Theme.quick; easing: Ease.standard; }
+        accessible-role: button;
+        accessible-label: "vuna";
+        accessible-action-default => {
+            root.nav(0);
+        }
+        Icon {
+            x: 4px;
+            y: (parent.height - self.height) / 2;
+            source: Icons.logo-mark;
+            size: 24px;
+        }
+        Image {
+            x: 4px + 27px;
+            y: (parent.height - self.height) / 2;
+            // Whole physical pixels, as Icon does, so the vector stays sharp at fractional scales.
+            width: (round(54px / 1phx) + 0.002) * 1phx;
+            height: (round(14px / 1phx) + 0.002) * 1phx;
+            source: Icons.wordmark;
+            image-fit: contain;
+            colorize: Theme.text;
+            opacity: root.name-shown ? 1 : 0;
+            animate opacity { duration: Theme.quick; easing: Ease.standard; }
+        }
+        logo-ta := NavTouch {
+            enabled: root.logo-shown;
+            menu-enabled: false;
+            activated => {
+                root.nav(0);
+            }
+            open-new => {
+                root.open-new(0, 0);
+            }
+        }
+        Tip {
+            hover: logo-ta.has-hover && root.logo-shown;
+            pressed: logo-ta.pressed;
+            text: @tr("Home");
+        }
+    }
+
     // The page being carried, under the pointer.
     if root.drag-id >= 0: Rectangle {
         x: root.drag-x - root.absolute-position.x - 26px;
