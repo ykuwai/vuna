@@ -189,10 +189,18 @@ impl Track {
         if let (Some(title), Some(artist)) = (self.named_title(), self.named_artist()) {
             return Search::fields(title, artist, self.duration);
         }
-        if !self.heard {
+        if !self.words_may_go_unseen() {
             return None;
         }
         Search::text(&self.search_words()?, self.duration)
+    }
+
+    /// Whether [`Track::search_words`] may be sent without the user seeing them first: the tags
+    /// name the song's title and artist, or the music scan heard music in the file. Any other
+    /// file (a renamed voice memo, one not listened to yet) may be no song, and its name says
+    /// what it is: its words are only put in the search field, for the user to send or not.
+    pub fn words_may_go_unseen(&self) -> bool {
+        self.heard || (self.named_title().is_some() && self.named_artist().is_some())
     }
 
     /// The words a search for this song starts with: the tags' artist and title where they

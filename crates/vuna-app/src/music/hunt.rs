@@ -165,6 +165,38 @@ pub fn auto_due(
     track.auto_search()
 }
 
+/// What "Search lyrics…" or "Change lyrics" does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Start {
+    /// Sends this search.
+    Send(Search),
+    /// Shows the search field with these words and sends nothing: the user sends them, or
+    /// others, themselves (a file that may be no song, whose name its words come from).
+    Show(String),
+    /// Shows the search field, empty: there are no words to start with.
+    Type,
+}
+
+/// What "Search lyrics…" or "Change lyrics" does for `track`: the words of the field (else the
+/// song's own, [`Track::search_words`]) are sent when they may go out unseen
+/// ([`Track::words_may_go_unseen`]), else only shown.
+pub fn start(hunt: &Hunt, track: &Track) -> Start {
+    let words = Some(hunt.words.trim())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .or_else(|| track.search_words());
+    let Some(words) = words else {
+        return Start::Type;
+    };
+    if !track.words_may_go_unseen() {
+        return Start::Show(words);
+    }
+    match Search::text(&words, track.duration) {
+        Some(search) => Start::Send(search),
+        None => Start::Type,
+    }
+}
+
 /// The callbacks of the candidates in the Lyrics tab.
 pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let np = ui.global::<NowPlaying>();
@@ -357,6 +389,42 @@ mod tests {
         let t = track("x.m4a", Some("Yellow"), Some("REC_20230501"));
         assert_eq!(t.lyrics_query(), None);
         assert_eq!(words(&t).as_deref(), Some("Yellow"));
+    }
+
+    #[test]
+    fn search_lyrics_sends_the_words_of_a_file_that_may_be_no_song_only_once_seen() {
+        let hunt = Hunt::default();
+        // Heard as music: the words of its name go out.
+        let t = track("Coldplay - Yellow.mp3", None, None);
+        let Start::Send(search) = start(&hunt, &t) else {
+            panic!("sent");
+        };
+        assert_eq!(search.words(), "Coldplay Yellow");
+        // Not heard (a renamed voice memo, not listened to yet): shown, not sent.
+        let mut unheard = track("Call with Dr Sato.m4a", None, None);
+        unheard.heard = false;
+        assert_eq!(
+            start(&hunt, &unheard),
+            Start::Show("Call with Dr Sato".to_owned())
+        );
+        // Words already in the field are shown as they are.
+        let typed = Hunt {
+            words: "Dr Sato".to_owned(),
+            ..Hunt::default()
+        };
+        assert_eq!(start(&typed, &unheard), Start::Show("Dr Sato".to_owned()));
+        // A title alone in the tags is no better.
+        let mut titled = track("x.m4a", Some("Weekly sync"), None);
+        titled.heard = false;
+        assert_eq!(start(&hunt, &titled), Start::Show("Weekly sync".to_owned()));
+        // Tagged with a title and an artist: sent.
+        let mut tagged = track("x.m4a", Some("Yellow"), Some("Coldplay"));
+        tagged.heard = false;
+        assert!(matches!(start(&hunt, &tagged), Start::Send(_)));
+        // A recorder's name gives no words at all.
+        let mut memo = track("New Recording 3.m4a", Some("New Recording 3"), None);
+        memo.heard = false;
+        assert_eq!(start(&hunt, &memo), Start::Type);
     }
 
     #[test]

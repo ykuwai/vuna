@@ -123,7 +123,9 @@ impl App {
     }
 
     /// "Search lyrics…" (no lyrics) or "Change lyrics" (LRCLIB's): the candidates open, searched
-    /// for with the words of the field unless they were already.
+    /// for with the words of the field unless they were already. For a file that may be no song
+    /// the words are only put in the field ([`hunt::start`]): nothing is sent before the user
+    /// sees them and searches.
     pub(crate) fn music_hunt_start(&mut self) {
         let Some(track) = self.music_tab().and_then(|t| t.audio.as_deref()) else {
             return;
@@ -131,18 +133,17 @@ impl App {
         if !self.online_lyrics_enabled() || track.spoken {
             return;
         }
-        let duration = track.duration;
-        let fallback = track.search_words();
         let mut h = self.music.hunt.borrow_mut();
         h.open = true;
         h.changed();
         if matches!(h.state, State::Idle | State::Failed) {
-            let words = Some(h.words.clone())
-                .filter(|w| !w.trim().is_empty())
-                .or(fallback);
-            match words.and_then(|w| Search::text(&w, duration)) {
-                Some(search) => self.send_search(&mut h, search, None),
-                None => h.state = State::Idle,
+            match hunt::start(&h, track) {
+                hunt::Start::Send(search) => self.send_search(&mut h, search, None),
+                hunt::Start::Show(words) => {
+                    h.state = State::Idle;
+                    h.words = words;
+                }
+                hunt::Start::Type => h.state = State::Idle,
             }
         }
         drop(h);
