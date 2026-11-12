@@ -272,6 +272,8 @@ impl Seen {
 /// Runs on the watcher thread for every settled batch.
 fn on_batch(batch: Batch) {
     let index = crate::search::apply(&batch.changes);
+    // Songs in the sidebar folders are read into the music library (on the scan's thread).
+    crate::music::live::changed(&batch.changes);
     let lost = batch.changes.iter().any(|c| matches!(c, Change::Rescan));
     let paths: Vec<PathBuf> = batch
         .changes
@@ -281,7 +283,19 @@ fn on_batch(batch: Batch) {
             Change::Rescan => None,
         })
         .collect();
-    let paths = (!lost && paths.len() <= LOG_PATHS).then_some(paths);
+    record(index, (!lost).then_some(paths));
+}
+
+/// The music scan wrote or dropped the rows of these songs (or of the songs in these folders)
+/// after the watcher had reported them: the folder pages that show them read their cards again.
+pub fn rows_changed(paths: Vec<PathBuf>) {
+    record(false, Some(paths));
+}
+
+/// Logs a batch under a new generation and ticks every window. `paths: None`: everything may
+/// have changed.
+fn record(index: bool, paths: Option<Vec<PathBuf>>) {
+    let paths = paths.filter(|p| p.len() <= LOG_PATHS);
     {
         let mut log = LOG.locked();
         let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;

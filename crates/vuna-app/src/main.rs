@@ -310,6 +310,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // The songs of the sidebar folders are read into the library in the background, after the
     // duplicate scan has started (D-083).
     if let Some(library) = shared.library.clone() {
+        // From then on, songs the file watcher sees come and go in them follow.
+        music::live::follow(library.clone());
         slint::Timer::single_shot(
             app::duplicates::FIRST_SCAN_AFTER + std::time::Duration::from_secs(4),
             move || music::scan::request(library),
