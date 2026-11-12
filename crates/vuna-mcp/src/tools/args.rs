@@ -503,3 +503,51 @@ pub(super) struct EditExportArgs {
     #[schemars(description = TAB_DESCRIPTION)]
     pub(super) tab: Option<TabId>,
 }
+
+pub(super) const FILE_PATH_DESCRIPTION: &str = "Absolute path of a local video, photo or audio \
+file (a `path` from search_library, search_music, list_tagged_files or get_status). Omit to use \
+the file of the tab (`tab`, else the active one).";
+
+/// A file named by its path, or the file of a tab.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct FileArgs {
+    #[schemars(description = FILE_PATH_DESCRIPTION)]
+    pub(super) path: Option<String>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct SetMemoArgs {
+    #[schemars(
+        description = "The whole memo (it replaces the old one). Lines that start with a time \
+        such as `0:00 Intro` or `1:02:03 - Part 2` become links, and two or more of them become \
+        the file's chapters. An empty text deletes the memo."
+    )]
+    pub(super) text: String,
+    #[schemars(description = FILE_PATH_DESCRIPTION)]
+    pub(super) path: Option<String>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct TagsArgs {
+    #[schemars(
+        description = "Tag names, with or without `#`, e.g. [\"travel\", \"#京都\"]. Case and \
+        full-width letters do not matter: `Travel` and `ｔｒａｖｅｌ` are the tag `travel`."
+    )]
+    pub(super) tags: Vec<String>,
+    #[schemars(description = FILE_PATH_DESCRIPTION)]
+    pub(super) path: Option<String>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct TaggedFilesArgs {
+    #[schemars(description = "The tag, with or without `#`, e.g. `travel`.")]
+    pub(super) tag: String,
+    #[schemars(description = "Maximum number of results, 1 to 100. Default 20.")]
+    pub(super) limit: Option<u32>,
+}

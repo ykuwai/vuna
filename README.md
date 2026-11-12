@@ -116,6 +116,7 @@ vuna includes an MCP server. It listens only on `127.0.0.1`, requires a token th
 | Tracks | `set_subtitles`, `set_audio_track` |
 | Library | `open` a file, `search_library`, `search_music` (songs, podcasts and audiobooks) |
 | Bookmarks | `list_bookmarks`, `add_bookmark` |
+| Memos and tags | `get_memo`, `set_memo` (timestamp lines become chapters), `list_chapters`, `list_file_tags`, `add_tags`, `remove_tags`, `list_tags`, `list_tagged_files` |
 | Video editor | `edit_open`, `edit_status`, `edit_cut`, `edit_keep_only`, `edit_split`, `edit_undo`, `edit_redo`, `edit_set_sound`, `edit_speed`, `edit_transition`, `edit_sound_fix` (compressor, noise reduction, breath pops, clipping), `edit_add_mask`, `edit_export` |
 
 You can then say things like "play from 12:34", "turn on the English subtitles", "find the videos in my travel folder and open the newest one", or "cut 3:10 to 3:40 out of this video, level the voice and export it". Editing never changes the video: an export writes a new file, and nothing moves or trashes the original.

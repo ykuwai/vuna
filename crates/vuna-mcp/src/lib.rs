@@ -15,7 +15,7 @@ pub use bridge::{
     BridgeConfig, LaunchApp, claude_add_command, mcp_json, run_stdio_bridge, serve_bridge,
 };
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -177,6 +177,45 @@ pub struct SongHit {
     pub duration: Option<f64>,
 }
 
+/// What kind of file a tagged file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Video,
+    Photo,
+    /// Music or spoken audio.
+    Audio,
+}
+
+impl FileKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FileKind::Video => "video",
+            FileKind::Photo => "photo",
+            FileKind::Audio => "audio",
+        }
+    }
+}
+
+/// A tag and how many files have it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagInfo {
+    /// As shown, without `#`.
+    pub name: String,
+    pub count: usize,
+}
+
+/// A file found by `list_tagged_files`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaggedHit {
+    pub path: PathBuf,
+    pub title: String,
+    pub kind: FileKind,
+    pub duration: Option<f64>,
+}
+
+/// The default answer of the memo and tag methods of [`Host`].
+const NOTES_UNAVAILABLE: &str = "memos and tags are not available in this build of vuna";
+
 /// Implemented by the app. Called from the server's own (tokio) thread.
 ///
 /// `tab: None` means the active tab (the visible tab of the most recently used window).
@@ -230,6 +269,41 @@ pub trait Host: Send + Sync + 'static {
         _args: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         Err("video editing is not available in this build of vuna".into())
+    }
+
+    // The play page's memo and tags. `path` is an absolute path of a video, a photo or an
+    // audio file; the host finds the file's media (its fingerprint) and its kind. The defaults
+    // refuse.
+
+    /// The memo of the file, `None` when it has none.
+    fn memo(&self, _path: &Path) -> Result<Option<String>, String> {
+        Err(NOTES_UNAVAILABLE.into())
+    }
+    /// Saves the memo of the file; a blank text deletes it.
+    fn set_memo(&self, _path: &Path, _text: &str) -> Result<(), String> {
+        Err(NOTES_UNAVAILABLE.into())
+    }
+    /// The tags of the file, in the order they were added.
+    fn file_tags(&self, _path: &Path) -> Result<Vec<TagInfo>, String> {
+        Err(NOTES_UNAVAILABLE.into())
+    }
+    /// Adds the tags `names` (with or without `#`) to the file and returns its tags.
+    fn add_tags(&self, _path: &Path, _names: &[String]) -> Result<Vec<TagInfo>, String> {
+        Err(NOTES_UNAVAILABLE.into())
+    }
+    /// Takes the tags `names` off the file and returns its tags. A name it does not have is not
+    /// an error.
+    fn remove_tags(&self, _path: &Path, _names: &[String]) -> Result<Vec<TagInfo>, String> {
+        Err(NOTES_UNAVAILABLE.into())
+    }
+    /// Every tag a file has, most used first.
+    fn all_tags(&self) -> Result<Vec<TagInfo>, String> {
+        Err(NOTES_UNAVAILABLE.into())
+    }
+    /// The files with the tag `name` (any spelling of it), most recently tagged first, `limit`
+    /// at most. `Err` when there is no such tag.
+    fn tagged_files(&self, _name: &str, _limit: usize) -> Result<Vec<TaggedHit>, String> {
+        Err(NOTES_UNAVAILABLE.into())
     }
 }
 
