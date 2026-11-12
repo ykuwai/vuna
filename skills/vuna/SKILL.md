@@ -44,6 +44,9 @@ Settings, under AI assistant; ask them to turn it on.
 | Find videos the user has | `search_library` (`query`, optional `folder`, `min_duration_sec`, `sort` ...) |
 | Find songs, podcasts, audiobooks | `search_music` (optional `query`, `scope`, `limit`) |
 | Open a file (video or audio) | `open` (`path`, optional `start`) |
+| Open a video, photo or song on the play page of a browse tab | `play_page_open` (`path`, optional `start`) |
+| Back (a play page goes back to the page it came from, paused) | `navigate_back` |
+| The mini player (the `I` key): play page to the corner and back, or close it | `mini_player_toggle` (optional `close`) |
 | Play / pause | `play`, `pause`, `toggle_pause` |
 | Go to a time | `seek` (`12:34`, `+30s`, `50%`) |
 | Chapters | `next_chapter`, `previous_chapter` |
@@ -57,9 +60,10 @@ not open it unasked.
 
 ## Music, podcasts and audiobooks
 
-vuna plays audio files too, in its music player rather than in a tab: a bar at the bottom of the
-window under every page, and a now-playing view that slides up from it (the cover or a generated
-animation, the songs up next, and lyrics when it has them). A video that starts playing pauses the
+vuna plays audio files too, in its music player rather than in a tab. A song shows on its play
+page (the cover or a generated animation, the lyrics when it has them, and the songs up next),
+the next page of the browse tab in front; the `I` key or `mini_player_toggle` keeps it playing in
+the small player in the corner while the user browses. A video that starts playing pauses the
 music.
 
 - **Find** with `search_music`. It matches the title, artist, album and file name, and an empty
@@ -68,8 +72,8 @@ music.
   the tags name them), `spoken` and `duration`. It covers the audio files in the folders the user
   added to vuna's sidebar, once vuna has read their tags (a little after it starts or a folder is
   added). `search_library` finds videos only, never songs.
-- **Play** with `open` and the `path`: it plays in the music player, and the other songs of its
-  folder follow it. The usual tools work on it: `play`, `pause`, `seek`, `set_speed`,
+- **Play** with `open` (or `play_page_open`) and the `path`: it plays in the music player on its
+  play page, and the other songs of its folder follow it. The usual tools work on it: `play`, `pause`, `seek`, `set_speed`,
   `set_volume`, `next_chapter` and `previous_chapter`. Without `tab` they reach it while a page is
   in front; while a video tab is in front, pass the music player's `tab` id. A song starts at the
   beginning; a podcast or an audiobook resumes where it stopped. `open` starts one file: no tool
@@ -78,7 +82,9 @@ music.
   `host: "music"`, the same fields as a video (position, duration, `paused`, `speed`, `chapters`
   ...), `artist` and `album` when the tags name them, `spoken`, and `queue_source` (the list it
   goes through, the place in it and the count). A tab on the Music page is in `browse_tabs` with `page: "music"`; its
-  `location` is empty, or the album's title or the artist's name on their pages.
+  `location` is empty, or the album's title or the artist's name on their pages. A browse tab
+  showing a play page has `play_page` (`kind` `video`, `photo` or `audio`, `path`, `playing`), and
+  a window with the mini player up has `mini_player` in `windows`.
 - The video editor (`edit_*`) is for videos; do not use it on a song.
 - Not reachable over MCP: the lyrics, the cover, albums and artists as lists, changing the Up next
   list, shuffle and repeat, and moving to the Music page. Tell the user where to find them in vuna instead.
