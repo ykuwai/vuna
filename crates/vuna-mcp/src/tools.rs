@@ -23,7 +23,8 @@ use vuna_core::{AppStatus, PlayerCommand, SeekTarget, TabId, TabStatus, TrackSel
 pub(crate) const INSTRUCTIONS: &str = "vuna is a local video player on the user's computer. \
 These tools control it: play/pause, seek, speed, volume, subtitles and audio tracks, chapters, \
 bookmarks, opening files, searching the user's video library and their music, podcasts and \
-audiobooks (search_music; a song opens and plays like a video, with kind `audio`), and the video editor \
+audiobooks (search_music; a song plays in vuna's music player, listed by get_status with kind \
+`audio` and `host` `music`), and the video editor \
 (`edit_*`: cut and keep parts, fix the sound, hide parts of the picture, export a new file; \
 start with edit_open and edit_status). Each window can hold several \
 tabs (one video per tab); every tool acts on the active tab unless you pass `tab` (tab ids come \
@@ -117,9 +118,12 @@ impl VunaServer {
         has kind `photo` and gives the `path`, the `index` and `count` in its folder and the `zoom` \
         in percent. While a slideshow is on, `slideshow` says it is `running` (always true: it has no \
         pause, it is on or off), its `interval_secs`, `shuffle`, `loop`, and the `index` and `count` it is at. \
-        A tab that plays music or spoken audio has kind `audio`, the same fields as a video, the \
-        `artist` and `album` its tags name when they do, and `spoken` (a podcast or an \
-        audiobook, which resumes where it stopped). \
+        Songs, podcasts and audiobooks play in the music player, not in a tab: it is listed while \
+        a song is loaded, with kind `audio`, `host` `music`, the same fields as a video, the \
+        `artist` and `album` its tags name when they do, `spoken` (a podcast or an audiobook, \
+        which resumes where it stopped) and `queue_source` (the list it goes through: its name, \
+        the place in it and the count). While a page is in front (no video tab), it is `active` \
+        and commands that name no tab go to it; pass its `tab` to reach it otherwise. \
         `browse_tabs` lists the \
         tabs that show a page instead of a video (kind `browse`, `page` `home`, `library`, \
         `history`, `favorites`, `duplicates`, `mixes`, `video_edits`, `music`, `folder`, \
@@ -328,9 +332,11 @@ impl VunaServer {
     }
 
     #[tool(
-        description = "Open a local video or audio file in vuna, replacing the video in the tab. By \
-        default playback resumes where the user left off (a song starts at the beginning; a \
-        podcast or an audiobook resumes); pass `start` to choose the time.",
+        description = "Open a local video or audio file in vuna. A video replaces the video in the \
+        tab; a song, a podcast or an audiobook plays in the music player (the songs of its folder \
+        follow it), with a page in front. By default playback resumes where the user left off (a \
+        song starts at the beginning; a podcast or an audiobook resumes); pass `start` to choose \
+        the time.",
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn open(&self, Parameters(args): Parameters<OpenArgs>) -> CallToolResult {

@@ -57,8 +57,10 @@ not open it unasked.
 
 ## Music, podcasts and audiobooks
 
-vuna plays audio files too. A song plays in a tab like a video, with a now-playing view in the
-window (the cover or a generated animation, and lyrics when it has them).
+vuna plays audio files too, in its music player rather than in a tab: a bar at the bottom of the
+window under every page, and a now-playing view that slides up from it (the cover or a generated
+animation, the songs up next, and lyrics when it has them). A video that starts playing pauses the
+music.
 
 - **Find** with `search_music`. It matches the title, artist, album and file name, and an empty
   `query` lists the songs by artist, album and track. `scope` is `music` (the default), `spoken`
@@ -66,17 +68,20 @@ window (the cover or a generated animation, and lyrics when it has them).
   the tags name them), `spoken` and `duration`. It covers the audio files in the folders the user
   added to vuna's sidebar, once vuna has read their tags (a little after it starts or a folder is
   added). `search_library` finds videos only, never songs.
-- **Play** with `open` and the `path`. The usual tools work on it: `play`, `pause`, `seek`,
-  `set_speed`, `set_volume`, `next_chapter` and `previous_chapter`. A song starts at the beginning;
-  a podcast or an audiobook resumes where it stopped. `open` starts one file: no tool queues songs
-  or plays a whole album (the user does that from the Music page).
-- **Status**: in `get_status` an audio tab has `kind: "audio"`, the same fields as a video
-  (position, duration, `paused`, `speed`, `chapters` ...), and `artist` and `album` when the tags
-  name them, and `spoken`. A tab on the Music page is in `browse_tabs` with `page: "music"`; its
+- **Play** with `open` and the `path`: it plays in the music player, and the other songs of its
+  folder follow it. The usual tools work on it: `play`, `pause`, `seek`, `set_speed`,
+  `set_volume`, `next_chapter` and `previous_chapter`. Without `tab` they reach it while a page is
+  in front; while a video tab is in front, pass the music player's `tab` id. A song starts at the
+  beginning; a podcast or an audiobook resumes where it stopped. `open` starts one file: no tool
+  queues songs or plays a whole album (the user does that from the Music page).
+- **Status**: in `get_status` the music player is listed among the tabs with `kind: "audio"` and
+  `host: "music"`, the same fields as a video (position, duration, `paused`, `speed`, `chapters`
+  ...), `artist` and `album` when the tags name them, `spoken`, and `queue_source` (the list it
+  goes through, the place in it and the count). A tab on the Music page is in `browse_tabs` with `page: "music"`; its
   `location` is empty, or the album's title or the artist's name on their pages.
 - The video editor (`edit_*`) is for videos; do not use it on a song.
-- Not reachable over MCP: the lyrics, the cover, albums and artists as lists, the queue, and
-  moving to the Music page. Tell the user where to find them in vuna instead.
+- Not reachable over MCP: the lyrics, the cover, albums and artists as lists, changing the Up next
+  list, shuffle and repeat, and moving to the Music page. Tell the user where to find them in vuna instead.
 
 ## Editing a video
 

@@ -41,7 +41,7 @@ It plays almost any format at full quality, with the video drawn in the same win
 ### Listen to music, podcasts and audiobooks
 
 - Audio files in your folders play too. The Music page in the sidebar lists your songs, albums and artists from their tags, plus podcasts and audiobooks, which resume where you stopped.
-- While a song plays, the window shows its cover (or a generated animation) and its lyrics, synced line by line when they have times. Podcasts and audiobooks get skip back and forward buttons, a speed button and their chapters.
+- A song plays in the music player, not in a tab: a bar at the bottom of the window stays under every page while you browse, with play/pause, previous and next, the volume, repeat and shuffle, and a seek line that shows the lyric line at the time under the pointer. Click the bar to slide up the now-playing view: the cover (or a generated animation), what plays next, and the lyrics, synced line by line when they have times. A video that starts playing pauses the music. Podcasts and audiobooks get skip back and forward buttons, a speed button and their chapters.
 - Lyrics come from the file's tags or an `.lrc` file beside it. For a song with neither, vuna asks [LRCLIB](https://lrclib.net) online, sending only the song's title, artist, album and length. Turn this off in Settings, Playback, "Online lyrics (LRCLIB)".
 
 ### Edit videos and photos
