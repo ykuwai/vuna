@@ -315,6 +315,7 @@ mod tests {
         page_history: true,
         folder_up: false,
         editing: false,
+        play: false,
     };
     const VIDEO: Ctx = Ctx {
         has_media: true,
@@ -324,6 +325,7 @@ mod tests {
         page_history: false,
         folder_up: false,
         editing: false,
+        play: false,
     };
 
     fn submenu<'a>(menu: &'a [Entry], title: &str) -> &'a [Entry] {

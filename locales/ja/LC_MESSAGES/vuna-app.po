@@ -8179,3 +8179,27 @@ msgstr "この動画には字幕にできる音声がありません"
 msgctxt "SpeechState"
 msgid "This model is in use. Delete it when the subtitles are ready"
 msgstr "このモデルは使用中です。字幕ができてから削除してください"
+
+msgctxt "Description"
+msgid "Add a tag"
+msgstr "タグを追加"
+
+msgctxt "Description"
+msgid "Make “{}” a new tag"
+msgstr "「{}」を新しいタグにする"
+
+msgctxt "Description"
+msgid "Remove the tag"
+msgstr "タグを外す"
+
+msgctxt "Description"
+msgid "Tag"
+msgstr "タグ"
+
+msgctxt "Description"
+msgid "Type a tag"
+msgstr "タグを入力"
+
+msgctxt "ShortcutState"
+msgid "Keep playing in the mini player, or back to the play page"
+msgstr "ミニプレーヤーで再生を続ける / 再生ページに戻る"

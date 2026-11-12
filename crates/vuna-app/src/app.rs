@@ -748,6 +748,8 @@ impl App {
                 tab.waiting_at = None;
             }
         }
+        // A mini player under a video or photo tab is put away before anything reads the front.
+        self.park_mini();
         self.music_sync();
         self.play_queue_at_end();
         self.sync_end_hint();

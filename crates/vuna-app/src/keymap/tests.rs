@@ -10,6 +10,7 @@ const VIDEO: Ctx = Ctx {
     page_history: false,
     folder_up: false,
     editing: false,
+    play: false,
 };
 const PAGE: Ctx = Ctx {
     has_media: false,
@@ -19,6 +20,7 @@ const PAGE: Ctx = Ctx {
     page_history: true,
     folder_up: true,
     editing: false,
+    play: false,
 };
 const PHOTO: Ctx = Ctx {
     has_media: false,
@@ -28,6 +30,7 @@ const PHOTO: Ctx = Ctx {
     page_history: false,
     folder_up: false,
     editing: false,
+    play: false,
 };
 
 const EDITING: Ctx = Ctx {
@@ -213,7 +216,16 @@ fn documented(mac: bool) -> Vec<Case> {
         case("c", NONE, PHOTO, Action::PhotoCopy),
         case("O", SHIFT, PHOTO, Action::PhotoOpenExternal),
         case("E", SHIFT, PHOTO, Action::PhotoReveal),
-        case("i", NONE, PHOTO, Action::PhotoInfo),
+        case("I", SHIFT, PHOTO, Action::PhotoInfo),
+        case(
+            "i",
+            NONE,
+            Ctx {
+                play: true,
+                ..OVERLAY_VIDEO
+            },
+            Action::MiniPlayer,
+        ),
         // E opens the photo editor; Shift+E still shows the photo in its folder.
         case("e", NONE, PHOTO, Action::PhotoEdit),
         case("f", NONE, PHOTO, Action::Fullscreen),
@@ -559,6 +571,41 @@ fn the_playback_keys_of_lane_l_keep_to_the_video_and_leave_the_old_keys_alone() 
     }
 }
 
+/// I keeps the play page in the mini player and brings it back; the photo's info moved to
+/// Shift+I, and the editor keeps I for the start of a part.
+#[test]
+fn i_is_the_mini_players_key_on_the_play_page() {
+    let map = Keymap::new(false);
+    let play_video = Ctx {
+        play: true,
+        ..OVERLAY_VIDEO
+    };
+    let play_photo = Ctx {
+        play: true,
+        ..PHOTO
+    };
+    let page_with_mini = Ctx {
+        showing_home: true,
+        page_history: true,
+        play: true,
+        ..Ctx::default()
+    };
+    for ctx in [&play_video, &play_photo, &page_with_mini] {
+        assert_eq!(
+            press(&map, "i", NONE, ctx, false),
+            Class::Act(Action::MiniPlayer)
+        );
+    }
+    assert_eq!(
+        press(&map, "I", SHIFT, &play_photo, false),
+        Class::Act(Action::PhotoInfo)
+    );
+    assert_eq!(
+        press(&map, "i", NONE, &EDITING, false),
+        Class::Act(Action::EditStartHere)
+    );
+}
+
 #[test]
 fn no_default_key_is_given_to_two_actions_that_can_meet() {
     for mac in [false, true] {
@@ -738,6 +785,7 @@ const OVERLAY_VIDEO: Ctx = Ctx {
     page_history: false,
     folder_up: false,
     editing: false,
+    play: false,
 };
 
 fn chord_of(text: &str) -> KeyChord {
@@ -817,7 +865,7 @@ fn the_sequence_keys_go_on_where_the_video_has_none() {
 #[test]
 fn a_video_in_the_viewer_has_none_of_the_photos_keys() {
     let map = Keymap::new(false);
-    for (text, mods) in [("=", NONE), ("i", NONE), ("E", SHIFT), ("O", SHIFT)] {
+    for (text, mods) in [("=", NONE), ("I", SHIFT), ("E", SHIFT), ("O", SHIFT)] {
         assert_eq!(
             press(&map, text, mods, &OVERLAY_VIDEO, false),
             Class::Unhandled,

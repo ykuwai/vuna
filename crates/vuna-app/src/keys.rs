@@ -81,16 +81,6 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     let ctx = context(app, text, ctrl, shift, alt, meta);
     let class =
         keymap::with(|map| keymap::classify(map, text, ctrl, shift, alt, meta, &ctx, palette_open));
-    // I on the play page keeps what plays in the mini player; on a page with the mini player it
-    // brings the play page back. (A fixed key for now, as Enter on a card.)
-    if !palette_open
-        && is_mini_key(text, ctrl, shift, alt, meta)
-        && !app.video_editing()
-        && (app.play_page_shown() || (app.mini_player().is_some() && ctx.showing_home))
-        && app.toggle_mini_player()
-    {
-        return true;
-    }
     // The song's play page is in front: the player's keys are the music's (D-083), and F is
     // full screen as on a video.
     let music = app.music_keys();
@@ -375,11 +365,6 @@ fn is_rename_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> 
 }
 
 /// Tab or Shift+Tab.
-/// I with no modifier: the mini player's key.
-fn is_mini_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
-    !ctrl && !alt && !meta && !shift && text == "i"
-}
-
 fn is_tab(text: &str, shift: bool) -> bool {
     keymap::KeyChord::from_event(text, false, shift, false, false, false)
         .is_some_and(|c| c.key == keymap::Key::Tab && !c.mods.cmd && !c.mods.alt)
@@ -454,6 +439,7 @@ pub fn ctx_of(app: &App) -> Ctx {
         page: app.showing_home && !app.overlay_exists() && !app.music_page_open(),
         layer: app.video_layer_open() || app.music_page_open(),
         editing: app.video_editing(),
+        play: app.play_page_shown() || (app.mini_player().is_some() && app.showing_home),
     })
 }
 
@@ -466,6 +452,8 @@ struct Front {
     /// The viewer over the page is a layer of the tab's history: Back and Forward work.
     layer: bool,
     editing: bool,
+    /// A play page, or the mini player over a page (`Scope::Play`).
+    play: bool,
 }
 
 fn ctx_from(f: Front) -> Ctx {
@@ -478,6 +466,7 @@ fn ctx_from(f: Front) -> Ctx {
         page_history: f.page || f.layer,
         folder_up: false,
         editing: f.editing,
+        play: f.play,
     }
 }
 
@@ -547,6 +536,9 @@ fn perform(app: &mut App, action: Action) {
         A::Mute => app.toggle_mute_with_bezel(),
         A::Fullscreen => app.toggle_fullscreen(),
         A::PipToggle => app.toggle_pip(),
+        A::MiniPlayer => {
+            app.toggle_mini_player();
+        }
         A::CastToggle => app.toggle_cast(),
         A::SubtitlesToggle => app.toggle_subtitles_with_bezel(),
         A::BookmarkAdd => app.favorite_scene_with_bezel(),
@@ -890,6 +882,7 @@ mod tests {
             page: false,
             layer: false,
             editing: false,
+            play: false,
         })
     }
 
@@ -943,6 +936,7 @@ mod tests {
                 page: false,
                 layer,
                 editing: false,
+                play: false,
             })
         };
         // A video opened as the next page of the tab: Back closes it. The page's own keys wait.

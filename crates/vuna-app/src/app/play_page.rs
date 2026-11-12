@@ -81,6 +81,13 @@ pub(crate) struct PlayPage {
     left_at: Option<(TabId, PathBuf, f64)>,
     /// Where the next video the viewer plays starts, when it is this file.
     next_start: Option<(PathBuf, f64)>,
+    /// The viewer's item of the mini player while a video or photo tab is in front: put away
+    /// (its player stopped, where it stood kept), and back in the corner on the pages.
+    parked: Option<Parked>,
+    /// When the song was paused because its page was left.
+    song_paused_at: Option<Instant>,
+    /// The file the memo being written belongs to (taken when the editor opened).
+    memo_target: Option<PathBuf>,
     /// The viewer's layer in front was opened again for this tab and file: not tried again.
     reopened: Option<(TabId, PathBuf)>,
     /// The list the viewer was opened with (the "All" chip), and the chip chosen.
@@ -90,17 +97,58 @@ pub(crate) struct PlayPage {
     song_chip: usize,
     song_base: Option<(Vec<PathBuf>, String)>,
     /// The blurred cover behind a song's artwork, and what it was made from.
-    backdrop: Option<(usize, slint::Image)>,
+    backdrop: Option<(PathBuf, slint::Image)>,
+    /// The header facts of the photo on show.
+    exif: Option<(PathBuf, PhotoExif)>,
     /// The size and time of the file on show, read once per file.
     facts: Option<(PathBuf, Option<u64>, Option<SystemTime>)>,
     /// What the library holds of the item on show, read once per file and per change of the
     /// notes (`NOTES_GEN`).
     notes: Option<(PathBuf, u64, Notes)>,
     /// The notes the page was last given, for which file.
-    notes_shown: Option<(PathBuf, u64)>,
-    /// The starts of the memo's chapters on show, and the one the video is in.
+    notes_shown: Option<(PathBuf, u64, bool)>,
+    /// The starts of the chapters on show (the memo's or the file's).
     memo_starts: Vec<f64>,
-    memo_current: Option<usize>,
+    /// What the chapter rows were last made of.
+    chapter_sig: Option<ChapterSig>,
+    /// The start frames of the chapter rows, for the video on the page.
+    thumbs: Option<crate::chapter_thumbs::ChapterThumbs>,
+    /// The memo's chapters of the video on the page, when they are the ones chosen: the seek bar
+    /// shows them.
+    pub(super) memo_markers: Option<(PathBuf, MemoChapters)>,
+}
+
+/// A photo's facts for the info line.
+#[derive(Clone, Default)]
+struct PhotoExif {
+    taken: Option<String>,
+    camera: Option<String>,
+    lens: Option<String>,
+    exposure: Option<String>,
+}
+
+/// The starts and the titles of a memo's chapters.
+pub(super) type MemoChapters = Vec<(f64, Option<String>)>;
+
+/// What the chapter rows were made of.
+#[derive(Clone, PartialEq)]
+struct ChapterSig {
+    path: PathBuf,
+    generation: u64,
+    starts: Vec<f64>,
+    titles: Vec<Option<String>>,
+    current: Option<usize>,
+    made: usize,
+}
+
+/// The mini player's item put away while a tab is in front.
+struct Parked {
+    host: TabId,
+    page: crate::home::Page,
+    path: PathBuf,
+    list: Arc<Vec<PathBuf>>,
+    name: String,
+    at: Option<f64>,
 }
 
 /// Bumped whenever a memo or a tag is written (here or by MCP): the pages read them again.
@@ -391,11 +439,22 @@ impl App {
                 let tab = self.active_browse_id();
                 let entering = self.play.song_front != tab;
                 let current = self.music.queue.current().map(Path::to_path_buf);
+                // Back or Forward onto a song's page while the mini player plays: the page is the
+                // mini player's song again (it names it), which plays on.
+                let from_mini = self.play.mini == Some(Mini::Song) && self.music_loaded();
                 if self.play.mini == Some(Mini::Song) {
-                    // Forward onto the page of the song in the mini player: it is that page again.
                     self.play.mini = None;
                 }
-                if entering {
+                if entering && from_mini {
+                    self.play.song_front = tab;
+                    self.play.song_left_playing = false;
+                    if let Some(current) = current
+                        && let Some(t) = self.browse.get_mut(self.active_browse)
+                        && t.follow_song(&current)
+                    {
+                        self.refresh_history();
+                    }
+                } else if entering {
                     self.play.song_front = tab;
                     if current.as_deref() == Some(path.as_path()) && self.music_loaded() {
                         if std::mem::take(&mut self.play.song_left_playing) {
@@ -418,19 +477,25 @@ impl App {
                 if self.play.song_front.take().is_some() && self.play.mini != Some(Mini::Song) {
                     self.play.song_left_playing = self.music_playing();
                     self.music_pause();
+                    self.play.song_paused_at = Some(Instant::now());
                 }
             }
         }
+        // A song that plays with neither its page nor the mini player showing it (the media keys,
+        // the system's controls played it): it shows in the mini player.
+        if self.play.mini.is_none()
+            // (The pause of a page just left takes mpv a moment to report.)
+            && self
+                .play
+                .song_paused_at
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(1))
+            && !matches!(front, Front::Song(_))
+            && self.music_playing()
+        {
+            self.play.mini = Some(Mini::Song);
+        }
         // The viewer's layer of the entry in front opens again when it is not on show.
         self.reopen_viewer_layer();
-        // The mini player's video does not play under a video tab.
-        if self.play.mini == Some(Mini::Viewer)
-            && !self.showing_home
-            && let Some(ov) = self.overlay_video.as_ref()
-            && !ov.tab.state.paused
-        {
-            ov.tab.apply(PlayerCommand::Pause);
-        }
         if self.play.mini == Some(Mini::Viewer) && !self.overlay_mini() {
             self.play.mini = None;
         }
@@ -503,6 +568,51 @@ impl App {
         self.play.next_start.take_if(|(p, _)| p == path)
     }
 
+    /// Before anything else of a sync: a video or photo tab in front puts the mini player's video
+    /// or photo away (its player stops, where it stood is kept), so that tab's keys, media keys
+    /// and viewer are its own; on the pages it comes back into the corner where it was.
+    pub(super) fn park_mini(&mut self) {
+        if self.showing_home {
+            let Some(p) = self.play.parked.take() else {
+                return;
+            };
+            if self.photo_overlay.is_some() || self.browse.is_empty() {
+                return;
+            }
+            if let Some(at) = p.at {
+                self.play_start_next(&p.path, at);
+            }
+            self.open_overlay(&p.path, Some(p.list), None, true);
+            if let Some(o) = self.photo_overlay.as_mut() {
+                o.list_name = p.name;
+                o.host = (p.host, p.page);
+            }
+            self.set_overlay_mini(true);
+            return;
+        }
+        if !self.overlay_mini() {
+            return;
+        }
+        let Some(o) = self.photo_overlay.as_ref() else {
+            return;
+        };
+        let Some(path) = o.session.path().map(Path::to_path_buf) else {
+            return;
+        };
+        let parked = Parked {
+            host: o.host.0,
+            page: o.host.1.clone(),
+            path,
+            list: o.session.list.clone(),
+            name: o.list_name.clone(),
+            at: self.overlay_video_position(),
+        };
+        self.play.parked = Some(parked);
+        self.play.mini = None;
+        self.begin_close_overlay_from(false);
+        self.poke();
+    }
+
     /// The overlay goes into the mini player or comes out of it.
     fn set_overlay_mini(&mut self, on: bool) {
         if let Some(o) = self.photo_overlay.as_mut() {
@@ -523,8 +633,20 @@ impl App {
             Front::Viewer => {
                 self.set_overlay_mini(true);
                 self.save_browse_scroll();
+                let ahead = self.photo_overlay.as_ref().and_then(|o| {
+                    Some(Layer::Viewer {
+                        path: o.session.path()?.to_path_buf(),
+                        list: o.session.list.clone(),
+                        name: o.list_name.clone(),
+                    })
+                });
                 if let Some(tab) = self.browse.get_mut(self.active_browse) {
                     tab.go_back_to_page();
+                    // Forward (and the expand button) come to the item the mini player shows,
+                    // not to the first one the page played before autoplay went on.
+                    if let Some(layer) = ahead {
+                        tab.set_layer_ahead(layer);
+                    }
                 }
                 self.history_moved();
                 true
@@ -944,9 +1066,12 @@ impl App {
     /// file whose fingerprint is not known yet is asked again later.
     fn play_notes(&mut self, path: &Path, media: Option<&vuna_core::MediaId>) -> Notes {
         let generation = NOTES_GEN.load(std::sync::atomic::Ordering::Acquire);
+        // A miss (no fingerprint known yet) is kept too, so the library is not asked on every
+        // sync; a fingerprint that comes later (the video opened) asks again.
         if let Some((p, g, notes)) = &self.play.notes
             && p == path
             && *g == generation
+            && (notes.media.is_some() || media.is_none())
         {
             return notes.clone();
         }
@@ -955,6 +1080,7 @@ impl App {
         };
         let media = media.cloned().or_else(|| lib.media_at(path).ok().flatten());
         let Some(id) = media else {
+            self.play.notes = Some((path.to_path_buf(), generation, Notes::default()));
             return Notes::default();
         };
         let facts = lib.play_facts(&id).unwrap_or_default();
@@ -978,23 +1104,22 @@ impl App {
     /// The description's facts, tags and memo, given to the page when they changed.
     fn publish_notes(&mut self, st: &PlayState<'_>, path: &Path, notes: &Notes) {
         let generation = NOTES_GEN.load(std::sync::atomic::Ordering::Acquire);
-        let key = (path.to_path_buf(), generation);
-        let fresh = notes.media.is_some();
-        if fresh && self.play.notes_shown.as_ref() == Some(&key) {
+        let key = (path.to_path_buf(), generation, notes.media.is_some());
+        if self.play.notes_shown.as_ref() == Some(&key) {
             return;
         }
+        // Another file: its memo starts folded and not being written.
         if self
             .play
             .notes_shown
             .as_ref()
-            .is_none_or(|(p, _)| p != path)
+            .is_none_or(|(p, ..)| p != path)
         {
             st.set_memo_open(false);
             st.set_memo_editing(false);
+            st.set_tag_open(false);
         }
-        if fresh {
-            self.play.notes_shown = Some(key);
-        }
+        self.play.notes_shown = Some(key);
         st.set_plays(i32::try_from(notes.plays).unwrap_or(i32::MAX));
         let added = notes
             .added
@@ -1016,37 +1141,104 @@ impl App {
     }
 
     /// The chapters rule of the play page: two or more timestamp lines of the memo are the
-    /// chapters, otherwise the file's own (listed as the video tab lists them).
+    /// chapters (on the seek bar too), otherwise the file's own with the user's chapters. Their
+    /// rows get start frames, made in the background while the panel shows.
     fn publish_chapter_choice(&mut self, st: &PlayState<'_>, notes: &Notes) {
         let Some(ov) = self.overlay_video.as_ref() else {
             st.set_memo_chapters(false);
+            st.set_chapter_count(0);
+            self.play.memo_markers = None;
+            return;
+        };
+        let Some(path) = ov.tab.path.clone() else {
             return;
         };
         let state = &ov.tab.state;
         let duration = Some(state.duration()).filter(|d| *d > 0.0);
-        let choice =
-            vuna_core::memo::choose_chapters(notes.memo.as_deref(), &state.chapters, duration);
+        let embedded: Vec<vuna_core::Chapter> = ov
+            .tab
+            .markers()
+            .into_iter()
+            .map(|m| vuna_core::Chapter {
+                time: m.time,
+                title: m.title,
+            })
+            .collect();
+        let choice = vuna_core::memo::choose_chapters(notes.memo.as_deref(), &embedded, duration);
         let memo = choice.source == vuna_core::memo::ChapterSource::Memo;
-        st.set_memo_chapters(memo);
-        st.set_chapter_count(i32::try_from(choice.chapters.len()).unwrap_or(0));
-        if !memo {
-            self.play.memo_starts.clear();
-            return;
-        }
         let starts: Vec<f64> = choice.chapters.iter().map(|c| c.time).collect();
         let current = starts.iter().rposition(|t| *t <= state.position);
-        if starts == self.play.memo_starts && current == self.play.memo_current {
+        // The seek bar takes the memo's chapters (see `publish_overlay_video`).
+        self.play.memo_markers = memo.then(|| {
+            (
+                path.clone(),
+                choice
+                    .chapters
+                    .iter()
+                    .map(|c| (c.time, c.title.clone()))
+                    .collect(),
+            )
+        });
+        st.set_memo_chapters(memo);
+        st.set_chapter_count(i32::try_from(choice.chapters.len()).unwrap_or(0));
+        // The start frames: asked while the panel shows, read as they come.
+        let media = ov.tab.media.clone();
+        if self.play.thumbs.as_ref().is_none_or(|t| !t.is_for(&path)) {
+            self.play.thumbs = media.map(|media| {
+                let weak = self.ui.clone();
+                crate::chapter_thumbs::ChapterThumbs::for_play_page(media, &path, move || {
+                    super::notify::tick(&weak)
+                })
+            });
+        }
+        let shown = !st.get_panel_closed() && !starts.is_empty();
+        let images = match &self.play.thumbs {
+            Some(thumbs) => {
+                if shown {
+                    thumbs.want_with(&crate::chapter_thumbs::play_page_wants(&starts, duration));
+                } else {
+                    thumbs.idle();
+                }
+                thumbs.images_for(&starts)
+            }
+            None => vec![None; starts.len()],
+        };
+        let made = images.iter().filter(|i| i.is_some()).count();
+        let generation = NOTES_GEN.load(std::sync::atomic::Ordering::Acquire);
+        let titles: Vec<Option<String>> = choice.chapters.iter().map(|c| c.title.clone()).collect();
+        let sig = ChapterSig {
+            path: path.clone(),
+            generation,
+            starts: starts.clone(),
+            titles,
+            current,
+            made,
+        };
+        if self.play.chapter_sig.as_ref() == Some(&sig) {
             return;
         }
+        let word = self
+            .ui()
+            .global::<crate::Strings>()
+            .get_chapter()
+            .to_string();
         let rows: Vec<crate::PanelItem> = choice
             .chapters
             .iter()
+            .zip(images)
             .enumerate()
-            .map(|(i, c)| crate::PanelItem {
-                title: c.title.clone().unwrap_or_default().into(),
+            .map(|(i, (c, image))| crate::PanelItem {
+                title: c
+                    .title
+                    .clone()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| format!("{word} {}", i + 1))
+                    .into(),
                 detail: Clock(c.time).to_string().into(),
                 current: Some(i) == current,
                 frame: true,
+                has_thumb: image.is_some(),
+                thumb: image.unwrap_or_default(),
                 list: 1,
                 source: i32::try_from(i).unwrap_or(0),
                 ..Default::default()
@@ -1054,7 +1246,124 @@ impl App {
             .collect();
         st.set_chapters(slint::ModelRc::new(slint::VecModel::from(rows)));
         self.play.memo_starts = starts;
-        self.play.memo_current = current;
+        self.play.chapter_sig = Some(sig);
+    }
+
+    /// The file on the play page in front.
+    fn play_item_path(&self) -> Option<PathBuf> {
+        match self.play_front() {
+            Front::Song(_) => self.music_tab().and_then(|t| t.path.clone()),
+            Front::Viewer => self.photo_path(),
+            Front::None => None,
+        }
+    }
+
+    /// The library kind of a file, for writing its memo or its tags.
+    fn stored_kind(path: &Path) -> Option<vuna_library::StoredKind> {
+        use crate::folder::MediaKind as K;
+        let kind = K::of(path)?;
+        if matches!(kind, K::Video) {
+            Some(vuna_library::StoredKind::Video)
+        } else if matches!(kind, K::Image) {
+            Some(vuna_library::StoredKind::Image)
+        } else if matches!(kind, K::Audio) {
+            Some(vuna_library::StoredKind::Audio)
+        } else {
+            None
+        }
+    }
+
+    /// The tag editor's field changed: the tags that match, with their counts (not the ones the
+    /// file has already).
+    pub fn play_tag_typed(&mut self, typed: &str) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        let has: Vec<String> = self
+            .play
+            .notes
+            .as_ref()
+            .map(|(_, _, n)| n.tags.clone())
+            .unwrap_or_default();
+        let rows: Vec<crate::TagSuggest> = lib
+            .tag_suggestions(typed.trim(), 12)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| !has.iter().any(|h| h.eq_ignore_ascii_case(&t.name)))
+            .take(6)
+            .map(|t| crate::TagSuggest {
+                name: t.name.into(),
+                count: i32::try_from(t.count).unwrap_or(i32::MAX),
+            })
+            .collect();
+        self.ui()
+            .global::<PlayState>()
+            .set_tag_suggestions(slint::ModelRc::new(slint::VecModel::from(rows)));
+    }
+
+    /// A tag given to the file on the page: written on a worker (a file the library does not
+    /// know yet is fingerprinted first), then the page reads its tags again.
+    pub fn play_add_tag(&mut self, name: &str) {
+        let name = name.trim().to_owned();
+        let (Some(path), Some(lib)) = (self.play_item_path(), self.library.clone()) else {
+            return;
+        };
+        if name.is_empty() {
+            return;
+        }
+        let Some(kind) = Self::stored_kind(&path) else {
+            return;
+        };
+        let known = self
+            .play
+            .notes
+            .as_ref()
+            .filter(|(p, ..)| *p == path)
+            .and_then(|(_, _, n)| n.media.clone());
+        crate::spawn::named("vuna-tag", move || {
+            let media = known
+                .or_else(|| lib.media_at(&path).ok().flatten())
+                .or_else(|| vuna_library::fingerprint(&path).ok());
+            let Some(media) = media else { return };
+            match lib.add_tag(kind, &media, &path, &name) {
+                Ok(_) => notes_changed(),
+                Err(e) => tracing::warn!("tag: {e}"),
+            }
+        });
+    }
+
+    /// A tag's × in the editor: the file loses it.
+    pub fn play_remove_tag(&mut self, name: &str) {
+        let (Some(lib), Some(media)) = (
+            self.library.clone(),
+            self.play
+                .notes
+                .as_ref()
+                .and_then(|(_, _, n)| n.media.clone()),
+        ) else {
+            return;
+        };
+        match lib.remove_tag_named(&media, name) {
+            Ok(_) => notes_changed(),
+            Err(e) => tracing::warn!("tag: {e}"),
+        }
+    }
+
+    /// A tag clicked: the page of the files that have it (the search for `#name`), as the next
+    /// page of the tab.
+    pub fn play_open_tag(&mut self, name: &str) {
+        if !self.showing_home {
+            self.go_home();
+        }
+        self.show_page(crate::home::Page::Search(
+            format!("#{name}"),
+            Default::default(),
+        ));
+    }
+
+    /// The memo's editor opened: what it saves to is this file.
+    pub fn play_memo_started(&mut self) {
+        self.play.memo_target = self.play_item_path();
     }
 
     /// A time of the memo, or a chapter of the memo's list: the item on the page goes there.
@@ -1079,11 +1388,12 @@ impl App {
     /// The memo written on the page: saved on a worker (a file the library does not know yet is
     /// fingerprinted first), then the page reads it again.
     pub fn play_save_memo(&mut self, text: String) {
-        let path = match self.play_front() {
-            Front::Song(_) => self.music_tab().and_then(|t| t.path.clone()),
-            Front::Viewer => self.photo_path(),
-            Front::None => None,
-        };
+        // The file the editor was opened on, even if the page moved on meanwhile.
+        let path = self
+            .play
+            .memo_target
+            .take()
+            .or_else(|| self.play_item_path());
         let (Some(path), Some(lib)) = (path, self.library.clone()) else {
             return;
         };
@@ -1125,6 +1435,40 @@ impl App {
                 Err(e) => tracing::warn!("memo: {e}"),
             }
         });
+    }
+
+    /// What a photo's header says for the info line, read once per photo (the header only, as
+    /// the photo menu does).
+    fn photo_exif(&mut self, path: &Path) -> PhotoExif {
+        if let Some((p, exif)) = &self.play.exif
+            && p == path
+        {
+            return exif.clone();
+        }
+        let exif = vuna_image::read_info(path)
+            .map(|i| {
+                use crate::viewer::info as fmt;
+                let exposure = joined(&[
+                    i.focal_length_mm.and_then(fmt::focal_length),
+                    i.f_number.and_then(fmt::aperture),
+                    i.exposure_seconds.and_then(fmt::shutter),
+                    i.iso.map(|n| format!("ISO {n}")),
+                ]);
+                PhotoExif {
+                    taken: i.taken.map(|t| {
+                        format!(
+                            "{:04}-{:02}-{:02} {:02}:{:02}",
+                            t.year, t.month, t.day, t.hour, t.minute
+                        )
+                    }),
+                    camera: fmt::camera_name(i.make.as_deref(), i.model.as_deref()),
+                    lens: i.lens.filter(|l| !l.trim().is_empty()),
+                    exposure: (!exposure.is_empty()).then_some(exposure),
+                }
+            })
+            .unwrap_or_default();
+        self.play.exif = Some((path.to_path_buf(), exif.clone()));
+        exif
     }
 
     /// The size and the time of the file, read once per file.
@@ -1210,13 +1554,26 @@ impl App {
             ),
         };
         let (bytes, time) = self.file_facts(&path);
-        let info = joined(&[
-            time.map(day_text),
-            described.0,
-            described.1,
-            described.2,
-            bytes.map(size_text),
-        ]);
+        let info = if video {
+            joined(&[
+                time.map(day_text),
+                described.0,
+                described.1,
+                described.2,
+                bytes.map(size_text),
+            ])
+        } else {
+            // A photo: when it was taken, the camera, the lens and the exposure, as the file says.
+            let exif = self.photo_exif(&path);
+            joined(&[
+                exif.taken.clone().or_else(|| time.map(day_text)),
+                exif.camera.clone(),
+                exif.lens.clone(),
+                exif.exposure.clone(),
+                described.1,
+                bytes.map(size_text),
+            ])
+        };
         let notes = self.play_notes(&path, media.as_ref());
         let favorite = if video {
             notes.favorite
@@ -1250,6 +1607,8 @@ impl App {
             crate::edit_host::photo_edit_available()
         });
         st.set_has_backdrop(false);
+        // A song's page comes back with its cover handed over again.
+        self.play.backdrop = None;
         // Up next: the list's name and the place in it, and the item after this one.
         let (source_kind, source_name) = if list_name.is_empty() {
             (0, folder_name.clone())
@@ -1352,23 +1711,21 @@ impl App {
         st.set_memo_chapters(false);
         st.set_favorite(notes.favorite);
         st.set_can_edit(crate::edit_host::video_edit_available());
-        // The cover blurred behind the artwork, made once per cover.
+        // The cover blurred behind the artwork, made and handed over once per song.
         match cover {
             Some(pixels) => {
-                let key = pixels.as_bytes().as_ptr() as usize ^ pixels.width() as usize;
-                if self.play.backdrop.as_ref().is_none_or(|(k, _)| *k != key)
+                if self.play.backdrop.as_ref().is_none_or(|(p, _)| *p != path)
                     && let Some(image) = blurred(&pixels)
                 {
-                    self.play.backdrop = Some((key, image));
-                }
-                if let Some((_, image)) = &self.play.backdrop {
                     st.set_backdrop(image.clone());
                     st.set_owner_pic(slint::Image::from_rgba8(pixels));
                     st.set_has_backdrop(true);
                     st.set_owner_has_pic(true);
+                    self.play.backdrop = Some((path.clone(), image));
                 }
             }
             None => {
+                self.play.backdrop = None;
                 st.set_has_backdrop(false);
                 st.set_owner_has_pic(false);
             }
@@ -1625,6 +1982,31 @@ pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
     st.on_pick_chapter(move |i| {
         if let (Ok(mut app), Ok(i)) = (a.try_borrow_mut(), usize::try_from(i)) {
             app.play_pick_chapter(i);
+        }
+    });
+    st.on_start_memo(with(App::play_memo_started));
+    let a = app.clone();
+    st.on_tag_typed_changed(move |text| {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.play_tag_typed(&text);
+        }
+    });
+    let a = app.clone();
+    st.on_add_tag(move |text| {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.play_add_tag(&text);
+        }
+    });
+    let a = app.clone();
+    st.on_remove_tag(move |text| {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.play_remove_tag(&text);
+        }
+    });
+    let a = app.clone();
+    st.on_open_tag(move |text| {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.play_open_tag(&text);
         }
     });
     let a = app.clone();

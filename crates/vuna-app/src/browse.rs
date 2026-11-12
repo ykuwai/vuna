@@ -187,6 +187,25 @@ impl BrowseTab {
         }
     }
 
+    /// The entry after the one showing becomes `layer` over the same page, and the ones after it
+    /// go: Forward comes to that layer. (I on a play page: Forward is the item the mini player
+    /// shows, however far autoplay went.)
+    pub fn set_layer_ahead(&mut self, layer: Layer) {
+        let here = &self.history[self.at];
+        let entry = Entry {
+            page: here.page.clone(),
+            scroll: here.scroll,
+            kinds: here.kinds,
+            layer: Some(layer),
+        };
+        self.history.truncate(self.at + 1);
+        self.history.push(entry);
+        if self.history.len() > HISTORY_LIMIT {
+            self.history.remove(0);
+            self.at -= 1;
+        }
+    }
+
     /// The entry after the one showing has `layer` over the same page: Forward would show it.
     pub fn layer_ahead(&self) -> Option<&Layer> {
         let next = self.history.get(self.at + 1)?;

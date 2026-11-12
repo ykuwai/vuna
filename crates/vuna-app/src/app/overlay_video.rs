@@ -531,7 +531,24 @@ impl App {
             (&[][..], &[][..])
         };
         let strings = ui.global::<Strings>();
-        let markers = crate::tab::chapter_markers(&described.chapters, library);
+        // On the play page, a memo with two or more timestamp lines gives the chapters.
+        let memo_markers = self
+            .play
+            .memo_markers
+            .as_ref()
+            .filter(|(p, _)| ov.playing.as_deref() == Some(p.as_path()));
+        let markers = match memo_markers {
+            Some((_, chapters)) => chapters
+                .iter()
+                .map(|(time, title)| crate::tab::Marker {
+                    time: *time,
+                    title: title.clone(),
+                    bookmark: None,
+                    implicit: false,
+                })
+                .collect(),
+            None => crate::tab::chapter_markers(&described.chapters, library),
+        };
         let labels = crate::tab::marker_labels(&markers, &strings.get_chapter());
         view::publish_video(
             &ui,
