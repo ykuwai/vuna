@@ -16,7 +16,7 @@ mod test_support;
 mod thumbnail;
 
 pub use frame::Frame;
-pub use pcm::PcmReader;
+pub use pcm::{PcmReader, sweep as sweep_pcm_pieces};
 pub use player::{Composite, LoadFailure, OpenOptions, Player};
 pub use probe::{VideoProbe, probe};
 pub use render::{GetProcAddress, VideoRenderer};

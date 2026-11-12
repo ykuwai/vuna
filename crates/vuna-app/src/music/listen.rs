@@ -68,6 +68,10 @@ pub fn listen_pass(
     opts: &Options,
 ) -> Heard {
     let mut heard = Heard::default();
+    // The pieces a crashed run left behind.
+    if let Some(dir) = scratch {
+        vuna_player::sweep_pcm_pieces(dir);
+    }
     let mut reader: Option<vuna_player::PcmReader> = None;
     let mut broken = scratch.is_none();
     let mut answers: Vec<(AudioEntry, u8, bool)> = Vec::with_capacity(BATCH);
