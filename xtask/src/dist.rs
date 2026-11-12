@@ -100,7 +100,8 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
         info_plist(&workspace_version(root)?),
     )?;
 
-    // The icon: an iconset of the logo's sizes, turned into .icns by the system's own tool.
+    // The icon: an iconset of the macOS icon's sizes (the mark on its white plate), turned into
+    // .icns by the system's own tool.
     let iconset = dist.join("vuna.iconset");
     fs::create_dir_all(&iconset)?;
     for (size, name) in [
@@ -116,11 +117,10 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
         (1024, "icon_512x512@2x.png"),
     ] {
         let logo = root
-            .join("assets/logo/app")
+            .join("assets/logo/app/macos")
             .join(format!("icon-{size}.png"));
-        if logo.is_file() {
-            fs::copy(&logo, iconset.join(name))?;
-        }
+        fs::copy(&logo, iconset.join(name))
+            .with_context(|| format!("copying {}", logo.display()))?;
     }
     let made = Command::new("iconutil")
         .args(["-c", "icns", "-o"])
