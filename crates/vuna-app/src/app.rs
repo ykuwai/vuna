@@ -227,6 +227,9 @@ pub struct App {
     pub(crate) pending_start: Option<(TabId, f64)>,
     /// A menu row's "Continue from" / "Play from the beginning" while its open is being made.
     resume_override: Option<(PathBuf, f64)>,
+    /// A song is opened in a tab of the strip, not in the music player: its editor is wanted
+    /// (only while [`App::open_audio_for_edit`] runs).
+    audio_into_tab: bool,
     /// A video that moved from the viewer over a page to a tab of its own to be edited: the
     /// editor opens once the tab has the video, or the wish is dropped after a while.
     edit_after_open: Option<(TabId, Instant)>,
@@ -462,6 +465,7 @@ impl App {
             pending_lyrics: Arc::default(),
             pending_start: None,
             resume_override: None,
+            audio_into_tab: false,
             edit_after_open: None,
             home: Arc::default(),
             page: crate::home::Page::Home,
@@ -1158,8 +1162,9 @@ impl App {
             self.open_photo(path, None, photo_view::Target::Front);
             return;
         }
-        // A song plays in the music player, with its folder after it (D-083).
-        if is_audio_path(path) {
+        // A song plays in the music player, with its folder after it (D-083); only one to edit
+        // gets a tab.
+        if is_audio_path(path) && !self.audio_into_tab {
             self.music_play_file(path, None);
             return;
         }

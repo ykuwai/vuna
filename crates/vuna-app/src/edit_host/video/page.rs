@@ -440,9 +440,27 @@ impl App {
         }
         self.slot_mut().want_edit = Some((crate::folder::canonical(path), Instant::now()));
         // An edit opens at the start of the video, never at a saved position nor with the
-        // "Continued from" cue (Settings, Playback: videos in the editor are not affected).
-        self.open_in_new_tab_at(path, 0.0);
+        // "Continued from" cue (Settings, Playback: videos in the editor are not affected). A
+        // song gets a tab of its own for it, out of the music player.
+        if crate::app::is_audio_path(path) {
+            self.open_audio_for_edit(path);
+        } else {
+            self.open_in_new_tab_at(path, 0.0);
+        }
         self.video_edit_sync();
+    }
+
+    /// Trims a song, podcast or audiobook: its editor opens in a tab of its own, from the card
+    /// menus, the music player and MCP. The music pauses.
+    pub fn audio_edit_open(&mut self, path: &Path) {
+        if !video_edit_available() {
+            return;
+        }
+        // Already in front with its editor: nothing to do.
+        if self.front_editor().is_some_and(|e| e.path == crate::folder::canonical(path)) {
+            return;
+        }
+        self.open_edit_of(path);
     }
 
     /// Opens the editor of a video opened from the page, once it plays in the tab in front.

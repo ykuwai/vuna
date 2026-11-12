@@ -147,6 +147,7 @@ named_enum! {
         OpenPlaylist = "open-playlist",
         PlayAll = "play-all",
         OpenEdit = "open-edit",
+        TrimAudio = "trim-audio",
         ArchiveEdit = "archive-edit",
         UnarchiveEdit = "unarchive-edit",
         DiscardEdit = "discard-edit",

@@ -250,6 +250,7 @@ pub fn sync_video_edits_page(_app: &crate::app::App) {}
 #[cfg(not(feature = "edit"))]
 impl crate::app::App {
     pub fn video_edit_toggle(&mut self) {}
+    pub fn audio_edit_open(&mut self, _path: &std::path::Path) {}
     pub fn video_edit_key(&mut self, _key: EditKey) {}
     pub fn video_edit_sync(&mut self) {}
     pub fn video_edit_skip_target(&mut self, _secs: f64) -> Option<f64> {

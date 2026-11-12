@@ -811,6 +811,14 @@ impl App {
             &[MenuAction::Play]
         };
         let mut items = self.video_items(&path, plays);
+        // A song can be trimmed (its editor opens in a tab of its own), after its plays.
+        if crate::app::is_audio_path(&path) && crate::edit_host::video_edit_available() {
+            let at = items
+                .iter()
+                .position(|i| i.separator)
+                .unwrap_or(items.len());
+            items.insert(at, after_line(MenuAction::TrimAudio));
+        }
         if section == Section::PageGrid && matches!(self.page, Page::Playlist(_)) {
             let (at, count) = self.with_home(|home| {
                 let at = home.page_videos.iter().position(|e| e.path == path);

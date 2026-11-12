@@ -33,6 +33,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     bar.on_toggle_shuffle(with(App::music_toggle_shuffle));
     bar.on_toggle_mute(with(|app| app.music_apply(PlayerCommand::ToggleMute)));
     bar.on_open_artist(with(|app| app.music_open_artist()));
+    bar.on_trim(with(|app| app.music_trim()));
+    bar.set_can_trim(crate::edit_host::video_edit_available());
     let a = app.clone();
     bar.on_seek(move |fraction| {
         if let Ok(app) = a.try_borrow() {
@@ -186,5 +188,14 @@ impl App {
             return;
         };
         self.show_page(crate::home::Page::MusicArtist(artist));
+    }
+
+    /// The view's scissors: the song playing opens in its editor (a tab of its own), and the
+    /// music pauses.
+    pub fn music_trim(&mut self) {
+        let Some(path) = self.music_tab().and_then(|t| t.path.clone()) else {
+            return;
+        };
+        self.audio_edit_open(&path);
     }
 }
