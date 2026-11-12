@@ -156,6 +156,11 @@ impl App {
             self.open_photo(path, None, photo_view::Target::Tab(index));
             return;
         }
+        // A song plays in the music player, never in a tab (D-083).
+        if is_audio_path(path) {
+            self.music_play_file(path, start);
+            return;
+        }
         if show {
             self.save_browse_scroll();
         }
@@ -197,6 +202,7 @@ impl App {
         match slot {
             Slot::Tab(i) => self.tabs.get_mut(i),
             Slot::Overlay => self.overlay_video.as_mut().map(|ov| &mut ov.tab),
+            Slot::Music => self.music.tab.as_mut(),
         }
     }
 
@@ -220,6 +226,7 @@ impl App {
         let into = match slot {
             Slot::Tab(i) => self.tabs.get(i).map(|t| t.id),
             Slot::Overlay => self.overlay_video.as_ref().map(|ov| ov.tab.id),
+            Slot::Music => self.music.tab.as_ref().map(|t| t.id),
         };
         if super::resume::open_ends_cue(into, self.front_tab_id(), self.resume_offer_tab()) {
             self.dismiss_resume_offer();
@@ -234,7 +241,7 @@ impl App {
                 .get(i)
                 .is_some_and(|t| !t.loaded)
                 .then(|| self.next_strip_seq()),
-            Slot::Overlay => None,
+            Slot::Overlay | Slot::Music => None,
         };
         let Some(tab) = self.slot_tab_mut(slot) else {
             return;
@@ -281,6 +288,11 @@ impl App {
         }
         if photo_view::is_photo(path) {
             self.open_photo(path, None, photo_view::Target::Background);
+            return;
+        }
+        // A song asked for in the background joins the music's Up next.
+        if is_audio_path(path) {
+            self.music_add(path);
             return;
         }
         let wanted = canonical(path);

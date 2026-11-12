@@ -52,6 +52,17 @@ impl App {
             .collect()
     }
 
+    /// The name of playlist `id` ("" when it is gone).
+    fn playlist_name(&self, id: i64) -> String {
+        self.with_home(|h| {
+            h.playlists
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.name.clone())
+        })
+        .unwrap_or_default()
+    }
+
     /// Plays playlist `id` from the start (the Library's "Play all"). The tab keeps the
     /// playlist as its context: the side panel lists it and autoplay goes through it (D-060).
     pub fn play_playlist(&mut self, id: i64) {
@@ -59,6 +70,11 @@ impl App {
         let Some(first) = paths.first() else {
             return;
         };
+        // A playlist that starts with a song plays in the music player (D-083).
+        let name = self.playlist_name(id);
+        if self.music_play_list(&paths, first, &name) {
+            return;
+        }
         self.queue.clear();
         self.open_in_new_tab(first);
         self.attach_playlist(id);
@@ -72,12 +88,7 @@ impl App {
     /// Makes playlist `id` the context of tab `index`.
     pub(super) fn attach_playlist_at(&mut self, index: usize, id: i64) {
         let paths = self.playlist_paths(id);
-        let name = self.with_home(|h| {
-            h.playlists
-                .iter()
-                .find(|p| p.id == id)
-                .map(|p| p.name.clone())
-        });
+        let name = self.playlist_name(id);
         for p in &paths {
             self.ensure_thumb(p);
         }
@@ -86,7 +97,7 @@ impl App {
         };
         tab.context = Some(crate::tab::PlaylistContext {
             source: crate::tab::ListSource::Playlist(id),
-            name: name.unwrap_or_default(),
+            name,
             paths,
             original: Vec::new(),
             sort: None,

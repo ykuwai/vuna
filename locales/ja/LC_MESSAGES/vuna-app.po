@@ -7393,10 +7393,6 @@ msgctxt "LyricsPanel"
 msgid "No lyrics"
 msgstr "歌詞がありません"
 
-msgctxt "NowPlayingView"
-msgid "Lyrics"
-msgstr "歌詞"
-
 msgctxt "AlbumCard"
 msgid "Play"
 msgstr "再生"
@@ -7604,10 +7600,86 @@ msgctxt "LyricsPanel"
 msgid "No chapters"
 msgstr "チャプターがありません"
 
-msgctxt "NowPlayingView"
-msgid "Chapters"
-msgstr "チャプター"
-
 msgctxt "SpokenRow"
 msgid "Played · {}"
 msgstr "再生済み · {}"
+
+msgctxt "MusicBarView"
+msgid "Minimize the player"
+msgstr "プレーヤーをしまう"
+
+msgctxt "MusicBarView"
+msgid "Mute"
+msgstr "ミュート"
+
+msgctxt "MusicBarView"
+msgid "Next"
+msgstr "次の曲"
+
+msgctxt "MusicBarView"
+msgid "Open the player"
+msgstr "プレーヤーを開く"
+
+msgctxt "MusicBarView"
+msgid "Pause"
+msgstr "一時停止"
+
+msgctxt "MusicBarView"
+msgid "Play"
+msgstr "再生"
+
+msgctxt "MusicBarView"
+msgid "Previous"
+msgstr "前の曲"
+
+msgctxt "MusicBarView"
+msgid "Repeat all"
+msgstr "すべてリピート"
+
+msgctxt "MusicBarView"
+msgid "Repeat off"
+msgstr "リピートしない"
+
+msgctxt "MusicBarView"
+msgid "Repeat one"
+msgstr "1 曲リピート"
+
+msgctxt "MusicBarView"
+msgid "Shuffle off"
+msgstr "シャッフルしない"
+
+msgctxt "MusicBarView"
+msgid "Shuffle on"
+msgstr "シャッフル中"
+
+msgctxt "MusicBarView"
+msgid "Unmute"
+msgstr "ミュート解除"
+
+msgctxt "MusicOverlay"
+msgid "Minimize the player"
+msgstr "プレーヤーをしまう"
+
+msgctxt "PanelChips"
+msgid "Chapters"
+msgstr "チャプター"
+
+msgctxt "PanelChips"
+msgid "Lyrics"
+msgstr "歌詞"
+
+msgctxt "PanelChips"
+msgid "Song"
+msgstr "曲"
+
+msgctxt "PanelChips"
+msgid "Up next"
+msgstr "次に再生"
+
+msgctxt "QueueRow"
+msgid "Remove from Up next"
+msgstr "次に再生から外す"
+
+msgctxt "Strings"
+msgid "Added to Up next"
+msgstr "次に再生に追加しました"

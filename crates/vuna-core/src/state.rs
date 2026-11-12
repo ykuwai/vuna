@@ -251,6 +251,9 @@ pub enum TabHost {
     /// The video playing over a page (the viewer's overlay). It is in front while it plays, and
     /// commands that name no tab go to it.
     Overlay,
+    /// The app-wide music player: songs, podcasts and audiobooks play in it, not in a tab. While
+    /// a page is in front, commands that name no tab go to it.
+    Music,
 }
 
 impl TabHost {

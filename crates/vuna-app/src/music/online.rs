@@ -316,6 +316,7 @@ mod tests {
             title: Some("Song".to_owned()),
             artist: Some("Artist".to_owned()),
             album: Some("Album".to_owned()),
+            group: Some("Artist".to_owned()),
             spoken: false,
             duration: Some(201.0),
             cover: None,

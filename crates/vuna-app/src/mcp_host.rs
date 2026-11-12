@@ -325,10 +325,17 @@ impl App {
     /// over a page; without an id, the one in front.
     fn mcp_slot(&self, tab: Option<TabId>) -> Result<Slot, String> {
         let Some(id) = tab else {
+            // A page in front with music loaded: the music player takes the command.
+            if self.mcp_music_in_front() {
+                return Ok(Slot::Music);
+            }
             return self
                 .front_slot()
                 .ok_or_else(|| "no video is open".to_string());
         };
+        if self.music_tab().is_some_and(|t| t.id == id) {
+            return Ok(Slot::Music);
+        }
         if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
             return Ok(Slot::Tab(i));
         }
@@ -350,6 +357,7 @@ impl App {
         match slot {
             Slot::Tab(i) => self.tabs.get(i),
             Slot::Overlay => self.front_video(),
+            Slot::Music => self.music_tab(),
         }
     }
 
@@ -357,7 +365,41 @@ impl App {
         match slot {
             Slot::Tab(i) => self.tabs.get_mut(i),
             Slot::Overlay => self.front_video_mut(),
+            Slot::Music => self.music.tab.as_mut().filter(|t| t.loaded),
         }
+    }
+
+    /// Commands that name no tab go to the music player: a page is in front (no video tab, no
+    /// video over the page) and a song is loaded.
+    fn mcp_music_in_front(&self) -> bool {
+        self.music_loaded() && !self.has_media() && self.front_slot() != Some(Slot::Overlay)
+    }
+
+    /// The music player, as `get_status` lists it: kind audio, what the song's tags say, and the
+    /// list it goes through.
+    pub fn mcp_music_status(&self) -> Option<TabStatus> {
+        let tab = self.music_tab()?;
+        let state = if tab.state_is_current() {
+            tab.state.clone()
+        } else {
+            PlayerState::default()
+        };
+        let queue = &self.music.queue;
+        Some(TabStatus {
+            tab: tab.id,
+            window: self.window,
+            active: self.mcp_music_in_front(),
+            state,
+            photo: None,
+            audio: Some(tab.audio.as_ref().map(|a| a.status()).unwrap_or_default()),
+            list: (!queue.is_empty()).then(|| vuna_core::ListStatus {
+                kind: vuna_core::ListKind::Page,
+                name: queue.name.clone(),
+                index: queue.position(),
+                count: queue.len(),
+            }),
+            host: TabHost::Music,
+        })
     }
 
     /// The video playing over a page, as `get_status` lists it (in front, while it plays).
@@ -391,6 +433,11 @@ impl App {
             if !path.is_file() {
                 return Err(format!("file not found: {}", path.display()));
             }
+            // A song, a podcast or an audiobook plays in the music player (D-083).
+            if crate::app::is_audio_path(&path) {
+                self.music_play_file(&path, start);
+                return Ok(());
+            }
             let index = match slot {
                 Slot::Tab(i) if !(tab.is_none() && self.showing_home) => i,
                 _ => {
@@ -417,6 +464,7 @@ impl App {
             Slot::Tab(i) if tab.is_some() => self.tabs[i].loaded && !self.tabs[i].is_photo(),
             Slot::Tab(_) => self.has_media() && !self.photo_mode(),
             Slot::Overlay => true,
+            Slot::Music => self.music_loaded(),
         };
         if !has_video {
             return Err("no video is open; use `open` first".into());
@@ -443,6 +491,10 @@ impl App {
                     cmd => self.tabs[index].apply(cmd),
                 }
             }
+            Slot::Music => match cmd {
+                PlayerCommand::Seek(target @ SeekTarget::Chapter(_)) => self.music_seek(target),
+                cmd => self.music_apply(cmd),
+            },
             Slot::Overlay => {
                 let video = self
                     .mcp_slot_tab(slot)

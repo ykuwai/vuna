@@ -1,11 +1,12 @@
-//! The now-playing view of a tab that plays a song or spoken audio (D-083), from Rust: what goes
-//! into the `NowPlaying` global (nowplaying.slint), and the one timer that moves the generated
-//! picture and the lyrics while the song plays.
+//! The song of the app-wide music player (D-083), from Rust: what goes into the `NowPlaying`
+//! global (nowplaying.slint) that its bar and its now-playing view show, and the one timer that
+//! moves the generated picture and the lyrics while the song plays.
 //!
 //! [`sync`] runs with every sync of the window. It puts a new song's names, cover, lyrics and
 //! mood into the view once, follows the line being sung, and starts or stops the timer. The
-//! timer runs only while the view is up, the window is shown and the song plays; it asks the
-//! player for nothing that could wait (see `Player::clock` and `Player::audio_level_text`).
+//! timer runs only while the now-playing view is open, the window is shown and the song plays;
+//! it asks the player for nothing that could wait (see `Player::clock` and
+//! `Player::audio_level_text`).
 
 use crate::app::App;
 use crate::tab::Tab;
@@ -91,14 +92,21 @@ impl Default for NowPlayingState {
     }
 }
 
+impl NowPlayingState {
+    /// The start of every synced line (or chapter) of the song shown.
+    pub fn times(&self) -> Rc<RefCell<Vec<f64>>> {
+        self.times.clone()
+    }
+}
+
 /// A click on a synced line (or a chapter) plays from it; the skips of spoken audio skip.
 pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     ui.global::<NowPlaying>().on_skip(move |secs| {
-        let Ok(mut app) = a.try_borrow_mut() else {
+        let Ok(app) = a.try_borrow() else {
             return;
         };
-        app.skip(f64::from(secs));
+        app.music_skip(f64::from(secs));
     });
     let a = app.clone();
     ui.global::<NowPlaying>().on_seek_line(move |i| {
@@ -106,27 +114,30 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         let time = usize::try_from(i)
             .ok()
             .and_then(|i| app.now_playing.times.borrow().get(i).copied());
+        let duration = app.music_tab().map_or(f64::NAN, Tab::duration);
         if let Some(time) = time {
-            app.seek_to(SeekTarget::Absolute(line_seek(time, app.duration())));
+            app.music_apply(vuna_core::PlayerCommand::Seek(SeekTarget::Absolute(
+                line_seek(time, duration),
+            )));
         }
     });
 }
 
-/// Keeps the view in step with the tab in front. Called from every sync of the window.
+/// Keeps the view in step with the music player. Called from every sync of the window.
 pub fn sync(app: &App) {
     let ui = app.ui();
     let np = ui.global::<NowPlaying>();
     let state = &app.now_playing;
-    let tab = app.tab();
-    let active = app.has_media() && !app.photo_mode() && tab.is_audio();
+    let tab = app.music_tab();
+    let active = tab.is_some();
     if np.get_active() != active {
         np.set_active(active);
     }
-    if !active {
+    let Some(tab) = tab else {
         stop(state);
         state.key.replace(None);
         return;
-    }
+    };
     let read = tab.audio.is_some();
     let spoken = tab.audio.as_ref().is_some_and(|t| t.spoken);
     let lyrics = tab.audio.as_ref().is_some_and(|t| t.lyrics.is_some());
@@ -171,7 +182,8 @@ pub fn sync(app: &App) {
     }
     let synced = np.get_lyrics_kind() == 1;
     let draws = !np.get_has_cover() && !np.get_loading();
-    let shown = ui.window().is_visible() && !ui.window().is_minimized();
+    // Only the open view moves: the bar's small picture stays still.
+    let shown = ui.window().is_visible() && !ui.window().is_minimized() && app.music_overlay_open();
     match tab
         .player()
         .filter(|_| playing && shown && (draws || synced))
@@ -316,10 +328,6 @@ fn fill(
     np.set_lyrics_kind(kind);
     np.set_plain(plain.into());
     state.times.replace(times);
-    // A song without lyrics opens on its artwork, whatever the song before was showing.
-    if track.is_some() && kind == 0 && np.get_lyrics_open() {
-        np.set_lyrics_open(false);
-    }
 
     if new_song {
         let mut clock = state.clock.borrow_mut();

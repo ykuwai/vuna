@@ -207,4 +207,5 @@ fn drags_on_the_boxes_and_bars() {
     crate::tab_focus_tests::tab_walks_the_page();
     crate::tab_focus_tests::the_music_page_walks_its_songs();
     crate::lyrics_tests::the_line_being_sung_is_kept_in_view();
+    crate::music_bar_tests::the_bar_opens_its_view_and_plays();
 }
