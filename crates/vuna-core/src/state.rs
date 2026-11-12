@@ -168,10 +168,12 @@ pub enum BrowseKind {
     Folder,
     Playlist,
     Search,
+    /// The files with one tag (the tag page).
+    Tag,
 }
 
 impl BrowseKind {
-    pub const ALL: [BrowseKind; 11] = [
+    pub const ALL: [BrowseKind; 12] = [
         BrowseKind::Home,
         BrowseKind::Library,
         BrowseKind::History,
@@ -183,6 +185,7 @@ impl BrowseKind {
         BrowseKind::Folder,
         BrowseKind::Playlist,
         BrowseKind::Search,
+        BrowseKind::Tag,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -198,6 +201,7 @@ impl BrowseKind {
             BrowseKind::Folder => "folder",
             BrowseKind::Playlist => "playlist",
             BrowseKind::Search => "search",
+            BrowseKind::Tag => "tag",
         }
     }
 }

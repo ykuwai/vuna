@@ -84,6 +84,9 @@ pub enum Page {
     },
     /// One artist of the Music page: its albums and songs ("" for the songs that name nobody).
     MusicArtist(String),
+    /// The files with one tag (its shown name, without `#`): its counts per kind, the tags it
+    /// shares files with, and the files, most recently tagged first.
+    Tag(String),
 }
 
 impl Page {
@@ -101,6 +104,7 @@ impl Page {
             Page::VideoEdits => BrowseKind::VideoEdits,
             Page::Search(..) => BrowseKind::Search,
             Page::Music | Page::MusicAlbum { .. } | Page::MusicArtist(_) => BrowseKind::Music,
+            Page::Tag(_) => BrowseKind::Tag,
         }
     }
 
@@ -557,6 +561,8 @@ pub struct HomeData {
     pub favorites: std::sync::Arc<crate::favorites::FavoritePaths>,
     /// The Favorites page: the kinds the favorites hold, which decides the chips it offers.
     pub favorite_kinds: MediaKinds,
+    /// The tag page's head: its counts per kind and the tags it shares files with.
+    pub tag: Option<crate::favorites::TagHead>,
     /// The Favorites page: how many of `page_videos` are favorites as a whole; the rest are the
     /// videos with favorite scenes (see `favorites::list_sections`). Only the first few of each
     /// are held (see [`OVERVIEW_CARDS`]).
@@ -871,6 +877,7 @@ impl HomeData {
         let (mut photo_todo, mut photo_dir) = (Vec::new(), PathBuf::new());
         let mut partial = None;
         let mut favorite_kinds = MediaKinds::NONE;
+        let mut tag = None;
         let mut favorites_whole = None;
         let mut favorites_counts = (0, 0);
         let page_videos = match page {
@@ -915,6 +922,15 @@ impl HomeData {
                 }
             }
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
+            Page::Tag(name) => {
+                let listed =
+                    crate::favorites::list_tagged(lib, name, kinds_asked, LIST_PAGE, &|p| {
+                        crate::volumes::auto_scan_allowed(p, &opted)
+                    });
+                favorite_kinds = listed.present;
+                tag = listed.head;
+                listed.entries
+            }
             Page::Duplicates
             | Page::Mixes
             | Page::MixDetail(_)
@@ -1028,6 +1044,7 @@ impl HomeData {
             favorites_total,
             favorites: std::sync::Arc::new(crate::favorites::FavoritePaths::load(lib)),
             favorite_kinds,
+            tag,
             favorites_whole,
             favorites_counts,
             suggested,

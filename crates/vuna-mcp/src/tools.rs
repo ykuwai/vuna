@@ -11,7 +11,7 @@ use args::{
     EditOpenArgs, EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditSplitArgs,
     EditTransitionArgs, FileArgs, MakeSubtitlesArgs, MiniArgs, MusicSearchArgs, MuteArgs, NavArgs,
     OpenArgs, PlayPageOpenArgs, SearchArgs, SeekArgs, SetMemoArgs, SpeedArgs, SubtitleArgs,
-    TabArgs, TaggedFilesArgs, TagsArgs, VolumeArgs,
+    TabArgs, TagPageArgs, TaggedFilesArgs, TagsArgs, VolumeArgs,
 };
 use json::{
     bookmark_json, browse_tab_json, chapter_json, file_tags_json, hit_json, play_item_json,
@@ -431,6 +431,23 @@ impl VunaServer {
         };
         reply(async {
             self.host_call(move |host| host.play_page(op, json!({})))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Open the tag page of a tag, the next page of the browse tab in front of \
+        the window used last: its files of every kind (videos, photos, songs) as cards, its \
+        counts per kind, Play all and Shuffle, and the tags it shares files with. get_status \
+        then lists the tab with `page` `tag` and the tag as its `location`. An error when no file \
+        has the tag.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn open_tag_page(&self, Parameters(args): Parameters<TagPageArgs>) -> CallToolResult {
+        reply(async {
+            let body = json!({ "tag": args.tag });
+            self.host_call(move |host| host.play_page("tag", body))
                 .await?
         })
         .await

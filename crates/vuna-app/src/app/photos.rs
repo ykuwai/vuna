@@ -135,7 +135,7 @@ impl App {
                 .effective(home.present, home.present_complete),
             Page::Folder(_) => self.media_filter(),
             // What the favorites hold decides what the chip really shows (D-157).
-            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes
+            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes | Page::Tag(_)
                 if home.page == self.page =>
             {
                 self.requested_kinds().effective(home.favorite_kinds, true)
@@ -150,7 +150,7 @@ impl App {
         match &self.page {
             Page::Folder(_) if home.page == self.page => home.present,
             // The favorites page offers its chips by the same number.
-            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes
+            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes | Page::Tag(_)
                 if home.page == self.page =>
             {
                 home.favorite_kinds
@@ -171,7 +171,8 @@ impl App {
     pub(super) fn kinds_for_new_page(&self, page: &Page) -> MediaKinds {
         match page {
             Page::Folder(_) => self.media_filter(),
-            Page::Favorites | Page::FavoriteVideos => MediaKinds::ALL_VISUAL,
+            // A tag page shows all its files, songs too (the All chip).
+            Page::Favorites | Page::FavoriteVideos | Page::Tag(_) => MediaKinds::ALL_VISUAL,
             _ => MediaKinds::VIDEO,
         }
     }

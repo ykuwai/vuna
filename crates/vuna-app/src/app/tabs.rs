@@ -537,6 +537,7 @@ impl App {
             Page::MusicArtist(name) if name.is_empty() => strings.get_tab_music().into(),
             Page::MusicArtist(name) => name.clone(),
             Page::Favorites => strings.get_tab_favorites().into(),
+            Page::Tag(name) => format!("#{name}"),
             Page::FavoriteVideos => strings.get_tab_favorite_videos().into(),
             Page::FavoriteScenes => strings.get_tab_favorite_scenes().into(),
             Page::Folder(dir) => {
@@ -642,7 +643,7 @@ impl App {
                     Page::MixDetail(key) => key.clone(),
                     Page::Search(q, _) => q.clone(),
                     Page::MusicAlbum { title, .. } => title.clone(),
-                    Page::MusicArtist(name) => name.clone(),
+                    Page::MusicArtist(name) | Page::Tag(name) => name.clone(),
                     Page::Music
                     | Page::Home
                     | Page::Library

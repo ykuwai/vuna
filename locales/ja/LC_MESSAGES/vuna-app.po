@@ -8203,3 +8203,22 @@ msgstr "タグを入力"
 msgctxt "ShortcutState"
 msgid "Keep playing in the mini player, or back to the play page"
 msgstr "ミニプレーヤーで再生を続ける / 再生ページに戻る"
+
+msgctxt "TagHead"
+msgid "Related tags"
+msgstr "関連タグ"
+
+msgctxt "TagHead"
+msgid "{} photo"
+msgid_plural "{} photos"
+msgstr[0] "写真 {} 枚"
+
+msgctxt "TagHead"
+msgid "{} song"
+msgid_plural "{} songs"
+msgstr[0] "{} 曲"
+
+msgctxt "TagHead"
+msgid "{} video"
+msgid_plural "{} videos"
+msgstr[0] "動画 {} 本"

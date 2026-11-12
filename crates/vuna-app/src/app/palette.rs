@@ -490,7 +490,7 @@ impl App {
                 Some(BrowseKind::Favorites) => icons.get_star(),
                 Some(BrowseKind::Folder) => icons.get_folder(),
                 Some(BrowseKind::Playlist) => icons.get_playlist(),
-                Some(BrowseKind::Search) => icons.get_search(),
+                Some(BrowseKind::Search) | Some(BrowseKind::Tag) => icons.get_search(),
                 Some(BrowseKind::Duplicates) => icons.get_duplicates_fill(),
                 Some(BrowseKind::Mixes) => icons.get_playlist(),
                 Some(BrowseKind::VideoEdits) => icons.get_edit_video(),
