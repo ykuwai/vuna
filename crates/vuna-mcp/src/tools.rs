@@ -7,7 +7,7 @@ mod json;
 
 use crate::Host;
 use args::{
-    AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
+    AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs, EditOpenArgs,
     EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditTransitionArgs, EditSplitArgs,
     MusicSearchArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs,
     SpeedArgs, SubtitleArgs, TabArgs, VolumeArgs,
@@ -479,13 +479,15 @@ impl VunaServer {
     }
 
     #[tool(
-        description = "Open the video editor on the video in front (like the E key). The editor \
-        reads the file first; call edit_status until `ready` is true before editing. Does nothing \
-        when it is open already.",
+        description = "Open the video editor on the video in front (like the E key), or trim a \
+        song, podcast or audiobook (`path`, or the music player's song while a page is in \
+        front): only cutting applies to sound, and the export copies it in its own format with \
+        its tags. The editor reads the file first; call edit_status until `ready` is true before \
+        editing. Does nothing when it is open already.",
         annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn edit_open(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
-        self.edit(args.tab, "open", json!({})).await
+    async fn edit_open(&self, Parameters(args): Parameters<EditOpenArgs>) -> CallToolResult {
+        self.edit(args.tab, "open", json!({ "path": args.path })).await
     }
 
     #[tool(

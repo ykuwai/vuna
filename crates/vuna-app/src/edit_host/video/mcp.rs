@@ -16,6 +16,30 @@ pub(crate) fn run(
     args: &Value,
 ) -> Result<Value, String> {
     if op == "open" {
+        // A song to trim, named or the music player's: it opens in a tab of its own.
+        let song = args
+            .get("path")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .or_else(|| {
+                (!app.has_media() || app.showing_home)
+                    .then(|| app.music_tab().and_then(|t| t.path.clone()))
+                    .flatten()
+            });
+        if let Some(path) = song {
+            if !crate::app::is_audio_path(&path) {
+                return Err("`path` is not a song, podcast or audiobook; open a video with open, then call edit_open".into());
+            }
+            if !path.is_file() {
+                return Err(format!("{} is not there", path.display()));
+            }
+            app.audio_edit_open(&path);
+            app.video_edit_sync();
+            return Ok(json!({
+                "ok": true,
+                "note": "the song opens in a tab of its own with its editor; call edit_status until `ready` is true"
+            }));
+        }
         if app.front_editor().is_some() {
             return Ok(json!({ "ok": true, "note": "the editor is open already" }));
         }
@@ -42,6 +66,10 @@ pub(crate) fn run(
     }
     if e.exporting() {
         return Err("an export is running; wait for it to end (edit_status)".into());
+    }
+    // A song is only trimmed: its sound is copied as it is.
+    if e.audio && matches!(op, "set_sound" | "transition" | "speed" | "sound_fix" | "add_mask") {
+        return Err("a song, podcast or audiobook is only cut (edit_cut, edit_keep_only, edit_split) and exported as it is".into());
     }
     let result = match op {
         "cut" => cut(e, args),
@@ -391,6 +419,7 @@ fn status(e: &Editor) -> Value {
         "ready": e.index.is_some(),
         "tab": e.tab,
         "path": e.path.display().to_string(),
+        "audio": e.audio,
         "duration": round(e.edl.duration()),
         "kept_ranges": ranges(e),
         "kept_duration": round(e.edl.kept_duration()),

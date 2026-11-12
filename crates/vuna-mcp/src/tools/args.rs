@@ -15,6 +15,16 @@ pub(super) struct TabArgs {
     pub(super) tab: Option<TabId>,
 }
 
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct EditOpenArgs {
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+    #[schemars(
+        description = "Absolute path of a song, podcast or audiobook to trim (a `path` from         search_music). It opens in a tab of its own with the editor, and the music pauses. Omit         to edit the video in front, or, while a page is in front, the song the music player has."
+    )]
+    pub(super) path: Option<String>,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct SeekArgs {
     /// Where to go.
