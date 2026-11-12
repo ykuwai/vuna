@@ -157,6 +157,12 @@ impl App {
         if let Some(i) = self.open_tab_by_id(id) {
             self.tabs[i].apply(PlayerCommand::ToggleMute);
             self.poke();
+        } else if self.layer_sound(id) != (false, false)
+            && let Some(ov) = self.overlay_video.as_ref()
+        {
+            // A browse tab whose layer plays a video, in front or not.
+            ov.tab.apply(PlayerCommand::ToggleMute);
+            self.poke();
         }
     }
 }

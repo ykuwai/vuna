@@ -115,6 +115,8 @@ impl App {
     /// The tab whose mpv draws the overlay's video, while it has one to draw (see
     /// `window::video`).
     pub fn overlay_video_tab_mut(&mut self) -> Option<&mut Tab> {
+        // A hidden layer's video is not drawn (as a video tab in the background is not).
+        self.photo_overlay.as_ref()?;
         let ov = self.overlay_video.as_mut()?;
         ov.playing.is_some().then_some(&mut ov.tab)
     }
@@ -140,6 +142,14 @@ impl App {
             ov.tab.refresh();
         }
         self.overlay_video_autoplay();
+        if self.photo_overlay.is_none() && self.hidden_overlay.is_some() {
+            // A layer out of sight: its video plays on, unseen and untouched (no autoplay, no
+            // bar), its state kept fresh for the position that is saved.
+            if let Some(ov) = self.overlay_video.as_mut() {
+                ov.tab.set_visible(false);
+            }
+            return;
+        }
         let shown = self.overlay_video_path();
         let rested = self.live_overlay().map_or(QUICK, |o| o.session.rested);
         if self.photo_overlay.is_none() {
@@ -398,6 +408,12 @@ impl App {
 
     /// Stops what plays (the sequence moved on, the overlay is closing).
     pub(super) fn overlay_video_stop(&mut self) {
+        let layered = self.photo_overlay.as_ref().is_some_and(|o| o.layered);
+        self.stop_overlay_player(layered);
+    }
+
+    /// [`App::overlay_video_stop`] for an overlay that is a layer of a tab's history or not.
+    pub(super) fn stop_overlay_player(&mut self, layered: bool) {
         // Where the video was left is saved (and enters the history) before it is let go.
         if self
             .overlay_video
@@ -405,7 +421,9 @@ impl App {
             .is_some_and(|ov| ov.playing.is_some())
         {
             self.save_position(true);
-            self.patch_layer_card();
+            if layered {
+                self.patch_layer_card();
+            }
         }
         if let Some(ov) = self.overlay_video.as_mut()
             && ov.playing.take().is_some()
@@ -421,9 +439,6 @@ impl App {
     /// A video that was a layer over the page in front stops: the page's cards show how far it
     /// got, and nothing else on the page is read again (see `HomeData::patch_playback`).
     fn patch_layer_card(&mut self) {
-        if !self.photo_overlay.as_ref().is_some_and(|o| o.layered) {
-            return;
-        }
         let Some(ov) = self.overlay_video.as_ref() else {
             return;
         };
@@ -563,6 +578,17 @@ impl App {
         );
         view::set_rows(st.get_chapters(), rows, |m| st.set_chapters(m));
         view::publish_scenes(&st, &ov.tab, &strings.get_scanning());
+    }
+
+    /// The layer went out of sight with its tab: the player is no longer drawn and the bar no
+    /// longer speaks of it (the tab in front may be a video's), but the video plays on.
+    pub(super) fn overlay_video_hide(&mut self) {
+        if let Some(ov) = self.overlay_video.as_mut() {
+            ov.tab.set_visible(false);
+            ov.awaiting = false;
+            ov.carry = false;
+        }
+        self.publish_overlay_video(None, false);
     }
 
     /// The video `path` of the photo overlay starts at `at` when the overlay plays it next.

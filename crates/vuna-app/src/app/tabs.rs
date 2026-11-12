@@ -582,6 +582,24 @@ impl App {
         Some(playing.unwrap_or_else(|| crate::folder::file_name(layer.path())))
     }
 
+    /// Whether the video of the layer over browse tab `id` (on screen or hidden while another
+    /// tab is in front) is playing, and whether it is muted: the tab's speaker mark, as a video
+    /// tab has.
+    pub(super) fn layer_sound(&self, id: TabId) -> (bool, bool) {
+        let owns = self
+            .photo_overlay
+            .as_ref()
+            .filter(|o| o.layered)
+            .or(self.hidden_overlay.as_ref())
+            .is_some_and(|o| o.host.0 == id);
+        match self.overlay_video.as_ref() {
+            Some(ov) if owns && ov.tab.mpv_path.is_some() => {
+                (ov.tab.is_playing(), ov.tab.state.muted)
+            }
+            _ => (false, false),
+        }
+    }
+
     /// The strip's tabs in order.
     pub fn strip_entries(&self) -> Vec<StripEntry> {
         self.strip_order()
@@ -590,14 +608,15 @@ impl App {
                 TabRef::Browse(i) => {
                     let t = &self.browse[i];
                     let layer = self.layer_label(t);
+                    let (playing, muted) = self.layer_sound(t.id);
                     StripEntry {
                         id: t.id,
                         title: tab_title(self.browse_title(t.page(), t.kinds()), layer.clone()),
                         active: self.showing_home && i == self.active_browse,
                         page: layer.is_none().then(|| t.page().browse_kind()),
                         closable: true,
-                        playing: false,
-                        muted: false,
+                        playing,
+                        muted,
                         photo: false,
                     }
                 }
