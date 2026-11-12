@@ -7687,3 +7687,19 @@ msgstr "次に再生に追加しました"
 msgctxt "Strings"
 msgid "audio files"
 msgstr "件の音声"
+
+msgctxt "FolderPage"
+msgid "Audio"
+msgstr "音声"
+
+msgctxt "FolderPage"
+msgid "Photos and audio"
+msgstr "写真と音声"
+
+msgctxt "FolderPage"
+msgid "Videos and audio"
+msgstr "動画と音声"
+
+msgctxt "FolderPage"
+msgid "Videos, photos and audio"
+msgstr "動画、写真、音声"

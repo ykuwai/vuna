@@ -319,6 +319,8 @@ export component AppWindow inherits Window {
     // many photos a videos-only folder has, whether the cards come from the grid that builds
     // only what is in view, and the Library page in the photos scope.
     in property <int> folder-kinds: 3;
+    // What a folder page's list holds (1 videos, 2 photos, 4 audio, summed), for its title.
+    in property <int> folder-listed;
     // The folder page that lists the folders below too (D-132).
     in property <bool> include-subfolders;
     in property <bool> can-include-subfolders;
@@ -939,6 +941,7 @@ export component AppWindow inherits Window {
             root.toggle-include-subfolders();
         }
         folder-kinds: root.folder-kinds;
+        folder-listed: root.folder-listed;
         photo-hint: root.photo-hint;
         hidden-tiles: root.hidden-tiles;
         hidden-tiles-kind: root.hidden-tiles-kind;

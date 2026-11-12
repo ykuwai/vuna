@@ -65,6 +65,9 @@ export component FolderPage inherits VerticalLayout {
     // placed (see JustifiedGrid) with the part of the window the page is looking through, and
     // whether photos show their file names.
     in property <int> folder-kinds: 3;
+    // What the list holds (1 videos, 2 photos, 4 audio, summed): a list with audio is titled by
+    // it, as the chips cannot say it.
+    in property <int> folder-listed;
     in property <int> folder-present;
     in property <int> thumb-level: 3;
     callback set-thumb-level(int);
@@ -244,7 +247,11 @@ export component FolderPage inherits VerticalLayout {
             }
         }
         if root.page-folders.length > 0 && root.page-videos.length > 0: SectionTitle {
-            text: root.folder-kinds == 1 ? @tr("Videos") : root.folder-kinds == 2 ? @tr("Photos") : @tr("Videos and photos");
+            text: root.folder-listed == 4 ? @tr("Audio")
+                : root.folder-listed == 5 ? @tr("Videos and audio")
+                : root.folder-listed == 6 ? @tr("Photos and audio")
+                : root.folder-listed == 7 ? @tr("Videos, photos and audio")
+                : root.folder-kinds == 1 ? @tr("Videos") : root.folder-kinds == 2 ? @tr("Photos") : @tr("Videos and photos");
         }
         // A folder that shows only videos has photos in it: say so, once, quietly.
         if root.folder-kinds == 1 && root.photo-hint > 0 && root.page-videos.length > 0: HorizontalLayout {
