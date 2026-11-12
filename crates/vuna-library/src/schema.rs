@@ -317,8 +317,17 @@ CREATE INDEX audio_scan_media ON audio_scan(media);
 CREATE INDEX audio_scan_album ON audio_scan(spoken, group_artist, album);
 ";
 
+/// What listening to an audio file found (D-083): `content` is NULL until the scan looked at the
+/// file, then 0 unknown, 1 music, 2 speech, or 3 when its tags settled the question and it was
+/// not listened to. `spoken` is still the one answer every reader uses; the scan sets it from
+/// the tags and `content` together. Rows from before stay valid and are listened to once.
+pub(crate) const V18: &str = "
+ALTER TABLE audio_scan ADD COLUMN content INTEGER;
+CREATE INDEX audio_scan_unheard ON audio_scan(path) WHERE content IS NULL;
+";
+
 pub(crate) const MIGRATIONS: &[&str] = &[
-    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17,
+    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18,
 ];
 
 /// The schema version this build writes.

@@ -207,7 +207,10 @@ fn songs_are_found_by_title_artist_album_or_file_name() {
     assert_eq!(find("guest", AudioScope::Music), ["Guest"]);
     assert_eq!(find("various", AudioScope::Music), ["Hit"]);
     // An album, in album order.
-    assert_eq!(find(" SECOND ", AudioScope::Music), ["Disc one", "Disc two"]);
+    assert_eq!(
+        find(" SECOND ", AudioScope::Music),
+        ["Disc one", "Disc two"]
+    );
     // The file name of a song without tags.
     assert_eq!(find("untagged", AudioScope::Music), ["untagged song"]);
     // Spoken audio only in its own scope.
@@ -680,5 +683,81 @@ fn a_song_remembered_from_a_list_never_becomes_a_video() {
     assert_eq!(
         media_of(&lib.playlist_items_kinds(list, StoredKinds::AUDIO).unwrap()),
         [listed]
+    );
+}
+
+#[test]
+fn what_listening_found_is_kept_with_the_spoken_answer_until_the_file_changes() {
+    let (_dir, lib) = library();
+    // Every row starts not listened to, and is listed for it.
+    let unheard = lib.audio_unheard(None, 100).unwrap();
+    assert_eq!(unheard.len(), lib.songs(AudioScope::Both).unwrap().len());
+    assert!(unheard.iter().all(|e| e.meta.content.is_none()));
+    let first = lib.audio_unheard(None, 2).unwrap();
+    assert_eq!(first.len(), 2);
+    let rest = lib.audio_unheard(Some(&first[1].path), 100).unwrap();
+    assert_eq!(rest.len(), unheard.len() - 2);
+    assert!(rest.iter().all(|e| first.iter().all(|f| f.path != e.path)));
+    let loose = unheard
+        .iter()
+        .find(|e| !e.meta.spoken)
+        .cloned()
+        .expect("a song");
+    // Speech: the row is spoken now, and is not listed again.
+    assert_eq!(
+        lib.set_audio_content(&[(loose.clone(), 2, true)]).unwrap(),
+        1
+    );
+    let row = lib
+        .audio_scan(&loose.path, loose.size, loose.mtime_ns)
+        .unwrap()
+        .unwrap();
+    assert_eq!((row.meta.content, row.meta.spoken), (Some(2), true));
+    assert!(
+        lib.audio_unheard(None, 100)
+            .unwrap()
+            .iter()
+            .all(|e| e.path != loose.path)
+    );
+    // The same answer again changes nothing; a file rewritten meanwhile keeps its new row.
+    assert_eq!(
+        lib.set_audio_content(&[(loose.clone(), 2, true)]).unwrap(),
+        0
+    );
+    let changed = AudioEntry {
+        mtime_ns: loose.mtime_ns + 1,
+        ..loose.clone()
+    };
+    assert_eq!(lib.set_audio_content(&[(changed, 1, false)]).unwrap(), 0);
+    // A rescan of a changed file is listened to again.
+    let rescanned = AudioEntry {
+        mtime_ns: loose.mtime_ns + 1,
+        meta: AudioMeta {
+            content: None,
+            ..row.meta.clone()
+        },
+        ..loose.clone()
+    };
+    lib.upsert_audio_scans(&[rescanned]).unwrap();
+    assert!(
+        lib.audio_unheard(None, 100)
+            .unwrap()
+            .iter()
+            .any(|e| e.path == loose.path)
+    );
+    // A row written with what the tags settled is not listed.
+    let settled = AudioEntry {
+        meta: AudioMeta {
+            content: Some(vuna_library::CONTENT_BY_TAGS),
+            ..loose.meta.clone()
+        },
+        ..loose
+    };
+    lib.upsert_audio_scans(std::slice::from_ref(&settled)).unwrap();
+    assert!(
+        lib.audio_unheard(None, 100)
+            .unwrap()
+            .iter()
+            .all(|e| e.path != settled.path)
     );
 }

@@ -54,6 +54,11 @@ pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
 
+/// Rows changed what a page lists (listening moved songs between music and spoken audio).
+pub fn bump_generation() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
 /// Clears its flag if the thread that holds it unwinds; a thread that ends normally hands the
 /// flag over itself (it may belong to the next thread by then).
 struct ClearOnPanic(&'static AtomicBool);
@@ -134,6 +139,13 @@ fn run_pass(lib: &Library) {
         super::covers::dir().as_deref(),
         &opts,
     );
+    // Then the files whose tags leave open whether they are music or speech are listened to.
+    let heard = super::listen::listen_pass(
+        lib,
+        |p| crate::volumes::auto_scan_allowed(p, &opted),
+        super::listen::scratch_dir().as_deref(),
+        &opts,
+    );
     // Rows go only for folders that are there now: an unplugged drive's songs are kept.
     let mut looked = 0usize;
     let pruned = lib
@@ -171,6 +183,11 @@ fn run_pass(lib: &Library) {
         dropped,
         pruned,
         covers,
+        by_tags = heard.by_tags,
+        music = heard.music,
+        speech = heard.speech,
+        unknown = heard.unknown,
+        flipped = heard.flipped,
         ms = started.elapsed().as_millis() as u64,
         "music scan"
     );
@@ -228,7 +245,7 @@ impl Options {
     }
 
     /// Waits while a video plays, then `wait`.
-    fn pause(&self, wait: Duration) {
+    pub(super) fn pause(&self, wait: Duration) {
         wait_while_playing();
         if !wait.is_zero() {
             std::thread::sleep(wait);
@@ -434,7 +451,9 @@ fn meta_of(
         (Some(_), None) => true,
         (None, _) => false,
     };
+    // Until it is listened to (see `listen`), the tags alone say whether it is spoken audio.
     let spoken = vuna_audio::spoken::is_spoken(&tags, path, None);
+    let content = super::listen::content_of_new(&tags, path);
     AudioMeta {
         title: tags.title,
         artist: tags.artist,
@@ -450,6 +469,7 @@ fn meta_of(
         has_embedded_cover: has_cover,
         embedded_lyrics: tags.lyrics,
         spoken,
+        content,
         ..AudioMeta::new(media)
     }
 }

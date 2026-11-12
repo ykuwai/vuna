@@ -13,6 +13,7 @@ pub mod bar;
 pub mod cards;
 pub mod catalog;
 pub mod covers;
+pub mod listen;
 pub mod nowplaying;
 pub mod online;
 pub mod order;

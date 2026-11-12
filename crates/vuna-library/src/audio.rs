@@ -46,7 +46,14 @@ pub struct AudioMeta {
     pub embedded_lyrics: Option<String>,
     /// A podcast or an audiobook: it resumes where it was left, music starts at 0.
     pub spoken: bool,
+    /// What listening to the file found: `None` until the scan looked at it, then 0 unknown,
+    /// 1 music, 2 speech, or [`CONTENT_BY_TAGS`] (see `vuna_audio::content::Content`).
+    pub content: Option<u8>,
 }
+
+/// The `content` of a file whose tags settled whether it is spoken audio: it is not listened
+/// to.
+pub const CONTENT_BY_TAGS: u8 = 3;
 
 impl AudioMeta {
     /// A record with only the fingerprint, for a file whose tags say nothing.
@@ -67,6 +74,7 @@ impl AudioMeta {
             has_embedded_cover: false,
             embedded_lyrics: None,
             spoken: false,
+            content: None,
         }
     }
 
@@ -155,7 +163,7 @@ pub struct Artist {
 
 const ENTRY_COLUMNS: &str = "path, size, mtime_ns, media, title, artist, album, album_artist,
     track_no, track_total, disc_no, disc_total, year, genre, duration, has_embedded_cover,
-    embedded_lyrics, spoken";
+    embedded_lyrics, spoken, content";
 
 /// The order of an album: disc, track, then title and path for the tracks without numbers.
 const ALBUM_ORDER: &str = "COALESCE(disc_no, 0), COALESCE(track_no, 0),
@@ -193,6 +201,9 @@ fn entry_from_row(row: &Row<'_>) -> rusqlite::Result<AudioEntry> {
             has_embedded_cover: row.get::<_, i64>(15)? != 0,
             embedded_lyrics: row.get(16)?,
             spoken: row.get::<_, i64>(17)? != 0,
+            content: row
+                .get::<_, Option<i64>>(18)?
+                .and_then(|c| u8::try_from(c).ok()),
         },
     })
 }
@@ -212,9 +223,9 @@ fn upsert(conn: &Connection, entry: &AudioEntry, now: i64) -> Result<()> {
         "INSERT OR REPLACE INTO audio_scan
              (path, folder, size, mtime_ns, media, title, artist, album, album_artist,
               group_artist, track_no, track_total, disc_no, disc_total, year, genre, duration,
-              has_embedded_cover, embedded_lyrics, spoken, scanned_at)
+              has_embedded_cover, embedded_lyrics, spoken, scanned_at, content)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                 ?18, ?19, ?20, ?21)",
+                 ?18, ?19, ?20, ?21, ?22)",
     )
     .db()?
     .execute(params![
@@ -241,6 +252,7 @@ fn upsert(conn: &Connection, entry: &AudioEntry, now: i64) -> Result<()> {
             .filter(|l| !l.trim().is_empty()),
         i64::from(meta.spoken),
         now,
+        meta.content.map(i64::from),
     ])
     .db()?;
     Ok(())
@@ -257,6 +269,68 @@ impl Library {
             }
             Ok(())
         })
+    }
+
+    /// Up to `limit` rows that were not listened to yet (`content` is NULL), in the order of
+    /// their paths, from the first after `after` (from the start with `None`): a caller pages
+    /// through them, past the rows it leaves for later.
+    pub fn audio_unheard(&self, after: Option<&Path>, limit: usize) -> Result<Vec<AudioEntry>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT {ENTRY_COLUMNS} FROM audio_scan WHERE content IS NULL AND path > ?1
+                 ORDER BY path LIMIT ?2"
+            ))
+            .db()?;
+        query_rows(
+            &mut stmt,
+            params![
+                after.map(path_to_db).unwrap_or_default(),
+                i64::try_from(limit).unwrap_or(i64::MAX)
+            ],
+            entry_from_row,
+        )
+    }
+
+    /// Records what listening found: for each row, its `content` and the `spoken` that follows.
+    /// A row counts only while it is the file that was listened to (same path, size and time):
+    /// a file rewritten meanwhile keeps its new row, to be listened to again. Returns how many
+    /// rows changed their `spoken`.
+    pub fn set_audio_content(&self, heard: &[(AudioEntry, u8, bool)]) -> Result<usize> {
+        let mut flipped = 0;
+        self.write(|tx| {
+            for (entry, content, spoken) in heard {
+                let key = path_to_db(&entry.path);
+                let size = i64::try_from(entry.size).unwrap_or(i64::MAX);
+                let before: Option<i64> = tx
+                    .prepare_cached(
+                        "SELECT spoken FROM audio_scan
+                         WHERE path = ?1 AND size = ?2 AND mtime_ns = ?3",
+                    )
+                    .db()?
+                    .query_row(params![key, size, entry.mtime_ns], |r| r.get(0))
+                    .ok();
+                let Some(before) = before else { continue };
+                tx.prepare_cached(
+                    "UPDATE audio_scan SET content = ?4, spoken = ?5
+                     WHERE path = ?1 AND size = ?2 AND mtime_ns = ?3",
+                )
+                .db()?
+                .execute(params![
+                    key,
+                    size,
+                    entry.mtime_ns,
+                    i64::from(*content),
+                    i64::from(*spoken)
+                ])
+                .db()?;
+                if (before != 0) != *spoken {
+                    flipped += 1;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(flipped)
     }
 
     /// What the library knows about `path`, if it was scanned for a file of this size and

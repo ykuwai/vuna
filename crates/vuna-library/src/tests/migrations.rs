@@ -807,3 +807,30 @@ fn v16_database_gains_the_audio_scan_table_and_lists_as_before() {
         Path::new("/m/a.mp3")
     );
 }
+
+#[test]
+fn v17_songs_keep_their_rows_and_are_listened_to_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let song = id(1);
+    {
+        // A database as the first music build left it: audio rows without `content`.
+        let conn = db_at(&path, 17);
+        conn.execute(
+            "INSERT INTO audio_scan (path, folder, size, mtime_ns, media, title, spoken, scanned_at)
+             VALUES ('/m/a.mp3', '/m', 10, 20, ?1, 'A', 1, 30)",
+            [song.as_str()],
+        )
+        .unwrap();
+    }
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    let row = lib
+        .audio_scan(std::path::Path::new("/m/a.mp3"), 10, 20)
+        .unwrap()
+        .expect("the row is still valid");
+    assert_eq!(row.meta.title.as_deref(), Some("A"));
+    assert!(row.meta.spoken);
+    assert_eq!(row.meta.content, None);
+    assert_eq!(lib.audio_unheard(None, 10).unwrap().len(), 1);
+}

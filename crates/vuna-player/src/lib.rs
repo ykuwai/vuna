@@ -5,6 +5,7 @@ mod ffi;
 mod frame;
 mod mpv;
 mod orientation;
+mod pcm;
 mod player;
 mod probe;
 mod render;
@@ -15,6 +16,7 @@ mod test_support;
 mod thumbnail;
 
 pub use frame::Frame;
+pub use pcm::PcmReader;
 pub use player::{Composite, LoadFailure, OpenOptions, Player};
 pub use probe::{VideoProbe, probe};
 pub use render::{GetProcAddress, VideoRenderer};
