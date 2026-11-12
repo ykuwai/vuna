@@ -1,8 +1,9 @@
 // What the pages of cards share for Shuffle: the chip that asks for a new random order, and the
-// fade that shows the change. The new order is laid out at once, fully opaque, and a copy of the
-// old one is drawn over it and thinned out card by card from the top left (the folder page's
-// way, D-163). Rust keeps the clock (view/shuffle_fade.rs), so a frame that comes late does not
-// swallow the rest of the fade, and clears the copies when it is done.
+// fade that shows the change. The new order is laid out at once, unseen, and a copy of the old
+// one is drawn over it. The old cards go out one by one from the top left, and each new card
+// comes in where its old one stood once that one is gone, so a name is never read over another
+// (the folder page's way, D-163). Rust keeps the clock (view/shuffle_fade.rs), so a frame that
+// comes late does not swallow the rest of the fade, and clears the copies when it is done.
 
 import { Chip } from "buttons.slint";
 import { Icons } from "icons.slint";
@@ -15,19 +16,35 @@ export global ShuffleFade {
     // the mix list page.
     in-out property <[RecentItem]> cards;
     in-out property <[PlaylistTile]> tiles;
+    // A fade is running: the new cards follow `arrive` and do not ease their own opacity.
+    out property <bool> active: root.cards.length > 0 || root.tiles.length > 0;
     // How far the fade has run, in milliseconds.
     in property <int> ms;
-    // The timing, in milliseconds, set from the folder page's (photo/glide.rs).
-    in property <int> each: 240;
+    // The timing, in milliseconds, set from Rust (view/shuffle_fade.rs): how long a card takes
+    // to go out and to come in, how long one waits for the one before it, and the longest any
+    // waits, so the whole stays short however long the list.
+    in property <int> fade-out: 130;
+    in property <int> fade-in: 200;
+    in property <int> step: 20;
     in property <int> spread: 160;
-    // The card from which the rest start together: the fade runs from the first card to this
-    // one in the time of `spread`, and that is about what a screen holds.
-    in property <int> reach: 20;
+
+    // When the card at `index` takes its turn.
+    pure function turn(index: int) -> int {
+        return min(index * root.step, root.spread);
+    }
+    // Soft at both ends.
+    pure function soft(t: float) -> float {
+        return t * t * (3 - 2 * t);
+    }
 
     // How opaque the old card at `index` is now.
     public pure function alpha(index: int) -> float {
-        let delay = root.spread * min(index, root.reach) / root.reach;
-        return 1 - clamp((root.ms - delay) / root.each, 0, 1);
+        return 1 - root.soft(clamp((root.ms - root.turn(index)) / root.fade-out, 0, 1));
+    }
+    // How opaque the new card at `index` is now: nothing until the old one in its place is
+    // gone, then it comes in; whole when no fade runs.
+    public pure function arrive(index: int) -> float {
+        return root.active ? root.soft(clamp((root.ms - root.turn(index) - root.fade-out) / root.fade-in, 0, 1)) : 1;
     }
 }
 

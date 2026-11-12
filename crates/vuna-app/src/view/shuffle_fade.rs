@@ -2,13 +2,15 @@
 //! favorites pages, the mix lists). The folder page lays its tiles out in Rust and fades them with
 //! `photo::glide`; these pages are plain grids of the window's own, so the old cards are kept as
 //! copies and drawn over the new ones (`ui/shuffle.slint`), thinned out one by one from the top
-//! left. The timing is the folder page's (`glide::FADE_EACH`, `FADE_SPREAD`), and the clock is
-//! kept here, frame by frame, with a frame that comes late counted as no more than
-//! `glide::STALL`, so a stall of the window cannot swallow the rest of the fade (D-168).
+//! left, and each new card comes in where its old one stood once that one is gone, so the two
+//! names are never seen over each other. The steps are the folder page's (`glide::FADE_OUT`,
+//! `FADE_IN`, `FADE_STEP`), and the clock is kept here, frame by frame, with a frame that comes
+//! late counted as no more than `glide::STALL`, so a stall of the window cannot swallow the rest
+//! of the fade (D-168).
 //! Nothing runs while no fade does.
 
 use crate::app::App;
-use crate::photo::glide::{self, FADE_EACH, FADE_SPREAD, STALL};
+use crate::photo::glide::{self, FADE_IN, FADE_OUT, FADE_STEP, STALL};
 use crate::{AppWindow, PlaylistTile, RecentItem, ShuffleFade};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::rc::Rc;
@@ -19,8 +21,11 @@ const FRAME: Duration = Duration::from_millis(16);
 /// How long after the press the new order may still arrive (the page is read on a worker) and
 /// be shown as a fade.
 const CUE_LIFE: Duration = Duration::from_secs(3);
-/// The whole fade: the last card starts after `FADE_SPREAD` and then takes `FADE_EACH`.
-pub const TOTAL: Duration = FADE_SPREAD.saturating_add(FADE_EACH);
+/// The longest a card waits for its turn: the cards after the first few go together. A card's new
+/// one comes in where the old one stood, so each takes its turn once for both.
+pub const SPREAD: Duration = Duration::from_millis(160);
+/// The whole fade: the last card starts after [`SPREAD`], goes out and comes in.
+pub const TOTAL: Duration = SPREAD.saturating_add(FADE_OUT).saturating_add(FADE_IN);
 
 /// Time counted frame by frame, a frame taking no more than [`STALL`].
 pub struct Clock {
@@ -102,8 +107,10 @@ fn clear(ui: &AppWindow) {
 /// Gives the window the timing of the folder page's fade.
 pub fn set_timing(ui: &AppWindow) {
     let fade = ui.global::<ShuffleFade>();
-    fade.set_each(FADE_EACH.as_millis() as i32);
-    fade.set_spread(FADE_SPREAD.as_millis() as i32);
+    fade.set_fade_out(FADE_OUT.as_millis() as i32);
+    fade.set_fade_in(FADE_IN.as_millis() as i32);
+    fade.set_step(FADE_STEP.as_millis() as i32);
+    fade.set_spread(SPREAD.as_millis() as i32);
 }
 
 /// What the page is about to show, for [`begin`]: its cards, or the tiles of the mix lists.
@@ -189,7 +196,8 @@ mod tests {
             clock.step(now);
             frames += 1;
         }
-        // A fade of 400 ms at 16 ms a frame, less the stall, takes many frames.
+        // A fade of about half a second at 16 ms a frame, less the stall, takes many frames.
+        assert!(TOTAL <= Duration::from_millis(500));
         assert!(frames > 15, "{frames}");
         assert!(clock.step(now) >= TOTAL);
     }

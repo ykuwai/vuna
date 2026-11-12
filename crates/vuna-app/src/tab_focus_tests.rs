@@ -21,6 +21,7 @@ slint::slint! {
         in property <[FolderSection]> folders;
         in property <[RecentItem]> page-videos;
         out property <length> scroll: screen.scroll-y;
+        out property <length> head: screen.head-height;
         callback did(string);
         screen := StartScreen {
             width: 1000px;
@@ -107,7 +108,7 @@ impl Page {
     }
 
     /// Tab, and where the page ends up showing the stop it came to: its distance from the top
-    /// of the page once the page has stopped moving.
+    /// of the scrolled part of the page (under its fixed head) once the page has stopped moving.
     fn tab_lands_at(&self) -> f32 {
         let text = SharedString::from(Key::Tab);
         let window = self.ui.window();
@@ -117,7 +118,7 @@ impl Page {
         let state = self.ui.global::<TabState>();
         let (at, from) = (state.get_reveal_y(), self.ui.get_scroll());
         tick(320);
-        at + self.ui.get_scroll() - from
+        at + self.ui.get_scroll() - from - self.ui.get_head()
     }
 }
 
