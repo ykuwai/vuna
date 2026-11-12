@@ -83,6 +83,9 @@ pub struct Found {
     pub path: PathBuf,
     pub query: Query,
     pub lyrics: Lyrics,
+    /// The search the lookup was made for ([`Ask::Search`] with a `get`): no candidates come for
+    /// it, so the window stops waiting for them ([`super::hunt::Hunt::answered_by_lookup`]).
+    pub for_search: Option<Box<Search>>,
 }
 
 /// What a search found for the song a tab was playing: the candidates, best first, or `None`
@@ -228,7 +231,7 @@ fn run<F: Fetch>(client: &mut Lrclib<F>, job: &Job, enabled: &dyn Fn() -> bool) 
     if !enabled() {
         return Step::Nothing;
     }
-    let (get, search) = match &job.ask {
+    let (get, search): (Option<&Query>, Option<&Search>) = match &job.ask {
         Ask::Get(query) => (Some(query), None),
         Ask::Search { get, search } => (get.as_ref(), Some(search)),
     };
@@ -241,6 +244,7 @@ fn run<F: Fetch>(client: &mut Lrclib<F>, job: &Job, enabled: &dyn Fn() -> bool) 
                     path: job.path.clone(),
                     query: query.clone(),
                     lyrics,
+                    for_search: search.cloned().map(Box::new),
                 }));
             }
             Outcome::Later if limited(client) => return Step::Retry,
@@ -521,6 +525,7 @@ mod tests {
             path: path.clone(),
             query: song().lyrics_query().unwrap(),
             lyrics: vuna_audio::lrc::parse("[00:01.00]Hello"),
+            for_search: None,
         };
         let track = song();
         assert!(applies(Some(&path), false, Some(&track), &done));
@@ -583,8 +588,24 @@ mod tests {
         // Found by the lookup: applied as a lookup's, no search.
         let mut client = Lrclib::new(Fake::default(), None);
         let step = run(&mut client, &with(1, &sink, ask()), &|| true);
-        assert!(matches!(step, Step::Found(Done::Lyrics(_))), "{step:?}");
+        let Step::Found(Done::Lyrics(found)) = step else {
+            panic!("{step:?}");
+        };
         assert_eq!(client.fetch().asked.borrow().len(), 1);
+        // It says which search it answered, so the window stops waiting for candidates.
+        assert_eq!(found.for_search, song().auto_search().map(Box::new));
+        let search = song().auto_search().unwrap();
+        let mut hunt = super::super::hunt::Hunt {
+            state: super::super::hunt::State::Asking(search.clone()),
+            ..Default::default()
+        };
+        assert!(hunt.answered_by_lookup(&search));
+        assert_eq!(hunt.state, super::super::hunt::State::Idle);
+        // A plain lookup (at the open) says none.
+        let Step::Found(Done::Lyrics(plain)) = run(&mut client, &job(1, &sink), &|| true) else {
+            panic!("found");
+        };
+        assert_eq!(plain.for_search, None);
         // Missed (with the album and length, then without): candidates.
         let fake = Fake {
             missing: true,

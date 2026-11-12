@@ -84,6 +84,18 @@ impl Hunt {
         self.generation = self.generation.wrapping_add(1);
     }
 
+    /// The lookup made before `search` (a tagged song's `/api/get`) found the song's lyrics, so
+    /// no candidates come for it: the search is no longer awaited, and "Change lyrics" or
+    /// "Search lyrics…" may search again. False when another search is awaited.
+    pub fn answered_by_lookup(&mut self, search: &Search) -> bool {
+        if self.state != State::Asking(search.clone()) {
+            return false;
+        }
+        self.state = State::Idle;
+        self.changed();
+        true
+    }
+
     /// The candidates found, if any.
     pub fn found(&self) -> &[Candidate] {
         match &self.state {
@@ -373,6 +385,33 @@ mod tests {
         assert_eq!(auto_due(&hunt, &t, true, true, 100.0), None);
         hunt.restart(Some(PathBuf::from("/b.mp3")));
         assert!(auto_due(&hunt, &t, true, true, 100.0).is_some());
+    }
+
+    #[test]
+    fn lyrics_found_by_the_lookup_end_the_wait_for_candidates() {
+        let t = track("x.mp3", Some("Yellow"), Some("Coldplay"));
+        let search = t.auto_search().unwrap();
+        let mut hunt = Hunt {
+            state: State::Asking(search.clone()),
+            ..Hunt::default()
+        };
+        let before = hunt.generation;
+        assert!(hunt.answered_by_lookup(&search));
+        assert_eq!(hunt.state, State::Idle);
+        assert!(hunt.generation != before);
+        // Lyrics shown, then "Change lyrics": the view is no longer stuck on Searching.
+        let mut sung = t.clone();
+        sung.lyrics = Some(FoundLyrics {
+            source: LyricsSource::Online,
+            lyrics: vuna_audio::lrc::parse("[00:01.00]Words"),
+        });
+        hunt.open = true;
+        assert_eq!(view(&hunt, Some(&sung), true), View::Typing);
+        // Another search awaited is left alone.
+        let other = Search::text("Coldplay Fix You", None).unwrap();
+        hunt.state = State::Asking(other.clone());
+        assert!(!hunt.answered_by_lookup(&search));
+        assert_eq!(hunt.state, State::Asking(other));
     }
 
     #[test]

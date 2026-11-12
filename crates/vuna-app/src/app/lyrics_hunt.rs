@@ -99,6 +99,23 @@ impl App {
         h.changed();
     }
 
+    /// The lookup made before a search found the song's lyrics: the search is no longer awaited
+    /// (else the Lyrics tab said "Searching LRCLIB…" for good at the next "Change lyrics").
+    pub(super) fn music_search_answered(
+        &mut self,
+        tab: vuna_core::TabId,
+        path: &std::path::Path,
+        search: &Search,
+    ) {
+        let Some(music) = self.music_tab() else {
+            return;
+        };
+        if music.id != tab || music.path.as_deref() != Some(path) {
+            return;
+        }
+        self.music.hunt.borrow_mut().answered_by_lookup(search);
+    }
+
     /// The Lyrics tab was made: the user looks at the lyrics.
     pub(crate) fn music_lyrics_shown(&self) {
         self.music.hunt.borrow_mut().seen = true;
