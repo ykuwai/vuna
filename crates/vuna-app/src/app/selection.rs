@@ -656,10 +656,14 @@ impl App {
             }
             MenuAction::PlayNext | MenuAction::Queue => {
                 let current = self.current_path();
-                let videos: Vec<PathBuf> = videos
+                // Songs go to the music player's Up next, never to the videos' queue (D-083).
+                let (songs, videos): (Vec<PathBuf>, Vec<PathBuf>) = videos
                     .into_iter()
                     .filter(|p| current.as_ref() != Some(p))
-                    .collect();
+                    .partition(|p| super::is_audio_path(p));
+                for song in &songs {
+                    self.music_add(song);
+                }
                 if videos.is_empty() || !self.has_player() {
                     return;
                 }

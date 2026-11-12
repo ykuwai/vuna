@@ -78,6 +78,11 @@ fn spoken_by_name(path: &Path) -> bool {
 /// time, so a cover that changes gets a new one. `None` without a cache folder or a readable
 /// cover.
 pub fn picture_path(source: &Path) -> Option<PathBuf> {
+    Some(crate::png_cache::dir("audio-cards")?.join(picture_name(source)?))
+}
+
+/// The file name of the small picture of the cover at `source` (see [`picture_path`]).
+fn picture_name(source: &Path) -> Option<String> {
     use std::hash::{Hash, Hasher};
     let meta = std::fs::metadata(source).ok()?;
     let mut h = std::hash::DefaultHasher::new();
@@ -85,7 +90,7 @@ pub fn picture_path(source: &Path) -> Option<PathBuf> {
     meta.len().hash(&mut h);
     vuna_library::mtime_ns(&meta).hash(&mut h);
     PICTURE_EDGE.hash(&mut h);
-    Some(crate::png_cache::dir("audio-cards")?.join(format!("{:016x}.png", h.finish())))
+    Some(format!("{:016x}.png", h.finish()))
 }
 
 /// The small picture of the cover at `source`, if it was made already.
@@ -97,13 +102,21 @@ fn picture_made(source: &Path) -> Option<PathBuf> {
 /// and puts it on the card. Blocking (decodes the cover): call it on a worker. Returns whether
 /// the card has a picture now.
 pub fn make_picture(e: &mut VideoEntry) -> bool {
+    match crate::png_cache::dir("audio-cards") {
+        Some(dir) => make_picture_in(e, &dir),
+        None => false,
+    }
+}
+
+/// [`make_picture`] with the pictures kept in `dir`.
+fn make_picture_in(e: &mut VideoEntry, dir: &Path) -> bool {
     if e.thumbnail.is_some() {
         return true;
     }
     let Some(source) = e.cover.clone() else {
         return false;
     };
-    let Some(target) = picture_path(&source) else {
+    let Some(target) = picture_name(&source).map(|name| dir.join(name)) else {
         return false;
     };
     if !target.is_file() {
@@ -193,9 +206,27 @@ mod tests {
             Some(dir.join("cover.jpg").as_path())
         );
         // A cover that is not a picture leaves the card on its icon, and is not tried again.
+        let pictures = tmp.path().join("pictures");
         let mut card = cards[0].clone();
-        assert!(!make_picture(&mut card));
+        assert!(!make_picture_in(&mut card, &pictures));
         assert!(card.cover.is_none() && card.thumbnail.is_none());
+        // A real cover: its small picture is made once, at most PICTURE_EDGE a side.
+        let rgba = vec![90u8; 1200 * 900 * 4];
+        let jpeg = vuna_image::encode_jpeg(&rgba, 1200, 900, 80, [255, 255, 255]).unwrap();
+        std::fs::write(dir.join("cover.jpg"), &jpeg).unwrap();
+        let mut card = entries(&lib, &dir, &dir, std::slice::from_ref(&song)).remove(0);
+        assert!(card.thumbnail.is_none());
+        assert!(make_picture_in(&mut card, &pictures));
+        let png = card.thumbnail.clone().expect("a picture");
+        assert!(png.starts_with(&pictures));
+        let (w, h) = crate::png_cache::size(&png).unwrap();
+        assert_eq!((w, h), (PICTURE_EDGE, PICTURE_EDGE * 3 / 4));
+        let made = std::fs::metadata(&png).unwrap().modified().unwrap();
+        let mut again = card.clone();
+        again.thumbnail = None;
+        assert!(make_picture_in(&mut again, &pictures));
+        assert_eq!(again.thumbnail, Some(png.clone()));
+        assert_eq!(std::fs::metadata(&png).unwrap().modified().unwrap(), made);
         // A changed file is not described by an old row.
         std::fs::write(&song, b"another song, longer than before").unwrap();
         let cards = entries(&lib, &dir, &dir, std::slice::from_ref(&song));

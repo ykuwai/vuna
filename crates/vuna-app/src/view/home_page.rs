@@ -148,21 +148,6 @@ pub(super) fn sync_history(app: &App) {
         ui.set_folder_kinds(kinds_number);
     }
     let present_number = i32::from(present.bits());
-    // What the folder page's list holds, for its title when audio is among it.
-    let listed = home
-        .page_videos
-        .iter()
-        .filter(|_| matches!(app.page, Page::Folder(_)))
-        .fold(0, |bits, e| {
-            bits | match e.kind {
-                EntryKind::Video => 1,
-                EntryKind::Photo => 2,
-                EntryKind::Audio => 4,
-            }
-        });
-    if ui.get_folder_listed() != listed {
-        ui.set_folder_listed(listed);
-    }
     if ui.get_folder_present() != present_number {
         ui.set_folder_present(present_number);
     }
@@ -324,6 +309,22 @@ pub(super) fn sync_history(app: &App) {
         false => (0, 0),
     };
     let pictures_wanted = (justified && kinds.has_images()) || strip;
+    // What the folder page's list holds, for its title when audio is among it (it changes only
+    // with the list).
+    let listed = home
+        .page_videos
+        .iter()
+        .filter(|_| matches!(app.page, Page::Folder(_)))
+        .fold(0, |bits, e| {
+            bits | match e.kind {
+                EntryKind::Video => 1,
+                EntryKind::Photo => 2,
+                EntryKind::Audio => 4,
+            }
+        });
+    if ui.get_folder_listed() != listed {
+        ui.set_folder_listed(listed);
+    }
     let cards_built = home.page_videos.len();
     drop(home);
     // The results page's conditions (D-059).
