@@ -8,7 +8,7 @@ mod json;
 use crate::Host;
 use args::{
     AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
-    EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditTransitionArgs, EditSplitArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs,
+    EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditTransitionArgs, EditSplitArgs, MakeSubtitlesArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs,
     SpeedArgs, SubtitleArgs, TabArgs, VolumeArgs,
 };
 use json::{bookmark_json, browse_tab_json, hit_json, tab_json};
@@ -23,7 +23,8 @@ pub(crate) const INSTRUCTIONS: &str = "vuna is a local video player on the user'
 These tools control it: play/pause, seek, speed, volume, subtitles and audio tracks, chapters, \
 bookmarks, opening files and searching the user's video library, and the video editor \
 (`edit_*`: cut and keep parts, fix the sound, hide parts of the picture, export a new file; \
-start with edit_open and edit_status). Each window can hold several \
+start with edit_open and edit_status), and subtitles made from what is said in a video \
+(make_subtitles, on this computer). Each window can hold several \
 tabs (one video per tab); every tool acts on the active tab unless you pass `tab` (tab ids come \
 from get_status). Call get_status first to see what is open. Times accept `12:34`, `1:02:03`, \
 `90` or `90s` (seconds), `+30s` / `-10` (relative to the current position) and `50%` (of the \
@@ -617,6 +618,60 @@ impl VunaServer {
     async fn edit_export(&self, Parameters(args): Parameters<EditExportArgs>) -> CallToolResult {
         self.edit(args.tab, "export", json!({ "name": args.name, "quality": args.quality, "max_height": args.max_height }))
             .await
+    }
+
+    // ---- subtitles from speech ----
+
+    #[tool(
+        description = "Make subtitles from what is said in the video in front (or `tab`), on \
+        this computer: nothing is sent anywhere. Returns at once; the work runs in the \
+        background: poll subtitles_status until `running` is null and `last` names this video \
+        (`last.path` is the new .srt, or `last.error`). The .srt is saved next to the video (or \
+        in vuna's cache when its folder cannot be written) and loaded into the video. A Whisper \
+        model is downloaded from Hugging Face only with `download: true`.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn make_subtitles(
+        &self,
+        Parameters(args): Parameters<MakeSubtitlesArgs>,
+    ) -> CallToolResult {
+        let tab = args.tab;
+        let body = json!({
+            "engine": args.engine,
+            "model": args.model,
+            "language": args.language,
+            "download": args.download,
+        });
+        reply(async { self.host_call(move |host| host.subtitles(tab, "make", body)).await? })
+            .await
+    }
+
+    #[tool(
+        description = "Stop making subtitles (what make_subtitles started). No file is written.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn cancel_subtitles(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
+        let tab = args.tab;
+        reply(async {
+            self.host_call(move |host| host.subtitles(tab, "cancel", json!({})))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Making subtitles from speech: the engines available, the engine, model \
+        and language chosen, the Whisper models (ids, sizes, which are downloaded), the run going \
+        on (`running`: video, stage, percent) and how the last one ended (`last`).",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn subtitles_status(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
+        let tab = args.tab;
+        reply(async {
+            self.host_call(move |host| host.subtitles(tab, "status", json!({})))
+                .await?
+        })
+        .await
     }
 }
 

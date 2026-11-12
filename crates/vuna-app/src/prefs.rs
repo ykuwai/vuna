@@ -229,6 +229,15 @@ pub struct Prefs {
     pub cast_off: bool,
     /// The question before the first send to a device was answered with yes (D-205). Asked once.
     pub cast_consented: bool,
+    /// Settings, Automatic subtitles: the engine, `apple` or `whisper`. Empty, or one this build
+    /// cannot run: Apple's where it runs, else Whisper.
+    pub speech_engine: String,
+    /// The Whisper model, an id of `vuna_speech::catalog`. Empty or unknown: the default.
+    pub speech_model: String,
+    /// The language of the subtitles, `ja` or `en`; empty for Automatic.
+    pub speech_language: String,
+    /// The sheet of the first "Make subtitles" was answered with yes: later ones start at once.
+    pub speech_confirmed: bool,
     /// What the file held when it was read (see `Origin`).
     #[serde(skip)]
     pub(crate) origin: Origin,

@@ -26,6 +26,7 @@ There is no AI inside the app. An AI assistant such as Claude Code can drive it 
 - YouTube's keys and layout, with a frame preview on the seek bar.
 - Chapters from the file, your own, or found from scene changes. Favorite scenes get a bookmark.
 - Subtitles, audio tracks, speed, frame stepping, and repeat between two points.
+- "Make subtitles" writes subtitles from what is said in a video, on your computer: Apple's on-device speech recognition on macOS, or [whisper.cpp](https://github.com/ggml-org/whisper.cpp) with a model you choose to download (kept in vuna's data folder, `speech-models`). The sound is never sent anywhere. Needs ffmpeg.
 - Resume where you stopped, and autoplay through the folder or playlist.
 - Picture in picture, and the media keys and system media controls.
 
@@ -87,7 +88,7 @@ The player uses YouTube's keys. On macOS, `Ctrl` is `Cmd`.
 
 vuna has a built-in MCP server. It listens only on `127.0.0.1`, needs a token, and can be turned off in Settings. No tool deletes or moves a file.
 
-An assistant can control playback, search the library, add bookmarks and edit videos. For example: "play from 12:34", "open the newest video in my travel folder", or "cut 3:10 to 3:40 out of this video and export it".
+An assistant can control playback, search the library, add bookmarks, make subtitles from speech and edit videos. For example: "play from 12:34", "open the newest video in my travel folder", "make Japanese subtitles for this video", or "cut 3:10 to 3:40 out of this video and export it".
 
 ```bash
 claude mcp add vuna -- /path/to/vuna mcp

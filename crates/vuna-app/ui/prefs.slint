@@ -14,6 +14,7 @@ import { EditButton } from "videopill.slint";
 import { CastState } from "cast.slint";
 import { Features } from "features.slint";
 import { EditMenu } from "editmenu.slint";
+import { SpeechChoices, SpeechState } from "speech.slint";
 
 export struct AccentChoice {
     name: string,
@@ -625,11 +626,12 @@ export component Preferences inherits ModalSheet {
         { id: "appearance", label: @tr("Appearance"), icon: Icons.palette },
         { id: "playback", label: @tr("Playback"), icon: Icons.movie-outline },
         { id: "photos", label: @tr("Photos"), icon: Icons.photos-outline },
+        { id: "subtitles", label: @tr("Automatic subtitles"), icon: Icons.cc-on },
         { id: "shortcuts", label: @tr("Keyboard shortcuts"), icon: Icons.keyboard },
         { id: "assistant", label: @tr("AI assistants"), icon: Icons.assistant },
     ];
     // What shows: the stored id, or the first category when it is one this version doesn't know.
-    property <int> shown-index: root.category == "playback" ? 1 : root.category == "photos" ? 2 : root.category == "shortcuts" ? 3 : root.category == "assistant" ? 4 : 0;
+    property <int> shown-index: root.category == "playback" ? 1 : root.category == "photos" ? 2 : root.category == "subtitles" ? 3 : root.category == "shortcuts" ? 4 : root.category == "assistant" ? 5 : 0;
     property <string> shown: root.categories[root.shown-index].id;
     property <length> nav-w: root.rail ? 64px : 248px;
     // Whether the column shrinks to its icons: below this width of the card. Set when the width
@@ -1304,6 +1306,21 @@ export component Preferences inherits ModalSheet {
                                 toggled => {
                                     SlideshowState.set-fullscreen(!SlideshowState.fullscreen);
                                 }
+                            }
+                        }
+
+                        // ---- Category: Automatic subtitles (app/speech.rs) ----
+                        if root.shown == "subtitles": VerticalLayout {
+                            spacing: Theme.gap-xl;
+                            alignment: start;
+                            Note {
+                                text: @tr("'Make subtitles' in a video's settings menu writes subtitles from what is said in it. Everything happens on this computer: the sound is never sent anywhere. Only a Whisper model is downloaded, from Hugging Face, when you ask for it.");
+                            }
+                            if !SpeechState.apple-available && !SpeechState.whisper-available: Note {
+                                text: @tr("This build of vuna has no speech recognition.");
+                            }
+                            if SpeechState.apple-available || SpeechState.whisper-available: SpeechChoices {
+                                manage: true;
                             }
                         }
 

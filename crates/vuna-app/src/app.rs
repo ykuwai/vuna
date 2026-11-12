@@ -56,6 +56,7 @@ mod shortcuts;
 mod sibling_thumbs;
 mod sleep;
 mod slideshow;
+pub(crate) mod speech;
 mod tabcard;
 mod tabs;
 pub(crate) mod tilefocus;
@@ -350,6 +351,8 @@ pub struct App {
     pip_pending: Option<pip::Pending>,
     /// Play on another device (see `app/cast.rs`).
     cast: cast::Cast,
+    /// "Make subtitles" (see `app/speech.rs`).
+    speech: speech::Speech,
     /// The video editor of this window (phase E4, `edit_host`).
     pub(crate) video_edit: crate::edit_host::VideoEditSlot,
     /// The photo editor and the sheet that saves at another size (phases E1 to E3).
@@ -517,6 +520,7 @@ impl App {
             pip: None,
             cast: Default::default(),
             pip_pending: None,
+            speech: Default::default(),
             video_edit: Default::default(),
             photo_edit: Default::default(),
         })
@@ -729,6 +733,7 @@ impl App {
         crate::cliptext::sync(self);
         let lists = (self.view.home_applied.get(), self.view.panel_sig.get());
         self.cast_sync();
+        self.speech_sync();
         view::sync(self);
         self.sync_dupes();
         // A row playing highlights may be out of sight, or show another video once Home or the

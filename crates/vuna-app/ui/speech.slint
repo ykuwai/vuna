@@ -1,0 +1,556 @@
+// Subtitles made from what is said in a video (issue #12). Everything runs on this computer: the
+// sound never leaves it; only a Whisper model file is downloaded, once, when the user agrees.
+//
+// `SpeechState` is what Rust says (app/speech.rs); `SpeechChoices` is the choice of engine, model
+// and language, shown by the sheet that opens the first time "Make subtitles" is pressed
+// (`SpeechSheet`) and by Settings → Automatic subtitles; `SpeechBadge` shows a run going on and
+// cancels it.
+
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { ClickArea, PillButton, PillKind } from "buttons.slint";
+import { ModalSheet } from "modal.slint";
+
+// One Whisper model of the list.
+export struct SpeechModelRow {
+    id: string,
+    // 0 Tiny, 1 Base, 2 Small, 3 Medium, 4 Large v3 Turbo, 5 kotoba-whisper (vuna_speech::catalog).
+    family: int,
+    quantised: bool,
+    // Its size, in words ("190 MB").
+    size: string,
+    downloaded: bool,
+    selected: bool,
+    // Being downloaded now, and how far (0 to 1).
+    downloading: bool,
+    progress: float,
+}
+
+export global SpeechState {
+    // Apple's on-device recognition is there (macOS with the helper); whisper.cpp is built in.
+    in property <bool> apple-available;
+    in property <bool> whisper-available;
+    // The engine chosen: 0 Apple, 1 Whisper.
+    in property <int> engine;
+    in property <[SpeechModelRow]> models;
+    // The model chosen is downloaded (with Whisper, the run can start without a download).
+    in property <bool> model-ready;
+    // The size of the chosen model, in words, when it is not downloaded yet.
+    in property <string> model-size;
+    // The chosen model writes Japanese only.
+    in property <bool> japanese-only;
+    // 0 Automatic, 1 Japanese, 2 English.
+    in property <int> language;
+    // What Automatic comes to with Apple's engine, which cannot tell the language ("Japanese").
+    in property <string> apple-auto-language;
+    // The room the downloaded models take ("1.2 GB"), empty when there are none.
+    in property <string> downloaded-total;
+    // A model is being downloaded (one at a time).
+    in property <bool> downloading;
+
+    // The sheet before the first run: the video's name.
+    in property <bool> sheet-open;
+    in property <string> sheet-video;
+
+    // A run: going on, for which video, what it does (0 preparing, 1 macOS fetching its speech
+    // model, 2 listening, 3 writing, 4 downloading the model) and how far, in percent.
+    in property <bool> busy;
+    in property <string> busy-video;
+    in property <int> busy-stage;
+    in property <int> busy-percent;
+    // The run is for the video in front of this window.
+    in property <bool> busy-here;
+
+    // Words Rust shows in notes.
+    out property <string> done-note: @tr("The subtitles are ready");
+    out property <string> failed-note: @tr("The subtitles could not be made");
+    out property <string> no-audio-note: @tr("This video has no sound to make subtitles from");
+    out property <string> no-speech-note: @tr("No speech was heard in this video");
+    out property <string> no-ffmpeg-note: @tr("Making subtitles needs ffmpeg. Install it, or set its place in the video editor's settings");
+    out property <string> not-allowed-note: @tr("Speech recognition is not allowed for vuna. Allow it in System Settings, Privacy & Security");
+    out property <string> unsupported-note: @tr("Apple's speech recognition does not know this language. Choose another one or Whisper");
+    out property <string> download-failed-note: @tr("The model could not be downloaded");
+    out property <string> cancelled-note: @tr("Making subtitles was cancelled");
+    out property <string> busy-note: @tr("Subtitles are being made for another video. Wait until they are ready");
+    out property <string> not-local-note: @tr("Subtitles can be made for a video on this computer only");
+    out property <string> model-busy-note: @tr("This model is in use. Delete it when the subtitles are ready");
+
+    // "Make subtitles" in the gear menu (or the palette).
+    callback make;
+    // The sheet's buttons.
+    callback start;
+    callback close-sheet;
+    // Settings and the sheet.
+    callback pick-engine(int);
+    callback pick-model(string);
+    callback pick-language(int);
+    callback download(string);
+    callback delete(string);
+    callback cancel-download;
+    // The badge's ×: stops the run.
+    callback cancel;
+
+    // The name of a model family, in words.
+    public pure function family-name(family: int) -> string {
+        if family == 0 {
+            return @tr("SpeechModels" => "Tiny");
+        }
+        if family == 1 {
+            return @tr("SpeechModels" => "Base");
+        }
+        if family == 2 {
+            return @tr("SpeechModels" => "Small");
+        }
+        if family == 3 {
+            return @tr("SpeechModels" => "Medium");
+        }
+        if family == 4 {
+            return @tr("SpeechModels" => "Large v3 Turbo");
+        }
+        return @tr("SpeechModels" => "kotoba-whisper (Japanese)");
+    }
+
+    // What a model family is good at.
+    public pure function family-note(family: int) -> string {
+        if family == 0 {
+            return @tr("SpeechModels" => "Fastest and least accurate. For a quick try");
+        }
+        if family == 1 {
+            return @tr("SpeechModels" => "Fast, but often wrong with names and noisy sound");
+        }
+        if family == 2 {
+            return @tr("SpeechModels" => "A good balance of speed and accuracy for clear speech");
+        }
+        if family == 3 {
+            return @tr("SpeechModels" => "Accurate, slow without a fast graphics chip");
+        }
+        if family == 4 {
+            return @tr("SpeechModels" => "The most accurate. Fast with a graphics chip, slow on the processor alone");
+        }
+        return @tr("SpeechModels" => "The most accurate for Japanese. Writes Japanese only");
+    }
+}
+
+component SectionTitle inherits Text {
+    color: Theme.text;
+    font-size: Theme.font-body;
+    font-weight: 600;
+}
+
+component Note inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-small;
+    wrap: word-wrap;
+}
+
+// A choice of the engine: a card with a ring when chosen.
+component EngineCard inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> selected;
+    callback picked;
+    horizontal-stretch: 1;
+    min-height: col.preferred-height;
+    border-radius: Theme.radius-card;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? Theme.accent-ink : ta.has-hover ? Theme.outline-strong : Theme.outline;
+    animate border-color { duration: Theme.quick; }
+    col := VerticalLayout {
+        padding: 12px;
+        spacing: Theme.gap-xs;
+        alignment: start;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: radio-button;
+        accessible-label: root.title;
+        accessible-checkable: true;
+        accessible-checked: root.selected;
+        clicked => {
+            root.picked();
+        }
+    }
+}
+
+// One language: a chip.
+component LanguageChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    callback picked;
+    width: sizer.preferred-width + 28px;
+    height: 32px;
+    border-radius: self.height / 2;
+    opacity: root.enabled ? 1 : 0.45;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? Theme.accent-ink : ta.has-hover && root.enabled ? Theme.outline-strong : Theme.outline;
+    sizer := Text {
+        text: root.label;
+        font-size: Theme.font-label;
+        font-weight: 600;
+        opacity: 0;
+    }
+    Text {
+        width: parent.width;
+        text: root.label;
+        color: root.selected ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-label;
+        font-weight: root.selected ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: radio-button;
+        accessible-label: root.label;
+        accessible-checkable: true;
+        accessible-checked: root.selected;
+        clicked => {
+            root.picked();
+        }
+    }
+}
+
+// One model: picked by a click on the row; downloaded or deleted with its button (Settings).
+component ModelRow inherits Rectangle {
+    in property <SpeechModelRow> item;
+    // Settings: the download and delete buttons.
+    in property <bool> manage;
+    height: max(52px, row.preferred-height);
+    border-radius: Theme.radius-control;
+    background: root.item.selected ? Theme.row-selected : ta.has-hover ? Theme.hover-soft : transparent;
+    animate background { duration: Theme.quick; }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: radio-button;
+        accessible-checkable: true;
+        accessible-checked: root.item.selected;
+        accessible-label: SpeechState.family-name(root.item.family);
+        clicked => {
+            SpeechState.pick-model(root.item.id);
+        }
+    }
+    row := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: Theme.gap-l;
+        Rectangle {
+            width: 18px;
+            Rectangle {
+                y: (parent.height - 18px) / 2;
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                border-width: root.item.selected ? 5px : 1.5px;
+                border-color: root.item.selected ? Theme.accent-ink : Theme.outline-strong;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: Theme.gap-s;
+                Text {
+                    text: SpeechState.family-name(root.item.family);
+                    color: Theme.text;
+                    font-size: Theme.font-label;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: (root.item.quantised ? @tr("Compressed") + " · " : "") + root.item.size + (root.item.downloaded ? " · " + @tr("Downloaded") : "");
+                    color: root.item.downloaded ? Theme.accent-ink : Theme.text-muted;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+            Text {
+                text: SpeechState.family-note(root.item.family);
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+        }
+        if root.item.downloading: HorizontalLayout {
+            spacing: Theme.gap-s;
+            alignment: center;
+            Text {
+                text: Math.round(root.item.progress * 100) + "%";
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+            PillButton {
+                y: (parent.height - self.height) / 2;
+                text: @tr("Stop");
+                pill-height: 28px;
+                pad: 20px;
+                font-size: Theme.font-small;
+                clicked => {
+                    SpeechState.cancel-download();
+                }
+            }
+        }
+        if root.manage && !root.item.downloading && root.item.downloaded: PillButton {
+            y: (parent.height - self.height) / 2;
+            text: @tr("Delete");
+            pill-height: 28px;
+            pad: 20px;
+            font-size: Theme.font-small;
+            clicked => {
+                SpeechState.delete(root.item.id);
+            }
+        }
+        if root.manage && !root.item.downloading && !root.item.downloaded: PillButton {
+            y: (parent.height - self.height) / 2;
+            text: @tr("Download");
+            pill-height: 28px;
+            pad: 20px;
+            font-size: Theme.font-small;
+            enabled: !SpeechState.downloading;
+            dim-disabled: true;
+            clicked => {
+                SpeechState.download(root.item.id);
+            }
+        }
+    }
+}
+
+// The choice of engine, model and language (the sheet and Settings). `manage` adds the download
+// and delete buttons of the models.
+export component SpeechChoices inherits VerticalLayout {
+    in property <bool> manage;
+    // The list of models scrolls inside this height (0: as tall as it is).
+    in property <length> list-height: 0px;
+    spacing: Theme.gap-xl;
+    // As tall as what it holds, wherever it is put.
+    alignment: start;
+    vertical-stretch: 0;
+    if SpeechState.apple-available && SpeechState.whisper-available: VerticalLayout {
+        spacing: Theme.gap-m;
+        SectionTitle {
+            text: @tr("Engine");
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-l;
+            EngineCard {
+                title: @tr("Apple speech recognition");
+                detail: @tr("Built into macOS: fast and accurate, nothing to download. macOS may fetch its speech model for the language the first time. It cannot tell the language by itself");
+                selected: SpeechState.engine == 0;
+                picked => {
+                    SpeechState.pick-engine(0);
+                }
+            }
+            EngineCard {
+                title: @tr("Whisper");
+                detail: @tr("An open model (whisper.cpp) that runs on this computer and tells the language by itself. Needs a model file, from 32 MB to 1.6 GB");
+                selected: SpeechState.engine == 1;
+                picked => {
+                    SpeechState.pick-engine(1);
+                }
+            }
+        }
+    }
+    if SpeechState.engine == 1 && SpeechState.whisper-available: VerticalLayout {
+        spacing: Theme.gap-m;
+        SectionTitle {
+            text: @tr("Model");
+        }
+        Note {
+            text: @tr("Larger models are more accurate and slower. A model is downloaded once from Hugging Face and kept for every video");
+        }
+        if root.list-height > 0px: Rectangle {
+            height: min(root.list-height, list.preferred-height);
+            border-radius: Theme.radius-control;
+            border-width: 1px;
+            border-color: Theme.divider;
+            clip: true;
+            Flickable {
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    padding: 4px;
+                    spacing: 2px;
+                    for m in SpeechState.models: ModelRow {
+                        item: m;
+                        manage: root.manage;
+                    }
+                }
+            }
+        }
+        if root.list-height == 0px: VerticalLayout {
+            spacing: 2px;
+            for m in SpeechState.models: ModelRow {
+                item: m;
+                manage: root.manage;
+            }
+        }
+        if root.manage && SpeechState.downloaded-total != "": Note {
+            text: @tr("Downloaded models take {} in vuna's data folder", SpeechState.downloaded-total);
+        }
+    }
+    VerticalLayout {
+        spacing: Theme.gap-m;
+        SectionTitle {
+            text: @tr("Language");
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: Theme.gap-m;
+            LanguageChip {
+                label: SpeechState.engine == 0 && SpeechState.apple-auto-language != "" ? @tr("Automatic ({})", SpeechState.apple-auto-language) : @tr("Automatic");
+                selected: SpeechState.language == 0 && !(SpeechState.engine == 1 && SpeechState.japanese-only);
+                enabled: !(SpeechState.engine == 1 && SpeechState.japanese-only);
+                picked => {
+                    SpeechState.pick-language(0);
+                }
+            }
+            LanguageChip {
+                label: @tr("Japanese");
+                selected: SpeechState.language == 1 || (SpeechState.engine == 1 && SpeechState.japanese-only);
+                picked => {
+                    SpeechState.pick-language(1);
+                }
+            }
+            LanguageChip {
+                label: @tr("English");
+                selected: SpeechState.language == 2 && !(SpeechState.engine == 1 && SpeechState.japanese-only);
+                enabled: !(SpeechState.engine == 1 && SpeechState.japanese-only);
+                picked => {
+                    SpeechState.pick-language(2);
+                }
+            }
+        }
+        if SpeechState.engine == 0: Note {
+            text: @tr("Apple's engine does not tell the language: Automatic uses the language of the video's sound track when the file names it, else the language of this computer");
+        }
+    }
+}
+
+// The sheet the first time "Make subtitles" is pressed: what will happen, and the choices.
+export component SpeechSheet inherits ModalSheet {
+    open: SpeechState.sheet-open;
+    card-width: 600px;
+    card-margin: 48px;
+    content-height: col.preferred-height;
+    radius: Theme.radius-popup;
+    lift: 8px;
+    close => {
+        SpeechState.close-sheet();
+    }
+    col := VerticalLayout {
+        padding: 24px;
+        padding-bottom: 20px;
+        spacing: Theme.gap-xl;
+        Text {
+            text: @tr("Make subtitles");
+            color: Theme.text;
+            font-size: Theme.font-title;
+            font-weight: 700;
+        }
+        Text {
+            text: @tr("vuna listens to {} and writes what is said as subtitles, saved next to the video so it shows them whenever it plays.", SpeechState.sheet-video);
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            wrap: word-wrap;
+        }
+        SpeechChoices {
+            list-height: 236px;
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-m;
+            Icon {
+                source: Icons.info;
+                size: 16px;
+                colorize: Theme.text-muted;
+            }
+            Note {
+                horizontal-stretch: 1;
+                text: @tr("Everything happens on this computer: the sound of the video is never sent anywhere. You can change these choices in Settings, Automatic subtitles.");
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            padding-top: 4px;
+            spacing: Theme.gap-l;
+            PillButton {
+                font-weight: Theme.weight-medium;
+                text: @tr("Cancel");
+                clicked => {
+                    SpeechState.close-sheet();
+                }
+            }
+            PillButton {
+                kind: PillKind.filled;
+                font-weight: 600;
+                text: SpeechState.engine == 1 && !SpeechState.model-ready ? @tr("Download {} and make subtitles", SpeechState.model-size) : @tr("Make subtitles");
+                clicked => {
+                    SpeechState.start();
+                }
+            }
+        }
+    }
+}
+
+// A run going on: what it does and how far, and the × that stops it.
+export component SpeechBadge inherits Rectangle {
+    width: row.preferred-width + 8px;
+    height: 28px;
+    border-radius: self.height / 2;
+    background: Theme.over-badge;
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 4px;
+        spacing: 6px;
+        Icon {
+            source: Icons.subtitles;
+            size: 16px;
+            y: (parent.height - 16px) / 2;
+            colorize: Theme.over-fg;
+        }
+        Text {
+            text: SpeechState.busy-stage == 4 ? @tr("Downloading the model {}%", SpeechState.busy-percent) : SpeechState.busy-stage == 1 ? @tr("macOS is getting its speech model ready") : SpeechState.busy-stage == 0 ? @tr("Getting ready to make subtitles") : @tr("Making subtitles {}%", SpeechState.busy-percent);
+            color: Theme.over-fg;
+            font-size: Theme.font-small;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: 260px;
+        }
+        Rectangle {
+            width: 24px;
+            Icon {
+                source: Icons.close;
+                size: 14px;
+                x: (parent.width - 14px) / 2;
+                y: (parent.height - 14px) / 2;
+                colorize: Theme.over-text-soft;
+            }
+            ClickArea {
+                accessible-role: button;
+                accessible-label: @tr("Stop making subtitles");
+                clicked => {
+                    SpeechState.cancel();
+                }
+            }
+        }
+    }
+}
