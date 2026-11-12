@@ -196,6 +196,10 @@ export global Icons {
     out property <image> eyedropper: @image-url("../../../assets/icons/eyedropper.svg");
     out property <image> movie-outline: @image-url("../../../assets/icons/movie.svg");
     out property <image> logo: @image-url("../../../assets/logo/vuna-256.png");
+    // The logo at small sizes (the leaf alone) and the name, beside ≡ in the open sidebar. The
+    // name is one colour, drawn in the theme's text colour (colorize).
+    out property <image> logo-mark: @image-url("../../../assets/logo/vuna-small.svg");
+    out property <image> wordmark: @image-url("../../../assets/logo/vuna-wordmark.svg");
     // The app icon for Windows and Linux (the mark alone, no plate): the window's own icon, in the
     // taskbar, Alt+Tab and X11 docks. macOS ignores it; the Dock icon is set in menubar/macos.rs.
     out property <image> app-icon: @image-url("../../../assets/logo/app/icon-256.png");
