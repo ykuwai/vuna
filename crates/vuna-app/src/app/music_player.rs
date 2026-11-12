@@ -165,6 +165,38 @@ impl App {
         self.poke();
     }
 
+    /// "Play next": the songs come right after the one playing, in their order ("Add to queue"
+    /// puts them at the end, [`App::music_add`]). With no music loaded the first one plays.
+    pub(crate) fn music_play_next(&mut self, paths: &[PathBuf]) {
+        let Some((first, rest)) = paths.split_first() else {
+            return;
+        };
+        let paths = if self.music_loaded() {
+            paths
+        } else {
+            self.music_play_file(first, None);
+            if !self.music_loaded() {
+                return;
+            }
+            rest
+        };
+        if paths.is_empty() {
+            return;
+        }
+        let songs: Vec<PathBuf> = paths.iter().map(|p| canonical(p)).collect();
+        for song in &songs {
+            self.music
+                .info
+                .entry(song.clone())
+                .or_insert_with(|| SongInfo::bare(song));
+        }
+        self.music.queue.insert_next(songs);
+        self.music.changed();
+        let note = self.ui().global::<crate::Strings>().get_playing_next();
+        self.note(note);
+        self.poke();
+    }
+
     /// Hands the queue's current song to the player.
     fn music_open_current(&mut self, start: Option<f64>) {
         let Some(path) = self.music.queue.current().map(Path::to_path_buf) else {

@@ -194,6 +194,28 @@ impl MusicQueue {
         self.order.push(self.items.len() - 1);
     }
 
+    /// "Play next": `paths` come right after the song playing, in their order, before the rest
+    /// of the list; also in the list's own order, so turning shuffle off keeps them next.
+    pub fn insert_next(&mut self, paths: Vec<PathBuf>) {
+        let Some(&current) = self.order.get(self.pos) else {
+            for path in paths {
+                self.add(path);
+            }
+            return;
+        };
+        for (k, path) in paths.into_iter().enumerate() {
+            let at = current + 1 + k;
+            self.items.insert(at, path);
+            for i in &mut self.order {
+                if *i >= at {
+                    *i += 1;
+                }
+            }
+            let row = (self.pos + 1 + k).min(self.order.len());
+            self.order.insert(row, at);
+        }
+    }
+
     /// Shuffle on: the song playing stays first and the others follow in a random order; off:
     /// the list's own order, at the song playing.
     pub fn set_shuffle(&mut self, on: bool, rng: &mut Rng) {
@@ -311,6 +333,44 @@ mod tests {
         assert_eq!(name(q.previous()).as_deref(), Some("0"));
         assert_eq!(q.previous(), None);
         assert!(!q.has_previous());
+    }
+
+    fn rows(q: &MusicQueue) -> Vec<String> {
+        q.rows()
+            .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn play_next_puts_the_songs_right_after_the_one_playing_in_their_order() {
+        let mut q = q(4, 1);
+        q.insert_next(vec![PathBuf::from("/m/a.mp3"), PathBuf::from("/m/b.mp3")]);
+        assert_eq!(rows(&q), ["0", "1", "a", "b", "2", "3"]);
+        assert_eq!(
+            name(q.current().map(Path::to_path_buf)).as_deref(),
+            Some("1")
+        );
+        // "Add to queue" still goes to the end.
+        q.add(PathBuf::from("/m/z.mp3"));
+        assert_eq!(rows(&q), ["0", "1", "a", "b", "2", "3", "z"]);
+        assert_eq!(name(q.next()).as_deref(), Some("a"));
+        // Again while "a" plays: before "b".
+        q.insert_next(vec![PathBuf::from("/m/c.mp3")]);
+        assert_eq!(rows(&q), ["0", "1", "a", "c", "b", "2", "3", "z"]);
+        // Shuffled, the songs are next too, and still next once shuffle is off again.
+        let mut s = MusicQueue::new(songs(6), 2, "Songs", true, Repeat::Off, &mut rng());
+        s.insert_next(vec![PathBuf::from("/m/a.mp3"), PathBuf::from("/m/b.mp3")]);
+        assert_eq!(&rows(&s)[..3], ["2", "a", "b"]);
+        s.set_shuffle(false, &mut rng());
+        assert_eq!(rows(&s), ["0", "1", "2", "a", "b", "3", "4", "5"]);
+        assert_eq!(
+            name(s.current().map(Path::to_path_buf)).as_deref(),
+            Some("2")
+        );
+        // An empty queue takes them as they come.
+        let mut e = MusicQueue::default();
+        e.insert_next(vec![PathBuf::from("/m/a.mp3")]);
+        assert_eq!(rows(&e), ["a"]);
     }
 
     #[test]
