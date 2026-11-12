@@ -4,7 +4,9 @@
 //! (`movie.ja.srt`), which the player loads by itself whenever the video opens and names by its
 //! language. A file of that name the user already has is never replaced: the new one is then
 //! `<video name>.auto.<language>.srt`. One that vuna made earlier is replaced (a new run is meant
-//! to replace it); the files vuna made are listed in a small ledger in its data folder.
+//! to replace it), but only while it is as vuna left it: the ledger of the files vuna made (in
+//! its data folder) keeps the size and time of each, and a file the user has corrected or put in
+//! its place since is theirs.
 //!
 //! When the video's folder cannot be written (a disc, a share, a folder of another user), the file
 //! goes to vuna's cache instead, in a folder of its own per video; the ledger remembers it, and
@@ -29,6 +31,26 @@ pub struct Ledger {
 struct Made {
     video: PathBuf,
     file: PathBuf,
+    /// The file as vuna wrote it: its length, and when it was written (nanoseconds since 1970).
+    /// An entry of an older ledger has neither, and its file counts as the user's.
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    modified_ns: u64,
+}
+
+/// The length and the time of change of `file`, if it is there.
+fn stamp(file: &Path) -> Option<(u64, u64)> {
+    let meta = fs::metadata(file).ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some((
+        meta.len(),
+        u64::try_from(modified.as_nanos()).unwrap_or(u64::MAX),
+    ))
 }
 
 impl Ledger {
@@ -58,16 +80,25 @@ impl Ledger {
         }
     }
 
+    /// `file` is one vuna made, still as vuna wrote it.
     fn made_here(&self, file: &Path) -> bool {
-        self.made.iter().any(|m| m.file == file)
+        let Some((size, modified_ns)) = stamp(file) else {
+            return false;
+        };
+        self.made
+            .iter()
+            .any(|m| m.file == file && m.size == size && m.modified_ns == modified_ns)
     }
 
     fn record(&mut self, video: &Path, file: &Path) {
         // Files that are gone are forgotten on the way.
         self.made.retain(|m| m.file != file && m.file.exists());
+        let (size, modified_ns) = stamp(file).unwrap_or_default();
         self.made.push(Made {
             video: video.to_path_buf(),
             file: file.to_path_buf(),
+            size,
+            modified_ns,
         });
         self.save();
     }
@@ -175,6 +206,24 @@ mod tests {
         // The ledger is kept on disk.
         let reread = Ledger::load(&dir.path().join("data"));
         assert!(reread.made_here(&p));
+    }
+
+    #[test]
+    fn a_made_file_the_user_changed_is_theirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("talk.mp4");
+        let cache = dir.path().join("cache");
+        let mut ledger = Ledger::load(&dir.path().join("data"));
+        let p = save(&video, Some("ja"), "made\n", &cache, &mut ledger).unwrap();
+        // Corrected by hand: the next run leaves it alone.
+        fs::write(&p, "corrected by hand\n").unwrap();
+        let again = save(&video, Some("ja"), "made again\n", &cache, &mut ledger).unwrap();
+        assert_eq!(again, dir.path().join("talk.auto.ja.srt"));
+        assert_eq!(fs::read_to_string(&p).unwrap(), "corrected by hand\n");
+        // The new one is vuna's, and is replaced by the run after.
+        let third = save(&video, Some("ja"), "third\n", &cache, &mut ledger).unwrap();
+        assert_eq!(third, again);
+        assert_eq!(fs::read_to_string(&third).unwrap(), "third\n");
     }
 
     #[test]

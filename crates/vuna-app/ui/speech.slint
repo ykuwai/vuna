@@ -73,6 +73,7 @@ export global SpeechState {
     out property <string> cancelled-note: @tr("Making subtitles was cancelled");
     out property <string> busy-note: @tr("Subtitles are being made for another video. Wait until they are ready");
     out property <string> not-local-note: @tr("Subtitles can be made for a video on this computer only");
+    out property <string> model-busy-note: @tr("This model is in use. Delete it when the subtitles are ready");
 
     // "Make subtitles" in the gear menu (or the palette).
     callback make;

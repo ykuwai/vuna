@@ -27,12 +27,13 @@ sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 # Metal on Apple computers: the GPU does the heavy part. The shader library is embedded in the
-# binary, so there is nothing more to bundle.
+# binary, so there is nothing more to bundle. `raw-api` only names the C types of the progress and cancel
+# callbacks.
 [target.'cfg(target_os = "macos")'.dependencies]
-whisper-rs = { version = "0.16", optional = true, features = ["metal"] }
+whisper-rs = { version = "0.16", optional = true, features = ["metal", "raw-api"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-whisper-rs = { version = "0.16", optional = true }
+whisper-rs = { version = "0.16", optional = true, features = ["raw-api"] }
 
 [dev-dependencies]
 tempfile.workspace = true

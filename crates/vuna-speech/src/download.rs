@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 use vuna_videoedit::backend::CancelFlag;
 
@@ -36,9 +37,49 @@ pub fn part_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// The files being downloaded now, in this process: one writer for a `.part` at a time.
+static BUSY: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static FREED: Condvar = Condvar::new();
+
+/// The right to write one file, given back when dropped.
+struct Claim(PathBuf);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        busy.retain(|p| p != &self.0);
+        FREED.notify_all();
+    }
+}
+
+/// Waits until nobody else downloads `dest` (or the wait is cancelled), then takes it.
+fn claim(dest: &Path, cancel: &CancelFlag) -> Result<Claim, DownloadError> {
+    let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    while busy.iter().any(|p| p == dest) {
+        if cancel.is_cancelled() {
+            return Err(DownloadError::Cancelled);
+        }
+        busy = FREED
+            .wait_timeout(busy, Duration::from_millis(100))
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+    busy.push(dest.to_path_buf());
+    Ok(Claim(dest.to_path_buf()))
+}
+
+/// `model` is being downloaded into `dir` now (by any thread of this process).
+pub fn is_downloading(model: &Model, dir: &Path) -> bool {
+    let dest = model.path_in(dir);
+    BUSY.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|p| p == &dest)
+}
+
 /// Downloads `model` into `dir` (created when missing) and returns the file's path. `progress`
 /// hears the bytes there are and the bytes there will be, often. A model already there is not
-/// downloaded again.
+/// downloaded again; one that another thread is downloading is waited for (and then used).
 pub fn download(
     model: &Model,
     dir: &Path,
@@ -46,6 +87,10 @@ pub fn download(
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf, DownloadError> {
     let dest = model.path_in(dir);
+    if model.is_downloaded(dir) {
+        return Ok(dest);
+    }
+    let _claim = claim(&dest, cancel)?;
     if model.is_downloaded(dir) {
         return Ok(dest);
     }
@@ -255,6 +300,31 @@ mod tests {
             }
         });
         format!("http://{addr}/model.bin")
+    }
+
+    #[test]
+    fn a_second_writer_waits_for_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("model.bin");
+        let first = claim(&dest, &CancelFlag::new()).unwrap();
+        let other = dest.clone();
+        let waiter = std::thread::spawn(move || {
+            let cancel = CancelFlag::new();
+            let started = std::time::Instant::now();
+            let _second = claim(&other, &cancel).unwrap();
+            started.elapsed()
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        drop(first);
+        assert!(waiter.join().unwrap() >= Duration::from_millis(250));
+        // A cancelled wait gives up.
+        let _held = claim(&dest, &CancelFlag::new()).unwrap();
+        let cancel = CancelFlag::new();
+        cancel.cancel();
+        assert!(matches!(
+            claim(&dest, &cancel),
+            Err(DownloadError::Cancelled)
+        ));
     }
 
     #[test]

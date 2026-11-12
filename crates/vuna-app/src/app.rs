@@ -56,7 +56,7 @@ mod shortcuts;
 mod sibling_thumbs;
 mod sleep;
 mod slideshow;
-mod speech;
+pub(crate) mod speech;
 mod tabcard;
 mod tabs;
 pub(crate) mod tilefocus;
