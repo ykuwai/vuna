@@ -16,6 +16,28 @@ pub(super) struct TabArgs {
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct PlayPageOpenArgs {
+    #[schemars(
+        description = "Absolute path of a video, a photo or a song to open on the play page of \
+        the browse tab in front (a page of its history: navigate_back returns to the page it was \
+        opened from). A video or a photo goes through the files of its folder; a song through \
+        the songs of its folder."
+    )]
+    pub(super) path: String,
+    #[schemars(
+        description = "Where a video or a song starts, from the beginning: `12:34`, `1:02:03`, \
+        `90s`. Omit to resume where the user left off."
+    )]
+    pub(super) start: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct MiniArgs {
+    #[schemars(description = "Close the mini player instead of toggling it.")]
+    pub(super) close: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 pub(super) struct EditOpenArgs {
     #[schemars(description = TAB_DESCRIPTION)]
     pub(super) tab: Option<TabId>,

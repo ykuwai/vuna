@@ -1,8 +1,9 @@
 //! The window's side of the app-wide music player (D-083, `music::player`): songs, podcasts and
 //! audiobooks play in it, never in a tab, from the Music page, a folder page, the file dialog, a
-//! drop, the command line and MCP. Its bar sits under every page while a song is loaded
-//! (`music::bar`). A video that starts playing pauses it, and nothing plays it again but the
-//! user. Only one window plays music: starting a song in one stops the others'.
+//! drop, the command line and MCP. A song that starts shows its play page (`play_page`), which the
+//! I key keeps small in the mini player; `music::bar` fills their state. A video that starts
+//! playing pauses it, and nothing plays it again but the user. Only one window plays music:
+//! starting a song in one stops the others'.
 
 use super::*;
 use crate::music::player::{FolderSongs, SongInfo};
@@ -14,10 +15,10 @@ use vuna_core::PreviousPress;
 pub enum MusicKeys {
     /// Not to the music player: no song, or a video, a photo or the viewer is in front.
     Off,
-    /// Its view is open: the player's keys are all the music's.
-    Overlay,
-    /// A page with the bar under it: the keys the page has no use for.
-    Page,
+    /// The song's play page is in front: the player's keys are all the music's.
+    PlayPage,
+    /// A page with the song in the mini player: the keys the page has no use for.
+    Mini,
 }
 
 impl App {
@@ -37,20 +38,26 @@ impl App {
         })
     }
 
-    /// The now-playing view is up (and the bar under it, so a page is in front).
-    pub fn music_overlay_open(&self) -> bool {
-        let ui = self.ui();
-        ui.global::<crate::MusicBar>().get_open() && ui.get_music_bar_shown()
+    /// The song's play page is in front.
+    pub fn music_page_open(&self) -> bool {
+        self.music_loaded()
+            && self.showing_home
+            && self
+                .browse
+                .get(self.active_browse)
+                .is_some_and(|t| matches!(t.layer(), Some(crate::browse::Layer::Song { .. })))
     }
 
     /// Who the player's keys go to (see `keys.rs`).
     pub fn music_keys(&self) -> MusicKeys {
-        if !self.music_loaded() || !self.ui().get_music_bar_shown() || self.overlay_exists() {
+        if !self.music_loaded() || !self.showing_home || self.overlay_exists() {
             MusicKeys::Off
-        } else if self.music_overlay_open() {
-            MusicKeys::Overlay
+        } else if self.music_page_open() {
+            MusicKeys::PlayPage
+        } else if self.mini_player() == Some(super::Mini::Song) {
+            MusicKeys::Mini
         } else {
-            MusicKeys::Page
+            MusicKeys::Off
         }
     }
 
@@ -89,9 +96,9 @@ impl App {
             self.apply(PlayerCommand::Pause);
         }
         self.music_open_current(None);
-        // The bar is under the pages: one comes in front (a window opened for a song has none).
-        if !self.showing_home || self.browse.is_empty() {
-            self.go_home();
+        // The song's play page comes in front (a window opened for a song has no page yet).
+        if let Some(path) = self.music.queue.current().map(Path::to_path_buf) {
+            self.open_song_page(&path);
         }
         self.music.video_was_playing = self.video_playing();
         self.poke();
@@ -221,9 +228,37 @@ impl App {
         self.music.queue = MusicQueue::default();
         self.music.info.clear();
         self.music.changed();
-        if let Some(ui) = self.ui.upgrade() {
-            ui.global::<crate::MusicBar>().set_open(false);
+        if self.play.mini == Some(super::Mini::Song) {
+            self.play.mini = None;
         }
+        self.poke();
+    }
+
+    /// Plays the song again where it was paused (its page came back in front).
+    pub fn music_resume(&mut self) {
+        if let Some(tab) = self.music_tab()
+            && tab.state.paused
+        {
+            tab.apply(PlayerCommand::Play);
+            self.poke();
+        }
+    }
+
+    /// The list the songs go through becomes `songs` (a chip of the play page), named `name`;
+    /// the song playing stays, at its place in the new list (at its top when it is not in it).
+    pub(crate) fn music_relist(&mut self, songs: Vec<SongInfo>, current: &Path, name: &str) {
+        let mut paths: Vec<PathBuf> = songs.iter().map(|s| s.path.clone()).collect();
+        if !paths.iter().any(|p| p == current) {
+            paths.insert(0, current.to_path_buf());
+        }
+        for s in songs {
+            self.music.info.insert(s.path.clone(), s);
+        }
+        let mut q = std::mem::take(&mut self.music.queue);
+        q.name = name.to_owned();
+        self.music.with_rng(|rng| q.replace_list(paths, rng));
+        self.music.queue = q;
+        self.music.changed();
         self.poke();
     }
 

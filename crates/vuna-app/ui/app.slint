@@ -8,7 +8,7 @@ import { Segment } from "seekbar.slint";
 import { SidePanel } from "panel.slint";
 import { VideoView, VideoActions, VideoStage, VideoControls } from "videoview.slint";
 import { NowPlaying } from "nowplaying.slint";
-import { MusicBar, MusicBarView, MusicOverlay } from "musicbar.slint";
+import { PlayPage, MiniPlayer, PlayState } from "playpage.slint";
 import { PanelItem } from "panelrow.slint";
 import { MarkEdit, CommitRules } from "markedit.slint";
 import { MenuItem } from "settings.slint";
@@ -64,6 +64,7 @@ export { Features } from "features.slint";
 export { VideoView, VideoActions } from "videoview.slint";
 export { NowPlaying, LyricsCandidate } from "nowplaying.slint";
 export { MusicBar, MusicRow } from "musicbar.slint";
+export { PlayState } from "playpage.slint";
 import { SavedFrame, SavedFrameNote } from "framesaved.slint";
 import { BlockArea } from "blocker.slint";
 export { SavedFrame, FrameOptions } from "framesaved.slint";
@@ -435,7 +436,7 @@ export component AppWindow inherits Window {
     }
     // The viewer came or went (over the page, or a photo tab and a video tab changing places)
     // with the keyboard on one of the buttons, or the photo editor came over them.
-    property <bool> viewer-over: PhotoState.overlay;
+    property <bool> viewer-over: (PhotoState.overlay && PlayState.mini == 0) || root.play-shown;
     property <bool> photo-front: root.photo-mode;
     property <bool> photo-editor: PhotoEditState.open;
     changed viewer-over => {
@@ -555,7 +556,7 @@ export component AppWindow inherits Window {
     property <bool> video-sidebar-on: root.has-media && root.video-sidebar-open && !root.chrome-hidden;
     // Over a video the sidebar is the expanded one while it is out; kept at the browse setting
     // while it waits, so a switch of tab does not fold or unfold it in view (D-095).
-    property <bool> sidebar-rail: root.has-media && root.video-sidebar-on ? false : root.sidebar-collapsed;
+    property <bool> sidebar-rail: root.has-media && root.video-sidebar-on ? false : root.sidebar-collapsed || root.play-shown;
     // Width of the open sidebar: dragged by its edge anywhere down to the rail's 72px,
     // remembered (settings.json). What its rows show at that width is `sidebar-fit` (0 all, 1
     // without the secondary parts, 2 icons only), stepped with some hysteresis by Rust
@@ -603,10 +604,12 @@ export component AppWindow inherits Window {
     // the toolbar row (D-061), so the picture reaches up to the tabs. With the tabs in the column
     // it is one row of 40px, whatever is in front.
     out property <length> top-inset: root.chrome-hidden ? 0px : titlebar.height;
-    // The music player's bar (musicbar.slint): under every page while a song is loaded, not
-    // under a video or photo tab (whose own bar is there), nor in full screen.
-    out property <bool> music-bar-shown: MusicBar.loaded && !root.has-media && !root.chrome-hidden && !root.pip;
-    out property <length> bar-room: root.music-bar-shown ? MusicBar.height : 0px;
+    // The play page (playpage.slint) is in front: a page of the browse tab's history, over the
+    // page it was opened from, which stays as it was under it. The sidebar folds to its rail
+    // beside it (the page under keeps its own width, so its grid does not move).
+    out property <bool> play-shown: PlayState.page != 0 && !root.has-media;
+    // The mini player, in the bottom-right corner over the pages (not over a video or photo tab).
+    out property <bool> mini-shown: PlayState.mini != 0 && !root.has-media && !root.chrome-hidden && !root.pip;
     // The video editor's band under the video (phase E4): the picture gets shorter by this.
     // Its height is dragged by its top edge and remembered (settings.json), 150 px at least and
     // at most 60% of the window under the title bar, so the picture keeps most of the room.
@@ -617,7 +620,7 @@ export component AppWindow inherits Window {
     out property <length> edit-inset: VideoEditState.open && root.has-media && !root.photo-mode && !root.pip && !root.fullscreen ? clamp(root.edit-band, 150px, root.edit-band-most) : 0px;
 
     // ---- to Rust ----
-    out property <bool> pointer-over-controls: video-controls.hovered || (root.pip && pip-layer.hovered) || VideoView.settings-open || corner-pill.hovered || (root.photo-mode && photo-view.hovered) || (PhotoState.overlay && overlay-view.hovered);
+    out property <bool> pointer-over-controls: video-controls.hovered || (root.pip && pip-layer.hovered) || VideoView.settings-open || corner-pill.hovered || (root.photo-mode && photo-view.hovered) || (PhotoState.overlay && overlay-view.hovered) || (root.play-shown && play-page.hovered);
     out property <bool> scrubbing: video-controls.scrubbing;
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
@@ -897,7 +900,8 @@ export component AppWindow inherits Window {
         x: root.left-shown;
         width: root.width - root.left-shown;
         y: root.top-inset;
-        height: root.height - root.top-inset - root.bar-room;
+        height: root.height - root.top-inset;
+        visible: !root.play-shown;
         page <=> root.home-page;
         scroll-y <=> root.home-scroll;
         restore-y: root.home-restore-y;
@@ -1314,7 +1318,7 @@ export component AppWindow inherits Window {
         // Over a video it sits left of the window until asked for, then slides over the picture.
         x: root.tab-col-shown + root.sidebar-off;
         y: root.top-inset;
-        height: root.height - root.top-inset - (root.has-media ? 0px : root.bar-room);
+        height: root.height - root.top-inset;
         visible: !root.chrome-hidden && (!root.has-media || root.sidebar-off > -self.width - 12px);
         page: root.has-media ? -1 : root.home-page;
         library-photos: root.library-photos;
@@ -1470,17 +1474,29 @@ export component AppWindow inherits Window {
         }
     }
 
-    // ---- the music player: its now-playing view over the page, and its bar under it ----
-    if root.music-bar-shown: MusicOverlay {
-        x: root.tab-col-shown;
+    // ---- the play page, over the page it was opened from, right of the sidebar's rail ----
+    play-page := PlayPage {
+        visible: root.play-shown;
+        x: root.chrome-hidden ? 0px : root.tab-col-shown + 72px;
         y: root.top-inset;
-        width: root.width - root.tab-col-shown;
-        height: root.height - root.top-inset - root.bar-room;
+        width: root.width - self.x;
+        height: root.height - root.top-inset;
+        fullscreen: root.fullscreen;
+        chrome: root.controls-visible;
+        cursor-hidden: root.cursor-hidden;
+        menu(x, y) => {
+            root.menu-over-video = true;
+            root.menu-request("photo", 0, 0, x, y);
+        }
+        video-clicked => {
+            root.video-clicked();
+        }
     }
-    if root.music-bar-shown: MusicBarView {
-        x: root.tab-col-shown;
-        y: root.height - root.bar-room;
-        width: root.width - root.tab-col-shown;
+    // ---- the mini player, in the bottom-right corner of the pages ----
+    if root.mini-shown: MiniPlayer {
+        x: root.width - self.width - 16px;
+        y: root.height - self.height - 16px;
+        cursor-hidden: root.cursor-hidden;
     }
 
     // ---- the photo overlay: the viewer floating over the page in front ----
@@ -1491,7 +1507,7 @@ export component AppWindow inherits Window {
         keys.focus();
     }
     overlay-view := PhotoViewer {
-        visible: PhotoState.overlay;
+        visible: PhotoState.overlay && !PhotoState.overlay-layer;
         x: 0;
         y: root.top-inset;
         width: root.width;
@@ -1500,7 +1516,7 @@ export component AppWindow inherits Window {
         cursor-hidden: root.cursor-hidden;
         fullscreen: root.fullscreen;
         overlay-mode: true;
-        live: PhotoState.overlay;
+        live: PhotoState.overlay && !PhotoState.overlay-layer;
         menu(x, y) => {
             // A menu would not fit in the small window.
             if !root.pip {
@@ -1900,9 +1916,9 @@ export component AppWindow inherits Window {
         left-shown: root.left-shown;
         // The photo viewer's list or info panel at the right takes room from the picture too, so
         // the notes centre on the picture and not on the window.
-        panel-shown: root.panel-shown + (PhotoState.overlay ? overlay-view.panel-width : root.photo-mode ? photo-view.panel-width : 0px);
+        panel-shown: root.panel-shown + (PhotoState.overlay && !PhotoState.overlay-layer ? overlay-view.panel-width : root.photo-mode ? photo-view.panel-width : 0px);
         top-inset: root.top-inset;
-        bottom-inset: root.edit-inset + root.bar-room;
+        bottom-inset: root.edit-inset;
         has-media: root.has-media;
         bezel-icon: root.bezel-icon;
         bezel-text: root.bezel-text;

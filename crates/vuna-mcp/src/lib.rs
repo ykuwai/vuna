@@ -219,6 +219,13 @@ pub trait Host: Send + Sync + 'static {
     ) -> Result<Vec<SongHit>, String> {
         Err("searching music is not available in this build of vuna".into())
     }
+    /// The play page and the mini player (the `play_page_*`, `navigate_back` and
+    /// `mini_player_toggle` tools): the operation by name (`open`, `back`, `mini`, `close_mini`),
+    /// its arguments as the tool checked them, and the answer as JSON. They act on the window
+    /// used last. The default refuses: a host without pages has no play page.
+    fn play_page(&self, _op: &str, _args: serde_json::Value) -> Result<serde_json::Value, String> {
+        Err("the play page is not available in this build of vuna".into())
+    }
     /// One step of the video editor (the `edit_*` tools): the operation by name, its arguments
     /// as the tool checked them, and the answer as JSON. The editor works on the video of the
     /// tab named (the one in front without a name). The default refuses: a build without the

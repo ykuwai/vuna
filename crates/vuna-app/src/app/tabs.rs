@@ -139,7 +139,7 @@ impl App {
 
     /// The entry in front of the browse tab changed by a step or a jump: the page follows it
     /// unless it is the same page (a layer came or went), and a layer opens or closes.
-    fn history_moved(&mut self) {
+    pub(super) fn history_moved(&mut self) {
         let same_page = self
             .browse
             .get(self.active_browse)

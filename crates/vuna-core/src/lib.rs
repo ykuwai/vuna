@@ -27,8 +27,8 @@ pub use records::{
 pub use seek::{Clock, SeekTarget};
 pub use state::{
     AppStatus, AudioStatus, BrowseKind, BrowseTabStatus, Chapter, ListKind, ListStatus, MediaInfo,
-    PhotoStatus, PlayerState, SlideshowStatus, TabHost, TabId, TabStatus, Track, TrackKind,
-    WindowId, WindowStatus,
+    PhotoStatus, PlayItemKind, PlayItemStatus, PlayerState, SlideshowStatus, TabHost, TabId,
+    TabStatus, Track, TrackKind, WindowId, WindowStatus,
 };
 
 /// The environment variable that makes the tests that need ffmpeg or mpv fail where those are

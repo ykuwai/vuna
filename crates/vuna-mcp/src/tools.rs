@@ -9,10 +9,10 @@ use crate::Host;
 use args::{
     AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
     EditOpenArgs, EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditSplitArgs,
-    EditTransitionArgs, MusicSearchArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs, SpeedArgs,
-    SubtitleArgs, TabArgs, VolumeArgs,
+    EditTransitionArgs, MiniArgs, MusicSearchArgs, MuteArgs, OpenArgs, PlayPageOpenArgs,
+    SearchArgs, SeekArgs, SpeedArgs, SubtitleArgs, TabArgs, VolumeArgs,
 };
-use json::{bookmark_json, browse_tab_json, hit_json, song_json, tab_json};
+use json::{bookmark_json, browse_tab_json, hit_json, play_item_json, song_json, tab_json};
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
@@ -24,7 +24,8 @@ pub(crate) const INSTRUCTIONS: &str = "vuna is a local video player on the user'
 These tools control it: play/pause, seek, speed, volume, subtitles and audio tracks, chapters, \
 bookmarks, opening files, searching the user's video library and their music, podcasts and \
 audiobooks (search_music; a song plays in vuna's music player, listed by get_status with kind \
-`audio` and `host` `music`), and the video editor \
+`audio` and `host` `music`), the play page (a video, photo or song opened as the next page of a \
+browse tab: play_page_open, navigate_back, mini_player_toggle), and the video editor \
 (`edit_*`: cut and keep parts, fix the sound, hide parts of the picture, export a new file; \
 start with edit_open and edit_status). Each window can hold several \
 tabs (one video per tab); every tool acts on the active tab unless you pass `tab` (tab ids come \
@@ -110,8 +111,9 @@ impl VunaServer {
         description = "What vuna is showing: for every open video tab, the video (title, path), \
         position and duration (seconds and `12:34` text), paused, speed, volume, mute, the \
         subtitle and audio tracks (available and selected) and the chapters. A video playing over \
-        a page (opened from a viewer's sequence) is listed too, with `host` `overlay`; while it \
-        plays it is the one in front, and commands that name no tab go to it. A tab that shows photos \
+        a page (on the play page of a browse tab, or in the mini player) is listed too, with \
+        `host` `overlay`; while it plays it is the one in front, and commands that name no tab \
+        go to it. A tab that shows photos \
         has kind `photo` and gives the `path`, the `index` and `count` in its folder and the `zoom` \
         in percent. While a slideshow is on, `slideshow` says it is `running` (always true: it has no \
         pause, it is on or off), its `interval_secs`, `shuffle`, `loop`, and the `index` and `count` it is at. \
@@ -126,10 +128,12 @@ impl VunaServer {
         `history`, `favorites`, `duplicates`, `mixes`, `video_edits`, `music`, `folder`, \
         `playlist` or `search`, and the location: the folder path, the playlist id, a mix's key, \
         the search text, or on the music page the album's title or the artist's name, else empty; \
-        a photo floating over the page has its fields in `overlay_photo`, and `selected` counts the \
-        cards picked on it, without saying which). vuna can have several windows: every \
-        tab names its `window`, and `windows` lists them (`active` is the window used last, whose \
-        tab in front gets the commands that name no tab). Tab ids are unique across windows. Pass \
+        a photo on the page has its fields in `overlay_photo`, `play_page` gives the item of the \
+        play page in front of the tab (`kind` `video`, `photo` or `audio`, `path`, `playing`), \
+        and `selected` counts the cards picked on it, without saying which). vuna can have \
+        several windows: every tab names its `window`, and `windows` lists them (`active` is the \
+        window used last, whose tab in front gets the commands that name no tab; `mini_player` \
+        is the item playing small in its corner, as `play_page`). Tab ids are unique across windows. Pass \
         `tab` to get just that video tab.",
         annotations(read_only_hint = true)
     )]
@@ -146,7 +150,13 @@ impl VunaServer {
                 out["windows"] = status
                     .windows
                     .iter()
-                    .map(|w| json!({ "window": w.window, "active": w.active }))
+                    .map(|w| {
+                        let mut out = json!({ "window": w.window, "active": w.active });
+                        if let Some(mini) = &w.mini_player {
+                            out["mini_player"] = play_item_json(mini);
+                        }
+                        out
+                    })
                     .collect();
             }
             if tabs.is_empty() {
@@ -331,7 +341,8 @@ impl VunaServer {
     #[tool(
         description = "Open a local video or audio file in vuna. A video replaces the video in the \
         tab; a song, a podcast or an audiobook plays in the music player (the songs of its folder \
-        follow it), with a page in front. By default playback resumes where the user left off (a \
+        follow it), on its play page. To open a video or a photo on the play page of a browse \
+        tab instead of a tab of its own, use play_page_open. By default playback resumes where the user left off (a \
         song starts at the beginning; a podcast or an audiobook resumes); pass `start` to choose \
         the time.",
         annotations(destructive_hint = false, open_world_hint = false)
@@ -358,6 +369,74 @@ impl VunaServer {
                 start,
             };
             self.apply(args.tab, vec![cmd]).await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Open a video, a photo or a song on the play page: the next page of the \
+        browse tab in front of the window used last, as a click on its card does (the player \
+        with the title, the info, the chapters or the lyrics, and what plays next). Back \
+        (navigate_back) returns to the page it was opened from and pauses it; Forward comes \
+        back to it.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn play_page_open(
+        &self,
+        Parameters(args): Parameters<PlayPageOpenArgs>,
+    ) -> CallToolResult {
+        reply(async {
+            if args.path.trim().is_empty() {
+                return Err("path must not be empty".to_owned());
+            }
+            let start = match args.start.as_deref() {
+                None => None,
+                Some(s) => match s.parse::<SeekTarget>().map_err(|e| format!("{e}"))? {
+                    SeekTarget::Absolute(t) => Some(t),
+                    _ => {
+                        return Err(format!(
+                            "start must be a time from the beginning, got {s:?}"
+                        ));
+                    }
+                },
+            };
+            let body = json!({ "path": args.path, "start": start });
+            self.host_call(move |host| host.play_page("open", body))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Back on the browse tab in front of the window used last, as the Back \
+        button: from a play page to the page it was opened from (what played there pauses), or \
+        to the page before.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn navigate_back(&self) -> CallToolResult {
+        reply(async {
+            self.host_call(|host| host.play_page("back", json!({})))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The I key: the play page in front goes into the mini player in the \
+        bottom-right corner, where it keeps playing while the user browses (the tab goes back \
+        to the page it was opened from); with the mini player up, its play page comes back. \
+        Pass `close: true` to close the mini player instead (what it plays stops).",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn mini_player_toggle(&self, Parameters(args): Parameters<MiniArgs>) -> CallToolResult {
+        let op = if args.close.unwrap_or(false) {
+            "close_mini"
+        } else {
+            "mini"
+        };
+        reply(async {
+            self.host_call(move |host| host.play_page(op, json!({})))
+                .await?
         })
         .await
     }

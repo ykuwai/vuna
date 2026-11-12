@@ -30,6 +30,7 @@ mod mixes;
 mod moves;
 mod music_player;
 pub use music_player::MusicKeys;
+pub use play_page::{Mini, wire as wire_play_page};
 pub(crate) mod notify;
 mod open;
 mod overlay_video;
@@ -43,6 +44,7 @@ mod photo_panel;
 mod photo_view;
 mod photos;
 mod pip;
+mod play_page;
 mod playlists;
 mod queue;
 mod rename;
@@ -185,6 +187,8 @@ pub struct App {
     pub(crate) now_playing: crate::music::nowplaying::NowPlayingState,
     /// The app-wide music player (D-083, `app/music_player.rs`).
     pub(crate) music: crate::music::player::MusicPlayer,
+    /// The play page and the mini player (`app/play_page.rs`).
+    pub(crate) play: play_page::PlayPage,
     /// The Music page's lists, covers and choices (D-083).
     pub(crate) music_page: crate::music::page::PageState,
     /// The hold the ring beside the end hint last swept for, and the counter the window sees.
@@ -443,6 +447,7 @@ impl App {
             play_hold_ups: None,
             play_hold_timer: slint::Timer::default(),
             previous_memo: Default::default(),
+            play: Default::default(),
             now_playing: Default::default(),
             music: Default::default(),
             music_page: Default::default(),
@@ -770,6 +775,7 @@ impl App {
         self.music_hunt_sync();
         crate::music::nowplaying::sync(self);
         crate::music::bar::sync(self);
+        self.play_page_sync();
         crate::music::page::sync(self);
         self.sync_dupes();
         // A row playing highlights may be out of sight, or show another video once Home or the
@@ -986,11 +992,25 @@ impl App {
                     active,
                     kind,
                     location,
-                    overlay_photo: if active { self.overlay_status() } else { None },
+                    overlay_photo: if active && !self.video_layer_open() {
+                        self.overlay_status()
+                    } else {
+                        None
+                    },
                     selected: if active { self.selection_count() } else { 0 },
+                    play_page: if active {
+                        self.play_page_status()
+                    } else {
+                        None
+                    },
                 })
                 .collect(),
-            windows: Vec::new(),
+            // Only this window's own facts: the board fills in which one is active.
+            windows: vec![vuna_core::WindowStatus {
+                window: self.window,
+                active: false,
+                mini_player: self.mini_player_status(),
+            }],
         };
         self.status_board.locked().publish(self.window, status);
     }

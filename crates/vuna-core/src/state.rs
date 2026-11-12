@@ -127,6 +127,27 @@ pub struct WindowStatus {
     pub window: WindowId,
     /// The most recently used window: commands without a tab go to its tab in front.
     pub active: bool,
+    /// What plays small in the window's corner while the user browses (the I key on a play page).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mini_player: Option<PlayItemStatus>,
+}
+
+/// The kind of item a play page or the mini player shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayItemKind {
+    Video,
+    Photo,
+    Audio,
+}
+
+/// The item of a play page, or of the mini player.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayItemStatus {
+    pub kind: PlayItemKind,
+    pub path: std::path::PathBuf,
+    /// It moves on now (a video or a song that is not paused, a slideshow that runs).
+    pub playing: bool,
 }
 
 /// The page a browse tab shows. Serialized as the lower-case name (`home`, `library`, ...), which
@@ -199,6 +220,10 @@ pub struct BrowseTabStatus {
     /// How many cards are picked on the page (several selected at once); never which ones.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub selected: usize,
+    /// The play page in front of this tab (a video, a photo or a song opened as the tab's next
+    /// page), when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_page: Option<PlayItemStatus>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -375,6 +400,7 @@ mod tests {
             location: "/p".into(),
             overlay_photo: None,
             selected: 0,
+            play_page: None,
         };
         let plain = serde_json::to_value(&tab).unwrap();
         assert!(plain.get("overlay_photo").is_none());

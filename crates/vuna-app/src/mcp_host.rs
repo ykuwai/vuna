@@ -29,6 +29,12 @@ pub enum Request {
         Option<String>,
         Sender<Result<Bookmark, String>>,
     ),
+    /// The play page and the mini player: the operation, its arguments, and the answer as JSON.
+    PlayPage(
+        String,
+        serde_json::Value,
+        Sender<Result<serde_json::Value, String>>,
+    ),
     /// A step of the video editor: the operation, its arguments, and the answer as JSON.
     Edit(
         Option<TabId>,
@@ -46,6 +52,7 @@ impl Request {
             | Request::Bookmarks(tab, _)
             | Request::AddBookmark(tab, ..)
             | Request::Edit(tab, ..) => *tab,
+            Request::PlayPage(..) => None,
         }
     }
 
@@ -56,6 +63,7 @@ impl Request {
             Request::Bookmarks(_, tx) => drop(tx.send(Err(why.into()))),
             Request::AddBookmark(.., tx) => drop(tx.send(Err(why.into()))),
             Request::Edit(.., tx) => drop(tx.send(Err(why.into()))),
+            Request::PlayPage(.., tx) => drop(tx.send(Err(why.into()))),
         }
     }
 }
@@ -118,6 +126,7 @@ impl StatusBoard {
             out.windows.push(WindowStatus {
                 window: *window,
                 active: here,
+                mini_player: status.windows.first().and_then(|w| w.mini_player.clone()),
             });
         }
         out
@@ -204,6 +213,10 @@ impl Host for AppHost {
         args: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         self.call(|tx| Request::Edit(tab, op.to_string(), args, tx))
+    }
+
+    fn play_page(&self, op: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+        self.call(|tx| Request::PlayPage(op.to_string(), args, tx))
     }
 
     fn search(
@@ -315,6 +328,10 @@ pub fn run(app: &mut App, request: Request) {
         }
         Request::Edit(tab, op, args, tx) => {
             let result = crate::edit_host::mcp_edit(app, tab, &op, &args);
+            answer_change(app, tx, result)
+        }
+        Request::PlayPage(op, args, tx) => {
+            let result = app.mcp_play_page(&op, &args);
             answer_change(app, tx, result)
         }
     }
@@ -615,6 +632,7 @@ mod tests {
                 location: String::new(),
                 overlay_photo: None,
                 selected: 0,
+                play_page: None,
             }],
             windows: Vec::new(),
         }

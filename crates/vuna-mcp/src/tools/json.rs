@@ -4,8 +4,8 @@ use crate::{SearchHit, SongHit};
 use serde::Serialize;
 use serde_json::{Value, json};
 use vuna_core::{
-    Bookmark, BrowseTabStatus, Chapter, Clock, MediaId, PhotoStatus, TabHost, TabStatus, Track,
-    TrackKind,
+    Bookmark, BrowseTabStatus, Chapter, Clock, MediaId, PhotoStatus, PlayItemKind, PlayItemStatus,
+    TabHost, TabStatus, Track, TrackKind,
 };
 
 /// Seconds rounded to milliseconds, so the JSON stays short.
@@ -137,7 +137,23 @@ pub(super) fn browse_tab_json(b: &BrowseTabStatus) -> Value {
     if let Some(photo) = &b.overlay_photo {
         tab["overlay_photo"] = photo_json(photo);
     }
+    if let Some(item) = &b.play_page {
+        tab["play_page"] = play_item_json(item);
+    }
     tab
+}
+
+/// The item of a play page or of the mini player.
+pub(super) fn play_item_json(p: &PlayItemStatus) -> Value {
+    json!({
+        "kind": match p.kind {
+            PlayItemKind::Video => "video",
+            PlayItemKind::Photo => "photo",
+            PlayItemKind::Audio => "audio",
+        },
+        "path": p.path.display().to_string(),
+        "playing": p.playing,
+    })
 }
 
 pub(super) fn bookmark_json(b: &Bookmark) -> Value {
@@ -267,6 +283,7 @@ mod tests {
             kind: BrowseKind::Folder,
             location: "/pics".into(),
             selected: 0,
+            play_page: None,
             overlay_photo: Some(PhotoStatus {
                 path: "/pics/a.jpg".into(),
                 index: 0,

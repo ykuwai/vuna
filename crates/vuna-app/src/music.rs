@@ -23,5 +23,6 @@ pub mod order;
 pub mod page;
 pub mod player;
 pub mod queue;
+pub mod rowcovers;
 pub mod scan;
 pub mod track;

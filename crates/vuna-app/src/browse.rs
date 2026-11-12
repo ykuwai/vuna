@@ -43,13 +43,16 @@ pub enum Layer {
         /// folder, which is named for itself.
         name: String,
     },
+    /// The play page of a song: the music player's song `path` (it follows the player as the
+    /// songs go on, in place, so Back leaves the page and not each song).
+    Song { path: PathBuf },
 }
 
 impl Layer {
     /// The file the layer shows, for the list under Back and for the window's title.
     pub fn path(&self) -> &Path {
         match self {
-            Layer::Viewer { path, .. } => path,
+            Layer::Viewer { path, .. } | Layer::Song { path } => path,
         }
     }
 }
@@ -170,6 +173,26 @@ impl BrowseTab {
             self.push_layer(next);
         }
         true
+    }
+
+    /// The music player went on to `path`: the song layer in front names it, in place (no entry of
+    /// its own). False when the entry has no song layer or already names `path`.
+    pub fn follow_song(&mut self, path: &Path) -> bool {
+        match self.history[self.at].layer.as_mut() {
+            Some(Layer::Song { path: p }) if p != path => {
+                *p = path.to_path_buf();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The entry after the one showing has `layer` over the same page: Forward would show it.
+    pub fn layer_ahead(&self) -> Option<&Layer> {
+        let next = self.history.get(self.at + 1)?;
+        (next.page == self.history[self.at].page)
+            .then_some(next.layer.as_ref())
+            .flatten()
     }
 
     /// Steps back out of the layers to the entry that shows the page alone (Esc, the close

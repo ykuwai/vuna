@@ -81,14 +81,28 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     let ctx = context(app, text, ctrl, shift, alt, meta);
     let class =
         keymap::with(|map| keymap::classify(map, text, ctrl, shift, alt, meta, &ctx, palette_open));
-    // The music player's view is open: the player's keys are the music's (D-083).
-    let music = app.music_keys();
-    if music == MusicKeys::Overlay
-        && !palette_open
-        && let Some(action) = music_action(text, ctrl, shift, alt, meta)
+    // I on the play page keeps what plays in the mini player; on a page with the mini player it
+    // brings the play page back. (A fixed key for now, as Enter on a card.)
+    if !palette_open
+        && is_mini_key(text, ctrl, shift, alt, meta)
+        && !app.video_editing()
+        && (app.play_page_shown() || (app.mini_player().is_some() && ctx.showing_home))
+        && app.toggle_mini_player()
     {
-        music_perform(app, action);
         return true;
+    }
+    // The song's play page is in front: the player's keys are the music's (D-083), and F is
+    // full screen as on a video.
+    let music = app.music_keys();
+    if music == MusicKeys::PlayPage && !palette_open {
+        if class == Class::Act(Action::Fullscreen) {
+            app.toggle_fullscreen();
+            return true;
+        }
+        if let Some(action) = music_action(text, ctrl, shift, alt, meta) {
+            music_perform(app, action);
+            return true;
+        }
     }
     match class {
         Class::Swallow => true,
@@ -168,9 +182,9 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             {
                 return true;
             }
-            // A page with the music's bar under it: a key the page has no use for is the
+            // A page with the song in the mini player: a key the page has no use for is the
             // music's (Space, Left and Right while no card has the focus).
-            if music == MusicKeys::Page
+            if music == MusicKeys::Mini
                 && page_lets_go(app, class)
                 && let Some(action) = music_action(text, ctrl, shift, alt, meta)
             {
@@ -361,6 +375,11 @@ fn is_rename_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> 
 }
 
 /// Tab or Shift+Tab.
+/// I with no modifier: the mini player's key.
+fn is_mini_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
+    !ctrl && !alt && !meta && !shift && text == "i"
+}
+
 fn is_tab(text: &str, shift: bool) -> bool {
     keymap::KeyChord::from_event(text, false, shift, false, false, false)
         .is_some_and(|c| c.key == keymap::Key::Tab && !c.mods.cmd && !c.mods.alt)
@@ -428,12 +447,12 @@ fn context(app: &App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool
 /// for the key path, which looks for a folder above only when the key could go there.
 pub fn ctx_of(app: &App) -> Ctx {
     ctx_from(Front {
-        overlay_video: app.overlay_video_live(),
+        overlay_video: app.overlay_video_live() && !app.overlay_mini(),
         tab_video: app.has_media(),
         viewer: app.viewer_front(),
         // An overlay is over the page: the page's own keys wait.
-        page: app.showing_home && !app.overlay_exists() && !app.music_overlay_open(),
-        layer: app.video_layer_open(),
+        page: app.showing_home && !app.overlay_exists() && !app.music_page_open(),
+        layer: app.video_layer_open() || app.music_page_open(),
         editing: app.video_editing(),
     })
 }
@@ -820,9 +839,13 @@ fn escape(app: &mut App) -> bool {
             Escape::CloseTab => app.close_front_tab(),
             Escape::Pass => unreachable!("viewer_escape filters Pass"),
         }
-    } else if app.music_overlay_open() && !over_video {
-        // The music's now-playing view goes back to its bar.
-        ui.global::<crate::MusicBar>().set_open(false);
+    } else if app.music_page_open() && !over_video {
+        // The song's play page: full screen goes first, then the page (as Back).
+        if crate::app::chrome_fullscreen(&ui) {
+            app.toggle_fullscreen();
+        } else {
+            app.history_step(false);
+        }
     } else if ui.global::<crate::VideoView>().get_settings_open() && over_video {
         ui.global::<crate::VideoView>().set_settings_open(false);
     } else if over_video && app.video_edit_escape() {
