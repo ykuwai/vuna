@@ -23,7 +23,8 @@ pub fn install() -> Result<()> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .context("neither XDG_DATA_HOME nor HOME is set")?;
 
-    for size in ["16", "32", "64", "128", "256", "512"] {
+    // The icon without a plate, as the dock and the panel show it.
+    for size in ["16", "24", "32", "48", "64", "128", "256", "512"] {
         let src = root
             .join("assets")
             .join("logo")

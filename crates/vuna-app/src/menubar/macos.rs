@@ -59,14 +59,15 @@ thread_local! {
 }
 
 /// The Dock shows the icon of the .app bundle; a bare binary (`cargo run`, `target/`) has none and
-/// would get the generic one. Setting it here covers both.
+/// would get the generic one. Setting it here covers both; it is the bundle's icon (the mark on its
+/// white plate, with Apple's margin), so it is as large as the other icons in the Dock.
 fn set_dock_icon() {
     use objc2_app_kit::NSImage;
     use objc2_foundation::NSData;
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    let png = include_bytes!("../../../../assets/logo/vuna-1024.png");
+    let png = include_bytes!("../../../../assets/logo/app/macos/icon-1024.png");
     let data = NSData::with_bytes(png);
     let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
         tracing::warn!("dock icon: the logo could not be decoded");
