@@ -451,6 +451,10 @@ impl App {
                     continue;
                 }
             };
+            // Found by the lookup a search began with: no candidates come for that search.
+            if let Some(search) = &done.for_search {
+                self.music_search_answered(done.tab, &done.path, search);
+            }
             let Some(tab) = self.video_by_id_mut(done.tab) else {
                 continue;
             };
