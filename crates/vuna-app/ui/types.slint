@@ -12,7 +12,8 @@ export struct RecentItem {
     duration: string, // "12:34"
     dimmed: bool,     // marked "not interested" (D-034): faded until pointed at
     copies: int,      // 2 or more: the same file is in that many places (D-069)
-    kind: int,        // 0 a video, 1 a photo (D-112)
+    kind: int,        // 0 a video, 1 a photo (D-112), 2 a song or spoken audio (D-083)
+    spoken: bool,     // a song card that is spoken audio (a podcast, an audiobook): its icon says so
     path: string,     // the file, which tells a card being renamed in place from the others
     badge: string,    // a photo's format where it is worth saying: "GIF", "HEIC"
     ext: string,      // a photo's extension, shown on the tile while it has no picture

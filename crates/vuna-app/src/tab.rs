@@ -112,6 +112,11 @@ pub struct Tab {
     pub cast: crate::cast::Hook,
     /// How the picture is zoomed (the wheel, see `App::video_wheel`): the zoom and the move of it.
     pub view_zoom: std::cell::Cell<(f64, f64, f64)>,
+    /// What the song or spoken audio this tab plays says of itself (D-083), once the open has
+    /// read it. Whether the tab plays audio at all is [`Tab::is_audio`], known from the start.
+    pub audio: Option<Box<crate::music::track::Track>>,
+    /// Whether `path` is music or spoken audio, decided once per path (see [`Tab::is_audio`]).
+    audio_kind: std::cell::RefCell<Option<(PathBuf, bool)>>,
 }
 
 impl Drop for Tab {
@@ -306,6 +311,39 @@ impl Tab {
             failure: None,
             cast: Default::default(),
             view_zoom: std::cell::Cell::new((1.0, 0.0, 0.0)),
+            audio: None,
+            audio_kind: std::cell::RefCell::new(None),
+        }
+    }
+
+    /// The tab plays music or spoken audio (D-083): it shows the now-playing view and not a
+    /// picture. Decided by the file's kind, never by mpv's tracks (it calls a cover a video).
+    ///
+    /// Asked at every sync of the window, so the kind is worked out once per path (the open
+    /// does it, see `App::start_open_in`) and kept: telling a `.mod` file's kind reads its first
+    /// bytes. A rename to another extension is a new path, worked out again.
+    pub fn is_audio(&self) -> bool {
+        if self.photo.is_some() {
+            return false;
+        }
+        let Some(path) = self.path.as_deref() else {
+            return false;
+        };
+        if let Some((known, audio)) = self.audio_kind.borrow().as_ref()
+            && known == path
+        {
+            return *audio;
+        }
+        let audio = crate::folder::MediaKind::of(path) == Some(crate::folder::MediaKind::Audio);
+        self.audio_kind.replace(Some((path.to_path_buf(), audio)));
+        audio
+    }
+
+    /// Tells the player whether the files it loads from now on are audio for the now-playing
+    /// view (see `Player::set_audio_view`). Call before every load.
+    pub fn sync_audio_view(&self) {
+        if let Some(p) = &self.player {
+            p.set_audio_view(self.is_audio());
         }
     }
 
@@ -661,6 +699,7 @@ impl Tab {
         self.queued.borrow_mut().clear();
         self.failure = None;
         self.source_gone = None;
+        self.audio = None;
     }
 
     /// The video reached its end just now and nothing has dealt with it yet (autoplay and the

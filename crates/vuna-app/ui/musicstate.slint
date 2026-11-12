@@ -1,0 +1,100 @@
+// What the Music page shares with Rust (src/music/page.rs): the rows of its views and what the
+// user does with them. Kept apart from the page (musicpage.slint) so the page's harness and the
+// window can fill it alike.
+
+// A song as a row of a list.
+export struct MusicSong {
+    title: string,
+    artist: string,
+    album: string,
+    length: string,       // 3:45, empty when unknown
+    track: string,        // its number on the album (the album's list), else empty
+    hue: float,           // the colour of its album's generated picture, for the little square
+}
+
+// An album as a card, or as the header of its page.
+export struct MusicAlbum {
+    title: string,
+    artist: string,       // empty when the tags name nobody
+    year: int,            // 0 when unknown
+    songs: int,
+    minutes: int,         // the whole album, rounded
+    has-cover: bool,
+    cover: image,
+    // The generated picture of an album without a cover (see MusicVisual).
+    hue: float,
+    hue2: float,
+    energy: float,
+    seed: int,
+    style: int,
+}
+
+export struct MusicArtist {
+    name: string,         // empty for the songs whose tags name nobody
+    initial: string,      // what its round tile shows
+    albums: int,
+    songs: int,
+    hue: float,
+}
+
+// A podcast episode or an audiobook, and how far it was heard.
+export struct MusicSpoken {
+    title: string,
+    detail: string,       // the show or the author, and the album
+    length: string,
+    progress: float,      // 0..1
+    left-minutes: int,    // what is left, when started
+    started: bool,        // started and not finished: "Continue"
+    finished: bool,       // heard to the end: "Played"
+    hue: float,
+}
+
+export global MusicState {
+    // The library is being read (the first time, or after the scan found more).
+    in property <bool> loading;
+    // Nothing was found at all: the page explains where music comes from.
+    in property <bool> empty;
+    // The view in front: 0 songs, 1 albums, 2 artists, 3 podcasts and audiobooks.
+    in property <int> view;
+    callback set-view(int);
+    // The order of the songs: 0 title, 1 artist, 2 album, 3 recently added.
+    in property <int> sort;
+    callback set-sort(int);
+    // What the filter field holds; every word must be in the title, artist or album.
+    in property <string> filter;
+    callback set-filter(string);
+    // How many each view has in all, before the filter.
+    in property <int> song-total;
+    in property <int> album-total;
+    in property <int> artist-total;
+    in property <int> spoken-total;
+    in property <[MusicSong]> songs;
+    in property <[MusicAlbum]> albums;
+    in property <[MusicArtist]> artists;
+    in property <[MusicSpoken]> spoken;
+    // A page of one album (1) or one artist (2), else 0.
+    in property <int> detail;
+    // The album of an album's page.
+    in property <MusicAlbum> album;
+    // The album of an album's page is not in the library (any more): the page says so.
+    in property <bool> album-missing;
+    // The artist of an artist's page.
+    in property <MusicArtist> artist;
+    // The songs of that page, and the albums of an artist.
+    in property <[MusicSong]> detail-songs;
+    in property <[MusicAlbum]> detail-albums;
+    // Plays row `index` of a list of songs (0 the Songs view, 1 the songs of the page of an
+    // album or artist); the rest of that list follows it.
+    callback play(int, int);
+    // Opens the album `index` of a list of albums (0 the Albums view, 1 an artist's albums).
+    callback open-album(int, int);
+    // The play button over an album's card: the whole album, from its first song.
+    callback play-album(int, int);
+    callback open-artist(int);
+    // The Play and Shuffle buttons of an album's or artist's page.
+    callback play-detail(bool);
+    callback play-spoken(int);
+    // The cards of a list of albums in view (0 the Albums view, 1 an artist's albums), from the
+    // first to the one after the last: their covers are read.
+    callback albums-seen(int, int, int);
+}

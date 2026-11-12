@@ -125,6 +125,7 @@ impl Keymap {
         }
         k.extra = top;
         k.drop_redundant();
+        k.keep_users_keys_from_new_actions();
         k.rebuild();
         Ok(k)
     }
@@ -153,6 +154,45 @@ impl Keymap {
         let mut text = serde_json::to_string_pretty(&Value::Object(top)).unwrap_or_default();
         text.push('\n');
         text
+    }
+
+    /// A key the user gave an action of their own before a newer vuna gave it to a new action by
+    /// default (I: the photo's info, now the mini player's) stays the user's: the new action
+    /// does without it until the user gives it one.
+    fn keep_users_keys_from_new_actions(&mut self) {
+        let mac = self.mac;
+        for new in [Action::MiniPlayer] {
+            if self.overrides.contains_key(new.as_str()) {
+                continue;
+            }
+            let taken: Vec<KeyChord> = self
+                .overrides
+                .iter()
+                .filter_map(|(id, slot)| match (id.parse::<Action>(), slot) {
+                    (Ok(a), Slot::List { chords, .. })
+                        if a != new && a.scope().overlaps(new.scope()) =>
+                    {
+                        Some(chords.clone())
+                    }
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            let defaults = new.defaults(mac);
+            if defaults.iter().any(|c| taken.contains(c)) {
+                let kept: Vec<KeyChord> = defaults
+                    .into_iter()
+                    .filter(|c| !taken.contains(c))
+                    .collect();
+                self.overrides.insert(
+                    new.as_str().to_owned(),
+                    Slot::List {
+                        chords: kept,
+                        junk: Vec::new(),
+                    },
+                );
+            }
+        }
     }
 
     /// Overrides that say what the defaults already say are not kept.
@@ -393,6 +433,18 @@ mod tests {
         Keymap::new(false)
     }
 
+    #[test]
+    fn a_key_the_user_gave_another_action_is_not_taken_by_a_new_default() {
+        // A settings file from before the mini player gave I to the photo's info.
+        let k =
+            Keymap::from_json(r#"{"version":1,"bindings":{"photo-info":["I"]}}"#, false).unwrap();
+        assert_eq!(k.chords(Action::PhotoInfo), &[chord("I")]);
+        assert!(k.chords(Action::MiniPlayer).is_empty());
+        // Without that, I is the mini player's.
+        let plain = Keymap::from_json(r#"{"version":1,"bindings":{}}"#, false).unwrap();
+        assert_eq!(plain.chords(Action::MiniPlayer), &[chord("I")]);
+    }
+
     const PLAYING: Ctx = Ctx {
         has_media: true,
         photo: false,
@@ -401,6 +453,7 @@ mod tests {
         page_history: false,
         folder_up: false,
         editing: false,
+        play: false,
     };
     const PAGE: Ctx = Ctx {
         has_media: false,
@@ -410,6 +463,7 @@ mod tests {
         page_history: true,
         folder_up: false,
         editing: false,
+        play: false,
     };
 
     #[test]

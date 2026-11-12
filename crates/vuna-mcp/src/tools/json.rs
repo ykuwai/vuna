@@ -1,11 +1,12 @@
 //! The JSON the tools answer with.
 
-use crate::SearchHit;
+use crate::{SearchHit, SongHit, TagInfo, TaggedHit};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::path::Path;
 use vuna_core::{
-    Bookmark, BrowseTabStatus, Chapter, Clock, MediaId, PhotoStatus, TabHost, TabStatus, Track,
-    TrackKind,
+    Bookmark, BrowseTabStatus, Chapter, Clock, MediaId, PhotoStatus, PlayItemKind, PlayItemStatus,
+    TabHost, TabStatus, Track, TrackKind,
 };
 
 /// Seconds rounded to milliseconds, so the JSON stays short.
@@ -90,9 +91,23 @@ pub(super) fn tab_json(tab: &TabStatus) -> Value {
         "subtitle_tracks": tracks(TrackKind::Subtitle),
         "chapters": s.chapters.iter().map(chapter_json).collect::<Vec<_>>(),
     });
+    // Music or spoken audio (D-083): the same fields, the kind, and what the tags say.
+    if let Some(audio) = &tab.audio {
+        video["kind"] = json!("audio");
+        if let Some(artist) = &audio.artist {
+            video["artist"] = json!(artist);
+        }
+        if let Some(album) = &audio.album {
+            video["album"] = json!(album);
+        }
+        video["spoken"] = json!(audio.spoken);
+    }
     // A video playing over a page is no tab of the strip; its id still names it for commands.
-    if tab.host == TabHost::Overlay {
-        video["host"] = json!("overlay");
+    match tab.host {
+        TabHost::Overlay => video["host"] = json!("overlay"),
+        // The music player is no tab of the strip either; its id names it for commands.
+        TabHost::Music => video["host"] = json!("music"),
+        TabHost::Strip => {}
     }
     // What next / previous and autoplay follow, when the tab was started from a list.
     if let Some(list) = &tab.list {
@@ -123,7 +138,23 @@ pub(super) fn browse_tab_json(b: &BrowseTabStatus) -> Value {
     if let Some(photo) = &b.overlay_photo {
         tab["overlay_photo"] = photo_json(photo);
     }
+    if let Some(item) = &b.play_page {
+        tab["play_page"] = play_item_json(item);
+    }
     tab
+}
+
+/// The item of a play page or of the mini player.
+pub(super) fn play_item_json(p: &PlayItemStatus) -> Value {
+    json!({
+        "kind": match p.kind {
+            PlayItemKind::Video => "video",
+            PlayItemKind::Photo => "photo",
+            PlayItemKind::Audio => "audio",
+        },
+        "path": p.path.display().to_string(),
+        "playing": p.playing,
+    })
 }
 
 pub(super) fn bookmark_json(b: &Bookmark) -> Value {
@@ -147,6 +178,45 @@ pub(super) fn hit_json(h: &SearchHit) -> Value {
     })
 }
 
+pub(super) fn song_json(h: &SongHit) -> Value {
+    let mut out = json!({
+        "path": h.path.display().to_string(),
+        "title": h.title,
+        "spoken": h.spoken,
+        "duration": h.duration.map(secs),
+        "duration_text": h.duration.map(|d| Clock(d).to_string()),
+    });
+    if let Some(artist) = &h.artist {
+        out["artist"] = json!(artist);
+    }
+    if let Some(album) = &h.album {
+        out["album"] = json!(album);
+    }
+    out
+}
+
+pub(super) fn tag_json(t: &TagInfo) -> Value {
+    json!({ "name": t.name, "count": t.count })
+}
+
+/// The answer of the tools that read or change the tags of a file.
+pub(super) fn file_tags_json(path: &Path, tags: &[TagInfo]) -> Value {
+    json!({
+        "path": path.display().to_string(),
+        "tags": tags.iter().map(tag_json).collect::<Vec<_>>(),
+    })
+}
+
+pub(super) fn tagged_json(h: &TaggedHit) -> Value {
+    json!({
+        "path": h.path.display().to_string(),
+        "title": h.title,
+        "kind": h.kind.as_str(),
+        "duration": h.duration.map(secs),
+        "duration_text": h.duration.map(|d| Clock(d).to_string()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +237,7 @@ mod tests {
                 video: false,
                 slideshow: None,
             }),
+            audio: None,
             list: None,
             host: vuna_core::TabHost::Strip,
         };
@@ -235,6 +306,7 @@ mod tests {
             kind: BrowseKind::Folder,
             location: "/pics".into(),
             selected: 0,
+            play_page: None,
             overlay_photo: Some(PhotoStatus {
                 path: "/pics/a.jpg".into(),
                 index: 0,
@@ -263,6 +335,33 @@ mod tests {
     }
 
     #[test]
+    fn an_audio_tab_says_so_with_its_artist_and_album() {
+        let mut tab = TabStatus {
+            tab: 3,
+            window: 1,
+            active: true,
+            state: PlayerState::default(),
+            photo: None,
+            audio: Some(vuna_core::AudioStatus {
+                artist: Some("Band".into()),
+                album: None,
+                spoken: false,
+            }),
+            list: None,
+            host: TabHost::Strip,
+        };
+        let json = tab_json(&tab);
+        assert_eq!(json["kind"], "audio");
+        assert_eq!(json["artist"], "Band");
+        assert!(json.get("album").is_none());
+        assert_eq!(json["spoken"], false);
+        assert!(json.get("position").is_some(), "the player's fields stay");
+        tab.audio = None;
+        assert_eq!(tab_json(&tab)["kind"], "video");
+        assert!(tab_json(&tab).get("artist").is_none());
+    }
+
+    #[test]
     fn a_video_over_a_page_says_where_it_plays() {
         let mut tab = TabStatus {
             tab: 9,
@@ -270,6 +369,7 @@ mod tests {
             active: true,
             state: PlayerState::default(),
             photo: None,
+            audio: None,
             list: None,
             host: TabHost::Strip,
         };
@@ -282,6 +382,29 @@ mod tests {
     }
 
     #[test]
+    fn the_music_player_says_it_is_one() {
+        let tab = TabStatus {
+            tab: 4,
+            window: 1,
+            active: true,
+            state: PlayerState::default(),
+            photo: None,
+            audio: Some(vuna_core::AudioStatus {
+                artist: Some("Artist".into()),
+                album: None,
+                spoken: false,
+            }),
+            list: None,
+            host: TabHost::Music,
+        };
+        let json = tab_json(&tab);
+        assert_eq!(json["host"], "music");
+        assert_eq!(json["kind"], "audio");
+        assert_eq!(json["artist"], "Artist");
+        assert_eq!(json["tab"], 4);
+    }
+
+    #[test]
     fn a_video_tab_started_from_a_search_names_it() {
         use vuna_core::{ListKind, ListStatus};
         let mut tab = TabStatus {
@@ -290,6 +413,7 @@ mod tests {
             active: true,
             state: PlayerState::default(),
             photo: None,
+            audio: None,
             list: None,
             host: vuna_core::TabHost::Strip,
         };

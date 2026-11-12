@@ -157,12 +157,20 @@ impl App {
     /// queued after it. Subtitle files join the visible video.
     pub fn open_many(&mut self, paths: &[PathBuf]) {
         let mut videos = Vec::new();
+        let mut songs = Vec::new();
         for p in paths {
             if super::has_extension(p, super::SUBTITLE_EXTENSIONS) {
                 self.open(p);
+            } else if super::is_audio_path(p) {
+                songs.push(p.clone());
             } else {
                 videos.push(p.clone());
             }
+        }
+        // Songs play in the music player, one after the other (D-083).
+        if let Some(first) = songs.first() {
+            let name = crate::folder::file_name(first.parent().unwrap_or(first));
+            self.music_play_list(&songs, first, &name);
         }
         let Some((first, rest)) = videos.split_first() else {
             return;

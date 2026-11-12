@@ -5,8 +5,8 @@
 //! Three things stay outside the keymap, in this order: the command palette keeps the keyboard
 //! while it is open, Esc closes the frontmost layer, and the duplicates page has its own keys.
 
-use crate::app::App;
 use crate::app::scroll::ScrollKind;
+use crate::app::{App, MusicKeys};
 use crate::edit_host::EditKey;
 use crate::feedback::{Feedback, Input};
 use crate::keymap::{self, Action, Class, Ctx, Scope};
@@ -81,6 +81,19 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     let ctx = context(app, text, ctrl, shift, alt, meta);
     let class =
         keymap::with(|map| keymap::classify(map, text, ctrl, shift, alt, meta, &ctx, palette_open));
+    // The song's play page is in front: the player's keys are the music's (D-083), and F is
+    // full screen as on a video.
+    let music = app.music_keys();
+    if music == MusicKeys::PlayPage && !palette_open {
+        if class == Class::Act(Action::Fullscreen) {
+            app.toggle_fullscreen();
+            return true;
+        }
+        if let Some(action) = music_action(text, ctrl, shift, alt, meta) {
+            music_perform(app, action);
+            return true;
+        }
+    }
     match class {
         Class::Swallow => true,
         Class::Escape => {
@@ -159,6 +172,15 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             {
                 return true;
             }
+            // A page with the song in the mini player: a key the page has no use for is the
+            // music's (Space, Left and Right while no card has the focus).
+            if music == MusicKeys::Mini
+                && page_lets_go(app, class)
+                && let Some(action) = music_action(text, ctrl, shift, alt, meta)
+            {
+                music_perform(app, action);
+                return true;
+            }
             match class {
                 Class::Act(action) => {
                     perform(app, action);
@@ -167,6 +189,103 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
                 _ => false,
             }
         }
+    }
+}
+
+/// Whether the page in front has no use for a key it classified as `class`.
+fn page_lets_go(app: &App, class: Class) -> bool {
+    match class {
+        Class::Unhandled => true,
+        Class::Act(Action::TileToggle | Action::TileLeft | Action::TileRight) => {
+            !app.tile_focused()
+        }
+        _ => false,
+    }
+}
+
+/// What a key does to the music player: the action the keymap gives it over a video, if the
+/// music has a use for it (no picture, subtitles, frames, loops or editing).
+fn music_action(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> Option<Action> {
+    keymap::with(|map| music_action_in(map, text, ctrl, shift, alt, meta))
+}
+
+fn music_action_in(
+    map: &keymap::Keymap,
+    text: &str,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+    meta: bool,
+) -> Option<Action> {
+    let ctx = Ctx {
+        has_media: true,
+        ..Ctx::default()
+    };
+    let action = keymap::KeyChord::from_event(text, ctrl, shift, alt, meta, map.mac())
+        .and_then(|chord| map.resolve(&chord, &ctx))?;
+    music_takes(action).then_some(action)
+}
+
+/// The actions of a video that the music player has too.
+fn music_takes(action: Action) -> bool {
+    use Action as A;
+    matches!(
+        action,
+        A::PlayPause
+            | A::SeekBack10
+            | A::SeekForward10
+            | A::SeekBack5
+            | A::SeekForward5
+            | A::SeekBack60
+            | A::SeekForward60
+            | A::SeekStart
+            | A::SeekEnd
+            | A::ChapterPrev
+            | A::ChapterNext
+            | A::VolumeUp
+            | A::VolumeDown
+            | A::Mute
+            | A::NextVideo
+            | A::PrevVideo
+            | A::SpeedDown
+            | A::SpeedUp
+            | A::SpeedNormal
+            | A::LoopToggle
+    ) || action.family() == Some(keymap::Family::SeekPercent)
+}
+
+/// Runs a key's action on the music player.
+fn music_perform(app: &mut App, action: Action) {
+    use Action as A;
+    match action {
+        A::PlayPause => app.music_toggle(),
+        A::SeekBack10 => app.music_skip(-10.0),
+        A::SeekForward10 => app.music_skip(10.0),
+        A::SeekBack5 => app.music_skip(-5.0),
+        A::SeekForward5 => app.music_skip(5.0),
+        A::SeekBack60 => app.music_skip(-60.0),
+        A::SeekForward60 => app.music_skip(60.0),
+        A::SeekStart => app.music_seek(SeekTarget::Absolute(0.0)),
+        A::SeekEnd => app.music_seek(SeekTarget::Percent(100.0)),
+        A::ChapterPrev => app.music_seek(SeekTarget::Chapter(-1)),
+        A::ChapterNext => app.music_seek(SeekTarget::Chapter(1)),
+        A::VolumeUp => app.music_volume_by(VOLUME_STEP),
+        A::VolumeDown => app.music_volume_by(-VOLUME_STEP),
+        A::Mute => app.music_apply(PlayerCommand::ToggleMute),
+        A::NextVideo => {
+            app.music_next();
+        }
+        A::PrevVideo => app.music_previous(),
+        A::SpeedDown => app.music_apply(PlayerCommand::StepSpeed { faster: false }),
+        A::SpeedUp => app.music_apply(PlayerCommand::StepSpeed { faster: true }),
+        A::SpeedNormal => app.music_apply(PlayerCommand::SetSpeed(1.0)),
+        // The loop of a video is the music's repeat.
+        A::LoopToggle => app.music_cycle_repeat(),
+        digit if digit.family() == Some(keymap::Family::SeekPercent) => {
+            let n = digit.digit().unwrap_or(0);
+            app.music_seek(SeekTarget::Percent(f64::from(n) * 10.0));
+        }
+        _ => {}
     }
 }
 
@@ -313,13 +432,14 @@ fn context(app: &App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool
 /// for the key path, which looks for a folder above only when the key could go there.
 pub fn ctx_of(app: &App) -> Ctx {
     ctx_from(Front {
-        overlay_video: app.overlay_video_live(),
+        overlay_video: app.overlay_video_live() && !app.overlay_mini(),
         tab_video: app.has_media(),
         viewer: app.viewer_front(),
         // An overlay is over the page: the page's own keys wait.
-        page: app.showing_home && !app.overlay_exists(),
-        layer: app.video_layer_open(),
+        page: app.showing_home && !app.overlay_exists() && !app.music_page_open(),
+        layer: app.video_layer_open() || app.music_page_open(),
         editing: app.video_editing(),
+        play: app.play_page_shown() || (app.mini_player().is_some() && app.showing_home),
     })
 }
 
@@ -332,6 +452,8 @@ struct Front {
     /// The viewer over the page is a layer of the tab's history: Back and Forward work.
     layer: bool,
     editing: bool,
+    /// A play page, or the mini player over a page (`Scope::Play`).
+    play: bool,
 }
 
 fn ctx_from(f: Front) -> Ctx {
@@ -344,6 +466,7 @@ fn ctx_from(f: Front) -> Ctx {
         page_history: f.page || f.layer,
         folder_up: false,
         editing: f.editing,
+        play: f.play,
     }
 }
 
@@ -413,6 +536,9 @@ fn perform(app: &mut App, action: Action) {
         A::Mute => app.toggle_mute_with_bezel(),
         A::Fullscreen => app.toggle_fullscreen(),
         A::PipToggle => app.toggle_pip(),
+        A::MiniPlayer => {
+            app.toggle_mini_player();
+        }
         A::CastToggle => app.toggle_cast(),
         A::SubtitlesToggle => app.toggle_subtitles_with_bezel(),
         A::BookmarkAdd => app.favorite_scene_with_bezel(),
@@ -707,6 +833,13 @@ fn escape(app: &mut App) -> bool {
             Escape::CloseTab => app.close_front_tab(),
             Escape::Pass => unreachable!("viewer_escape filters Pass"),
         }
+    } else if app.music_page_open() && !over_video {
+        // The song's play page: full screen goes first, then the page (as Back).
+        if crate::app::chrome_fullscreen(&ui) {
+            app.toggle_fullscreen();
+        } else {
+            app.history_step(false);
+        }
     } else if ui.global::<crate::VideoView>().get_settings_open() && over_video {
         ui.global::<crate::VideoView>().set_settings_open(false);
     } else if over_video && app.video_edit_escape() {
@@ -749,6 +882,7 @@ mod tests {
             page: false,
             layer: false,
             editing: false,
+            play: false,
         })
     }
 
@@ -802,6 +936,7 @@ mod tests {
                 page: false,
                 layer,
                 editing: false,
+                play: false,
             })
         };
         // A video opened as the next page of the tab: Back closes it. The page's own keys wait.
@@ -811,5 +946,31 @@ mod tests {
         // A viewer that is not part of the history keeps Back and Forward off, as before.
         let plain = over_page(false);
         assert!(!plain.page_history && !Action::HistoryBack.applies(&plain));
+    }
+
+    #[test]
+    fn the_music_player_takes_the_playback_keys_and_no_others() {
+        let map = keymap::Keymap::new(keymap::MAC);
+        let key = |text: &str, shift: bool| music_action_in(&map, text, false, shift, false, false);
+        assert_eq!(key(" ", false), Some(Action::PlayPause));
+        assert_eq!(key("k", false), Some(Action::PlayPause));
+        assert_eq!(key("m", false), Some(Action::Mute));
+        assert_eq!(key("j", false), Some(Action::SeekBack10));
+        assert_eq!(key("l", false), Some(Action::SeekForward10));
+        assert_eq!(key("N", true), Some(Action::NextVideo));
+        assert_eq!(key("P", true), Some(Action::PrevVideo));
+        assert_eq!(
+            key("5", false).and_then(Action::family),
+            Some(keymap::Family::SeekPercent)
+        );
+        let left = slint::SharedString::from(slint::platform::Key::LeftArrow);
+        let up = slint::SharedString::from(slint::platform::Key::UpArrow);
+        assert_eq!(key(&left, false), Some(Action::SeekBack5));
+        assert_eq!(key(&up, false), Some(Action::VolumeUp));
+        // Nothing of a picture, subtitles, frames or editing.
+        for text in ["f", "c", ",", ".", "e", "r", "s", "b"] {
+            assert_eq!(key(text, false), None, "{text}");
+        }
+        assert_eq!(key("\u{1b}", false), None, "Esc closes the view instead");
     }
 }

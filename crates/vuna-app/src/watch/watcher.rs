@@ -60,8 +60,11 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            is_media: |p| crate::folder::is_media_file(p, crate::folder::active_media_kinds()),
-            is_media_file: |p| crate::folder::is_media_file(p, crate::folder::active_media_kinds()),
+            // Songs too: a folder page lists them, and follows them coming and going.
+            is_media: |p| crate::folder::is_media_file(p, crate::folder::MediaKinds::EVERYTHING),
+            is_media_file: |p| {
+                crate::folder::is_media_file(p, crate::folder::MediaKinds::EVERYTHING)
+            },
             allowed: |p| !crate::volumes::is_released(p),
             // `VUNA_WATCH_BUDGET` lets a test make the folder budget run out on a small tree.
             budget: std::env::var("VUNA_WATCH_BUDGET")

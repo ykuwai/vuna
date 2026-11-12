@@ -1,0 +1,1635 @@
+// The play page: a video, a song or a photo opened from a card, as a page of the browse tab's
+// history (Back returns to the grid where it was left). The player stands at the left in 16:9
+// with vuna's control bar, the title and what the file is under it; the column at the right holds
+// the chapters or the lyrics, what plays next, chips that choose the list and the list itself.
+// Under 1000 px the column goes under the player and the list becomes two columns.
+//
+// A video or a photo is the viewer of the history layer (`PhotoView`, fed by `PhotoState` and
+// `VideoView` as before); a song is the music player's (`MusicBar`, `NowPlaying`). Rust
+// (`app/play_page.rs`) fills `PlayState` with what the page says about the item.
+//
+// The mini player keeps the item playing small in the bottom-right corner while the user browses
+// (the I key); a click on it brings the play page back.
+
+import { Theme, KeyFocus, Ease } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Chip, RoundIconButton, BadgeSize } from "buttons.slint";
+import { VideoThumb } from "thumb.slint";
+import { PanelItem } from "panelrow.slint";
+import { PhotoView, PhotoState } from "photoview.slint";
+import { VideoView, VideoActions } from "videoview.slint";
+import { NowPlaying, Artwork, LyricsPanel } from "nowplaying.slint";
+import { MusicBar, MusicRow, SeekLine, SpokenControls } from "musicbar.slint";
+import { TransportPill } from "transport.slint";
+import { VolumeControl } from "controls.slint";
+import { KeyHints } from "tip.slint";
+
+// A tag offered as the user types: its name and how many files have it.
+export struct TagSuggest {
+    name: string,
+    count: int,
+}
+
+// A line of the user's memo: the time it starts with (a link that seeks), and its text.
+export struct MemoLine {
+    stamp: string,
+    seconds: float,
+    text: string,
+}
+
+export global PlayState {
+    // What is in front: 0 no play page, 1 the viewer's (a video or a photo), 2 a song's.
+    in property <int> page;
+    // The item: 0 a video, 1 a song, 2 a photo.
+    in property <int> kind;
+    in property <string> title;
+    // A song's artist · album.
+    in property <string> subtitle;
+    // The muted line: a video's date · length · resolution · codec · size, a song's year · length
+    // · format · size, a photo's date · camera · lens · exposure · size.
+    in property <string> info;
+    // The folder (0), or the album (1), with what it holds.
+    in property <string> owner;
+    in property <int> owner-kind;
+    in property <int> owner-videos;
+    in property <int> owner-photos;
+    in property <int> owner-songs;
+    in property <image> owner-pic;
+    in property <bool> owner-has-pic;
+    out property <string> owner-sub: PlayState.owner-kind == 1
+        ? @tr("Album") + (PlayState.owner-songs > 0 ? " · " + @tr("{} song" | "{} songs" % PlayState.owner-songs, PlayState.owner-songs) : "")
+        : @tr("Folder") + (PlayState.owner-videos > 0 ? " · " + @tr("{} video" | "{} videos" % PlayState.owner-videos, PlayState.owner-videos) : "") + (PlayState.owner-photos > 0 ? " · " + @tr("{} photo" | "{} photos" % PlayState.owner-photos, PlayState.owner-photos) : "");
+    // How often it was played and the day vuna first saw it ("2026/11/12"), from the library.
+    in property <int> plays;
+    in property <string> added;
+    out property <string> meta: (PlayState.plays > 0 ? @tr("Played {} time" | "Played {} times" % PlayState.plays, PlayState.plays) : "")
+        + (PlayState.plays > 0 && PlayState.added != "" ? " · " : "")
+        + (PlayState.added != "" ? @tr("Added {}", PlayState.added) : "");
+    // The file's tags, without `#`, and the tag editor under them.
+    in property <[string]> tags;
+    // How many tags there are beyond the ones listed.
+    in property <int> tags-more;
+    in-out property <bool> tag-open;
+    in-out property <string> tag-typed;
+    in property <[TagSuggest]> tag-suggestions;
+    callback tag-typed-changed(string);
+    // Said when a typed name cannot be a tag.
+    out property <string> tag-refused: @tr("That cannot be a tag: a name of 1 to 64 characters");
+    callback add-tag(string);
+    callback remove-tag(string);
+    // A tag clicked: the page of the files with it.
+    callback open-tag(string);
+    // The user's memo of the file, as lines (a line that starts with a time is a link), and as
+    // its text for the editor.
+    in property <[MemoLine]> memo;
+    in property <string> memo-text;
+    // The memo is shown whole (it is cut to three lines otherwise), or being written.
+    in-out property <bool> memo-open;
+    in-out property <bool> memo-editing;
+    // What is being written, kept apart from the field so it is saved even when the page moves
+    // on before the field is left.
+    in-out property <string> memo-draft;
+    // The chapters come from the memo's timestamp lines (two or more), not the file's.
+    in property <bool> memo-chapters;
+    in property <[PanelItem]> chapters;
+    in property <int> chapter-count;
+    out property <string> chapter-note: PlayState.memo-chapters
+        ? @tr("From the memo's timestamps · {}", PlayState.chapter-count)
+        : @tr("Chapters in the file · {}", PlayState.chapter-count);
+    in property <bool> favorite;
+    in property <bool> can-edit;
+    // A song's cover, blurred and darkened, behind the artwork on the stage.
+    in property <image> backdrop;
+    in property <bool> has-backdrop;
+    // Up next: the list it goes through (0 a folder, 1 a list of a page, 2 a song's list), the
+    // place in it, the item after this one, and how it goes on.
+    in property <int> source-kind;
+    in property <string> source-name;
+    in property <int> source-at;
+    in property <int> source-count;
+    out property <string> source: PlayState.source-kind == 0
+        ? @tr("Folder “{}” · {} / {}", PlayState.source-name, PlayState.source-at, PlayState.source-count)
+        : PlayState.source-name != "" ? @tr("“{}” · {} / {}", PlayState.source-name, PlayState.source-at, PlayState.source-count)
+        : PlayState.source-at + " / " + PlayState.source-count;
+    in property <bool> has-next-item;
+    in property <string> next-title;
+    in property <string> next-meta;
+    in property <image> next-thumb;
+    in property <bool> next-has-thumb;
+    in property <bool> autoplay;
+    in property <bool> shuffle;
+    // 0 off, 1 the whole list, 2 the song (songs only).
+    in property <int> repeat;
+    in-out property <bool> upnext-folded;
+    // The chips over the list, and the one chosen (Rust's `chips_of` has the same order).
+    out property <[string]> chips: PlayState.kind == 0 ? [@tr("All"), @tr("This folder"), @tr("Unwatched"), @tr("Recently added")]
+        : PlayState.kind == 1 ? [@tr("All"), @tr("This album"), @tr("Same artist"), @tr("Recently added")]
+        : [@tr("All"), @tr("This folder"), @tr("Recently added")];
+    in property <int> chip;
+    // The name of the list of songs added last (Rust names the queue with it).
+    out property <string> recent-name: @tr("Recently added");
+    // The panel at the top of the column (the chapters, or the lyrics) was closed.
+    in-out property <bool> panel-closed;
+
+    // Bumped when another item opens on the page: the page goes back to its top.
+    in property <int> opened;
+    // The mini player: 0 none, 1 the viewer's item, 2 the song.
+    in property <int> mini;
+    in property <string> mini-title;
+    in property <string> mini-sub;
+    in property <bool> mini-playing;
+    in property <float> mini-progress;
+    in property <string> mini-time;
+    in property <bool> mini-has-prev;
+    in property <bool> mini-has-next;
+
+    callback toggle-favorite();
+    // A time in the memo was clicked.
+    callback seek-to(float);
+    // The memo's editor opened (what it saves to is the file on show now).
+    callback start-memo();
+    // The memo was written (an empty text takes it away).
+    callback save-memo(string);
+    // A chapter of the memo's list.
+    callback pick-chapter(int);
+    callback save(length, length);
+    callback edit();
+    callback reveal();
+    callback more(length, length);
+    callback open-owner();
+    callback pick-chip(int);
+    callback pick-next();
+    callback toggle-autoplay();
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    // The rows of the list in sight changed (the first, and the one after the last).
+    callback rows-moved(int, int);
+    // A row of the list: an item of the viewer's list (its place), or a song of Up next.
+    callback pick-row(int);
+    callback mini-expand();
+    callback mini-close();
+    callback mini-toggle();
+    callback mini-prev();
+    callback mini-next();
+}
+
+// A switch on the page (not over a video).
+component PageSwitch inherits Rectangle {
+    in property <bool> on;
+    callback clicked <=> ta.clicked;
+    width: 36px;
+    height: 20px;
+    border-radius: 10px;
+    background: root.on ? Theme.accent-fill : Theme.toggle-off;
+    Rectangle {
+        x: root.on ? parent.width - self.width - 2px : 2px;
+        y: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.on ? Theme.on-accent : #ffffff;
+        animate x { duration: Theme.quick; easing: Ease.standard; }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+    }
+}
+
+// ---- the stage of a song: the artwork on its blurred cover, with the music's bar ----
+
+// The music's own bar on the stage: the seek line, previous / play / next, the volume, the time
+// and full screen.
+component MusicStageBar inherits Rectangle {
+    in property <bool> fullscreen;
+    out property <bool> hovered: ta.has-hover || volume.hovered;
+    height: 88px;
+    background: @linear-gradient(0deg, #000000a0 0%, #00000000 100%);
+    ta := TouchArea { }
+    seek := SeekLine {
+        x: 16px;
+        y: 22px;
+        width: parent.width - 32px;
+        track: Theme.over-track-soft;
+    }
+    if seek.at >= 0: Rectangle {
+        property <string> said: MusicBar.hover-text(seek.at);
+        x: clamp(seek.x + seek.width * seek.at - self.width / 2, 4px, parent.width - self.width - 4px);
+        y: seek.y - self.height - 6px;
+        width: hover-text.preferred-width + 16px;
+        height: 24px;
+        border-radius: 12px;
+        background: Theme.over-badge;
+        hover-text := Text {
+            text: parent.said;
+            color: Theme.over-text;
+            font-size: Theme.font-small;
+        }
+    }
+    HorizontalLayout {
+        x: 12px;
+        y: parent.height - 52px;
+        width: parent.width - 24px;
+        height: 40px;
+        spacing: Theme.gap-m;
+        TransportPill {
+            has-prev: MusicBar.has-prev || MusicBar.progress > 0;
+            has-next: MusicBar.has-next;
+            center-icon: MusicBar.playing ? Icons.pause : Icons.play;
+            prev-label: @tr("Previous");
+            center-label: MusicBar.playing ? @tr("Pause") : @tr("Play");
+            next-label: @tr("Next");
+            center-key: KeyHints.play-pause;
+            prev => {
+                MusicBar.previous();
+            }
+            center => {
+                MusicBar.toggle();
+            }
+            next => {
+                MusicBar.next();
+            }
+        }
+        volume := VolumeControl {
+            volume: MusicBar.volume;
+            muted: MusicBar.muted;
+            toggle-mute => {
+                MusicBar.toggle-mute();
+            }
+            set-volume(v) => {
+                MusicBar.set-volume(v);
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 0;
+            preferred-width: time.preferred-width + 28px;
+            border-radius: self.height / 2;
+            background: Theme.over-plate;
+            time := Text {
+                text: MusicBar.total == "" ? MusicBar.elapsed : MusicBar.elapsed + " / " + MusicBar.total;
+                color: Theme.over-time;
+                font-size: Theme.font-body;
+                font-weight: Theme.weight-medium;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Rectangle {
+            horizontal-stretch: 0;
+            preferred-width: 48px;
+            border-radius: self.height / 2;
+            background: Theme.over-plate;
+            RoundIconButton {
+                size: 40px;
+                icon-size: 24px;
+                over: true;
+                icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
+                tip: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
+                clicked => {
+                    VideoActions.toggle-fullscreen();
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+}
+
+// The stage of a song.
+component MusicStage inherits Rectangle {
+    in property <bool> fullscreen;
+    in property <bool> chrome: true;
+    out property <bool> hovered: bar.hovered;
+    background: Theme.video;
+    clip: true;
+    if PlayState.has-backdrop: Image {
+        width: 100%;
+        height: 100%;
+        source: PlayState.backdrop;
+        image-fit: cover;
+    }
+    // No cover: the song's colours.
+    if !PlayState.has-backdrop: Rectangle {
+        background: @linear-gradient(135deg, hsv(NowPlaying.hue, 0.55, 0.42) 0%, hsv(NowPlaying.hue2, 0.6, 0.22) 100%);
+    }
+    Rectangle {
+        background: #00000040;
+    }
+    // A click on the stage: play or pause (a double click is full screen, decided in Rust).
+    TouchArea {
+        clicked => {
+            MusicBar.toggle();
+            KeyFocus.focus();
+        }
+        double-clicked => {
+            VideoActions.toggle-fullscreen();
+        }
+    }
+    Artwork {
+        size: max(64px, min(root.height - 128px, root.width - 64px, 420px));
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - 72px - self.height) / 2 + 8px;
+    }
+    bar := MusicStageBar {
+        y: parent.height - self.height;
+        width: parent.width;
+        fullscreen: root.fullscreen;
+        opacity: root.chrome || self.hovered ? 1 : 0;
+        animate opacity { duration: Theme.show; }
+    }
+}
+
+// ---- under the player ----
+
+component Avatar inherits Rectangle {
+    width: 40px;
+    height: 40px;
+    border-radius: PlayState.kind == 1 ? Theme.radius-small : 20px;
+    clip: true;
+    background: Theme.surface-raised;
+    if PlayState.owner-has-pic: Image {
+        width: 100%;
+        height: 100%;
+        source: PlayState.owner-pic;
+        image-fit: cover;
+    }
+    if !PlayState.owner-has-pic: Icon {
+        source: PlayState.kind == 1 ? Icons.music-note : Icons.folder;
+        size: 22px;
+        colorize: Theme.text-muted;
+    }
+}
+
+// The action chips under the title: favourite, save to a playlist, edit, show in the folder, more.
+component Actions inherits HorizontalLayout {
+    spacing: 8px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    Chip {
+        chip-height: 36px;
+        icon: PlayState.favorite ? Icons.star : Icons.star-outline;
+        text: @tr("Favorite");
+        selected: PlayState.favorite;
+        clicked => {
+            PlayState.toggle-favorite();
+            KeyFocus.focus();
+        }
+    }
+    if PlayState.kind != 2: save := Chip {
+        chip-height: 36px;
+        icon: Icons.playlist-add;
+        text: @tr("Save");
+        clicked => {
+            PlayState.save(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+        }
+    }
+    if PlayState.can-edit: Chip {
+        chip-height: 36px;
+        // A song's edit is its trim.
+        icon: PlayState.kind == 2 ? Icons.tune : Icons.cut;
+        text: @tr("Edit");
+        clicked => {
+            PlayState.edit();
+        }
+    }
+    Chip {
+        chip-height: 36px;
+        icon: Icons.open-folder;
+        text: @tr("Show in folder");
+        clicked => {
+            PlayState.reveal();
+            KeyFocus.focus();
+        }
+    }
+    if PlayState.kind != 1: more := RoundIconButton {
+        icon: Icons.more-horizontal;
+        size: 36px;
+        tint: Theme.text;
+        tip: @tr("More");
+        clicked => {
+            PlayState.more(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+        }
+    }
+}
+
+// What the file is: how often it was played, when it came, its tags, and the user's memo (cut
+// to three lines, written in place: saved on leaving the field or Ctrl/Cmd+Enter, Esc cancels).
+component Description inherits Rectangle {
+    property <bool> long: PlayState.memo.length > 3;
+    background: Theme.well;
+    border-radius: Theme.radius-panel;
+    height: desc.preferred-height;
+    desc := VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            if PlayState.meta != "": Text {
+                text: PlayState.meta;
+                font-size: Theme.font-label;
+                font-weight: Theme.weight-title;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            for t in PlayState.tags: Text {
+                text: "#" + t;
+                font-size: Theme.font-label;
+                font-weight: Theme.weight-title;
+                color: Theme.accent-ink;
+                vertical-alignment: center;
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        PlayState.open-tag(t);
+                    }
+                }
+            }
+            if PlayState.tags-more > 0: Text {
+                text: "+" + PlayState.tags-more;
+                font-size: Theme.font-label;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            add-tag := Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: add-row.preferred-width;
+                height: 24px;
+                border-radius: 12px;
+                background: add-hit.has-hover || PlayState.tag-open ? Theme.well-hover : Theme.chip;
+                add-hit := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        PlayState.tag-open = !PlayState.tag-open;
+                        PlayState.tag-typed = "";
+                        PlayState.tag-typed-changed("");
+                    }
+                }
+                add-row := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 4px;
+                    Icon {
+                        y: (parent.height - 14px) / 2;
+                        source: Icons.add;
+                        size: 14px;
+                        colorize: Theme.text;
+                    }
+                    Text {
+                        text: PlayState.tags.length == 0 ? @tr("Add a tag") : @tr("Tag");
+                        font-size: Theme.font-small;
+                        font-weight: Theme.weight-medium;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+        // The tags of the file, each taken off with its ×, a field for a new one, and the tags
+        // that match what is typed with how many files have them.
+        if PlayState.tag-open: Rectangle {
+            border-radius: Theme.radius-control;
+            border-width: 1px;
+            border-color: Theme.divider;
+            background: Theme.bg;
+            height: tag-col.preferred-height;
+            tag-col := VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+                if PlayState.tags.length > 0: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for t in PlayState.tags: Rectangle {
+                        height: 26px;
+                        width: chip-row.preferred-width;
+                        border-radius: 13px;
+                        background: Theme.accent-wash;
+                        chip-row := HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 4px;
+                            spacing: 2px;
+                            Text {
+                                text: "#" + t;
+                                font-size: Theme.font-small;
+                                font-weight: Theme.weight-medium;
+                                color: Theme.accent-ink;
+                                vertical-alignment: center;
+                            }
+                            RoundIconButton {
+                                y: (parent.height - self.height) / 2;
+                                size: 22px;
+                                icon-size: 14px;
+                                icon: Icons.close;
+                                tip: @tr("Remove the tag");
+                                clicked => {
+                                    PlayState.remove-tag(t);
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 32px;
+                    border-radius: Theme.radius-small;
+                    background: Theme.well;
+                    tag-input := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        vertical-alignment: center;
+                        text <=> PlayState.tag-typed;
+                        color: Theme.text;
+                        font-size: Theme.font-body;
+                        single-line: true;
+                        selection-background-color: Theme.selection;
+                        init => {
+                            self.focus();
+                        }
+                        edited => {
+                            PlayState.tag-typed-changed(self.text);
+                        }
+                        accepted => {
+                            if self.text != "" {
+                                PlayState.add-tag(self.text);
+                                PlayState.tag-typed = "";
+                                PlayState.tag-typed-changed("");
+                            }
+                        }
+                        key-pressed(e) => {
+                            if e.text == Key.Escape {
+                                PlayState.tag-open = false;
+                                KeyFocus.focus();
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                    if PlayState.tag-typed == "": Text {
+                        x: 10px;
+                        text: @tr("Type a tag");
+                        color: Theme.text-faint;
+                        font-size: Theme.font-body;
+                        vertical-alignment: center;
+                    }
+                }
+                for s in PlayState.tag-suggestions: Rectangle {
+                    height: 28px;
+                    border-radius: Theme.radius-small;
+                    background: sug-hit.has-hover ? Theme.hover-soft : transparent;
+                    sug-hit := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            PlayState.add-tag(s.name);
+                            PlayState.tag-typed = "";
+                            PlayState.tag-typed-changed("");
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text {
+                            text: "#" + s.name;
+                            font-size: Theme.font-body;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: s.count;
+                            font-size: Theme.font-small;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                if PlayState.tag-typed != "": Rectangle {
+                    height: 28px;
+                    border-radius: Theme.radius-small;
+                    background: new-hit.has-hover ? Theme.hover-soft : transparent;
+                    new-hit := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            PlayState.add-tag(PlayState.tag-typed);
+                            PlayState.tag-typed = "";
+                            PlayState.tag-typed-changed("");
+                        }
+                    }
+                    Text {
+                        x: 8px;
+                        text: @tr("Make “{}” a new tag", PlayState.tag-typed);
+                        font-size: Theme.font-body;
+                        color: Theme.accent-ink;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        if !PlayState.memo-editing && PlayState.memo.length == 0: Rectangle {
+            height: empty.preferred-height;
+            empty-hit := TouchArea {
+                mouse-cursor: MouseCursor.text;
+                clicked => {
+                    PlayState.memo-draft = PlayState.memo-text;
+                    PlayState.memo-editing = true;
+                    PlayState.start-memo();
+                }
+            }
+            empty := HorizontalLayout {
+                spacing: 8px;
+                Icon {
+                    source: Icons.edit;
+                    size: 18px;
+                    colorize: Theme.text-muted;
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: @tr("Add a memo");
+                        font-size: Theme.font-body;
+                        font-weight: Theme.weight-medium;
+                        color: empty-hit.has-hover ? Theme.text : Theme.text-muted;
+                    }
+                    Text {
+                        text: @tr("Write anything about this file. A line that starts with a time, such as “1:12 Summit”, becomes a chapter.");
+                        font-size: Theme.font-small;
+                        color: Theme.text-faint;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+        if !PlayState.memo-editing: VerticalLayout {
+            spacing: 2px;
+            for line[i] in PlayState.memo: HorizontalLayout {
+                visible: PlayState.memo-open || i < 3;
+                height: self.visible ? self.preferred-height : 0px;
+                spacing: 8px;
+                if line.stamp != "": Text {
+                    text: line.stamp;
+                    font-size: Theme.font-body;
+                    font-weight: Theme.weight-medium;
+                    color: Theme.accent-ink;
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            PlayState.seek-to(line.seconds);
+                            KeyFocus.focus();
+                        }
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: line.text;
+                    font-size: Theme.font-body;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        if PlayState.memo-editing: Rectangle {
+            height: 160px;
+            clip: true;
+            border-radius: Theme.radius-control;
+            border-width: 1px;
+            border-color: Theme.accent;
+            background: Theme.bg;
+            field := TextInput {
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
+                height: parent.height - 16px;
+                text <=> PlayState.memo-draft;
+                wrap: word-wrap;
+                single-line: false;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.text;
+                property <bool> done;
+                init => {
+                    self.focus();
+                    self.done = false;
+                }
+                key-pressed(e) => {
+                    if e.text == Key.Escape {
+                        self.done = true;
+                        PlayState.memo-editing = false;
+                        KeyFocus.focus();
+                        return accept;
+                    }
+                    if e.text == Key.Return && (e.modifiers.control || e.modifiers.meta) {
+                        self.done = true;
+                        PlayState.save-memo(self.text);
+                        PlayState.memo-editing = false;
+                        KeyFocus.focus();
+                        return accept;
+                    }
+                    reject
+                }
+                changed has-focus => {
+                    // (Not when the page closed the editor: Rust saved the draft then.)
+                    if !self.has-focus && !self.done && PlayState.memo-editing {
+                        self.done = true;
+                        PlayState.save-memo(self.text);
+                        PlayState.memo-editing = false;
+                    }
+                }
+            }
+        }
+        if !PlayState.memo-editing && PlayState.memo.length > 0: HorizontalLayout {
+            if root.long: Text {
+                text: PlayState.memo-open ? @tr("Show less") : @tr("Show more");
+                font-size: Theme.font-body;
+                font-weight: Theme.weight-title;
+                color: Theme.text;
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        PlayState.memo-open = !PlayState.memo-open;
+                    }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: @tr("Edit the memo");
+                font-size: Theme.font-label;
+                color: edit-hit.has-hover ? Theme.text : Theme.text-muted;
+                edit-hit := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        PlayState.memo-draft = PlayState.memo-text;
+                    PlayState.memo-editing = true;
+                    PlayState.start-memo();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- the column at the right ----
+
+// A row of the chapter list: its start frame (when there is one), its name and its time.
+component ChapterView inherits Rectangle {
+    in property <PanelItem> item;
+    height: 72px;
+    border-radius: Theme.radius-control;
+    background: root.item.current ? Theme.selected : hit.has-hover ? Theme.hover-soft : transparent;
+    hit := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            PlayState.pick-chapter(root.item.source);
+            KeyFocus.focus();
+        }
+    }
+    HorizontalLayout {
+        padding: 4px;
+        padding-left: 8px;
+        spacing: Theme.gap-l;
+        Rectangle {
+            width: 112px;
+            height: 63px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-small;
+            clip: true;
+            background: Theme.surface-raised;
+            if root.item.has-thumb || root.item.frame: Image {
+                width: 100%;
+                height: 100%;
+                source: root.item.thumb;
+                image-fit: cover;
+            }
+            if root.item.current: Rectangle {
+                y: parent.height - 3px;
+                height: 3px;
+                background: Theme.accent;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+            Text {
+                text: root.item.title;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                font-weight: Theme.weight-title;
+                wrap: word-wrap;
+                max-lines: 2;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    width: tt.preferred-width + 10px;
+                    height: 20px;
+                    border-radius: Theme.radius-tiny;
+                    background: Theme.accent-wash;
+                    tt := Text {
+                        text: root.item.detail;
+                        font-size: Theme.font-small;
+                        font-weight: Theme.weight-medium;
+                        color: Theme.accent-ink;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The panel at the top of the column: a video's chapters, a song's lyrics (or the chapters of
+// spoken audio). Closable; it comes back with the next item.
+component InfoPanel inherits Rectangle {
+    in property <length> lyrics-height: 380px;
+    property <bool> song: PlayState.page == 2;
+    property <string> words: NowPlaying.chapters-listed || (NowPlaying.spoken && NowPlaying.lyrics-kind == 0) ? @tr("Chapters") : @tr("Lyrics");
+    border-width: 1px;
+    border-color: Theme.divider;
+    border-radius: Theme.radius-panel;
+    height: col.preferred-height;
+    col := VerticalLayout {
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 8px;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 8px;
+            Text {
+                text: root.song ? @tr("About the song") : @tr("About the video");
+                font-size: Theme.font-section;
+                font-weight: Theme.weight-title;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            RoundIconButton {
+                icon: Icons.close;
+                size: 36px;
+                tint: Theme.text;
+                tip: @tr("Close");
+                clicked => {
+                    PlayState.panel-closed = true;
+                    KeyFocus.focus();
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 16px;
+            spacing: 8px;
+            alignment: start;
+            Chip {
+                text: root.song ? root.words : @tr("Chapters");
+                selected: true;
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+        if !root.song: HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 6px;
+            Icon {
+                source: PlayState.memo-chapters ? Icons.edit : Icons.chapter;
+                size: 14px;
+                colorize: Theme.text-muted;
+            }
+            Text {
+                text: PlayState.chapter-note;
+                font-size: Theme.font-small;
+                color: Theme.text-muted;
+                horizontal-stretch: 1;
+            }
+        }
+        if !root.song: chap-box := Rectangle {
+            property <[PanelItem]> rows: PlayState.chapters;
+            height: min(5, self.rows.length) * 74px;
+            flick := Flickable {
+                content-height: chapters.preferred-height;
+                chapters := VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 2px;
+                    for c in chap-box.rows: ChapterView {
+                        item: c;
+                    }
+                }
+            }
+        }
+        if root.song: Rectangle {
+            height: root.lyrics-height;
+            clip: true;
+            LyricsPanel {
+                x: 6px;
+                width: parent.width - 12px;
+                font-size: 18px;
+                anchor: 0.32;
+            }
+        }
+    }
+}
+
+component UpNextCard inherits Rectangle {
+    property <bool> photo: PlayState.kind == 2;
+    border-width: 1px;
+    border-color: Theme.divider;
+    border-radius: Theme.radius-panel;
+    height: card.preferred-height;
+    card := VerticalLayout {
+        padding: 12px;
+        padding-left: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: root.photo ? @tr("Shown next") : @tr("Up next");
+                    font-size: Theme.font-lead;
+                    font-weight: Theme.weight-title;
+                    color: Theme.text;
+                }
+                Text {
+                    text: PlayState.source;
+                    font-size: Theme.font-small;
+                    color: Theme.text-muted;
+                    overflow: elide;
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            RoundIconButton {
+                icon: PlayState.upnext-folded ? Icons.expand-more : Icons.expand-less;
+                size: 32px;
+                tint: Theme.text;
+                tip: PlayState.upnext-folded ? @tr("Show") : @tr("Hide");
+                clicked => {
+                    PlayState.upnext-folded = !PlayState.upnext-folded;
+                    KeyFocus.focus();
+                }
+            }
+        }
+        if !PlayState.upnext-folded && PlayState.has-next-item: Rectangle {
+            height: next-row.preferred-height;
+            border-radius: Theme.radius-control;
+            background: next-hit.has-hover ? Theme.hover-soft : transparent;
+            next-hit := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    PlayState.pick-next();
+                    KeyFocus.focus();
+                }
+            }
+            next-row := HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    width: PlayState.kind == 1 ? 56px : 112px;
+                    height: PlayState.kind == 1 ? 56px : 63px;
+                    border-radius: Theme.radius-small;
+                    clip: true;
+                    background: Theme.surface-raised;
+                    if PlayState.next-has-thumb: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: PlayState.next-thumb;
+                        image-fit: cover;
+                    }
+                    if !PlayState.next-has-thumb: Icon {
+                        source: PlayState.kind == 1 ? Icons.music-note : root.photo ? Icons.image : Icons.movie;
+                        size: 22px;
+                        colorize: Theme.text-faint;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    Text {
+                        text: PlayState.next-title;
+                        font-size: Theme.font-body;
+                        font-weight: Theme.weight-title;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        max-lines: 2;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: PlayState.next-meta;
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+        if !PlayState.upnext-folded: HorizontalLayout {
+            spacing: 8px;
+            // Songs go on by themselves (their repeat and shuffle are beside): no switch.
+            if PlayState.kind != 1: Text {
+                text: root.photo ? @tr("Slideshow") : @tr("Autoplay");
+                font-size: Theme.font-label;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            if PlayState.kind == 1: RoundIconButton {
+                icon: Icons.shuffle;
+                size: 32px;
+                tint: PlayState.shuffle ? Theme.accent-ink : Theme.text-muted;
+                tip: @tr("Shuffle");
+                clicked => {
+                    PlayState.toggle-shuffle();
+                    KeyFocus.focus();
+                }
+            }
+            if PlayState.kind == 1: RoundIconButton {
+                icon: Icons.repeat;
+                size: 32px;
+                tint: PlayState.repeat != 0 ? Theme.accent-ink : Theme.text-muted;
+                tip: PlayState.repeat == 2 ? @tr("Repeat one") : PlayState.repeat == 1 ? @tr("Repeat all") : @tr("Repeat");
+                clicked => {
+                    PlayState.cycle-repeat();
+                    KeyFocus.focus();
+                }
+                if PlayState.repeat == 2: Text {
+                    x: parent.width - 11px;
+                    y: 3px;
+                    text: "1";
+                    font-size: 9px;
+                    font-weight: Theme.weight-title;
+                    color: Theme.accent-ink;
+                }
+            }
+            if PlayState.kind != 1: PageSwitch {
+                y: (parent.height - self.height) / 2;
+                on: PlayState.autoplay;
+                clicked => {
+                    PlayState.toggle-autoplay();
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+}
+
+// A row of the viewer's list: a video's or a photo's thumbnail, its name and what it is.
+component ItemRow inherits Rectangle {
+    in property <PanelItem> item;
+    border-radius: Theme.radius-card;
+    background: root.item.current ? Theme.row-selected : hit.has-hover ? Theme.hover-soft : transparent;
+    hit := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            PlayState.pick-row(root.item.source);
+            KeyFocus.focus();
+        }
+    }
+    HorizontalLayout {
+        padding: 4px;
+        spacing: Theme.gap-l;
+        VideoThumb {
+            width: 168px;
+            height: 94px;
+            border-radius: Theme.radius-control;
+            placeholder-size: 26px;
+            placeholder-icon: root.item.photo ? Icons.image : Icons.movie;
+            picture: root.item.thumb;
+            has-picture: root.item.has-thumb;
+            badge-text: root.item.photo ? "" : root.item.detail;
+            badge-size: BadgeSize.small;
+            badge-right: 6px;
+            bar-height: 3px;
+            progress: root.item.progress;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: Theme.gap-xs;
+            Text {
+                text: root.item.title;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                font-weight: Theme.weight-title;
+                wrap: word-wrap;
+                max-lines: 2;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.current ? @tr("Now playing") : root.item.photo ? root.item.detail : "";
+                color: root.item.current ? Theme.accent-ink : Theme.text-muted;
+                font-size: Theme.font-small;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// A song of Up next: its cover, its name and its artist.
+component SongRow inherits Rectangle {
+    in property <MusicRow> item;
+    in property <int> index;
+    property <bool> now: root.index == MusicBar.current-row;
+    property <bool> over: hit.has-hover || rm.hovered;
+    border-radius: Theme.radius-card;
+    background: root.now ? Theme.row-selected : root.over ? Theme.hover-soft : transparent;
+    hit := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            PlayState.pick-row(root.index);
+            KeyFocus.focus();
+        }
+    }
+    HorizontalLayout {
+        padding: 4px;
+        spacing: Theme.gap-l;
+        Rectangle {
+            width: 64px;
+            height: 64px;
+            border-radius: Theme.radius-small;
+            clip: true;
+            background: Theme.surface-raised;
+            if root.item.has-cover: Image {
+                width: 100%;
+                height: 100%;
+                source: root.item.cover;
+                image-fit: cover;
+            }
+            if !root.item.has-cover: Icon {
+                source: Icons.music-note;
+                size: 24px;
+                colorize: Theme.text-faint;
+            }
+            if root.now: Rectangle {
+                background: #00000080;
+                Icon {
+                    source: NowPlaying.spoken ? Icons.voice : Icons.audio;
+                    size: 24px;
+                    colorize: Theme.accent;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: Theme.gap-xs;
+            Text {
+                text: root.item.title;
+                color: root.now ? Theme.accent-ink : Theme.text;
+                font-size: Theme.font-body;
+                font-weight: Theme.weight-title;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.artist == "" ? root.item.length : root.item.length == "" ? root.item.artist : root.item.artist + " · " + root.item.length;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                overflow: elide;
+            }
+        }
+        // Under the pointer (and while the pointer is on it): take the song out of the list.
+        VerticalLayout {
+            alignment: center;
+            rm := RoundIconButton {
+                visible: !root.now;
+                opacity: root.over ? 1 : 0;
+                enabled: root.over;
+                size: 32px;
+                icon-size: 18px;
+                icon: Icons.close;
+                tip: @tr("Remove from Up next");
+                clicked => {
+                    MusicBar.remove(root.index);
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+}
+
+export component PlayPage inherits Rectangle {
+    in property <bool> fullscreen;
+    in property <bool> chrome: true;
+    in property <bool> cursor-hidden;
+    out property <bool> hovered: stage.hovered || song-stage.hovered;
+    callback video-clicked;
+    callback menu(length, length);
+    property <bool> song: PlayState.page == 2;
+    property <bool> narrow: root.width < 1000px;
+    property <length> pad: 24px;
+    property <length> rw: 384px;
+    property <length> lw: root.narrow ? root.width - 2 * root.pad : root.width - 3 * root.pad - root.rw;
+    // The player is 16:9, and never taller than the window leaves room for (the title shows).
+    property <length> stage-h: max(160px, min(root.lw * 9 / 16, root.height - 150px));
+    // The list: the viewer's rows (built in a window around what is in sight) or the songs.
+    property <int> cols: root.narrow ? 2 : 1;
+    property <length> row-h: root.song ? 76px : 102px;
+    property <int> total: root.song ? MusicBar.rows.length : PhotoState.panel-total;
+    property <length> list-top: right.y + list.y;
+    property <int> first: max(0, floor((-flick.content-y - root.list-top) / root.row-h)) * root.cols;
+    property <int> end: min(root.total, max(0, ceil((-flick.content-y + flick.height - root.list-top) / root.row-h)) * root.cols);
+    property <length> col-w: (right.width - (root.cols - 1) * 12px) / root.cols;
+    changed first => {
+        PlayState.rows-moved(root.first, root.end);
+    }
+    init => {
+        PlayState.rows-moved(root.first, root.end);
+    }
+    property <int> opened: PlayState.opened;
+    changed opened => {
+        flick.content-y = 0;
+    }
+    changed end => {
+        PlayState.rows-moved(root.first, root.end);
+    }
+    background: Theme.bg;
+    clip: true;
+    // Clicks on the empty page stay on it.
+    TouchArea {
+        clicked => {
+            KeyFocus.focus();
+        }
+    }
+
+    flick := Flickable {
+        visible: !root.fullscreen;
+        width: root.width;
+        height: root.height;
+        content-height: max(root.height, max(left.y + left.height, right.y + right.height) + root.pad);
+        left := VerticalLayout {
+            x: root.pad;
+            y: 16px;
+            width: root.lw;
+            height: self.preferred-height;
+            spacing: 12px;
+            // The player's place; the player itself is laid over it (see `stage`).
+            place := Rectangle {
+                height: root.stage-h;
+            }
+            VerticalLayout {
+                spacing: 4px;
+                padding-top: 2px;
+                Text {
+                    text: PlayState.title;
+                    font-size: 20px;
+                    font-weight: Theme.weight-title;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                    max-lines: 2;
+                    overflow: elide;
+                }
+                if PlayState.subtitle != "": Text {
+                    text: PlayState.subtitle;
+                    font-size: Theme.font-lead;
+                    font-weight: Theme.weight-medium;
+                    color: Theme.text-muted;
+                    overflow: elide;
+                }
+                // (A photo's line can be long: the camera, the lens and the exposure.)
+                if PlayState.info != "": Text {
+                    text: PlayState.info;
+                    font-size: Theme.font-label;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                    max-lines: 2;
+                    overflow: elide;
+                }
+            }
+            // Spoken audio: back 10 s, the speed, forward 30 s.
+            if root.song && NowPlaying.spoken: SpokenControls { }
+            owner := HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 120px;
+                    owner-hit := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            PlayState.open-owner();
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Avatar {
+                            y: (parent.height - self.height) / 2;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: PlayState.owner;
+                                font-size: Theme.font-lead;
+                                font-weight: Theme.weight-title;
+                                color: Theme.text;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: PlayState.owner-sub;
+                                font-size: Theme.font-small;
+                                color: Theme.text-muted;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+                if root.lw >= 640px: Actions { }
+            }
+            if root.lw < 640px: Actions { }
+            Description { }
+        }
+        right := VerticalLayout {
+            x: root.narrow ? root.pad : 2 * root.pad + root.lw;
+            y: root.narrow ? left.y + left.height + 24px : 16px;
+            width: root.narrow ? root.lw : root.rw;
+            height: self.preferred-height;
+            spacing: 12px;
+            if !PlayState.panel-closed && (root.song || (PlayState.kind == 0 && PlayState.chapter-count > 0)): InfoPanel {
+                lyrics-height: root.narrow ? 280px : max(200px, min(380px, root.height - 360px));
+            }
+            UpNextCard { }
+            if PlayState.chips.length > 1: Rectangle {
+                height: 32px;
+                clip: true;
+                HorizontalLayout {
+                    x: 0;
+                    width: self.preferred-width;
+                    spacing: 8px;
+                    for c[i] in PlayState.chips: Chip {
+                        text: c;
+                        selected: i == PlayState.chip;
+                        clicked => {
+                            PlayState.pick-chip(i);
+                            KeyFocus.focus();
+                        }
+                    }
+                }
+            }
+            list := Rectangle {
+                height: ceil(root.total / root.cols) * root.row-h;
+                if !root.song: Rectangle {
+                    for item[i] in PhotoState.panel-files: ItemRow {
+                        property <int> at: PhotoState.panel-offset + i;
+                        x: mod(self.at, root.cols) * (root.col-w + 12px);
+                        y: floor(self.at / root.cols) * root.row-h;
+                        width: root.col-w;
+                        height: root.row-h - 4px;
+                        item: item;
+                    }
+                }
+                if root.song: Rectangle {
+                    for n in max(0, root.end - root.first): SongRow {
+                        index: root.first + n;
+                        x: mod(self.index, root.cols) * (root.col-w + 12px);
+                        y: floor(self.index / root.cols) * root.row-h;
+                        width: root.col-w;
+                        height: root.row-h - 4px;
+                        item: MusicBar.rows[self.index];
+                    }
+                }
+            }
+        }
+    }
+
+    // The player, over its place in the page (or over the whole window in full screen).
+    property <length> stage-x: root.fullscreen ? 0px : left.x + flick.content-x;
+    property <length> stage-y: root.fullscreen ? 0px : left.y + place.y + flick.content-y;
+    property <length> stage-w: root.fullscreen ? root.width : root.lw;
+    property <length> stage-hh: root.fullscreen ? root.height : root.stage-h;
+    Rectangle {
+        x: root.stage-x;
+        y: root.stage-y;
+        width: root.stage-w;
+        height: root.stage-hh;
+        border-radius: root.fullscreen ? 0px : Theme.radius-panel;
+        clip: true;
+        background: Theme.video;
+        stage := PhotoView {
+            visible: !root.song;
+            width: parent.width;
+            height: parent.height;
+            on-page: true;
+            live: !root.song && PhotoState.overlay && PhotoState.overlay-layer && PlayState.mini == 0;
+            chrome: root.chrome;
+            cursor-hidden: root.cursor-hidden;
+            fullscreen: root.fullscreen;
+            menu(x, y) => {
+                root.menu(x, y);
+            }
+            video-clicked => {
+                root.video-clicked();
+            }
+        }
+        song-stage := MusicStage {
+            visible: root.song;
+            width: parent.width;
+            height: parent.height;
+            fullscreen: root.fullscreen;
+            chrome: root.chrome;
+        }
+    }
+}
+
+// ---- the mini player ----
+
+export component MiniPlayer inherits Rectangle {
+    in property <bool> cursor-hidden;
+    out property <bool> hovered: ta.has-hover;
+    property <bool> song: PlayState.mini == 2;
+    width: 400px;
+    height: 225px + 64px;
+    border-radius: Theme.radius-panel;
+    background: Theme.surface;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: Theme.mini-shadow;
+    Rectangle {
+        border-radius: Theme.radius-panel;
+        clip: true;
+        picture := Rectangle {
+            y: 0;
+            height: 225px;
+            background: Theme.video;
+            if !root.song: PhotoView {
+                width: parent.width;
+                height: parent.height;
+                on-page: true;
+                live: PlayState.mini == 1;
+                chrome: false;
+                cursor-hidden: root.cursor-hidden;
+            }
+            if root.song && PlayState.has-backdrop: Image {
+                width: 100%;
+                height: 100%;
+                source: PlayState.backdrop;
+                image-fit: cover;
+            }
+            if root.song && !PlayState.has-backdrop: Rectangle {
+                background: @linear-gradient(135deg, hsv(NowPlaying.hue, 0.55, 0.42) 0%, hsv(NowPlaying.hue2, 0.6, 0.22) 100%);
+            }
+            if root.song: Artwork {
+                size: 168px;
+                radius: Theme.radius-control;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+            // A click on the picture brings the page back; the buttons over it are inside, so
+            // the pointer on them is still over the picture.
+            ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    PlayState.mini-expand();
+                }
+                if ta.has-hover: Rectangle {
+                    background: #00000066;
+                }
+                if ta.has-hover: HorizontalLayout {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: self.preferred-width;
+                    height: 56px;
+                    spacing: 28px;
+                    RoundIconButton {
+                        y: (parent.height - self.height) / 2;
+                        over: true;
+                        size: 44px;
+                        icon-size: 30px;
+                        enabled: PlayState.mini-has-prev;
+                        icon: Icons.skip-previous;
+                        tip: @tr("Previous");
+                        clicked => {
+                            PlayState.mini-prev();
+                        }
+                    }
+                    Rectangle {
+                        width: 56px;
+                        border-radius: 28px;
+                        background: Theme.over-button;
+                        RoundIconButton {
+                            size: 56px;
+                            icon-size: 34px;
+                            over: true;
+                            icon: PlayState.mini-playing ? Icons.pause : Icons.play;
+                            tip: PlayState.mini-playing ? @tr("Pause") : @tr("Play");
+                            clicked => {
+                                PlayState.mini-toggle();
+                            }
+                        }
+                    }
+                    RoundIconButton {
+                        y: (parent.height - self.height) / 2;
+                        over: true;
+                        size: 44px;
+                        icon-size: 30px;
+                        enabled: PlayState.mini-has-next;
+                        icon: Icons.skip-next;
+                        tip: @tr("Next");
+                        clicked => {
+                            PlayState.mini-next();
+                        }
+                    }
+                }
+                if ta.has-hover: RoundIconButton {
+                    x: 8px;
+                    y: 8px;
+                    size: 36px;
+                    icon-size: 20px;
+                    over: true;
+                    icon: Icons.open-in-new;
+                    tip: @tr("Expand");
+                    clicked => {
+                        PlayState.mini-expand();
+                    }
+                }
+                if ta.has-hover: RoundIconButton {
+                    x: parent.width - self.width - 8px;
+                    y: 8px;
+                    size: 36px;
+                    icon-size: 20px;
+                    over: true;
+                    icon: Icons.close;
+                    tip: @tr("Close");
+                    clicked => {
+                        PlayState.mini-close();
+                    }
+                }
+            }
+            if PlayState.mini-time != "": Rectangle {
+                x: 12px;
+                y: parent.height - 34px;
+                width: t.preferred-width + 14px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.over-badge;
+                t := Text {
+                    text: PlayState.mini-time;
+                    font-size: Theme.font-small;
+                    color: Theme.over-text;
+                }
+            }
+            Rectangle {
+                y: parent.height - 3px;
+                height: 3px;
+                background: Theme.over-track-soft;
+            }
+            Rectangle {
+                x: 0;
+                y: parent.height - 3px;
+                height: 3px;
+                width: parent.width * clamp(PlayState.mini-progress, 0, 1);
+                background: Theme.accent;
+            }
+        }
+        HorizontalLayout {
+            y: 225px;
+            height: 64px;
+            padding-left: 14px;
+            padding-right: 8px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: PlayState.mini-title;
+                    font-size: Theme.font-body;
+                    font-weight: Theme.weight-title;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: PlayState.mini-sub;
+                    font-size: Theme.font-small;
+                    color: Theme.text-muted;
+                    overflow: elide;
+                }
+            }
+            RoundIconButton {
+                y: (parent.height - self.height) / 2;
+                icon: PlayState.mini-playing ? Icons.pause : Icons.play;
+                size: 40px;
+                icon-size: 24px;
+                tint: Theme.text;
+                tip: PlayState.mini-playing ? @tr("Pause") : @tr("Play");
+                clicked => {
+                    PlayState.mini-toggle();
+                }
+            }
+            RoundIconButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.close;
+                size: 40px;
+                tint: Theme.text;
+                tip: @tr("Close");
+                clicked => {
+                    PlayState.mini-close();
+                }
+            }
+        }
+    }
+    Rectangle {
+        border-radius: Theme.radius-panel;
+        border-width: 1px;
+        border-color: Theme.divider;
+    }
+}

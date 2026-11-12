@@ -61,11 +61,12 @@ export global SortNames {
 }
 
 // The kinds a folder page can show (D-111): the numbers are folder::MediaKinds::bits, so 1 is
-// videos, 2 photos and 3 both.
+// videos, 2 photos, 4 audio and 3 all.
 export global KindNames {
     public pure function label(kinds: int) -> string {
         return kinds == 1 ? @tr("Videos")
             : kinds == 2 ? @tr("Photos")
+            : kinds == 4 ? @tr("Audio")
             : @tr("All");
     }
 }

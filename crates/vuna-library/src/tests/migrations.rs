@@ -747,3 +747,167 @@ fn v15_database_moves_starred_chapters_to_favorite_scenes() {
     let lib = Library::open(&path).unwrap();
     assert_eq!(lib.favorite_scenes(&a).unwrap().len(), 2);
 }
+
+#[test]
+fn v16_database_gains_the_audio_scan_table_and_lists_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (a, song) = (id(1), id(2));
+    {
+        let conn = db_at(&path, 16);
+        conn.execute(
+            "INSERT INTO media (id, title, duration, first_seen) VALUES (?1, 'A', 60.0, 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO media_path (media, path, last_seen, seq, watched)
+             VALUES (?1, '/v/a.mp4', 2, 1, 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    assert_eq!(
+        media_ids(&lib.history(10, 0).unwrap()),
+        std::slice::from_ref(&a)
+    );
+    let count = |lib: &Library| -> i64 {
+        lib.lock()
+            .query_row("SELECT COUNT(*) FROM audio_scan", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(count(&lib), 0);
+    let plan: String = lib
+        .lock()
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT path FROM audio_scan WHERE folder = '/m'",
+            [],
+            |r| r.get(3),
+        )
+        .unwrap();
+    assert!(plan.contains("audio_scan_folder"), "{plan}");
+    lib.upsert_audio_scans(&[AudioEntry {
+        path: PathBuf::from("/m/a.mp3"),
+        size: 1,
+        mtime_ns: 2,
+        meta: AudioMeta::new(song.clone()),
+    }])
+    .unwrap();
+    assert_eq!(count(&lib), 1);
+    // A scanned song is not a media row: the history and the "all" lists are as they were.
+    assert_eq!(lib.history_kinds(StoredKinds::ALL, 10, 0).unwrap().len(), 1);
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(count(&lib), 1);
+    assert_eq!(
+        lib.audio_of(&song).unwrap().unwrap().path,
+        Path::new("/m/a.mp3")
+    );
+}
+
+#[test]
+fn v17_songs_keep_their_rows_and_are_listened_to_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let song = id(1);
+    {
+        // A database as the first music build left it: audio rows without `content`.
+        let conn = db_at(&path, 17);
+        conn.execute(
+            "INSERT INTO audio_scan (path, folder, size, mtime_ns, media, title, spoken, scanned_at)
+             VALUES ('/m/a.mp3', '/m', 10, 20, ?1, 'A', 1, 30)",
+            [song.as_str()],
+        )
+        .unwrap();
+    }
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    let row = lib
+        .audio_scan(std::path::Path::new("/m/a.mp3"), 10, 20)
+        .unwrap()
+        .expect("the row is still valid");
+    assert_eq!(row.meta.title.as_deref(), Some("A"));
+    assert!(row.meta.spoken);
+    assert_eq!(row.meta.content, None);
+    assert_eq!(lib.audio_unheard(None, 10).unwrap().len(), 1);
+}
+
+#[test]
+fn v18_database_gains_memos_and_tags_and_keeps_its_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (video, song) = (id(1), id(2));
+    {
+        // A database as the music build left it (schema 18): a played video with a favorite and
+        // a resume position, and a scanned song without a media row.
+        let conn = db_at(&path, 18);
+        conn.execute(
+            "INSERT INTO media (id, title, duration, first_seen) VALUES (?1, 'V', 60.0, 5)",
+            [video.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO media_path (media, path, last_seen, seq, watched)
+             VALUES (?1, '/v/a.mp4', 6, 1, 1)",
+            [video.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO playback (media, position, duration, updated_at, play_count)
+             VALUES (?1, 12.0, 60.0, 7, 3)",
+            [video.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO favorite (media, created_at) VALUES (?1, 8)",
+            [video.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO audio_scan (path, folder, size, mtime_ns, media, title, scanned_at, content)
+             VALUES ('/m/s.mp3', '/m', 1, 2, ?1, 'S', 3, 1)",
+            [song.as_str()],
+        )
+        .unwrap();
+    }
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    assert_eq!(schema::LATEST, 19);
+
+    // What was there is untouched, and the play page's facts read it.
+    assert!(lib.is_favorite(&video).unwrap());
+    let facts = lib.play_facts(&video).unwrap();
+    assert_eq!((facts.play_count, facts.added_at), (3, Some(5)));
+    assert_eq!(lib.memo(&video).unwrap(), None);
+    assert!(lib.tags_of(&video).unwrap().is_empty());
+    assert!(lib.tags().unwrap().is_empty());
+
+    // The new tables work, for the video and for the song that had no media row.
+    lib.set_memo(
+        StoredKind::Video,
+        &video,
+        Path::new("/v/a.mp4"),
+        "0:00 a\n0:30 b",
+    )
+    .unwrap();
+    lib.add_tag(StoredKind::Audio, &song, Path::new("/m/s.mp3"), "#Song")
+        .unwrap();
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(lib.memo(&video).unwrap().unwrap().text, "0:00 a\n0:30 b");
+    let tag = lib.tag_named("song").unwrap().unwrap();
+    let files = lib
+        .files_with_tag(tag.id, StoredKinds::AUDIO, 10, 0)
+        .unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].known.path, Path::new("/m/s.mp3"));
+    // The unique key is enforced by the database, not only by the code.
+    let dup = lib.lock().execute(
+        "INSERT INTO tag (name, norm, created_at) VALUES ('SONG', 'song', 0)",
+        [],
+    );
+    assert!(dup.is_err());
+}

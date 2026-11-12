@@ -79,9 +79,8 @@ pub use audio::{
     OriginalAudio, Piece, REGION_FADE, Track, TrackKind, db_to_percent, percent_to_db,
 };
 pub use backend::{
-    Backend, CancelFlag, ExportError, ExportOptions, ExportRequest, ExportResult, Progress, Quality,
-    Stage,
-    VerifyProblem, VerifyReport,
+    Backend, CancelFlag, ExportError, ExportOptions, ExportRequest, ExportResult, Progress,
+    Quality, Stage, VerifyProblem, VerifyReport,
 };
 pub use edl::{EditList, Layers, MAX_HOLD, Segment, TrimEdge};
 pub use ffmpeg::{Ffmpeg, RgbFrame};
@@ -94,11 +93,11 @@ pub use overlay::{Fit, OverlayClip, OverlayMedia};
 pub use peaks::{PeakBuilder, Peaks};
 pub use plan::{
     AudioMix, ExportPlan, KeptPlan, PacketRange, PlanError, PlanOptions, PlanWarning, Precision,
-    Selector, StreamPlan, VideoPiece, encoded_seconds, plan, plan_with_masks,
+    Selector, StreamPlan, VideoPiece, encoded_seconds, is_audio_only, plan, plan_with_masks,
 };
 pub use sidecar::{EditState, Sidecar};
+pub use speed::SpeedRange;
 pub use store::{EditStore, IndexEntry, Listed};
 pub use tail::TailMode;
 pub use time::TimeBase;
-pub use speed::SpeedRange;
 pub use transition::Transition;

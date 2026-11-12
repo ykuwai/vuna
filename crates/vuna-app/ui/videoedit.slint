@@ -63,6 +63,15 @@ export global VideoEditState {
     in property <bool> open;
     // The packet index is read: the tools and the export work.
     in property <bool> ready;
+    // A song, a podcast or an audiobook is trimmed: the strip is its waveform, and only the tools
+    // that cut are offered (no frames, sound tracks, speed, transitions, masks or overlays).
+    in property <bool> audio;
+    // The song being trimmed, shown where a video's picture would be: its cover (when it has
+    // one), title and artist.
+    in property <image> song-cover;
+    in property <bool> song-has-cover;
+    in property <string> song-title;
+    in property <string> song-artist;
     in property <float> duration: 1;
     in property <float> position;
     // The seconds the strip shows, left and right edge.
@@ -562,7 +571,13 @@ component ExportSheet inherits Inspector {
     }
 
     // ---- the picture's quality and size ----
-    if root.asking: VerticalLayout {
+    // A song is copied as it is: nothing to choose.
+    if root.asking && VideoEditState.audio: Note {
+        text: @tr("The sound is copied as it is, in its own format, with its tags and cover. Each cut lands within a few hundredths of a second of where it was set.");
+        font-size: Theme.font-label;
+        width: root.width - 2 * Theme.gap-xl;
+    }
+    if root.asking && !VideoEditState.audio: VerticalLayout {
         spacing: Theme.gap-xs;
         Text {
             text: @tr("Quality");
@@ -769,7 +784,7 @@ component ExportSheet inherits Inspector {
             width: root.width - 32px;
         }
     }
-    if root.asking && root.more: AdvancedRow {
+    if root.asking && root.more && !VideoEditState.audio: AdvancedRow {
         title: @tr("After exporting, move the original to another folder");
         explain: VideoEditState.move-on ? @tr("With its edit. Asked first, and only when the export went well. Nothing is replaced there.")
             : @tr("Only the original video moves (with its edit), once the export went well. You are asked first.");
@@ -783,7 +798,7 @@ component ExportSheet inherits Inspector {
             VideoEditState.browse-move();
         }
     }
-    if root.asking && root.more: AdvancedRow {
+    if root.asking && root.more && !VideoEditState.audio: AdvancedRow {
         title: @tr("After exporting, move the original to the trash");
         explain: @tr("Only the original video goes to the trash (it can be put back from there), once the export went well. You are asked first.");
         checked: VideoEditState.trash-on;
@@ -791,7 +806,7 @@ component ExportSheet inherits Inspector {
             VideoEditState.set-trash(!VideoEditState.trash-on);
         }
     }
-    if root.asking && root.more: AdvancedRow {
+    if root.asking && root.more && !VideoEditState.audio: AdvancedRow {
         title: @tr("Open the new file after exporting");
         explain: @tr("The edited video opens in a tab of its own, to watch it at once. Turn it off to go on with the original.");
         checked: VideoEditState.open-new;
@@ -799,7 +814,7 @@ component ExportSheet inherits Inspector {
             VideoEditState.set-open-result(!VideoEditState.open-new);
         }
     }
-    if root.asking && root.more && (VideoEditState.move-on || VideoEditState.trash-on): AdvancedRow {
+    if root.asking && root.more && !VideoEditState.audio && (VideoEditState.move-on || VideoEditState.trash-on): AdvancedRow {
         title: @tr("Ask before moving the original");
         explain: @tr("A window shows where it goes and lets you change the folder. Turned off, the original moves at once.");
         checked: VideoEditState.move-ask;
@@ -1100,8 +1115,8 @@ component BandMessage inherits Rectangle {
         alignment: center;
         spacing: Theme.gap-s;
         Text {
-            text: VideoEditState.state == 0 ? @tr("Reading the video. Nothing is decoded; this reads the file once.")
-                : VideoEditState.state == 2 ? @tr("This video could not be read for editing.")
+            text: VideoEditState.state == 0 ? (VideoEditState.audio ? @tr("Reading the song. Nothing is decoded; this reads the file once.") : @tr("Reading the video. Nothing is decoded; this reads the file once."))
+                : VideoEditState.state == 2 ? (VideoEditState.audio ? @tr("This song could not be read for trimming.") : @tr("This video could not be read for editing."))
                 : VideoEditState.state == 3 ? @tr("Exporting needs ffmpeg. Install it, or enter where it is.")
                 : @tr("This ffmpeg is too old to export. Version 5.1 or later is needed.");
             color: VideoEditState.state == 0 ? Theme.text-muted : Theme.text;
@@ -1420,8 +1435,8 @@ component EditStrip inherits Rectangle {
     // The picture above and the sound under it are divided by a handle the user can drag
     // (`picture-pref`, 0 until dragged). Left alone the picture stops growing at 140 px and a
     // taller band gives its height to the sound.
-    property <length> lane-min: VideoEditState.wave-buckets > 0 ? 28px : 0px;
-    property <length> clip-min: VideoEditState.ready ? 32px : 0px;
+    property <length> lane-min: VideoEditState.wave-buckets > 0 && !VideoEditState.audio ? 28px : 0px;
+    property <length> clip-min: VideoEditState.ready && !VideoEditState.audio ? 32px : 0px;
     property <length> sound-min: root.lane-min + root.clip-min;
     property <length> picture-max: max(48px, root.height - root.sound-min);
     // The rows of the masks and of the videos over the picture: at the top of the scrolled
@@ -1464,6 +1479,30 @@ component EditStrip inherits Rectangle {
     init => {
         VideoEditState.strip-resized(self.width, root.picture-h);
         VideoSoundState.strip-left = self.absolute-position.x;
+    }
+
+    // A song's waveform fills the strip under the ruler, where a video's frames go.
+    for v[i] in VideoEditState.audio ? VideoEditState.wave-bars : []: Rectangle {
+        visible: v >= 0;
+        property <length> bar-w: root.width / max(1, VideoEditState.wave-bars.length);
+        property <length> room: max(0px, root.picture-h - 22px);
+        x: i * self.bar-w;
+        width: self.bar-w >= 4px ? self.bar-w - 1px : self.bar-w + 0.5px;
+        height: max(1px, v * self.room * 0.92);
+        y: 18px + self.room / 2 - self.height / 2;
+        border-radius: self.width >= 3px ? 1px : 0px;
+        background: Theme.accent.transparentize(10%);
+    }
+    if VideoEditState.audio && VideoEditState.wave-bars.length == 0 && VideoEditState.ready: Text {
+        y: 18px;
+        height: root.picture-h - 18px;
+        width: root.width;
+        text: @tr("Reading the waveform…");
+        color: Theme.over-fg;
+        opacity: 0.6;
+        font-size: Theme.font-small;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
 
     for th in VideoEditState.thumbs: Image {
@@ -1516,8 +1555,8 @@ component EditStrip inherits Rectangle {
             opacity: 0.25;
         }
     }
-    // (A bar under 0 is in a muted part: none is drawn.)
-    for v[i] in VideoEditState.wave-bars: Rectangle {
+    // (A bar under 0 is in a muted part: none is drawn.) A song's waveform is drawn above.
+    for v[i] in VideoEditState.audio ? [] : VideoEditState.wave-bars: Rectangle {
         visible: v >= 0;
         property <length> bar-w: root.width / max(1, VideoEditState.wave-bars.length);
         x: i * self.bar-w;
@@ -2008,7 +2047,7 @@ component EditStrip inherits Rectangle {
             }
             // The sound of only this part turned down, muted or made louder: on the lane last
             // pressed on, else the armed track, else the original sound (the tip says which).
-            range-vol := Tool {
+            if !VideoEditState.audio: range-vol := Tool {
                 property <bool> on-track: VideoSoundState.range-lane >= 0 && VideoSoundState.range-lane < VideoSoundState.tracks.length;
                 icon: Icons.volume-up;
                 tip: self.on-track ? @tr("Volume of this part of {0}", VideoSoundState.track-name(VideoSoundState.tracks[VideoSoundState.range-lane])) : @tr("Volume of this part of the original sound");
@@ -2022,7 +2061,7 @@ component EditStrip inherits Rectangle {
                 }
             }
             // The part played faster or slower.
-            Tool {
+            if !VideoEditState.audio: Tool {
                 icon: Icons.speed;
                 tip: @tr("Speed of this part");
                 clicked => {
@@ -2030,16 +2069,64 @@ component EditStrip inherits Rectangle {
                     KeyFocus.focus();
                 }
             }
-            if VideoEditState.range-start >= 0: ToolDivider {
+            if VideoEditState.range-start >= 0 && !VideoEditState.audio: ToolDivider {
                 y: (parent.height - self.height) / 2;
             }
-            if VideoEditState.range-start >= 0: RecordTools {
+            if VideoEditState.range-start >= 0 && !VideoEditState.audio: RecordTools {
             }
         }
     }
 }
 
 // The band under the video.
+// Over the player's place while a song is trimmed (the player draws nothing for sound): its
+// cover, or a note on a tile, with its title and artist under it.
+export component SongStage inherits Rectangle {
+    property <length> art: clamp(min(root.width * 0.5, root.height - 96px), 48px, 360px);
+    background: Theme.video;
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: root.art;
+                height: root.art;
+                border-radius: 10px;
+                clip: true;
+                background: Theme.over-button;
+                if VideoEditState.song-has-cover: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: VideoEditState.song-cover;
+                    image-fit: cover;
+                }
+                if !VideoEditState.song-has-cover: Image {
+                    width: parent.width * 0.4;
+                    height: parent.height * 0.4;
+                    source: Icons.music-note;
+                    colorize: Theme.over-text-muted;
+                }
+            }
+        }
+        Text {
+            text: VideoEditState.song-title;
+            color: Theme.over-fg;
+            font-size: 18px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        if VideoEditState.song-artist != "": Text {
+            text: VideoEditState.song-artist;
+            color: Theme.over-text-muted;
+            font-size: Theme.font-body;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
 export component EditPanel inherits Rectangle {
     // The band's height is dragged by its top edge: the height wanted, when dragging ends, and a
     // double click puts it back.
@@ -2054,7 +2141,8 @@ export component EditPanel inherits Rectangle {
     // The track headers' column, left of the strip: the width the user dragged it to (150 to
     // 320 px; 216 by default) and the 4 px between it and the strip.
     property <length> head-col: clamp(VideoEditState.head-pref > 0px ? VideoEditState.head-pref : 216px, 150px, 320px);
-    property <length> head-w: VideoEditState.state == 1 && VideoEditState.ready ? root.head-col + 4px : 0px;
+    // A song has no tracks to name: its waveform takes the whole width.
+    property <length> head-w: VideoEditState.state == 1 && VideoEditState.ready && !VideoEditState.audio ? root.head-col + 4px : 0px;
     // Closing the microphone settings ends the microphone test it started.
     property <bool> settings-open: VideoSoundState.settings-open;
     changed settings-open => {
@@ -2125,7 +2213,7 @@ export component EditPanel inherits Rectangle {
                 KeyFocus.focus();
             }
         }
-        Tool {
+        if !VideoEditState.audio: Tool {
             icon: Icons.transition;
             tip: @tr("Transition between parts");
             enabled: VideoEditState.ready;
@@ -2134,7 +2222,7 @@ export component EditPanel inherits Rectangle {
                 KeyFocus.focus();
             }
         }
-        Rectangle {
+        if !VideoEditState.audio: Rectangle {
             width: 10px;
             ToolDivider { }
         }
@@ -2142,7 +2230,10 @@ export component EditPanel inherits Rectangle {
         // until Stop), and add a sound file at the playhead.
         // During a take it is the take's Stop (its Cancel during the count-in); its chip is
         // beside it.
+        // (A song is only trimmed: no takes over it.)
         mic := Tool {
+            size: VideoEditState.audio ? 0px : 34px;
+            visible: !VideoEditState.audio;
             icon: VideoSoundState.rec-stage > 0 ? Icons.stop : Icons.mic;
             tint: Theme.rec;
             tip: VideoSoundState.rec-stage == 3 ? @tr("Stop recording")
@@ -2160,7 +2251,7 @@ export component EditPanel inherits Rectangle {
             }
         }
         // The microphone's settings, beside it.
-        if VideoSoundState.rec-stage == 0: Tool {
+        if VideoSoundState.rec-stage == 0 && !VideoEditState.audio: Tool {
             icon: Icons.settings-voice;
             tip: @tr("Microphone settings");
             enabled: VideoEditState.ready;
@@ -2172,7 +2263,7 @@ export component EditPanel inherits Rectangle {
                 KeyFocus.focus();
             }
         }
-        Tool {
+        if !VideoEditState.audio: Tool {
             icon: Icons.sound-add;
             tip: @tr("Add a sound file at the playhead");
             enabled: VideoEditState.ready;
@@ -2182,7 +2273,7 @@ export component EditPanel inherits Rectangle {
             }
         }
         // A video over the picture from the playhead (overlays.slint).
-        Tool {
+        if !VideoEditState.audio: Tool {
             icon: Icons.video-add;
             tip: @tr("Add a video over the picture at the playhead");
             enabled: VideoEditState.ready;
@@ -2192,7 +2283,7 @@ export component EditPanel inherits Rectangle {
             }
         }
         // A picture, and a text, over the picture from the playhead.
-        Tool {
+        if !VideoEditState.audio: Tool {
             icon: Icons.image-add;
             tip: @tr("Add an image over the picture at the playhead");
             enabled: VideoEditState.ready;
@@ -2201,7 +2292,7 @@ export component EditPanel inherits Rectangle {
                 KeyFocus.focus();
             }
         }
-        Tool {
+        if !VideoEditState.audio: Tool {
             icon: Icons.text-add;
             tip: @tr("Add a text over the picture at the playhead");
             enabled: VideoEditState.ready;
@@ -2211,7 +2302,7 @@ export component EditPanel inherits Rectangle {
             }
         }
         // A mask over part of the picture, from the playhead (masks.slint).
-        Tool {
+        if !VideoEditState.audio: Tool {
             icon: Icons.mask-mosaic;
             tip: @tr("Hide part of the picture");
             enabled: VideoEditState.ready;
@@ -2221,7 +2312,7 @@ export component EditPanel inherits Rectangle {
             }
         }
         // A zoom: the picture magnified on one part of it, from the playhead (masks.slint).
-        Tool {
+        if !VideoEditState.audio: Tool {
             icon: Icons.zoom-in;
             tip: @tr("Zoom in on part of the picture");
             enabled: VideoEditState.ready;
@@ -2230,11 +2321,11 @@ export component EditPanel inherits Rectangle {
                 KeyFocus.focus();
             }
         }
-        Rectangle {
+        if !VideoEditState.audio: Rectangle {
             width: 10px;
             ToolDivider { }
         }
-        if root.width >= 760px: Tool {
+        if root.width >= 760px && !VideoEditState.audio: Tool {
             icon: Icons.chevron-left;
             tip: @tr("Previous frame");
             key: KeyHints.edit-frame-prev;
@@ -2244,7 +2335,7 @@ export component EditPanel inherits Rectangle {
                 KeyFocus.focus();
             }
         }
-        if root.width >= 760px: Tool {
+        if root.width >= 760px && !VideoEditState.audio: Tool {
             icon: Icons.chevron-right;
             tip: @tr("Next frame");
             key: KeyHints.edit-frame-next;
@@ -2258,8 +2349,8 @@ export component EditPanel inherits Rectangle {
             horizontal-stretch: 1;
             vertical-alignment: center;
             // What is heard is said while it plays: the edit, the chosen part, or the original.
-            text: VideoEditState.playing && VideoEditState.previewing ? @tr("Playing the edit (edited sound)")
-                : VideoEditState.playing && VideoEditState.range-playing ? @tr("Playing the chosen part (edited sound)")
+            text: VideoEditState.playing && VideoEditState.previewing ? (VideoEditState.audio ? @tr("Playing the trimmed song") : @tr("Playing the edit (edited sound)"))
+                : VideoEditState.playing && VideoEditState.range-playing ? (VideoEditState.audio ? @tr("Playing the chosen part") : @tr("Playing the chosen part (edited sound)"))
                 : VideoEditState.playing && VideoEditState.playing-original ? @tr("Playing the original")
                 : VideoEditState.modified ? @tr("Result: {0} (original {1})", VideoEditState.kept-length, VideoEditState.full-length)
                 : VideoEditState.changed ? @tr("{0} plays the edit, {1} the original", KeyHints.play-pause, KeyHints.edit-play-original) : "";
@@ -2320,7 +2411,7 @@ export component EditPanel inherits Rectangle {
         }
         Tool {
             icon: Icons.close;
-            tip: @tr("Close the editor");
+            tip: VideoEditState.audio ? @tr("Close trimming") : @tr("Close the editor");
             key: KeyHints.edit;
             clicked => {
                 VideoEditState.close();
@@ -2618,6 +2709,7 @@ export component EditPanel inherits Rectangle {
         width: strip.width;
         height: 14px;
         text: VideoEditState.mark-in >= 0 ? @tr("The part to use starts at {0}. Go to where it ends and press {1}.", VideoEditState.mark-in-text, KeyHints.edit-end)
+            : VideoEditState.audio ? @tr("Drag the ends of the waveform to trim the song, or press {0} and {1} to mark the part to keep.", KeyHints.edit-start, KeyHints.edit-end)
             : @tr("Press {0} and {1} to mark the part to use. Shift or Ctrl click chooses several parts.", KeyHints.edit-start, KeyHints.edit-end);
         color: VideoEditState.mark-in >= 0 ? Theme.accent-ink : Theme.text-faint;
         font-size: Theme.font-small;

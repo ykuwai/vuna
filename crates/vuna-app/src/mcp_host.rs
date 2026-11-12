@@ -5,16 +5,19 @@
 use crate::app::{App, Slot};
 use crate::sync::MutexExt;
 use crate::tab::Tab;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use vuna_core::{
-    AppStatus, Bookmark, PlayerCommand, PlayerState, SeekTarget, TabHost, TabId, TabStatus,
-    WindowId, WindowStatus,
+    AppStatus, Bookmark, MediaId, PlayerCommand, PlayerState, SeekTarget, TabHost, TabId,
+    TabStatus, WindowId, WindowStatus,
 };
-use vuna_library::{Library, SearchFilter, SearchSort};
-use vuna_mcp::{Host, SearchHit, SearchOptions, WatchState};
+use vuna_library::{AudioScope, Library, SearchFilter, SearchSort, StoredKind, StoredKinds};
+use vuna_mcp::{
+    FileKind, Host, SearchHit, SearchOptions, SongHit, SongScope, TagInfo, TaggedHit, WatchState,
+};
 
 /// How long an MCP call waits for the UI thread.
 const UI_TIMEOUT: Duration = Duration::from_secs(5);
@@ -28,6 +31,12 @@ pub enum Request {
         Option<f64>,
         Option<String>,
         Sender<Result<Bookmark, String>>,
+    ),
+    /// The play page and the mini player: the operation, its arguments, and the answer as JSON.
+    PlayPage(
+        String,
+        serde_json::Value,
+        Sender<Result<serde_json::Value, String>>,
     ),
     /// A step of the video editor: the operation, its arguments, and the answer as JSON.
     Edit(
@@ -54,6 +63,7 @@ impl Request {
             | Request::AddBookmark(tab, ..)
             | Request::Edit(tab, ..)
             | Request::Subtitles(tab, ..) => *tab,
+            Request::PlayPage(..) => None,
         }
     }
 
@@ -64,6 +74,7 @@ impl Request {
             Request::Bookmarks(_, tx) => drop(tx.send(Err(why.into()))),
             Request::AddBookmark(.., tx) => drop(tx.send(Err(why.into()))),
             Request::Edit(.., tx) => drop(tx.send(Err(why.into()))),
+            Request::PlayPage(.., tx) => drop(tx.send(Err(why.into()))),
             Request::Subtitles(.., tx) => drop(tx.send(Err(why.into()))),
         }
     }
@@ -127,6 +138,7 @@ impl StatusBoard {
             out.windows.push(WindowStatus {
                 window: *window,
                 active: here,
+                mini_player: status.windows.first().and_then(|w| w.mini_player.clone()),
             });
         }
         out
@@ -215,6 +227,10 @@ impl Host for AppHost {
         self.call(|tx| Request::Edit(tab, op.to_string(), args, tx))
     }
 
+    fn play_page(&self, op: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+        self.call(|tx| Request::PlayPage(op.to_string(), args, tx))
+    }
+
     fn subtitles(
         &self,
         tab: Option<TabId>,
@@ -254,6 +270,165 @@ impl Host for AppHost {
             })
             .collect())
     }
+
+    fn search_songs(
+        &self,
+        query: &str,
+        scope: SongScope,
+        limit: usize,
+    ) -> Result<Vec<SongHit>, String> {
+        let lib = self
+            .library
+            .as_ref()
+            .ok_or("the library is not available")?;
+        let scope = match scope {
+            SongScope::Music => AudioScope::Music,
+            SongScope::Spoken => AudioScope::Spoken,
+            SongScope::All => AudioScope::Both,
+        };
+        let found = lib
+            .search_songs(query, scope, limit)
+            .map_err(|e| e.to_string())?;
+        Ok(found
+            .into_iter()
+            .map(|e| SongHit {
+                title: e.title(),
+                artist: e.meta.artist,
+                album: e.meta.album,
+                spoken: e.meta.spoken,
+                duration: e.meta.duration,
+                path: e.path,
+            })
+            .collect())
+    }
+
+    // The play page's memo and tags: library work only, done on the server's blocking pool (a
+    // file the library does not know yet is fingerprinted, a few MB read). A play page that
+    // shows the file reads them again when it is next drawn.
+
+    fn memo(&self, path: &Path) -> Result<Option<String>, String> {
+        let (lib, file) = self.file(path)?;
+        let memo = lib.memo(&file.media).map_err(|e| e.to_string())?;
+        Ok(memo.map(|m| m.text))
+    }
+
+    fn set_memo(&self, path: &Path, text: &str) -> Result<(), String> {
+        let (lib, file) = self.file(path)?;
+        lib.set_memo(file.kind, &file.media, &file.path, text)
+            .map_err(|e| e.to_string())?;
+        // A play page that shows the file reads it again.
+        crate::app::notes_changed();
+        Ok(())
+    }
+
+    fn file_tags(&self, path: &Path) -> Result<Vec<TagInfo>, String> {
+        let (lib, file) = self.file(path)?;
+        tag_infos(lib.tags_of(&file.media))
+    }
+
+    fn add_tags(&self, path: &Path, names: &[String]) -> Result<Vec<TagInfo>, String> {
+        let (lib, file) = self.file(path)?;
+        for name in names {
+            lib.add_tag(file.kind, &file.media, &file.path, name)
+                .map_err(|e| format!("{name:?}: {e}"))?;
+        }
+        crate::app::notes_changed();
+        tag_infos(lib.tags_of(&file.media))
+    }
+
+    fn remove_tags(&self, path: &Path, names: &[String]) -> Result<Vec<TagInfo>, String> {
+        let (lib, file) = self.file(path)?;
+        for name in names {
+            lib.remove_tag_named(&file.media, name)
+                .map_err(|e| e.to_string())?;
+        }
+        crate::app::notes_changed();
+        tag_infos(lib.tags_of(&file.media))
+    }
+
+    fn all_tags(&self) -> Result<Vec<TagInfo>, String> {
+        tag_infos(self.lib()?.tags())
+    }
+
+    fn tagged_files(&self, name: &str, limit: usize) -> Result<Vec<TaggedHit>, String> {
+        let lib = self.lib()?;
+        let tag = lib
+            .tag_named(name)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("no file has the tag {name:?}; list_tags lists the tags"))?;
+        let every = StoredKinds::ALL.with(StoredKind::Audio);
+        let files = lib
+            .files_with_tag(tag.id, every, limit, 0)
+            .map_err(|e| e.to_string())?;
+        Ok(files
+            .into_iter()
+            .map(|f| TaggedHit {
+                title: if f.known.title.is_empty() {
+                    crate::folder::file_name(&f.known.path)
+                } else {
+                    f.known.title
+                },
+                kind: match f.known.kind {
+                    StoredKind::Video => FileKind::Video,
+                    StoredKind::Image => FileKind::Photo,
+                    StoredKind::Audio => FileKind::Audio,
+                },
+                duration: f.known.duration,
+                path: f.known.path,
+            })
+            .collect())
+    }
+}
+
+/// A file a memo or tag tool names, as the library keys it.
+struct NotedFile {
+    /// As the library records paths (see `folder::canonical`).
+    path: PathBuf,
+    media: MediaId,
+    kind: StoredKind,
+}
+
+impl AppHost {
+    fn lib(&self) -> Result<&Library, String> {
+        self.library
+            .as_deref()
+            .ok_or_else(|| "the library is not available".to_owned())
+    }
+
+    /// The library and the media and kind of the file at `path`: the media the library knows
+    /// there (a photo seen in a folder keeps its provisional id), else its fingerprint.
+    fn file(&self, path: &Path) -> Result<(&Library, NotedFile), String> {
+        let lib = self.lib()?;
+        let path = crate::folder::canonical(path);
+        let kind = match crate::folder::MediaKind::of(&path) {
+            Some(crate::folder::MediaKind::Video) => StoredKind::Video,
+            Some(crate::folder::MediaKind::Image) => StoredKind::Image,
+            Some(crate::folder::MediaKind::Audio) => StoredKind::Audio,
+            _ => {
+                return Err(format!(
+                    "{} is not a video, photo or audio file vuna knows",
+                    path.display()
+                ));
+            }
+        };
+        let media = match lib.media_at(&path).map_err(|e| e.to_string())? {
+            Some(media) => media,
+            None => vuna_library::fingerprint(&path)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?,
+        };
+        Ok((lib, NotedFile { path, media, kind }))
+    }
+}
+
+fn tag_infos(tags: vuna_library::Result<Vec<vuna_library::Tag>>) -> Result<Vec<TagInfo>, String> {
+    Ok(tags
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|t| TagInfo {
+            name: t.name,
+            count: t.count,
+        })
+        .collect())
 }
 
 /// The library's filter for what `search_library` asked for (values are checked by vuna-mcp).
@@ -304,6 +479,10 @@ pub fn run(app: &mut App, request: Request) {
             let result = crate::edit_host::mcp_edit(app, tab, &op, &args);
             answer_change(app, tx, result)
         }
+        Request::PlayPage(op, args, tx) => {
+            let result = app.mcp_play_page(&op, &args);
+            answer_change(app, tx, result)
+        }
         Request::Subtitles(tab, op, args, tx) => {
             let result = app.mcp_subtitles(tab, &op, &args);
             answer_change(app, tx, result)
@@ -316,10 +495,17 @@ impl App {
     /// over a page; without an id, the one in front.
     fn mcp_slot(&self, tab: Option<TabId>) -> Result<Slot, String> {
         let Some(id) = tab else {
+            // A page in front with music loaded: the music player takes the command.
+            if self.mcp_music_in_front() {
+                return Ok(Slot::Music);
+            }
             return self
                 .front_slot()
                 .ok_or_else(|| "no video is open".to_string());
         };
+        if self.music_tab().is_some_and(|t| t.id == id) {
+            return Ok(Slot::Music);
+        }
         if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
             return Ok(Slot::Tab(i));
         }
@@ -341,6 +527,7 @@ impl App {
         match slot {
             Slot::Tab(i) => self.tabs.get(i),
             Slot::Overlay => self.front_video(),
+            Slot::Music => self.music_tab(),
         }
     }
 
@@ -348,7 +535,41 @@ impl App {
         match slot {
             Slot::Tab(i) => self.tabs.get_mut(i),
             Slot::Overlay => self.front_video_mut(),
+            Slot::Music => self.music.tab.as_mut().filter(|t| t.loaded),
         }
+    }
+
+    /// Commands that name no tab go to the music player: a page is in front (no video tab, no
+    /// video over the page) and a song is loaded.
+    fn mcp_music_in_front(&self) -> bool {
+        self.music_loaded() && !self.has_media() && self.front_slot() != Some(Slot::Overlay)
+    }
+
+    /// The music player, as `get_status` lists it: kind audio, what the song's tags say, and the
+    /// list it goes through.
+    pub fn mcp_music_status(&self) -> Option<TabStatus> {
+        let tab = self.music_tab()?;
+        let state = if tab.state_is_current() {
+            tab.state.clone()
+        } else {
+            PlayerState::default()
+        };
+        let queue = &self.music.queue;
+        Some(TabStatus {
+            tab: tab.id,
+            window: self.window,
+            active: self.mcp_music_in_front(),
+            state,
+            photo: None,
+            audio: Some(tab.audio.as_ref().map(|a| a.status()).unwrap_or_default()),
+            list: (!queue.is_empty()).then(|| vuna_core::ListStatus {
+                kind: vuna_core::ListKind::Page,
+                name: queue.name.clone(),
+                index: queue.position(),
+                count: queue.len(),
+            }),
+            host: TabHost::Music,
+        })
     }
 
     /// The video playing over a page, as `get_status` lists it (in front, while it plays).
@@ -369,6 +590,7 @@ impl App {
             active: true,
             state,
             photo: None,
+            audio: None,
             list: None,
             host: TabHost::Overlay,
         })
@@ -380,6 +602,11 @@ impl App {
         if let PlayerCommand::Open { path, start } = cmd {
             if !path.is_file() {
                 return Err(format!("file not found: {}", path.display()));
+            }
+            // A song, a podcast or an audiobook plays in the music player (D-083).
+            if crate::app::is_audio_path(&path) {
+                self.music_play_file(&path, start);
+                return Ok(());
             }
             let index = match slot {
                 Slot::Tab(i) if !(tab.is_none() && self.showing_home) => i,
@@ -407,6 +634,7 @@ impl App {
             Slot::Tab(i) if tab.is_some() => self.tabs[i].loaded && !self.tabs[i].is_photo(),
             Slot::Tab(_) => self.has_media() && !self.photo_mode(),
             Slot::Overlay => true,
+            Slot::Music => self.music_loaded(),
         };
         if !has_video {
             return Err("no video is open; use `open` first".into());
@@ -433,6 +661,10 @@ impl App {
                     cmd => self.tabs[index].apply(cmd),
                 }
             }
+            Slot::Music => match cmd {
+                PlayerCommand::Seek(target @ SeekTarget::Chapter(_)) => self.music_seek(target),
+                cmd => self.music_apply(cmd),
+            },
             Slot::Overlay => {
                 let video = self
                     .mcp_slot_tab(slot)
@@ -540,6 +772,7 @@ mod tests {
                 window: 0,
                 active: video_in_front,
                 photo: None,
+                audio: None,
                 list: None,
                 host: vuna_core::TabHost::Strip,
                 state: PlayerState::default(),
@@ -552,6 +785,7 @@ mod tests {
                 location: String::new(),
                 overlay_photo: None,
                 selected: 0,
+                play_page: None,
             }],
             windows: Vec::new(),
         }

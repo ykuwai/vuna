@@ -140,6 +140,12 @@ impl Job {
 impl super::App {
     /// A request for the pictures around `current` in `dir`; it replaces the one running.
     pub(super) fn thumb_job(&self, dir: &Path, current: Option<PathBuf>) -> Option<Job> {
+        // Songs have no frames to take: their rows show no picture yet (D-083).
+        if current.as_deref().is_some_and(|p| {
+            crate::folder::MediaKind::of(p) == Some(crate::folder::MediaKind::Audio)
+        }) {
+            return None;
+        }
         Some(Job {
             lib: self.library.clone()?,
             dir: dir.to_path_buf(),

@@ -1232,7 +1232,10 @@ mod tests {
         let mut e = cut();
         let plain = Sidecar::new(&e, EditState::Editing).kept_secs();
         assert!(e.set_transition(Some(Transition::new(Kind::WipeLeft, 1.0))));
-        assert!(!e.set_transition(Some(Transition::new(Kind::WipeLeft, 1.0))), "no change");
+        assert!(
+            !e.set_transition(Some(Transition::new(Kind::WipeLeft, 1.0))),
+            "no change"
+        );
         let sc = Sidecar::new(&e, EditState::Editing);
         let back: Sidecar = serde_json::from_str(&serde_json::to_string(&sc).unwrap()).unwrap();
         assert_eq!(
@@ -1244,6 +1247,10 @@ mod tests {
         assert!(e.undo());
         assert_eq!(e.transition(), None);
         let none = sc.updated(&e, EditState::Editing);
-        assert!(!serde_json::to_string(&none).unwrap().contains("\"transition\""));
+        assert!(
+            !serde_json::to_string(&none)
+                .unwrap()
+                .contains("\"transition\"")
+        );
     }
 }

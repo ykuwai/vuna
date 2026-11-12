@@ -250,6 +250,13 @@ impl Backend for Ffmpeg {
     }
 
     fn supports(&self, precision: Precision, index: &MediaIndex) -> Result<(), String> {
+        // A song is copied in pieces, never made again.
+        if crate::plan::is_audio_only(index) {
+            return match precision {
+                Precision::Fast => Ok(()),
+                _ => Err("a file of sound only is copied as it is".into()),
+            };
+        }
         let Some(video) = index.main_video() else {
             return Err("the file has no video stream".into());
         };

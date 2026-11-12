@@ -506,10 +506,17 @@ impl Preview {
             .is_some_and(|m| Some(&m.path) == self.path.as_ref());
         // The file opened and began well before the place asked for (the start option did not
         // hold): go there, once.
-        if same && !self.start_fixed && self.start > 2.0 && st.position < self.start - 2.0 && st.position != self.stale {
+        if same
+            && !self.start_fixed
+            && self.start > 2.0
+            && st.position < self.start - 2.0
+            && st.position != self.stale
+        {
             self.start_fixed = true;
             self.player
-                .apply(PlayerCommand::Seek(vuna_core::SeekTarget::Absolute(self.start)));
+                .apply(PlayerCommand::Seek(vuna_core::SeekTarget::Absolute(
+                    self.start,
+                )));
         }
         if same && st.position != self.stale && st.position > self.start + 0.05 {
             self.shown = true;

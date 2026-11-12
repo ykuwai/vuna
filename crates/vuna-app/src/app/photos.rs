@@ -8,8 +8,9 @@ use crate::home::Page;
 use crate::photo::justified;
 use crate::windows;
 
-/// The sidebar tree lists every folder that holds a video or a photo, whatever the chip says.
-pub const TREE_KINDS: MediaKinds = MediaKinds::ALL_VISUAL;
+/// The sidebar tree lists every folder that holds a video, a photo or a song, whatever the chip
+/// says (a folder of songs opens as a page of song cards).
+pub const TREE_KINDS: MediaKinds = MediaKinds::EVERYTHING;
 
 impl App {
     /// The kinds chip the user chose last, for every folder page.
@@ -134,7 +135,7 @@ impl App {
                 .effective(home.present, home.present_complete),
             Page::Folder(_) => self.media_filter(),
             // What the favorites hold decides what the chip really shows (D-157).
-            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes
+            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes | Page::Tag(_)
                 if home.page == self.page =>
             {
                 self.requested_kinds().effective(home.favorite_kinds, true)
@@ -149,7 +150,7 @@ impl App {
         match &self.page {
             Page::Folder(_) if home.page == self.page => home.present,
             // The favorites page offers its chips by the same number.
-            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes
+            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes | Page::Tag(_)
                 if home.page == self.page =>
             {
                 home.favorite_kinds
@@ -170,7 +171,8 @@ impl App {
     pub(super) fn kinds_for_new_page(&self, page: &Page) -> MediaKinds {
         match page {
             Page::Folder(_) => self.media_filter(),
-            Page::Favorites | Page::FavoriteVideos => MediaKinds::ALL_VISUAL,
+            // A tag page shows all its files, songs too (the All chip).
+            Page::Favorites | Page::FavoriteVideos | Page::Tag(_) => MediaKinds::ALL_VISUAL,
             _ => MediaKinds::VIDEO,
         }
     }
@@ -222,7 +224,9 @@ impl App {
         let Some(kinds) = u8::try_from(bits).ok().and_then(MediaKinds::from_bits) else {
             return;
         };
-        if self.active_media_kinds() == kinds {
+        // The chip lit already, and kept: nothing changes (the page is not read again).
+        let lit = self.with_home(|home| self.media_kinds_with(home).chip_number());
+        if lit == kinds.bits() && (self.page.lists_favorites() || self.media_filter() == kinds) {
             return;
         }
         // The favorites page keeps its own choice, on its tab (D-157).

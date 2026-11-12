@@ -428,6 +428,7 @@ fn the_new_dispatch_matches_the_old_cascade() {
             page_history: false,
             folder_up: false,
             editing: false,
+            play: false,
         },
         Ctx {
             has_media: false,
@@ -437,6 +438,7 @@ fn the_new_dispatch_matches_the_old_cascade() {
             page_history: true,
             folder_up: false,
             editing: false,
+            play: false,
         },
         Ctx {
             has_media: false,
@@ -446,6 +448,7 @@ fn the_new_dispatch_matches_the_old_cascade() {
             page_history: true,
             folder_up: true,
             editing: false,
+            play: false,
         },
         Ctx::default(),
     ];

@@ -25,6 +25,7 @@ pub fn key_of(page: &Page) -> Option<PathBuf> {
         | Page::FavoriteScenes
         | Page::Playlist(_)
         | Page::MixDetail(_)
+        | Page::Tag(_)
         | Page::Search(..) => Some(PathBuf::from(format!("\0vuna-list {page:?}"))),
         _ => None,
     }

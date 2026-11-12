@@ -30,7 +30,9 @@ pub(crate) struct Shown<'a> {
 /// A string as one model row per character.
 fn chars(text: &str) -> slint::ModelRc<slint::SharedString> {
     slint::ModelRc::new(slint::VecModel::from(
-        text.chars().map(|c| c.to_string().into()).collect::<Vec<slint::SharedString>>(),
+        text.chars()
+            .map(|c| c.to_string().into())
+            .collect::<Vec<slint::SharedString>>(),
     ))
 }
 
@@ -74,7 +76,11 @@ pub(crate) fn publish_video(ui: &AppWindow, strings: &Strings<'_>, autoplay: boo
     });
     let played = format!("{} / {}", Clock(position), Clock(duration));
     // The time left, as YouTube shows it after a click on the clock: -1:30 / 2:00.
-    let left = format!("-{} / {}", Clock((duration - position).max(0.0)), Clock(duration));
+    let left = format!(
+        "-{} / {}",
+        Clock((duration - position).max(0.0)),
+        Clock(duration)
+    );
     v.set_time_text(played.clone().into());
     v.set_time_chars(chars(&played));
     v.set_time_chars_left(chars(&left));

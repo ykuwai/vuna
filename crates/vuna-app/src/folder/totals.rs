@@ -98,6 +98,7 @@ mod tests {
             videos: 0,
             folders: 0,
             photos: 0,
+            songs: 0,
             cover: None,
             below: None,
             totals: None,

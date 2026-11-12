@@ -160,6 +160,7 @@ export component ContextMenu inherits Rectangle {
         if action == "copy-image" { return @tr("Copy the photo as an image"); }
         if action == "copy-name" { return @tr("Copy the file name"); }
         if action == "edit-photo" { return @tr("Edit"); }
+        if action == "trim-audio" { return @tr("Trim…"); }
         if action == "resize-photo" { return @tr("Resize and save…"); }
         if action == "photo-info" { return @tr("Info"); }
         if action == "info-format" { return @tr("Format"); }
@@ -331,6 +332,7 @@ export component ContextMenu inherits Rectangle {
         if action == "open-playlist" { return Icons.playlist; }
         if action == "play-all" { return Icons.play; }
         if action == "open-edit" { return Icons.edit-video; }
+        if action == "trim-audio" { return Icons.cut; }
         if action == "archive-edit" { return Icons.archive; }
         if action == "unarchive-edit" { return Icons.unarchive; }
         if action == "discard-edit" || action == "discard-edit-confirm" { return Icons.delete; }

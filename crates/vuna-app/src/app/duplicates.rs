@@ -141,13 +141,17 @@ fn refusal_text(strings: &Strings<'_>, why: &Refusal) -> SharedString {
 
 impl App {
     /// Tells the scan which files are open in this window's tabs (nothing open may be trashed)
-    /// and whether one plays (the scan waits). Only when something changed.
+    /// and whether a video plays (the scan waits). Only when something changed.
+    ///
+    /// A song or a podcast playing does not count: it needs little of the machine and may play
+    /// for hours, and the scans, the music scan and the thumbnails of the pages browsed meanwhile
+    /// would wait all that time.
     pub(super) fn report_open_tabs(&self) {
         let paths: Vec<PathBuf> = self.tabs.iter().filter_map(|t| t.path.clone()).collect();
         let playing = self
             .tabs
             .iter()
-            .any(|t| t.path.is_some() && !t.state.paused && !t.state.eof);
+            .any(|t| t.path.is_some() && !t.is_audio() && !t.state.paused && !t.state.eof);
         let mut last = self.dupes.reported.borrow_mut();
         if last.0 != paths || last.1 != playing {
             dupes::get().set_open(self.window, &paths, playing);

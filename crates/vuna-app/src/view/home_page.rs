@@ -14,7 +14,9 @@ use vuna_core::Clock;
 
 /// A browse tab that comes to the front gets its scroll position back, once the data of its
 /// page is in the window (before that the page is too short to scroll to it).
-pub(super) fn apply_pending_scroll(app: &App) {
+/// The Music page's lists come from its own worker, after the page's data: the position waits
+/// for them too.
+pub(crate) fn apply_pending_scroll(app: &App) {
     let Some(y) = app.view.pending_scroll.get() else {
         return;
     };
@@ -22,7 +24,8 @@ pub(super) fn apply_pending_scroll(app: &App) {
         return;
     }
     let loaded = app.home.locked().page == app.page
-        && app.view.home_applied_page.borrow().as_ref() == Some(&app.page);
+        && app.view.home_applied_page.borrow().as_ref() == Some(&app.page)
+        && (!app.page.is_music() || crate::music::page::ready(app));
     if !loaded && app.library.is_some() {
         return;
     }
@@ -68,6 +71,8 @@ struct PageModels {
     /// The page's own lists are for the page being shown.
     loaded: bool,
     page_changed: bool,
+    /// The tag page's counts and related tags.
+    tag_head: Option<crate::favorites::TagHead>,
 }
 
 /// Home pages: recent cards, folder sections, the sidebar's saved folders, History/folder page.
@@ -135,10 +140,11 @@ pub(super) fn sync_history(app: &App) {
         ui.set_thumb_level(thumb_level);
     }
     // The kinds of media the page shows, for the chips: outside the version check too, so a chip
-    // lights up at once (D-111).
+    // lights up at once (D-111). The chips are videos, photos and audio, each offered where
+    // the folder holds it beside another kind; the number is the chip lit (3 for All).
     let kinds = app.media_kinds_with(&home);
     let present = app.folder_present(&home);
-    let kinds_number = i32::from(kinds.bits());
+    let kinds_number = i32::from(kinds.chip_number());
     if ui.get_folder_kinds() != kinds_number {
         ui.set_folder_kinds(kinds_number);
     }
@@ -304,7 +310,27 @@ pub(super) fn sync_history(app: &App) {
         false => (0, 0),
     };
     let pictures_wanted = (justified && kinds.has_images()) || strip;
+    // What the folder page's list holds, for its title when audio is among it (it changes only
+    // with the list).
+    let listed = home
+        .page_videos
+        .iter()
+        .filter(|_| matches!(app.page, Page::Folder(_)))
+        .fold(0, |bits, e| {
+            bits | match e.kind {
+                EntryKind::Video => 1,
+                EntryKind::Photo => 2,
+                EntryKind::Audio => 4,
+            }
+        });
+    if ui.get_folder_listed() != listed {
+        ui.set_folder_listed(listed);
+    }
     let cards_built = home.page_videos.len();
+    let tag_head = match &app.page {
+        Page::Tag(_) if loaded => home.tag.clone(),
+        _ => None,
+    };
     drop(home);
     // The results page's conditions (D-059).
     app.sync_filters(&search_summary);
@@ -327,6 +353,7 @@ pub(super) fn sync_history(app: &App) {
             favorites_total,
             loaded,
             page_changed,
+            tag_head,
         },
     );
     if on_folder {
@@ -506,7 +533,7 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
             || list
             || vec
                 .row_data(row)
-                .is_some_and(|c| c.kind == 0 && c.has_thumb);
+                .is_some_and(|c| c.kind != 1 && c.has_thumb);
         let mut item = page_video_card(
             &app.page,
             strings,
@@ -586,6 +613,17 @@ fn page_video_card(
     // A photo's card has no resume point, length or progress: only what it is.
     if e.kind == EntryKind::Photo {
         let mut item = photo_grid::card(photos, e, caption);
+        item.rel = rel.into();
+        if list {
+            list_facts(&mut item, e);
+        }
+        return item;
+    }
+    // A song's card: its cover (or an icon) and its length, no resume point (D-083).
+    if e.kind == EntryKind::Audio {
+        let mut item = card_with(images, e, caption, picture);
+        item.kind = 2;
+        item.spoken = e.spoken;
         item.rel = rel.into();
         if list {
             list_facts(&mut item, e);
@@ -740,16 +778,28 @@ fn build_page_tiles(
             // one it has. The whole subtree counts when it was read (a folder whose files are
             // all deeper), else only what lies directly in it.
             let (videos, photos) = f.below.unwrap_or((f.videos, f.photos));
-            let own = if videos > 0 && photos > 0 {
-                Some(format!(
-                    "{} {videos} / {} {photos}",
-                    strings.get_kind_videos(),
-                    strings.get_kind_photos()
-                ))
+            let songs = f.songs;
+            let kinds = [videos, photos, songs].iter().filter(|n| **n > 0).count();
+            let own = if kinds > 1 {
+                let named = [
+                    (videos, strings.get_kind_videos()),
+                    (photos, strings.get_kind_photos()),
+                    (songs, strings.get_kind_audio()),
+                ];
+                Some(
+                    named
+                        .iter()
+                        .filter(|(n, _)| *n > 0)
+                        .map(|(n, name)| format!("{name} {n}"))
+                        .collect::<Vec<_>>()
+                        .join(" / "),
+                )
             } else if videos > 0 {
                 Some(count_text(videos, &videos_unit))
             } else if photos > 0 {
                 Some(count_text(photos, &photos_unit))
+            } else if songs > 0 {
+                Some(count_text(songs, &strings.get_audio_unit()))
             } else {
                 None
             };
@@ -763,7 +813,7 @@ fn build_page_tiles(
             };
             let (length, size) = totals_text(f.totals.as_ref());
             crate::FolderTile {
-                empty: f.counted && videos == 0 && photos == 0 && f.folders == 0,
+                empty: f.counted && videos == 0 && photos == 0 && songs == 0 && f.folders == 0,
                 length: length.into(),
                 size: size.into(),
                 name: f.name.as_str().into(),
@@ -876,6 +926,7 @@ fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
         Page::Duplicates => (7, String::new(), false),
         Page::Mixes => (8, String::new(), false),
         Page::VideoEdits => (12, String::new(), false),
+        Page::Music | Page::MusicAlbum { .. } | Page::MusicArtist(_) => (13, String::new(), false),
         Page::MixDetail(key) => (
             11,
             home.mixes
@@ -885,6 +936,7 @@ fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
                 .unwrap_or_default(),
             false,
         ),
+        Page::Tag(name) => (14, format!("#{name}"), false),
         // The text the results on screen are for (see `loaded`).
         Page::Search(query, _) => match &home.page {
             Page::Search(shown, _) => (6, shown.clone(), false),
@@ -895,6 +947,20 @@ fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
         page,
         title,
         saved_here,
+    }
+}
+
+/// The tag page's head: its counts per kind and the tags it shares files with.
+fn publish_tag_head(ui: &AppWindow, head: Option<crate::favorites::TagHead>) {
+    use slint::Model as _;
+    let head = head.unwrap_or_default();
+    let n = |v: usize| i32::try_from(v).unwrap_or(i32::MAX);
+    ui.set_tag_videos(n(head.videos));
+    ui.set_tag_photos(n(head.photos));
+    ui.set_tag_songs(n(head.songs));
+    let related: Vec<slint::SharedString> = head.related.iter().map(|t| t.into()).collect();
+    if ui.get_tag_related().iter().ne(related.iter().cloned()) {
+        ui.set_tag_related(slint::ModelRc::new(slint::VecModel::from(related)));
     }
 }
 
@@ -909,6 +975,7 @@ fn write_page_models(ui: &AppWindow, m: PageModels) {
         favorites_total,
         loaded,
         page_changed,
+        tag_head,
     } = m;
     set_model(
         ui,
@@ -972,6 +1039,7 @@ fn write_page_models(ui: &AppWindow, m: PageModels) {
     if ui.get_home_page_title() != identity.title.as_str() {
         ui.set_home_page_title(identity.title.into());
     }
+    publish_tag_head(ui, tag_head);
     ui.set_page_folder_saved(identity.saved_here);
     set_model(
         ui,

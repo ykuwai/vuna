@@ -339,7 +339,8 @@ impl AudioTimeline {
             || (0..self.clips.len()).any(|i| self.clip_heard(i))
             || self.regions_change_sound()
             || (self.original_heard() && self.original.fx.changes_sound())
-            || (self.original_heard() && (self.original.fade_in > 0.0 || self.original.fade_out > 0.0))
+            || (self.original_heard()
+                && (self.original.fade_in > 0.0 || self.original.fade_out > 0.0))
             || (0..self.clips.len()).any(|i| self.clip_heard(i) && self.clips[i].fx.changes_sound())
     }
 
@@ -593,7 +594,8 @@ impl AudioTimeline {
 
     pub fn uses_denoise(&self) -> bool {
         (self.original_heard() && self.original.fx.denoise.is_some())
-            || (0..self.clips.len()).any(|i| self.clip_heard(i) && self.clips[i].fx.denoise.is_some())
+            || (0..self.clips.len())
+                .any(|i| self.clip_heard(i) && self.clips[i].fx.denoise.is_some())
     }
 
     pub fn set_original_muted(&mut self, muted: bool) -> bool {

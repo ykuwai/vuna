@@ -23,23 +23,28 @@ mod language;
 mod lineup;
 mod listshuffle;
 mod live;
+mod lyrics_hunt;
 mod memory;
 mod menu;
 mod mixes;
 mod moves;
+mod music_player;
+pub use music_player::MusicKeys;
+pub use play_page::{Mini, notes_changed, wire as wire_play_page};
 pub(crate) mod notify;
 mod open;
 mod overlay_video;
 mod pages;
 mod palette;
-mod paste;
 mod panel_order;
+mod paste;
 mod photo_favorite;
 mod photo_info;
 mod photo_panel;
 mod photo_view;
 mod photos;
 mod pip;
+mod play_page;
 mod playlists;
 mod queue;
 mod rename;
@@ -116,6 +121,8 @@ pub enum Slot {
     Tab(usize),
     /// The video playing over a page.
     Overlay,
+    /// The music player's song (D-083). Never in front: the music has methods of its own.
+    Music,
 }
 
 /// What holds a player.
@@ -123,6 +130,7 @@ pub enum Slot {
 pub enum HostKind {
     Strip,
     Overlay,
+    Music,
 }
 
 /// The slot in front: the overlay's while it plays a video, else the active tab's.
@@ -176,6 +184,14 @@ pub struct App {
     play_hold_timer: slint::Timer,
     /// Whether the last press of the previous button restarted the video (`vuna_core::previous`).
     previous_memo: std::cell::RefCell<vuna_core::PreviousMemo>,
+    /// The music player's now-playing view (D-083).
+    pub(crate) now_playing: crate::music::nowplaying::NowPlayingState,
+    /// The app-wide music player (D-083, `app/music_player.rs`).
+    pub(crate) music: crate::music::player::MusicPlayer,
+    /// The play page and the mini player (`app/play_page.rs`).
+    pub(crate) play: play_page::PlayPage,
+    /// The Music page's lists, covers and choices (D-083).
+    pub(crate) music_page: crate::music::page::PageState,
     /// The hold the ring beside the end hint last swept for, and the counter the window sees.
     end_ring_key: Option<(TabId, u64, u64)>,
     end_ring_seq: i32,
@@ -207,12 +223,18 @@ pub struct App {
     /// `None` if the database could not be opened; vuna then just doesn't remember things.
     pub(crate) library: Option<Arc<Library>>,
     pending_opens: Arc<Mutex<Vec<OpenReady>>>,
+    /// Lyrics and lyrics candidates found online for the songs of this window's tabs
+    /// (`music::online`, `music::hunt`).
+    pending_lyrics: crate::music::online::Sink,
     /// Videos autoplay chose for tabs whose video ended, waiting for the UI thread.
     pending_autoplay: Arc<Mutex<Vec<autoplay::Next>>>,
     /// Start position to force for a tab's pending open (Ctrl+Shift+T).
     pub(crate) pending_start: Option<(TabId, f64)>,
     /// A menu row's "Continue from" / "Play from the beginning" while its open is being made.
     resume_override: Option<(PathBuf, f64)>,
+    /// A song is opened in a tab of the strip, not in the music player: its editor is wanted
+    /// (only while [`App::open_audio_for_edit`] runs).
+    audio_into_tab: bool,
     /// A video that moved from the viewer over a page to a tab of its own to be edited: the
     /// editor opens once the tab has the video, or the wish is dropped after a while.
     edit_after_open: Option<(TabId, Instant)>,
@@ -428,6 +450,10 @@ impl App {
             play_hold_ups: None,
             play_hold_timer: slint::Timer::default(),
             previous_memo: Default::default(),
+            play: Default::default(),
+            now_playing: Default::default(),
+            music: Default::default(),
+            music_page: Default::default(),
             end_ring_key: None,
             end_ring_seq: 0,
             key_edit: Default::default(),
@@ -444,8 +470,10 @@ impl App {
             folder: Arc::default(),
             library: shared.library.clone(),
             pending_opens: Arc::default(),
+            pending_lyrics: Arc::default(),
             pending_start: None,
             resume_override: None,
+            audio_into_tab: false,
             edit_after_open: None,
             home: Arc::default(),
             page: crate::home::Page::Home,
@@ -577,6 +605,7 @@ impl App {
         match self.front_slot()? {
             Slot::Tab(i) => self.tabs.get(i),
             Slot::Overlay => self.overlay_video.as_ref().map(|ov| &ov.tab),
+            Slot::Music => self.music.tab.as_ref(),
         }
     }
 
@@ -584,15 +613,17 @@ impl App {
         match self.front_slot()? {
             Slot::Tab(i) => self.tabs.get_mut(i),
             Slot::Overlay => self.overlay_video.as_mut().map(|ov| &mut ov.tab),
+            Slot::Music => self.music.tab.as_mut(),
         }
     }
 
-    /// The player with this id, in the strip or in the overlay.
+    /// The player with this id, in the strip, in the overlay or the music player's.
     #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub fn video_by_id(&self, id: TabId) -> Option<&Tab> {
         self.tabs
             .iter()
             .chain(self.overlay_video.as_ref().map(|ov| &ov.tab))
+            .chain(self.music.tab.as_ref())
             .find(|t| t.id == id)
     }
 
@@ -600,16 +631,21 @@ impl App {
         self.tabs
             .iter_mut()
             .chain(self.overlay_video.as_mut().map(|ov| &mut ov.tab))
+            .chain(self.music.tab.as_mut())
             .find(|t| t.id == id)
     }
 
-    /// Every player, those of the strip first, then the overlay's if it has one.
+    /// Every player, those of the strip first, then the overlay's if it has one, then the music
+    /// player's.
     fn each_video_mut(&mut self, mut f: impl FnMut(&mut Tab, HostKind)) {
         for tab in &mut self.tabs {
             f(tab, HostKind::Strip);
         }
         if let Some(ov) = &mut self.overlay_video {
             f(&mut ov.tab, HostKind::Overlay);
+        }
+        if let Some(tab) = &mut self.music.tab {
+            f(tab, HostKind::Music);
         }
     }
 
@@ -671,6 +707,10 @@ impl App {
                 Some(ov) => &ov.tab,
                 None => return,
             },
+            Slot::Music => {
+                self.music_apply(cmd);
+                return;
+            }
         };
         match cmd {
             // Remembered for the folder (D-044).
@@ -708,11 +748,15 @@ impl App {
                 tab.waiting_at = None;
             }
         }
+        // A mini player under a video or photo tab is put away before anything reads the front.
+        self.park_mini();
+        self.music_sync();
         self.play_queue_at_end();
         self.sync_end_hint();
         self.sync_resume_offer();
         self.sync_preview();
         self.finish_opens();
+        self.finish_lyrics();
         self.record_details();
         self.drain_scenes();
         self.refresh_folder();
@@ -735,6 +779,11 @@ impl App {
         self.cast_sync();
         self.speech_sync();
         view::sync(self);
+        self.music_hunt_sync();
+        crate::music::nowplaying::sync(self);
+        crate::music::bar::sync(self);
+        self.play_page_sync();
+        crate::music::page::sync(self);
         self.sync_dupes();
         // A row playing highlights may be out of sight, or show another video once Home or the
         // side panel was rebuilt.
@@ -930,11 +979,16 @@ impl App {
                                 slideshow: self.slideshow_status(t.id),
                             })
                         }),
+                        // A song says so, with what its tags name (D-083).
+                        audio: t
+                            .is_audio()
+                            .then(|| t.audio.as_ref().map(|a| a.status()).unwrap_or_default()),
                         list: t.list_status(),
                         host: vuna_core::TabHost::Strip,
                     }
                 })
                 .chain(self.mcp_overlay_status())
+                .chain(self.mcp_music_status())
                 .collect(),
             browse_tabs: self
                 .browse_locations()
@@ -945,11 +999,25 @@ impl App {
                     active,
                     kind,
                     location,
-                    overlay_photo: if active { self.overlay_status() } else { None },
+                    overlay_photo: if active && !self.video_layer_open() {
+                        self.overlay_status()
+                    } else {
+                        None
+                    },
                     selected: if active { self.selection_count() } else { 0 },
+                    play_page: if active {
+                        self.play_page_status()
+                    } else {
+                        None
+                    },
                 })
                 .collect(),
-            windows: Vec::new(),
+            // Only this window's own facts: the board fills in which one is active.
+            windows: vec![vuna_core::WindowStatus {
+                window: self.window,
+                active: false,
+                mini_player: self.mini_player_status(),
+            }],
         };
         self.status_board.locked().publish(self.window, status);
     }
@@ -1121,6 +1189,12 @@ impl App {
             self.open_photo(path, None, photo_view::Target::Front);
             return;
         }
+        // A song plays in the music player, with its folder after it (D-083); only one to edit
+        // gets a tab.
+        if is_audio_path(path) && !self.audio_into_tab {
+            self.music_play_file(path, None);
+            return;
+        }
         let wanted = canonical(path);
         if let Some(i) = self
             .tabs
@@ -1218,6 +1292,11 @@ impl App {
         ui.window().request_redraw();
         self.poke();
     }
+}
+
+/// Music or spoken audio: it plays in the music player, never in a tab (D-083).
+pub fn is_audio_path(path: &Path) -> bool {
+    crate::folder::MediaKind::of(path) == Some(crate::folder::MediaKind::Audio)
 }
 
 pub fn has_extension(path: &Path, list: &[&str]) -> bool {

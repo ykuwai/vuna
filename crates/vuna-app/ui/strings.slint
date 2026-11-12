@@ -155,6 +155,10 @@ export global Strings {
     // The names of the kinds in a folder tile that holds both.
     out property <string> kind-videos: @tr("Videos");
     out property <string> kind-photos: @tr("Photos");
+    // Songs and spoken audio, in a folder tile that holds them beside videos or photos.
+    out property <string> kind-audio: @tr("Audio");
+    // "12 audio files": a folder tile of songs or spoken audio only.
+    out property <string> audio-unit: @tr("audio files");
     // A click on a photo, until the viewer is made (D-112).
     out property <string> folders-unit: @tr("folders");
     out property <string> empty-folder: @tr("Empty");
@@ -171,6 +175,8 @@ export global Strings {
     out property <string> rename-denied: @tr("You don't have permission to rename this file");
     out property <string> resume-from: @tr("Continue from");
     out property <string> queued: @tr("Added to queue");
+    // A song asked for in the background while music plays (the music player's Up next).
+    out property <string> added-up-next: @tr("Added to Up next");
     out property <string> opened-in-new-tab: @tr("Opened in a new tab");
     out property <string> already-open: @tr("Already open in a tab");
     // Names of the browse tabs (D-056).
@@ -181,6 +187,10 @@ export global Strings {
     out property <string> tab-duplicates: @tr("Duplicates");
     out property <string> tab-mixes: @tr("Mix lists");
     out property <string> tab-video-edits: @tr("Video editing");
+    out property <string> tab-music: @tr("Music");
+    // What a song opened from the Music page plays through (the side panel's heading).
+    out property <string> list-songs: @tr("Songs");
+    out property <string> list-spoken: @tr("Podcasts and audiobooks");
     // The Video editing page: where an edit went when it was archived, and its way back.
     out property <string> edit-archived: @tr("Moved to Archived, at the bottom of the list");
     out property <string> edit-unarchived: @tr("Brought back to the list");

@@ -15,7 +15,7 @@ pub use bridge::{
     BridgeConfig, LaunchApp, claude_add_command, mcp_json, run_stdio_bridge, serve_bridge,
 };
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -135,6 +135,87 @@ pub struct SearchHit {
     pub not_interested: bool,
 }
 
+/// What `search_music` looks in: the music, the spoken audio (podcasts, audiobooks) or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SongScope {
+    #[default]
+    Music,
+    Spoken,
+    All,
+}
+
+impl SongScope {
+    pub const ALL: [SongScope; 3] = [SongScope::Music, SongScope::Spoken, SongScope::All];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SongScope::Music => "music",
+            SongScope::Spoken => "spoken",
+            SongScope::All => "all",
+        }
+    }
+}
+
+impl std::str::FromStr for SongScope {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, ()> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s).ok_or(())
+    }
+}
+
+/// A song or a spoken file found by `search_music`: what the scan of its tags learned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SongHit {
+    pub path: PathBuf,
+    /// The title from the tags, else the file name without its extension.
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// A podcast or an audiobook (it resumes where it stopped).
+    pub spoken: bool,
+    pub duration: Option<f64>,
+}
+
+/// What kind of file a tagged file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Video,
+    Photo,
+    /// Music or spoken audio.
+    Audio,
+}
+
+impl FileKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FileKind::Video => "video",
+            FileKind::Photo => "photo",
+            FileKind::Audio => "audio",
+        }
+    }
+}
+
+/// A tag and how many files have it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagInfo {
+    /// As shown, without `#`.
+    pub name: String,
+    pub count: usize,
+}
+
+/// A file found by `list_tagged_files`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaggedHit {
+    pub path: PathBuf,
+    pub title: String,
+    pub kind: FileKind,
+    pub duration: Option<f64>,
+}
+
+/// The default answer of the memo and tag methods of [`Host`].
+const NOTES_UNAVAILABLE: &str = "memos and tags are not available in this build of vuna";
+
 /// Implemented by the app. Called from the server's own (tokio) thread.
 ///
 /// `tab: None` means the active tab (the visible tab of the most recently used window).
@@ -166,6 +247,24 @@ pub trait Host: Send + Sync + 'static {
         limit: usize,
         options: &SearchOptions,
     ) -> Result<Vec<SearchHit>, String>;
+    /// The songs (or spoken files) of `scope` whose title, artist, album or file name contains
+    /// `query`, `limit` at most; a blank query lists them. The default refuses: a host without
+    /// a music library has none.
+    fn search_songs(
+        &self,
+        _query: &str,
+        _scope: SongScope,
+        _limit: usize,
+    ) -> Result<Vec<SongHit>, String> {
+        Err("searching music is not available in this build of vuna".into())
+    }
+    /// The play page and the mini player (the `play_page_*`, `navigate_back` and
+    /// `mini_player_toggle` tools): the operation by name (`open`, `back`, `forward`, `mini`, `close_mini`),
+    /// its arguments as the tool checked them, and the answer as JSON. They act on the window
+    /// used last. The default refuses: a host without pages has no play page.
+    fn play_page(&self, _op: &str, _args: serde_json::Value) -> Result<serde_json::Value, String> {
+        Err("the play page is not available in this build of vuna".into())
+    }
     /// One step of the video editor (the `edit_*` tools): the operation by name, its arguments
     /// as the tool checked them, and the answer as JSON. The editor works on the video of the
     /// tab named (the one in front without a name). The default refuses: a build without the
@@ -177,6 +276,41 @@ pub trait Host: Send + Sync + 'static {
         _args: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         Err("video editing is not available in this build of vuna".into())
+    }
+
+    // The play page's memo and tags. `path` is an absolute path of a video, a photo or an
+    // audio file; the host finds the file's media (its fingerprint) and its kind. The defaults
+    // refuse.
+
+    /// The memo of the file, `None` when it has none.
+    fn memo(&self, _path: &Path) -> Result<Option<String>, String> {
+        Err(NOTES_UNAVAILABLE.into())
+    }
+    /// Saves the memo of the file; a blank text deletes it.
+    fn set_memo(&self, _path: &Path, _text: &str) -> Result<(), String> {
+        Err(NOTES_UNAVAILABLE.into())
+    }
+    /// The tags of the file, in the order they were added.
+    fn file_tags(&self, _path: &Path) -> Result<Vec<TagInfo>, String> {
+        Err(NOTES_UNAVAILABLE.into())
+    }
+    /// Adds the tags `names` (with or without `#`) to the file and returns its tags.
+    fn add_tags(&self, _path: &Path, _names: &[String]) -> Result<Vec<TagInfo>, String> {
+        Err(NOTES_UNAVAILABLE.into())
+    }
+    /// Takes the tags `names` off the file and returns its tags. A name it does not have is not
+    /// an error.
+    fn remove_tags(&self, _path: &Path, _names: &[String]) -> Result<Vec<TagInfo>, String> {
+        Err(NOTES_UNAVAILABLE.into())
+    }
+    /// Every tag a file has, most used first.
+    fn all_tags(&self) -> Result<Vec<TagInfo>, String> {
+        Err(NOTES_UNAVAILABLE.into())
+    }
+    /// The files with the tag `name` (any spelling of it), most recently tagged first, `limit`
+    /// at most. `Err` when there is no such tag.
+    fn tagged_files(&self, _name: &str, _limit: usize) -> Result<Vec<TaggedHit>, String> {
+        Err(NOTES_UNAVAILABLE.into())
     }
     /// "Make subtitles" (the `make_subtitles` and `subtitles_status` tools): `op` is `make` or
     /// `status`, with the arguments as the tool checked them; the answer is JSON. The default

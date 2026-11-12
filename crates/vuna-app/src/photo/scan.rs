@@ -32,6 +32,8 @@ pub struct PhotoFile {
 pub struct FolderFiles {
     pub videos: Vec<PathBuf>,
     pub photos: Vec<PhotoFile>,
+    /// Songs and spoken audio, only named like the videos.
+    pub audio: Vec<PathBuf>,
 }
 
 /// The files of `dir` of the kinds `want`, each list in natural name order. An unreadable folder
@@ -49,6 +51,7 @@ pub fn read_folder(dir: &Path, want: MediaKinds) -> FolderFiles {
         let path = entry.path();
         match MediaKind::of(&path) {
             Some(MediaKind::Video) if want.has_videos() => out.videos.push(path),
+            Some(MediaKind::Audio) if want.has_audio() => out.audio.push(path),
             Some(MediaKind::Image) if want.has_images() => {
                 let Ok(meta) = entry.metadata() else { continue };
                 out.photos.push(PhotoFile {
@@ -61,6 +64,7 @@ pub fn read_folder(dir: &Path, want: MediaKinds) -> FolderFiles {
         }
     }
     out.videos.sort_by(|a, b| name_cmp(a, b));
+    out.audio.sort_by(|a, b| name_cmp(a, b));
     out.photos.sort_by(|a, b| name_cmp(&a.path, &b.path));
     out
 }
@@ -87,6 +91,7 @@ pub fn read_folder_head(
         match MediaKind::of(&path) {
             Some(MediaKind::Video) if want.has_videos() => named.push((path, MediaKind::Video)),
             Some(MediaKind::Image) if want.has_images() => named.push((path, MediaKind::Image)),
+            Some(MediaKind::Audio) if want.has_audio() => named.push((path, MediaKind::Audio)),
             _ => {}
         }
     }
@@ -110,6 +115,7 @@ pub fn read_folder_head(
                     mtime_ns: vuna_library::mtime_ns(&meta),
                 });
             }
+            MediaKind::Audio => out.audio.push(path),
             _ => out.videos.push(path),
         }
     }
@@ -129,13 +135,14 @@ pub fn count_photos(dir: &Path) -> usize {
         .count()
 }
 
-/// How many videos and photos lie directly in `dir`, by name alone: what a folder page needs to
-/// know to offer only the kinds the folder has. One directory read, no file is opened.
-pub fn census(dir: &Path) -> (usize, usize) {
+/// How many videos, photos and audio files lie directly in `dir`, by name alone: what a folder
+/// page needs to know to offer only the kinds the folder has. One directory read, no file is
+/// opened.
+pub fn census(dir: &Path) -> (usize, usize, usize) {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return (0, 0);
+        return (0, 0, 0);
     };
-    let (mut videos, mut photos) = (0, 0);
+    let (mut videos, mut photos, mut audio) = (0, 0, 0);
     for entry in entries.filter_map(|e| e.ok()) {
         if !entry.file_type().is_ok_and(|t| t.is_file()) {
             continue;
@@ -143,10 +150,11 @@ pub fn census(dir: &Path) -> (usize, usize) {
         match MediaKind::of(&entry.path()) {
             Some(MediaKind::Video) => videos += 1,
             Some(MediaKind::Image) => photos += 1,
+            Some(MediaKind::Audio) => audio += 1,
             _ => {}
         }
     }
-    (videos, photos)
+    (videos, photos, audio)
 }
 
 /// How many photos lie directly in `dir`, and the first of them in natural name order (the cover
@@ -601,6 +609,10 @@ mod tests {
             "._IMG_3.jpg",
             "x.srt",
             "pic.heic",
+            // Music is a scope of its own (D-083): no folder listing takes it in.
+            "song.mp3",
+            "track.flac",
+            "book.m4b",
         ] {
             touch(d, name, b"x");
         }
@@ -640,6 +652,10 @@ mod tests {
             touch(d, &format!("clip{i}.mp4"), b"x");
         }
         touch(d, "notes.txt", b"x");
+        // Songs are neither listed nor counted.
+        for i in 1..=7 {
+            touch(d, &format!("a song {i}.mp3"), b"x");
+        }
         let names = |files: &FolderFiles| {
             let mut all: Vec<String> = files.videos.iter().map(|p| file_name(p)).collect();
             all.extend(files.photos.iter().map(|p| file_name(&p.path)));
@@ -680,13 +696,15 @@ mod tests {
     #[test]
     fn photos_are_counted_by_name() {
         let tmp = tempfile::tempdir().unwrap();
-        for name in ["a.jpg", "b.PNG", "c.mp4", "d.txt", "._e.jpg", "f.gif"] {
+        for name in [
+            "a.jpg", "b.PNG", "c.mp4", "d.txt", "._e.jpg", "f.gif", "g.mp3", "h.m4a",
+        ] {
             touch(tmp.path(), name, b"x");
         }
         assert_eq!(count_photos(tmp.path()), 3);
-        assert_eq!(census(tmp.path()), (1, 3));
+        assert_eq!(census(tmp.path()), (1, 3, 2));
         assert_eq!(count_photos(&tmp.path().join("missing")), 0);
-        assert_eq!(census(&tmp.path().join("missing")), (0, 0));
+        assert_eq!(census(&tmp.path().join("missing")), (0, 0, 0));
     }
 
     fn row(path: &str, size: u64, mtime_ns: i64, taken: Option<i64>) -> ImageEntry {

@@ -31,30 +31,67 @@ thread_local! {
 /// Renews the places from the editor's state; `playhead` is where the player is.
 pub(super) fn refresh(e: &Editor, playhead: f64) {
     let mut out = vec![
-        Place { t: playhead, kind: -1, id: -1 },
-        Place { t: 0.0, kind: -1, id: -1 },
-        Place { t: e.edl.duration(), kind: -1, id: -1 },
+        Place {
+            t: playhead,
+            kind: -1,
+            id: -1,
+        },
+        Place {
+            t: 0.0,
+            kind: -1,
+            id: -1,
+        },
+        Place {
+            t: e.edl.duration(),
+            kind: -1,
+            id: -1,
+        },
     ];
-    out.extend(e.edl.cut_points().into_iter().map(|t| Place { t, kind: -1, id: -1 }));
+    out.extend(e.edl.cut_points().into_iter().map(|t| Place {
+        t,
+        kind: -1,
+        id: -1,
+    }));
     if let Some((a, b)) = e.parts.range {
-        out.extend([a, b].map(|t| Place { t, kind: -1, id: -1 }));
+        out.extend([a, b].map(|t| Place {
+            t,
+            kind: -1,
+            id: -1,
+        }));
     }
     let mut bars = |kind: i32, spans: Vec<(u64, f64, f64)>| {
         for (id, a, b) in spans {
-            out.extend([a, b].map(|t| Place { t, kind, id: id as i64 }));
+            out.extend([a, b].map(|t| Place {
+                t,
+                kind,
+                id: id as i64,
+            }));
         }
     };
     bars(
         MASK,
-        e.edl.masks().iter().map(|m| (m.id(), m.span().0, m.span().1)).collect(),
+        e.edl
+            .masks()
+            .iter()
+            .map(|m| (m.id(), m.span().0, m.span().1))
+            .collect(),
     );
     bars(
         OVERLAY,
-        e.edl.overlays().iter().map(|o| (o.id(), o.span().0, o.span().1)).collect(),
+        e.edl
+            .overlays()
+            .iter()
+            .map(|o| (o.id(), o.span().0, o.span().1))
+            .collect(),
     );
     bars(
         CLIP,
-        e.edl.audio().clips.iter().map(|c| (c.id, c.at, c.end())).collect(),
+        e.edl
+            .audio()
+            .clips
+            .iter()
+            .map(|c| (c.id, c.at, c.end()))
+            .collect(),
     );
     PLACES.with(|p| *p.borrow_mut() = out);
 }
@@ -96,7 +133,10 @@ pub(super) fn wire(ui: &AppWindow) {
     let st = ui.global::<SnapState>();
     // Alt held: nothing stops on anything.
     let weak = ui.as_weak();
-    let off = move || weak.upgrade().is_some_and(|ui| ui.global::<SnapState>().get_off());
+    let off = move || {
+        weak.upgrade()
+            .is_some_and(|ui| ui.global::<SnapState>().get_off())
+    };
     let is_off = off.clone();
     st.on_near(move |t, spp, kind, id| {
         let t = f64::from(t);
@@ -109,7 +149,13 @@ pub(super) fn wire(ui: &AppWindow) {
         if off() {
             return 0.0;
         }
-        move_by(f64::from(s), f64::from(e), f64::from(spp), kind, i64::from(id)) as f32
+        move_by(
+            f64::from(s),
+            f64::from(e),
+            f64::from(spp),
+            kind,
+            i64::from(id),
+        ) as f32
     });
 }
 
@@ -119,7 +165,10 @@ mod tests {
 
     fn set(places: &[(f64, i32, i64)]) {
         PLACES.with(|p| {
-            *p.borrow_mut() = places.iter().map(|&(t, kind, id)| Place { t, kind, id }).collect();
+            *p.borrow_mut() = places
+                .iter()
+                .map(|&(t, kind, id)| Place { t, kind, id })
+                .collect();
         });
     }
 

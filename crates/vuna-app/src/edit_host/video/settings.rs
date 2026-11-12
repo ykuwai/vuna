@@ -351,7 +351,10 @@ impl Settings {
     }
 
     pub fn export_height(&self) -> u32 {
-        self.export_height.0.filter(|h| (2..=8640).contains(h)).unwrap_or(0)
+        self.export_height
+            .0
+            .filter(|h| (2..=8640).contains(h))
+            .unwrap_or(0)
     }
 
     pub fn set_export_look(&mut self, quality: u8, height: u32) {

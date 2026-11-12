@@ -1,0 +1,499 @@
+//! The song of the app-wide music player (D-083), from Rust: what goes into the `NowPlaying`
+//! global (nowplaying.slint) that its bar and its now-playing view show, and the one timer that
+//! moves the generated picture and the lyrics while the song plays.
+//!
+//! [`sync`] runs with every sync of the window. It puts a new song's names, cover, lyrics and
+//! mood into the view once, follows the line being sung, and starts or stops the timer. The
+//! timer runs only while the now-playing view is open, the window is shown and the song plays;
+//! it asks the player for nothing that could wait (see `Player::clock` and
+//! `Player::audio_level_text`).
+
+use crate::app::App;
+use crate::tab::Tab;
+use crate::{AppWindow, NowPlaying};
+use slint::{ComponentHandle, Model as _, SharedString};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
+use vuna_audio::mood::LevelSmoother;
+use vuna_core::{SeekTarget, TabId};
+
+/// The picture moves at about 30 frames a second; the lyrics alone need less.
+const FRAME: Duration = Duration::from_millis(33);
+const LYRICS_FRAME: Duration = Duration::from_millis(100);
+/// The level is read about 20 times a second.
+const LEVEL_EVERY: Duration = Duration::from_millis(50);
+/// No reading for this long: the picture breathes by itself (`level` -1).
+const LEVEL_GONE: Duration = Duration::from_secs(1);
+/// Above this many synced lines (a long talk), each row is kept plain (`many-lines`).
+const MANY_LINES: usize = 400;
+
+/// What the view shows now, to tell when it must be filled again.
+#[derive(Clone, PartialEq)]
+struct Key {
+    tab: TabId,
+    path: Option<PathBuf>,
+    /// The open has read the song (names, cover, lyrics), or not yet.
+    read: bool,
+    /// The open of the file is still going on (see [`fill`]).
+    loading: bool,
+    /// The song has lyrics: online ones arriving after the open fill the view again, as the
+    /// same song (the picture's clock goes on).
+    lyrics: bool,
+    /// Bumped by a pick among the candidates (or "None of these"): other lyrics, same song.
+    picks: u64,
+    /// The chapters listed in place of lyrics (spoken audio without any), as their starts and
+    /// names: mpv reads them after the open, and the user may add some.
+    chapters: Vec<(f64, String)>,
+}
+
+/// The clock of the generated picture: seconds of music played (it stops while paused, and a
+/// seek does not make it jump) and the smoothed loudness.
+struct Clock {
+    time: f32,
+    last: Option<Instant>,
+    smoother: LevelSmoother,
+    level_read: Option<Instant>,
+    level_seen: Option<Instant>,
+}
+
+impl Clock {
+    fn new() -> Clock {
+        Clock {
+            time: 0.0,
+            last: None,
+            smoother: LevelSmoother::default(),
+            level_read: None,
+            level_seen: None,
+        }
+    }
+}
+
+/// The view's state in one window.
+pub struct NowPlayingState {
+    key: RefCell<Option<Key>>,
+    /// The start of every synced line, for the current line and a click on one.
+    times: Rc<RefCell<Vec<f64>>>,
+    clock: Rc<RefCell<Clock>>,
+    timer: slint::Timer,
+    /// What the running timer was started for: the tab, and whether it draws the picture.
+    running: RefCell<Option<(TabId, bool)>>,
+}
+
+impl Default for NowPlayingState {
+    fn default() -> Self {
+        NowPlayingState {
+            key: RefCell::new(None),
+            times: Rc::default(),
+            clock: Rc::new(RefCell::new(Clock::new())),
+            timer: slint::Timer::default(),
+            running: RefCell::new(None),
+        }
+    }
+}
+
+impl NowPlayingState {
+    /// The start of every synced line (or chapter) of the song shown.
+    pub fn times(&self) -> Rc<RefCell<Vec<f64>>> {
+        self.times.clone()
+    }
+}
+
+/// A click on a synced line (or a chapter) plays from it; the skips of spoken audio skip.
+pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    super::hunt::wire(ui, app);
+    let a = app.clone();
+    ui.global::<NowPlaying>().on_skip(move |secs| {
+        let Ok(app) = a.try_borrow() else {
+            return;
+        };
+        app.music_skip(f64::from(secs));
+    });
+    let a = app.clone();
+    ui.global::<NowPlaying>().on_seek_line(move |i| {
+        let Ok(app) = a.try_borrow() else { return };
+        let time = usize::try_from(i)
+            .ok()
+            .and_then(|i| app.now_playing.times.borrow().get(i).copied());
+        let duration = app.music_tab().map_or(f64::NAN, Tab::duration);
+        if let Some(time) = time {
+            app.music_apply(vuna_core::PlayerCommand::Seek(SeekTarget::Absolute(
+                line_seek(time, duration),
+            )));
+        }
+    });
+}
+
+/// Keeps the view in step with the music player. Called from every sync of the window.
+pub fn sync(app: &App) {
+    let ui = app.ui();
+    let np = ui.global::<NowPlaying>();
+    let state = &app.now_playing;
+    let tab = app.music_tab();
+    let active = tab.is_some();
+    if np.get_active() != active {
+        np.set_active(active);
+    }
+    let Some(tab) = tab else {
+        stop(state);
+        state.key.replace(None);
+        return;
+    };
+    let read = tab.audio.is_some();
+    let spoken = tab.audio.as_ref().is_some_and(|t| t.spoken);
+    let lyrics = tab.audio.as_ref().is_some_and(|t| t.lyrics.is_some());
+    let loading = !read && tab.opening.is_some();
+    let key = Key {
+        tab: tab.id,
+        path: tab.path.clone(),
+        read,
+        loading,
+        lyrics,
+        picks: app.music.hunt.borrow().picks,
+        // Not the chapters of the file before, while the player has not reported this one.
+        chapters: if spoken && !lyrics && !loading && tab.state_is_current() {
+            chapter_lines(tab, &ui.global::<crate::Strings>().get_chapter())
+        } else {
+            Vec::new()
+        },
+    };
+    if np.get_spoken() != spoken {
+        np.set_spoken(spoken);
+    }
+    let speed = speed_text(tab.state.speed);
+    if np.get_speed() != speed.as_str() {
+        np.set_speed(speed.into());
+    }
+    if state.key.borrow().as_ref() != Some(&key) {
+        let new_song = state
+            .key
+            .borrow()
+            .as_ref()
+            .is_none_or(|k| k.tab != key.tab || k.path != key.path);
+        fill(&ui, state, tab, new_song, key.loading, &key.chapters);
+        state.key.replace(Some(key));
+    }
+    let current = tab.state_is_current();
+    let (position, moving) = (tab.state.position, !tab.state.paused && !tab.state.eof);
+    if current {
+        set_current(&np, &state.times.borrow(), position);
+    }
+    let playing = current && moving;
+    if np.get_playing() != playing {
+        np.set_playing(playing);
+    }
+    let synced = np.get_lyrics_kind() == 1;
+    let draws = !np.get_has_cover() && !np.get_loading();
+    // Only the song's page and the mini player move: nothing does while neither is on show.
+    let shown = ui.window().is_visible()
+        && !ui.window().is_minimized()
+        && app.music_keys() != crate::app::MusicKeys::Off;
+    match tab
+        .player()
+        .filter(|_| playing && shown && (draws || synced))
+    {
+        Some(player) => {
+            let wanted = Some((tab.id, draws));
+            if *state.running.borrow() != wanted || !state.timer.running() {
+                start(&ui, state, player, draws);
+                state.running.replace(wanted);
+            }
+        }
+        None => stop(state),
+    }
+}
+
+/// The chapters of `tab` as lines to list: their starts and names ("Chapter N" for a nameless
+/// one, `chapter_word` being "Chapter" in the UI's language).
+fn chapter_lines(tab: &Tab, chapter_word: &str) -> Vec<(f64, String)> {
+    let markers = tab.markers();
+    let labels = crate::tab::marker_labels(&markers, chapter_word);
+    markers.iter().map(|m| m.time).zip(labels).collect()
+}
+
+/// The speed as the view shows it: "1×", "1.25×".
+pub fn speed_text(speed: f64) -> String {
+    let speed = if speed.is_finite() && speed > 0.0 {
+        speed
+    } else {
+        1.0
+    };
+    format!("{}×", (speed * 100.0).round() / 100.0)
+}
+
+/// The index of the synced line being sung at `position` into the view.
+fn set_current(np: &NowPlaying<'_>, times: &[f64], position: f64) {
+    let line = line_at(times, position);
+    if np.get_current() != line {
+        np.set_current(line);
+    }
+}
+
+/// Where a click on a line that starts at `time` plays from: inside the song (a line timed
+/// past its end, or before 0, would be a seek out of it). `duration` is not finite until mpv
+/// knows it.
+pub fn line_seek(time: f64, duration: f64) -> f64 {
+    let time = time.max(0.0);
+    if duration.is_finite() && duration > 0.0 {
+        time.min(duration)
+    } else {
+        time
+    }
+}
+
+/// The line being sung at `position`: the last one that starts at or before it, -1 before the
+/// first (as `vuna_audio::lrc::line_at`, for the starts alone).
+pub fn line_at(times: &[f64], position: f64) -> i32 {
+    times
+        .partition_point(|t| *t <= position)
+        .checked_sub(1)
+        .and_then(|i| i32::try_from(i).ok())
+        .unwrap_or(-1)
+}
+
+/// Puts the song of `tab` into the view: names, cover, lyrics and mood. `new_song` also starts
+/// the picture's clock again (the same song read a moment later keeps it). While `loading` (the
+/// open has not read the song yet) the view is neutral: the file's name, a plain artwork, no
+/// light and no word about lyrics, and nothing of the song before. Nothing here reads or decodes
+/// a file: the open worker did (`track::gather`). `chapters` (spoken audio without lyrics) are
+/// listed as synced lines, so they are followed and clicked the same way.
+fn fill(
+    ui: &AppWindow,
+    state: &NowPlayingState,
+    tab: &Tab,
+    new_song: bool,
+    loading: bool,
+    chapters: &[(f64, String)],
+) {
+    let np = ui.global::<NowPlaying>();
+    np.set_loading(loading);
+    let track = tab.audio.as_deref().filter(|_| !loading);
+    let stem = tab
+        .path
+        .as_deref()
+        .map(crate::folder::stem_title)
+        .unwrap_or_default();
+    let title = track.and_then(|t| t.title.clone()).unwrap_or(stem);
+    np.set_title(title.into());
+    np.set_artist(text(track.and_then(|t| t.artist.as_deref())));
+    np.set_album(text(track.and_then(|t| t.album.as_deref())));
+
+    let cover = track.and_then(|t| t.cover_pixels.as_ref());
+    let mood = track.map(|t| t.mood);
+    let tint = match (cover, mood) {
+        (Some(c), _) => Some(slint::Color::from_rgb_u8(c.tint.0, c.tint.1, c.tint.2)),
+        (None, Some(m)) => Some(slint::Color::from_hsva(m.hue, 0.6, 0.85, 1.0)),
+        (None, None) => None,
+    };
+    np.set_tint(tint.unwrap_or(slint::Color::from_argb_u8(0, 0, 0, 0)));
+    np.set_has_cover(cover.is_some());
+    // The pixels are shared, not copied.
+    np.set_cover(
+        cover
+            .map(|c| slint::Image::from_rgba8(c.pixels.clone()))
+            .unwrap_or_default(),
+    );
+    if let Some(m) = mood {
+        np.set_hue(m.hue);
+        np.set_hue2(m.hue2);
+        np.set_energy(m.energy);
+        np.set_seed(m.seed);
+        np.set_style(i32::from(m.style));
+    }
+
+    let lyrics = track.and_then(|t| t.lyrics.as_ref()).map(|l| &l.lyrics);
+    let (kind, lines, times, plain): (i32, Vec<SharedString>, Vec<f64>, String) = match lyrics {
+        Some(l) => match (&l.synced, &l.plain) {
+            (Some(synced), _) => (
+                1,
+                synced.iter().map(|(_, t)| t.as_str().into()).collect(),
+                synced.iter().map(|(t, _)| *t).collect(),
+                String::new(),
+            ),
+            (None, Some(plain)) => (2, Vec::new(), Vec::new(), plain.clone()),
+            (None, None) => (0, Vec::new(), Vec::new(), String::new()),
+        },
+        None if !chapters.is_empty() => (
+            1,
+            chapters.iter().map(|(_, t)| t.as_str().into()).collect(),
+            chapters.iter().map(|(t, _)| *t).collect(),
+            String::new(),
+        ),
+        None => (0, Vec::new(), Vec::new(), String::new()),
+    };
+    np.set_chapters_listed(lyrics.is_none() && !chapters.is_empty());
+    np.set_many_lines(lines.len() > MANY_LINES);
+    let same_lines = np.get_lines().row_count() == lines.len()
+        && np.get_lines().iter().zip(&lines).all(|(a, b)| a == *b);
+    if !same_lines {
+        np.set_current(-1);
+        np.set_lines(slint::ModelRc::new(slint::VecModel::from(lines)));
+    }
+    np.set_lyrics_kind(kind);
+    np.set_plain(plain.into());
+    state.times.replace(times);
+
+    if new_song {
+        let mut clock = state.clock.borrow_mut();
+        *clock = Clock::new();
+        np.set_time(0.0);
+        np.set_level(-1.0);
+    }
+}
+
+fn text(s: Option<&str>) -> SharedString {
+    s.unwrap_or_default().into()
+}
+
+/// A light for behind the cover: the mean colour of its pixels, the colourful ones counting
+/// more (a cover of grey with a red title gives a red glow), pushed to a usable brightness.
+pub fn tint_of(pixels: impl ExactSizeIterator<Item = (u8, u8, u8)>) -> (u8, u8, u8) {
+    let (mut sum, mut weight) = ([0f64; 3], 0f64);
+    // Every pixel would be wasted work on a large cover: a few thousand are plenty.
+    let step = (pixels.len() / 4096).max(1);
+    for (r, g, b) in pixels.step_by(step) {
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let chroma = f64::from(max - min) / 255.0;
+        let w = 0.05 + chroma * chroma * 4.0;
+        sum[0] += f64::from(r) * w;
+        sum[1] += f64::from(g) * w;
+        sum[2] += f64::from(b) * w;
+        weight += w;
+    }
+    if weight <= 0.0 {
+        return (128, 128, 128);
+    }
+    let mean = sum.map(|c| c / weight);
+    // Too dark a glow is no glow; too bright a one washes out the page. A black cover has no
+    // colour to give: a neutral light.
+    let top = mean.iter().copied().fold(0.0, f64::max);
+    if top < 10.0 {
+        return (128, 128, 128);
+    }
+    let scale = (200.0 / top).clamp(0.6, 3.0);
+    let c = |v: f64| (v * scale).round().clamp(0.0, 255.0) as u8;
+    (c(mean[0]), c(mean[1]), c(mean[2]))
+}
+
+fn stop(state: &NowPlayingState) {
+    if state.timer.running() {
+        state.timer.stop();
+    }
+    state.running.replace(None);
+    if let Ok(mut clock) = state.clock.try_borrow_mut() {
+        clock.last = None;
+    }
+}
+
+/// Starts the timer for the song of `player`: the picture (when `draws`) and the line being
+/// sung, from the player's clock and its level readings.
+///
+/// The timer keeps its callback after it stops, so the callback holds the player weakly: a tab
+/// that closes or sleeps lets its mpv go on the worker that drops it, not here on the UI thread
+/// at the next start (`tab/sleep.rs`). Each tick holds it only while it reads it.
+fn start(ui: &AppWindow, state: &NowPlayingState, player: &Arc<vuna_player::Player>, draws: bool) {
+    let weak = ui.as_weak();
+    let player: Weak<vuna_player::Player> = Arc::downgrade(player);
+    let clock = state.clock.clone();
+    let times = state.times.clone();
+    clock.borrow_mut().last = None;
+    let every = if draws { FRAME } else { LYRICS_FRAME };
+    state
+        .timer
+        .start(slint::TimerMode::Repeated, every, move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(player) = player.upgrade() else {
+                return;
+            };
+            let np = ui.global::<NowPlaying>();
+            let (position, moving) = player.clock();
+            set_current(&np, &times.borrow(), position);
+            if !draws {
+                return;
+            }
+            let Ok(mut c) = clock.try_borrow_mut() else {
+                return;
+            };
+            let now = Instant::now();
+            let dt = c.last.map_or(0.0, |l| (now - l).as_secs_f32()).min(0.25);
+            c.last = Some(now);
+            if moving {
+                c.time += dt;
+            }
+            if c.level_read.is_none_or(|t| now - t >= LEVEL_EVERY) {
+                let since = c.level_read.map_or(0.0, |t| (now - t).as_secs_f32());
+                c.level_read = Some(now);
+                let reading = player
+                    .audio_level_text()
+                    .and_then(|t| vuna_audio::level::parse_rms_dbfs(&t));
+                if let Some(db) = reading {
+                    c.smoother.push(db, since);
+                    c.level_seen = Some(now);
+                }
+            }
+            let level = if c.level_seen.is_some_and(|t| now - t < LEVEL_GONE) {
+                c.smoother.value()
+            } else {
+                -1.0
+            };
+            np.set_time(c.time);
+            np.set_level(level);
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_being_sung_is_the_last_one_started() {
+        let times = [5.0, 10.0, 10.0, 20.0];
+        assert_eq!(line_at(&times, 0.0), -1);
+        assert_eq!(line_at(&times, 4.99), -1);
+        assert_eq!(line_at(&times, 5.0), 0);
+        assert_eq!(line_at(&times, 9.0), 0);
+        // Two lines at one time: the later one.
+        assert_eq!(line_at(&times, 10.0), 2);
+        assert_eq!(line_at(&times, 300.0), 3);
+        assert_eq!(line_at(&[], 3.0), -1);
+    }
+
+    #[test]
+    fn the_speed_reads_as_a_factor() {
+        assert_eq!(speed_text(1.0), "1×");
+        assert_eq!(speed_text(1.25), "1.25×");
+        assert_eq!(speed_text(0.5), "0.5×");
+        assert_eq!(speed_text(1.1000000001), "1.1×");
+        assert_eq!(speed_text(f64::NAN), "1×");
+    }
+
+    #[test]
+    fn a_click_on_a_line_stays_inside_the_song() {
+        assert_eq!(line_seek(12.5, 200.0), 12.5);
+        // A line timed past the end (a sidecar made for another cut of the song).
+        assert_eq!(line_seek(250.0, 200.0), 200.0);
+        assert_eq!(line_seek(-1.0, 200.0), 0.0);
+        // The length not known yet.
+        assert_eq!(line_seek(250.0, f64::NAN), 250.0);
+        assert_eq!(line_seek(250.0, 0.0), 250.0);
+    }
+
+    #[test]
+    fn the_glow_of_a_cover_follows_its_colours() {
+        // Grey with a little red: red wins.
+        let mut px = vec![(120u8, 120u8, 120u8); 900];
+        px.extend(vec![(220u8, 30u8, 30u8); 100]);
+        let (r, g, b) = tint_of(px.into_iter());
+        assert!(r > g + 40 && r > b + 40, "{r} {g} {b}");
+        // A black cover still gives a visible light; a white one is not blinding.
+        let (r, _, _) = tint_of(std::iter::repeat_n((0, 0, 0), 10));
+        assert_eq!(r, 128);
+        let dark = tint_of(std::iter::repeat_n((20, 20, 60), 10));
+        assert!(dark.2 >= 100, "{dark:?}");
+        let white = tint_of(std::iter::repeat_n((255, 255, 255), 10));
+        assert!(white.0 <= 200, "{white:?}");
+        assert_eq!(tint_of(std::iter::empty::<(u8, u8, u8)>()), (128, 128, 128));
+    }
+}

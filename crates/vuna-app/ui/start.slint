@@ -17,6 +17,8 @@ import { LibraryPage } from "librarypage.slint";
 import { MixesPage } from "mixespage.slint";
 import { VideoEditsPage } from "videoedits.slint";
 import { VideoEditsState } from "videoeditsstate.slint";
+import { MusicPage } from "musicpage.slint";
+import { TagHead } from "tagpage.slint";
 import { FolderSortOverlay, FolderToolbar } from "listtoolbar.slint";
 import { FilterState } from "filterstate.slint";
 import { PhotoFoldersPage } from "photopages.slint";
@@ -30,7 +32,7 @@ import { Selection, SelectionBar, UndoToast } from "selection.slint";
 import { ShuffleChip } from "shuffle.slint";
 
 export component StartScreen inherits Rectangle {
-    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates, 8 Mix lists
+    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates, 8 Mix lists, 12 Video editing, 13 Music
     // Search results page: the row picked with ↑ ↓, and whether the search box has focus.
     in property <int> search-selected;
     in property <bool> search-active;
@@ -56,6 +58,7 @@ export component StartScreen inherits Rectangle {
     in property <int> flat-limit;
     callback toggle-include-subfolders;
     in property <int> folder-kinds: 3;
+    in property <int> folder-listed;
     in property <int> photo-hint;
     in property <int> hidden-tiles;
     in property <int> hidden-tiles-kind;
@@ -133,6 +136,12 @@ export component StartScreen inherits Rectangle {
     callback save-page-folder;
     callback clear-history;
     callback play-all;
+    // The tag page (14): its counts per kind and the tags it shares files with.
+    in property <int> tag-videos;
+    in property <int> tag-photos;
+    in property <int> tag-songs;
+    in property <[string]> tag-related;
+    callback open-tag(string);
     callback item-menu(int, int, length, length);   // section (-1 recent, -2 page), index, x, y
     callback folder-menu(int, length, length);
     callback open-crumb(int);
@@ -320,7 +329,7 @@ export component StartScreen inherits Rectangle {
                         }
                         if root.page != 2: Text {
                             horizontal-stretch: 1;
-                            text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 9 ? (root.fav-kinds == 1 ? @tr("Favorite videos") : root.fav-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos")) : root.page == 10 ? @tr("Videos with favorite scenes") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists") : root.page == 12 ? @tr("Video editing")
+                            text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 9 ? (root.fav-kinds == 1 ? @tr("Favorite videos") : root.fav-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos")) : root.page == 10 ? @tr("Videos with favorite scenes") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists") : root.page == 12 ? @tr("Video editing") : root.page == 13 ? @tr("Music")
                                 : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
                             color: Theme.text;
                             font-size: Theme.font-heading;
@@ -364,7 +373,7 @@ export component StartScreen inherits Rectangle {
                                 }
                             }
                         }
-                        if (root.page == 8 ? root.mixes.length > 1 : (root.page == 1 || root.page == 4 || root.page == 6 || root.page == 9 || root.page == 10 || root.page == 11) && root.page-videos.length > 1): VerticalLayout {
+                        if (root.page == 8 ? root.mixes.length > 1 : (root.page == 1 || root.page == 4 || root.page == 6 || root.page == 9 || root.page == 10 || root.page == 11 || root.page == 14) && root.page-videos.length > 1): VerticalLayout {
                             alignment: center;
                             ShuffleChip {
                                 selected: root.list-shuffled;
@@ -386,7 +395,7 @@ export component StartScreen inherits Rectangle {
                                 root.save-mix-page();
                             }
                         }
-                        if (root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11) && root.page-videos.length > 0: GhostButton {
+                        if (root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11 || root.page == 14) && root.page-videos.length > 0: GhostButton {
                             icon: Icons.play;
                             text: @tr("Play all");
                             clicked => {
@@ -660,6 +669,7 @@ export component StartScreen inherits Rectangle {
                         flat-count: root.flat-count;
                         flat-limit: root.flat-limit;
                         folder-kinds: root.folder-kinds;
+                    folder-listed: root.folder-listed;
                         photo-hint: root.photo-hint;
                         hidden-tiles: root.hidden-tiles;
                         hidden-tiles-kind: root.hidden-tiles-kind;
@@ -696,7 +706,16 @@ export component StartScreen inherits Rectangle {
                             root.reveal-glide(y, h);
                         }
                     }
-                    if root.page == 1 || root.page == 3 || root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11: ListPage {
+                    if root.page == 14: TagHead {
+                        videos: root.tag-videos;
+                        photos: root.tag-photos;
+                        songs: root.tag-songs;
+                        related: root.tag-related;
+                        open-tag(t) => {
+                            root.open-tag(t);
+                        }
+                    }
+                    if root.page == 1 || root.page == 3 || root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11 || root.page == 14: ListPage {
                         page: root.page;
                         shuffled: root.list-shuffled;
                         page-videos: root.page-videos;
@@ -776,6 +795,17 @@ export component StartScreen inherits Rectangle {
                         thumb-level: root.thumb-level;
                         set-thumb-level(l) => {
                             root.set-thumb-level(l);
+                        }
+                    }
+                    if root.page == 13: MusicPage {
+                        wide: root.width - pane-slot.width >= 760px;
+                        view-top: flick.absolute-position.y;
+                        view-height: flick.height;
+                        reveal(y, h) => {
+                            root.reveal-glide(y, h);
+                        }
+                        add-folder => {
+                            root.add-folder();
                         }
                     }
                     if root.page == 7: DuplicatesPage {
@@ -864,7 +894,7 @@ export component StartScreen inherits Rectangle {
         height: root.height;
         // No row is marked while Shuffle is on.
         current: root.folder-sort == 5 ? -1 : root.folder-base-sort;
-        options: root.folder-kinds == 1 ? [0, 1, 2, 3] : root.folder-kinds == 2 ? [0, 1, 2, 6] : [0, 1, 2, 3, 6];
+        options: root.folder-kinds == 1 ? [0, 1, 2, 3] : root.folder-kinds == 2 ? [0, 1, 2, 6] : root.folder-kinds == 4 ? [0, 1, 2] : [0, 1, 2, 3, 6];
         picked(i) => {
             root.sort-folder(i);
         }

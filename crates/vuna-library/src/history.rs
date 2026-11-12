@@ -1,7 +1,7 @@
 //! What was watched: the history, resume positions, thumbnails and search.
 
-use crate::paths::forget_unused_paths;
 use crate::paths::path_to_db;
+use crate::paths::{forget_unused_paths, forget_unused_visual_paths};
 use crate::{
     DbExt, KnownMedia, Library, Result, StoredKind, StoredKinds, ensure_media, finite, known_media,
     now, parse_id, query_rows, sql_int,
@@ -38,6 +38,20 @@ impl Library {
         duration: Option<f64>,
     ) -> Result<()> {
         self.record_open_as(media, path, title, duration, None, false)
+    }
+
+    /// [`Library::remember_details`] for a media of a given kind: a new row gets `kind`, and an
+    /// existing one is changed to it. The app calls it when a song is opened, so the file never
+    /// becomes a video row (`remember_details` makes a new row a video).
+    pub fn remember_details_kind(
+        &self,
+        kind: StoredKind,
+        media: &MediaId,
+        path: &Path,
+        title: &str,
+        duration: Option<f64>,
+    ) -> Result<()> {
+        self.record_open_as(media, path, title, duration, Some(kind), false)
     }
 
     /// [`Library::record_open`] for a media of a given kind: a new row gets `kind`, and an
@@ -118,24 +132,7 @@ impl Library {
         kind: Option<StoredKind>,
     ) -> Result<()> {
         let now = now();
-        self.write(|tx| {
-            ensure_media(tx, media, now)?;
-            if let Some(kind) = kind {
-                tx.execute(
-                    "UPDATE media SET kind = ?2 WHERE id = ?1",
-                    params![media.as_str(), kind.id()],
-                )
-                .db()?;
-            }
-            tx.execute(
-                "INSERT INTO media_path (media, path, last_seen, seq, watched)
-                 VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM media_path), 0)
-                 ON CONFLICT (media, path) DO NOTHING",
-                params![media.as_str(), path_to_db(path), now],
-            )
-            .db()?;
-            Ok(())
-        })
+        self.write(|tx| remember_in(tx, media, path, kind, now))
     }
 
     pub fn playback(&self, media: &MediaId) -> Result<Option<PlaybackRecord>> {
@@ -378,23 +375,32 @@ impl Library {
     }
 
     /// Clears the whole watch history in one transaction: the same as
-    /// [`Library::remove_from_history`] for every media in [`Library::history`]. The resume
-    /// positions of media in the history go, and every path except those of media in a
-    /// playlist or the favorites or marked not interested (kept as only remembered); bookmarks,
-    /// favorites, playlist membership, not-interested marks, the thumbnail choice and saved or
-    /// hidden folders are kept.
+    /// [`Library::remove_from_history`] for every media of a visual kind in the history
+    /// ([`Library::history_kinds`] with [`StoredKinds::ALL`]: the videos the History page lists,
+    /// and the photos viewed). The resume positions of those media go, and every path of them
+    /// except those of media in a playlist or the favorites or marked not interested (kept as
+    /// only remembered); bookmarks, favorites, playlist membership, not-interested marks, the
+    /// thumbnail choice and saved or hidden folders are kept.
+    ///
+    /// Songs and spoken audio are not on that page and are left alone: an audiobook keeps the
+    /// place it was left at (D-083).
     pub fn clear_history(&self) -> Result<()> {
         self.write(|tx| {
             // Before the rows change: only media in the history lose their position.
             tx.execute(
                 "DELETE FROM playback
-                 WHERE media IN (SELECT media FROM media_path WHERE watched = 1)",
+                 WHERE media IN (SELECT p.media FROM media_path p JOIN media m ON m.id = p.media
+                                 WHERE p.watched = 1 AND m.kind IN (0, 1))",
                 [],
             )
             .db()?;
-            tx.execute("UPDATE media_path SET watched = 0 WHERE watched = 1", [])
-                .db()?;
-            forget_unused_paths(tx, None)
+            tx.execute(
+                "UPDATE media_path SET watched = 0
+                 WHERE watched = 1 AND media IN (SELECT id FROM media WHERE kind IN (0, 1))",
+                [],
+            )
+            .db()?;
+            forget_unused_visual_paths(tx)
         })
     }
 
@@ -440,7 +446,8 @@ impl Library {
             .prepare_cached(
                 "SELECT p.path, b.updated_at
                  FROM playback b JOIN media_path p ON p.media = b.media
-                 WHERE b.duration > 0 AND b.position >= ?1 * b.duration
+                 JOIN media m ON m.id = b.media
+                 WHERE m.kind = 0 AND b.duration > 0 AND b.position >= ?1 * b.duration
                  ORDER BY b.updated_at DESC, p.seq DESC
                  LIMIT ?2",
             )
@@ -572,4 +579,31 @@ fn remove_watched(conn: &Connection, media: &[MediaId]) -> Result<RemovedHistory
         });
     }
     Ok(removed)
+}
+
+/// [`Library::remember_path_kind`] inside a transaction (`kind` of `None` leaves the kind of an
+/// existing row alone and makes a new row a video).
+pub(crate) fn remember_in(
+    conn: &Connection,
+    media: &MediaId,
+    path: &Path,
+    kind: Option<StoredKind>,
+    now: i64,
+) -> Result<()> {
+    ensure_media(conn, media, now)?;
+    if let Some(kind) = kind {
+        conn.execute(
+            "UPDATE media SET kind = ?2 WHERE id = ?1",
+            params![media.as_str(), kind.id()],
+        )
+        .db()?;
+    }
+    conn.execute(
+        "INSERT INTO media_path (media, path, last_seen, seq, watched)
+         VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM media_path), 0)
+         ON CONFLICT (media, path) DO NOTHING",
+        params![media.as_str(), path_to_db(path), now],
+    )
+    .db()?;
+    Ok(())
 }

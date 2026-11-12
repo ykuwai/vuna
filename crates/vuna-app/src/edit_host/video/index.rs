@@ -24,6 +24,15 @@ pub(super) fn index_cache() -> &'static IndexCache {
     CACHE.get_or_init(Mutex::default)
 }
 
+/// Waveforms read lately, oldest first, kept like the indexes: trimming a song again (or going
+/// back to a video) shows its waveform at once instead of decoding it again.
+type WaveCache = Mutex<Vec<(IndexKey, Arc<Peaks>)>>;
+
+fn wave_cache() -> &'static WaveCache {
+    static CACHE: OnceLock<WaveCache> = OnceLock::new();
+    CACHE.get_or_init(Mutex::default)
+}
+
 /// A file as it is now: an index stays valid while none of this changes.
 #[derive(Clone, PartialEq)]
 pub(super) struct IndexKey {
@@ -108,7 +117,10 @@ pub(super) fn start_load(
             Err(ToolProblem::Missing) => Load::NoTool,
             Err(ToolProblem::Old(why)) => Load::OldTool(why),
             Ok(tools) => match tools.probe(&path, &flag) {
-                Ok(index) if index.main_video().is_some() => {
+                // A video, or a song (cut by its sound).
+                Ok(index)
+                    if index.main_video().is_some() || vuna_videoedit::is_audio_only(&index) =>
+                {
                     let index = Arc::new(index);
                     if let Some(key) = key {
                         let mut cache = index_cache().locked();
@@ -120,7 +132,7 @@ pub(super) fn start_load(
                     }
                     Load::Ready(index)
                 }
-                Ok(_) => Load::Failed("no video stream".into()),
+                Ok(_) => Load::Failed("no video or audio stream".into()),
                 Err(ExportError::Cancelled) => return,
                 Err(e) => Load::Failed(e.to_string()),
             },
@@ -154,12 +166,28 @@ impl Wave {
         wake: slint::Weak<AppWindow>,
     ) {
         let (out, cancel, path) = (self.ready.clone(), self.cancel.clone(), path.to_path_buf());
+        let key = IndexKey::of(&path);
+        if let Some(key) = &key
+            && let Some((_, peaks)) = wave_cache().locked().iter().find(|(k, _)| k == key)
+        {
+            *out.locked() = Some(peaks.clone());
+            return;
+        }
         crate::spawn::named("vuna-edit-wave", move || {
             let Ok(tools) = find_tools() else { return };
             // An eject waits for this read (see `volumes::pending_work`).
             let _reading = crate::volumes::read_guard(&path);
             if let Ok(Some(peaks)) = tools.waveform_of_video(&path, &index, &cancel) {
-                *out.locked() = Some(Arc::new(peaks));
+                let peaks = Arc::new(peaks);
+                if let Some(key) = key {
+                    let mut cache = wave_cache().locked();
+                    cache.retain(|(k, _)| k.path != key.path);
+                    cache.push((key, peaks.clone()));
+                    if cache.len() > CACHED_INDEXES {
+                        cache.remove(0);
+                    }
+                }
+                *out.locked() = Some(peaks);
                 crate::app::notify::tick(&wake);
             }
         });

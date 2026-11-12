@@ -127,6 +127,27 @@ pub struct WindowStatus {
     pub window: WindowId,
     /// The most recently used window: commands without a tab go to its tab in front.
     pub active: bool,
+    /// What plays small in the window's corner while the user browses (the I key on a play page).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mini_player: Option<PlayItemStatus>,
+}
+
+/// The kind of item a play page or the mini player shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayItemKind {
+    Video,
+    Photo,
+    Audio,
+}
+
+/// The item of a play page, or of the mini player.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayItemStatus {
+    pub kind: PlayItemKind,
+    pub path: std::path::PathBuf,
+    /// It moves on now (a video or a song that is not paused, a slideshow that runs).
+    pub playing: bool,
 }
 
 /// The page a browse tab shows. Serialized as the lower-case name (`home`, `library`, ...), which
@@ -142,13 +163,17 @@ pub enum BrowseKind {
     Mixes,
     /// The videos with an edit in progress (the "Video editing" page).
     VideoEdits,
+    /// The music and spoken audio, an album or an artist of it (the "Music" page).
+    Music,
     Folder,
     Playlist,
     Search,
+    /// The files with one tag (the tag page).
+    Tag,
 }
 
 impl BrowseKind {
-    pub const ALL: [BrowseKind; 10] = [
+    pub const ALL: [BrowseKind; 12] = [
         BrowseKind::Home,
         BrowseKind::Library,
         BrowseKind::History,
@@ -156,9 +181,11 @@ impl BrowseKind {
         BrowseKind::Duplicates,
         BrowseKind::Mixes,
         BrowseKind::VideoEdits,
+        BrowseKind::Music,
         BrowseKind::Folder,
         BrowseKind::Playlist,
         BrowseKind::Search,
+        BrowseKind::Tag,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -170,9 +197,11 @@ impl BrowseKind {
             BrowseKind::Duplicates => "duplicates",
             BrowseKind::Mixes => "mixes",
             BrowseKind::VideoEdits => "video_edits",
+            BrowseKind::Music => "music",
             BrowseKind::Folder => "folder",
             BrowseKind::Playlist => "playlist",
             BrowseKind::Search => "search",
+            BrowseKind::Tag => "tag",
         }
     }
 }
@@ -195,6 +224,10 @@ pub struct BrowseTabStatus {
     /// How many cards are picked on the page (several selected at once); never which ones.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub selected: usize,
+    /// The play page in front of this tab (a video, a photo or a song opened as the tab's next
+    /// page), when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_page: Option<PlayItemStatus>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -213,6 +246,9 @@ pub struct TabStatus {
     /// Set for a tab that shows photos instead of a video (`state` is then empty).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photo: Option<PhotoStatus>,
+    /// Set for a tab that plays music or spoken audio (D-083): what its tags say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioStatus>,
     /// The list the tab goes through with next / previous and autoplay, when it was started
     /// from one (a playlist or a search); absent when it follows its folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -220,6 +256,18 @@ pub struct TabStatus {
     /// Where the video plays. Left out of the status for a tab of the strip.
     #[serde(default, skip_serializing_if = "TabHost::is_strip")]
     pub host: TabHost,
+}
+
+/// What a tab playing audio knows of it from the file's tags.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
+    /// Spoken audio (a podcast, an audiobook), which resumes where it stopped.
+    #[serde(default)]
+    pub spoken: bool,
 }
 
 /// What holds the player of a [`TabStatus`].
@@ -232,6 +280,9 @@ pub enum TabHost {
     /// The video playing over a page (the viewer's overlay). It is in front while it plays, and
     /// commands that name no tab go to it.
     Overlay,
+    /// The app-wide music player: songs, podcasts and audiobooks play in it, not in a tab. While
+    /// a page is in front, commands that name no tab go to it.
+    Music,
 }
 
 impl TabHost {
@@ -320,6 +371,7 @@ mod tests {
             active: true,
             state: PlayerState::default(),
             photo: None,
+            audio: None,
             list: None,
             host: TabHost::Strip,
         };
@@ -352,6 +404,7 @@ mod tests {
             location: "/p".into(),
             overlay_photo: None,
             selected: 0,
+            play_page: None,
         };
         let plain = serde_json::to_value(&tab).unwrap();
         assert!(plain.get("overlay_photo").is_none());

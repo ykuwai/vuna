@@ -371,6 +371,8 @@ impl App {
         let audio = crate::audio_memory::current();
         let slideshow = self.slideshow_on();
         let stop = stops_at_end(self.end_stop().holds(), slideshow, false);
+        // A play page come back to says where it was left (`play_page`).
+        let stashed = self.take_play_start(&path);
         let Some(ov) = self.overlay_video.as_mut() else {
             return;
         };
@@ -379,6 +381,7 @@ impl App {
             .next_start
             .take()
             .or_else(|| self.photo_overlay.as_mut().and_then(|o| o.start.take()));
+        let asked = asked.or(stashed);
         let start = start_of(slideshow, asked, &path);
         ov.tab.apply_local(PlayerCommand::SetVolume(audio.volume));
         ov.tab.apply_local(PlayerCommand::SetMute(audio.muted));
@@ -392,7 +395,9 @@ impl App {
         }
         // The details (fingerprint, resume point, chapters, favorite scenes, the folder's speed)
         // are looked up as for a tab, and the file goes to mpv when they are in.
-        self.start_open_in(Slot::Overlay, &path, start, false);
+        // A mini player's video put away paused comes back paused.
+        let paused = self.take_play_paused(&path);
+        self.start_open_in(Slot::Overlay, &path, start, paused);
         self.poke();
     }
 
@@ -438,7 +443,7 @@ impl App {
     }
 
     /// The position the video on screen is at, for a tab it is moved to.
-    fn overlay_video_position(&self) -> Option<f64> {
+    pub(super) fn overlay_video_position(&self) -> Option<f64> {
         let ov = self.overlay_video.as_ref()?;
         let st = &ov.tab.state;
         let d = st.duration();
@@ -528,7 +533,24 @@ impl App {
             (&[][..], &[][..])
         };
         let strings = ui.global::<Strings>();
-        let markers = crate::tab::chapter_markers(&described.chapters, library);
+        // On the play page, a memo with two or more timestamp lines gives the chapters.
+        let memo_markers = self
+            .play
+            .memo_markers
+            .as_ref()
+            .filter(|(p, _)| ov.playing.as_deref() == Some(p.as_path()));
+        let markers = match memo_markers {
+            Some((_, chapters)) => chapters
+                .iter()
+                .map(|(time, title)| crate::tab::Marker {
+                    time: *time,
+                    title: title.clone(),
+                    bookmark: None,
+                    implicit: false,
+                })
+                .collect(),
+            None => crate::tab::chapter_markers(&described.chapters, library),
+        };
         let labels = crate::tab::marker_labels(&markers, &strings.get_chapter());
         view::publish_video(
             &ui,
@@ -575,7 +597,7 @@ impl App {
         }
     }
 
-    fn overlay_video_apply(&self, cmd: PlayerCommand) {
+    pub(super) fn overlay_video_apply(&self, cmd: PlayerCommand) {
         if self.overlay_video_live() {
             self.playback_moved(&cmd);
             self.apply_to(Slot::Overlay, cmd);
@@ -692,6 +714,12 @@ impl App {
     /// which shows the one asked for. The button of the list that is shown closes it.
     pub fn overlay_video_toggle_list(&mut self, tab: i32) {
         let ui = self.ui();
+        // On the play page the chapters are the panel at the top of its column.
+        if self.video_layer_open() {
+            let st = ui.global::<crate::PlayState>();
+            st.set_panel_closed(!st.get_panel_closed());
+            return;
+        }
         let open = ui.global::<PhotoState>().get_panel_open();
         if open && ui.global::<VideoState>().get_panel_tab() == tab {
             self.photo_toggle_panel();
@@ -703,6 +731,10 @@ impl App {
     /// The chapter list is shown (the chapter beside the time).
     pub fn overlay_video_open_list(&mut self, tab: i32) {
         let ui = self.ui();
+        if self.video_layer_open() {
+            ui.global::<crate::PlayState>().set_panel_closed(false);
+            return;
+        }
         if !ui.global::<PhotoState>().get_panel_open() {
             self.photo_toggle_panel();
         }

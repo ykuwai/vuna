@@ -44,7 +44,8 @@ impl Listed for crate::home::VideoEntry {
     }
     fn kind(&self) -> Kind {
         match self.kind {
-            crate::photo::EntryKind::Video => Kind::Video,
+            // A song is picked, moved and starred like a video (it is not a photo).
+            crate::photo::EntryKind::Video | crate::photo::EntryKind::Audio => Kind::Video,
             crate::photo::EntryKind::Photo => Kind::Photo,
         }
     }

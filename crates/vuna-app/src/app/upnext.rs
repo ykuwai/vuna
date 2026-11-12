@@ -10,7 +10,18 @@ use crate::home::Page;
 use crate::tab::{ListSource, PlaylistContext};
 use crate::upnext;
 use slint::ComponentHandle;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+
+/// The songs of a list played from the Music page that the music player keeps before the one
+/// played, and from it on.
+const SONGS_BEFORE: usize = 200;
+const SONGS_AFTER: usize = 1500;
+
+/// The part of a list of `len` songs the player keeps when song `start` is played from it.
+fn song_window(len: usize, start: usize) -> Option<Range<usize>> {
+    (start < len).then(|| start.saturating_sub(SONGS_BEFORE)..(start + SONGS_AFTER).min(len))
+}
 
 impl App {
     /// What the page in front is called as a list (its tab's name).
@@ -112,8 +123,32 @@ impl App {
         let Some(first) = videos.first() else {
             return;
         };
+        if self.music_play_list(videos, first, name) {
+            return;
+        }
         self.open_in_new_tab(first);
         self.attach_list(self.active, ListSource::Page, name, videos.to_vec(), first);
+    }
+
+    /// Plays song `start` of `songs` (as the Music page lists them) in the music player; the
+    /// songs around it are its Up next. At most [`SONGS_BEFORE`] before it and [`SONGS_AFTER`]
+    /// from it are taken, so a library of thousands makes a list the panel can show. Their
+    /// names and lengths are known already: no file is opened to learn them.
+    pub(crate) fn play_songs(
+        &mut self,
+        mut songs: Vec<crate::music::player::SongInfo>,
+        start: usize,
+        name: &str,
+    ) {
+        let Some(range) = song_window(songs.len(), start) else {
+            return;
+        };
+        let first = start - range.start;
+        songs.truncate(range.end);
+        songs.drain(..range.start);
+        self.stop_preview();
+        self.preview_left_at.clear();
+        self.music_play(songs, first, name);
     }
 
     /// Takes the video `id` (a path) off the queue; an empty `id` empties the queue.
@@ -142,5 +177,19 @@ impl App {
             upnext::Drop::Dequeue { queued } => self.queue.remove(queued).is_some(),
             upnext::Drop::Context { .. } => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_of_songs_is_kept_around_the_one_played() {
+        assert_eq!(song_window(10, 3), Some(0..10));
+        assert_eq!(song_window(10, 10), None);
+        assert_eq!(song_window(0, 0), None);
+        assert_eq!(song_window(10_000, 5_000), Some(4_800..6_500));
+        assert_eq!(song_window(10_000, 9_999), Some(9_799..10_000));
     }
 }

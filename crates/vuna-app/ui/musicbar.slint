@@ -1,0 +1,172 @@
+// The app-wide music player's state (D-083): what the play page of a song and the mini player
+// show and send (`playpage.slint`). Rust (`music::bar`) fills the `MusicBar` global; the song
+// itself (its names, cover and lyrics) is `NowPlaying`'s. The pieces here are the seek line and
+// the skips and speeds of spoken audio, which the play page puts under the player.
+
+import { Theme, KeyFocus } from "theme.slint";
+import { Chip } from "buttons.slint";
+import { Icons } from "icons.slint";
+import { KeyHints } from "tip.slint";
+import { NowPlaying, SkipButton } from "nowplaying.slint";
+
+// A row of the Up next list.
+export struct MusicRow {
+    title: string,
+    artist: string,
+    // "3:41", or empty when the length is not known.
+    length: string,
+    // The song's cover, when it has one and it was read.
+    cover: image,
+    has-cover: bool,
+}
+
+export global MusicBar {
+    // A song is loaded.
+    in property <bool> loaded;
+    in property <bool> playing;
+    // Where the song is, 0..1, and the times beside the buttons.
+    in property <float> progress;
+    in property <string> elapsed;
+    in property <string> total;
+    in property <bool> has-prev;
+    in property <bool> has-next;
+    // 0..100.
+    in property <float> volume: 100;
+    in property <bool> muted;
+    // 0 off, 1 the whole list, 2 the song.
+    in property <int> repeat;
+    in property <bool> shuffle;
+    // The songs in the order they play, the one playing among them.
+    in property <[MusicRow]> rows;
+    in property <int> current-row;
+    // What the list is (an album, "Songs", a folder).
+    in property <string> list-name;
+    // The speed list of spoken audio is open.
+    in-out property <bool> speed-open;
+    // The song can be trimmed in the editor (the build has it and it is allowed).
+    in property <bool> can-trim;
+    callback trim();
+
+    callback toggle();
+    callback previous();
+    callback next();
+    // A press or a drag on the seek line, as a share of the song.
+    callback seek(float);
+    // 0..100.
+    callback set-volume(float);
+    callback toggle-mute();
+    callback cycle-repeat();
+    callback toggle-shuffle();
+    // A row of the Up next list: play it, or take it out.
+    callback jump(int);
+    callback remove(int);
+    callback set-speed(float);
+    // What the seek line says at a share of the song: the time, and the line sung then.
+    pure callback hover-text(float) -> string;
+}
+
+// The seek line of a song. Thin at rest, thicker with a knob under the pointer.
+export component SeekLine inherits Rectangle {
+    in property <color> track: Theme.rule;
+    // The pointer's share of the song while it is over the line (or pressing it), -1 otherwise.
+    out property <float> at: ta.has-hover || ta.pressed ? clamp(ta.mouse-x / max(1px, root.width), 0, 1) : -1;
+    out property <bool> pressed: ta.pressed;
+    property <bool> active: root.at >= 0;
+    property <float> shown: ta.pressed ? root.at : clamp(MusicBar.progress, 0, 1);
+    property <length> thick: root.active ? 4px : 2px;
+    height: 12px;
+    Rectangle {
+        y: 0;
+        height: root.thick;
+        background: root.track;
+        animate height { duration: Theme.quick; }
+    }
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width * root.shown;
+        height: root.thick;
+        background: Theme.accent-fill;
+        animate height { duration: Theme.quick; }
+    }
+    if root.active: Rectangle {
+        x: root.width * root.shown - 6px;
+        y: root.thick / 2 - 6px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.accent-fill;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                MusicBar.seek(clamp(self.mouse-x / max(1px, root.width), 0, 1));
+                KeyFocus.focus();
+            }
+        }
+    }
+}
+
+// The speeds of spoken audio, under its speed chip.
+component SpeedList inherits Rectangle {
+    property <[float]> speeds: [0.75, 1, 1.25, 1.5, 1.75, 2];
+    height: 40px;
+    HorizontalLayout {
+        alignment: center;
+        spacing: Theme.gap-xs;
+        for s in root.speeds: VerticalLayout {
+            alignment: center;
+            Chip {
+                text: s + "×";
+                chip-height: 28px;
+                selected: NowPlaying.speed == s + "×";
+                clicked => {
+                    MusicBar.set-speed(s);
+                    MusicBar.speed-open = false;
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+}
+
+// Back 10 s, the speed, forward 30 s, under the names of spoken audio.
+export component SpokenControls inherits VerticalLayout {
+    spacing: Theme.gap-xs;
+    HorizontalLayout {
+        alignment: center;
+        spacing: Theme.gap-xl;
+        SkipButton {
+            back: true;
+            seconds: 10;
+            label: @tr("Back 10 seconds");
+            key: KeyHints.seek-back;
+            clicked => {
+                NowPlaying.skip(-10);
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Chip {
+                text: NowPlaying.speed;
+                icon: Icons.speed;
+                selected: MusicBar.speed-open;
+                tip: @tr("Playback speed") + (KeyHints.speed != "" ? "  " + KeyHints.speed : "");
+                clicked => {
+                    MusicBar.speed-open = !MusicBar.speed-open;
+                    KeyFocus.focus();
+                }
+            }
+        }
+        SkipButton {
+            seconds: 30;
+            label: @tr("Forward 30 seconds");
+            clicked => {
+                NowPlaying.skip(30);
+            }
+        }
+    }
+    if MusicBar.speed-open: SpeedList { }
+}
+

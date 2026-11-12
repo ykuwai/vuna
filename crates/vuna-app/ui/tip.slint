@@ -9,6 +9,9 @@ import { Theme } from "theme.slint";
 // (`keymap::publish_hints`), so a tip never shows a key that does nothing.
 export global KeyHints {
     in-out property <string> play-pause;
+    // Back 10 seconds, and the speed's slower and faster: "< >".
+    in-out property <string> seek-back;
+    in-out property <string> speed;
     in-out property <string> prev-video;
     in-out property <string> next-video;
     in-out property <string> subtitles;

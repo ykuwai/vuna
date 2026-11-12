@@ -112,7 +112,7 @@ impl App {
         };
         let ui = self.ui();
         let card = ui.global::<CardEdit>();
-        card.set_text(super::menu::file_stem(&edit.path).into());
+        card.set_text(crate::folder::stem_title(&edit.path).into());
         card.set_error("".into());
         card.set_section(edit.section.to_i32());
         card.set_path(edit.path.to_string_lossy().as_ref().into());

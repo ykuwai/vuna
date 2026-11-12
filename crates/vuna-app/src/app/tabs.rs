@@ -139,7 +139,7 @@ impl App {
 
     /// The entry in front of the browse tab changed by a step or a jump: the page follows it
     /// unless it is the same page (a layer came or went), and a layer opens or closes.
-    fn history_moved(&mut self) {
+    pub(super) fn history_moved(&mut self) {
         let same_page = self
             .browse
             .get(self.active_browse)
@@ -532,7 +532,12 @@ impl App {
             Page::Duplicates => strings.get_tab_duplicates().into(),
             Page::Mixes => strings.get_tab_mixes().into(),
             Page::VideoEdits => strings.get_tab_video_edits().into(),
+            Page::Music => strings.get_tab_music().into(),
+            Page::MusicAlbum { title, .. } => title.clone(),
+            Page::MusicArtist(name) if name.is_empty() => strings.get_tab_music().into(),
+            Page::MusicArtist(name) => name.clone(),
             Page::Favorites => strings.get_tab_favorites().into(),
+            Page::Tag(name) => format!("#{name}"),
             Page::FavoriteVideos => strings.get_tab_favorite_videos().into(),
             Page::FavoriteScenes => strings.get_tab_favorite_scenes().into(),
             Page::Folder(dir) => {
@@ -637,7 +642,10 @@ impl App {
                     Page::Playlist(id) => id.to_string(),
                     Page::MixDetail(key) => key.clone(),
                     Page::Search(q, _) => q.clone(),
-                    Page::Home
+                    Page::MusicAlbum { title, .. } => title.clone(),
+                    Page::MusicArtist(name) | Page::Tag(name) => name.clone(),
+                    Page::Music
+                    | Page::Home
                     | Page::Library
                     | Page::History
                     | Page::Duplicates
@@ -655,6 +663,18 @@ impl App {
                 )
             })
             .collect()
+    }
+
+    /// Closes the tab that held a song's editor once the editor closes: the song's place is the
+    /// music player, not a tab. Never the window's last tab (the window would close with it).
+    pub(crate) fn close_edit_tab(&mut self, id: TabId) {
+        let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        if browse::closing_empties_window(&self.browse, &self.video_shown(), TabRef::Video(index)) {
+            return;
+        }
+        self.close_tab_at(index);
     }
 
     pub fn close_tab_at(&mut self, index: usize) {

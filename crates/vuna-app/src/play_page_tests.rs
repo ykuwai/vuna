@@ -1,0 +1,117 @@
+//! The play page of a song and the mini player (playpage.slint) in a window of the testing
+//! backend: a row of the list plays that song, the next row is a row lower; the mini player's
+//! picture brings the page back, its buttons play, pause and close.
+
+use slint::platform::{PointerEventButton, WindowEvent, update_timers_and_animations};
+use slint::{ComponentHandle, LogicalPosition, ModelRc, SharedString, VecModel};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+slint::slint! {
+    import { PlayPage, MiniPlayer, PlayState } from "ui/playpage.slint";
+    import { MusicBar, MusicRow } from "ui/musicbar.slint";
+    import { NowPlaying } from "ui/nowplaying.slint";
+    export { PlayState, MusicBar, MusicRow, NowPlaying }
+    export component PageHarness inherits Window {
+        width: 1280px;
+        height: 800px;
+        PlayPage {
+            width: 1280px;
+            height: 800px;
+        }
+        MiniPlayer {
+            x: 864px;
+            y: 495px;
+        }
+    }
+}
+
+const MINI: (f32, f32) = (864.0, 495.0);
+
+fn click(h: &PageHarness, x: f32, y: f32) {
+    let position = LogicalPosition::new(x, y);
+    let w = h.window();
+    w.dispatch_event(WindowEvent::PointerMoved { position });
+    // What shows under the pointer (the mini player's buttons) is there before the press.
+    update_timers_and_animations();
+    let _ = h.window().size();
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
+    update_timers_and_animations();
+}
+
+/// Run from `lane_drag_tests`, which sets up the one testing platform of the process.
+pub(crate) fn the_song_page_and_the_mini_player_call_the_app() {
+    let h = PageHarness::new().unwrap();
+    let st = h.global::<PlayState>();
+    let bar = h.global::<MusicBar>();
+    let np = h.global::<NowPlaying>();
+    np.set_active(true);
+    np.set_title("Carry the Light".into());
+    st.set_page(2);
+    st.set_kind(1);
+    st.set_title("Carry the Light".into());
+    // The lyrics panel is closed: the list comes under the Up next card and the chips.
+    st.set_panel_closed(true);
+    bar.set_loaded(true);
+    bar.set_playing(true);
+    let rows: Vec<MusicRow> = (0..300)
+        .map(|i| MusicRow {
+            title: SharedString::from(format!("Song {i}")),
+            artist: "Artist".into(),
+            length: "3:00".into(),
+            ..Default::default()
+        })
+        .collect();
+    bar.set_rows(ModelRc::new(VecModel::from(rows)));
+    let picks = Rc::new(RefCell::new(Vec::new()));
+    let p = picks.clone();
+    st.on_pick_row(move |i| p.borrow_mut().push(i));
+    let (expands, toggles, closes) = (
+        Rc::new(Cell::new(0)),
+        Rc::new(Cell::new(0)),
+        Rc::new(Cell::new(0)),
+    );
+    let e = expands.clone();
+    st.on_mini_expand(move || e.set(e.get() + 1));
+    let t = toggles.clone();
+    st.on_mini_toggle(move || t.set(t.get() + 1));
+    let c = closes.clone();
+    st.on_mini_close(move || c.set(c.get() + 1));
+    h.show().unwrap();
+    update_timers_and_animations();
+
+    // The list is in the right column: the first row met going down is the first song, and a
+    // row three rows lower (76 px each) is the fourth.
+    let mut y = 120.0;
+    while picks.borrow().is_empty() && y < 480.0 {
+        click(&h, 1000.0, y);
+        y += 8.0;
+    }
+    {
+        let picks = picks.borrow();
+        assert_eq!(picks.as_slice(), &[0], "the first row");
+    }
+    click(&h, 1000.0, y - 8.0 + 76.0 * 3.0);
+    assert_eq!(picks.borrow().as_slice(), &[0, 3], "rows of 76 px");
+
+    // Not a mini player yet: nothing drawn there answers.
+    st.set_mini(2);
+    st.set_mini_title("Carry the Light".into());
+    update_timers_and_animations();
+    // The picture brings the page back; its middle button plays and pauses; the bar's close
+    // button stops.
+    click(&h, MINI.0 + 60.0, MINI.1 + 180.0);
+    assert_eq!(expands.get(), 1, "the picture expands");
+    click(&h, MINI.0 + 200.0, MINI.1 + 112.5);
+    assert_eq!(toggles.get(), 1, "the middle button plays and pauses");
+    assert_eq!(expands.get(), 1, "a button is no click on the picture");
+    click(&h, MINI.0 + 400.0 - 8.0 - 20.0, MINI.1 + 225.0 + 32.0);
+    assert_eq!(closes.get(), 1, "the close button");
+}

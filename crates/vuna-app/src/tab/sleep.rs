@@ -152,6 +152,7 @@ impl Tab {
         ] {
             player.apply(cmd);
         }
+        player.set_audio_view(self.is_audio());
         let tracks = wake_tracks(st, self.added_subtitles.len());
         let ended = st.eof;
         let start = if ended { st.duration() } else { st.position };

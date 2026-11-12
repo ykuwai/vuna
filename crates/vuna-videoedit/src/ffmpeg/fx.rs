@@ -21,7 +21,12 @@ impl Ffmpeg {
     /// It differs with the rate, so a tone burst is sent through it and the lag read off.
     pub fn denoise_latency(&self, rate: u32, cancel: &CancelFlag) -> u32 {
         let cache = LATENCY.get_or_init(Default::default);
-        if let Some(&n) = cache.lock().ok().and_then(|c| c.get(&rate).copied()).as_ref() {
+        if let Some(&n) = cache
+            .lock()
+            .ok()
+            .and_then(|c| c.get(&rate).copied())
+            .as_ref()
+        {
             return n;
         }
         // Only a measurement is kept: a cancelled or failed one is tried again next time.
@@ -45,9 +50,17 @@ impl Ffmpeg {
              [b]afftdn=nr=12:nf=-40:nt=w[p];[a][p]amerge=inputs=2"
             .replace("RATE", &rate.to_string());
         let mut cmd = command(&self.ffmpeg);
-        cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
-            .arg(&graph)
-            .args(["-f", "f32le", "-"]);
+        cmd.args([
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+        ])
+        .arg(&graph)
+        .args(["-f", "f32le", "-"]);
         // (The graph is a lavfi source with its own filters: `-i` takes the whole chain.)
         let mut bytes: Vec<u8> = Vec::new();
         run_stream(&mut cmd, cancel, &mut |b| bytes.extend_from_slice(b)).ok()?;

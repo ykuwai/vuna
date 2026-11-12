@@ -74,6 +74,19 @@ pub enum Page {
     /// ordered by the filter (D-059). Both belong to the page, so back and forward and tab
     /// switches keep them.
     Search(String, SearchFilter),
+    /// The music and spoken audio of the sidebar folders, by song, album and artist (D-083).
+    /// Its rows come from the library's music scan (`music::page`), not from `HomeData`.
+    Music,
+    /// One album of the Music page: its album artist ("" for none) and title.
+    MusicAlbum {
+        artist: String,
+        title: String,
+    },
+    /// One artist of the Music page: its albums and songs ("" for the songs that name nobody).
+    MusicArtist(String),
+    /// The files with one tag (its shown name, without `#`): its counts per kind, the tags it
+    /// shares files with, and the files, most recently tagged first.
+    Tag(String),
 }
 
 impl Page {
@@ -90,7 +103,17 @@ impl Page {
             Page::Mixes | Page::MixDetail(_) => BrowseKind::Mixes,
             Page::VideoEdits => BrowseKind::VideoEdits,
             Page::Search(..) => BrowseKind::Search,
+            Page::Music | Page::MusicAlbum { .. } | Page::MusicArtist(_) => BrowseKind::Music,
+            Page::Tag(_) => BrowseKind::Tag,
         }
+    }
+
+    /// The Music page, or one album or artist of it.
+    pub fn is_music(&self) -> bool {
+        matches!(
+            self,
+            Page::Music | Page::MusicAlbum { .. } | Page::MusicArtist(_)
+        )
     }
 
     /// The number the tab strip and the tab card draw the page's icon by (see
@@ -114,6 +137,7 @@ impl Page {
             11 => Page::FavoriteVideos,
             12 => Page::FavoriteScenes,
             13 => Page::VideoEdits,
+            14 => Page::Music,
             _ => Page::Home,
         }
     }
@@ -340,6 +364,11 @@ pub struct VideoEntry {
     pub photo: PhotoFacts,
     /// Where the video's favorite scenes are (seconds, sorted); only the favorites lists fill it.
     pub scenes: Vec<f64>,
+    /// An audio file that is spoken audio (a podcast, an audiobook): its card's icon says so.
+    pub spoken: bool,
+    /// An audio file's cover, of which `thumbnail` is the small picture once made (see
+    /// `music::cards`).
+    pub cover: Option<PathBuf>,
 }
 
 /// What a finished video card knows that a fresh listing of its folder does not (see
@@ -452,6 +481,9 @@ pub struct SubfolderEntry {
     pub folders: usize,
     /// Photos directly in the folder, counted only while the page shows photos.
     pub photos: usize,
+    /// Audio files in the whole subtree, counted only while the page lists them and once the
+    /// whole subtree was seen (0 otherwise).
+    pub songs: usize,
     pub cover: Option<VideoEntry>,
     /// Videos and photos in the whole subtree, when the census finished within its bounds (so
     /// a folder whose files are all deeper still says what it holds). `None` while unknown.
@@ -529,6 +561,8 @@ pub struct HomeData {
     pub favorites: std::sync::Arc<crate::favorites::FavoritePaths>,
     /// The Favorites page: the kinds the favorites hold, which decides the chips it offers.
     pub favorite_kinds: MediaKinds,
+    /// The tag page's head: its counts per kind and the tags it shares files with.
+    pub tag: Option<crate::favorites::TagHead>,
     /// The Favorites page: how many of `page_videos` are favorites as a whole; the rest are the
     /// videos with favorite scenes (see `favorites::list_sections`). Only the first few of each
     /// are held (see [`OVERVIEW_CARDS`]).
@@ -710,22 +744,22 @@ impl HomeData {
         let page_deadline = Instant::now() + PAGE_SCAN_TIME;
         let (present, present_complete, kinds, tile_kinds, photo_hint) = match page {
             Page::Folder(dir) => {
-                let (videos, photos) = crate::photo::scan::census(dir);
-                let direct = MediaKinds::from_counts(videos, photos);
+                let (videos, photos, audio) = crate::photo::scan::census(dir);
+                let direct = MediaKinds::from_census(videos, photos, audio);
                 // A folder with both kinds of its own needs no look below; any other may hold
                 // the rest deeper (a root with an "input" and an "output" folder).
-                let (below, complete) = if direct == MediaKinds::ALL_VISUAL {
+                let (below, complete) = if direct.visual() == MediaKinds::ALL_VISUAL {
                     (direct, true)
                 } else {
                     media_tree::shared().kinds_below(dir, page_deadline)
                 };
-                let present = direct.union(below);
+                // The songs listed are the folder's own: songs found deeper show as its tiles.
+                let present = direct.union(below.visual());
                 let shown = kinds.effective(present, complete);
-                let tiles = if present == MediaKinds::ALL_VISUAL || present.is_empty() {
-                    shown
-                } else {
-                    MediaKinds::ALL_VISUAL
-                };
+                // Every folder with media is a tile (songs too), unless one of the kinds the
+                // folder holds was picked: then only the folders that hold it, and a note
+                // counts the others.
+                let tiles = kinds.tiles_in(present);
                 (
                     present,
                     complete,
@@ -834,7 +868,7 @@ impl HomeData {
                 .collect();
         }
         let hidden_tiles = match page {
-            Page::Folder(dir) if tidy && !flat && tile_kinds != MediaKinds::ALL_VISUAL => {
+            Page::Folder(dir) if tidy && !flat && tile_kinds != MediaKinds::EVERYTHING => {
                 media_tree::shared().hidden_by_kinds(dir, tile_kinds, page_deadline)
             }
             _ => 0,
@@ -843,6 +877,7 @@ impl HomeData {
         let (mut photo_todo, mut photo_dir) = (Vec::new(), PathBuf::new());
         let mut partial = None;
         let mut favorite_kinds = MediaKinds::NONE;
+        let mut tag = None;
         let mut favorites_whole = None;
         let mut favorites_counts = (0, 0);
         let page_videos = match page {
@@ -856,7 +891,7 @@ impl HomeData {
                 videos
             }
             Page::Folder(_) if flat => Vec::new(),
-            Page::Folder(dir) if kinds.has_images() => {
+            Page::Folder(dir) if kinds.has_images() || kinds.has_audio() => {
                 let listed = folder_entries(lib, dir, sort, &hidden, kinds, head);
                 (photo_todo, photo_dir) = (listed.todo, listed.real);
                 partial = listed.partial;
@@ -887,7 +922,22 @@ impl HomeData {
                 }
             }
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
-            Page::Duplicates | Page::Mixes | Page::MixDetail(_) | Page::VideoEdits => Vec::new(),
+            Page::Tag(name) => {
+                let listed =
+                    crate::favorites::list_tagged(lib, name, kinds_asked, LIST_PAGE, &|p| {
+                        crate::volumes::auto_scan_allowed(p, &opted)
+                    });
+                favorite_kinds = listed.present;
+                tag = listed.head;
+                listed.entries
+            }
+            Page::Duplicates
+            | Page::Mixes
+            | Page::MixDetail(_)
+            | Page::VideoEdits
+            | Page::Music
+            | Page::MusicAlbum { .. }
+            | Page::MusicArtist(_) => Vec::new(),
             Page::Library => {
                 // The strip lists videos and photos together (the photos scope shows folders).
                 let listed = crate::favorites::list(lib, MediaKinds::ALL_VISUAL, LIST_PAGE, &|p| {
@@ -923,6 +973,7 @@ impl HomeData {
                                 name: chain.label(TILE_LABEL_WIDTH),
                                 videos: 0,
                                 photos: 0,
+                                songs: 0,
                                 folders: chain.folders,
                                 cover: None,
                                 below: None,
@@ -956,6 +1007,13 @@ impl HomeData {
                             name: chain.label(TILE_LABEL_WIDTH),
                             videos: videos.len(),
                             photos,
+                            // Counted only where the page lists songs, and only once the whole
+                            // subtree was seen.
+                            songs: if tile_kinds.has_audio() && census.complete {
+                                census.audio
+                            } else {
+                                0
+                            },
                             folders: chain.folders,
                             cover,
                             below: census.complete.then_some((census.videos, census.photos)),
@@ -986,6 +1044,7 @@ impl HomeData {
             favorites_total,
             favorites: std::sync::Arc::new(crate::favorites::FavoritePaths::load(lib)),
             favorite_kinds,
+            tag,
             favorites_whole,
             favorites_counts,
             suggested,
@@ -998,7 +1057,7 @@ impl HomeData {
             partial,
             chip: kinds_asked,
             hidden_tiles,
-            hidden_tiles_kind: MediaKinds::ALL_VISUAL.without(tile_kinds),
+            hidden_tiles_kind: tile_kinds,
             present,
             present_complete,
             flat: flat.then(|| FlatState {
@@ -1638,6 +1697,7 @@ fn photo_folder_tiles(
             name: chain.label(TILE_LABEL_WIDTH),
             videos: count,
             photos: 0,
+            songs: 0,
             folders: chain.folders,
             cover,
             below: None,
@@ -1695,7 +1755,7 @@ fn folder_entries(
     kinds: MediaKinds,
     head: bool,
 ) -> FolderEntries {
-    // One read of the folder for both kinds; the library answers for the whole folder in one
+    // One read of the folder for every kind; the library answers for the whole folder in one
     // query (a folder of thousands is still one).
     let real = canonical(dir);
     let head = head
@@ -1749,7 +1809,9 @@ fn folder_entries(
                 ..file_entry(&f.path)
             }),
     );
-    // Both kinds in one natural name order, which is where each other sort starts from.
+    // The audio files, with what the music scan knows of them (one more query).
+    entries.extend(crate::music::cards::entries(lib, dir, &real, &files.audio));
+    // Every kind in one natural name order, which is where each other sort starts from.
     entries.sort_by(|a, b| crate::folder::name_cmp(&a.path, &b.path));
     if sort.key() == SortKey::Length {
         let lengths = crate::folder::KnownLengths::load(lib, dir);
@@ -2725,6 +2787,55 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_page_lists_its_audio_beside_the_videos_and_photos() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        // Only songs (and an audiobook): every chip lists them, as cards of their own.
+        let album = root.join("album");
+        std::fs::create_dir_all(&album).unwrap();
+        for name in ["02 two.mp3", "01 one.flac", "book.m4b", "notes.txt"] {
+            std::fs::write(album.join(name), b"x").unwrap();
+        }
+        for chip in [MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL] {
+            let data = load_folder(&lib, &album, FolderSort::Name, chip);
+            assert_eq!(data.present, MediaKinds::AUDIO, "{chip:?}");
+            assert_eq!(
+                names(&data),
+                ["01 one.flac", "02 two.mp3", "book.m4b"],
+                "{chip:?}"
+            );
+            assert!(data.page_videos.iter().all(|e| e.kind == EntryKind::Audio));
+            assert_eq!(
+                data.page_videos
+                    .iter()
+                    .map(|e| e.spoken)
+                    .collect::<Vec<_>>(),
+                [false, false, true]
+            );
+        }
+        // Songs beside videos: both, in one name order.
+        let mixed = photo_folder(&root, 0, 2);
+        std::fs::write(mixed.join("u song.mp3"), b"x").unwrap();
+        let data = load_folder(&lib, &mixed, FolderSort::Name, MediaKinds::IMAGE);
+        assert_eq!(names(&data), ["u song.mp3", "v1.mp4", "v2.mp4"]);
+        // All three: "everything" lists the songs, a chosen kind only that kind.
+        std::fs::write(mixed.join("p.jpg"), b"x").unwrap();
+        let every = load_folder(&lib, &mixed, FolderSort::Name, MediaKinds::ALL_VISUAL);
+        assert_eq!(names(&every), ["p.jpg", "u song.mp3", "v1.mp4", "v2.mp4"]);
+        let videos = load_folder(&lib, &mixed, FolderSort::Name, MediaKinds::VIDEO);
+        assert_eq!(names(&videos), ["v1.mp4", "v2.mp4"]);
+        // The parent lists the folder of songs as a tile that counts them.
+        let parent = load_folder(&lib, &root, FolderSort::Name, MediaKinds::ALL_VISUAL);
+        let tile = parent
+            .page_folders
+            .iter()
+            .find(|f| f.path == album)
+            .expect("the folder of songs is a tile");
+        assert_eq!((tile.videos, tile.photos, tile.songs), (0, 0, 3));
+    }
+
+    #[test]
     fn a_folder_of_one_kind_lists_the_subfolders_of_every_kind() {
         let tmp = tempfile::tempdir().unwrap();
         let root = canonical(tmp.path());
@@ -2817,8 +2928,9 @@ mod tests {
             let d = HomeData::load(&lib, &page, FolderSort::Name, tidy, chip);
             (d.hidden_tiles, d.hidden_tiles_kind)
         };
-        assert_eq!(hidden(MediaKinds::IMAGE, true), (1, MediaKinds::VIDEO));
-        assert_eq!(hidden(MediaKinds::VIDEO, true), (1, MediaKinds::IMAGE));
+        // The note names what the chip shows: "Hiding 1 folder without photos".
+        assert_eq!(hidden(MediaKinds::IMAGE, true), (1, MediaKinds::IMAGE));
+        assert_eq!(hidden(MediaKinds::VIDEO, true), (1, MediaKinds::VIDEO));
         assert_eq!(hidden(MediaKinds::ALL_VISUAL, true).0, 0);
         // Without the tidy setting every folder is a tile, so the chip hides none.
         assert_eq!(hidden(MediaKinds::IMAGE, false).0, 0);
