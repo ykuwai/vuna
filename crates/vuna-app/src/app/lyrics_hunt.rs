@@ -48,7 +48,7 @@ impl App {
                 h.changed();
             }
             let seen = h.seen
-                || (self.music_overlay_open() && ui.global::<crate::MusicBar>().get_panel() == 1);
+                || (self.music_page_open() && !ui.global::<crate::PlayState>().get_panel_closed());
             let played = if tab.state_is_current() {
                 tab.state.position
             } else {

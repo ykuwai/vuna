@@ -73,6 +73,8 @@ pub struct MusicPlayer {
     pub duration: std::rc::Rc<Cell<f64>>,
     /// Lyrics candidates for the song (`music::hunt`).
     pub hunt: RefCell<super::hunt::Hunt>,
+    /// The small covers of the songs listed on the play page.
+    pub row_covers: RefCell<super::rowcovers::RowCovers>,
 }
 
 impl MusicPlayer {
@@ -106,6 +108,7 @@ impl MusicPlayer {
                 .map(|d| vuna_core::Clock(d).to_string())
                 .unwrap_or_default()
                 .into(),
+            ..Default::default()
         }
     }
 }

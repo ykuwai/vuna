@@ -671,6 +671,8 @@ impl App {
             .get(index)
             .and_then(|p| p.parent())
             .map(Path::to_path_buf);
+        // On the play page the list is in the page's column, which says itself what is in sight.
+        let on_page = self.video_layer_open();
         let opted = self.saved_dirs();
         let shown = panel::order_shown(front.sort, front.custom);
         let source = front.source.as_ref().map_or(0, Source::code);
@@ -701,7 +703,7 @@ impl App {
         }
         if !same_list || panel.at.as_ref().map(|(_, i)| *i) != Some(index) {
             panel.at = Some((list.clone(), index));
-            if !std::mem::take(&mut panel.quiet) {
+            if !std::mem::take(&mut panel.quiet) && !on_page {
                 // The item on screen is brought into view, and its rows are the ones built.
                 panel.reveal = panel.reveal.wrapping_add(1);
                 panel.rows = (

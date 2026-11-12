@@ -41,10 +41,10 @@ mod mediakeys;
 mod menubar;
 mod mixes;
 mod music;
-#[cfg(test)]
-mod music_bar_tests;
 mod photo;
 mod pip;
+#[cfg(test)]
+mod play_page_tests;
 mod png_cache;
 mod pointer;
 mod prefs;

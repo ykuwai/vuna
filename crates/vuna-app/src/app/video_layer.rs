@@ -1,7 +1,8 @@
-//! A video opened from a page is the next page of the browse tab (D-193): the viewer floats over
-//! the page, which stays as it is, and the tab's history gets an entry for it. Back closes it and
-//! shows the page where it was left; Forward opens the same video again. The viewer is the
-//! photo overlay, so a photo can be put on the same layer later; only videos are for now.
+//! A video or a photo opened from a page is the next page of the browse tab (D-193): its play page
+//! (`play_page`, `ui/playpage.slint`) stands over the page, which stays as it is, and the tab's
+//! history gets an entry for it. Back puts it away (the video stops where it was) and shows the
+//! page where it was left; Forward, or coming back to the tab, opens the same item again. The
+//! viewer of the page is the photo overlay, as a layer.
 
 use super::*;
 use crate::browse::Layer;
@@ -59,7 +60,7 @@ impl App {
 
     /// A layer of the tab's history is on screen and takes input.
     pub fn video_layer_open(&self) -> bool {
-        self.showing_home && self.live_overlay().is_some_and(|o| o.layered)
+        self.showing_home && self.live_overlay().is_some_and(|o| o.layered && !o.mini)
     }
 
     /// The videos (and photos) of the section a card was clicked in, in its order: the items the
@@ -184,6 +185,7 @@ impl App {
             list: list.clone(),
             name: name.clone(),
         });
+        self.viewer_page_opened(&list);
         self.open_overlay(path, Some(list), None, true);
         if let Some(o) = self.photo_overlay.as_mut() {
             o.list_name = name;
@@ -210,14 +212,21 @@ impl App {
                         && o.session.path() == Some(path.as_path())
                 });
                 if !showing {
+                    self.viewer_page_opened(&list);
                     self.open_overlay(&path, Some(list), None, true);
                     if let Some(o) = self.photo_overlay.as_mut() {
                         o.list_name = name;
                     }
                 }
             }
-            None => {
-                if self.photo_overlay.as_ref().is_some_and(|o| o.layered) {
+            // The entry shows the page alone, or a song's page: the viewer's page goes, unless
+            // its item plays on in the mini player.
+            Some(Layer::Song { .. }) | None => {
+                if self
+                    .photo_overlay
+                    .as_ref()
+                    .is_some_and(|o| o.layered && !o.mini)
+                {
                     self.begin_close_overlay();
                 }
             }
@@ -247,10 +256,10 @@ impl App {
         }
     }
 
-    /// The viewer that is a layer is closing: where it was closed by something other than Back
-    /// (Esc, the close button, another tab), the entry for the layer is stepped back from, as
-    /// if Back had been pressed, so the history does not hold a layer that is not on screen and
-    /// Forward can bring it back.
+    /// The viewer that is a layer is closing by Esc: the entry for the layer is stepped back from,
+    /// as if Back had been pressed, so the history does not hold a layer that is not on screen and
+    /// Forward can bring it back. (A play page that is only left, for another tab or page, keeps
+    /// its entry, which opens it again when it comes back: see `begin_close_overlay_from`.)
     pub(super) fn leave_video_layer(&mut self) {
         let Some(o) = self.photo_overlay.as_ref().filter(|o| o.layered) else {
             return;

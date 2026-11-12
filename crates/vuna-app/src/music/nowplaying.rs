@@ -186,8 +186,10 @@ pub fn sync(app: &App) {
     }
     let synced = np.get_lyrics_kind() == 1;
     let draws = !np.get_has_cover() && !np.get_loading();
-    // Only the open view moves: the bar's small picture stays still.
-    let shown = ui.window().is_visible() && !ui.window().is_minimized() && app.music_overlay_open();
+    // Only the song's page and the mini player move: nothing does while neither is on show.
+    let shown = ui.window().is_visible()
+        && !ui.window().is_minimized()
+        && app.music_keys() != crate::app::MusicKeys::Off;
     match tab
         .player()
         .filter(|_| playing && shown && (draws || synced))

@@ -7592,82 +7592,6 @@ msgctxt "SpokenRow"
 msgid "Played · {}"
 msgstr "再生済み · {}"
 
-msgctxt "MusicBarView"
-msgid "Minimize the player"
-msgstr "プレーヤーをしまう"
-
-msgctxt "MusicBarView"
-msgid "Mute"
-msgstr "ミュート"
-
-msgctxt "MusicBarView"
-msgid "Next"
-msgstr "次の曲"
-
-msgctxt "MusicBarView"
-msgid "Open the player"
-msgstr "プレーヤーを開く"
-
-msgctxt "MusicBarView"
-msgid "Pause"
-msgstr "一時停止"
-
-msgctxt "MusicBarView"
-msgid "Play"
-msgstr "再生"
-
-msgctxt "MusicBarView"
-msgid "Previous"
-msgstr "前の曲"
-
-msgctxt "MusicBarView"
-msgid "Repeat all"
-msgstr "すべてリピート"
-
-msgctxt "MusicBarView"
-msgid "Repeat off"
-msgstr "リピートしない"
-
-msgctxt "MusicBarView"
-msgid "Repeat one"
-msgstr "1 曲リピート"
-
-msgctxt "MusicBarView"
-msgid "Shuffle off"
-msgstr "シャッフルしない"
-
-msgctxt "MusicBarView"
-msgid "Shuffle on"
-msgstr "シャッフル中"
-
-msgctxt "MusicBarView"
-msgid "Unmute"
-msgstr "ミュート解除"
-
-msgctxt "MusicOverlay"
-msgid "Minimize the player"
-msgstr "プレーヤーをしまう"
-
-msgctxt "PanelChips"
-msgid "Chapters"
-msgstr "チャプター"
-
-msgctxt "PanelChips"
-msgid "Lyrics"
-msgstr "歌詞"
-
-msgctxt "PanelChips"
-msgid "Song"
-msgstr "曲"
-
-msgctxt "PanelChips"
-msgid "Up next"
-msgstr "次に再生"
-
-msgctxt "QueueRow"
-msgid "Remove from Up next"
-msgstr "次に再生から外す"
-
 msgctxt "Strings"
 msgid "Added to Up next"
 msgstr "次に再生に追加しました"
@@ -7780,10 +7704,6 @@ msgctxt "ExportSheet"
 msgid "The sound is copied as it is, in its own format, with its tags and cover. Each cut lands within a few hundredths of a second of where it was set."
 msgstr "音声はそのままの形式で、タグとカバー画像ごとコピーされます。切る位置は指定した位置から数百分の1秒以内です。"
 
-msgctxt "MusicOverlay"
-msgid "Trim"
-msgstr "トリミング"
-
 msgctxt "FolderPage"
 msgid "Hiding {} folders without audio"
 msgstr "音声のないフォルダ {} 件を隠しています"
@@ -7803,3 +7723,199 @@ msgstr "このフォルダに音声はありません"
 msgctxt "KindNames"
 msgid "Audio"
 msgstr "音声"
+
+msgctxt "Actions"
+msgid "Edit"
+msgstr "編集"
+
+msgctxt "Actions"
+msgid "Favorite"
+msgstr "お気に入り"
+
+msgctxt "Actions"
+msgid "More"
+msgstr "その他"
+
+msgctxt "Actions"
+msgid "Save"
+msgstr "保存"
+
+msgctxt "Actions"
+msgid "Show in folder"
+msgstr "フォルダに表示"
+
+msgctxt "InfoPanel"
+msgid "About the song"
+msgstr "曲の情報"
+
+msgctxt "InfoPanel"
+msgid "About the video"
+msgstr "動画の情報"
+
+msgctxt "InfoPanel"
+msgid "Chapters"
+msgstr "チャプター"
+
+msgctxt "InfoPanel"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "InfoPanel"
+msgid "Lyrics"
+msgstr "歌詞"
+
+msgctxt "ItemRow"
+msgid "Now playing"
+msgstr "再生中"
+
+msgctxt "MiniPlayer"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "MiniPlayer"
+msgid "Expand"
+msgstr "大きく表示"
+
+msgctxt "MiniPlayer"
+msgid "Next"
+msgstr "次へ"
+
+msgctxt "MiniPlayer"
+msgid "Pause"
+msgstr "一時停止"
+
+msgctxt "MiniPlayer"
+msgid "Play"
+msgstr "再生"
+
+msgctxt "MiniPlayer"
+msgid "Previous"
+msgstr "前へ"
+
+msgctxt "MusicStageBar"
+msgid "Exit full screen"
+msgstr "全画面を終了"
+
+msgctxt "MusicStageBar"
+msgid "Full screen"
+msgstr "全画面"
+
+msgctxt "MusicStageBar"
+msgid "Next"
+msgstr "次へ"
+
+msgctxt "MusicStageBar"
+msgid "Pause"
+msgstr "一時停止"
+
+msgctxt "MusicStageBar"
+msgid "Play"
+msgstr "再生"
+
+msgctxt "MusicStageBar"
+msgid "Previous"
+msgstr "前へ"
+
+msgctxt "PlayState"
+msgid "Album"
+msgstr "アルバム"
+
+msgctxt "PlayState"
+msgid "All"
+msgstr "すべて"
+
+msgctxt "PlayState"
+msgid "Folder"
+msgstr "フォルダ"
+
+msgctxt "PlayState"
+msgid "Folder “{}” · {} / {}"
+msgstr "フォルダ「{}」 · {} / {}"
+
+msgctxt "PlayState"
+msgid "Played {} time"
+msgid_plural "Played {} times"
+msgstr[0] "再生 {} 回"
+
+msgctxt "PlayState"
+msgid "Recently added"
+msgstr "最近追加"
+
+msgctxt "PlayState"
+msgid "Same artist"
+msgstr "同じアーティスト"
+
+msgctxt "PlayState"
+msgid "This album"
+msgstr "このアルバム"
+
+msgctxt "PlayState"
+msgid "This folder"
+msgstr "このフォルダ"
+
+msgctxt "PlayState"
+msgid "Unwatched"
+msgstr "未視聴"
+
+msgctxt "PlayState"
+msgid "{} photo"
+msgid_plural "{} photos"
+msgstr[0] "写真 {} 枚"
+
+msgctxt "PlayState"
+msgid "{} song"
+msgid_plural "{} songs"
+msgstr[0] "{} 曲"
+
+msgctxt "PlayState"
+msgid "{} video"
+msgid_plural "{} videos"
+msgstr[0] "動画 {} 本"
+
+msgctxt "PlayState"
+msgid "“{}” · {} / {}"
+msgstr "「{}」 · {} / {}"
+
+msgctxt "SongRow"
+msgid "Remove from Up next"
+msgstr "次に再生から外す"
+
+msgctxt "UpNextCard"
+msgid "Autoplay"
+msgstr "自動再生"
+
+msgctxt "UpNextCard"
+msgid "Hide"
+msgstr "隠す"
+
+msgctxt "UpNextCard"
+msgid "Repeat"
+msgstr "リピート"
+
+msgctxt "UpNextCard"
+msgid "Repeat all"
+msgstr "すべてリピート"
+
+msgctxt "UpNextCard"
+msgid "Repeat one"
+msgstr "1 曲リピート"
+
+msgctxt "UpNextCard"
+msgid "Show"
+msgstr "表示"
+
+msgctxt "UpNextCard"
+msgid "Shown next"
+msgstr "次に表示"
+
+msgctxt "UpNextCard"
+msgid "Shuffle"
+msgstr "シャッフル"
+
+msgctxt "UpNextCard"
+msgid "Slideshow"
+msgstr "スライドショー"
+
+msgctxt "UpNextCard"
+msgid "Up next"
+msgstr "次に再生"

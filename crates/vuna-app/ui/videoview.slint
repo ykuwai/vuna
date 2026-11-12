@@ -212,6 +212,8 @@ export component VideoControls inherits Rectangle {
     in property <length> bar-height: 120px;
     // The video editor is open over this video (see ControlBar.editing).
     in property <bool> editing;
+    // The bar of the play page (see `ControlBar.on-page`).
+    in property <bool> on-page;
     out property <bool> hovered: bar.hovered;
     out property <bool> scrubbing: bar.scrubbing;
     out property <float> bar-opacity: bar.opacity;
@@ -237,6 +239,7 @@ export component VideoControls inherits Rectangle {
         bar-height: root.bar-height;
         keep-skips: root.keep-skips;
         editing: root.editing;
+        on-page: root.on-page;
         controls-visible: root.controls-visible;
         paused: VideoView.paused;
         has-prev: root.has-prev;

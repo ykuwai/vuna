@@ -77,7 +77,6 @@ impl App {
     pub(crate) fn open_audio_for_edit(&mut self, path: &Path) {
         self.music_pause();
         crate::windows::each_other_app(|other| other.music_pause());
-        self.ui().global::<crate::MusicBar>().set_open(false);
         // The tab in front waits too (another song being trimmed, a video): it would play on
         // behind the new tab.
         if self.has_media() && !self.photo_mode() && !self.tab().state.paused {

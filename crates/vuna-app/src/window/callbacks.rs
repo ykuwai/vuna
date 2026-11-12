@@ -470,6 +470,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     app::filters::wire(ui, app);
     crate::music::nowplaying::wire(ui, app);
     crate::music::bar::wire(ui, app);
+    crate::app::wire_play_page(ui, app);
     crate::music::page::wire(ui, app);
     on!(app, ui.on_sort_folder, |a, i| if let Some(i) = idx(i) {
         a.set_folder_sort(i);

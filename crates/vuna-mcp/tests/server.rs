@@ -86,6 +86,7 @@ impl Host for MockHost {
                 location: "/videos".into(),
                 overlay_photo: None,
                 selected: 0,
+                play_page: None,
             }],
             tabs: vec![
                 TabStatus {
@@ -147,10 +148,12 @@ impl Host for MockHost {
                 vuna_core::WindowStatus {
                     window: 1,
                     active: true,
+                    mini_player: None,
                 },
                 vuna_core::WindowStatus {
                     window: 2,
                     active: false,
+                    mini_player: None,
                 },
             ],
         }

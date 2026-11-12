@@ -45,8 +45,8 @@ export global PhotoState {
     // The fade lengths in ms, from Rust (`viewer/opening.rs`), which keeps the session that long.
     in property <int> overlay-in: 200;
     in property <int> overlay-out: 170;
-    // The overlay is a page of its own (a video opened as the next page of a tab): opaque, so
-    // nothing of the page under it shows through, and it has no fades.
+    // The overlay is a page of its own (a video or a photo opened as the next page of a tab): the
+    // play page shows it (playpage.slint), not the floating viewer.
     in property <bool> overlay-layer;
     // Bumped when the overlay opens or closes, so the window's key scope takes the keyboard.
     in property <int> focus-serial;
@@ -201,13 +201,17 @@ export global PhotoState {
 }
 
 // The viewer proper: the picture, its messages and its controls, in the room the list leaves.
-component PhotoView inherits Rectangle {
+export component PhotoView inherits Rectangle {
     in property <bool> chrome: true;
     in property <bool> cursor-hidden;
     in property <bool> fullscreen;
     // This is the overlay's viewer: a scrim over the page, with buttons to close it or to make it
     // a tab.
     in property <bool> overlay-mode;
+    // This is the stage of the play page (or of the mini player): its own column and buttons
+    // stand around it, so the photo's tools and the list button of the bar are not here, and the
+    // video's bar has no Up next or autoplay (see `ControlBar.on-page`).
+    in property <bool> on-page;
     // The viewer that is on screen reports its size (the tab's and the overlay's differ).
     in property <bool> live: true;
     // The picture's scale about the middle of the viewer (the overlay grows it while fading in).
@@ -306,7 +310,7 @@ component PhotoView inherits Rectangle {
         root.swipe-x = 0px;
     }
 
-    background: root.overlay-mode && !PhotoState.overlay-layer ? Theme.video.transparentize(6%) : Theme.video;
+    background: root.overlay-mode ? Theme.video.transparentize(6%) : Theme.video;
     clip: true;
 
     // The slideshow's menu goes with the bar.
@@ -730,7 +734,7 @@ component PhotoView inherits Rectangle {
 
     // ---- the name of a video playing over a page, at the top in full screen as a video tab
     // shows it (clear of the close button) ----
-    if root.overlay-mode && root.fullscreen && PhotoState.video && VideoView.live && PhotoState.video-title != "": Rectangle {
+    if (root.overlay-mode || root.on-page) && root.fullscreen && PhotoState.video && VideoView.live && PhotoState.video-title != "": Rectangle {
         y: 0;
         height: 96px;
         opacity: root.chrome ? 1 : 0;
@@ -750,8 +754,6 @@ component PhotoView inherits Rectangle {
 
     // ---- the overlay's buttons: close at the top left, open in a tab at the top right, and the
     // photo's own tools beside it ----
-    // (A viewer that is a page of the tab's history has no close button: Back is the way out,
-    // and two ways with different results only confuse.)
     // A button that drops out takes the keyboard with it, and no key would do anything until a
     // click: it goes back to the window when the set of buttons changes.
     property <int> keys-shape: tools.count + (root.width >= 420px || PhotoState.panel-open ? 8 : 0) + (root.width >= 500px ? 16 : 0) + (root.width >= 600px ? 32 : 0) + (PhotoState.video ? 64 : 0);
@@ -762,7 +764,7 @@ component PhotoView inherits Rectangle {
     }
 
     close-button := RoundIconButton {
-        visible: root.overlay-mode && !PhotoState.overlay-layer && !PipState.active && (root.chrome || self.opacity > 0);
+        visible: root.overlay-mode && !PipState.active && (root.chrome || self.opacity > 0);
         x: 16px;
         y: 16px;
         size: 44px;
@@ -818,7 +820,7 @@ component PhotoView inherits Rectangle {
         property <bool> show-copy: !PhotoState.video && self.room >= 40px * ((self.show-edit ? 1 : 0) + (self.show-star ? 1 : 0) + (self.show-info ? 1 : 0) + 1) + 8px;
         property <int> count: (self.show-edit ? 1 : 0) + (self.show-star ? 1 : 0) + (self.show-info ? 1 : 0) + (self.show-copy ? 1 : 0);
         out property <bool> hovered: tools-ta.has-hover;
-        visible: self.count > 0 && !PipState.active && (root.chrome || self.opacity > 0 || TabState.player-keys);
+        visible: self.count > 0 && !root.on-page && !PipState.active && (root.chrome || self.opacity > 0 || TabState.player-keys);
         x: root.overlay-mode ? tab-button.x - 8px - self.width : root.width - 16px - self.width;
         y: 16px;
         width: self.count * 40px + 8px;
@@ -1006,7 +1008,7 @@ component PhotoView inherits Rectangle {
                     padding-left: 4px;
                     padding-right: 4px;
                     // The photos of the folder, in a list beside the picture (like the video's).
-                    if root.width >= 420px || PhotoState.panel-open: IconButton {
+                    if !root.on-page && (root.width >= 420px || PhotoState.panel-open): IconButton {
                         focusable: true;
                         button-width: 48px;
                         icon: Icons.folder;
@@ -1047,6 +1049,7 @@ component PhotoView inherits Rectangle {
         slideshow-running: SlideshowState.phase != 0;
         panel-open: PhotoState.panel-open;
         panel-tab: VideoView.panel-tab;
+        on-page: root.on-page;
         // A click on the bar's own ground only puts a menu away.
         video-clicked => {
             VideoView.settings-open = false;

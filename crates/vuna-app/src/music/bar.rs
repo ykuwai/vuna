@@ -1,6 +1,7 @@
-//! The music player's bar and the now-playing view's own state, from Rust (D-083): what goes into
-//! the `MusicBar` global (musicbar.slint), set only when it changed, and its callbacks. The song's
-//! names, cover and lyrics are `NowPlaying`'s (`music::nowplaying`).
+//! The music player's state, from Rust (D-083): what goes into the `MusicBar` global
+//! (musicbar.slint) for the play page of a song and the mini player, set only when it changed,
+//! and its callbacks. The song's names, cover and lyrics are `NowPlaying`'s
+//! (`music::nowplaying`).
 
 use crate::app::App;
 use crate::{AppWindow, MusicBar, NowPlaying};
@@ -32,7 +33,6 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     bar.on_cycle_repeat(with(App::music_cycle_repeat));
     bar.on_toggle_shuffle(with(App::music_toggle_shuffle));
     bar.on_toggle_mute(with(|app| app.music_apply(PlayerCommand::ToggleMute)));
-    bar.on_open_artist(with(|app| app.music_open_artist()));
     bar.on_trim(with(|app| app.music_trim()));
     bar.set_can_trim(crate::edit_host::video_edit_available());
     let a = app.clone();
@@ -98,7 +98,6 @@ pub fn sync(app: &App) {
     let Some(tab) = app.music_tab() else {
         if bar.get_loaded() {
             bar.set_loaded(false);
-            bar.set_open(false);
         }
         return;
     };
@@ -153,10 +152,38 @@ pub fn sync(app: &App) {
     if bar.get_has_next() != next {
         bar.set_has_next(next);
     }
+    // The covers of the songs around the one playing, while its page or the mini player shows.
+    if app.music_keys() != crate::app::MusicKeys::Off {
+        let mut covers = app.music.row_covers.borrow_mut();
+        if covers.take() {
+            app.music.changed();
+        }
+        let near: Vec<std::path::PathBuf> = q
+            .rows()
+            .skip(q.position().saturating_sub(2))
+            .take(40)
+            .map(std::path::Path::to_path_buf)
+            .collect();
+        let weak = ui.as_weak();
+        covers.ask(near, app.library.clone(), move || {
+            crate::app::notify::tick(&weak)
+        });
+    }
     // The rows only when the list changed; the one playing whenever it moves.
     if app.music.rows_gen.get() != app.music.queue_gen.get() {
         app.music.rows_gen.set(app.music.queue_gen.get());
-        let rows: Vec<crate::MusicRow> = q.rows().map(|p| app.music.row_of(p)).collect();
+        let covers = app.music.row_covers.borrow();
+        let rows: Vec<crate::MusicRow> = q
+            .rows()
+            .map(|p| {
+                let mut row = app.music.row_of(p);
+                if let Some(cover) = covers.get(p) {
+                    row.cover = cover;
+                    row.has_cover = true;
+                }
+                row
+            })
+            .collect();
         bar.set_rows(ModelRc::new(VecModel::from(rows)));
         bar.set_list_name(q.name.as_str().into());
     }
@@ -177,19 +204,6 @@ fn set_text(now: &SharedString, want: String, set: impl FnOnce(SharedString)) {
 }
 
 impl App {
-    /// The artist of the song playing, on the Music page.
-    pub fn music_open_artist(&mut self) {
-        let Some(artist) = self
-            .music_tab()
-            .and_then(|t| t.audio.as_ref())
-            .and_then(|a| a.group.clone().or_else(|| a.artist.clone()))
-            .filter(|a| !a.is_empty())
-        else {
-            return;
-        };
-        self.show_page(crate::home::Page::MusicArtist(artist));
-    }
-
     /// The view's scissors: the song playing opens in its editor (a tab of its own), and the
     /// music pauses.
     pub fn music_trim(&mut self) {
