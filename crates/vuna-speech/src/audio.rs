@@ -176,6 +176,54 @@ fn quietest(buf: &[f32], from: usize, to: usize) -> usize {
     best.1.min(buf.len())
 }
 
+/// Where something is heard in `pcm`, as sample ranges: stretches louder than the quiet of the
+/// recording (its tenth percentile) by 12 dB, with the line kept between -50 and -35 dBFS,, joined across pauses of
+/// up to 1.5 s and padded by 0.3 s. Speech with music under it stays one stretch.
+pub fn speech_regions(pcm: &[f32]) -> Vec<(usize, usize)> {
+    const FRAME: usize = RATE * 30 / 1000;
+    let join = RATE * 3 / 2 / FRAME;
+    let pad = RATE * 3 / 10;
+    let levels: Vec<f32> = pcm
+        .chunks(FRAME)
+        .map(|f| {
+            let power = f.iter().map(|s| s * s).sum::<f32>() / f.len().max(1) as f32;
+            10.0 * power.max(1e-12).log10()
+        })
+        .collect();
+    if levels.is_empty() {
+        return Vec::new();
+    }
+    let mut sorted = levels.clone();
+    sorted.sort_by(f32::total_cmp);
+    let floor = sorted[sorted.len() / 10];
+    // A loud floor (music under all of it) does not hide the speech: at most -35 dBFS.
+    let threshold = (floor + 12.0).clamp(-50.0, -35.0);
+    let mut frames: Vec<(usize, usize)> = Vec::new();
+    for (i, &level) in levels.iter().enumerate() {
+        if level <= threshold {
+            continue;
+        }
+        match frames.last_mut() {
+            Some(last) if i - last.1 <= join => last.1 = i + 1,
+            _ => frames.push((i, i + 1)),
+        }
+    }
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (a, b) in frames {
+        // A click or a breath is not speech.
+        if (b - a) * FRAME < RATE / 4 {
+            continue;
+        }
+        let from = (a * FRAME).saturating_sub(pad);
+        let to = (b * FRAME + pad).min(pcm.len());
+        match out.last_mut() {
+            Some(last) if from <= last.1 => last.1 = to,
+            _ => out.push((from, to)),
+        }
+    }
+    out
+}
+
 /// Writes `samples` as a 16-bit PCM WAV at [`RATE`] (what Apple's helper reads).
 pub fn write_wav(path: &Path, samples: &[f32]) -> io::Result<()> {
     let data_len = (samples.len() * 2) as u32;
@@ -236,6 +284,31 @@ mod tests {
         assert!((got[1].0 - first_len).abs() < 1e-9);
         let total: usize = got.iter().map(|(_, s)| s.len()).sum();
         assert_eq!(total, sound.len());
+    }
+
+    #[test]
+    fn silence_is_left_out() {
+        let tone = |secs: f64| -> Vec<f32> {
+            (0..(secs * RATE as f64) as usize)
+                .map(|i| (i as f32 * 0.07).sin() * 0.3)
+                .collect()
+        };
+        let hush = |secs: f64| vec![0.0005f32; (secs * RATE as f64) as usize];
+        let mut pcm = hush(10.0);
+        pcm.extend(tone(3.0));
+        pcm.extend(hush(1.0));
+        pcm.extend(tone(2.0));
+        pcm.extend(hush(10.0));
+        pcm.extend(tone(0.05));
+        pcm.extend(hush(5.0));
+        let r = speech_regions(&pcm);
+        assert_eq!(r.len(), 1, "{r:?}");
+        let (a, b) = (r[0].0 as f64 / RATE as f64, r[0].1 as f64 / RATE as f64);
+        assert!((9.6..10.0).contains(&a), "{a}");
+        assert!((16.0..16.4).contains(&b), "{b}");
+        assert!(speech_regions(&hush(5.0)).is_empty());
+        // Sound all through: one stretch of all of it.
+        assert_eq!(speech_regions(&tone(4.0)), vec![(0, 4 * RATE)]);
     }
 
     #[test]

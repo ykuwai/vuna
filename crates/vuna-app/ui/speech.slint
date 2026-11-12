@@ -157,6 +157,7 @@ component EngineCard inherits Rectangle {
     col := VerticalLayout {
         padding: 12px;
         spacing: Theme.gap-xs;
+        alignment: start;
         Text {
             text: root.title;
             color: Theme.text;
@@ -340,6 +341,9 @@ export component SpeechChoices inherits VerticalLayout {
     // The list of models scrolls inside this height (0: as tall as it is).
     in property <length> list-height: 0px;
     spacing: Theme.gap-xl;
+    // As tall as what it holds, wherever it is put.
+    alignment: start;
+    vertical-stretch: 0;
     if SpeechState.apple-available && SpeechState.whisper-available: VerticalLayout {
         spacing: Theme.gap-m;
         SectionTitle {

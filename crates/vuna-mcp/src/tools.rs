@@ -647,6 +647,19 @@ impl VunaServer {
     }
 
     #[tool(
+        description = "Stop making subtitles (what make_subtitles started). No file is written.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn cancel_subtitles(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
+        let tab = args.tab;
+        reply(async {
+            self.host_call(move |host| host.subtitles(tab, "cancel", json!({})))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
         description = "Making subtitles from speech: the engines available, the engine, model \
         and language chosen, the Whisper models (ids, sizes, which are downloaded), the run going \
         on (`running`: video, stage, percent) and how the last one ended (`last`).",
