@@ -40,6 +40,29 @@ impl Whisper {
     }
 }
 
+/// What the callbacks of one run read.
+struct Hooks<'a> {
+    cancel: &'a CancelFlag,
+    progress: &'a (dyn Fn(f64) + Send + Sync),
+}
+
+unsafe extern "C" fn progress_hook(
+    _ctx: *mut whisper_rs::whisper_rs_sys::whisper_context,
+    _state: *mut whisper_rs::whisper_rs_sys::whisper_state,
+    percent: std::ffi::c_int,
+    data: *mut std::ffi::c_void,
+) {
+    // SAFETY: `data` is the `Hooks` of the run in progress (see `transcribe`).
+    let hooks = unsafe { &*(data as *const Hooks) };
+    (hooks.progress)(f64::from(percent.clamp(0, 100)) / 100.0);
+}
+
+unsafe extern "C" fn abort_hook(data: *mut std::ffi::c_void) -> bool {
+    // SAFETY: as above.
+    let hooks = unsafe { &*(data as *const Hooks) };
+    hooks.cancel.is_cancelled()
+}
+
 impl Recognizer for Whisper {
     fn transcribe(
         &mut self,
@@ -67,14 +90,21 @@ impl Recognizer for Whisper {
         if self.language.as_deref() == Some("ja") {
             params.set_initial_prompt(JAPANESE_PROMPT);
         }
-        params.set_progress_callback_safe(move |percent: i32| {
-            progress(f64::from(percent.clamp(0, 100)) / 100.0)
-        });
-        // A boxed closure: whisper-rs hands its trampoline the box it makes of this, typed as
-        // the closure, so the two must be the same type.
-        let stop = cancel.clone();
-        let abort: Box<dyn FnMut() -> bool> = Box::new(move || stop.is_cancelled());
-        params.set_abort_callback_safe(abort);
+        // The progress and the cancel are read through `hooks`, which outlives the run below.
+        // (whisper-rs's own closures are boxes it never frees: one per stretch of sound.)
+        let hooks = Hooks {
+            cancel,
+            progress: &*progress,
+        };
+        let data = &hooks as *const Hooks as *mut std::ffi::c_void;
+        // SAFETY: the functions match whisper.cpp's callback types and only read `hooks`, which
+        // lives until `full` returns; whisper.cpp keeps neither pointer after that.
+        unsafe {
+            params.set_progress_callback(Some(progress_hook));
+            params.set_progress_callback_user_data(data);
+            params.set_abort_callback(Some(abort_hook));
+            params.set_abort_callback_user_data(data);
+        }
 
         let ran = state.full(params, pcm);
         if cancel.is_cancelled() {

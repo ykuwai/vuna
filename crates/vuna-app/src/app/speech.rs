@@ -28,6 +28,8 @@ static SUPPORT: OnceLock<Option<Support>> = OnceLock::new();
 static SUPPORT_ASKED: AtomicBool = AtomicBool::new(false);
 /// How the last run ended, for `subtitles_status`.
 static LAST: Mutex<Option<serde_json::Value>> = Mutex::new(None);
+/// The threads of runs and downloads, joined when vuna quits (see [`shutdown`]).
+static THREADS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
 /// Bumped when the models on disk or the choices change: windows publish the list again.
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 
@@ -42,6 +44,8 @@ struct Run {
     video: PathBuf,
     window: WindowId,
     tab: TabId,
+    /// The Whisper model it uses (and may be downloading), by id.
+    model: Option<&'static str>,
     cancel: CancelFlag,
     live: Arc<Mutex<Live>>,
 }
@@ -118,6 +122,69 @@ fn changed() {
     GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 
+/// Starts a worker thread whose end vuna waits for when it quits. `false` when it did not start.
+fn spawn_worker(name: &str, f: impl FnOnce() + Send + 'static) -> bool {
+    match std::thread::Builder::new().name(name.into()).spawn(f) {
+        Ok(handle) => {
+            let mut threads = THREADS.locked();
+            threads.retain(|t| !t.is_finished());
+            threads.push(handle);
+            true
+        }
+        Err(e) => {
+            tracing::warn!("thread {name} not started: {e}");
+            false
+        }
+    }
+}
+
+/// `f`, with a panic turned into an error: a run that panics must not leave the app busy.
+fn guarded<T>(f: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err(Failure::Other("the subtitle thread failed".into())))
+}
+
+/// How a run ended, as `subtitles_status` tells it.
+fn last_json(video: &Path, result: &Result<Outcome, Failure>) -> serde_json::Value {
+    match result {
+        Ok(o) => serde_json::json!({
+            "video": video,
+            "path": o.path,
+            "cues": o.cues,
+            "language": o.language,
+        }),
+        Err(f) => serde_json::json!({
+            "video": video,
+            "error": format!("{f:?}"),
+        }),
+    }
+}
+
+/// When vuna quits: the run and the download are stopped and their threads waited for (a few
+/// seconds at most), so the Whisper model is let go of before the process ends (ggml's Metal
+/// device checks at exit that nothing still holds it), the speech helper and ffmpeg are
+/// killed, and the temporary sound file is removed.
+pub(crate) fn shutdown() {
+    if let Some(run) = RUN.locked().as_ref() {
+        run.cancel.cancel();
+    }
+    if let Some(d) = DOWNLOAD.locked().as_ref() {
+        d.cancel.cancel();
+    }
+    let threads: Vec<_> = std::mem::take(&mut *THREADS.locked());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    for t in threads {
+        while !t.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if t.is_finished() {
+            let _ = t.join();
+        } else {
+            tracing::warn!("a subtitle thread did not stop in time");
+        }
+    }
+}
+
 /// What Apple's engine can do here; asks the helper on a thread the first time (`None` until it
 /// answers, and when there is no helper).
 fn support() -> Option<&'static Support> {
@@ -136,6 +203,20 @@ fn support() -> Option<&'static Support> {
         }
     }
     None
+}
+
+/// [`support`], waiting up to a few seconds for the helper's answer when it is still to come.
+fn support_wait() -> Option<&'static Support> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(s) = support() {
+            return Some(s);
+        }
+        if SUPPORT.get().is_some() || Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn data_dir() -> Option<PathBuf> {
@@ -168,7 +249,10 @@ fn system_language() -> String {
 
 impl App {
     fn speech_kind(&self) -> Kind {
-        let apple_ok = support().is_some();
+        // While the helper has not answered yet (just after start), a Mac with the helper counts
+        // as having Apple's engine: the choice is not changed (nor saved) for a moment's wait.
+        let pending = SUPPORT.get().is_none() && apple::find_helper().is_some();
+        let apple_ok = support().is_some() || (cfg!(target_os = "macos") && pending);
         match self.prefs.borrow().speech_engine.as_str() {
             "whisper" if vuna_speech::WHISPER => Kind::Whisper,
             "apple" if apple_ok => Kind::Apple,
@@ -258,7 +342,15 @@ impl App {
         let (Some(data), Some(cache)) = (data_dir(), cache_dir()) else {
             return;
         };
-        let kind = self.speech_kind();
+        let mut kind = self.speech_kind();
+        if kind == Kind::Apple && support_wait().is_none() {
+            if !vuna_speech::WHISPER {
+                let note = self.ui().global::<SpeechState>().get_failed_note();
+                self.note_requested(note);
+                return;
+            }
+            kind = Kind::Whisper;
+        }
         let language = self.speech_language();
         let (audio_track, track_language) = self
             .video_by_id(tab)
@@ -285,12 +377,17 @@ impl App {
             }
             Kind::Whisper => Prepared::Whisper(self.speech_model()),
         };
+        let model = match &engine {
+            Prepared::Whisper(m) => Some(m.id),
+            Prepared::Apple(_) => None,
+        };
         let live = Arc::new(Mutex::new(Live::default()));
         let cancel = CancelFlag::new();
         *RUN.locked() = Some(Run {
             video: path.clone(),
             window: self.window,
             tab,
+            model,
             cancel: cancel.clone(),
             live: live.clone(),
         });
@@ -303,9 +400,11 @@ impl App {
             cache,
         };
         let worker_live = live.clone();
-        let started = crate::spawn::named("speech", move || {
+        let started = spawn_worker("speech", move || {
             lower_priority();
-            let result = job.run(&cancel, &worker_live);
+            let video = job.video.clone();
+            let result = guarded(|| job.run(&cancel, &worker_live));
+            *LAST.locked() = Some(last_json(&video, &result));
             worker_live.locked().result = Some(result);
             changed();
             wake_all();
@@ -367,23 +466,33 @@ impl App {
             live: live.clone(),
         });
         drop(slot);
-        crate::spawn::named("speech-download", move || {
+        let thread_live = live.clone();
+        let started = spawn_worker("speech-download", move || {
             lower_priority();
             let mut last = 0u64;
-            let progress_live = live.clone();
-            let result = vuna_speech::download::download(model, &dir, &cancel, &mut |have, of| {
-                progress_live.locked().0 = have;
-                progress_live.locked().1 = of;
-                // A wake for every percent is plenty.
-                if have.saturating_sub(last) * 100 >= of.max(1) {
-                    last = have;
-                    wake_all();
-                }
+            let progress_live = thread_live.clone();
+            let result = guarded(|| {
+                vuna_speech::download::download(model, &dir, &cancel, &mut |have, of| {
+                    progress_live.locked().0 = have;
+                    progress_live.locked().1 = of;
+                    // A wake for every percent is plenty.
+                    if have.saturating_sub(last) * 100 >= of.max(1) {
+                        last = have;
+                        wake_all();
+                    }
+                })
+                .map_err(|e| Failure::Download(e.to_string()))
             });
-            live.locked().2 = Some(result.map(drop).map_err(|e| e.to_string()));
+            thread_live.locked().2 = Some(result.map(drop).map_err(|e| match e {
+                Failure::Download(e) => e,
+                other => format!("{other:?}"),
+            }));
             changed();
             wake_all();
         });
+        if !started {
+            live.locked().2 = Some(Err("no thread".into()));
+        }
         changed();
         self.speech_publish(true);
     }
@@ -404,6 +513,15 @@ impl App {
         let (Some(model), Some(dir)) = (catalog::model(id), models_dir()) else {
             return;
         };
+        let in_use = RUN
+            .locked()
+            .as_ref()
+            .is_some_and(|r| r.model == Some(model.id) && r.live.locked().result.is_none());
+        if in_use || vuna_speech::download::is_downloading(model, &dir) {
+            let note = self.ui().global::<SpeechState>().get_model_busy_note();
+            self.note_requested(note);
+            return;
+        }
         if let Err(e) = catalog::remove(model, &dir) {
             tracing::warn!("model {id} not deleted: {e}");
         }
@@ -512,10 +630,7 @@ impl App {
         if let Some(r) = RUN.locked().as_ref() {
             let live = r.live.locked();
             if live.stage == STAGE_DOWNLOADING && live.result.is_none() {
-                return (
-                    Some(self.speech_model().id),
-                    f64::from(live.percent) / 100.0,
-                );
+                return (r.model, f64::from(live.percent) / 100.0);
             }
         }
         (None, 0.0)
@@ -545,7 +660,9 @@ impl App {
         let Some(run) = slot.as_ref() else {
             return;
         };
-        if run.window != self.window || run.live.locked().result.is_none() {
+        // The window that started it, or any when that one has closed.
+        let mine = run.window == self.window || !crate::windows::is_open(run.window);
+        if !mine || run.live.locked().result.is_none() {
             return;
         }
         let run = slot.take().expect("checked");
@@ -553,18 +670,6 @@ impl App {
         let result = run.live.locked().result.take().expect("checked");
         let ui = self.ui();
         let state = ui.global::<SpeechState>();
-        *LAST.locked() = Some(match &result {
-            Ok(o) => serde_json::json!({
-                "video": run.video,
-                "path": o.path,
-                "cues": o.cues,
-                "language": o.language,
-            }),
-            Err(f) => serde_json::json!({
-                "video": run.video,
-                "error": format!("{f:?}"),
-            }),
-        });
         match result {
             Ok(outcome) => {
                 tracing::info!(
@@ -742,22 +847,25 @@ impl App {
     fn speech_status_json(&self) -> serde_json::Value {
         let dir = models_dir();
         let run = RUN.locked();
-        let running = run.as_ref().map(|r| {
-            let live = r.live.locked();
-            let stage = match live.stage {
-                STAGE_PREPARING => "preparing",
-                STAGE_INSTALLING => "installing",
-                STAGE_LISTENING => "listening",
-                STAGE_WRITING => "writing",
-                _ => "downloading",
-            };
-            serde_json::json!({
-                "video": r.video,
-                "stage": stage,
-                "percent": live.percent,
-                "finished": live.result.is_some(),
-            })
-        });
+        let running = run
+            .as_ref()
+            .filter(|r| r.live.locked().result.is_none())
+            .map(|r| {
+                let live = r.live.locked();
+                let stage = match live.stage {
+                    STAGE_PREPARING => "preparing",
+                    STAGE_INSTALLING => "installing",
+                    STAGE_LISTENING => "listening",
+                    STAGE_WRITING => "writing",
+                    _ => "downloading",
+                };
+                serde_json::json!({
+                    "video": r.video,
+                    "stage": stage,
+                    "percent": live.percent,
+                    "finished": live.result.is_some(),
+                })
+            });
         serde_json::json!({
             "engines": {
                 "apple": support().is_some(),

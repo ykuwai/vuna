@@ -7612,3 +7612,7 @@ msgstr "字幕を作れませんでした"
 msgctxt "SpeechState"
 msgid "This video has no sound to make subtitles from"
 msgstr "この動画には字幕にできる音声がありません"
+
+msgctxt "SpeechState"
+msgid "This model is in use. Delete it when the subtitles are ready"
+msgstr "このモデルは使用中です。字幕ができてから削除してください"

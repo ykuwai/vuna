@@ -29,6 +29,8 @@ fn main() {
         }
     };
     let built = out.join(HELPER);
+    // OUT_DIR is <target>/<profile>/build/vuna-speech-<hash>/out; the helper goes beside `vuna`.
+    let dest = out.ancestors().nth(3).map(|dir| dir.join(HELPER));
     // macOS 12, as the app's Info.plist: the helper chooses SpeechAnalyzer at run time.
     let status = Command::new("swiftc")
         .args(["-O", "-parse-as-library", "-target"])
@@ -42,13 +44,16 @@ fn main() {
             "cargo:warning=swiftc could not build the speech helper; Apple's speech recognition \
              will not be offered (xcode-select --install)"
         );
+        // A helper an earlier build left would go into the app bundle with this build.
+        if let Some(dest) = &dest {
+            let _ = std::fs::remove_file(dest);
+        }
         return;
     }
-    // OUT_DIR is <target>/<profile>/build/vuna-speech-<hash>/out.
-    if let Some(profile_dir) = out.ancestors().nth(3) {
-        let dest = profile_dir.join(HELPER);
-        if let Err(e) = std::fs::copy(&built, &dest) {
-            println!("cargo:warning=the speech helper could not be copied: {e}");
-        }
+    if let Some(dest) = &dest
+        && let Err(e) = std::fs::copy(&built, dest)
+    {
+        println!("cargo:warning=the speech helper could not be copied: {e}");
+        let _ = std::fs::remove_file(dest);
     }
 }
