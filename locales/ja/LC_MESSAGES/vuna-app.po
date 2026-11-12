@@ -4273,7 +4273,7 @@ msgstr "元の動画にあったトラックの一部が入っていません。
 
 msgctxt "ExportSheet"
 msgid "A copy is written as {0} next to the original. The original is never changed or overwritten."
-msgstr "元の動画と同じフォルダに「{0}」として保存します。元の動画は変更されません。"
+msgstr "元のファイルと同じフォルダに「{0}」として保存します。元のファイルは変更されません。"
 
 msgctxt "ExportSheet"
 msgid "More options"
@@ -6422,7 +6422,7 @@ msgstr "ドラッグして末尾を削る。末尾より先へ引くと、最後
 
 msgctxt "ExportSheet"
 msgid "A copy is written as {0} in {1}. The original is never changed or overwritten."
-msgstr "{1} に {0} として書き出します。元の動画は変更も上書きもされません。"
+msgstr "{1} に {0} として書き出します。元のファイルは変更も上書きもされません。"
 
 msgctxt "ExportSheet"
 msgid "A file with this name is there already: a number is added ({0})."
