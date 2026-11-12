@@ -144,9 +144,100 @@ fn make_picture_in(e: &mut VideoEntry, dir: &Path) -> bool {
     true
 }
 
+/// The covers the library's songs show on their cards: every cover the music scan keeps (in
+/// `covers`, the `audio-covers` cache) and the cover picture of every folder that holds a
+/// scanned song. `between` runs before each folder is read (the scan's pauses). Blocking.
+pub fn shown_covers(lib: &Library, covers: Option<&Path>, mut between: impl FnMut()) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = covers
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.path())
+        .collect();
+    let folders: std::collections::BTreeSet<PathBuf> = lib
+        .songs(vuna_library::AudioScope::Both)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|e| e.path.parent().map(Path::to_path_buf))
+        .collect();
+    for folder in folders {
+        between();
+        if let Some(cover) = vuna_audio::cover::find_folder_cover(&folder) {
+            out.push(cover);
+        }
+    }
+    out
+}
+
+/// Deletes the small pictures in the cache folder `dir` that were made for none of the covers
+/// `sources` (see [`shown_covers`]), unless made less than `grace` ago: the pictures of covers
+/// that changed or went, and of songs no longer in the library (a card of a folder outside the
+/// sidebar makes its picture again when it is shown). Returns how many were deleted.
+pub fn prune_in(dir: &Path, sources: &[PathBuf], grace: std::time::Duration) -> usize {
+    let keep: std::collections::HashSet<String> =
+        sources.iter().filter_map(|s| picture_name(s)).collect();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.filter_map(|e| e.ok()) {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        // `<hash>.png`, or `<hash>.png.part` left by a write that did not end.
+        let base = name.strip_suffix(".part").unwrap_or(name);
+        if !base.ends_with(".png") || keep.contains(base) {
+            continue;
+        }
+        let recent = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_none_or(|age| age < grace);
+        if !recent && entry.file_type().is_ok_and(|t| t.is_file()) {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => removed += 1,
+                Err(e) => tracing::debug!("audio card picture {name}: {e}"),
+            }
+        }
+    }
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_of_covers_no_song_shows_are_pruned_after_a_while() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, pictures) = (tmp.path().join("Album"), tmp.path().join("audio-cards"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&pictures).unwrap();
+        let kept = dir.join("cover.jpg");
+        let gone = dir.join("old.jpg");
+        std::fs::write(&kept, b"jpeg").unwrap();
+        std::fs::write(&gone, b"another").unwrap();
+        let kept_png = pictures.join(picture_name(&kept).unwrap());
+        let gone_png = pictures.join(picture_name(&gone).unwrap());
+        for p in [&kept_png, &gone_png] {
+            std::fs::write(p, b"png").unwrap();
+        }
+        std::fs::write(pictures.join("abc.png.part"), b"half").unwrap();
+        std::fs::write(pictures.join("notes.txt"), b"not ours").unwrap();
+        // Just made: everything stays.
+        let long = std::time::Duration::from_secs(3600);
+        assert_eq!(prune_in(&pictures, std::slice::from_ref(&kept), long), 0);
+        // Old enough: what no cover names goes, and only that.
+        let none = std::time::Duration::ZERO;
+        assert_eq!(prune_in(&pictures, std::slice::from_ref(&kept), none), 2);
+        assert!(kept_png.is_file());
+        assert!(!gone_png.exists());
+        assert!(pictures.join("notes.txt").is_file());
+        assert_eq!(prune_in(&tmp.path().join("none"), &[], none), 0);
+    }
 
     #[test]
     fn an_unscanned_song_is_named_by_its_file_and_spoken_only_as_an_audiobook() {
