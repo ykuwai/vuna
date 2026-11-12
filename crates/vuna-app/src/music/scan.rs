@@ -219,6 +219,20 @@ fn run_pass(lib: &Library) {
         }
         _ => 0,
     };
+    // The play page's chapter frames of media the library no longer knows a path for.
+    let chapter_frames = match (
+        crate::png_cache::dir(crate::chapter_thumbs::PLAY_PAGE_CACHE_DIR),
+        lib.media_with_paths(),
+    ) {
+        (Some(dir), Ok(keep)) if dir.is_dir() => {
+            crate::chapter_thumbs::prune_in(&dir, &keep, crate::chapter_thumbs::PRUNE_GRACE)
+        }
+        (_, Err(e)) => {
+            tracing::warn!("media_with_paths: {e}");
+            0
+        }
+        _ => 0,
+    };
     tracing::info!(
         files = stats.files,
         read = stats.read,
@@ -226,6 +240,7 @@ fn run_pass(lib: &Library) {
         pruned,
         covers,
         cards,
+        chapter_frames,
         by_tags = heard.by_tags,
         music = heard.music,
         speech = heard.speech,

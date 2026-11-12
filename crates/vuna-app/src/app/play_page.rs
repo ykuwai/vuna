@@ -10,11 +10,11 @@
 //!
 //! This file says what is in front, carries out those moves, and fills `PlayState`.
 //!
-//! Hooks for what comes next (the memo, the tags and the chapter thumbnails of a file, kept in the
-//! library by another change): [`App::play_meta_of`] makes the description's line,
-//! [`App::play_chapter_hook`] is where a memo's timestamp lines would replace the embedded
-//! chapters, and the chapter rows' start frames would come where `publish_overlay_video` asks for
-//! none on the play page (`sight: None`).
+//! The description under the player reads the library's facts of the file (how often it was
+//! played, when it came), its tags and the user's memo (`vuna_library::notes`), written in place;
+//! a memo with two or more timestamp lines gives the chapters (`vuna_core::memo`). What is left
+//! for later: the chapter rows' start frames (`ChapterThumbs::for_play_page`), the tag popover
+//! and the tag page.
 
 use super::*;
 use crate::PlayState;
@@ -88,8 +88,68 @@ pub(crate) struct PlayPage {
     backdrop: Option<(usize, slint::Image)>,
     /// The size and time of the file on show, read once per file.
     facts: Option<(PathBuf, Option<u64>, Option<SystemTime>)>,
-    /// How often the item on show was played, looked up once per file.
-    plays: Option<(PathBuf, u32, bool)>,
+    /// What the library holds of the item on show, read once per file and per change of the
+    /// notes (`NOTES_GEN`).
+    notes: Option<(PathBuf, u64, Notes)>,
+    /// The notes the page was last given, for which file.
+    notes_shown: Option<(PathBuf, u64)>,
+    /// The starts of the memo's chapters on show, and the one the video is in.
+    memo_starts: Vec<f64>,
+    memo_current: Option<usize>,
+}
+
+/// Bumped whenever a memo or a tag is written (here or by MCP): the pages read them again.
+static NOTES_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A memo or a tag was written: every window's play page reads them again.
+pub fn notes_changed() {
+    NOTES_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let _ = slint::invoke_from_event_loop(|| {
+        crate::windows::each_ui(|ui| super::notify::tick(&ui.as_weak()));
+    });
+}
+
+/// What the library holds of a file for its play page.
+#[derive(Clone, Default)]
+struct Notes {
+    media: Option<vuna_core::MediaId>,
+    favorite: bool,
+    plays: u32,
+    added: Option<i64>,
+    memo: Option<String>,
+    tags: Vec<String>,
+}
+
+/// The memo as the description draws it: one row per line, a line's leading time apart.
+fn memo_lines(memo: &str) -> Vec<crate::MemoLine> {
+    let mut lines = vec![crate::MemoLine::default()];
+    for seg in vuna_core::memo::memo_segments(memo) {
+        match seg {
+            vuna_core::memo::MemoSegment::Timestamp { text, seconds } => {
+                let line = lines.last_mut().expect("one line at least");
+                line.stamp = text.into();
+                line.seconds = seconds as f32;
+            }
+            vuna_core::memo::MemoSegment::Text(t) => {
+                for (i, part) in t.split('\n').enumerate() {
+                    if i > 0 {
+                        lines.push(crate::MemoLine::default());
+                    }
+                    let line = lines.last_mut().expect("one line at least");
+                    let mut text = line.text.to_string();
+                    text.push_str(part);
+                    line.text = text.into();
+                }
+            }
+        }
+    }
+    while lines
+        .last()
+        .is_some_and(|l| l.stamp.is_empty() && l.text.trim().is_empty())
+    {
+        lines.pop();
+    }
+    lines
 }
 
 /// "3.4 GB", "120 MB" (powers of 1000, as the file managers count).
@@ -585,12 +645,12 @@ impl App {
                     }
                     Ok(on)
                 });
-                self.play.plays = None;
+                self.play.notes = None;
                 self.finish_favorite("toggle_favorite", result);
             }
             _ => {
                 self.toggle_favorite_current();
-                self.play.plays = None;
+                self.play.notes = None;
             }
         }
         self.poke();
@@ -844,37 +904,191 @@ impl App {
 
     // ---- what the page says ----
 
-    /// How often the file was played, and whether it is a favorite (looked up once per file).
-    fn play_counts(&mut self, path: &Path, media: Option<&vuna_core::MediaId>) -> (u32, bool) {
-        if let Some((p, n, fav)) = &self.play.plays
+    /// What the library holds of the file: read once per file and per change of the notes. A
+    /// file whose fingerprint is not known yet is asked again later.
+    fn play_notes(&mut self, path: &Path, media: Option<&vuna_core::MediaId>) -> Notes {
+        let generation = NOTES_GEN.load(std::sync::atomic::Ordering::Acquire);
+        if let Some((p, g, notes)) = &self.play.notes
             && p == path
+            && *g == generation
         {
-            return (*n, *fav);
+            return notes.clone();
         }
-        let (n, fav) = match (&self.library, media) {
-            (Some(lib), Some(id)) => (
-                lib.playback(id).ok().flatten().map_or(0, |r| r.play_count),
-                lib.is_favorite(id).unwrap_or(false),
-            ),
-            _ => (0, false),
+        let Some(lib) = self.library.clone() else {
+            return Notes::default();
         };
-        // An id not known yet is asked again later.
-        if media.is_some() {
-            self.play.plays = Some((path.to_path_buf(), n, fav));
+        let media = media.cloned().or_else(|| lib.media_at(path).ok().flatten());
+        let Some(id) = media else {
+            return Notes::default();
+        };
+        let facts = lib.play_facts(&id).unwrap_or_default();
+        let notes = Notes {
+            favorite: lib.is_favorite(&id).unwrap_or(false),
+            plays: facts.play_count,
+            added: facts.added_at,
+            memo: lib.memo(&id).ok().flatten().map(|m| m.text),
+            tags: lib
+                .tags_of(&id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|t| t.name)
+                .collect(),
+            media: Some(id),
+        };
+        self.play.notes = Some((path.to_path_buf(), generation, notes.clone()));
+        notes
+    }
+
+    /// The description's facts, tags and memo, given to the page when they changed.
+    fn publish_notes(&mut self, st: &PlayState<'_>, path: &Path, notes: &Notes) {
+        let generation = NOTES_GEN.load(std::sync::atomic::Ordering::Acquire);
+        let key = (path.to_path_buf(), generation);
+        let fresh = notes.media.is_some();
+        if fresh && self.play.notes_shown.as_ref() == Some(&key) {
+            return;
         }
-        (n, fav)
+        if self
+            .play
+            .notes_shown
+            .as_ref()
+            .is_none_or(|(p, _)| p != path)
+        {
+            st.set_memo_open(false);
+            st.set_memo_editing(false);
+        }
+        if fresh {
+            self.play.notes_shown = Some(key);
+        }
+        st.set_plays(i32::try_from(notes.plays).unwrap_or(i32::MAX));
+        let added = notes
+            .added
+            .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+            .map(|t| {
+                t.with_timezone(&chrono::Local)
+                    .format("%Y/%m/%d")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        st.set_added(added.into());
+        let tags: Vec<slint::SharedString> = notes.tags.iter().map(|t| t.into()).collect();
+        st.set_tags(slint::ModelRc::new(slint::VecModel::from(tags)));
+        let memo = notes.memo.clone().unwrap_or_default();
+        st.set_memo(slint::ModelRc::new(slint::VecModel::from(memo_lines(
+            &memo,
+        ))));
+        st.set_memo_text(memo.into());
     }
 
-    /// The description's line: how often the file was played. HOOK: the play-data change adds
-    /// the day it was added, the memo and the tags of the file here.
-    fn play_meta_of(&self, plays: u32) -> i32 {
-        i32::try_from(plays).unwrap_or(i32::MAX)
+    /// The chapters rule of the play page: two or more timestamp lines of the memo are the
+    /// chapters, otherwise the file's own (listed as the video tab lists them).
+    fn publish_chapter_choice(&mut self, st: &PlayState<'_>, notes: &Notes) {
+        let Some(ov) = self.overlay_video.as_ref() else {
+            st.set_memo_chapters(false);
+            return;
+        };
+        let state = &ov.tab.state;
+        let duration = Some(state.duration()).filter(|d| *d > 0.0);
+        let choice =
+            vuna_core::memo::choose_chapters(notes.memo.as_deref(), &state.chapters, duration);
+        let memo = choice.source == vuna_core::memo::ChapterSource::Memo;
+        st.set_memo_chapters(memo);
+        st.set_chapter_count(i32::try_from(choice.chapters.len()).unwrap_or(0));
+        if !memo {
+            self.play.memo_starts.clear();
+            return;
+        }
+        let starts: Vec<f64> = choice.chapters.iter().map(|c| c.time).collect();
+        let current = starts.iter().rposition(|t| *t <= state.position);
+        if starts == self.play.memo_starts && current == self.play.memo_current {
+            return;
+        }
+        let rows: Vec<crate::PanelItem> = choice
+            .chapters
+            .iter()
+            .enumerate()
+            .map(|(i, c)| crate::PanelItem {
+                title: c.title.clone().unwrap_or_default().into(),
+                detail: Clock(c.time).to_string().into(),
+                current: Some(i) == current,
+                frame: true,
+                list: 1,
+                source: i32::try_from(i).unwrap_or(0),
+                ..Default::default()
+            })
+            .collect();
+        st.set_chapters(slint::ModelRc::new(slint::VecModel::from(rows)));
+        self.play.memo_starts = starts;
+        self.play.memo_current = current;
     }
 
-    /// HOOK: where a memo with two or more timestamp lines gives the chapters instead of the
-    /// file's own (the play-data change); until then the file's embedded chapters are listed.
-    fn play_chapter_hook(&self) -> bool {
-        true
+    /// A time of the memo, or a chapter of the memo's list: the item on the page goes there.
+    pub fn play_seek_to(&mut self, seconds: f64) {
+        let target = PlayerCommand::Seek(SeekTarget::Absolute(seconds.max(0.0)));
+        match self.play_front() {
+            Front::Song(_) => self.music_apply(target),
+            Front::Viewer => {
+                self.overlay_video_apply(target);
+            }
+            Front::None => {}
+        }
+        self.poke();
+    }
+
+    pub fn play_pick_chapter(&mut self, index: usize) {
+        if let Some(&t) = self.play.memo_starts.get(index) {
+            self.play_seek_to(t);
+        }
+    }
+
+    /// The memo written on the page: saved on a worker (a file the library does not know yet is
+    /// fingerprinted first), then the page reads it again.
+    pub fn play_save_memo(&mut self, text: String) {
+        let path = match self.play_front() {
+            Front::Song(_) => self.music_tab().and_then(|t| t.path.clone()),
+            Front::Viewer => self.photo_path(),
+            Front::None => None,
+        };
+        let (Some(path), Some(lib)) = (path, self.library.clone()) else {
+            return;
+        };
+        let known = self
+            .play
+            .notes
+            .as_ref()
+            .filter(|(p, ..)| *p == path)
+            .and_then(|(_, _, n)| n.media.clone());
+        if known.is_some()
+            && self
+                .play
+                .notes
+                .as_ref()
+                .and_then(|(_, _, n)| n.memo.clone())
+                .unwrap_or_default()
+                == text
+        {
+            return;
+        }
+        let kind = match crate::folder::MediaKind::of(&path) {
+            Some(crate::folder::MediaKind::Video) => vuna_library::StoredKind::Video,
+            Some(crate::folder::MediaKind::Image) => vuna_library::StoredKind::Image,
+            Some(crate::folder::MediaKind::Audio) => vuna_library::StoredKind::Audio,
+            _ => return,
+        };
+        crate::spawn::named("vuna-memo", move || {
+            let media = known
+                .or_else(|| lib.media_at(&path).ok().flatten())
+                .or_else(|| vuna_library::fingerprint(&path).ok());
+            let Some(media) = media else { return };
+            let saved = if text.trim().is_empty() {
+                lib.clear_memo(&media)
+            } else {
+                lib.set_memo(kind, &media, &path, &text)
+            };
+            match saved {
+                Ok(()) => notes_changed(),
+                Err(e) => tracing::warn!("memo: {e}"),
+            }
+        });
     }
 
     /// The size and the time of the file, read once per file.
@@ -967,9 +1181,9 @@ impl App {
             described.2,
             bytes.map(size_text),
         ]);
-        let (plays, favorite) = self.play_counts(&path, media.as_ref());
+        let notes = self.play_notes(&path, media.as_ref());
         let favorite = if video {
-            favorite
+            notes.favorite
         } else {
             self.ui().global::<crate::PhotoState>().get_favorite()
         };
@@ -992,7 +1206,7 @@ impl App {
         st.set_owner_videos(videos);
         st.set_owner_photos(photos);
         st.set_owner_has_pic(false);
-        st.set_plays(self.play_meta_of(plays));
+        self.publish_notes(st, &path, &notes);
         st.set_favorite(favorite);
         st.set_can_edit(if video {
             crate::edit_host::video_edit_available()
@@ -1052,7 +1266,11 @@ impl App {
             photo.set_panel_open(true);
             self.photo_panel_changed();
         }
-        let _ = self.play_chapter_hook();
+        if video {
+            self.publish_chapter_choice(st, &notes);
+        } else {
+            st.set_memo_chapters(false);
+        }
     }
 
     fn publish_song_page(&mut self, st: &PlayState<'_>) {
@@ -1082,7 +1300,7 @@ impl App {
             .map(|c| c.pixels.clone());
         let (bytes, _) = self.file_facts(&path);
         let info = joined(&[length, format, bytes.map(size_text)]);
-        let (plays, favorite) = self.play_counts(&path, media.as_ref());
+        let notes = self.play_notes(&path, media.as_ref());
         set_str(st.get_title(), &title, |v| st.set_title(v));
         set_str(st.get_subtitle(), &subtitle, |v| st.set_subtitle(v));
         set_str(st.get_info(), &info, |v| st.set_info(v));
@@ -1094,8 +1312,9 @@ impl App {
         set_str(st.get_owner(), &owner, |v| st.set_owner(v));
         st.set_kind(1);
         st.set_owner_kind(1);
-        st.set_plays(self.play_meta_of(plays));
-        st.set_favorite(favorite);
+        self.publish_notes(st, &path, &notes);
+        st.set_memo_chapters(false);
+        st.set_favorite(notes.favorite);
         st.set_can_edit(crate::edit_host::video_edit_available());
         // The cover blurred behind the artwork, made once per cover.
         match cover {
@@ -1360,6 +1579,24 @@ pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
         }
     };
     st.on_toggle_favorite(with(App::play_toggle_favorite));
+    let a = app.clone();
+    st.on_seek_to(move |t| {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.play_seek_to(f64::from(t));
+        }
+    });
+    let a = app.clone();
+    st.on_pick_chapter(move |i| {
+        if let (Ok(mut app), Ok(i)) = (a.try_borrow_mut(), usize::try_from(i)) {
+            app.play_pick_chapter(i);
+        }
+    });
+    let a = app.clone();
+    st.on_save_memo(move |text| {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.play_save_memo(text.to_string());
+        }
+    });
     st.on_edit(with(App::play_edit));
     st.on_reveal(with(|a| a.play_reveal()));
     st.on_open_owner(with(App::play_open_owner));

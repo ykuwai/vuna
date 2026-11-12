@@ -29,6 +29,9 @@
 //!   moved or named by the user) or `scene` (found by scene detection and replaced wholesale by
 //!   [`Library::replace_scene_bookmarks`]). Favorite scenes are a separate list
 //!   ([`Library::favorite_scenes`]) that scene detection never touches.
+//! - The play page's memo and tags (`notes`) are per media like the favorites; see
+//!   [`Library::set_memo`] and [`Library::add_tag`]. Chapters read from a memo are
+//!   `vuna_core::memo`'s job.
 
 use paths::parent_dir;
 use rusqlite::functions::FunctionFlags;
@@ -56,6 +59,10 @@ pub use folders::FolderEntry;
 pub use history::RemovedHistory;
 pub use images::{ImageEntry, ImageFacts, ImageMeta, ImageOrder, PendingFingerprint};
 pub use kinds::{StoredKind, StoredKinds};
+pub use notes::{
+    Memo, PlayFacts, RelatedTag, TAG_NAME_MAX, Tag, TagKindCounts, TaggedFile, tag_key, tag_name,
+    tag_query,
+};
 pub use playlists::Playlist;
 
 #[derive(Debug, thiserror::Error)]
@@ -173,6 +180,7 @@ mod images;
 mod kinds;
 mod marks;
 pub mod mixes;
+mod notes;
 mod paths;
 mod playlists;
 pub mod profile;

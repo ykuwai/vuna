@@ -575,7 +575,7 @@ impl App {
         }
     }
 
-    fn overlay_video_apply(&self, cmd: PlayerCommand) {
+    pub(super) fn overlay_video_apply(&self, cmd: PlayerCommand) {
         if self.overlay_video_live() {
             self.playback_moved(&cmd);
             self.apply_to(Slot::Overlay, cmd);
