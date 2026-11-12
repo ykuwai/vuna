@@ -348,6 +348,8 @@ async fn tools_over_mcp() {
         "edit_sound_fix",
         "edit_add_mask",
         "edit_export",
+        "make_subtitles",
+        "subtitles_status",
     ]
     .into_iter()
     .map(String::from)

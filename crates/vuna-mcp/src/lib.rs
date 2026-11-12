@@ -178,6 +178,17 @@ pub trait Host: Send + Sync + 'static {
     ) -> Result<serde_json::Value, String> {
         Err("video editing is not available in this build of vuna".into())
     }
+    /// "Make subtitles" (the `make_subtitles` and `subtitles_status` tools): `op` is `make` or
+    /// `status`, with the arguments as the tool checked them; the answer is JSON. The default
+    /// refuses.
+    fn subtitles(
+        &self,
+        _tab: Option<TabId>,
+        _op: &str,
+        _args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        Err("making subtitles is not available in this build of vuna".into())
+    }
 }
 
 #[derive(Debug, Clone)]

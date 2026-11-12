@@ -12,7 +12,7 @@
 //! thousands of photos costs nothing until the page is opened with photos in view. The pictures
 //! are compared by a perceptual hash, made one photo at a time at the lowest priority and cached.
 
-mod text;
+pub(crate) mod text;
 
 use crate::folder::{MediaKinds, canonical, is_media_file, is_video_file, outermost};
 use crate::sync::MutexExt;

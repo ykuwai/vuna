@@ -725,6 +725,16 @@ impl Player {
         let _ = self.set_flag_async("sub-visibility", true);
     }
 
+    /// As [`Player::add_subtitle`], for a file whose language is known (a code such as `ja`):
+    /// the track is named by it, as a file found next to the video would be.
+    pub fn add_subtitle_in(&self, path: &Path, language: &str) {
+        let path = path.to_string_lossy();
+        if let Err(e) = self.command_async(&["sub-add", &path, "select", "", language]) {
+            tracing::warn!("sub-add failed: {e}");
+        }
+        let _ = self.set_flag_async("sub-visibility", true);
+    }
+
     /// Plays the sound of `path` instead of the video's own (`audio-add ... select`): the file
     /// is lined up with the video's timeline from 0, as an external track. `None` takes the
     /// external track that plays away again (`audio-remove`) and selects `restore` (or lets mpv

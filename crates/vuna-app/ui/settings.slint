@@ -7,6 +7,7 @@ import { Icon, Icons } from "icons.slint";
 import { BlockArea } from "blocker.slint";
 import { CastState, CastPage } from "cast.slint";
 import { TabStop, TabState } from "tabstop.slint";
+import { SpeechState } from "speech.slint";
 
 export struct MenuItem {
     label: string,
@@ -257,6 +258,18 @@ export component SettingsMenu inherits Rectangle {
                 }
                 clicked => {
                     root.page = 3;
+                }
+            }
+            // Subtitles from what is said in the video, made on this computer (app/speech.rs).
+            if SpeechState.apple-available || SpeechState.whisper-available: MainRow {
+                icon: Icons.cc-on;
+                label: @tr("Make subtitles");
+                value: SpeechState.busy-here ? SpeechState.busy-percent + "%" : "";
+                by-key => {
+                    root.by-keys = true;
+                }
+                clicked => {
+                    SpeechState.make();
                 }
             }
             // How fast a held period plays on, and a held comma plays back (the frame steps).
