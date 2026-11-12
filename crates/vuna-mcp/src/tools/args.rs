@@ -32,6 +32,12 @@ pub(super) struct PlayPageOpenArgs {
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct NavArgs {
+    #[schemars(description = "Go forward instead of back (the Forward button).")]
+    pub(super) forward: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 pub(super) struct MiniArgs {
     #[schemars(description = "Close the mini player instead of toggling it.")]
     pub(super) close: Option<bool>,

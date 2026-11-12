@@ -213,6 +213,10 @@ impl App {
                 });
                 if !showing {
                     self.viewer_page_opened(&list);
+                    // A page come back to plays on where it was left.
+                    if let Some(at) = self.take_left_at(id, &path) {
+                        self.play_start_next(&path, at);
+                    }
                     self.open_overlay(&path, Some(list), None, true);
                     if let Some(o) = self.photo_overlay.as_mut() {
                         o.list_name = name;
@@ -222,12 +226,13 @@ impl App {
             // The entry shows the page alone, or a song's page: the viewer's page goes, unless
             // its item plays on in the mini player.
             Some(Layer::Song { .. }) | None => {
+                // The history moved already: nothing to step back from.
                 if self
                     .photo_overlay
                     .as_ref()
                     .is_some_and(|o| o.layered && !o.mini)
                 {
-                    self.begin_close_overlay();
+                    self.begin_close_overlay_from(false);
                 }
             }
         }
@@ -266,7 +271,7 @@ impl App {
         };
         let (host, page) = (o.host.0, o.host.1.clone());
         if let Some(tab) = self.browse.iter_mut().find(|t| t.id == host)
-            && tab.layer().is_some()
+            && matches!(tab.layer(), Some(Layer::Viewer { .. }))
             && *tab.page() == page
         {
             tab.go_back_to_page();

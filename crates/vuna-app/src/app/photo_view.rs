@@ -323,6 +323,9 @@ impl App {
         let Some(host) = self.browse.get(self.active_browse).map(|t| t.id) else {
             return;
         };
+        // A play page replaced by another (Back or Forward between two of them) comes back where
+        // it was left.
+        self.note_page_left();
         let list = photo_list(path, list);
         let at = list.iter().position(|p| p == path).unwrap_or(0);
         // The cards under the overlay do not play.
@@ -389,6 +392,9 @@ impl App {
         if !overlay.life.close(now) {
             return false;
         }
+        // A play page that is only left comes back where it was, however short the video (the
+        // library's resume rule leaves out videos under a minute).
+        self.note_page_left();
         // The sound stops with the click, not after the fade.
         self.overlay_video_stop();
         let Some(overlay) = self.photo_overlay.as_mut() else {
