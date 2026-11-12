@@ -13,20 +13,24 @@ The wordmark spells "vuna" with only two drawn letters: `v` and `u` come from th
 | `vuna-wordmark.svg` | The wordmark alone, same colour behaviour. |
 | `vuna-{16,32,64,128,256,512,1024}.png` | The icon as PNG. 16 and 32 use the small drawing; 64 and up use the full one. |
 | `vuna.ico` | The mark alone as an icon file (9 sizes). Not used by the build; the app icon below is. |
-| `app/icon.svg` | **The app icon**: the mark on a dark rounded-square plate, with a soft shadow. |
-| `app/icon-light.svg`, `app/icon-light-1024.png` | The same on a white plate, kept as an alternative. |
-| `app/icon-{16,32,64,128,256,512,1024}.png` | The app icon as PNG. 16 and 32 use the small drawing of the mark. |
-| `app/icon.ico` | Windows: 16, 20, 24, 32, 40, 48, 64, 128 and 256 px in one file, embedded into `vuna.exe` by `crates/vuna-app/build.rs` (taskbar, Alt+Tab, Explorer). |
+| `app/icon.svg`, `app/icon-small.svg` | **The app icon for Windows and Linux**: the mark alone on a transparent canvas, with no plate, the way taskbars and docks there show icons. It fills the canvas with 7% free on each side; the small drawing (32 px and below) leaves 5% and has no hairline. No shadow: it would be clipped at the edge and cannot be seen on a dark taskbar. |
+| `app/icon-{16,24,32,48,64,128,256,512}.png` | The Windows and Linux icon as PNG. |
+| `app/icon.ico` | Windows: 16, 20, 24, 32, 40, 48, 64, 128 and 256 px (PNG inside) in one file, embedded into `vuna.exe` by `crates/vuna-app/build.rs` (taskbar, Alt+Tab, Explorer). |
+| `app/macos/icon.svg`, `app/macos/icon-small.svg` | **The app icon for macOS**: the mark on a white rounded square (a superellipse) that follows Apple's icon grid: the plate is 824 px in the 1024 px canvas, with a soft shadow in the free margin. The mark is 60% of the plate's height (66% in the small drawing for 16 and 32 px, which has no hairline or mark shadow). |
+| `app/macos/icon-{16,32,64,128,256,512,1024}.png` | The macOS icon as PNG. |
+
+All the app icon files are rendered from the four SVGs by `cargo xtask icons` (with resvg, the renderer Slint uses);
+`cargo xtask icons --sheet preview.png` also draws them on light and dark Dock and taskbar backgrounds.
 
 Where the icon is used on each system:
 
 - **Windows**: `app/icon.ico` is embedded into the `.exe`. The window itself uses `app/icon-256.png` (`Icons.app-icon` in `ui/icons.slint`).
-- **macOS**: `cargo xtask dist` builds `vuna.icns` for `vuna.app` from `app/icon-*.png` (16 to 1024 px).
-- **Linux**: `cargo xtask install-desktop` copies `app/icon-*.png` (16 to 512 px) and `app/icon.svg` into the user's `hicolor` icon theme.
+- **macOS**: `cargo xtask dist` builds `vuna.icns` for `vuna.app` (and so the dmg) from `app/macos/icon-*.png` (16 to 1024 px). While the app runs it also sets `app/macos/icon-1024.png` as the Dock icon (`menubar/macos.rs`), so a bare binary looks the same.
+- **Linux**: `cargo xtask install-desktop` copies `app/icon-*.png` (16 to 512 px) and `app/icon.svg` into the user's `hicolor` icon theme. The window (X11) uses `app/icon-256.png`, like Windows.
 - **Inside the app** (title bar, About): the mark alone, `vuna-256.png` (`Icons.logo`).
 
-The plate leaves 8% of the canvas free on each side. The mark is 60% of the plate's height and is centred halfway
-between the middle of its box and its centre of mass, because a play triangle looks left-heavy when only the box is centred.
+The mark is centred halfway between the middle of its box and its centre of mass, because a play triangle looks
+left-heavy when only the box is centred.
 
 ## Colours
 
@@ -50,5 +54,5 @@ The darker lower half is its own path, cut along the dividing curve, rather than
 leaf: some viewers turn clipped and filtered parts into pixels, which shows jagged edges when zoomed in. Its
 gradient keeps the box it had before (`gradientTransform`), so the colours did not change. The light line along
 the divide is a thin filled shape that narrows to the tip and ends on the outline. The soft shadow in `vuna.svg` and
-the app icons is an SVG filter, which is always drawn in pixels. SVG gradients are only straight or
+the macOS icon is an SVG filter, which is always drawn in pixels. SVG gradients are only straight or
 round, so none can follow the leaf's outline as a shadow; `vuna-logo.svg` therefore has none.

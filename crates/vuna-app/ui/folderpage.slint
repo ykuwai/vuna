@@ -10,7 +10,6 @@ import { FolderTile, PhotoSlot, RecentItem } from "types.slint";
 import { GhostButton, LinkButton, SectionTitle } from "pageparts.slint";
 import { Icon, Icons } from "icons.slint";
 import { JustifiedGrid } from "justifiedgrid.slint";
-import { FolderToolbar } from "listtoolbar.slint";
 import { KindNames } from "sorts.slint";
 import { Ease, Theme } from "theme.slint";
 
@@ -56,18 +55,14 @@ export component FolderPage inherits VerticalLayout {
     // The last `page-hidden` of page-videos are marked "not interested" (D-034).
     in property <int> page-hidden;
     in-out property <bool> page-hidden-open;
-    // The videos' order (home::FolderSort::ALL).
-    in property <int> folder-sort;
+    // The named order of the videos (home::FolderSort::ALL), for the list's column heads.
     in property <int> folder-base-sort;
-    callback toggle-shuffle;
-    // The chips for the kinds shown (folder::MediaKinds::bits: 1 videos, 2 photos, 3 both), the
-    // photos in a folder that shows only videos, the cards of the justified rows that Rust
-    // placed (see JustifiedGrid) with the part of the window the page is looking through, and
-    // whether photos show their file names.
+    // The kinds shown (folder::MediaKinds::bits: 1 videos, 2 photos, 3 both), the size of the
+    // thumbnails, the photos in a folder that shows only videos, and the cards of the justified
+    // rows that Rust placed (see JustifiedGrid) with the part of the window the page is looking
+    // through.
     in property <int> folder-kinds: 3;
-    in property <int> folder-present;
     in property <int> thumb-level: 3;
-    callback set-thumb-level(int);
     in property <int> photo-hint;
     // Subfolder tiles the kinds chip hides, and the kind they hold (1 videos, 2 photos).
     in property <int> hidden-tiles;
@@ -75,20 +70,15 @@ export component FolderPage inherits VerticalLayout {
     in property <[PhotoSlot]> photo-slots;
     in property <length> photo-section-height;
     in property <[RecentItem]> photo-ghosts;
-    in property <bool> photo-names;
-    // The page lists the folders below too (D-132): the choice, and how the reading of the tree
-    // stands (0 not flat, 1 reading, 2 done, 3 done and cut at `flat-limit`), with the number of
-    // files found so far.
-    in property <bool> include-subfolders;
-    in property <bool> can-include-subfolders;
+    // The page lists the folders below too (D-132): how the reading of the tree stands (0 not
+    // flat, 1 reading, 2 done, 3 done and cut at `flat-limit`), with the number of files found
+    // so far.
     in property <int> flat-state;
     in property <int> flat-count;
     in property <int> flat-limit;
-    callback toggle-include-subfolders;
     in property <length> view-top;
     in property <length> view-height;
     callback set-kinds(int);
-    callback toggle-photo-names;
     callback grid-viewport(length, length, length);
     callback list-visible(int, int);
     callback open-subfolder(int);
@@ -146,34 +136,8 @@ export component FolderPage inherits VerticalLayout {
     if !root.page-gone: VerticalLayout {
         spacing: Theme.gap-xl;
 
-        // Which kinds, the order, the size of the thumbnails, and the grid/list switch.
-        FolderToolbar {
-            kinds: root.folder-kinds;
-            present: root.folder-present;
-            count: root.page-videos.length - root.page-hidden;
-            folders: root.page-folders.length;
-            sort: root.folder-sort;
-            base-sort: root.folder-base-sort;
-            thumb-level: root.thumb-level;
-            photo-names: root.photo-names;
-            include-subfolders: root.include-subfolders;
-            can-include-subfolders: root.can-include-subfolders;
-            toggle-include-subfolders => {
-                root.toggle-include-subfolders();
-            }
-            set-kinds(k) => {
-                root.set-kinds(k);
-            }
-            toggle-shuffle => {
-                root.toggle-shuffle();
-            }
-            toggle-names => {
-                root.toggle-photo-names();
-            }
-            set-thumb-level(l) => {
-                root.set-thumb-level(l);
-            }
-        }
+        // The toolbar (kinds, order, shuffle, sizes, grid or list) is in the page's head, which
+        // stays at the top while this scrolls (start.slint).
         // The reading of the tree below, quietly; and the limit, once it was hit.
         if root.flat-state == 1: Text {
             text: @tr("Reading the subfolders, {} files so far", root.flat-count);

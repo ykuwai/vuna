@@ -8,7 +8,7 @@
 //! share one hold so that neither puts back the other's setting.
 
 use crate::lock;
-use libmpv2::Mpv;
+use crate::mpv::Mpv;
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Default)]

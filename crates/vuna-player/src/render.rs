@@ -3,14 +3,14 @@
 //! The UI toolkit calls [`VideoRenderer::render`] right before it paints its own widgets, so the
 //! video ends up underneath the controls in the same window.
 //!
-//! This talks to `libmpv2_sys` directly because the UI must never wait on mpv: rendering passes
-//! `MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME = 0`, which libmpv2's safe wrapper can't express. With
+//! This calls the render API in [`crate::mpv::sys`] directly because the UI must never wait on mpv:
+//! rendering passes `MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME = 0`. With
 //! mpv's default (blocking until the frame's display time) every UI repaint — e.g. the seek bar
 //! following the mouse — was held back by video frame pacing.
 
+use crate::mpv::Mpv;
+use crate::mpv::sys;
 use crate::{Error, Player};
-use libmpv2::Mpv;
-use libmpv2_sys as sys;
 use std::ffi::{CStr, c_int, c_void};
 use std::ptr;
 use std::sync::Arc;
@@ -62,23 +62,22 @@ impl VideoRenderer {
         };
         let mut params = [
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_API_TYPE,
+                type_: sys::MPV_RENDER_PARAM_API_TYPE,
                 data: c"opengl".as_ptr() as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
+                type_: sys::MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
                 data: &mut init as *mut _ as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_INVALID,
+                type_: sys::MPV_RENDER_PARAM_INVALID,
                 data: ptr::null_mut(),
             },
         ];
         let mut ctx: *mut sys::mpv_render_context = ptr::null_mut();
         // SAFETY: valid handle and a zero-terminated parameter list whose data outlives the call.
-        let err = unsafe {
-            sys::mpv_render_context_create(&mut ctx, mpv.ctx.as_ptr(), params.as_mut_ptr())
-        };
+        let err =
+            unsafe { sys::mpv_render_context_create(&mut ctx, mpv.ctx(), params.as_mut_ptr()) };
         if err < 0 || ctx.is_null() {
             return Err(Error::Other(format!(
                 "mpv_render_context_create failed ({err})"
@@ -121,19 +120,19 @@ impl VideoRenderer {
         let mut block: c_int = 0;
         let mut params = [
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_OPENGL_FBO,
+                type_: sys::MPV_RENDER_PARAM_OPENGL_FBO,
                 data: &mut target as *mut _ as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_FLIP_Y,
+                type_: sys::MPV_RENDER_PARAM_FLIP_Y,
                 data: &mut flip_y as *mut _ as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                type_: sys::MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
                 data: &mut block as *mut _ as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_INVALID,
+                type_: sys::MPV_RENDER_PARAM_INVALID,
                 data: ptr::null_mut(),
             },
         ];

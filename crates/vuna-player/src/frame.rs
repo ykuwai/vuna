@@ -6,9 +6,9 @@
 //! comes out upright.
 
 use crate::Error;
+use crate::mpv::Mpv;
+use crate::mpv::sys;
 use crate::orientation::Orientation;
-use libmpv2::Mpv;
-use libmpv2_sys as sys;
 use std::ffi::{CStr, c_char};
 
 /// A frame as tightly packed RGBA8 (alpha is always 255).
@@ -30,11 +30,11 @@ pub(crate) fn grab(mpv: &Mpv, subtitles: bool) -> Result<Frame, Error> {
     let mut result: sys::mpv_node = unsafe { std::mem::zeroed() };
     // SAFETY: valid handle; `args` and everything it points to live until the call returns, and
     // mpv does not keep or free them. `result` is freed below.
-    let err = unsafe { sys::mpv_command_node(mpv.ctx.as_ptr(), args.as_mut_ptr(), &mut result) };
+    let err = unsafe { sys::mpv_command_node(mpv.ctx(), args.as_mut_ptr(), &mut result) };
     if err < 0 {
         return Err(Error::Other(format!(
             "screenshot-raw: {} ({err})",
-            sys::mpv_error_str(err)
+            crate::mpv::error_str(err)
         )));
     }
     let frame = parse(&result);
@@ -79,7 +79,7 @@ fn straighten(frame: Frame, pending: i64, decoded: (i64, i64)) -> Frame {
 
 fn parse(node: &sys::mpv_node) -> Result<Frame, Error> {
     let bad = |what: &str| Error::Other(format!("screenshot-raw: {what}"));
-    if node.format != sys::mpv_format_MPV_FORMAT_NODE_MAP {
+    if node.format != sys::MPV_FORMAT_NODE_MAP {
         return Err(bad("no result"));
     }
     // SAFETY: the format says the node holds a list.
@@ -103,7 +103,7 @@ fn parse(node: &sys::mpv_node) -> Result<Frame, Error> {
             )
         };
         let int = |v: &sys::mpv_node| {
-            if v.format == sys::mpv_format_MPV_FORMAT_INT64 {
+            if v.format == sys::MPV_FORMAT_INT64 {
                 // SAFETY: the format says the node holds an int64.
                 Some(unsafe { v.u.int64 })
             } else {
@@ -114,7 +114,7 @@ fn parse(node: &sys::mpv_node) -> Result<Frame, Error> {
             b"w" => w = int(value).unwrap_or(0),
             b"h" => h = int(value).unwrap_or(0),
             b"stride" => stride = int(value).unwrap_or(0),
-            b"format" if value.format == sys::mpv_format_MPV_FORMAT_STRING => {
+            b"format" if value.format == sys::MPV_FORMAT_STRING => {
                 // SAFETY: the format says the node holds a string.
                 let string = unsafe { value.u.string };
                 if !string.is_null() {
@@ -124,7 +124,7 @@ fn parse(node: &sys::mpv_node) -> Result<Frame, Error> {
                         .into_owned();
                 }
             }
-            b"data" if value.format == sys::mpv_format_MPV_FORMAT_BYTE_ARRAY => {
+            b"data" if value.format == sys::MPV_FORMAT_BYTE_ARRAY => {
                 // SAFETY: the format says the node holds a byte array.
                 let ba = unsafe { value.u.ba };
                 // SAFETY: a non-null byte array node points to a valid `mpv_byte_array`.

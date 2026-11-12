@@ -10,9 +10,9 @@ mod vf;
 pub use composite::Composite;
 pub use vf::VideoFilterStatus;
 
+use crate::mpv::{Event, PropertyData};
+use crate::mpv::{Format, Mpv};
 use crate::{Error, lock};
-use libmpv2::events::{Event, PropertyData};
-use libmpv2::{Format, Mpv};
 use props::{apply_property, lang_matches};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -214,10 +214,7 @@ impl Player {
         });
 
         // A second client handle on the same core, so events can be waited for on another thread.
-        // Unnamed: libmpv2 6.0 (edition 2024) frees the name's CString before mpv reads it. When
-        // the freed bytes started with a NUL, mpv saw an empty name and returned no client,
-        // which libmpv2 doesn't check; the next call crashed (seen in testing, now and then
-        // when opening a tab).
+        // Unnamed: mpv picks a name that no other client of the core has.
         let events_client = Arc::new(mpv.create_client(None)?);
         for (id, (name, format)) in OBSERVED.iter().enumerate() {
             events_client.observe_property(name, *format, id as u64)?;
@@ -313,7 +310,7 @@ impl Player {
                     None => {
                         // The press waits for the event thread, which may be asleep.
                         // SAFETY: valid handle; waking is always allowed.
-                        unsafe { libmpv2_sys::mpv_wakeup(self.commands.ctx.as_ptr()) };
+                        unsafe { crate::mpv::sys::mpv_wakeup(self.commands.ctx()) };
                         Ok(())
                     }
                 }
@@ -417,7 +414,7 @@ impl Player {
     /// A seek by the user, a key or an assistant. One that would reach the end stops just before
     /// it and pauses there (mpv would end the file, and autoplay would move on); a seek that
     /// lands inside leaves the hold and plays on if the video was playing before it.
-    fn seek(&self, target: SeekTarget) -> libmpv2::Result<()> {
+    fn seek(&self, target: SeekTarget) -> crate::mpv::Result<()> {
         let landing = {
             let st = self.shared.state();
             let starts: Vec<f64> = st.chapters.iter().map(|c| c.time).collect();
@@ -628,7 +625,7 @@ impl Player {
     }
 
     /// mpv takes `no` for an end that is not set.
-    fn set_ab_loop(&self, a: Option<f64>, b: Option<f64>) -> libmpv2::Result<()> {
+    fn set_ab_loop(&self, a: Option<f64>, b: Option<f64>) -> crate::mpv::Result<()> {
         let point = |t: Option<f64>| t.map_or_else(|| "no".to_owned(), |t| format!("{t:.3}"));
         // Known at once, so a second press before mpv answers sees it.
         self.shared.sync().ab = AbLoop { a, b };
@@ -637,7 +634,7 @@ impl Player {
     }
 
     /// Loops the whole file (`loop-file`). Known at once, like the A-B repeat.
-    fn set_loop(&self, on: bool) -> libmpv2::Result<()> {
+    fn set_loop(&self, on: bool) -> crate::mpv::Result<()> {
         self.shared.sync().looping = on;
         self.set_async("loop-file", if on { "inf" } else { "no" })
     }
@@ -645,7 +642,7 @@ impl Player {
     /// Moves a delay (`sub-delay`, `audio-delay`) by `by` seconds, inside the limit. A key held
     /// down sends presses faster than mpv answers, so the delay is worked out here, from the last
     /// value known, and set absolutely.
-    fn add_delay(&self, name: &str, by: f64) -> libmpv2::Result<()> {
+    fn add_delay(&self, name: &str, by: f64) -> crate::mpv::Result<()> {
         let wanted = {
             let mut sync = self.shared.sync();
             let slot = if name == "sub-delay" {
@@ -664,7 +661,7 @@ impl Player {
         self.set_async(name, format!("{wanted:.3}"))
     }
 
-    fn set_delay(&self, name: &str, seconds: f64) -> libmpv2::Result<()> {
+    fn set_delay(&self, name: &str, seconds: f64) -> crate::mpv::Result<()> {
         let seconds = seconds.clamp(-DELAY_LIMIT, DELAY_LIMIT);
         {
             let mut sync = self.shared.sync();
@@ -678,7 +675,7 @@ impl Player {
     }
 
     /// `set <name> <value>` without waiting for mpv.
-    fn set_async(&self, name: &str, value: impl std::fmt::Display) -> libmpv2::Result<()> {
+    fn set_async(&self, name: &str, value: impl std::fmt::Display) -> crate::mpv::Result<()> {
         let value = value.to_string();
         self.command_async(&["set", name, &value])
     }
@@ -706,13 +703,13 @@ impl Player {
     }
 
     /// Boolean properties take `yes` / `no`.
-    fn set_flag_async(&self, name: &str, value: bool) -> libmpv2::Result<()> {
+    fn set_flag_async(&self, name: &str, value: bool) -> crate::mpv::Result<()> {
         self.command_async(&["set", name, if value { "yes" } else { "no" }])
     }
 
     /// Queues a command without waiting for mpv to run it. The UI thread must never block on the
     /// mpv core, which can be busy decoding (e.g. while seeking repeatedly during a drag).
-    fn command_async(&self, args: &[&str]) -> libmpv2::Result<()> {
+    fn command_async(&self, args: &[&str]) -> crate::mpv::Result<()> {
         send_async(&self.commands, args)
     }
 
@@ -855,15 +852,15 @@ impl Player {
         // returns, and mpv parses it into its own command before returning (it neither keeps nor
         // frees our memory).
         let err = unsafe {
-            libmpv2_sys::mpv_command_node_async(self.commands.ctx.as_ptr(), 0, map.as_mut_ptr())
+            crate::mpv::sys::mpv_command_node_async(self.commands.ctx(), 0, map.as_mut_ptr())
         };
         if err < 0 {
-            return Err(format!("{} ({err})", libmpv2_sys::mpv_error_str(err)));
+            return Err(format!("{} ({err})", crate::mpv::error_str(err)));
         }
         Ok(())
     }
 
-    fn select(&self, kind: TrackKind, sel: TrackSelection) -> libmpv2::Result<()> {
+    fn select(&self, kind: TrackKind, sel: TrackSelection) -> crate::mpv::Result<()> {
         let prop = kind.mpv_property();
         match sel {
             TrackSelection::Off => self.set_async(prop, "no"),
@@ -893,7 +890,7 @@ impl Player {
     }
 
     /// YouTube's `c`: turn captions on (picking the first track if none is selected) or off.
-    fn toggle_subtitle(&self) -> libmpv2::Result<()> {
+    fn toggle_subtitle(&self) -> crate::mpv::Result<()> {
         let st = self.shared.state().clone();
         match st.selected(TrackKind::Subtitle) {
             Some(_) => self.set_flag_async("sub-visibility", !st.subtitle_visible),
@@ -938,25 +935,29 @@ impl Shared {
 }
 
 /// Sets an option vuna can do without; failure is only logged.
-fn set_optional<T: libmpv2::SetData>(init: &libmpv2::MpvInitializer, name: &str, value: T) {
+fn set_optional<T: crate::mpv::SetData>(
+    init: &crate::mpv::MpvInitializer<'_>,
+    name: &str,
+    value: T,
+) {
     if let Err(e) = init.set_property(name, value) {
         tracing::warn!("mpv option {name} not applied: {e}");
     }
 }
 
 /// See [`Player::command_async`].
-fn send_async(mpv: &Mpv, args: &[&str]) -> libmpv2::Result<()> {
+fn send_async(mpv: &Mpv, args: &[&str]) -> crate::mpv::Result<()> {
     let owned: Vec<std::ffi::CString> = args
         .iter()
         .map(|a| std::ffi::CString::new(*a))
         .collect::<Result<_, _>>()
-        .map_err(|_| libmpv2::Error::Null)?;
+        .map_err(|_| crate::mpv::Error::Null)?;
     let mut ptrs: Vec<*const std::ffi::c_char> = owned.iter().map(|c| c.as_ptr()).collect();
     ptrs.push(std::ptr::null());
     // SAFETY: valid handle; mpv copies the arguments before returning.
-    let err = unsafe { libmpv2_sys::mpv_command_async(mpv.ctx.as_ptr(), 0, ptrs.as_mut_ptr()) };
+    let err = unsafe { crate::mpv::sys::mpv_command_async(mpv.ctx(), 0, ptrs.as_mut_ptr()) };
     if err < 0 {
-        return Err(libmpv2::Error::Raw(err));
+        return Err(crate::mpv::Error::Raw(err));
     }
     Ok(())
 }
@@ -964,7 +965,7 @@ fn send_async(mpv: &Mpv, args: &[&str]) -> libmpv2::Result<()> {
 /// Sends a frame step to mpv. A combined backward step is a paused exact seek computed from the
 /// position and frame rate (mpv has no count for `frame-back-step`); without them it falls back
 /// to single steps.
-fn issue_step(mpv: &Mpv, shared: &Shared, step: Step) -> libmpv2::Result<()> {
+fn issue_step(mpv: &Mpv, shared: &Shared, step: Step) -> crate::mpv::Result<()> {
     let result = match step {
         Step::Forward(n) => (0..n).try_for_each(|_| send_async(mpv, &["frame-step"])),
         Step::Back(1) => send_async(mpv, &["frame-back-step"]),
@@ -1087,7 +1088,7 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 // end of a file that could not be opened.
                 let mut load = shared.load();
                 match (e, load.loading) {
-                    (libmpv2::Error::Raw(code), true) => {
+                    (crate::mpv::Error::Raw(code), true) => {
                         load.loading = false;
                         load.settled = load.started;
                         let path = load.requested.clone().unwrap_or_default();

@@ -48,9 +48,9 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use libmpv2::Mpv;
-use libmpv2::events::{Event, PropertyData};
-use libmpv2_sys as sys;
+use crate::mpv::Mpv;
+use crate::mpv::sys;
+use crate::mpv::{Event, PropertyData};
 use tracing::{debug, info, trace, warn};
 
 mod analysis;
