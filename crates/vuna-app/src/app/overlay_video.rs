@@ -371,6 +371,8 @@ impl App {
         let audio = crate::audio_memory::current();
         let slideshow = self.slideshow_on();
         let stop = stops_at_end(self.end_stop().holds(), slideshow, false);
+        // A play page come back to says where it was left (`play_page`).
+        let stashed = self.take_play_start(&path);
         let Some(ov) = self.overlay_video.as_mut() else {
             return;
         };
@@ -379,6 +381,7 @@ impl App {
             .next_start
             .take()
             .or_else(|| self.photo_overlay.as_mut().and_then(|o| o.start.take()));
+        let asked = asked.or(stashed);
         let start = start_of(slideshow, asked, &path);
         ov.tab.apply_local(PlayerCommand::SetVolume(audio.volume));
         ov.tab.apply_local(PlayerCommand::SetMute(audio.muted));
@@ -438,7 +441,7 @@ impl App {
     }
 
     /// The position the video on screen is at, for a tab it is moved to.
-    fn overlay_video_position(&self) -> Option<f64> {
+    pub(super) fn overlay_video_position(&self) -> Option<f64> {
         let ov = self.overlay_video.as_ref()?;
         let st = &ov.tab.state;
         let d = st.duration();

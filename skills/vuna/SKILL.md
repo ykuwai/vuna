@@ -45,7 +45,7 @@ Settings, under AI assistant; ask them to turn it on.
 | Find songs, podcasts, audiobooks | `search_music` (optional `query`, `scope`, `limit`) |
 | Open a file (video or audio) | `open` (`path`, optional `start`) |
 | Open a video, photo or song on the play page of a browse tab | `play_page_open` (`path`, optional `start`) |
-| Back (a play page goes back to the page it came from, paused) | `navigate_back` |
+| Back (a play page goes back to the page it came from, paused) or Forward (it plays on) | `navigate_back` (optional `forward`) |
 | The mini player (the `I` key): play page to the corner and back, or close it | `mini_player_toggle` (optional `close`) |
 | Play / pause | `play`, `pause`, `toggle_pause` |
 | Go to a time | `seek` (`12:34`, `+30s`, `50%`) |

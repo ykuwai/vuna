@@ -9,9 +9,9 @@ use crate::Host;
 use args::{
     AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
     EditOpenArgs, EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditSplitArgs,
-    EditTransitionArgs, FileArgs, MiniArgs, MusicSearchArgs, MuteArgs, OpenArgs, PlayPageOpenArgs,
-    SearchArgs, SeekArgs, SetMemoArgs, SpeedArgs, SubtitleArgs, TabArgs, TaggedFilesArgs, TagsArgs,
-    VolumeArgs,
+    EditTransitionArgs, FileArgs, MiniArgs, MusicSearchArgs, MuteArgs, NavArgs, OpenArgs,
+    PlayPageOpenArgs, SearchArgs, SeekArgs, SetMemoArgs, SpeedArgs, SubtitleArgs, TabArgs,
+    TaggedFilesArgs, TagsArgs, VolumeArgs,
 };
 use json::{
     bookmark_json, browse_tab_json, chapter_json, file_tags_json, hit_json, play_item_json,
@@ -418,12 +418,18 @@ impl VunaServer {
     #[tool(
         description = "Back on the browse tab in front of the window used last, as the Back \
         button: from a play page to the page it was opened from (what played there pauses), or \
-        to the page before.",
+        to the page before. Pass `forward: true` for the Forward button (a play page come back \
+        to plays on where it was).",
         annotations(destructive_hint = false, open_world_hint = false)
     )]
-    async fn navigate_back(&self) -> CallToolResult {
+    async fn navigate_back(&self, Parameters(args): Parameters<NavArgs>) -> CallToolResult {
+        let op = if args.forward.unwrap_or(false) {
+            "forward"
+        } else {
+            "back"
+        };
         reply(async {
-            self.host_call(|host| host.play_page("back", json!({})))
+            self.host_call(move |host| host.play_page(op, json!({})))
                 .await?
         })
         .await

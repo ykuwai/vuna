@@ -74,7 +74,7 @@ export global PlayState {
     in property <int> chapter-count;
     out property <string> chapter-note: PlayState.memo-chapters
         ? @tr("From the memo's timestamps · {}", PlayState.chapter-count)
-        : @tr("Chapters in the file · {}", PlayState.chapter-count);
+        : @tr("Chapters in the file · {}", VideoView.chapters.length);
     in property <bool> favorite;
     in property <bool> can-edit;
     // A song's cover, blurred and darkened, behind the artwork on the stage.

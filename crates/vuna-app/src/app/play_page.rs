@@ -76,6 +76,11 @@ pub(crate) struct PlayPage {
     song_left_playing: bool,
     /// What the mini player holds.
     pub(super) mini: Option<Mini>,
+    /// Where the video of a play page that was left stood (its tab, its file, the time): it
+    /// comes back there.
+    left_at: Option<(TabId, PathBuf, f64)>,
+    /// Where the next video the viewer plays starts, when it is this file.
+    next_start: Option<(PathBuf, f64)>,
     /// The viewer's layer in front was opened again for this tab and file: not tried again.
     reopened: Option<(TabId, PathBuf)>,
     /// The list the viewer was opened with (the "All" chip), and the chip chosen.
@@ -465,6 +470,37 @@ impl App {
         }
         self.play.reopened = Some(key);
         self.sync_video_layer();
+    }
+
+    /// The play page is put away because it was left: where its video stands is kept for its
+    /// return.
+    pub(super) fn note_page_left(&mut self) {
+        let Some(o) = self.photo_overlay.as_ref().filter(|o| o.layered) else {
+            return;
+        };
+        let (host, path) = (o.host.0, o.session.path().map(Path::to_path_buf));
+        if let (Some(path), Some(at)) = (path, self.overlay_video_position()) {
+            self.play.left_at = Some((host, path, at));
+        }
+    }
+
+    /// Where the video of the play page of `tab` showing `path` stood when the page was left, for
+    /// its return (taken once).
+    pub(super) fn take_left_at(&mut self, tab: TabId, path: &Path) -> Option<f64> {
+        self.play
+            .left_at
+            .take_if(|(t, p, _)| *t == tab && p == path)
+            .map(|(_, _, at)| at)
+    }
+
+    /// The viewer's next video starts at `at` when it is `path` (set before it opens).
+    pub(super) fn play_start_next(&mut self, path: &Path, at: f64) {
+        self.play.next_start = Some((path.to_path_buf(), at));
+    }
+
+    /// The start set for `path` by [`App::play_start_next`], taken once.
+    pub(super) fn take_play_start(&mut self, path: &Path) -> Option<(PathBuf, f64)> {
+        self.play.next_start.take_if(|(p, _)| p == path)
     }
 
     /// The overlay goes into the mini player or comes out of it.
@@ -1488,7 +1524,7 @@ impl App {
         })
     }
 
-    /// An MCP call on the play page: `open` (`path`, `start`), `back`, `mini`, `close_mini`.
+    /// An MCP call on the play page: `open` (`path`, `start`), `back`, `forward`, `mini`, `close_mini`.
     pub fn mcp_play_page(
         &mut self,
         op: &str,
@@ -1533,11 +1569,11 @@ impl App {
                     ));
                 }
             }
-            "back" => {
+            "back" | "forward" => {
                 if !self.showing_home {
                     return Err("a video tab is in front, not a page".into());
                 }
-                self.history_step(false);
+                self.history_step(op == "forward");
             }
             "mini" => {
                 if !self.toggle_mini_player() {
