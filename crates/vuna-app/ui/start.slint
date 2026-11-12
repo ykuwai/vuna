@@ -57,6 +57,7 @@ export component StartScreen inherits Rectangle {
     in property <int> flat-limit;
     callback toggle-include-subfolders;
     in property <int> folder-kinds: 3;
+    in property <int> folder-listed;
     in property <int> photo-hint;
     in property <int> hidden-tiles;
     in property <int> hidden-tiles-kind;
@@ -615,6 +616,7 @@ export component StartScreen inherits Rectangle {
                         root.toggle-include-subfolders();
                     }
                     folder-kinds: root.folder-kinds;
+                    folder-listed: root.folder-listed;
                     photo-hint: root.photo-hint;
                     hidden-tiles: root.hidden-tiles;
                     hidden-tiles-kind: root.hidden-tiles-kind;
