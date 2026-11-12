@@ -43,7 +43,6 @@ pub const PRUNE_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
 /// What to ask [`ChapterThumbs::for_play_page`] for the chapters starting at `starts` (sorted,
 /// in seconds) of a file `duration` long: each a chapter ending where the next starts (the last
 /// at `duration`), so its frame is taken from within it and is not black.
-#[allow(dead_code)] // The play page (built on this) is not wired yet.
 pub fn play_page_wants(starts: &[f64], duration: Option<f64>) -> Vec<Wanted> {
     starts
         .iter()
@@ -169,7 +168,6 @@ impl ChapterThumbs {
     /// starts mpv only for a frame missing from the cache, makes one frame at a time and rests
     /// while nothing is asked (call [`ChapterThumbs::idle`] when the panel closes); dropping
     /// this stops it.
-    #[allow(dead_code)] // The play page (built on this) is not wired yet.
     pub fn for_play_page(media: MediaId, path: &Path, wake: impl Fn() + Send + 'static) -> Self {
         Self::in_dir(
             media,

@@ -81,6 +81,7 @@ named_enum! {
         OpenFile = "open-file",
         Fullscreen = "fullscreen",
         PipToggle = "pip-toggle",
+        MiniPlayer = "mini-player",
         CastToggle = "cast-toggle",
         ZoomIn = "zoom-in",
         ZoomOut = "zoom-out",
@@ -170,6 +171,9 @@ pub enum Scope {
     /// Only while the video editor is open over a video tab (phase E4). Its keys must differ from
     /// the video's, which keep working while editing.
     Edit,
+    /// While a play page is in front, or the mini player is up over a page: the play page's
+    /// own keys (I, the mini player).
+    Play,
 }
 
 impl Scope {
@@ -189,6 +193,10 @@ impl Scope {
             (Sequence, Video) | (Video, Sequence) => false,
             (Sequence, Browse | Edit) | (Browse | Edit, Sequence) => false,
             (Sequence, Photo | Viewer | Sequence) | (Photo | Viewer, Sequence) => true,
+            // A play page shows a video, a photo or a song, and the mini player stands over a
+            // page; the editor is never open there (it opens in a tab of its own).
+            (Play, Edit) | (Edit, Play) => false,
+            (Play, _) | (_, Play) => true,
             (a, b) => a == b,
         }
     }
@@ -294,6 +302,8 @@ pub struct Ctx {
     pub folder_up: bool,
     /// The video editor is open over the video tab in front.
     pub editing: bool,
+    /// A play page is in front, or the mini player is up over a page.
+    pub play: bool,
 }
 
 impl Action {
@@ -354,6 +364,7 @@ impl Action {
             | A::EditPreview
             | A::EditPlayOriginal => Scope::Edit,
             A::Fullscreen => Scope::Viewer,
+            A::MiniPlayer => Scope::Play,
             A::PhotoNext | A::PhotoPrev | A::PhotoFirst | A::PhotoLast => Scope::Sequence,
             A::PhotoZoomIn
             | A::PhotoZoomOut
@@ -448,6 +459,7 @@ impl Action {
             | A::OpenFile => Group::Tabs,
             A::Fullscreen
             | A::PipToggle
+            | A::MiniPlayer
             | A::CastToggle
             | A::ZoomIn
             | A::ZoomOut
@@ -588,6 +600,7 @@ impl Action {
                 Scope::Viewer => ctx.has_media || ctx.photo,
                 Scope::Browse => ctx.showing_home,
                 Scope::Edit => ctx.has_media && ctx.editing,
+                Scope::Play => ctx.play,
                 Scope::Global => true,
             },
         }
@@ -649,6 +662,7 @@ impl Action {
             A::OpenFile => &["Mod+O"],
             A::Fullscreen => &["F"],
             A::PipToggle => &["Mod+Shift+P"],
+            A::MiniPlayer => &["I"],
             A::ZoomIn => &["Mod+Plus", "Mod+Equal"],
             A::ZoomOut => &["Mod+Minus", "Mod+Underscore"],
             A::ZoomReset => &["Mod+0"],
@@ -681,7 +695,7 @@ impl Action {
             A::PhotoCopy => &["C"],
             A::PhotoOpenExternal => &["Shift+O"],
             A::PhotoReveal => &["Shift+E"],
-            A::PhotoInfo => &["I"],
+            A::PhotoInfo => &["Shift+I"],
             A::PhotoEdit => &["E"],
             // Space and Shift+Space are the tile actions' now; they scroll a page where no card
             // has the focus (`keys.rs`).

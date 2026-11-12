@@ -401,6 +401,7 @@ mod tests {
         page_history: false,
         folder_up: false,
         editing: false,
+        play: false,
     };
     const PAGE: Ctx = Ctx {
         has_media: false,
@@ -410,6 +411,7 @@ mod tests {
         page_history: true,
         folder_up: false,
         editing: false,
+        play: false,
     };
 
     #[test]

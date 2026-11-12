@@ -128,6 +128,13 @@ fn find_within(
     known_cap: usize,
     cap: usize,
 ) -> Found {
+    // `#travel`: the files with the tag `travel`, most recently tagged first.
+    if let Some(name) = vuna_library::tag_query(query) {
+        return Found {
+            known: tagged(lib, &name, known_cap),
+            files: Vec::new(),
+        };
+    }
     let words = terms(query);
     if words.is_empty() {
         return Found {
@@ -161,6 +168,19 @@ fn find_within(
         .map(|f| f.path.clone())
         .collect();
     Found { known, files }
+}
+
+/// The files with the tag `name` (any spelling of it), of every kind, `cap` at most.
+fn tagged(lib: &Library, name: &str, cap: usize) -> Vec<KnownMedia> {
+    let Ok(Some(tag)) = lib.tag_named(name) else {
+        return Vec::new();
+    };
+    let kinds = vuna_library::StoredKinds::ALL.with(vuna_library::StoredKind::Audio);
+    lib.files_with_tag(tag.id, kinds, cap, 0)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| t.known)
+        .collect()
 }
 
 /// What the results page says about the whole match, next to the rows it lists (D-059).

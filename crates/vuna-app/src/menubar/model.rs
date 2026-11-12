@@ -1199,6 +1199,7 @@ mod tests {
         page_history: true,
         folder_up: false,
         editing: false,
+        play: false,
     };
     const VIDEO: Ctx = Ctx {
         has_media: true,
@@ -1208,6 +1209,7 @@ mod tests {
         page_history: false,
         folder_up: false,
         editing: false,
+        play: false,
     };
     const PHOTO: Ctx = Ctx {
         has_media: false,
@@ -1217,6 +1219,7 @@ mod tests {
         page_history: false,
         folder_up: false,
         editing: false,
+        play: false,
     };
 
     fn on(st: &State) -> Vec<Id> {

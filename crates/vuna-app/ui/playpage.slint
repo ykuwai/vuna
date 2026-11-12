@@ -24,6 +24,12 @@ import { TransportPill } from "transport.slint";
 import { VolumeControl } from "controls.slint";
 import { KeyHints } from "tip.slint";
 
+// A tag offered as the user types: its name and how many files have it.
+export struct TagSuggest {
+    name: string,
+    count: int,
+}
+
 // A line of the user's memo: the time it starts with (a link that seeks), and its text.
 export struct MemoLine {
     stamp: string,
@@ -59,8 +65,16 @@ export global PlayState {
     out property <string> meta: (PlayState.plays > 0 ? @tr("Played {} time" | "Played {} times" % PlayState.plays, PlayState.plays) : "")
         + (PlayState.plays > 0 && PlayState.added != "" ? " · " : "")
         + (PlayState.added != "" ? @tr("Added {}", PlayState.added) : "");
-    // The file's tags, without `#`.
+    // The file's tags, without `#`, and the tag editor under them.
     in property <[string]> tags;
+    in-out property <bool> tag-open;
+    in-out property <string> tag-typed;
+    in property <[TagSuggest]> tag-suggestions;
+    callback tag-typed-changed(string);
+    callback add-tag(string);
+    callback remove-tag(string);
+    // A tag clicked: the page of the files with it.
+    callback open-tag(string);
     // The user's memo of the file, as lines (a line that starts with a time is a link), and as
     // its text for the editor.
     in property <[MemoLine]> memo;
@@ -74,7 +88,7 @@ export global PlayState {
     in property <int> chapter-count;
     out property <string> chapter-note: PlayState.memo-chapters
         ? @tr("From the memo's timestamps · {}", PlayState.chapter-count)
-        : @tr("Chapters in the file · {}", VideoView.chapters.length);
+        : @tr("Chapters in the file · {}", PlayState.chapter-count);
     in property <bool> favorite;
     in property <bool> can-edit;
     // A song's cover, blurred and darkened, behind the artwork on the stage.
@@ -125,6 +139,8 @@ export global PlayState {
     callback toggle-favorite();
     // A time in the memo was clicked.
     callback seek-to(float);
+    // The memo's editor opened (what it saves to is the file on show now).
+    callback start-memo();
     // The memo was written (an empty text takes it away).
     callback save-memo(string);
     // A chapter of the memo's list.
@@ -398,7 +414,7 @@ component Description inherits Rectangle {
     desc := VerticalLayout {
         padding: 14px;
         spacing: 8px;
-        if PlayState.meta != "" || PlayState.tags.length > 0: HorizontalLayout {
+        HorizontalLayout {
             spacing: 8px;
             if PlayState.meta != "": Text {
                 text: PlayState.meta;
@@ -413,9 +429,186 @@ component Description inherits Rectangle {
                 font-weight: Theme.weight-title;
                 color: Theme.accent-ink;
                 vertical-alignment: center;
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        PlayState.open-tag(t);
+                    }
+                }
+            }
+            add-tag := Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: add-row.preferred-width;
+                height: 24px;
+                border-radius: 12px;
+                background: add-hit.has-hover || PlayState.tag-open ? Theme.well-hover : Theme.chip;
+                add-hit := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        PlayState.tag-open = !PlayState.tag-open;
+                        PlayState.tag-typed = "";
+                        PlayState.tag-typed-changed("");
+                    }
+                }
+                add-row := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 4px;
+                    Icon {
+                        y: (parent.height - 14px) / 2;
+                        source: Icons.add;
+                        size: 14px;
+                        colorize: Theme.text;
+                    }
+                    Text {
+                        text: PlayState.tags.length == 0 ? @tr("Add a tag") : @tr("Tag");
+                        font-size: Theme.font-small;
+                        font-weight: Theme.weight-medium;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
             }
             Rectangle {
                 horizontal-stretch: 1;
+            }
+        }
+        // The tags of the file, each taken off with its ×, a field for a new one, and the tags
+        // that match what is typed with how many files have them.
+        if PlayState.tag-open: Rectangle {
+            border-radius: Theme.radius-control;
+            border-width: 1px;
+            border-color: Theme.divider;
+            background: Theme.bg;
+            height: tag-col.preferred-height;
+            tag-col := VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+                if PlayState.tags.length > 0: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for t in PlayState.tags: Rectangle {
+                        height: 26px;
+                        width: chip-row.preferred-width;
+                        border-radius: 13px;
+                        background: Theme.accent-wash;
+                        chip-row := HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 4px;
+                            spacing: 2px;
+                            Text {
+                                text: "#" + t;
+                                font-size: Theme.font-small;
+                                font-weight: Theme.weight-medium;
+                                color: Theme.accent-ink;
+                                vertical-alignment: center;
+                            }
+                            RoundIconButton {
+                                y: (parent.height - self.height) / 2;
+                                size: 22px;
+                                icon-size: 14px;
+                                icon: Icons.close;
+                                tip: @tr("Remove the tag");
+                                clicked => {
+                                    PlayState.remove-tag(t);
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 32px;
+                    border-radius: Theme.radius-small;
+                    background: Theme.well;
+                    tag-input := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        vertical-alignment: center;
+                        text <=> PlayState.tag-typed;
+                        color: Theme.text;
+                        font-size: Theme.font-body;
+                        single-line: true;
+                        selection-background-color: Theme.selection;
+                        init => {
+                            self.focus();
+                        }
+                        edited => {
+                            PlayState.tag-typed-changed(self.text);
+                        }
+                        accepted => {
+                            if self.text != "" {
+                                PlayState.add-tag(self.text);
+                                PlayState.tag-typed = "";
+                                PlayState.tag-typed-changed("");
+                            }
+                        }
+                        key-pressed(e) => {
+                            if e.text == Key.Escape {
+                                PlayState.tag-open = false;
+                                KeyFocus.focus();
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                    if PlayState.tag-typed == "": Text {
+                        x: 10px;
+                        text: @tr("Type a tag");
+                        color: Theme.text-faint;
+                        font-size: Theme.font-body;
+                        vertical-alignment: center;
+                    }
+                }
+                for s in PlayState.tag-suggestions: Rectangle {
+                    height: 28px;
+                    border-radius: Theme.radius-small;
+                    background: sug-hit.has-hover ? Theme.hover-soft : transparent;
+                    sug-hit := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            PlayState.add-tag(s.name);
+                            PlayState.tag-typed = "";
+                            PlayState.tag-typed-changed("");
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text {
+                            text: "#" + s.name;
+                            font-size: Theme.font-body;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: s.count;
+                            font-size: Theme.font-small;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                if PlayState.tag-typed != "": Rectangle {
+                    height: 28px;
+                    border-radius: Theme.radius-small;
+                    background: new-hit.has-hover ? Theme.hover-soft : transparent;
+                    new-hit := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            PlayState.add-tag(PlayState.tag-typed);
+                            PlayState.tag-typed = "";
+                            PlayState.tag-typed-changed("");
+                        }
+                    }
+                    Text {
+                        x: 8px;
+                        text: @tr("Make “{}” a new tag", PlayState.tag-typed);
+                        font-size: Theme.font-body;
+                        color: Theme.accent-ink;
+                        vertical-alignment: center;
+                    }
+                }
             }
         }
         if !PlayState.memo-editing && PlayState.memo.length == 0: Rectangle {
@@ -424,6 +617,7 @@ component Description inherits Rectangle {
                 mouse-cursor: MouseCursor.text;
                 clicked => {
                     PlayState.memo-editing = true;
+                    PlayState.start-memo();
                 }
             }
             empty := HorizontalLayout {
@@ -551,6 +745,7 @@ component Description inherits Rectangle {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => {
                         PlayState.memo-editing = true;
+                    PlayState.start-memo();
                     }
                 }
             }
@@ -569,11 +764,7 @@ component ChapterView inherits Rectangle {
     hit := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            if PlayState.memo-chapters {
-                PlayState.pick-chapter(root.item.source);
-            } else {
-                PhotoState.panel-pick(root.item.list, root.item.source);
-            }
+            PlayState.pick-chapter(root.item.source);
             KeyFocus.focus();
         }
     }
@@ -699,7 +890,7 @@ component InfoPanel inherits Rectangle {
             }
         }
         if !root.song: chap-box := Rectangle {
-            property <[PanelItem]> rows: PlayState.memo-chapters ? PlayState.chapters : VideoView.chapters;
+            property <[PanelItem]> rows: PlayState.chapters;
             height: min(5, self.rows.length) * 74px;
             flick := Flickable {
                 content-height: chapters.preferred-height;
@@ -1135,7 +1326,7 @@ export component PlayPage inherits Rectangle {
             width: root.narrow ? root.lw : root.rw;
             height: self.preferred-height;
             spacing: 12px;
-            if !PlayState.panel-closed && (root.song || (PlayState.kind == 0 && (VideoView.chapters.length > 0 || PlayState.memo-chapters))): InfoPanel {
+            if !PlayState.panel-closed && (root.song || (PlayState.kind == 0 && PlayState.chapter-count > 0)): InfoPanel {
                 lyrics-height: root.narrow ? 280px : max(200px, min(380px, root.height - 360px));
             }
             UpNextCard { }
