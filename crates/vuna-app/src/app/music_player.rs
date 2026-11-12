@@ -177,8 +177,12 @@ impl App {
 
     /// Stops the music and lets its player go (another window plays music now).
     pub fn music_stop(&mut self) {
-        if let Some(tab) = self.music.tab.take() {
+        // Where a podcast or an audiobook was left is saved while the player is still here
+        // (taken first, it was not, and up to the last few seconds were lost).
+        if self.music.tab.is_some() {
             self.save_position(true);
+        }
+        if let Some(tab) = self.music.tab.take() {
             tab.apply(PlayerCommand::Stop);
             self.graveyard.push((Instant::now(), tab));
         }
