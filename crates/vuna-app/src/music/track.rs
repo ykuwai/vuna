@@ -5,7 +5,9 @@
 
 use std::path::{Path, PathBuf};
 use vuna_audio::Lyrics;
+use vuna_audio::lrclib::{Pick, Search};
 use vuna_audio::mood::Mood;
+use vuna_audio::names::{self, Guess};
 use vuna_core::{AudioRole, AudioStatus, MediaId};
 use vuna_library::Library;
 
@@ -19,6 +21,15 @@ pub enum LyricsSource {
     /// Looked up on the internet (LRCLIB), for a song that has none of its own (see
     /// [`Track::wants_online_lyrics`] and `music::online`).
     Online,
+    /// Picked by the user among LRCLIB's candidates for the file (`music::hunt`), and kept.
+    Picked,
+}
+
+impl LyricsSource {
+    /// Lyrics from LRCLIB, which the user may change for others.
+    pub fn is_lrclib(self) -> bool {
+        matches!(self, LyricsSource::Online | LyricsSource::Picked)
+    }
 }
 
 /// A song's lyrics and where they came from.
@@ -104,6 +115,11 @@ pub struct Track {
     /// (then the view draws the generated picture).
     pub cover_pixels: Option<CoverPixels>,
     pub lyrics: Option<FoundLyrics>,
+    /// The user said none of LRCLIB's candidates is the song ("None of these"): nothing is
+    /// looked up for it any more until they search themselves.
+    pub lyrics_declined: bool,
+    /// What the file's name says the song is (for a search when the tags do not say).
+    pub name_guess: Guess,
     /// The generated picture's look, when there is no cover.
     pub mood: Mood,
 }
@@ -130,17 +146,59 @@ impl Track {
     /// about: one with a title and an artist, not a podcast or an audiobook. The setting is the
     /// caller's (see `music::online::query_for`).
     pub fn wants_online_lyrics(&self) -> bool {
-        self.lyrics.is_none() && !self.spoken && self.title.is_some() && self.artist.is_some()
+        self.lyrics.is_none()
+            && !self.spoken
+            && !self.lyrics_declined
+            && self.named_title().is_some()
+            && self.named_artist().is_some()
+    }
+
+    /// The title from the tags, unless it is a placeholder ("Track 01", "Untitled").
+    fn named_title(&self) -> Option<&str> {
+        self.title.as_deref().filter(|t| !names::is_placeholder(t))
+    }
+
+    /// The artist from the tags, unless it is a placeholder ("Unknown Artist").
+    fn named_artist(&self) -> Option<&str> {
+        self.artist.as_deref().filter(|a| !names::is_placeholder(a))
     }
 
     /// What LRCLIB is asked about this song: its title, artist, album and length, nothing else.
     pub fn lyrics_query(&self) -> Option<vuna_audio::lrclib::Query> {
         vuna_audio::lrclib::Query::new(
-            self.title.as_deref()?,
-            self.artist.as_deref()?,
+            self.named_title()?,
+            self.named_artist()?,
             self.album.as_deref(),
             self.duration,
         )
+    }
+
+    /// The search for candidates made for a song without lyrics, when nothing is known of it
+    /// but what LRCLIB cannot match: by its title and artist when the tags name both (and the
+    /// lookup missed), else by words from the tags and the file's name. `None` for spoken
+    /// audio, a song with lyrics or declined ones, and a name that is not a song's.
+    pub fn auto_search(&self) -> Option<Search> {
+        if self.lyrics.is_some() || self.spoken || self.lyrics_declined {
+            return None;
+        }
+        if let (Some(title), Some(artist)) = (self.named_title(), self.named_artist()) {
+            return Search::fields(title, artist, self.duration);
+        }
+        Search::text(&self.search_words()?, self.duration)
+    }
+
+    /// The words a search for this song starts with: the tags' artist and title where they
+    /// name them, the file name's guess for the rest. `None` when neither names the song.
+    pub fn search_words(&self) -> Option<String> {
+        let (guess_artist, guess_title) = match &self.name_guess {
+            Guess::Song { artist, title } => (artist.as_deref(), Some(title.as_str())),
+            Guess::NotSong => (None, None),
+        };
+        let title = self.named_title().or(guess_title)?;
+        Some(match self.named_artist().or(guess_artist) {
+            Some(artist) => format!("{artist} {title}"),
+            None => title.to_owned(),
+        })
     }
 }
 
@@ -158,6 +216,38 @@ pub fn local_lyrics(path: &Path, embedded: Option<&str>) -> Option<FoundLyrics> 
         source: LyricsSource::Embedded,
         lyrics,
     })
+}
+
+/// The lyrics cache (`<cache>/lyrics`), where online answers and the user's picks are kept.
+pub fn lyrics_cache() -> Option<vuna_audio::lrclib::Cache> {
+    crate::png_cache::dir("lyrics").map(vuna_audio::lrclib::Cache::new)
+}
+
+/// What the user picked for the file whose content is `media`. Blocking (a small file).
+fn picked(media: &MediaId) -> Option<Pick> {
+    lyrics_cache()?.pick(media.as_str())
+}
+
+/// The song's lyrics: its own (`local`), else the ones the user picked among LRCLIB's
+/// candidates (`pick`, read only then); and whether they said none of them is the song.
+pub fn with_pick(
+    local: Option<FoundLyrics>,
+    pick: impl FnOnce() -> Option<Pick>,
+) -> (Option<FoundLyrics>, bool) {
+    if local.is_some() {
+        return (local, false);
+    }
+    match pick() {
+        Some(Pick::Chosen(c)) => (
+            Some(FoundLyrics {
+                source: LyricsSource::Picked,
+                lyrics: c.lyrics,
+            }),
+            false,
+        ),
+        Some(Pick::Declined) => (None, true),
+        None => (None, false),
+    }
 }
 
 /// What the tags of the song at `path` say, from the library's scan when it has one, else read
@@ -223,8 +313,17 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
         year,
         spoken,
     );
+    let (lyrics, lyrics_declined) = with_pick(local_lyrics(path, lyrics_text.as_deref()), || {
+        media.and_then(picked)
+    });
+    let name_guess = path
+        .file_name()
+        .map(|n| names::from_file_name(&n.to_string_lossy()))
+        .unwrap_or(Guess::NotSong);
     Track {
-        lyrics: local_lyrics(path, lyrics_text.as_deref()),
+        lyrics,
+        lyrics_declined,
+        name_guess,
         title,
         artist,
         album,
@@ -276,6 +375,48 @@ mod tests {
         std::fs::remove_file(tmp.path().join("song.lrc")).unwrap();
         assert_eq!(local_lyrics(&song, None), None);
         assert_eq!(local_lyrics(&song, Some("  \n ")), None);
+    }
+
+    /// The candidate the user picked is the song's lyrics at the next open (read back from the
+    /// cache, by the file's fingerprint), unless the file has its own; "None of these" stops
+    /// the lookups.
+    #[test]
+    fn a_pick_is_kept_for_the_file_and_used_at_the_next_open() {
+        use vuna_audio::lrclib::{Cache, Candidate};
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::new(tmp.path());
+        let media = "v1:2a:00000000000000000000000000000001";
+        let chosen = Candidate {
+            id: 42,
+            track: "Yellow".to_owned(),
+            artist: "Coldplay".to_owned(),
+            album: String::new(),
+            duration: Some(269.0),
+            lyrics: vuna_audio::lrc::parse("[00:01.00]Look at the stars"),
+        };
+        cache
+            .keep_pick(media, &Pick::Chosen(chosen), std::time::SystemTime::now())
+            .unwrap();
+        // The next run: another cache over the same folder.
+        let (lyrics, declined) = with_pick(None, || Cache::new(tmp.path()).pick(media));
+        let lyrics = lyrics.expect("picked");
+        assert_eq!(lyrics.source, LyricsSource::Picked);
+        assert!(lyrics.source.is_lrclib());
+        assert_eq!(
+            lyrics.lyrics.synced,
+            Some(vec![(1.0, "Look at the stars".to_owned())])
+        );
+        assert!(!declined);
+        // Its own lyrics come first, and the pick is not even read.
+        let own = local_lyrics(Path::new("/nowhere/x.mp3"), Some("Mine")).unwrap();
+        let (lyrics, _) = with_pick(Some(own), || panic!("not read"));
+        assert_eq!(lyrics.unwrap().source, LyricsSource::Embedded);
+        // "None of these".
+        cache
+            .keep_pick(media, &Pick::Declined, std::time::SystemTime::now())
+            .unwrap();
+        assert_eq!(with_pick(None, || cache.pick(media)), (None, true));
+        assert_eq!(with_pick(None, || None), (None, false));
     }
 
     /// The folder's cover is decoded on the worker, shrunk for the view, with its light.

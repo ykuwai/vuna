@@ -195,8 +195,6 @@ pub fn is_placeholder(tag: &str) -> bool {
         "unknown title",
         "unknown album",
         "various artists",
-        "artist",
-        "title",
         "no title",
         "untitled",
         "不明",

@@ -7,11 +7,13 @@
 //! lrclib.net (8 s at most, waiting out a rate limit), and hands lyrics found to the window that
 //! asked, which puts them into the tab if it still plays that song ([`applies`]).
 //!
-//! What is sent is the song's title, artist, album and length, with vuna's name and version as
-//! the User-Agent, and nothing else. With the setting off nothing is asked: no ask is made, one
-//! made before the switch is dropped by the worker, and lyrics found just before it are not
-//! shown. While a rate limit is waited out the asks wait in the queue (the latest of each tab,
-//! [`QUEUE_MAX`] at most) and go out after it.
+//! What a lookup sends is the song's title, artist, album and length, with vuna's name and
+//! version as the User-Agent, and nothing else. The same worker also searches for candidates
+//! (`music::hunt`): by the tags' title and artist, or by words taken from the file's name or
+//! typed by the user; what it finds is only offered, never applied by itself. With the setting
+//! off nothing is asked: no ask is made, one made before the switch is dropped by the worker,
+//! and lyrics found just before it are not shown. While a rate limit is waited out the asks
+//! wait in the queue (the latest of each tab, [`QUEUE_MAX`] at most) and go out after it.
 
 use super::track::{FoundLyrics, LyricsSource, Track};
 use crate::sync::MutexExt as _;
@@ -21,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use vuna_audio::Lyrics;
-use vuna_audio::lrclib::{Cache, Fetch, Lrclib, Outcome, Query, Reply};
+use vuna_audio::lrclib::{Candidate, Fetch, Lrclib, Outcome, Query, Reply, Search};
 use vuna_core::TabId;
 
 /// Who is asking: the app and its version, and where it lives. No user or machine in it.
@@ -76,31 +78,62 @@ pub fn query_for(track: &Track, enabled: bool) -> Option<Query> {
 
 /// Lyrics found for the song a tab was playing.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Done {
+pub struct Found {
     pub tab: TabId,
     pub path: PathBuf,
     pub query: Query,
     pub lyrics: Lyrics,
 }
 
-/// Lyrics found, waiting for the window's next sync.
+/// What a search found for the song a tab was playing: the candidates, best first, or `None`
+/// when no answer came (offline, an error).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidates {
+    pub tab: TabId,
+    pub path: PathBuf,
+    pub search: Search,
+    pub found: Option<Vec<Candidate>>,
+}
+
+/// An answer, for the window's next sync.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Done {
+    Lyrics(Found),
+    Candidates(Candidates),
+}
+
+/// Answers waiting for the window's next sync.
 pub type Sink = Arc<Mutex<Vec<Done>>>;
 
 /// Whether `done` is still for the tab: it shows the same file (`path`), no newer open is going
-/// on (`opening`), the song still has no lyrics and is still the one asked about.
-pub fn applies(path: Option<&Path>, opening: bool, audio: Option<&Track>, done: &Done) -> bool {
+/// on (`opening`), the song still has no lyrics (nor were they declined) and is still the one
+/// asked about.
+pub fn applies(path: Option<&Path>, opening: bool, audio: Option<&Track>, done: &Found) -> bool {
     path == Some(done.path.as_path())
         && !opening
-        && audio
-            .is_some_and(|t| t.lyrics.is_none() && t.lyrics_query().as_ref() == Some(&done.query))
+        && audio.is_some_and(|t| {
+            t.lyrics.is_none()
+                && !t.lyrics_declined
+                && t.lyrics_query().as_ref() == Some(&done.query)
+        })
 }
 
 /// Puts `done` into the song `audio` (see [`applies`] first).
-pub fn put(audio: &mut Track, done: Done) {
+pub fn put(audio: &mut Track, done: Found) {
     audio.lyrics = Some(FoundLyrics {
         source: LyricsSource::Online,
         lyrics: done.lyrics,
     });
+}
+
+/// What is asked.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ask {
+    /// The lyrics of a tagged song (`/api/get`), applied when found.
+    Get(Query),
+    /// Candidates (`/api/search`). `get`, for a tagged song, is looked up first (the cache
+    /// answers when it was asked at the open): lyrics found there are applied, as a lookup's.
+    Search { get: Option<Query>, search: Search },
 }
 
 /// One ask: the song, the tab and file it is for, where the answer goes and how to wake the
@@ -108,7 +141,7 @@ pub fn put(audio: &mut Track, done: Done) {
 pub struct Job {
     pub tab: TabId,
     pub path: PathBuf,
-    pub query: Query,
+    pub ask: Ask,
     pub sink: Sink,
     pub wake: Box<dyn Fn() + Send>,
 }
@@ -195,23 +228,48 @@ fn run<F: Fetch>(client: &mut Lrclib<F>, job: &Job, enabled: &dyn Fn() -> bool) 
     if !enabled() {
         return Step::Nothing;
     }
-    let now = Instant::now();
-    match client.lookup_while(&job.query, now, SystemTime::now(), enabled) {
-        Outcome::Found(lyrics) => Step::Found(Done {
-            tab: job.tab,
-            path: job.path.clone(),
-            query: job.query.clone(),
-            lyrics,
-        }),
-        Outcome::Later if client.blocked_until(Instant::now()).is_some() => Step::Retry,
-        Outcome::None | Outcome::Later => Step::Nothing,
+    let (get, search) = match &job.ask {
+        Ask::Get(query) => (Some(query), None),
+        Ask::Search { get, search } => (get.as_ref(), Some(search)),
+    };
+    let limited = |client: &Lrclib<F>| client.blocked_until(Instant::now()).is_some();
+    if let Some(query) = get {
+        match client.lookup_while(query, Instant::now(), SystemTime::now(), enabled) {
+            Outcome::Found(lyrics) => {
+                return Step::Found(Done::Lyrics(Found {
+                    tab: job.tab,
+                    path: job.path.clone(),
+                    query: query.clone(),
+                    lyrics,
+                }));
+            }
+            Outcome::Later if limited(client) => return Step::Retry,
+            Outcome::None | Outcome::Later => {}
+        }
     }
+    let Some(search) = search else {
+        return Step::Nothing;
+    };
+    if !enabled() {
+        return Step::Nothing;
+    }
+    let found = client.search_while(search, Instant::now(), SystemTime::now(), enabled);
+    if found.is_none() && limited(client) {
+        return Step::Retry;
+    }
+    Step::Found(Done::Candidates(Candidates {
+        tab: job.tab,
+        path: job.path.clone(),
+        search: search.clone(),
+        found,
+    }))
 }
 
 static QUEUE: OnceLock<Arc<Queue>> = OnceLock::new();
 
-/// Asks for the lyrics of `job`'s song, off the UI thread. Lyrics found go into `job.sink` and
-/// `job.wake` is called; nothing comes back when there are none.
+/// Asks for the lyrics of `job`'s song, or searches for candidates, off the UI thread. Lyrics
+/// or candidates found go into `job.sink` and `job.wake` is called; nothing comes back from a
+/// lookup that found none.
 pub fn submit(job: Job) {
     if !enabled() {
         return;
@@ -220,7 +278,7 @@ pub fn submit(job: Job) {
         let queue = Arc::new(Queue::default());
         let q = queue.clone();
         crate::spawn::named("vuna-lyrics", move || {
-            let cache = crate::png_cache::dir("lyrics").map(Cache::new);
+            let cache = super::track::lyrics_cache();
             let mut client = Lrclib::new(Http::new(), cache);
             loop {
                 let job = q.pop(client.blocked_until(Instant::now()));
@@ -293,20 +351,33 @@ mod tests {
     use std::cell::RefCell;
     use vuna_audio::mood::Mood;
 
-    /// Counts the requests; every one is a song LRCLIB knows, or (`limited`) a rate limit.
+    /// Counts the requests; every one is a song LRCLIB knows (a lookup, or a search finding
+    /// it), or (`limited`) a rate limit; `missing`: lookups find nothing.
     #[derive(Default)]
     struct Fake {
         asked: RefCell<Vec<String>>,
         limited: bool,
+        missing: bool,
     }
 
     impl Fetch for Fake {
         fn get(&self, url: &str) -> Result<Reply, String> {
             self.asked.borrow_mut().push(url.to_owned());
+            let search = url.contains("/api/search");
+            let body = if search {
+                r#"[{"id":9,"trackName":"Song","artistName":"Artist","duration":201,
+                    "syncedLyrics":"[00:01.00]Found"}]"#
+            } else {
+                r#"{"syncedLyrics":"[00:01.00]Hello"}"#
+            };
             Ok(Reply {
-                status: if self.limited { 429 } else { 200 },
+                status: match () {
+                    _ if self.limited => 429,
+                    _ if self.missing && !search => 404,
+                    _ => 200,
+                },
                 retry_after: None,
-                body: r#"{"syncedLyrics":"[00:01.00]Hello"}"#.to_owned(),
+                body: body.to_owned(),
             })
         }
     }
@@ -322,15 +393,21 @@ mod tests {
             cover: None,
             cover_pixels: None,
             lyrics: None,
+            lyrics_declined: false,
+            name_guess: vuna_audio::names::from_file_name("song.mp3"),
             mood: Mood::from_tags("Song", "Artist", "Album", "", None, false),
         }
     }
 
     fn job(tab: TabId, sink: &Sink) -> Job {
+        with(tab, sink, Ask::Get(song().lyrics_query().unwrap()))
+    }
+
+    fn with(tab: TabId, sink: &Sink, ask: Ask) -> Job {
         Job {
             tab,
             path: PathBuf::from("/music/song.mp3"),
-            query: song().lyrics_query().unwrap(),
+            ask,
             sink: sink.clone(),
             wake: Box::new(|| {}),
         }
@@ -373,7 +450,7 @@ mod tests {
         assert_eq!(run(&mut client, &job(1, &sink), &|| false), Step::Nothing);
         assert!(client.fetch().asked.borrow().is_empty());
         // On, the same ask is sent and answered.
-        let Step::Found(done) = run(&mut client, &job(1, &sink), &|| true) else {
+        let Step::Found(Done::Lyrics(done)) = run(&mut client, &job(1, &sink), &|| true) else {
             panic!("found");
         };
         assert_eq!(done.lyrics.synced, Some(vec![(1.0, "Hello".to_owned())]));
@@ -438,7 +515,7 @@ mod tests {
     #[test]
     fn lyrics_for_a_song_no_longer_playing_are_dropped() {
         let path = PathBuf::from("/music/song.mp3");
-        let done = Done {
+        let done = Found {
             tab: 1,
             path: path.clone(),
             query: song().lyrics_query().unwrap(),
@@ -465,5 +542,91 @@ mod tests {
         put(&mut has, done.clone());
         assert_eq!(has.lyrics.as_ref().unwrap().source, LyricsSource::Online);
         assert!(!applies(Some(&path), false, Some(&has), &done));
+        // The user declined LRCLIB's lyrics for it meanwhile.
+        let mut declined = song();
+        declined.lyrics_declined = true;
+        assert!(!applies(Some(&path), false, Some(&declined), &done));
+    }
+
+    fn search(words: &str) -> Search {
+        Search::text(words, Some(201.0)).unwrap()
+    }
+
+    #[test]
+    fn a_search_brings_candidates_and_applies_nothing() {
+        let sink = Sink::default();
+        let mut client = Lrclib::new(Fake::default(), None);
+        let ask = Ask::Search {
+            get: None,
+            search: search("Artist Song"),
+        };
+        let Step::Found(Done::Candidates(c)) = run(&mut client, &with(1, &sink, ask), &|| true)
+        else {
+            panic!("candidates");
+        };
+        let found = c.found.expect("answered");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, 9);
+        assert_eq!(c.search, search("Artist Song"));
+        assert_eq!(client.fetch().asked.borrow().len(), 1);
+        assert!(client.fetch().asked.borrow()[0].contains("/api/search?q=Artist%20Song"));
+    }
+
+    #[test]
+    fn a_tagged_song_is_looked_up_before_it_is_searched() {
+        let sink = Sink::default();
+        let ask = || Ask::Search {
+            get: song().lyrics_query(),
+            search: song().auto_search().unwrap(),
+        };
+        // Found by the lookup: applied as a lookup's, no search.
+        let mut client = Lrclib::new(Fake::default(), None);
+        let step = run(&mut client, &with(1, &sink, ask()), &|| true);
+        assert!(matches!(step, Step::Found(Done::Lyrics(_))), "{step:?}");
+        assert_eq!(client.fetch().asked.borrow().len(), 1);
+        // Missed (with the album and length, then without): candidates.
+        let fake = Fake {
+            missing: true,
+            ..Fake::default()
+        };
+        let mut client = Lrclib::new(fake, None);
+        let step = run(&mut client, &with(1, &sink, ask()), &|| true);
+        assert!(matches!(step, Step::Found(Done::Candidates(_))), "{step:?}");
+        let asked = client.fetch().asked.borrow().clone();
+        assert_eq!(asked.len(), 3, "{asked:?}");
+        assert!(asked[2].contains("/api/search?track_name=Song&artist_name=Artist"));
+    }
+
+    #[test]
+    fn with_the_setting_off_no_search_is_sent() {
+        let sink = Sink::default();
+        let mut client = Lrclib::new(Fake::default(), None);
+        let ask = Ask::Search {
+            get: song().lyrics_query(),
+            search: search("Artist Song"),
+        };
+        assert_eq!(
+            run(&mut client, &with(1, &sink, ask), &|| false),
+            Step::Nothing
+        );
+        assert!(client.fetch().asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_search_stopped_by_a_rate_limit_waits() {
+        let sink = Sink::default();
+        let fake = Fake {
+            limited: true,
+            ..Fake::default()
+        };
+        let mut client = Lrclib::new(fake, None);
+        let ask = Ask::Search {
+            get: None,
+            search: search("Artist Song"),
+        };
+        assert_eq!(
+            run(&mut client, &with(1, &sink, ask), &|| true),
+            Step::Retry
+        );
     }
 }

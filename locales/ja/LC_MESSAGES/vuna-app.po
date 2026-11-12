@@ -7576,10 +7576,6 @@ msgctxt "Preferences"
 msgid "Online lyrics (LRCLIB)"
 msgstr "オンラインの歌詞 (LRCLIB)"
 
-msgctxt "Preferences"
-msgid "For a song without lyrics of its own, sends its title, artist, album and length to lrclib.net to look them up."
-msgstr "歌詞のない曲は、曲名・アーティスト・アルバム・長さを lrclib.net に送って歌詞を探します。"
-
 msgctxt "AlbumMissing"
 msgid "This album is no longer in your library"
 msgstr "このアルバムはライブラリにありません"
@@ -7703,3 +7699,55 @@ msgstr "動画と音声"
 msgctxt "FolderPage"
 msgid "Videos, photos and audio"
 msgstr "動画、写真、音声"
+
+msgctxt "CandidateRow"
+msgid "Synced"
+msgstr "同期"
+
+msgctxt "HuntField"
+msgid "Title and artist"
+msgstr "曲名とアーティスト"
+
+msgctxt "LyricsHunt"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "LyricsHunt"
+msgid "Could not search. Try again later."
+msgstr "検索できませんでした。しばらくしてからもう一度お試しください。"
+
+msgctxt "LyricsHunt"
+msgid "Lyrics candidates"
+msgstr "歌詞の候補"
+
+msgctxt "LyricsHunt"
+msgid "None of these"
+msgstr "どれも違う"
+
+msgctxt "LyricsHunt"
+msgid "Nothing found. Try other words."
+msgstr "見つかりませんでした。別の言葉で検索してください。"
+
+msgctxt "LyricsHunt"
+msgid "Search"
+msgstr "検索"
+
+msgctxt "LyricsHunt"
+msgid "Searching LRCLIB…"
+msgstr "LRCLIB を検索中…"
+
+msgctxt "LyricsHunt"
+msgid "Type a title and an artist to search LRCLIB."
+msgstr "曲名とアーティストを入力して LRCLIB を検索します。"
+
+msgctxt "LyricsPanel"
+msgid "Change lyrics"
+msgstr "別の歌詞を探す"
+
+msgctxt "LyricsPanel"
+msgid "Search lyrics…"
+msgstr "歌詞を検索…"
+
+msgctxt "Preferences"
+msgid "For a song without lyrics of its own, sends its title, artist, album and length to lrclib.net to look them up. A song without an artist or a title is searched for with words from its file name, and the lyrics found are offered to choose from."
+msgstr "歌詞のない曲は、曲名・アーティスト・アルバム・長さを lrclib.net に送って歌詞を探します。アーティストや曲名のない曲は、ファイル名から取った言葉で検索し、見つかった歌詞を候補として選べるようにします。"
