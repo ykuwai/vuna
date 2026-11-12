@@ -134,6 +134,9 @@ export global Icons {
     // The Music page (sidebar entry, tab, palette), and a song without a picture.
     out property <image> music-note: @image-url("../../../assets/icons/music-note-fill.svg");
     out property <image> music-note-outline: @image-url("../../../assets/icons/music-note.svg");
+    // Spoken audio (a podcast, an audiobook) without a picture: a voice, beside the note of
+    // music. Drawn for vuna in the Material style (one colour, the 960 grid).
+    out property <image> voice: @image-url("../../../assets/icons/record-voice-over-fill.svg");
     // The duplicates page (D-069); filled while it is the current page.
     out property <image> duplicates: @image-url("../../../assets/icons/difference.svg");
     out property <image> duplicates-fill: @image-url("../../../assets/icons/difference-fill.svg");
@@ -226,6 +229,16 @@ export global KindIcon {
         if kind == 11 { return Icons.edit-video; }
         if kind == 12 { return Icons.music-note; }
         return Icons.search;
+    }
+}
+
+// The icon of a card or row of the folder pages by its kind (RecentItem.kind): 0 a video, 1 a
+// photo, 2 audio (a note for music, a voice for spoken audio).
+export global ItemIcon {
+    public pure function of(kind: int, spoken: bool) -> image {
+        if kind == 1 { return Icons.image; }
+        if kind == 2 { return spoken ? Icons.voice : Icons.music-note; }
+        return Icons.movie;
     }
 }
 

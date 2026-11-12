@@ -222,7 +222,7 @@ impl App {
         let Some(kinds) = u8::try_from(bits).ok().and_then(MediaKinds::from_bits) else {
             return;
         };
-        if self.active_media_kinds() == kinds {
+        if self.active_media_kinds().visual() == kinds {
             return;
         }
         // The favorites page keeps its own choice, on its tab (D-157).

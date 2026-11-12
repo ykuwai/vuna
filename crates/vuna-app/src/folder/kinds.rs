@@ -14,8 +14,9 @@ pub enum MediaKind {
     /// A still picture. `MediaKind::of` only goes by the name.
     Image,
     /// Music or spoken audio. A scope of its own: it is never in [`MediaKinds::ALL_VISUAL`], so
-    /// the folder pages, search, the duplicates, the watcher and Home do not list it. Only the
-    /// music side asks for it, with [`MediaKinds::AUDIO`].
+    /// search, the duplicates, the watcher and Home do not list it. The music side asks for it
+    /// with [`MediaKinds::AUDIO`], and a folder page lists it beside its videos and photos (see
+    /// [`MediaKinds::shown_in`]).
     Audio,
     /// Stands in for a further kind in tests.
     #[cfg(test)]
@@ -109,9 +110,7 @@ impl MediaKinds {
     pub const NONE: MediaKinds = MediaKinds(0);
     pub const VIDEO: MediaKinds = MediaKinds(1);
     pub const IMAGE: MediaKinds = MediaKinds(2);
-    /// Music and spoken audio, the scope of the music side (D-083). Only the tests ask for it
-    /// so far.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Music and spoken audio, the scope of the music side (D-083), which folder pages list too.
     pub const AUDIO: MediaKinds = MediaKinds(4);
     /// What the "all media" view shows: video and photos, but not music, which is a scope of
     /// its own (D-083).
@@ -144,6 +143,32 @@ impl MediaKinds {
         self.overlaps(MediaKinds::VIDEO)
     }
 
+    /// Songs or spoken audio are in the set.
+    pub fn has_audio(self) -> bool {
+        self.overlaps(MediaKinds::AUDIO)
+    }
+
+    /// The videos and photos of the set: what the kinds chips are about.
+    pub fn visual(self) -> MediaKinds {
+        MediaKinds(self.0 & MediaKinds::ALL_VISUAL.0)
+    }
+
+    /// Whether a folder page lists the audio files of a folder that holds `present`, for the
+    /// chip choice `self`: always, except where the chips are offered (the folder holds videos
+    /// and photos) and one of the two was picked, which means "only these".
+    pub fn lists_audio(self, present: MediaKinds) -> bool {
+        present.visual() != MediaKinds::ALL_VISUAL || self.visual() == MediaKinds::ALL_VISUAL
+    }
+
+    /// `self` (what the chips make of a folder) with the folder's audio when it is listed.
+    fn with_audio(self, chip: MediaKinds, present: MediaKinds) -> MediaKinds {
+        if present.has_audio() && chip.lists_audio(present) {
+            self.union(MediaKinds::AUDIO)
+        } else {
+            self
+        }
+    }
+
     /// The set as a number, for the settings file (1 videos, 2 photos, 3 both).
     pub fn bits(self) -> u8 {
         self.0
@@ -158,15 +183,18 @@ impl MediaKinds {
     }
 
     /// What a folder page shows, given the chip choice `self` and the kinds the folder holds
-    /// directly (`present`). A folder that holds only one kind shows that kind whatever the
-    /// chip says, so a stored choice never empties it; a mixed folder (and one with nothing of
-    /// either kind) follows the chip.
+    /// directly (`present`). A folder that holds only one kind of videos and photos shows that
+    /// kind whatever the chip says, so a stored choice never empties it; a mixed folder (and one
+    /// with neither) follows the chip. The folder's audio files are shown beside them, unless
+    /// the chips are offered and one kind was picked (see [`MediaKinds::lists_audio`]).
     pub fn shown_in(self, present: MediaKinds) -> MediaKinds {
-        if present == MediaKinds::VIDEO || present == MediaKinds::IMAGE {
-            present
+        let visual = present.visual();
+        let shown = if visual == MediaKinds::VIDEO || visual == MediaKinds::IMAGE {
+            visual
         } else {
             self
-        }
+        };
+        shown.with_audio(self, present)
     }
 
     /// What a folder page shows, given the chip choice `self` and the kinds the folder holds
@@ -177,16 +205,26 @@ impl MediaKinds {
     pub fn effective(self, present: MediaKinds, complete: bool) -> MediaKinds {
         if complete {
             self.shown_in(present)
-        } else if present.is_empty() || self.overlaps(present) {
-            self
+        } else if present.visual().is_empty() || self.overlaps(present) {
+            self.with_audio(self, present)
         } else {
-            MediaKinds::ALL_VISUAL
+            MediaKinds::ALL_VISUAL.with_audio(self, present)
         }
     }
 
     /// The kinds of `self` that are not in `other`.
     pub fn without(self, other: MediaKinds) -> MediaKinds {
         MediaKinds(self.0 & !other.0)
+    }
+
+    /// The set made of the kinds that have a non-zero count, and audio when `audio` is.
+    pub fn from_census(videos: usize, photos: usize, audio: usize) -> MediaKinds {
+        let kinds = MediaKinds::from_counts(videos, photos);
+        if audio > 0 {
+            kinds.union(MediaKinds::AUDIO)
+        } else {
+            kinds
+        }
     }
 
     /// The set made of the kinds that have a non-zero count.
@@ -281,6 +319,40 @@ mod tests {
         assert_eq!(all.effective(v, false), all);
         assert_eq!(i.effective(none, false), i);
         assert_eq!(i.effective(all, false), i);
+    }
+
+    #[test]
+    fn a_folder_page_lists_its_audio_unless_one_visual_kind_was_picked() {
+        let (v, i, all, a) = (
+            MediaKinds::VIDEO,
+            MediaKinds::IMAGE,
+            MediaKinds::ALL_VISUAL,
+            MediaKinds::AUDIO,
+        );
+        for chip in [v, i, all] {
+            // Only songs: the songs, whatever the chip (the chips are not offered).
+            assert!(chip.shown_in(a).has_audio(), "{chip:?}");
+            assert_eq!(chip.shown_in(a).visual(), chip, "{chip:?}");
+            // Videos and songs, photos and songs: that kind and the songs.
+            assert_eq!(chip.shown_in(v.union(a)), v.union(a), "{chip:?}");
+            assert_eq!(chip.shown_in(i.union(a)), i.union(a), "{chip:?}");
+            // No songs: as before.
+            assert!(!chip.shown_in(all).has_audio());
+            assert!(!chip.shown_in(v).has_audio());
+        }
+        // All three: the chips decide, and a picked kind means only that kind.
+        let every = all.union(a);
+        assert_eq!(all.shown_in(every), every);
+        assert_eq!(v.shown_in(every), v);
+        assert_eq!(i.shown_in(every), i);
+        // A partial census keeps the same rule.
+        assert_eq!(v.effective(a, false), v.union(a));
+        assert_eq!(i.effective(v.union(a), false), all.union(a));
+        assert_eq!(v.effective(every, false), v);
+        assert_eq!(all.effective(every, false), every);
+        assert_eq!(MediaKinds::from_census(0, 0, 3), a);
+        assert_eq!(MediaKinds::from_census(1, 1, 1), every);
+        assert_eq!(every.visual(), all);
     }
 
     #[test]

@@ -81,9 +81,10 @@ pub(super) fn stream(
         super::notify::tick(s.ui);
         true
     };
+    // Songs too: a folder page lists them beside the videos and photos (D-083).
     let outcome = flat::walk(
         s.dir,
-        MediaKinds::ALL_VISUAL,
+        MediaKinds::ALL_VISUAL.union(MediaKinds::AUDIO),
         &limits,
         || latest() && !gone.get(),
         |found| {

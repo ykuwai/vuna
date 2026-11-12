@@ -80,6 +80,7 @@ impl<'a> FlatPage<'a> {
             .fold(self.real_root.clone(), |dir, name| dir.join(name));
         let mut photos: Vec<(PhotoFile, &super::flat::FlatFile)> = Vec::new();
         let mut videos: Vec<&super::flat::FlatFile> = Vec::new();
+        let mut audio: Vec<&super::flat::FlatFile> = Vec::new();
         for f in &found.files {
             match f.kind {
                 super::MediaKind::Image => photos.push((
@@ -90,8 +91,7 @@ impl<'a> FlatPage<'a> {
                     },
                     f,
                 )),
-                // Audio is not listed on a folder page (D-083); `want` keeps it out already.
-                super::MediaKind::Audio => {}
+                super::MediaKind::Audio => audio.push(f),
                 _ => videos.push(f),
             }
         }
@@ -140,7 +140,23 @@ impl<'a> FlatPage<'a> {
                 },
             });
         }
-        // Videos and photos of the folder in one name order, as a plain folder page has them.
+        // The songs, with what the music scan knows of them (one more query for the folder).
+        let paths: Vec<PathBuf> = audio.iter().map(|f| f.path.clone()).collect();
+        let cards = crate::music::cards::entries(self.lib, &found.dir, &real_dir, &paths);
+        for (f, mut entry) in audio.into_iter().zip(cards) {
+            self.present = self.present.union(MediaKinds::AUDIO);
+            entry.folder = found.rel.clone();
+            self.rows.push(Row {
+                keys: Keys {
+                    size: f.size,
+                    mtime_ns: f.mtime_ns,
+                    taken: None,
+                    duration: entry.duration,
+                },
+                entry,
+            });
+        }
+        // Every kind of the folder in one name order, as a plain folder page has them.
         let from = self.rows.len() - found.files.len();
         self.rows[from..].sort_by(|a, b| {
             let (x, y) = (file_name(&a.entry.path), file_name(&b.entry.path));
@@ -195,6 +211,7 @@ fn kind_bit(kind: EntryKind) -> MediaKinds {
     match kind {
         EntryKind::Video => MediaKinds::VIDEO,
         EntryKind::Photo => MediaKinds::IMAGE,
+        EntryKind::Audio => MediaKinds::AUDIO,
     }
 }
 

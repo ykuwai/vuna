@@ -2758,8 +2758,8 @@ msgid "No photos in this folder"
 msgstr "このフォルダに写真はありません"
 
 msgctxt "FolderPage"
-msgid "No videos or photos in this folder"
-msgstr "このフォルダに動画も写真もありません"
+msgid "No videos, photos or audio in this folder"
+msgstr "このフォルダに動画も写真も音声もありません"
 
 msgctxt "Strings"
 msgid "photos"
@@ -7683,3 +7683,7 @@ msgstr "次に再生から外す"
 msgctxt "Strings"
 msgid "Added to Up next"
 msgstr "次に再生に追加しました"
+
+msgctxt "Strings"
+msgid "audio files"
+msgstr "件の音声"

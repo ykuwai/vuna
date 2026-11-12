@@ -99,6 +99,7 @@ struct Cached {
     /// Files of each kind in the whole subtree; only meaningful when `complete`.
     videos: usize,
     photos: usize,
+    audio: usize,
 }
 
 /// What a whole-subtree census of a folder found (see [`Scanner::census_below`]).
@@ -106,9 +107,10 @@ struct Cached {
 pub struct Below {
     /// The kinds seen, in the folder itself and anywhere below it, as far as the search got.
     pub kinds: MediaKinds,
-    /// Videos and photos in the whole subtree. Exact only when `complete`.
+    /// Videos, photos and audio files in the whole subtree. Exact only when `complete`.
     pub videos: usize,
     pub photos: usize,
+    pub audio: usize,
     /// The whole subtree was seen: the kinds not in `kinds` are absent and the counts are exact.
     /// Otherwise a bound ran out (or the folder cannot be read) and the answer is partial.
     pub complete: bool,
@@ -121,6 +123,7 @@ struct Seen {
     complete: bool,
     videos: usize,
     photos: usize,
+    audio: usize,
 }
 
 /// What the videos in the whole subtree of a folder add up to (see [`Scanner::totals_below`]).
@@ -421,6 +424,7 @@ impl Scanner {
                     complete: seen.complete,
                     videos: seen.videos,
                     photos: seen.photos,
+                    audio: seen.audio,
                 },
             );
         }
@@ -446,6 +450,7 @@ impl Scanner {
             kinds: seen.found,
             videos: seen.videos,
             photos: seen.photos,
+            audio: seen.audio,
             complete: seen.complete,
         };
         self.remember(dir, modified, seen);
@@ -453,8 +458,8 @@ impl Scanner {
     }
 
     /// Which kinds lie in `dir` or below it, for a page that only needs to know which chips to
-    /// offer: the search stops as soon as both kinds are found, and says so as complete (nothing
-    /// more can be learned). Otherwise the answer is that of [`Scanner::census_below`].
+    /// offer: the search stops as soon as videos and photos are found, and says so as complete
+    /// (nothing more can be learned about the chips; audio may then be missing from the answer). Otherwise the answer is that of [`Scanner::census_below`].
     pub fn kinds_below(&self, dir: &Path, deadline: Instant) -> (MediaKinds, bool) {
         if !scan_allowed(dir) {
             return (MediaKinds::NONE, false);
@@ -469,7 +474,7 @@ impl Scanner {
         let seen = self.search(dir, MediaKinds::NONE, deadline, true);
         let answer = (
             seen.found,
-            seen.complete || seen.found == MediaKinds::ALL_VISUAL,
+            seen.complete || seen.found.visual() == MediaKinds::ALL_VISUAL,
         );
         self.remember(dir, modified, seen);
         answer
@@ -482,7 +487,7 @@ impl Scanner {
         if c.modified != modified || c.at.elapsed() >= self.limits.ttl {
             return None;
         }
-        (c.complete || c.found == MediaKinds::ALL_VISUAL).then_some((c.found, true))
+        (c.complete || c.found.visual() == MediaKinds::ALL_VISUAL).then_some((c.found, true))
     }
 
     fn cached_census(&self, dir: &Path, modified: SystemTime) -> Option<Below> {
@@ -495,6 +500,7 @@ impl Scanner {
             kinds: c.found,
             videos: c.videos,
             photos: c.photos,
+            audio: c.audio,
             complete: true,
         })
     }
@@ -535,6 +541,7 @@ impl Scanner {
             complete: true,
             videos: 0,
             photos: 0,
+            audio: 0,
         };
         let mut unexplored = false;
         while let Some((dir, depth)) = queue.pop_front() {
@@ -563,20 +570,20 @@ impl Scanner {
                     continue;
                 };
                 if kind.is_file() {
-                    // Audio is a scope of its own (D-083): a folder of songs counts as a folder
-                    // without media here, as it did before audio was a kind.
-                    if let Some(k) = MediaKind::of(&entry.path()).filter(|k| *k != MediaKind::Audio)
-                    {
+                    // Audio is a scope of its own (D-083): a folder of songs is a folder with
+                    // media only for a search that asks for audio (a folder page's tiles), and
+                    // a folder without media for the others (the sidebar, the photos scope).
+                    if let Some(k) = MediaKind::of(&entry.path()) {
                         seen.found = seen.found.union(MediaKinds::of(k));
                         match k {
                             MediaKind::Video => seen.videos += 1,
                             MediaKind::Image => seen.photos += 1,
-                            MediaKind::Audio => {}
+                            MediaKind::Audio => seen.audio += 1,
                             #[cfg(test)]
                             MediaKind::Probe => {}
                         }
                         if kinds.overlaps(seen.found)
-                            || (early && seen.found == MediaKinds::ALL_VISUAL)
+                            || (early && seen.found.visual() == MediaKinds::ALL_VISUAL)
                         {
                             return Seen {
                                 answer: Media::Yes,
@@ -640,7 +647,7 @@ impl Scanner {
     /// media of the other kind (a folder with nothing at all, or one not yet known, does not
     /// count). Zero when `kinds` is everything.
     pub fn hidden_by_kinds(&self, dir: &Path, kinds: MediaKinds, deadline: Instant) -> usize {
-        if kinds == MediaKinds::ALL_VISUAL || kinds.is_empty() {
+        if kinds.visual() == MediaKinds::ALL_VISUAL || kinds.is_empty() {
             return 0;
         }
         subfolders(dir)
@@ -1172,9 +1179,10 @@ mod tests {
     }
 
     #[test]
-    fn songs_change_nothing_on_the_folder_pages() {
-        // The same card with music and podcasts put in (D-083): a folder of songs only is a
-        // folder without media, and songs beside videos and photos count for nothing.
+    fn songs_change_nothing_for_the_visual_scopes() {
+        // The same card with music and podcasts put in (D-083): for a search of videos or
+        // photos a folder of songs only is a folder without media, and songs beside videos and
+        // photos count for nothing. A search that asks for audio finds them.
         let plain = card();
         let with = card();
         let w = with.path();
@@ -1209,13 +1217,30 @@ mod tests {
             Scanner::new(Limits::default()),
             Scanner::new(Limits::default()),
         );
-        assert_eq!(
+        let (plain_census, with_census) = (
             p.census_below(plain.path(), far()),
-            s.census_below(w, far())
+            s.census_below(w, far()),
         );
         assert_eq!(
+            (plain_census.videos, plain_census.photos, plain_census.kinds),
+            (
+                with_census.videos,
+                with_census.photos,
+                with_census.kinds.visual()
+            )
+        );
+        assert_eq!((plain_census.audio, with_census.audio), (0, 7));
+        assert_eq!(
             s.kinds_below(&w.join("music"), far()),
-            (MediaKinds::NONE, true)
+            (MediaKinds::AUDIO, true)
+        );
+        // A folder page's tiles, which ask for audio too, list the folders of songs.
+        let every = MediaKinds::ALL_VISUAL.union(MediaKinds::AUDIO);
+        let tiles = shape(w, every);
+        assert!(tiles.iter().any(|(n, _)| n == "music"), "{tiles:?}");
+        assert_eq!(
+            Scanner::new(Limits::default()).media_below(&w.join("music/talk"), every, far()),
+            Media::Yes
         );
         // Both visual kinds next to a song still end the search early.
         let tmp = tempfile::tempdir().unwrap();
@@ -1223,10 +1248,8 @@ mod tests {
         touch(&tmp.path().join("b.mp4"));
         touch(&tmp.path().join("c.mp3"));
         let scanner = Scanner::new(Limits::default());
-        assert_eq!(
-            scanner.kinds_below(tmp.path(), far()),
-            (MediaKinds::ALL_VISUAL, true)
-        );
+        let (kinds, complete) = scanner.kinds_below(tmp.path(), far());
+        assert_eq!((kinds.visual(), complete), (MediaKinds::ALL_VISUAL, true));
     }
 
     #[test]

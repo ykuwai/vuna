@@ -1,0 +1,205 @@
+//! The cards of audio files on a folder page (D-083): what the music scan knows of each song (its
+//! title, length, whether it is spoken audio, its cover), and the small picture of the cover
+//! the card shows.
+//!
+//! The listing reads the folder's rows in one query and looks for pictures already made; a
+//! cover without its small picture is made by the folder page's background work
+//! ([`make_picture`]), never on the window's thread. A song the scan has not read yet (a folder
+//! outside the sidebar) is named by its file, takes its folder's cover, and is spoken audio only
+//! by its extension. A song without any cover shows a tile with an icon: a note for music, a
+//! voice for spoken audio.
+
+use crate::folder::file_name;
+use crate::home::VideoEntry;
+use crate::photo::EntryKind;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use vuna_library::Library;
+
+/// The long side of a cover's small picture: sharp on the largest cards.
+pub const PICTURE_EDGE: u32 = 480;
+
+/// The cards of the audio files `files` (all directly in `dir`, which `real` names as the
+/// library spells it), in the order given. Blocking (one query, a stat per file, one directory
+/// read for the folder cover): call it on a worker.
+pub fn entries(lib: &Library, dir: &Path, real: &Path, files: &[PathBuf]) -> Vec<VideoEntry> {
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let rows: HashMap<String, vuna_library::AudioEntry> = lib
+        .audio_in_folder(real)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| (file_name(&row.path), row))
+        .collect();
+    let folder_cover = vuna_audio::cover::find_folder_cover(dir);
+    let folder = file_name(dir);
+    files
+        .iter()
+        .map(|path| {
+            let row = rows.get(&file_name(path)).filter(|row| {
+                std::fs::metadata(path).is_ok_and(|m| {
+                    m.len() == row.size && vuna_library::mtime_ns(&m) == row.mtime_ns
+                })
+            });
+            let cover = row
+                .filter(|r| r.meta.has_embedded_cover)
+                .and_then(|r| super::covers::cached(&r.meta.media))
+                .or_else(|| folder_cover.clone());
+            let thumbnail = cover.as_deref().and_then(picture_made);
+            VideoEntry {
+                path: path.clone(),
+                title: row
+                    .map(|r| r.title())
+                    .unwrap_or_else(|| crate::folder::stem_title(path)),
+                folder: folder.clone(),
+                media: row.map(|r| r.meta.media.clone()),
+                duration: row.and_then(|r| r.meta.duration),
+                spoken: row.map_or_else(|| spoken_by_name(path), |r| r.meta.spoken),
+                aspect: Some(1.0),
+                thumbnail,
+                cover,
+                kind: EntryKind::Audio,
+                ..VideoEntry::default()
+            }
+        })
+        .collect()
+}
+
+/// Spoken audio by its name alone (an audiobook's `.m4b`), for a file the scan has not read.
+fn spoken_by_name(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    vuna_core::kinds::SPOKEN_EXTENSIONS
+        .iter()
+        .any(|e| e.eq_ignore_ascii_case(ext))
+}
+
+/// Where the small picture of the cover at `source` is kept: named by the cover's path, size and
+/// time, so a cover that changes gets a new one. `None` without a cache folder or a readable
+/// cover.
+pub fn picture_path(source: &Path) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let meta = std::fs::metadata(source).ok()?;
+    let mut h = std::hash::DefaultHasher::new();
+    source.hash(&mut h);
+    meta.len().hash(&mut h);
+    vuna_library::mtime_ns(&meta).hash(&mut h);
+    PICTURE_EDGE.hash(&mut h);
+    Some(crate::png_cache::dir("audio-cards")?.join(format!("{:016x}.png", h.finish())))
+}
+
+/// The small picture of the cover at `source`, if it was made already.
+fn picture_made(source: &Path) -> Option<PathBuf> {
+    picture_path(source).filter(|p| p.is_file())
+}
+
+/// Makes the small picture of the card's cover, if it has one and the picture is not made yet,
+/// and puts it on the card. Blocking (decodes the cover): call it on a worker. Returns whether
+/// the card has a picture now.
+pub fn make_picture(e: &mut VideoEntry) -> bool {
+    if e.thumbnail.is_some() {
+        return true;
+    }
+    let Some(source) = e.cover.clone() else {
+        return false;
+    };
+    let Some(target) = picture_path(&source) else {
+        return false;
+    };
+    if !target.is_file() {
+        let options = vuna_image::DecodeOptions {
+            max_size: Some((PICTURE_EDGE, PICTURE_EDGE)),
+            prefer_scaled: true,
+            ..Default::default()
+        };
+        let image = match vuna_image::decode(&source, &options) {
+            Ok(image) => image,
+            Err(err) => {
+                tracing::debug!("cover {}: {err}", source.display());
+                // Not tried again on this page: the card keeps its icon.
+                e.cover = None;
+                return false;
+            }
+        };
+        if let Err(err) = crate::png_cache::write(&target, image.width, image.height, &image.rgba) {
+            tracing::debug!("cover picture {}: {err}", target.display());
+            e.cover = None;
+            return false;
+        }
+    }
+    e.thumbnail = Some(target);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unscanned_song_is_named_by_its_file_and_spoken_only_as_an_audiobook() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open(&tmp.path().join("library.sqlite3")).unwrap();
+        let dir = tmp.path().join("Talks");
+        std::fs::create_dir_all(&dir).unwrap();
+        let song = dir.join("01 First light.mp3");
+        let book = dir.join("A long story.m4b");
+        for p in [&song, &book] {
+            std::fs::write(p, b"not really audio").unwrap();
+        }
+        let cards = entries(&lib, &dir, &dir, &[song.clone(), book.clone()]);
+        assert_eq!(cards.len(), 2);
+        assert!(cards.iter().all(|c| c.kind == EntryKind::Audio));
+        assert_eq!(cards[0].title, "01 First light");
+        assert!(!cards[0].spoken);
+        assert!(cards[1].spoken);
+        assert!(
+            cards
+                .iter()
+                .all(|c| c.cover.is_none() && c.thumbnail.is_none())
+        );
+        assert!(cards.iter().all(|c| c.aspect == Some(1.0)));
+    }
+
+    #[test]
+    fn a_scanned_song_takes_its_tags_and_a_folder_cover_is_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open(&tmp.path().join("library.sqlite3")).unwrap();
+        let dir = tmp.path().join("Album");
+        std::fs::create_dir_all(&dir).unwrap();
+        let song = dir.join("02.mp3");
+        std::fs::write(&song, b"bytes of a song").unwrap();
+        std::fs::write(dir.join("cover.jpg"), b"jpeg").unwrap();
+        let meta = std::fs::metadata(&song).unwrap();
+        let media = vuna_library::fingerprint(&song).unwrap();
+        lib.upsert_audio_scans(&[vuna_library::AudioEntry {
+            path: song.clone(),
+            size: meta.len(),
+            mtime_ns: vuna_library::mtime_ns(&meta),
+            meta: vuna_library::AudioMeta {
+                title: Some("Second song".into()),
+                duration: Some(201.0),
+                spoken: true,
+                ..vuna_library::AudioMeta::new(media.clone())
+            },
+        }])
+        .unwrap();
+        let cards = entries(&lib, &dir, &dir, std::slice::from_ref(&song));
+        assert_eq!(cards[0].title, "Second song");
+        assert_eq!(cards[0].duration, Some(201.0));
+        assert_eq!(cards[0].media, Some(media));
+        assert!(cards[0].spoken);
+        assert_eq!(
+            cards[0].cover.as_deref(),
+            Some(dir.join("cover.jpg").as_path())
+        );
+        // A cover that is not a picture leaves the card on its icon, and is not tried again.
+        let mut card = cards[0].clone();
+        assert!(!make_picture(&mut card));
+        assert!(card.cover.is_none() && card.thumbnail.is_none());
+        // A changed file is not described by an old row.
+        std::fs::write(&song, b"another song, longer than before").unwrap();
+        let cards = entries(&lib, &dir, &dir, std::slice::from_ref(&song));
+        assert_eq!(cards[0].title, "02");
+        assert!(!cards[0].spoken);
+    }
+}

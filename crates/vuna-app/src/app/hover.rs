@@ -37,8 +37,9 @@ impl App {
         let Some(entry) = self.home_entry(section, index) else {
             return;
         };
-        // A photo has nothing to play (D-112).
-        if entry.kind == crate::photo::EntryKind::Photo {
+        // A photo has nothing to play (D-112), and a song is not previewed under the pointer
+        // (its card plays it in the music player).
+        if entry.kind != crate::photo::EntryKind::Video {
             return;
         }
         // A pointer passing over a card is not a request to read a removable volume, except on
@@ -259,7 +260,7 @@ impl App {
                 .and_then(|p| p.key)
             && self
                 .home_entry(section, index)
-                .is_some_and(|e| e.kind == crate::photo::EntryKind::Photo)
+                .is_some_and(|e| e.kind != crate::photo::EntryKind::Video)
         {
             self.stop_preview();
             return;
@@ -310,8 +311,11 @@ impl App {
                 self.music_add(&path);
                 return;
             }
-            let songs: Vec<crate::music::player::SongInfo> = self
-                .section_media_list(section)
+            let list = match section {
+                Section::PageGrid => self.page_song_list(),
+                _ => self.section_media_list(section).to_vec(),
+            };
+            let songs: Vec<crate::music::player::SongInfo> = list
                 .iter()
                 .filter(|p| super::is_audio_path(p))
                 .map(|p| crate::music::player::SongInfo::bare(p))

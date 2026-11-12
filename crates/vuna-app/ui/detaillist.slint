@@ -11,7 +11,7 @@ import { TabStop } from "tabstop.slint";
 // talk to Rust through.
 
 import { ClickArea, NavTouch, RoundIconButton } from "buttons.slint";
-import { Icon, Icons } from "icons.slint";
+import { Icon, Icons, ItemIcon } from "icons.slint";
 import { FolderTile, RecentItem } from "types.slint";
 import { PickCheck, Selection, TileFocus } from "selection.slint";
 import { CardEdit } from "preview.slint";
@@ -311,7 +311,7 @@ component DetailRow inherits Rectangle {
         background: Theme.surface-raised;
         opacity: root.item.dimmed && !root.hovered ? 0.45 : 1;
         if !root.item.has-thumb: Icon {
-            source: root.item.kind == 1 ? Icons.image : Icons.movie;
+            source: ItemIcon.of(root.item.kind, root.item.spoken);
             size: min(24px, root.pic-h - 8px);
             colorize: Theme.glyph-faint;
         }
@@ -913,7 +913,7 @@ export component SelectionPane inherits Rectangle {
         padding-top: 22px;
         spacing: Theme.gap-xl;
         alignment: start;
-        if root.items[root.idx].kind == 0: RecentCard {
+        if root.items[root.idx].kind != 1: RecentCard {
             item: root.items[root.idx];
             section: -2;
             index: root.idx;
@@ -926,7 +926,7 @@ export component SelectionPane inherits Rectangle {
                 FolderTools.row-menu(root.idx, x, y);
             }
         }
-        if root.items[root.idx].kind != 0: Rectangle {
+        if root.items[root.idx].kind == 1: Rectangle {
             height: self.width * 9 / 16;
             border-radius: Theme.radius-card;
             clip: true;
