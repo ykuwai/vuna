@@ -644,10 +644,10 @@ impl Scanner {
     }
 
     /// How many of `dir`'s subfolders a page showing only `kinds` leaves out although they hold
-    /// media of the other kind (a folder with nothing at all, or one not yet known, does not
-    /// count). Zero when `kinds` is everything.
+    /// media of another kind, songs included (a folder with nothing at all, or one not yet
+    /// known, does not count). Zero when `kinds` is everything.
     pub fn hidden_by_kinds(&self, dir: &Path, kinds: MediaKinds, deadline: Instant) -> usize {
-        if kinds.visual() == MediaKinds::ALL_VISUAL || kinds.is_empty() {
+        if kinds == MediaKinds::EVERYTHING || kinds.is_empty() {
             return 0;
         }
         subfolders(dir)
@@ -655,7 +655,7 @@ impl Scanner {
             .filter(|p| !is_system_folder(&file_name(p)))
             .filter(|p| {
                 self.media_below(p, kinds, deadline) == Media::No
-                    && self.media_below(p, MediaKinds::ALL_VISUAL, deadline) == Media::Yes
+                    && self.media_below(p, MediaKinds::EVERYTHING, deadline) == Media::Yes
             })
             .count()
     }

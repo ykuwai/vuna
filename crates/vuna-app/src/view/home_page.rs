@@ -138,12 +138,11 @@ pub(super) fn sync_history(app: &App) {
         ui.set_thumb_level(thumb_level);
     }
     // The kinds of media the page shows, for the chips: outside the version check too, so a chip
-    // lights up at once (D-111).
-    // The chips are about videos and photos: the audio a folder page lists beside them is not
-    // a chip of its own.
+    // lights up at once (D-111). The chips are videos, photos and audio, each offered where
+    // the folder holds it beside another kind; the number is the chip lit (3 for All).
     let kinds = app.media_kinds_with(&home);
-    let present = app.folder_present(&home).visual();
-    let kinds_number = i32::from(kinds.visual().bits());
+    let present = app.folder_present(&home);
+    let kinds_number = i32::from(kinds.chip_number());
     if ui.get_folder_kinds() != kinds_number {
         ui.set_folder_kinds(kinds_number);
     }

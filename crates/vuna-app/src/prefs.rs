@@ -816,13 +816,18 @@ mod tests {
 
     #[test]
     fn a_number_this_build_does_not_know_means_everything() {
-        for bits in [0u8, 4, 200] {
+        for bits in [0u8, 7, 200] {
             let prefs = parse(&format!(r#"{{"media_filter":{bits}}}"#));
             assert_eq!(prefs.media_filter(), MediaKinds::ALL_VISUAL, "{bits}");
         }
         assert_eq!(
             parse(r#"{"media_filter":2}"#).media_filter(),
             MediaKinds::IMAGE
+        );
+        // The Audio chip.
+        assert_eq!(
+            parse(r#"{"media_filter":4}"#).media_filter(),
+            MediaKinds::AUDIO
         );
     }
 

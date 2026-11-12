@@ -222,7 +222,9 @@ impl App {
         let Some(kinds) = u8::try_from(bits).ok().and_then(MediaKinds::from_bits) else {
             return;
         };
-        if self.active_media_kinds().visual() == kinds {
+        // The chip lit already, and kept: nothing changes (the page is not read again).
+        let lit = self.with_home(|home| self.media_kinds_with(home).chip_number());
+        if lit == kinds.bits() && (self.page.lists_favorites() || self.media_filter() == kinds) {
             return;
         }
         // The favorites page keeps its own choice, on its tab (D-157).

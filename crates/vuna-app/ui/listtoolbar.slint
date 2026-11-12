@@ -215,8 +215,8 @@ export component ThumbSize inherits HorizontalLayout {
 }
 
 export component FolderToolbar inherits Rectangle {
-    // The kinds shown now (1 videos, 2 photos, 3 both) and the kinds the folder holds (the same
-    // numbers; 0 until it is read). A kind the folder lacks has no chip, and with only one
+    // The chip lit (1 videos, 2 photos, 4 audio, 3 all) and the kinds the folder holds (1, 2
+    // and 4 summed; 0 until it is read). A kind the folder lacks has no chip, and with only one
     // kind there are no chips at all.
     in property <int> kinds: 3;
     in property <int> present;
@@ -241,13 +241,17 @@ export component FolderToolbar inherits Rectangle {
     callback toggle-include-subfolders;
     callback set-thumb-level(int);
 
-    property <bool> both: root.present == 3;
+    property <bool> has-videos: Math.mod(root.present, 2) == 1;
+    property <bool> has-photos: Math.mod(Math.floor(root.present / 2), 2) == 1;
+    property <bool> has-audio: Math.mod(Math.floor(root.present / 4), 2) == 1;
+    // Chips where the folder holds more than one kind.
+    property <bool> both: (root.has-videos ? 1 : 0) + (root.has-photos ? 1 : 0) + (root.has-audio ? 1 : 0) >= 2;
     property <bool> shufflable: root.count > 1;
     property <bool> sortable: root.count > 1 || root.folders > 1;
     property <bool> sizable: root.count > 0 || root.folders > 0;
     // The toggle is for a folder that holds photos, on whichever chip: a toggle that came and went
     // with the chip would move the other groups of the row about.
-    property <bool> names-shown: root.present >= 2;
+    property <bool> names-shown: root.has-photos;
 
     // Four groups: the kinds (a), the order and shuffle (b), the size of the thumbnails (c) and
     // the file names (d). They go side by side as far as the width lets them, a and b from the
@@ -284,12 +288,36 @@ export component FolderToolbar inherits Rectangle {
         width: min(self.preferred-width, root.width);
         height: root.row-h;
         spacing: Theme.gap-l;
-        for kinds in [3, 1, 2]: Chip {
+        Chip {
             focusable: true;
-            text: KindNames.label(kinds);
-            selected: root.kinds == kinds;
+            text: KindNames.label(3);
+            selected: root.kinds == 3;
             clicked => {
-                root.set-kinds(kinds);
+                root.set-kinds(3);
+            }
+        }
+        if root.has-videos: Chip {
+            focusable: true;
+            text: KindNames.label(1);
+            selected: root.kinds == 1;
+            clicked => {
+                root.set-kinds(1);
+            }
+        }
+        if root.has-photos: Chip {
+            focusable: true;
+            text: KindNames.label(2);
+            selected: root.kinds == 2;
+            clicked => {
+                root.set-kinds(2);
+            }
+        }
+        if root.has-audio: Chip {
+            focusable: true;
+            text: KindNames.label(4);
+            selected: root.kinds == 4;
+            clicked => {
+                root.set-kinds(4);
             }
         }
     }

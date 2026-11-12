@@ -2738,14 +2738,6 @@ msgid "Showing the first {} files, reading the rest"
 msgstr "先頭の {} 件を表示しています。残りを読んでいます"
 
 msgctxt "FolderPage"
-msgid "Hiding {} folders of videos only"
-msgstr "動画だけのフォルダ {} 件を隠しています"
-
-msgctxt "FolderPage"
-msgid "Hiding {} folders of photos only"
-msgstr "写真だけのフォルダ {} 件を隠しています"
-
-msgctxt "FolderPage"
 msgid "Show all"
 msgstr "すべて表示"
 
@@ -7791,3 +7783,23 @@ msgstr "音声はそのままの形式で、タグとカバー画像ごとコピ
 msgctxt "MusicOverlay"
 msgid "Trim"
 msgstr "トリミング"
+
+msgctxt "FolderPage"
+msgid "Hiding {} folders without audio"
+msgstr "音声のないフォルダ {} 件を隠しています"
+
+msgctxt "FolderPage"
+msgid "Hiding {} folders without photos"
+msgstr "写真のないフォルダ {} 件を隠しています"
+
+msgctxt "FolderPage"
+msgid "Hiding {} folders without videos"
+msgstr "動画のないフォルダ {} 件を隠しています"
+
+msgctxt "FolderPage"
+msgid "No audio in this folder"
+msgstr "このフォルダに音声はありません"
+
+msgctxt "KindNames"
+msgid "Audio"
+msgstr "音声"
