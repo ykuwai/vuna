@@ -349,6 +349,7 @@ async fn tools_over_mcp() {
         "edit_add_mask",
         "edit_export",
         "make_subtitles",
+        "cancel_subtitles",
         "subtitles_status",
     ]
     .into_iter()

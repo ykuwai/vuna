@@ -15,7 +15,8 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 /// Japanese with its punctuation, so Whisper writes Japanese with it too (without a hint it often
 /// leaves out 。 and 、, and then sentences cannot be told apart).
-const JAPANESE_PROMPT: &str = "こんにちは。今日は、字幕のテストをしています。";
+/// Words that turn up in any conversation, so little of it can leak into the subtitles.
+const JAPANESE_PROMPT: &str = "はい。そうですね、わかりました。";
 
 pub(crate) struct Whisper {
     ctx: WhisperContext,

@@ -243,6 +243,11 @@ impl App {
         self.speech_start_run(id, path);
     }
 
+    /// The sheet is open: Esc closes it.
+    pub fn speech_sheet_open(&self) -> bool {
+        self.speech.sheet_for.is_some()
+    }
+
     pub fn speech_close_sheet(&mut self) {
         self.speech.sheet_for = None;
         self.ui().global::<SpeechState>().set_sheet_open(false);
@@ -654,6 +659,17 @@ impl App {
         let _ = support();
         match op {
             "status" => Ok(self.speech_status_json()),
+            "cancel" => {
+                let running = RUN
+                    .locked()
+                    .as_ref()
+                    .is_some_and(|r| r.live.locked().result.is_none());
+                if !running {
+                    return Err("no subtitles are being made".into());
+                }
+                self.speech_cancel();
+                Ok(self.speech_status_json())
+            }
             "make" => {
                 if let Some(engine) = args.get("engine").and_then(|v| v.as_str()) {
                     match engine {
@@ -824,6 +840,9 @@ impl Job {
             }
         };
         set(STAGE_PREPARING, 0.0);
+        // Before a model is downloaded: without ffmpeg the download would be for nothing.
+        let ff = vuna_speech::Ffmpeg::locate(ffmpeg_setting().as_deref())
+            .map_err(|_| Failure::NoFfmpeg)?;
         let engine = match self.engine {
             Prepared::Apple(engine) => engine,
             Prepared::Whisper(model) => {
@@ -846,8 +865,6 @@ impl Job {
                 }
             }
         };
-        let ff = vuna_speech::Ffmpeg::locate(ffmpeg_setting().as_deref())
-            .map_err(|_| Failure::NoFfmpeg)?;
         let request = Request {
             video: self.video,
             ffmpeg: ff.ffmpeg,

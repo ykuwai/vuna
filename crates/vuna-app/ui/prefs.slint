@@ -1312,6 +1312,7 @@ export component Preferences inherits ModalSheet {
                         // ---- Category: Automatic subtitles (app/speech.rs) ----
                         if root.shown == "subtitles": VerticalLayout {
                             spacing: Theme.gap-xl;
+                            alignment: start;
                             Note {
                                 text: @tr("'Make subtitles' in a video's settings menu writes subtitles from what is said in it. Everything happens on this computer: the sound is never sent anywhere. Only a Whisper model is downloaded, from Hugging Face, when you ask for it.");
                             }

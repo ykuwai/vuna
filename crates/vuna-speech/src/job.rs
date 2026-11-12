@@ -152,22 +152,29 @@ pub fn run(
         if failure.lock().unwrap().is_some() {
             return;
         }
-        let len = pcm.len() as f64 / audio::RATE as f64;
-        let report = progress.clone();
-        let within: Arc<dyn Fn(f64) + Send + Sync> = Arc::new(move |f: f64| {
-            if duration > 0.0 {
-                report(Progress {
-                    stage: Stage::Recognizing,
-                    fraction: ((start + f * len) / duration).clamp(0.0, 0.99),
-                });
-            }
-        });
-        within(0.0);
-        match recognizer.transcribe(&pcm, cancel, within) {
-            Ok(heard) => add(pieces, heard, start),
-            Err(e) => {
-                *failure.lock().unwrap() = Some(e);
-                cancel.cancel();
+        let rate = audio::RATE as f64;
+        // Only where something is heard: over silence the recognizers make words up (Whisper
+        // repeats what it heard elsewhere, with times that are off).
+        for (from, to) in audio::speech_regions(&pcm) {
+            let at = start + from as f64 / rate;
+            let len = (to - from) as f64 / rate;
+            let report = progress.clone();
+            let within: Arc<dyn Fn(f64) + Send + Sync> = Arc::new(move |f: f64| {
+                if duration > 0.0 {
+                    report(Progress {
+                        stage: Stage::Recognizing,
+                        fraction: ((at + f * len) / duration).clamp(0.0, 0.99),
+                    });
+                }
+            });
+            within(0.0);
+            match recognizer.transcribe(&pcm[from..to], cancel, within) {
+                Ok(heard) => add(pieces, heard, at),
+                Err(e) => {
+                    *failure.lock().unwrap() = Some(e);
+                    cancel.cancel();
+                    return;
+                }
             }
         }
     };
