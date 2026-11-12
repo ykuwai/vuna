@@ -223,14 +223,16 @@ macro_rules! forget_sql {
             $filter,
             " AND NOT EXISTS (SELECT 1 FROM favorite f WHERE f.media = media_path.media)
               AND NOT EXISTS (SELECT 1 FROM playlist_item i WHERE i.media = media_path.media)
-              AND NOT EXISTS (SELECT 1 FROM not_interested n WHERE n.media = media_path.media)"
+              AND NOT EXISTS (SELECT 1 FROM not_interested n WHERE n.media = media_path.media)
+              AND NOT EXISTS (SELECT 1 FROM file_tag t WHERE t.media = media_path.media)
+              AND NOT EXISTS (SELECT 1 FROM memo o WHERE o.media = media_path.media)"
         )
     };
 }
 
 /// Forgets the only remembered paths (`watched = 0`) of media that are now in neither a
-/// playlist nor the favorites and not marked not interested: of `media`, or of every media
-/// when `None`. Such a path was kept only so those lists could show (or recognize) the video.
+/// playlist nor the favorites, not marked not interested, without tags and without a memo: of
+/// `media`, or of every media when `None`. Such a path was kept only so those lists could show (or recognize) the video.
 /// Two statements, so the per-media one can use the `media` index.
 pub(crate) fn forget_unused_paths(conn: &Connection, media: Option<&MediaId>) -> Result<()> {
     match media {

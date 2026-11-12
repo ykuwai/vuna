@@ -24,6 +24,13 @@ import { TransportPill } from "transport.slint";
 import { VolumeControl } from "controls.slint";
 import { KeyHints } from "tip.slint";
 
+// A line of the user's memo: the time it starts with (a link that seeks), and its text.
+export struct MemoLine {
+    stamp: string,
+    seconds: float,
+    text: string,
+}
+
 export global PlayState {
     // What is in front: 0 no play page, 1 the viewer's (a video or a photo), 2 a song's.
     in property <int> page;
@@ -46,9 +53,28 @@ export global PlayState {
     out property <string> owner-sub: PlayState.owner-kind == 1
         ? @tr("Album") + (PlayState.owner-songs > 0 ? " · " + @tr("{} song" | "{} songs" % PlayState.owner-songs, PlayState.owner-songs) : "")
         : @tr("Folder") + (PlayState.owner-videos > 0 ? " · " + @tr("{} video" | "{} videos" % PlayState.owner-videos, PlayState.owner-videos) : "") + (PlayState.owner-photos > 0 ? " · " + @tr("{} photo" | "{} photos" % PlayState.owner-photos, PlayState.owner-photos) : "");
-    // How often it was played (the memo and the tags of the file come here later).
+    // How often it was played and the day vuna first saw it ("2026/11/12"), from the library.
     in property <int> plays;
-    out property <string> meta: PlayState.plays > 0 ? @tr("Played {} time" | "Played {} times" % PlayState.plays, PlayState.plays) : "";
+    in property <string> added;
+    out property <string> meta: (PlayState.plays > 0 ? @tr("Played {} time" | "Played {} times" % PlayState.plays, PlayState.plays) : "")
+        + (PlayState.plays > 0 && PlayState.added != "" ? " · " : "")
+        + (PlayState.added != "" ? @tr("Added {}", PlayState.added) : "");
+    // The file's tags, without `#`.
+    in property <[string]> tags;
+    // The user's memo of the file, as lines (a line that starts with a time is a link), and as
+    // its text for the editor.
+    in property <[MemoLine]> memo;
+    in property <string> memo-text;
+    // The memo is shown whole (it is cut to three lines otherwise), or being written.
+    in-out property <bool> memo-open;
+    in-out property <bool> memo-editing;
+    // The chapters come from the memo's timestamp lines (two or more), not the file's.
+    in property <bool> memo-chapters;
+    in property <[PanelItem]> chapters;
+    in property <int> chapter-count;
+    out property <string> chapter-note: PlayState.memo-chapters
+        ? @tr("From the memo's timestamps · {}", PlayState.chapter-count)
+        : @tr("Chapters in the file · {}", PlayState.chapter-count);
     in property <bool> favorite;
     in property <bool> can-edit;
     // A song's cover, blurred and darkened, behind the artwork on the stage.
@@ -97,6 +123,12 @@ export global PlayState {
     in property <bool> mini-has-next;
 
     callback toggle-favorite();
+    // A time in the memo was clicked.
+    callback seek-to(float);
+    // The memo was written (an empty text takes it away).
+    callback save-memo(string);
+    // A chapter of the memo's list.
+    callback pick-chapter(int);
     callback save(length, length);
     callback edit();
     callback reveal();
@@ -356,20 +388,172 @@ component Actions inherits HorizontalLayout {
     }
 }
 
-// What the file is: how often it was played (the user's memo and tags come here later).
+// What the file is: how often it was played, when it came, its tags, and the user's memo (cut
+// to three lines, written in place: saved on leaving the field or Ctrl/Cmd+Enter, Esc cancels).
 component Description inherits Rectangle {
+    property <bool> long: PlayState.memo.length > 3;
     background: Theme.well;
     border-radius: Theme.radius-panel;
     height: desc.preferred-height;
     desc := VerticalLayout {
         padding: 14px;
         spacing: 8px;
-        Text {
-            text: PlayState.meta;
-            font-size: Theme.font-label;
-            font-weight: Theme.weight-title;
-            color: Theme.text;
-            wrap: word-wrap;
+        if PlayState.meta != "" || PlayState.tags.length > 0: HorizontalLayout {
+            spacing: 8px;
+            if PlayState.meta != "": Text {
+                text: PlayState.meta;
+                font-size: Theme.font-label;
+                font-weight: Theme.weight-title;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            for t in PlayState.tags: Text {
+                text: "#" + t;
+                font-size: Theme.font-label;
+                font-weight: Theme.weight-title;
+                color: Theme.accent-ink;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+        if !PlayState.memo-editing && PlayState.memo.length == 0: Rectangle {
+            height: empty.preferred-height;
+            empty-hit := TouchArea {
+                mouse-cursor: MouseCursor.text;
+                clicked => {
+                    PlayState.memo-editing = true;
+                }
+            }
+            empty := HorizontalLayout {
+                spacing: 8px;
+                Icon {
+                    source: Icons.edit;
+                    size: 18px;
+                    colorize: Theme.text-muted;
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: @tr("Add a memo");
+                        font-size: Theme.font-body;
+                        font-weight: Theme.weight-medium;
+                        color: empty-hit.has-hover ? Theme.text : Theme.text-muted;
+                    }
+                    Text {
+                        text: @tr("Write anything about this file. A line that starts with a time, such as “1:12 Summit”, becomes a chapter.");
+                        font-size: Theme.font-small;
+                        color: Theme.text-faint;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+        if !PlayState.memo-editing: VerticalLayout {
+            spacing: 2px;
+            for line[i] in PlayState.memo: HorizontalLayout {
+                visible: PlayState.memo-open || i < 3;
+                height: self.visible ? self.preferred-height : 0px;
+                spacing: 8px;
+                if line.stamp != "": Text {
+                    text: line.stamp;
+                    font-size: Theme.font-body;
+                    font-weight: Theme.weight-medium;
+                    color: Theme.accent-ink;
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            PlayState.seek-to(line.seconds);
+                            KeyFocus.focus();
+                        }
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: line.text;
+                    font-size: Theme.font-body;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        if PlayState.memo-editing: Rectangle {
+            height: 160px;
+            clip: true;
+            border-radius: Theme.radius-control;
+            border-width: 1px;
+            border-color: Theme.accent;
+            background: Theme.bg;
+            field := TextInput {
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
+                height: parent.height - 16px;
+                text: PlayState.memo-text;
+                wrap: word-wrap;
+                single-line: false;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.text;
+                property <bool> done;
+                init => {
+                    self.focus();
+                    self.done = false;
+                }
+                key-pressed(e) => {
+                    if e.text == Key.Escape {
+                        self.done = true;
+                        PlayState.memo-editing = false;
+                        KeyFocus.focus();
+                        return accept;
+                    }
+                    if e.text == Key.Return && (e.modifiers.control || e.modifiers.meta) {
+                        self.done = true;
+                        PlayState.save-memo(self.text);
+                        PlayState.memo-editing = false;
+                        KeyFocus.focus();
+                        return accept;
+                    }
+                    reject
+                }
+                changed has-focus => {
+                    if !self.has-focus && !self.done {
+                        self.done = true;
+                        PlayState.save-memo(self.text);
+                        PlayState.memo-editing = false;
+                    }
+                }
+            }
+        }
+        if !PlayState.memo-editing && PlayState.memo.length > 0: HorizontalLayout {
+            if root.long: Text {
+                text: PlayState.memo-open ? @tr("Show less") : @tr("Show more");
+                font-size: Theme.font-body;
+                font-weight: Theme.weight-title;
+                color: Theme.text;
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        PlayState.memo-open = !PlayState.memo-open;
+                    }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: @tr("Edit the memo");
+                font-size: Theme.font-label;
+                color: edit-hit.has-hover ? Theme.text : Theme.text-muted;
+                edit-hit := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        PlayState.memo-editing = true;
+                    }
+                }
+            }
         }
     }
 }
@@ -385,7 +569,11 @@ component ChapterView inherits Rectangle {
     hit := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            PhotoState.panel-pick(root.item.list, root.item.source);
+            if PlayState.memo-chapters {
+                PlayState.pick-chapter(root.item.source);
+            } else {
+                PhotoState.panel-pick(root.item.list, root.item.source);
+            }
             KeyFocus.focus();
         }
     }
@@ -494,15 +682,32 @@ component InfoPanel inherits Rectangle {
             height: 1px;
             background: Theme.divider;
         }
-        if !root.song: Rectangle {
-            height: min(5, VideoView.chapters.length) * 74px;
+        if !root.song: HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 6px;
+            Icon {
+                source: PlayState.memo-chapters ? Icons.edit : Icons.chapter;
+                size: 14px;
+                colorize: Theme.text-muted;
+            }
+            Text {
+                text: PlayState.chapter-note;
+                font-size: Theme.font-small;
+                color: Theme.text-muted;
+                horizontal-stretch: 1;
+            }
+        }
+        if !root.song: chap-box := Rectangle {
+            property <[PanelItem]> rows: PlayState.memo-chapters ? PlayState.chapters : VideoView.chapters;
+            height: min(5, self.rows.length) * 74px;
             flick := Flickable {
                 content-height: chapters.preferred-height;
                 chapters := VerticalLayout {
                     padding-left: 8px;
                     padding-right: 8px;
                     spacing: 2px;
-                    for c in VideoView.chapters: ChapterView {
+                    for c in chap-box.rows: ChapterView {
                         item: c;
                     }
                 }
@@ -922,7 +1127,7 @@ export component PlayPage inherits Rectangle {
                 if root.lw >= 640px: Actions { }
             }
             if root.lw < 640px: Actions { }
-            if PlayState.meta != "": Description { }
+            Description { }
         }
         right := VerticalLayout {
             x: root.narrow ? root.pad : 2 * root.pad + root.lw;
@@ -930,7 +1135,7 @@ export component PlayPage inherits Rectangle {
             width: root.narrow ? root.lw : root.rw;
             height: self.preferred-height;
             spacing: 12px;
-            if !PlayState.panel-closed && (root.song || (PlayState.kind == 0 && VideoView.chapters.length > 0)): InfoPanel {
+            if !PlayState.panel-closed && (root.song || (PlayState.kind == 0 && (VideoView.chapters.length > 0 || PlayState.memo-chapters))): InfoPanel {
                 lyrics-height: root.narrow ? 280px : max(200px, min(380px, root.height - 360px));
             }
             UpNextCard { }

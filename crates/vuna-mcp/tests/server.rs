@@ -8,7 +8,7 @@ use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,8 +17,8 @@ use vuna_core::{
     TabId, TabStatus, Track, TrackKind, TrackSelection,
 };
 use vuna_mcp::{
-    Error, Host, SearchHit, SearchOptions, SearchSort, ServerConfig, ServerHandle, SongHit,
-    SongScope, WatchState,
+    Error, FileKind, Host, SearchHit, SearchOptions, SearchSort, ServerConfig, ServerHandle,
+    SongHit, SongScope, TagInfo, TaggedHit, WatchState,
 };
 
 const TOKEN: &str = "test-token-0123456789";
@@ -38,6 +38,23 @@ struct MockHost {
     slow_call_started: AtomicBool,
     /// The user turned AI control off.
     refused: AtomicBool,
+    /// Memos by path, and tags (names) by path.
+    memos: Mutex<std::collections::HashMap<PathBuf, String>>,
+    tags: Mutex<std::collections::HashMap<PathBuf, Vec<String>>>,
+}
+
+impl MockHost {
+    fn tag_infos(&self, path: &Path) -> Vec<TagInfo> {
+        let tags = self.tags.lock().unwrap();
+        tags.get(path)
+            .into_iter()
+            .flatten()
+            .map(|name| TagInfo {
+                name: name.clone(),
+                count: tags.values().filter(|t| t.contains(name)).count(),
+            })
+            .collect()
+    }
 }
 
 /// Tab that makes `apply` fail, to test error reporting.
@@ -237,6 +254,79 @@ impl Host for MockHost {
             duration: Some(201.0),
         }])
     }
+
+    fn memo(&self, path: &Path) -> Result<Option<String>, String> {
+        Ok(self.memos.lock().unwrap().get(path).cloned())
+    }
+
+    fn set_memo(&self, path: &Path, text: &str) -> Result<(), String> {
+        let mut memos = self.memos.lock().unwrap();
+        if text.trim().is_empty() {
+            memos.remove(path);
+        } else {
+            memos.insert(path.to_path_buf(), text.to_owned());
+        }
+        Ok(())
+    }
+
+    fn file_tags(&self, path: &Path) -> Result<Vec<TagInfo>, String> {
+        Ok(self.tag_infos(path))
+    }
+
+    fn add_tags(&self, path: &Path, names: &[String]) -> Result<Vec<TagInfo>, String> {
+        {
+            let mut tags = self.tags.lock().unwrap();
+            let list = tags.entry(path.to_path_buf()).or_default();
+            for name in names {
+                let name = name.trim_start_matches('#').to_owned();
+                if !list.contains(&name) {
+                    list.push(name);
+                }
+            }
+        }
+        Ok(self.tag_infos(path))
+    }
+
+    fn remove_tags(&self, path: &Path, names: &[String]) -> Result<Vec<TagInfo>, String> {
+        if let Some(list) = self.tags.lock().unwrap().get_mut(path) {
+            list.retain(|t| !names.iter().any(|n| n.trim_start_matches('#') == t));
+        }
+        Ok(self.tag_infos(path))
+    }
+
+    fn all_tags(&self) -> Result<Vec<TagInfo>, String> {
+        let tags = self.tags.lock().unwrap();
+        let mut names: Vec<&String> = tags.values().flatten().collect();
+        names.sort();
+        names.dedup();
+        Ok(names
+            .into_iter()
+            .map(|name| TagInfo {
+                name: name.clone(),
+                count: tags.values().filter(|t| t.contains(name)).count(),
+            })
+            .collect())
+    }
+
+    fn tagged_files(&self, name: &str, limit: usize) -> Result<Vec<TaggedHit>, String> {
+        let name = name.trim_start_matches('#');
+        let tags = self.tags.lock().unwrap();
+        let hits: Vec<TaggedHit> = tags
+            .iter()
+            .filter(|(_, t)| t.iter().any(|n| n == name))
+            .map(|(path, _)| TaggedHit {
+                path: path.clone(),
+                title: "Trip".into(),
+                kind: FileKind::Video,
+                duration: Some(3723.0),
+            })
+            .take(limit)
+            .collect();
+        if hits.is_empty() {
+            return Err(format!("no file has the tag {name:?}"));
+        }
+        Ok(hits)
+    }
 }
 
 fn bookmark(id: i64, time: f64, title: Option<&str>) -> Bookmark {
@@ -373,6 +463,17 @@ async fn tools_over_mcp() {
         "edit_sound_fix",
         "edit_add_mask",
         "edit_export",
+        "get_memo",
+        "set_memo",
+        "list_file_tags",
+        "add_tags",
+        "remove_tags",
+        "list_tags",
+        "list_tagged_files",
+        "list_chapters",
+        "play_page_open",
+        "navigate_back",
+        "mini_player_toggle",
     ]
     .into_iter()
     .map(String::from)
@@ -877,4 +978,88 @@ async fn the_edit_tools_reach_the_host_with_their_arguments() {
     assert_eq!(none.is_error, Some(true));
     let nothing = call(&client, "edit_set_sound", json!({ "target": "original" })).await;
     assert_eq!(nothing.is_error, Some(true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memo_tags_and_chapters_over_mcp() {
+    let (_host, handle) = start();
+    let client = connect(handle.port()).await;
+
+    // Without a path the file of the active tab is used.
+    let out = ok_json(&call(&client, "get_memo", json!({})).await);
+    assert_eq!(out["path"], "/videos/trip.mkv");
+    assert_eq!(out["memo"], Value::Null);
+
+    // The embedded chapters while the memo has fewer than two timestamp lines.
+    let out = ok_json(&call(&client, "list_chapters", json!({})).await);
+    assert_eq!(out["source"], "embedded");
+    assert_eq!(out["count"], 2);
+    assert_eq!(out["chapters"][0]["title"], "Intro");
+    assert_eq!(out["embedded_known"], true);
+
+    let memo = "Notes\n0:00 Start\n- 12:34 - Middle\n2:00:00 past the end";
+    let out = ok_json(&call(&client, "set_memo", json!({ "text": memo })).await);
+    assert_eq!(out["chapters_from_memo"], 3);
+    let out = ok_json(&call(&client, "get_memo", json!({ "tab": 1 })).await);
+    assert_eq!(out["memo"], memo);
+    assert_eq!(out["timestamp_lines"], 3);
+    // The file is 1:02:03 long: the line past its end is no chapter.
+    let out = ok_json(&call(&client, "list_chapters", json!({})).await);
+    assert_eq!(out["source"], "memo");
+    assert_eq!(out["count"], 2);
+    assert_eq!(out["chapters"][1]["time"], 754.0);
+    assert_eq!(out["chapters"][1]["time_text"], "12:34");
+    assert_eq!(out["chapters"][1]["title"], "Middle");
+
+    // A file that is not open: only the memo is known.
+    let other = "/videos/other.mp4";
+    let out = ok_json(&call(&client, "list_chapters", json!({ "path": other })).await);
+    assert_eq!(
+        (&out["source"], &out["count"], &out["embedded_known"]),
+        (&json!("embedded"), &json!(0), &json!(false))
+    );
+
+    // Tags.
+    let out = ok_json(&call(&client, "add_tags", json!({ "tags": ["#travel", "kyoto"] })).await);
+    assert_eq!(out["tags"][0]["name"], "travel");
+    assert_eq!(out["tags"][1]["name"], "kyoto");
+    ok_json(
+        &call(
+            &client,
+            "add_tags",
+            json!({ "path": other, "tags": ["travel"] }),
+        )
+        .await,
+    );
+    let out = ok_json(&call(&client, "list_tags", json!({})).await);
+    assert_eq!(out["count"], 2);
+    let out = ok_json(&call(&client, "list_file_tags", json!({ "path": other })).await);
+    assert_eq!(out["tags"][0]["count"], 2);
+    let out = ok_json(&call(&client, "remove_tags", json!({ "tags": ["kyoto"] })).await);
+    assert_eq!(out["tags"].as_array().unwrap().len(), 1);
+    let out = ok_json(&call(&client, "list_tagged_files", json!({ "tag": "#travel" })).await);
+    assert_eq!(out["count"], 2);
+    assert_eq!(out["results"][0]["kind"], "video");
+    assert_eq!(out["results"][0]["duration_text"], "1:02:03");
+
+    // Refused before the host is asked.
+    for (tool, args) in [
+        ("add_tags", json!({ "tags": [] })),
+        ("add_tags", json!({ "tags": ["#"] })),
+        ("get_memo", json!({ "path": "relative/file.mp4" })),
+        ("get_memo", json!({ "path": " " })),
+        ("list_tagged_files", json!({ "tag": "＃" })),
+        ("get_memo", json!({ "tab": 2 })),
+    ] {
+        let result = call(&client, tool, args.clone()).await;
+        assert_eq!(result.is_error, Some(true), "{tool} {args}");
+    }
+    // An unknown tag is the host's error.
+    let none = call(&client, "list_tagged_files", json!({ "tag": "nothing" })).await;
+    assert_eq!(none.is_error, Some(true));
+    // Clearing.
+    let out = ok_json(&call(&client, "set_memo", json!({ "text": "" })).await);
+    assert_eq!(out["cleared"], true);
+    let out = ok_json(&call(&client, "get_memo", json!({})).await);
+    assert_eq!(out["memo"], Value::Null);
 }

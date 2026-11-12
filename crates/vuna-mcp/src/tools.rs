@@ -9,20 +9,28 @@ use crate::Host;
 use args::{
     AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
     EditOpenArgs, EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditSplitArgs,
-    EditTransitionArgs, MiniArgs, MusicSearchArgs, MuteArgs, OpenArgs, PlayPageOpenArgs,
-    SearchArgs, SeekArgs, SpeedArgs, SubtitleArgs, TabArgs, VolumeArgs,
+    EditTransitionArgs, FileArgs, MiniArgs, MusicSearchArgs, MuteArgs, OpenArgs, PlayPageOpenArgs,
+    SearchArgs, SeekArgs, SetMemoArgs, SpeedArgs, SubtitleArgs, TabArgs, TaggedFilesArgs, TagsArgs,
+    VolumeArgs,
 };
-use json::{bookmark_json, browse_tab_json, hit_json, play_item_json, song_json, tab_json};
+use json::{
+    bookmark_json, browse_tab_json, chapter_json, file_tags_json, hit_json, play_item_json,
+    song_json, tab_json, tag_json, tagged_json,
+};
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use vuna_core::memo::{MIN_MEMO_CHAPTERS, choose_chapters, memo_chapters, memo_timestamps};
 use vuna_core::{AppStatus, PlayerCommand, SeekTarget, TabId, TabStatus, TrackSelection};
 
 pub(crate) const INSTRUCTIONS: &str = "vuna is a local video player on the user's computer. \
 These tools control it: play/pause, seek, speed, volume, subtitles and audio tracks, chapters, \
-bookmarks, opening files, searching the user's video library and their music, podcasts and \
+bookmarks, opening files, the user's memos and tags of files and the chapters their memos \
+give (get_memo, set_memo, list_file_tags, add_tags, remove_tags, list_tags, list_tagged_files, \
+list_chapters), searching the user's video library and their music, podcasts and \
 audiobooks (search_music; a song plays in vuna's music player, listed by get_status with kind \
 `audio` and `host` `music`), the play page (a video, photo or song opened as the next page of a \
 browse tab: play_page_open, navigate_back, mini_player_toggle), and the video editor \
@@ -540,6 +548,208 @@ impl VunaServer {
         .await
     }
 
+    // ---- the play page: memo, tags and chapters ----
+
+    #[tool(
+        description = "The user's memo of a file (the text under the player on vuna's play \
+        page), or null when it has none. Lines that start with a time (`0:00 Intro`) are links \
+        there, and two or more of them are the file's chapters (see list_chapters).",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_memo(&self, Parameters(args): Parameters<FileArgs>) -> CallToolResult {
+        reply(async {
+            let path = self.file_path(args.path, args.tab).await?;
+            let p = path.clone();
+            let memo = self.host_call(move |host| host.memo(&p)).await??;
+            let stamps = memo.as_deref().map(memo_timestamps).unwrap_or_default();
+            Ok(json!({
+                "path": path.display().to_string(),
+                "memo": memo,
+                "timestamp_lines": stamps.len(),
+            }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Write the user's memo of a file, replacing it (an empty text deletes \
+        it). Lines that start with a time such as `0:00 Intro` or `1:02:03 - Part 2` become \
+        links that seek, and two or more of them replace the file's own chapters on the play \
+        page. The file itself is never changed: the memo is kept in vuna's library.",
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn set_memo(&self, Parameters(args): Parameters<SetMemoArgs>) -> CallToolResult {
+        reply(async {
+            let path = self.file_path(args.path, args.tab).await?;
+            let p = path.clone();
+            let text = args.text;
+            // What the play page gets from it (before the file's length is taken into account).
+            let chapters = Some(memo_chapters(&text, None).len())
+                .filter(|n| *n >= MIN_MEMO_CHAPTERS)
+                .unwrap_or(0);
+            let cleared = text.trim().is_empty();
+            self.host_call(move |host| host.set_memo(&p, &text))
+                .await??;
+            Ok(json!({
+                "ok": true,
+                "path": path.display().to_string(),
+                "cleared": cleared,
+                "chapters_from_memo": chapters,
+            }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The tags of a file (vuna's own labels such as `travel`; shown as \
+        `#travel`), each with how many files have it.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_file_tags(&self, Parameters(args): Parameters<FileArgs>) -> CallToolResult {
+        reply(async {
+            let path = self.file_path(args.path, args.tab).await?;
+            let p = path.clone();
+            let tags = self.host_call(move |host| host.file_tags(&p)).await??;
+            Ok(file_tags_json(&path, &tags))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Add tags to a file. A new name makes a new tag; an existing one (in any \
+        case or width) is reused. Returns the file's tags. Only vuna's library changes, never the \
+        file.",
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn add_tags(&self, Parameters(args): Parameters<TagsArgs>) -> CallToolResult {
+        reply(async {
+            let names = tag_names(args.tags)?;
+            let path = self.file_path(args.path, args.tab).await?;
+            let p = path.clone();
+            let tags = self
+                .host_call(move |host| host.add_tags(&p, &names))
+                .await??;
+            Ok(file_tags_json(&path, &tags))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Take tags off a file (names it does not have are ignored). A tag that no \
+        file has any more is deleted. Returns the file's tags.",
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn remove_tags(&self, Parameters(args): Parameters<TagsArgs>) -> CallToolResult {
+        reply(async {
+            let names = tag_names(args.tags)?;
+            let path = self.file_path(args.path, args.tab).await?;
+            let p = path.clone();
+            let tags = self
+                .host_call(move |host| host.remove_tags(&p, &names))
+                .await??;
+            Ok(file_tags_json(&path, &tags))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Every tag the user's files have, most used first, with how many files \
+        have each.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_tags(&self) -> CallToolResult {
+        reply(async {
+            let tags = self.host_call(|host| host.all_tags()).await??;
+            Ok(json!({
+                "count": tags.len(),
+                "tags": tags.iter().map(tag_json).collect::<Vec<_>>(),
+            }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The files with a tag, most recently tagged first: videos, photos and \
+        audio, each with its `kind`, `path` (to pass to `open`), `title` and `duration`.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_tagged_files(
+        &self,
+        Parameters(args): Parameters<TaggedFilesArgs>,
+    ) -> CallToolResult {
+        reply(async {
+            let name = args.tag.trim().to_owned();
+            if name.trim_start_matches(['#', '＃']).trim().is_empty() {
+                return Err("tag must not be empty".to_owned());
+            }
+            let limit = args
+                .limit
+                .map_or(SEARCH_LIMIT_DEFAULT, |l| l as usize)
+                .clamp(1, SEARCH_LIMIT_MAX);
+            let files = self
+                .host_call(move |host| host.tagged_files(&name, limit))
+                .await??;
+            let results: Vec<Value> = files.iter().take(limit).map(tagged_json).collect();
+            Ok(json!({ "count": results.len(), "results": results }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The chapters vuna's play page shows for a file, and where they come from \
+        (`source`): `memo` when the user's memo has two or more lines starting with a time (they \
+        win), else `embedded` (the chapters stored in the file). The embedded chapters are only \
+        known for a file open in a tab (`embedded_known`); for another file only the memo's are \
+        listed.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_chapters(&self, Parameters(args): Parameters<FileArgs>) -> CallToolResult {
+        reply(async {
+            let status = self.status().await?;
+            let path = file_path_in(&status, args.path, args.tab)?;
+            // The tab named (or in front) when it shows the file, else any tab that does.
+            let open = find_tab(&status, args.tab)
+                .ok()
+                .filter(|t| t.state.media.as_ref().is_some_and(|m| m.path == path))
+                .or_else(|| {
+                    status
+                        .tabs
+                        .iter()
+                        .find(|t| t.state.media.as_ref().is_some_and(|m| m.path == path))
+                });
+            let p = path.clone();
+            let memo = self.host_call(move |host| host.memo(&p)).await??;
+            let (embedded, duration) = match open {
+                Some(t) => (
+                    t.state.chapters.clone(),
+                    t.state.media.as_ref().and_then(|m| m.duration),
+                ),
+                None => (Vec::new(), None),
+            };
+            let choice = choose_chapters(memo.as_deref(), &embedded, duration);
+            Ok(json!({
+                "path": path.display().to_string(),
+                "source": choice.source.as_str(),
+                "count": choice.chapters.len(),
+                "chapters": choice.chapters.iter().map(chapter_json).collect::<Vec<_>>(),
+                "embedded_known": open.is_some(),
+            }))
+        })
+        .await
+    }
+
     // ---- the video editor ----
 
     #[tool(
@@ -780,6 +990,15 @@ impl VunaServer {
 }
 
 impl VunaServer {
+    /// The file a memo or tag tool is about: `path`, else the file of the tab.
+    async fn file_path(&self, path: Option<String>, tab: Option<TabId>) -> Result<PathBuf, String> {
+        if let Some(path) = checked_path(path)? {
+            return Ok(path);
+        }
+        let status = self.status().await?;
+        file_path_in(&status, None, tab)
+    }
+
     /// Resolves a bookmark time. Relative and percent times need the tab's position/duration.
     async fn resolve_time(&self, tab: Option<TabId>, target: SeekTarget) -> Result<f64, String> {
         if let SeekTarget::Absolute(t) = target {
@@ -848,6 +1067,55 @@ fn selection(
         (None, Some(id)) => Ok(Some(TrackSelection::Id(id))),
         (None, None) => Ok(None),
     }
+}
+
+/// A `path` argument: `None` when omitted, an error when it is blank or not absolute.
+fn checked_path(path: Option<String>) -> Result<Option<PathBuf>, String> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("path must not be empty; omit it to use the file of the tab".to_owned());
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() {
+        return Err(format!("path must be absolute, got {trimmed:?}"));
+    }
+    Ok(Some(path))
+}
+
+/// `path`, else the file shown in `tab` (the active tab without one).
+fn file_path_in(
+    status: &AppStatus,
+    path: Option<String>,
+    tab: Option<TabId>,
+) -> Result<PathBuf, String> {
+    if let Some(path) = checked_path(path)? {
+        return Ok(path);
+    }
+    find_tab(status, tab)?
+        .state
+        .media
+        .as_ref()
+        .map(|m| m.path.clone())
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| "the tab shows no file; pass `path`".to_owned())
+}
+
+/// The `tags` argument, trimmed, each with something besides `#`.
+fn tag_names(tags: Vec<String>) -> Result<Vec<String>, String> {
+    let names: Vec<String> = tags.into_iter().map(|t| t.trim().to_owned()).collect();
+    if names.is_empty() {
+        return Err("give at least one tag".to_owned());
+    }
+    if let Some(bad) = names
+        .iter()
+        .find(|n| n.trim_start_matches(['#', '＃']).trim().is_empty())
+    {
+        return Err(format!("{bad:?} is not a tag name"));
+    }
+    Ok(names)
 }
 
 fn find_tab(status: &AppStatus, tab: Option<TabId>) -> Result<&TabStatus, String> {

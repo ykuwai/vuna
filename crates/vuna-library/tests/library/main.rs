@@ -16,6 +16,7 @@ mod history;
 mod history_edits;
 mod images;
 mod not_interested;
+mod notes;
 mod paths;
 mod playback;
 mod playlists;

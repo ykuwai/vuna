@@ -373,7 +373,9 @@ impl Library {
                    AND NOT EXISTS (SELECT 1 FROM media_path p WHERE p.media = media.id)
                    AND NOT EXISTS (SELECT 1 FROM favorite f WHERE f.media = media.id)
                    AND NOT EXISTS (SELECT 1 FROM playlist_item i WHERE i.media = media.id)
-                   AND NOT EXISTS (SELECT 1 FROM not_interested n WHERE n.media = media.id)",
+                   AND NOT EXISTS (SELECT 1 FROM not_interested n WHERE n.media = media.id)
+                   AND NOT EXISTS (SELECT 1 FROM file_tag t WHERE t.media = media.id)
+                   AND NOT EXISTS (SELECT 1 FROM memo o WHERE o.media = media.id)",
                 [],
             )
             .db()?;
@@ -522,9 +524,9 @@ impl Library {
     /// Replaces the provisional id `provisional` by the real fingerprint `real`, moving
     /// everything attached to it: paths (keeping the newer recency and `watched`), favorite,
     /// not-interested mark, playlist membership (with its position, unless `real` is already in
-    /// that playlist) and bookmarks. If `real` is already a known media (the same photo at
-    /// another path, or one favorited before), the two are merged into it. Resume positions are
-    /// not moved (photos have none).
+    /// that playlist), bookmarks, tags and the memo. If `real` is already a known media (the
+    /// same photo at another path, or one favorited before), the two are merged into it (a memo
+    /// `real` already has wins). Resume positions are not moved (photos have none).
     ///
     /// [`Error::NotFound`] if `provisional` is not a provisional photo (already resolved, or
     /// pruned meanwhile): a worker ignores that. Not idempotent otherwise: resolve each id once.
@@ -583,7 +585,8 @@ fn provisional_id(path: &str, size: u64, mtime_ns: i64) -> MediaId {
 }
 
 /// Moves everything attached to the media `old` onto `new` and deletes `old`: paths (keeping the
-/// newer recency and `watched`), favorite, not-interested mark, playlist items and bookmarks.
+/// newer recency and `watched`), favorite, not-interested mark, playlist items, bookmarks, tags
+/// and the memo.
 /// What `new` already has stays as it is. Resume positions are not moved (photos have none).
 fn move_attachments(conn: &Connection, old: &str, new: &str) -> Result<()> {
     conn.execute(
@@ -621,6 +624,19 @@ fn move_attachments(conn: &Connection, old: &str, new: &str) -> Result<()> {
     .db()?;
     conn.execute(
         "UPDATE favorite_scene SET media = ?2 WHERE media = ?1",
+        [old, new],
+    )
+    .db()?;
+    // Tags and the memo (the play page) go with the photo. A memo the real id already has wins.
+    conn.execute(
+        "INSERT OR IGNORE INTO file_tag (media, tag, added_at)
+     SELECT ?2, tag, added_at FROM file_tag WHERE media = ?1",
+        [old, new],
+    )
+    .db()?;
+    conn.execute(
+        "INSERT OR IGNORE INTO memo (media, text, updated_at)
+     SELECT ?2, text, updated_at FROM memo WHERE media = ?1",
         [old, new],
     )
     .db()?;

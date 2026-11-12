@@ -7919,3 +7919,35 @@ msgstr "スライドショー"
 msgctxt "UpNextCard"
 msgid "Up next"
 msgstr "次に再生"
+
+msgctxt "Description"
+msgid "Add a memo"
+msgstr "メモを追加"
+
+msgctxt "Description"
+msgid "Edit the memo"
+msgstr "メモを編集"
+
+msgctxt "Description"
+msgid "Show less"
+msgstr "一部を表示"
+
+msgctxt "Description"
+msgid "Show more"
+msgstr "もっと見る"
+
+msgctxt "Description"
+msgid "Write anything about this file. A line that starts with a time, such as “1:12 Summit”, becomes a chapter."
+msgstr "このファイルについて自由に書けます。「1:12 山頂」のように時刻で始まる行はチャプターになります。"
+
+msgctxt "PlayState"
+msgid "Added {}"
+msgstr "{} 追加"
+
+msgctxt "PlayState"
+msgid "Chapters in the file · {}"
+msgstr "埋め込みチャプター · {} 件"
+
+msgctxt "PlayState"
+msgid "From the memo's timestamps · {}"
+msgstr "メモのタイムスタンプから · {} 件"

@@ -30,7 +30,7 @@ mod mixes;
 mod moves;
 mod music_player;
 pub use music_player::MusicKeys;
-pub use play_page::{Mini, wire as wire_play_page};
+pub use play_page::{Mini, notes_changed, wire as wire_play_page};
 pub(crate) mod notify;
 mod open;
 mod overlay_video;
