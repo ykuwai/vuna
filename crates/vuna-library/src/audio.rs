@@ -47,13 +47,21 @@ pub struct AudioMeta {
     /// A podcast or an audiobook: it resumes where it was left, music starts at 0.
     pub spoken: bool,
     /// What listening to the file found: `None` until the scan looked at it, then 0 unknown,
-    /// 1 music, 2 speech, or [`CONTENT_BY_TAGS`] (see `vuna_audio::content::Content`).
+    /// 1 music, 2 speech, [`CONTENT_BY_TAGS`] (see `vuna_audio::content::Content`), or one of
+    /// [`CONTENT_FAILED`] while it is to be listened to again.
     pub content: Option<u8>,
 }
 
 /// The `content` of a file whose tags settled whether it is spoken audio: it is not listened
 /// to.
 pub const CONTENT_BY_TAGS: u8 = 3;
+
+/// The `content` of a file listening to which failed once, then twice (it did not decode, or
+/// took too long: a sleeping disk, a busy machine). It is listened to again at the next passes
+/// ([`Library::audio_unheard`]); a third failure makes it unknown (0) for good.
+pub const CONTENT_FAILED: [u8; 2] = [4, 5];
+// `audio_unheard` names them in its query.
+const _: () = assert!(CONTENT_FAILED[0] == 4 && CONTENT_FAILED[1] == 5);
 
 impl AudioMeta {
     /// A record with only the fingerprint, for a file whose tags say nothing.
@@ -271,14 +279,16 @@ impl Library {
         })
     }
 
-    /// Up to `limit` rows that were not listened to yet (`content` is NULL), in the order of
-    /// their paths, from the first after `after` (from the start with `None`): a caller pages
-    /// through them, past the rows it leaves for later.
+    /// Up to `limit` rows that were not listened to yet (`content` is NULL) or are to be listened
+    /// to again ([`CONTENT_FAILED`]), in the order of their paths, from the first after `after`
+    /// (from the start with `None`): a caller pages through them, past the rows it leaves for
+    /// later.
     pub fn audio_unheard(&self, after: Option<&Path>, limit: usize) -> Result<Vec<AudioEntry>> {
         let conn = self.lock();
         let mut stmt = conn
             .prepare_cached(&format!(
-                "SELECT {ENTRY_COLUMNS} FROM audio_scan WHERE content IS NULL AND path > ?1
+                "SELECT {ENTRY_COLUMNS} FROM audio_scan
+                 WHERE (content IS NULL OR content IN (4, 5)) AND path > ?1
                  ORDER BY path LIMIT ?2"
             ))
             .db()?;
