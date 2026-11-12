@@ -102,8 +102,11 @@ pub(super) fn tab_json(tab: &TabStatus) -> Value {
         video["spoken"] = json!(audio.spoken);
     }
     // A video playing over a page is no tab of the strip; its id still names it for commands.
-    if tab.host == TabHost::Overlay {
-        video["host"] = json!("overlay");
+    match tab.host {
+        TabHost::Overlay => video["host"] = json!("overlay"),
+        // The music player is no tab of the strip either; its id names it for commands.
+        TabHost::Music => video["host"] = json!("music"),
+        TabHost::Strip => {}
     }
     // What next / previous and autoplay follow, when the tab was started from a list.
     if let Some(list) = &tab.list {
@@ -336,6 +339,29 @@ mod tests {
         assert_eq!(json["host"], "overlay");
         assert_eq!(json["kind"], "video");
         assert_eq!(json["active"], true);
+    }
+
+    #[test]
+    fn the_music_player_says_it_is_one() {
+        let tab = TabStatus {
+            tab: 4,
+            window: 1,
+            active: true,
+            state: PlayerState::default(),
+            photo: None,
+            audio: Some(vuna_core::AudioStatus {
+                artist: Some("Artist".into()),
+                album: None,
+                spoken: false,
+            }),
+            list: None,
+            host: TabHost::Music,
+        };
+        let json = tab_json(&tab);
+        assert_eq!(json["host"], "music");
+        assert_eq!(json["kind"], "audio");
+        assert_eq!(json["artist"], "Artist");
+        assert_eq!(json["tab"], 4);
     }
 
     #[test]

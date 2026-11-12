@@ -27,6 +27,8 @@ mod memory;
 mod menu;
 mod mixes;
 mod moves;
+mod music_player;
+pub use music_player::MusicKeys;
 pub(crate) mod notify;
 mod open;
 mod overlay_video;
@@ -115,6 +117,8 @@ pub enum Slot {
     Tab(usize),
     /// The video playing over a page.
     Overlay,
+    /// The music player's song (D-083). Never in front: the music has methods of its own.
+    Music,
 }
 
 /// What holds a player.
@@ -122,6 +126,7 @@ pub enum Slot {
 pub enum HostKind {
     Strip,
     Overlay,
+    Music,
 }
 
 /// The slot in front: the overlay's while it plays a video, else the active tab's.
@@ -175,8 +180,10 @@ pub struct App {
     play_hold_timer: slint::Timer,
     /// Whether the last press of the previous button restarted the video (`vuna_core::previous`).
     previous_memo: std::cell::RefCell<vuna_core::PreviousMemo>,
-    /// The now-playing view of a tab that plays audio (D-083).
+    /// The music player's now-playing view (D-083).
     pub(crate) now_playing: crate::music::nowplaying::NowPlayingState,
+    /// The app-wide music player (D-083, `app/music_player.rs`).
+    pub(crate) music: crate::music::player::MusicPlayer,
     /// The Music page's lists, covers and choices (D-083).
     pub(crate) music_page: crate::music::page::PageState,
     /// The hold the ring beside the end hint last swept for, and the counter the window sees.
@@ -324,9 +331,6 @@ pub struct App {
     /// Thumbnails, durations and progress for the "same folder" list, by file.
     pub(crate) sibling_thumbs:
         Arc<Mutex<std::collections::HashMap<PathBuf, crate::home::VideoEntry>>>,
-    /// The entries of `sibling_thumbs` that songs played from the Music page put there (see
-    /// `play_songs`): let go again once no tab's list and not the queue holds them.
-    song_entries: std::collections::HashSet<PathBuf>,
     /// The folder listing is in an order the user gave by dragging (D-060).
     folder_custom: Arc<AtomicBool>,
     /// The file for which the folder was last re-listed (see `refresh_folder`).
@@ -435,6 +439,7 @@ impl App {
             play_hold_timer: slint::Timer::default(),
             previous_memo: Default::default(),
             now_playing: Default::default(),
+            music: Default::default(),
             music_page: Default::default(),
             end_ring_key: None,
             end_ring_seq: 0,
@@ -471,7 +476,6 @@ impl App {
             folder_relisted_for: None,
             folder_kept: Arc::default(),
             sibling_thumbs: Arc::default(),
-            song_entries: Default::default(),
             tree_expanded: Default::default(),
             tree_kinds: std::cell::Cell::new(crate::folder::MediaKinds::VIDEO),
             photo_thumbs: {
@@ -586,6 +590,7 @@ impl App {
         match self.front_slot()? {
             Slot::Tab(i) => self.tabs.get(i),
             Slot::Overlay => self.overlay_video.as_ref().map(|ov| &ov.tab),
+            Slot::Music => self.music.tab.as_ref(),
         }
     }
 
@@ -593,15 +598,17 @@ impl App {
         match self.front_slot()? {
             Slot::Tab(i) => self.tabs.get_mut(i),
             Slot::Overlay => self.overlay_video.as_mut().map(|ov| &mut ov.tab),
+            Slot::Music => self.music.tab.as_mut(),
         }
     }
 
-    /// The player with this id, in the strip or in the overlay.
+    /// The player with this id, in the strip, in the overlay or the music player's.
     #[cfg_attr(not(feature = "edit"), allow(dead_code))]
     pub fn video_by_id(&self, id: TabId) -> Option<&Tab> {
         self.tabs
             .iter()
             .chain(self.overlay_video.as_ref().map(|ov| &ov.tab))
+            .chain(self.music.tab.as_ref())
             .find(|t| t.id == id)
     }
 
@@ -609,16 +616,21 @@ impl App {
         self.tabs
             .iter_mut()
             .chain(self.overlay_video.as_mut().map(|ov| &mut ov.tab))
+            .chain(self.music.tab.as_mut())
             .find(|t| t.id == id)
     }
 
-    /// Every player, those of the strip first, then the overlay's if it has one.
+    /// Every player, those of the strip first, then the overlay's if it has one, then the music
+    /// player's.
     fn each_video_mut(&mut self, mut f: impl FnMut(&mut Tab, HostKind)) {
         for tab in &mut self.tabs {
             f(tab, HostKind::Strip);
         }
         if let Some(ov) = &mut self.overlay_video {
             f(&mut ov.tab, HostKind::Overlay);
+        }
+        if let Some(tab) = &mut self.music.tab {
+            f(tab, HostKind::Music);
         }
     }
 
@@ -680,6 +692,10 @@ impl App {
                 Some(ov) => &ov.tab,
                 None => return,
             },
+            Slot::Music => {
+                self.music_apply(cmd);
+                return;
+            }
         };
         match cmd {
             // Remembered for the folder (D-044).
@@ -717,6 +733,7 @@ impl App {
                 tab.waiting_at = None;
             }
         }
+        self.music_sync();
         self.play_queue_at_end();
         self.sync_end_hint();
         self.sync_resume_offer();
@@ -745,6 +762,7 @@ impl App {
         self.cast_sync();
         view::sync(self);
         crate::music::nowplaying::sync(self);
+        crate::music::bar::sync(self);
         crate::music::page::sync(self);
         self.sync_dupes();
         // A row playing highlights may be out of sight, or show another video once Home or the
@@ -950,6 +968,7 @@ impl App {
                     }
                 })
                 .chain(self.mcp_overlay_status())
+                .chain(self.mcp_music_status())
                 .collect(),
             browse_tabs: self
                 .browse_locations()
@@ -1136,6 +1155,11 @@ impl App {
             self.open_photo(path, None, photo_view::Target::Front);
             return;
         }
+        // A song plays in the music player, with its folder after it (D-083).
+        if is_audio_path(path) {
+            self.music_play_file(path, None);
+            return;
+        }
         let wanted = canonical(path);
         if let Some(i) = self
             .tabs
@@ -1233,6 +1257,11 @@ impl App {
         ui.window().request_redraw();
         self.poke();
     }
+}
+
+/// Music or spoken audio: it plays in the music player, never in a tab (D-083).
+pub fn is_audio_path(path: &Path) -> bool {
+    crate::folder::MediaKind::of(path) == Some(crate::folder::MediaKind::Audio)
 }
 
 pub fn has_extension(path: &Path, list: &[&str]) -> bool {

@@ -4,12 +4,15 @@
 //!
 //! One set of controls serves the whole app. The system calls back on a thread of its own, so a
 //! command is only queued there and run on the UI thread, in the window used last (as MCP
-//! requests are). What is shown follows the video in front of that window; it is updated from
-//! `App::sync` when the title, play state or length changes.
+//! requests are). What is shown, and what the keys act on, is the music player while its song
+//! plays, else the video in front of that window (or the music loaded, with a page in front; see
+//! `music::queue::media_target`); it is updated from `App::sync` when the title, play state or
+//! length changes.
 
 use crate::AppWindow;
 use crate::app::App;
 use crate::keymap::Action;
+use crate::music::queue::{MediaTarget, media_target};
 use crate::sync::MutexExt;
 use slint::ComponentHandle;
 use souvlaki::{
@@ -175,6 +178,22 @@ fn run(app: &mut App, command: Command) {
         crate::windows::raise(&ui);
         return;
     }
+    if target(app) == MediaTarget::Music {
+        let paused = !app.music_playing();
+        match command {
+            Command::Toggle => app.music_toggle(),
+            Command::Play if paused => app.music_toggle(),
+            Command::Pause if !paused => app.music_toggle(),
+            Command::Play | Command::Pause | Command::Raise => {}
+            Command::Next => {
+                app.music_next();
+            }
+            Command::Previous => app.music_previous(),
+            Command::SkipBy(secs) => app.music_skip(secs),
+            Command::SeekTo(at) => app.music_seek(SeekTarget::Absolute(at.max(0.0))),
+        }
+        return;
+    }
     // Nothing to play: the keys do not start anything by themselves.
     if !app.video().loaded {
         return;
@@ -192,9 +211,29 @@ fn run(app: &mut App, command: Command) {
     }
 }
 
-/// What the system should show for the video in front of `app`.
+/// Whether the keys and the system's view are about the music or the video.
+fn target(app: &App) -> MediaTarget {
+    let video = app.video();
+    let video_playing =
+        video.loaded && video.state_is_current() && !video.state.paused && !video.state.eof;
+    let video_in_front = app.overlay_video_live() || (app.has_media() && !app.photo_mode());
+    media_target(
+        app.music_loaded(),
+        app.music_playing(),
+        video_playing,
+        video_in_front,
+    )
+}
+
+/// What the system should show for what plays in `app`.
 fn shown_of(app: &App) -> (Shown, f64) {
-    let tab = app.video();
+    let tab = match target(app) {
+        MediaTarget::Music => match app.music_tab() {
+            Some(tab) => tab,
+            None => return (Shown::default(), 0.0),
+        },
+        MediaTarget::Video => app.video(),
+    };
     if !tab.loaded {
         return (Shown::default(), 0.0);
     }
@@ -204,7 +243,7 @@ fn shown_of(app: &App) -> (Shown, f64) {
     let title = track
         .and_then(|t| t.title.clone())
         .or_else(|| media.map(|m| m.title.clone()).filter(|t| !t.is_empty()))
-        .or_else(|| app.current_path().map(|p| crate::folder::file_name(&p)));
+        .or_else(|| tab.path.as_deref().map(crate::folder::file_name));
     (
         Shown {
             title,

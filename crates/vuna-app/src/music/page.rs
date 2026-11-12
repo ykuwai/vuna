@@ -15,6 +15,7 @@
 //! through that list, as for a video opened from a playlist.
 
 use super::catalog::{self, Catalog, SongSort};
+use super::player::SongInfo;
 use crate::app::App;
 use crate::home::Page;
 use crate::sync::MutexExt;
@@ -885,7 +886,7 @@ fn refresh_cover_rows(app: &App, ui: &AppWindow) {
 
 /// The songs of a list of the page, with their lengths: the Songs view (0) or the songs of an
 /// album's or artist's page (1).
-fn list_songs(st: &PageState, list: i32) -> Vec<(PathBuf, Option<f64>)> {
+fn list_songs(st: &PageState, list: i32) -> Vec<SongInfo> {
     let shown = st.shown.borrow();
     let c = &shown.catalog;
     let indices = match list {
@@ -895,7 +896,7 @@ fn list_songs(st: &PageState, list: i32) -> Vec<(PathBuf, Option<f64>)> {
     indices
         .iter()
         .filter_map(|&i| c.songs.get(i))
-        .map(|s| (s.path.clone(), s.duration))
+        .map(SongInfo::of)
         .collect()
 }
 
@@ -981,11 +982,7 @@ pub fn play_album(app: &mut App, list: i32, index: i32) {
         let shown = st.shown.borrow();
         let c = &shown.catalog;
         let a = &c.albums[i];
-        let songs: Vec<(PathBuf, Option<f64>)> = a
-            .songs
-            .iter()
-            .map(|&s| (c.songs[s].path.clone(), c.songs[s].duration))
-            .collect();
+        let songs: Vec<SongInfo> = a.songs.iter().map(|&s| SongInfo::of(&c.songs[s])).collect();
         (songs, a.title.clone())
     };
     app.play_songs(songs, 0, &name);
@@ -1008,14 +1005,14 @@ pub fn open_artist(app: &mut App, index: i32) {
 /// Continue (or Play) on a podcast episode or audiobook: it opens where it was left, and the
 /// others of the list follow it.
 pub fn play_spoken(app: &mut App, index: i32) {
-    let songs: Vec<(PathBuf, Option<f64>)> = {
+    let songs: Vec<SongInfo> = {
         let shown = app.music_page.shown.borrow();
         let c = &shown.catalog;
         shown
             .spoken
             .iter()
             .filter_map(|&i| c.spoken.get(i))
-            .map(|s| (s.song.path.clone(), s.song.duration))
+            .map(|s| SongInfo::of(&s.song))
             .collect()
     };
     let Ok(index) = usize::try_from(index) else {

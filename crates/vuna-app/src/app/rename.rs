@@ -226,6 +226,13 @@ impl App {
         for p in self.queue.iter_mut().filter(|p| *p == old) {
             *p = new.to_path_buf();
         }
+        // The music player's Up next too.
+        if let Some(mut info) = self.music.info.remove(old) {
+            info.path = new.to_path_buf();
+            self.music.info.insert(new.to_path_buf(), info);
+        }
+        self.music.queue.renamed(old, new);
+        self.music.changed();
         for (p, _) in self.closed_tabs.iter_mut().filter(|(p, _)| *p == old) {
             *p = new.to_path_buf();
         }

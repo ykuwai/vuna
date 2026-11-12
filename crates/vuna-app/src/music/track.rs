@@ -91,6 +91,8 @@ pub struct Track {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
+    /// Whom the Music page lists the song under: the album artist, else the artist.
+    pub group: Option<String>,
     /// A podcast, an audiobook: it resumes where it stopped.
     pub spoken: bool,
     /// The length in seconds, from the scan or the tags, when they know it.
@@ -166,12 +168,13 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
         (Some(lib), Some(media)) => lib.audio_of(media).ok().flatten(),
         _ => None,
     };
-    let (title, artist, album, genre, year, spoken, lyrics_text, duration) = match scanned {
+    let (title, artist, group, album, genre, year, spoken, lyrics_text, duration) = match scanned {
         Some(row) => {
             let m = row.meta;
             (
                 m.title,
-                m.artist.or(m.album_artist),
+                m.artist.clone().or(m.album_artist.clone()),
+                m.album_artist.or(m.artist),
                 m.album,
                 m.genre,
                 m.year,
@@ -193,7 +196,8 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
             let spoken = vuna_audio::spoken::is_spoken(&tags, path, tags.duration);
             (
                 tags.title,
-                tags.artist.or(tags.album_artist),
+                tags.artist.clone().or(tags.album_artist.clone()),
+                tags.album_artist.or(tags.artist),
                 tags.album,
                 tags.genre,
                 tags.year,
@@ -209,7 +213,7 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
     };
     let cover_pixels = cover.as_deref().and_then(CoverPixels::decode);
     let clean = |s: Option<String>| s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-    let (title, artist, album) = (clean(title), clean(artist), clean(album));
+    let (title, artist, album, group) = (clean(title), clean(artist), clean(album), clean(group));
     let stem = crate::folder::stem_title(path);
     let mood = Mood::from_tags(
         title.as_deref().unwrap_or(&stem),
@@ -224,6 +228,7 @@ pub fn gather(lib: Option<&Library>, media: Option<&MediaId>, path: &Path) -> Tr
         title,
         artist,
         album,
+        group,
         spoken,
         duration: duration.filter(|d| d.is_finite() && *d > 0.0),
         cover,

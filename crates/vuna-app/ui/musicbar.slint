@@ -1,0 +1,783 @@
+// The app-wide music player (D-083): a bar at the bottom of the window while a song, a podcast
+// or an audiobook is loaded, over every page, and the now-playing view that slides up from it.
+// The player is not a tab: songs never take the place of a page, and a video tab in front hides
+// the bar (its own control bar is there).
+//
+// The bar: a thin seek line along its top edge (the pointer over it says the time there and the
+// lyric line or chapter title sung then; a press or a drag seeks), the cover, title and artist at
+// the left (the artist opens their Music page), previous, play/pause and next with the time in
+// the middle, the volume, repeat, shuffle and the chevron at the right. A click on the bar's empty
+// room or on the chevron opens the view.
+//
+// The view: the artwork (the cover, or the picture generated from the song's mood) with a
+// play/pause button on it, the names, and beside them (under the chips on a narrow window) the
+// songs up next and the lyrics, or the chapters of spoken audio, whose skips and speed are under
+// the names. Rust (`music::bar`) fills the `MusicBar` global; the song itself is `NowPlaying`'s.
+
+import { Theme, KeyFocus, Ease } from "theme.slint";
+import { RoundIconButton, Chip } from "buttons.slint";
+import { Icons, Icon } from "icons.slint";
+import { KeyHints } from "tip.slint";
+import { MusicVisual } from "musicvisual.slint";
+import { NowPlaying, Artwork, Names, LyricsPanel, SkipButton } from "nowplaying.slint";
+
+// A row of the Up next list.
+export struct MusicRow {
+    title: string,
+    artist: string,
+    // "3:41", or empty when the length is not known.
+    length: string,
+}
+
+export global MusicBar {
+    // A song is loaded: the bar is up (where a page is in front).
+    in property <bool> loaded;
+    // The now-playing view is up.
+    in-out property <bool> open;
+    in property <bool> playing;
+    // Where the song is, 0..1, and the times beside the buttons.
+    in property <float> progress;
+    in property <string> elapsed;
+    in property <string> total;
+    in property <bool> has-prev;
+    in property <bool> has-next;
+    // 0..100.
+    in property <float> volume: 100;
+    in property <bool> muted;
+    // 0 off, 1 the whole list, 2 the song.
+    in property <int> repeat;
+    in property <bool> shuffle;
+    // The songs in the order they play, the one playing among them.
+    in property <[MusicRow]> rows;
+    in property <int> current-row;
+    // What the list is (an album, "Songs", a folder).
+    in property <string> list-name;
+    // The view's panel: 0 Up next, 1 the lyrics (or the chapters). On a narrow window 2 is the
+    // song itself (the artwork and the names).
+    in-out property <int> panel;
+    // The speed list of spoken audio is open.
+    in-out property <bool> speed-open;
+    // The height the bar takes from the page.
+    out property <length> height: 72px;
+
+    callback toggle();
+    callback previous();
+    callback next();
+    // A press or a drag on the seek line, as a share of the song.
+    callback seek(float);
+    // 0..100.
+    callback set-volume(float);
+    callback toggle-mute();
+    callback cycle-repeat();
+    callback toggle-shuffle();
+    // A row of the Up next list: play it, or take it out.
+    callback jump(int);
+    callback remove(int);
+    callback set-speed(float);
+    // The artist's page on the Music page.
+    callback open-artist();
+    // What the seek line says at a share of the song: the time, and the line sung then.
+    pure callback hover-text(float) -> string;
+}
+
+// ---- the bar ----
+
+// The line along the bar's top edge. Thin at rest, thicker with a knob under the pointer.
+export component SeekLine inherits Rectangle {
+    // The pointer's share of the song while it is over the line (or pressing it), -1 otherwise.
+    out property <float> at: ta.has-hover || ta.pressed ? clamp(ta.mouse-x / max(1px, root.width), 0, 1) : -1;
+    out property <bool> pressed: ta.pressed;
+    property <bool> active: root.at >= 0;
+    property <float> shown: ta.pressed ? root.at : clamp(MusicBar.progress, 0, 1);
+    property <length> thick: root.active ? 4px : 2px;
+    height: 12px;
+    Rectangle {
+        y: 0;
+        height: root.thick;
+        background: Theme.rule;
+        animate height { duration: Theme.quick; }
+    }
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width * root.shown;
+        height: root.thick;
+        background: Theme.accent-fill;
+        animate height { duration: Theme.quick; }
+    }
+    if root.active: Rectangle {
+        x: root.width * root.shown - 6px;
+        y: root.thick / 2 - 6px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.accent-fill;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                MusicBar.seek(clamp(self.mouse-x / max(1px, root.width), 0, 1));
+                KeyFocus.focus();
+            }
+        }
+    }
+}
+
+// A small button of the bar, its icon lit when `on`.
+component BarButton inherits RoundIconButton {
+    in property <bool> on;
+    size: 36px;
+    icon-size: 22px;
+    tint: root.on ? Theme.accent-ink : Theme.text-muted;
+}
+
+// The volume: a short track the pointer drags.
+component VolumeSlider inherits Rectangle {
+    width: 84px;
+    height: 24px;
+    property <float> value: MusicBar.muted ? 0 : clamp(MusicBar.volume / 100, 0, 1);
+    Rectangle {
+        y: (root.height - self.height) / 2;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.rule;
+    }
+    Rectangle {
+        x: 0;
+        y: (root.height - self.height) / 2;
+        width: root.width * root.value;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.text-muted;
+    }
+    Rectangle {
+        x: root.width * root.value - 5px;
+        y: root.height / 2 - 5px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: Theme.text;
+        visible: ta.has-hover || ta.pressed;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                MusicBar.set-volume(clamp(self.mouse-x / root.width, 0, 1) * 100);
+            }
+            if e.kind == PointerEventKind.up {
+                KeyFocus.focus();
+            }
+        }
+        moved => {
+            if self.pressed {
+                MusicBar.set-volume(clamp(self.mouse-x / root.width, 0, 1) * 100);
+            }
+        }
+    }
+}
+
+// The cover at the left of the bar: the song's own, or its generated picture, still.
+component SmallArt inherits Rectangle {
+    width: 48px;
+    height: 48px;
+    border-radius: Theme.radius-control;
+    background: Theme.surface-raised;
+    clip: true;
+    if NowPlaying.has-cover: Image {
+        width: 100%;
+        height: 100%;
+        source: NowPlaying.cover;
+        image-fit: cover;
+    }
+    if !NowPlaying.has-cover && !NowPlaying.loading: MusicVisual {
+        width: 100%;
+        height: 100%;
+        time: NowPlaying.time;
+        energy: NowPlaying.energy;
+        hue: NowPlaying.hue;
+        hue2: NowPlaying.hue2;
+        seed: NowPlaying.seed;
+        style: NowPlaying.style;
+        dark: Theme.dark;
+        playing: false;
+    }
+}
+
+export component MusicBarView inherits Rectangle {
+    // What the seek line says under the pointer ("" when it is not there), for the tests.
+    out property <string> hover-text: seek.at >= 0 ? MusicBar.hover-text(seek.at) : "";
+    property <bool> wide: root.width >= 900px;
+    property <bool> roomy: root.width >= 640px;
+    height: MusicBar.height;
+    background: Theme.toolbar;
+
+    // The bar's empty room opens the view (the buttons over it keep their clicks).
+    TouchArea {
+        clicked => {
+            MusicBar.open = !MusicBar.open;
+            KeyFocus.focus();
+        }
+    }
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.divider;
+    }
+
+    // ---- the buttons in the middle (at the right on a narrow window) ----
+    property <length> play-w: 40px + 48px + 40px + 2 * Theme.gap-s;
+    property <length> time-w: root.wide ? 108px : 0px;
+    property <length> middle-w: root.play-w + root.time-w;
+    property <length> right-w: right.preferred-width;
+    property <length> middle-x: root.wide ? (root.width - root.middle-w) / 2 : root.width - Theme.gap-l - root.right-w - Theme.gap-m - root.middle-w;
+    HorizontalLayout {
+        x: root.middle-x;
+        width: root.middle-w;
+        height: root.height;
+        spacing: Theme.gap-s;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            RoundIconButton {
+                size: 40px;
+                icon-size: 26px;
+                icon: Icons.skip-previous;
+                tint: Theme.text;
+                enabled: MusicBar.has-prev || NowPlaying.active;
+                tip: @tr("Previous");
+                key: KeyHints.prev-video;
+                clicked => {
+                    MusicBar.previous();
+                    KeyFocus.focus();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            play := RoundIconButton {
+                size: 48px;
+                icon-size: 32px;
+                icon: MusicBar.playing ? Icons.pause : Icons.play;
+                tint: Theme.text;
+                tip: MusicBar.playing ? @tr("Pause") : @tr("Play");
+                key: KeyHints.play-pause;
+                clicked => {
+                    MusicBar.toggle();
+                    KeyFocus.focus();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            RoundIconButton {
+                size: 40px;
+                icon-size: 26px;
+                icon: Icons.skip-next;
+                tint: Theme.text;
+                enabled: MusicBar.has-next;
+                tip: @tr("Next");
+                key: KeyHints.next-video;
+                clicked => {
+                    MusicBar.next();
+                    KeyFocus.focus();
+                }
+            }
+        }
+        if root.wide: Text {
+            width: root.time-w - Theme.gap-s;
+            text: MusicBar.total == "" ? MusicBar.elapsed : MusicBar.elapsed + " / " + MusicBar.total;
+            font-size: Theme.font-label;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+            horizontal-alignment: left;
+            overflow: elide;
+        }
+    }
+
+    // ---- the song at the left ----
+    property <length> left-end: root.middle-x - Theme.gap-l;
+    HorizontalLayout {
+        x: Theme.gap-l;
+        width: max(0px, root.left-end - Theme.gap-l);
+        height: root.height;
+        spacing: Theme.gap-m;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            SmallArt { }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: NowPlaying.title;
+                font-size: Theme.font-body;
+                font-weight: Theme.weight-medium;
+                color: Theme.text;
+                overflow: elide;
+            }
+            if NowPlaying.artist != "" || NowPlaying.album != "": Text {
+                text: NowPlaying.artist != "" && NowPlaying.album != "" ? NowPlaying.artist + " · " + NowPlaying.album : NowPlaying.artist + NowPlaying.album;
+                font-size: Theme.font-label;
+                color: artist-hit.has-hover && NowPlaying.artist != "" ? Theme.text : Theme.text-muted;
+                overflow: elide;
+                artist-hit := TouchArea {
+                    mouse-cursor: NowPlaying.artist != "" ? MouseCursor.pointer : MouseCursor.default;
+                    clicked => {
+                        if NowPlaying.artist != "" {
+                            MusicBar.open = false;
+                            MusicBar.open-artist();
+                        }
+                        KeyFocus.focus();
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- the volume, repeat, shuffle and the chevron at the right ----
+    right := HorizontalLayout {
+        x: root.width - Theme.gap-l - self.preferred-width;
+        height: root.height;
+        spacing: Theme.gap-xs;
+        if root.roomy: VerticalLayout {
+            alignment: center;
+            BarButton {
+                icon: MusicBar.muted || MusicBar.volume <= 0 ? Icons.volume-off : Icons.volume-up;
+                tip: MusicBar.muted ? @tr("Unmute") : @tr("Mute");
+                key: KeyHints.mute;
+                clicked => {
+                    MusicBar.toggle-mute();
+                    KeyFocus.focus();
+                }
+            }
+        }
+        if root.wide: VerticalLayout {
+            alignment: center;
+            VolumeSlider { }
+        }
+        if root.roomy: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                BarButton {
+                    icon: Icons.repeat;
+                    on: MusicBar.repeat != 0;
+                    tip: MusicBar.repeat == 0 ? @tr("Repeat off") : MusicBar.repeat == 1 ? @tr("Repeat all") : @tr("Repeat one");
+                    clicked => {
+                        MusicBar.cycle-repeat();
+                        KeyFocus.focus();
+                    }
+                }
+                if MusicBar.repeat == 2: Text {
+                    x: 23px;
+                    y: 5px;
+                    text: "1";
+                    font-size: 9px;
+                    font-weight: Theme.weight-title;
+                    color: Theme.accent-ink;
+                }
+            }
+        }
+        if root.roomy: VerticalLayout {
+            alignment: center;
+            BarButton {
+                icon: Icons.shuffle;
+                on: MusicBar.shuffle;
+                tip: MusicBar.shuffle ? @tr("Shuffle on") : @tr("Shuffle off");
+                clicked => {
+                    MusicBar.toggle-shuffle();
+                    KeyFocus.focus();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            chevron := BarButton {
+                icon: MusicBar.open ? Icons.expand-more : Icons.expand-less;
+                tip: MusicBar.open ? @tr("Minimize the player") : @tr("Open the player");
+                clicked => {
+                    MusicBar.open = !MusicBar.open;
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+
+    // The line last, over the bar's top edge; what it says floats above it.
+    seek := SeekLine {
+        x: 0;
+        y: -5px;
+        width: root.width;
+    }
+    if root.hover-text != "": Rectangle {
+        property <length> at-x: root.width * seek.at;
+        x: clamp(self.at-x - self.width / 2, 8px, root.width - self.width - 8px);
+        y: -12px - self.height;
+        width: min(root.width - 16px, tip-text.preferred-width + 20px);
+        height: 28px;
+        border-radius: Theme.radius-control;
+        background: Theme.tooltip;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: Theme.shadow-soft;
+        tip-text := Text {
+            x: 10px;
+            width: parent.width - 20px;
+            text: root.hover-text;
+            font-size: Theme.font-label;
+            color: Theme.tooltip-text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// ---- the view ----
+
+// The artwork with play/pause on it: under the pointer, and while paused.
+component PlayableArt inherits Rectangle {
+    in property <length> size;
+    width: root.size;
+    height: root.size;
+    Artwork {
+        size: root.size;
+    }
+    hover := TouchArea {
+        clicked => {
+            MusicBar.toggle();
+            KeyFocus.focus();
+        }
+    }
+    if hover.has-hover || !MusicBar.playing: Rectangle {
+        property <length> d: clamp(root.size * 0.22, 48px, 84px);
+        x: (root.width - self.d) / 2;
+        y: (root.height - self.d) / 2;
+        width: self.d;
+        height: self.d;
+        border-radius: self.d / 2;
+        background: hover.has-hover ? Theme.over-button-hover : Theme.over-button;
+        Icon {
+            source: MusicBar.playing ? Icons.pause : Icons.play;
+            size: parent.d * 0.55;
+            colorize: Theme.over-fg;
+        }
+    }
+}
+
+// The speeds of spoken audio, under its speed chip.
+component SpeedList inherits Rectangle {
+    property <[float]> speeds: [0.75, 1, 1.25, 1.5, 1.75, 2];
+    height: 40px;
+    HorizontalLayout {
+        alignment: center;
+        spacing: Theme.gap-xs;
+        for s in root.speeds: VerticalLayout {
+            alignment: center;
+            Chip {
+                text: s + "×";
+                chip-height: 28px;
+                selected: NowPlaying.speed == s + "×";
+                clicked => {
+                    MusicBar.set-speed(s);
+                    MusicBar.speed-open = false;
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+}
+
+// Back 10 s, the speed, forward 30 s, under the names of spoken audio.
+component SpokenControls inherits VerticalLayout {
+    spacing: Theme.gap-xs;
+    HorizontalLayout {
+        alignment: center;
+        spacing: Theme.gap-xl;
+        SkipButton {
+            back: true;
+            seconds: 10;
+            label: @tr("Back 10 seconds");
+            key: KeyHints.seek-back;
+            clicked => {
+                NowPlaying.skip(-10);
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Chip {
+                text: NowPlaying.speed;
+                icon: Icons.speed;
+                selected: MusicBar.speed-open;
+                tip: @tr("Playback speed") + (KeyHints.speed != "" ? "  " + KeyHints.speed : "");
+                clicked => {
+                    MusicBar.speed-open = !MusicBar.speed-open;
+                    KeyFocus.focus();
+                }
+            }
+        }
+        SkipButton {
+            seconds: 30;
+            label: @tr("Forward 30 seconds");
+            clicked => {
+                NowPlaying.skip(30);
+            }
+        }
+    }
+    if MusicBar.speed-open: SpeedList { }
+}
+
+// A row of Up next.
+component QueueRow inherits Rectangle {
+    in property <MusicRow> item;
+    in property <int> index;
+    in property <bool> now;
+    border-radius: Theme.radius-control;
+    background: root.now ? Theme.selected : hit.has-hover ? Theme.hover-soft : transparent;
+    hit := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            MusicBar.jump(root.index);
+            KeyFocus.focus();
+        }
+    }
+    HorizontalLayout {
+        padding-left: Theme.gap-m;
+        padding-right: Theme.gap-s;
+        spacing: Theme.gap-m;
+        Rectangle {
+            width: 24px;
+            if root.now: Icon {
+                source: Icons.music-note;
+                size: 18px;
+                colorize: Theme.accent-ink;
+            }
+            if !root.now: Text {
+                text: root.index + 1;
+                font-size: Theme.font-label;
+                color: Theme.text-faint;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: root.item.title;
+                font-size: Theme.font-body;
+                font-weight: root.now ? Theme.weight-title : Theme.weight-medium;
+                color: root.now ? Theme.accent-ink : Theme.text;
+                overflow: elide;
+            }
+            if root.item.artist != "": Text {
+                text: root.item.artist;
+                font-size: Theme.font-label;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+        if !(hit.has-hover && !root.now): Text {
+            width: 44px;
+            text: root.item.length;
+            font-size: Theme.font-label;
+            color: Theme.text-faint;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        if hit.has-hover && !root.now: VerticalLayout {
+            alignment: center;
+            RoundIconButton {
+                size: 32px;
+                icon-size: 18px;
+                icon: Icons.close;
+                tip: @tr("Remove from Up next");
+                clicked => {
+                    MusicBar.remove(root.index);
+                    KeyFocus.focus();
+                }
+            }
+        }
+    }
+}
+
+// The songs up next: only the rows in view are made (a list may hold hundreds).
+export component QueueList inherits Rectangle {
+    property <length> row-h: 56px;
+    property <int> count: MusicBar.rows.length;
+    flick := Flickable {
+        content-height: root.count * root.row-h + 8px;
+        property <int> first: clamp(floor(-self.content-y / root.row-h) - 2, 0, root.count);
+        property <int> end: clamp(ceil((-self.content-y + self.height) / root.row-h) + 2, 0, root.count);
+        // The song playing is in view when the list opens.
+        init => {
+            self.content-y = -clamp((MusicBar.current-row - 1) * root.row-h, 0px, max(0px, self.content-height - self.height));
+        }
+        for n in max(0, self.end - self.first): QueueRow {
+            index: flick.first + n;
+            x: 0;
+            y: self.index * root.row-h;
+            width: flick.width;
+            height: root.row-h - 4px;
+            item: MusicBar.rows[self.index];
+            now: self.index == MusicBar.current-row;
+        }
+    }
+}
+
+// The chips over the panel: Up next and the lyrics (Song too on a narrow window).
+component PanelChips inherits HorizontalLayout {
+    in property <bool> narrow;
+    property <string> words: NowPlaying.chapters-listed || (NowPlaying.spoken && NowPlaying.lyrics-kind == 0) ? @tr("Chapters") : @tr("Lyrics");
+    spacing: Theme.gap-s;
+    alignment: start;
+    if root.narrow: Chip {
+        text: @tr("Song");
+        selected: MusicBar.panel == 2;
+        clicked => {
+            MusicBar.panel = 2;
+            KeyFocus.focus();
+        }
+    }
+    Chip {
+        text: @tr("Up next");
+        selected: MusicBar.panel == 0 || (!root.narrow && MusicBar.panel == 2);
+        clicked => {
+            MusicBar.panel = 0;
+            KeyFocus.focus();
+        }
+    }
+    Chip {
+        text: root.words;
+        selected: MusicBar.panel == 1;
+        clicked => {
+            MusicBar.panel = 1;
+            KeyFocus.focus();
+        }
+    }
+}
+
+// The panel's content: the list or the lyrics.
+component PanelBody inherits Rectangle {
+    in property <length> font-size: 24px;
+    if MusicBar.panel != 1: QueueList {
+        width: root.width;
+        height: root.height;
+    }
+    if MusicBar.panel == 1: LyricsPanel {
+        width: root.width;
+        height: root.height;
+        font-size: root.font-size;
+    }
+}
+
+// The artwork, the names, and the skips of spoken audio, centred in their room.
+component SongColumn inherits Rectangle {
+    in property <length> title-size: 26px;
+    property <length> names-h: 112px;
+    property <length> spoken-h: NowPlaying.spoken ? (MusicBar.speed-open ? 104px : 64px) : 0px;
+    property <length> art: max(64px, min(root.width, root.height - root.names-h - root.spoken-h - Theme.gap-xl));
+    property <length> top: max(0px, (root.height - root.art - root.names-h - root.spoken-h - Theme.gap-xl) / 2);
+    art := PlayableArt {
+        size: root.art;
+        x: (root.width - self.size) / 2;
+        y: root.top;
+    }
+    VerticalLayout {
+        y: root.top + root.art + Theme.gap-xl;
+        width: root.width;
+        height: root.names-h + root.spoken-h;
+        alignment: start;
+        spacing: Theme.gap-m;
+        Names {
+            title-size: root.title-size;
+        }
+        if NowPlaying.spoken: SpokenControls { }
+    }
+}
+
+export component MusicOverlay inherits Rectangle {
+    // From the top of the room the view takes (under the title bar, above the bar).
+    out property <length> sheet-y: sheet.y;
+    // Up while it is open, and while it slides down.
+    property <bool> live: MusicBar.open || sheet.y < root.height - 0.5px;
+    property <bool> wide: root.width >= 820px;
+    clip: true;
+    sheet := Rectangle {
+        y: MusicBar.open ? 0px : root.height;
+        animate y { duration: 250ms; easing: Ease.standard; }
+        width: root.width;
+        height: root.height;
+        if root.live: Rectangle {
+            background: Theme.bg;
+            // Clicks stay on the view, not on the page under it.
+            TouchArea { }
+            // The light behind the artwork.
+            Rectangle {
+                property <length> d: min(root.width, root.height) * 1.1;
+                x: (root.wide ? root.pad + root.left-w / 2 : root.width / 2) - self.d / 2;
+                y: root.top + root.area-h * 0.42 - self.d / 2;
+                width: self.d;
+                height: self.d;
+                background: @radial-gradient(circle, NowPlaying.tint.transparentize(Theme.dark ? 78% : 84%) 0%, NowPlaying.tint.transparentize(100%) 68%);
+            }
+            RoundIconButton {
+                x: Theme.gap-l;
+                y: Theme.gap-l;
+                size: 40px;
+                icon-size: 26px;
+                icon: Icons.expand-more;
+                tip: @tr("Minimize the player");
+                clicked => {
+                    MusicBar.open = false;
+                    KeyFocus.focus();
+                }
+            }
+            if root.wide: SongColumn {
+                x: root.pad;
+                y: root.top;
+                width: root.left-w;
+                height: root.area-h;
+            }
+            if root.wide: PanelChips {
+                x: root.pad + root.left-w + root.gutter;
+                y: root.top;
+                height: 36px;
+            }
+            if root.wide: PanelBody {
+                x: root.pad + root.left-w + root.gutter;
+                y: root.top + 36px + Theme.gap-l;
+                width: root.width - self.x - root.pad;
+                height: max(0px, root.area-h - 36px - Theme.gap-l);
+                font-size: clamp(root.width * 0.018, 20px, 28px);
+            }
+            if !root.wide: PanelChips {
+                narrow: true;
+                x: root.pad + 40px;
+                y: root.top;
+                height: 36px;
+            }
+            if !root.wide && MusicBar.panel == 2: SongColumn {
+                x: root.pad;
+                y: root.top + 36px + Theme.gap-l;
+                width: root.width - 2 * root.pad;
+                height: max(0px, root.area-h - 36px - Theme.gap-l);
+                title-size: 22px;
+            }
+            if !root.wide && MusicBar.panel != 2: PanelBody {
+                x: root.pad;
+                y: root.top + 36px + Theme.gap-l;
+                width: root.width - 2 * root.pad;
+                height: max(0px, root.area-h - 36px - Theme.gap-l);
+                font-size: 20px;
+            }
+        }
+    }
+    property <length> pad: clamp(root.width * 0.045, 20px, 72px);
+    property <length> top: clamp(root.height * 0.06, 56px, 72px);
+    property <length> area-h: max(0px, root.height - root.top - Theme.gap-xl);
+    property <length> gutter: clamp(root.width * 0.04, 24px, 72px);
+    property <length> left-w: (root.width - 2 * root.pad - root.gutter) * 0.48;
+}

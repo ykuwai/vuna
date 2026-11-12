@@ -302,6 +302,29 @@ impl App {
         let Some(path) = self.home_video(section, index) else {
             return;
         };
+        // A song plays in the music player, the songs of the card's list after it (D-083).
+        if super::is_audio_path(&path) {
+            self.stop_preview();
+            self.preview_left_at.clear();
+            if self.background_click() {
+                self.music_add(&path);
+                return;
+            }
+            let songs: Vec<crate::music::player::SongInfo> = self
+                .section_media_list(section)
+                .iter()
+                .filter(|p| super::is_audio_path(p))
+                .map(|p| crate::music::player::SongInfo::bare(p))
+                .collect();
+            match songs.iter().position(|s| s.path == path) {
+                Some(at) if songs.len() > 1 => {
+                    let name = self.section_list_name(section);
+                    self.music_play(songs, at, &name);
+                }
+                _ => self.music_play_file(&path, None),
+            }
+            return;
+        }
         let key = CardKey { section, index };
         // A next episode plays from its start (D-044), whatever the preview reached.
         let from_start = section == Section::NextUp;
