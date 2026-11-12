@@ -39,7 +39,10 @@ impl App {
         let Some(lib) = self.library.clone() else {
             return;
         };
-        self.each_video_mut(|tab, _| {
+        self.each_video_mut(|tab, kind| {
+            if !keeps_position(kind, tab.is_audio()) {
+                return;
+            }
             let Some(id) = tab.media.clone() else {
                 return;
             };
@@ -472,6 +475,14 @@ fn scene_is_near(times: &[f64], time: f64) -> bool {
         .any(|t| (t - time).abs() < FAVORITE_SAME_MOMENT)
 }
 
+/// Whether where a player is in its file is saved (and the file enters the history from it).
+/// Not for a song, a podcast or an audiobook in a tab of the strip: that tab is its editor's
+/// (`App::open_audio_for_edit`), whose preview would put its own position over where the
+/// music player left a podcast or an audiobook.
+fn keeps_position(kind: HostKind, audio: bool) -> bool {
+    !audio || kind == HostKind::Music
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,5 +497,15 @@ mod tests {
         assert!(!scene_is_near(&times, 35.0));
         assert!(scene_is_near(&times, 60.9));
         assert!(!scene_is_near(&[], 5.0));
+    }
+
+    #[test]
+    fn an_editors_preview_of_a_song_saves_no_position() {
+        assert!(keeps_position(HostKind::Music, true));
+        assert!(!keeps_position(HostKind::Strip, true));
+        assert!(!keeps_position(HostKind::Overlay, true));
+        // Videos are saved wherever they play.
+        assert!(keeps_position(HostKind::Strip, false));
+        assert!(keeps_position(HostKind::Overlay, false));
     }
 }
