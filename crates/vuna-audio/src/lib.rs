@@ -17,6 +17,7 @@ pub mod level;
 pub mod lrc;
 pub mod lrclib;
 pub mod mood;
+pub mod names;
 pub mod spoken;
 pub mod tags;
 
