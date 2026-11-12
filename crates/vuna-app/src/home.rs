@@ -750,18 +750,10 @@ impl HomeData {
                 // The songs listed are the folder's own: songs found deeper show as its tiles.
                 let present = direct.union(below.visual());
                 let shown = kinds.effective(present, complete);
-                let visual = present.visual();
-                let tiles = if visual == MediaKinds::ALL_VISUAL || visual.is_empty() {
-                    shown.visual()
-                } else {
-                    MediaKinds::ALL_VISUAL
-                };
-                // The folders of songs are tiles too, unless one kind was picked.
-                let tiles = if kinds.lists_audio(present) {
-                    tiles.union(MediaKinds::AUDIO)
-                } else {
-                    tiles
-                };
+                // Every folder with media is a tile (songs too), unless one of the kinds the
+                // folder holds was picked: then only the folders that hold it, and a note
+                // counts the others.
+                let tiles = kinds.tiles_in(present);
                 (
                     present,
                     complete,
@@ -870,7 +862,7 @@ impl HomeData {
                 .collect();
         }
         let hidden_tiles = match page {
-            Page::Folder(dir) if tidy && !flat && tile_kinds.visual() != MediaKinds::ALL_VISUAL => {
+            Page::Folder(dir) if tidy && !flat && tile_kinds != MediaKinds::EVERYTHING => {
                 media_tree::shared().hidden_by_kinds(dir, tile_kinds, page_deadline)
             }
             _ => 0,
@@ -1048,7 +1040,7 @@ impl HomeData {
             partial,
             chip: kinds_asked,
             hidden_tiles,
-            hidden_tiles_kind: MediaKinds::ALL_VISUAL.without(tile_kinds),
+            hidden_tiles_kind: tile_kinds,
             present,
             present_complete,
             flat: flat.then(|| FlatState {
@@ -2919,8 +2911,9 @@ mod tests {
             let d = HomeData::load(&lib, &page, FolderSort::Name, tidy, chip);
             (d.hidden_tiles, d.hidden_tiles_kind)
         };
-        assert_eq!(hidden(MediaKinds::IMAGE, true), (1, MediaKinds::VIDEO));
-        assert_eq!(hidden(MediaKinds::VIDEO, true), (1, MediaKinds::IMAGE));
+        // The note names what the chip shows: "Hiding 1 folder without photos".
+        assert_eq!(hidden(MediaKinds::IMAGE, true), (1, MediaKinds::IMAGE));
+        assert_eq!(hidden(MediaKinds::VIDEO, true), (1, MediaKinds::VIDEO));
         assert_eq!(hidden(MediaKinds::ALL_VISUAL, true).0, 0);
         // Without the tidy setting every folder is a tile, so the chip hides none.
         assert_eq!(hidden(MediaKinds::IMAGE, false).0, 0);

@@ -72,7 +72,8 @@ export component FolderPage inherits VerticalLayout {
     in property <int> thumb-level: 3;
     callback set-thumb-level(int);
     in property <int> photo-hint;
-    // Subfolder tiles the kinds chip hides, and the kind they hold (1 videos, 2 photos).
+    // Subfolder tiles the kinds chip hides, and the kind the chip shows (1 videos, 2 photos,
+    // 4 audio): the hidden folders hold none of it.
     in property <int> hidden-tiles;
     in property <int> hidden-tiles-kind;
     in property <[PhotoSlot]> photo-slots;
@@ -234,7 +235,9 @@ export component FolderPage inherits VerticalLayout {
             alignment: start;
             spacing: Theme.gap-m;
             Text {
-                text: root.hidden-tiles-kind == 1 ? @tr("Hiding {} folders of videos only", root.hidden-tiles) : @tr("Hiding {} folders of photos only", root.hidden-tiles);
+                text: root.hidden-tiles-kind == 1 ? @tr("Hiding {} folders without videos", root.hidden-tiles)
+                    : root.hidden-tiles-kind == 2 ? @tr("Hiding {} folders without photos", root.hidden-tiles)
+                    : @tr("Hiding {} folders without audio", root.hidden-tiles);
                 color: Theme.text-muted;
                 font-size: Theme.font-label;
                 vertical-alignment: center;
@@ -360,7 +363,7 @@ export component FolderPage inherits VerticalLayout {
             spacing: Theme.gap-l;
             padding-top: Theme.gap-xl;
             Text {
-                text: root.folder-kinds == 1 ? @tr("No videos in this folder") : root.folder-kinds == 2 ? @tr("No photos in this folder") : @tr("No videos, photos or audio in this folder");
+                text: root.folder-kinds == 1 ? @tr("No videos in this folder") : root.folder-kinds == 2 ? @tr("No photos in this folder") : root.folder-kinds == 4 ? @tr("No audio in this folder") : @tr("No videos, photos or audio in this folder");
                 wrap: word-wrap;
                 color: Theme.text-muted;
                 horizontal-alignment: center;

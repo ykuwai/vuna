@@ -829,7 +829,7 @@ export component StartScreen inherits Rectangle {
         height: root.height;
         // No row is marked while Shuffle is on.
         current: root.folder-sort == 5 ? -1 : root.folder-base-sort;
-        options: root.folder-kinds == 1 ? [0, 1, 2, 3] : root.folder-kinds == 2 ? [0, 1, 2, 6] : [0, 1, 2, 3, 6];
+        options: root.folder-kinds == 1 ? [0, 1, 2, 3] : root.folder-kinds == 2 ? [0, 1, 2, 6] : root.folder-kinds == 4 ? [0, 1, 2] : [0, 1, 2, 3, 6];
         picked(i) => {
             root.sort-folder(i);
         }
