@@ -177,12 +177,23 @@ fn run_pass(lib: &Library) {
         }
         (None, _) => 0,
     };
+    // And the small pictures of the folder pages' song cards that no cover shown now needs.
+    let cards = match crate::png_cache::dir("audio-cards") {
+        Some(dir) if dir.is_dir() => {
+            let shown = super::cards::shown_covers(lib, super::covers::dir().as_deref(), || {
+                wait_while_playing();
+            });
+            super::cards::prune_in(&dir, &shown, super::covers::PRUNE_GRACE)
+        }
+        _ => 0,
+    };
     tracing::info!(
         files = stats.files,
         read = stats.read,
         dropped,
         pruned,
         covers,
+        cards,
         by_tags = heard.by_tags,
         music = heard.music,
         speech = heard.speech,
