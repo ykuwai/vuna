@@ -6,6 +6,7 @@
 use super::*;
 use crate::browse::Layer;
 use crate::codes::Section;
+use crate::home::Page;
 use crate::viewer::opening::{self, PhotoOpening, Place};
 
 /// How long a video moved to a tab to be edited is waited for.
@@ -32,6 +33,65 @@ pub(super) struct Over {
 /// would close the moment it opened, as no entry holds it).
 pub(super) fn overlay_is_stale(o: Over) -> bool {
     !o.page_in_front || !o.same_tab || !o.same_page || (o.layered && !o.layer_in_front)
+}
+
+/// What becomes of the overlay on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fate {
+    Keep,
+    /// Its tab is not in front: it is put out of sight, its video playing on (as a video tab in
+    /// the background does, D-058), and comes back with the tab.
+    Hide,
+    /// It is put away, as Esc does.
+    Close,
+}
+
+/// A layer whose tab went behind another (a video or photo tab, another browse tab) is hidden;
+/// one whose own tab left it (Back, another page in the tab) closes. A photo's overlay is not
+/// part of the history, so nothing would bring it back: it closes either way.
+pub(super) fn overlay_fate(o: Over) -> Fate {
+    if !overlay_is_stale(o) {
+        Fate::Keep
+    } else if o.layered && (!o.page_in_front || !o.same_tab) {
+        Fate::Hide
+    } else {
+        Fate::Close
+    }
+}
+
+/// Where the tab of a hidden layer is.
+#[derive(Clone, Copy)]
+pub(super) struct Away {
+    /// The browse tab it was opened over is still open.
+    pub host_open: bool,
+    /// That tab is the one in front.
+    pub host_in_front: bool,
+    /// The page showing is the one it was opened over.
+    pub same_page: bool,
+    /// The entry of the history in front has a layer.
+    pub layer_in_front: bool,
+}
+
+/// What becomes of a hidden layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Return {
+    StayHidden,
+    /// Its tab is in front again, on the entry it was left on: it shows where it is now.
+    Show,
+    /// Its tab was closed, or is in front on another entry: the video stops.
+    Discard,
+}
+
+pub(super) fn hidden_fate(a: Away) -> Return {
+    if !a.host_open {
+        Return::Discard
+    } else if !a.host_in_front {
+        Return::StayHidden
+    } else if a.same_page && a.layer_in_front {
+        Return::Show
+    } else {
+        Return::Discard
+    }
 }
 
 impl App {
@@ -198,6 +258,8 @@ impl App {
     /// The tab's history moved: the viewer matches the layer of the entry in front, opened for
     /// it (Forward, a jump from the list under Back) or put away when the entry has none.
     pub(super) fn sync_video_layer(&mut self) {
+        // A hidden layer of this tab comes back as it is rather than with a new player.
+        self.settle_hidden_overlay();
         let Some(tab) = self.browse.get(self.active_browse) else {
             return;
         };
@@ -256,9 +318,15 @@ impl App {
             return;
         };
         let (host, page) = (o.host.0, o.host.1.clone());
+        self.step_back_from_layer(host, &page);
+    }
+
+    /// The browse tab `host` steps back from the entry with the layer over `page`, if that entry
+    /// is the one in front.
+    pub(super) fn step_back_from_layer(&mut self, host: TabId, page: &Page) {
         if let Some(tab) = self.browse.iter_mut().find(|t| t.id == host)
             && tab.layer().is_some()
-            && *tab.page() == page
+            && tab.page() == page
         {
             tab.go_back_to_page();
         }
@@ -308,19 +376,109 @@ mod tests {
             layer_in_front: false,
             ..layered
         }));
-        // Another tab, another page or a video tab close it as well.
-        assert!(overlay_is_stale(Over {
-            same_tab: false,
-            ..layered
-        }));
+        // Another page of the tab closes it as well.
         assert!(overlay_is_stale(Over {
             same_page: false,
             ..layered
         }));
-        assert!(overlay_is_stale(Over {
-            page_in_front: false,
-            ..layered
-        }));
+    }
+
+    #[test]
+    fn a_layer_is_hidden_while_another_tab_is_in_front() {
+        let layered = Over {
+            layered: true,
+            layer_in_front: true,
+            ..HERE
+        };
+        assert_eq!(overlay_fate(layered), Fate::Keep);
+        // A video or photo tab, or another browse tab, in front: it plays on out of sight.
+        assert_eq!(
+            overlay_fate(Over {
+                page_in_front: false,
+                ..layered
+            }),
+            Fate::Hide
+        );
+        assert_eq!(
+            overlay_fate(Over {
+                same_tab: false,
+                ..layered
+            }),
+            Fate::Hide
+        );
+        // Back in its own tab, or another page there, closes it as Esc does.
+        assert_eq!(
+            overlay_fate(Over {
+                layer_in_front: false,
+                ..layered
+            }),
+            Fate::Close
+        );
+        assert_eq!(
+            overlay_fate(Over {
+                same_page: false,
+                ..layered
+            }),
+            Fate::Close
+        );
+    }
+
+    #[test]
+    fn a_photo_overlay_closes_when_another_tab_is_in_front() {
+        // Nothing in the history would bring it back.
+        assert_eq!(overlay_fate(HERE), Fate::Keep);
+        for o in [
+            Over {
+                page_in_front: false,
+                ..HERE
+            },
+            Over {
+                same_tab: false,
+                ..HERE
+            },
+        ] {
+            assert_eq!(overlay_fate(o), Fate::Close);
+        }
+    }
+
+    #[test]
+    fn a_hidden_layer_comes_back_with_its_tab() {
+        let away = Away {
+            host_open: true,
+            host_in_front: false,
+            same_page: true,
+            layer_in_front: true,
+        };
+        assert_eq!(hidden_fate(away), Return::StayHidden);
+        // The tab in front again, on the entry it was left on: shown where the video is now.
+        let back = Away {
+            host_in_front: true,
+            ..away
+        };
+        assert_eq!(hidden_fate(back), Return::Show);
+        // In front on another page or an entry with no layer: the video stops.
+        assert_eq!(
+            hidden_fate(Away {
+                same_page: false,
+                ..back
+            }),
+            Return::Discard
+        );
+        assert_eq!(
+            hidden_fate(Away {
+                layer_in_front: false,
+                ..back
+            }),
+            Return::Discard
+        );
+        // Its tab closed: the video stops, wherever the user is.
+        assert_eq!(
+            hidden_fate(Away {
+                host_open: false,
+                ..away
+            }),
+            Return::Discard
+        );
     }
 
     #[test]

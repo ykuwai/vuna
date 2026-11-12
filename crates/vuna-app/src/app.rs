@@ -258,6 +258,9 @@ pub struct App {
     window_activated: std::cell::Cell<Option<Instant>>,
     /// The viewer floating over the page in front, if one is open (see `Overlay`).
     photo_overlay: Option<photo_view::Overlay>,
+    /// A layer whose browse tab is not in front (another tab is): kept out of sight, its video
+    /// still playing in `overlay_video`, until the tab comes back (see `app/video_layer.rs`).
+    hidden_overlay: Option<photo_view::Overlay>,
     /// The player of the videos the overlay goes through (see `app/overlay_video.rs`), and the
     /// video on screen before it exists, with since when.
     overlay_video: Option<overlay_video::OverlayVideo>,
@@ -474,6 +477,7 @@ impl App {
             slides: Default::default(),
             window_activated: Default::default(),
             photo_overlay: None,
+            hidden_overlay: None,
             overlay_video: None,
             overlay_seen: None,
             photo_panel: {

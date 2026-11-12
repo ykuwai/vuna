@@ -8,6 +8,7 @@
 //! the window: it opens photos in tabs, runs the keys and the pointer, and writes what the session
 //! knows into the Slint global `PhotoState` on every sync.
 
+use super::video_layer::{Fate, Return};
 use super::*;
 use crate::PhotoState;
 use crate::codes::Section;
@@ -298,6 +299,10 @@ impl App {
         let Some(host) = self.browse.get(self.active_browse).map(|t| t.id) else {
             return;
         };
+        // A window has one player for its overlays: a layer playing out of sight in another tab
+        // stops now, as if it had been closed there (Forward in that tab opens it again). A
+        // photo's overlay too, as its list may reach a video.
+        self.discard_hidden_overlay();
         let list = photo_list(path, list);
         let at = list.iter().position(|p| p == path).unwrap_or(0);
         // The cards under the overlay do not play.
@@ -444,28 +449,113 @@ impl App {
         }
     }
 
-    /// An overlay belongs to the page it was opened over: when another tab or page is in front,
-    /// or a video or photo tab, it fades out and is put away. One that is a layer of the tab's
-    /// history also goes when the entry in front has no layer (Back was pressed); a photo's
-    /// overlay is not part of the history yet.
+    /// An overlay belongs to the page it was opened over: when another page is in front, or a
+    /// photo's overlay finds another tab in front, it fades out and is put away. One that is a
+    /// layer of the tab's history also goes when the entry in front has no layer (Back was
+    /// pressed); when only its tab went behind another, it is hidden instead and its video
+    /// plays on (see `video_layer::overlay_fate`).
     fn close_stale_overlay(&mut self) {
         let here = self.browse.get(self.active_browse).map(|t| t.id);
         let layer_here = self
             .browse
             .get(self.active_browse)
             .is_some_and(|t| t.layer().is_some());
-        let stale = self.photo_overlay.as_ref().is_some_and(|o| {
-            super::video_layer::overlay_is_stale(super::video_layer::Over {
+        let Some(fate) = self.photo_overlay.as_ref().map(|o| {
+            super::video_layer::overlay_fate(super::video_layer::Over {
                 page_in_front: self.showing_home,
                 same_tab: Some(o.host.0) == here,
                 same_page: o.host.1 == self.page,
                 layered: o.layered,
                 layer_in_front: layer_here,
             })
-        });
-        if stale {
-            self.begin_close_overlay();
+        }) else {
+            return;
+        };
+        match fate {
+            Fate::Keep => {}
+            Fate::Hide => self.hide_overlay(),
+            Fate::Close => {
+                self.begin_close_overlay();
+            }
         }
+    }
+
+    /// The layer's tab went behind another: the overlay is put out of sight as it is, its video
+    /// playing on, and its entry stays in the tab's history. One that is fading out finishes.
+    fn hide_overlay(&mut self) {
+        if !self
+            .photo_overlay
+            .as_ref()
+            .is_some_and(|o| o.life.accepts_input())
+        {
+            return;
+        }
+        let Some(mut o) = self.photo_overlay.take() else {
+            return;
+        };
+        // Its pictures are let go of, as a photo tab's in the background; they are asked for
+        // again when it shows.
+        o.session.let_go(viewer::engine(), o.id);
+        // Only one layer is hidden at a time: opening this one ended any other (see
+        // `open_overlay`), and the player is this one's now, so nothing is stopped here.
+        if let Some(old) = self.hidden_overlay.replace(o) {
+            self.step_back_from_layer(old.host.0, &old.host.1);
+        }
+        self.overlay_timer.stop();
+        // Nothing of it is drawn while it is away (a slideshow it ran stops: its viewer is not
+        // in front, see `slideshow_step`).
+        self.photo_timer.stop();
+        self.photo_presented.set(Presented::default());
+        self.overlay_video_hide();
+        self.overlay_changed();
+        self.poke();
+    }
+
+    /// In every photo sync: a hidden layer shows again when its tab is in front on the entry it
+    /// was left on, and is let go of (its video stopping) when the tab closed or moved on.
+    pub(super) fn settle_hidden_overlay(&mut self) {
+        let Some(o) = self.hidden_overlay.as_ref() else {
+            return;
+        };
+        let host = self.browse.iter().find(|t| t.id == o.host.0);
+        let fate = super::video_layer::hidden_fate(super::video_layer::Away {
+            host_open: host.is_some(),
+            host_in_front: self.showing_home
+                && self.browse.get(self.active_browse).map(|t| t.id) == Some(o.host.0),
+            same_page: o.host.1 == self.page,
+            layer_in_front: host.is_some_and(|t| t.layer().is_some()),
+        });
+        match fate {
+            Return::StayHidden => {}
+            Return::Discard => self.discard_hidden_overlay(),
+            Return::Show => {
+                let Some(o) = self.hidden_overlay.take() else {
+                    return;
+                };
+                // The cards under the overlay do not play.
+                self.stop_preview();
+                // One still fading out over the page is replaced, as when an overlay opens.
+                self.photo_overlay = Some(o);
+                self.overlay_timer.stop();
+                self.photo_presented.set(Presented::default());
+                self.overlay_changed();
+                self.poke();
+            }
+        }
+    }
+
+    /// The hidden layer goes for good: its video stops where it is (the position saved, the
+    /// card updated) and, if its tab still has the layer's entry in front, the tab steps back
+    /// from it as Esc would, so Forward can bring it back.
+    pub(super) fn discard_hidden_overlay(&mut self) {
+        let Some(o) = self.hidden_overlay.take() else {
+            return;
+        };
+        self.stop_overlay_player(o.layered);
+        if o.layered {
+            self.step_back_from_layer(o.host.0, &o.host.1);
+        }
+        self.poke();
     }
 
     /// Opens the photo at `path`. `list` is the photos it is one of, in order (the page it was
@@ -1008,6 +1098,7 @@ impl App {
     /// A photo tab that is not in front lets go of its pictures.
     pub(super) fn photo_sync(&mut self) {
         self.overlay_tick();
+        self.settle_hidden_overlay();
         self.close_stale_overlay();
         self.follow_video_layer();
         self.slideshow_step();
