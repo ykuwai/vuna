@@ -292,7 +292,13 @@ fn find_noise(full: &[f32]) -> Option<NoiseEstimate> {
     }
     let power: Vec<f32> = full
         .iter()
-        .map(|d| if *d <= SILENT_DB { 0.0 } else { 10f32.powf(d / 10.0) })
+        .map(|d| {
+            if *d <= SILENT_DB {
+                0.0
+            } else {
+                10f32.powf(d / 10.0)
+            }
+        })
         .collect();
     // Window means by a running sum (in f64: over an hour of frames a f32 sum drifts, and a loud
     // passage leaves an error as big as a quiet floor).
@@ -487,7 +493,10 @@ mod tests {
         let pops = scan(&x).pops(0.5);
         assert_eq!(pops.len(), 1, "{pops:?}");
         let p = pops[0].span;
-        assert!(p.start > 1.9 && p.start < 2.03 && p.end > 2.05 && p.end < 2.15, "{p:?}");
+        assert!(
+            p.start > 1.9 && p.start < 2.03 && p.end > 2.05 && p.end < 2.15,
+            "{p:?}"
+        );
     }
 
     #[test]
@@ -510,7 +519,10 @@ mod tests {
         x.extend(voice(3.0, 0.3, hiss));
         let n = scan(&x).noise.unwrap();
         assert!(n.steady);
-        assert!(n.sample.start < 0.1 && n.sample.end > 0.8 && n.sample.end < 1.2, "{n:?}");
+        assert!(
+            n.sample.start < 0.1 && n.sample.end > 0.8 && n.sample.end < 1.2,
+            "{n:?}"
+        );
         assert!((n.floor_db + 47.7).abs() < 1.5, "{}", n.floor_db);
     }
 

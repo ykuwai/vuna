@@ -201,7 +201,9 @@ impl MediaKinds {
         match have.count_ones() {
             0 => self,
             1 => MediaKinds(have),
-            _ if !self.is_all() && self.chip_bits() & have != 0 => MediaKinds(self.chip_bits() & have),
+            _ if !self.is_all() && self.chip_bits() & have != 0 => {
+                MediaKinds(self.chip_bits() & have)
+            }
             _ => MediaKinds(have),
         }
     }

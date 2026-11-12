@@ -158,7 +158,8 @@ fn a_plosive_loses_its_low_end_inside_its_span_and_nothing_outside_it() {
     // A 70 Hz thump of 80 ms at 2.0 s.
     for i in 0..3840 {
         let env = (std::f32::consts::PI * i as f32 / 3840.0).sin();
-        x[2 * SR + i] += 0.6 * env * (2.0 * std::f32::consts::PI * 70.0 * i as f32 / SR as f32).sin();
+        x[2 * SR + i] +=
+            0.6 * env * (2.0 * std::f32::consts::PI * 70.0 * i as f32 / SR as f32).sin();
     }
     let f = wav(dir.path(), "pop.wav", &x);
     let fx = AudioFx {
@@ -215,7 +216,10 @@ fn hiss_is_quieter_and_the_sound_stays_where_it_was() {
     };
     let y = run_fx(&ff, &f, &fx, latency, x.len());
     let after = db(rms(segment(&y, 0.2, 1.2)));
-    assert!(after < noise_db - 8.0, "hiss {noise_db:.1} dB -> {after:.1} dB");
+    assert!(
+        after < noise_db - 8.0,
+        "hiss {noise_db:.1} dB -> {after:.1} dB"
+    );
     // The burst starts where it did (within 3 ms): the onset of the voice's level.
     let onset = |v: &[f32]| {
         let w = SR / 200; // 5 ms
@@ -233,7 +237,10 @@ fn a_flattened_peak_is_rebuilt_above_the_flat_top() {
     let Some(ff) = tools() else { return };
     let dir = tempfile::tempdir().unwrap();
     // A voice that was recorded too hot: 1.6 times full scale, clipped.
-    let x: Vec<f32> = voice(2.0, 3.0, 0.0, 8).iter().map(|v| v.clamp(-1.0, 1.0)).collect();
+    let x: Vec<f32> = voice(2.0, 3.0, 0.0, 8)
+        .iter()
+        .map(|v| v.clamp(-1.0, 1.0))
+        .collect();
     let f = wav(dir.path(), "clip.wav", &x);
     let spans: Vec<Span> = {
         let mut s = vuna_videoedit::scan::Scanner::new(SR as u32);
@@ -249,8 +256,16 @@ fn a_flattened_peak_is_rebuilt_above_the_flat_top() {
     let y = run_fx(&ff, &f, &fx, 0, x.len());
     let flat = |v: &[f32]| v.iter().filter(|s| s.abs() > 0.99).count();
     let peak = y.iter().fold(0f32, |m, v| m.max(v.abs()));
-    assert!(peak > 1.02, "the peaks are rebuilt above full scale: {peak}");
-    assert!(flat(&y) < flat(&x), "{} flat samples before, {} after", flat(&x), flat(&y));
+    assert!(
+        peak > 1.02,
+        "the peaks are rebuilt above full scale: {peak}"
+    );
+    assert!(
+        flat(&y) < flat(&x),
+        "{} flat samples before, {} after",
+        flat(&x),
+        flat(&y)
+    );
 }
 
 #[test]
@@ -264,8 +279,14 @@ fn the_mix_applies_a_layers_fixes_and_stays_sample_exact() {
     let mut t = AudioTimeline::default();
     let plain = {
         let out = dir.path().join("plain.wav");
-        ff.render_mix(&f, &preview_mix_to(&index, &t, 0.0), &out, &CancelFlag::new(), &mut |_| {})
-            .unwrap();
+        ff.render_mix(
+            &f,
+            &preview_mix_to(&index, &t, 0.0),
+            &out,
+            &CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
         samples(&ff, &out)
     };
     t.set_original_fx(AudioFx {
@@ -276,13 +297,24 @@ fn the_mix_applies_a_layers_fixes_and_stays_sample_exact() {
     assert!(t.changes_sound());
     let fixed = {
         let out = dir.path().join("fixed.wav");
-        ff.render_mix(&f, &preview_mix_to(&index, &t, 0.0), &out, &CancelFlag::new(), &mut |_| {})
-            .unwrap();
+        ff.render_mix(
+            &f,
+            &preview_mix_to(&index, &t, 0.0),
+            &out,
+            &CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
         samples(&ff, &out)
     };
     assert_eq!(plain.len(), fixed.len(), "the mix is as long as it was");
     let gap = |v: &[f32]| db(rms(segment(v, 2.5, 3.5))) - db(rms(segment(v, 0.5, 1.5)));
-    assert!(gap(&fixed) < gap(&plain) - 4.0, "{:.1} -> {:.1}", gap(&plain), gap(&fixed));
+    assert!(
+        gap(&fixed) < gap(&plain) - 4.0,
+        "{:.1} -> {:.1}",
+        gap(&plain),
+        gap(&fixed)
+    );
 }
 
 #[test]
@@ -306,15 +338,26 @@ fn a_clip_with_noise_reduction_stays_where_it_was_put() {
     };
     let render = |fx: Option<AudioFx>| {
         let mut t = AudioTimeline::default();
-        let mut clip = vuna_videoedit::AudioClip::new(&clip_file, 3.0, 0.5, vuna_videoedit::ClipKind::Imported);
+        let mut clip = vuna_videoedit::AudioClip::new(
+            &clip_file,
+            3.0,
+            0.5,
+            vuna_videoedit::ClipKind::Imported,
+        );
         clip.mode = vuna_videoedit::ClipMode::Mix;
         let id = t.add(clip);
         if let Some(fx) = fx {
             assert!(t.set_clip_fx(id, fx));
         }
         let out = dir.path().join("out.wav");
-        ff.render_mix(&src, &preview_mix_to(&index, &t, 0.0), &out, &CancelFlag::new(), &mut |_| {})
-            .unwrap();
+        ff.render_mix(
+            &src,
+            &preview_mix_to(&index, &t, 0.0),
+            &out,
+            &CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
         samples(&ff, &out)
     };
     let plain = render(None);
@@ -329,7 +372,10 @@ fn a_clip_with_noise_reduction_stays_where_it_was_put() {
     }));
     let (a, b) = (onset(&plain).unwrap(), onset(&fixed).unwrap());
     assert!((a - 1.5).abs() < 0.02, "the burst is at 1.5 s: {a}");
-    assert!((a - b).abs() < 0.004, "with noise reduction it moved: {a} -> {b}");
+    assert!(
+        (a - b).abs() < 0.004,
+        "with noise reduction it moved: {a} -> {b}"
+    );
 }
 
 /// Reads a real file: `VUNA_SCAN_FILE=/path cargo test -p vuna-videoedit --test fx -- --ignored --nocapture`.
@@ -337,7 +383,9 @@ fn a_clip_with_noise_reduction_stays_where_it_was_put() {
 #[ignore]
 fn scan_a_file_given_by_the_environment() {
     let Some(ff) = tools() else { return };
-    let Some(path) = std::env::var_os("VUNA_SCAN_FILE") else { return };
+    let Some(path) = std::env::var_os("VUNA_SCAN_FILE") else {
+        return;
+    };
     let path = std::path::PathBuf::from(path);
     let scan = ff
         .scan_audio(&path, "0:a:0", None, &CancelFlag::new(), &mut |_| {})
@@ -345,6 +393,11 @@ fn scan_a_file_given_by_the_environment() {
         .expect("sound");
     eprintln!(
         "seconds {:.1} peak {:.1} dB voice {:.1} dB clipped {:?}\nnoise {:?}\npops {:?}",
-        scan.seconds, scan.peak_db, scan.loud_db, scan.clipped, scan.noise, scan.pops(0.5)
+        scan.seconds,
+        scan.peak_db,
+        scan.loud_db,
+        scan.clipped,
+        scan.noise,
+        scan.pops(0.5)
     );
 }

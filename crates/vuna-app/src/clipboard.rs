@@ -148,10 +148,19 @@ mod tests {
 
     #[test]
     fn a_path_is_read_from_what_was_copied() {
-        assert_eq!(path_in_text("  /a/b c.png \n"), Some(PathBuf::from("/a/b c.png")));
-        assert_eq!(path_in_text("\"/a/b.png\""), Some(PathBuf::from("/a/b.png")));
+        assert_eq!(
+            path_in_text("  /a/b c.png \n"),
+            Some(PathBuf::from("/a/b c.png"))
+        );
+        assert_eq!(
+            path_in_text("\"/a/b.png\""),
+            Some(PathBuf::from("/a/b.png"))
+        );
         assert_eq!(path_in_text("'/a/b.png'"), Some(PathBuf::from("/a/b.png")));
-        assert_eq!(path_in_text("\n\n/first\n/second"), Some(PathBuf::from("/first")));
+        assert_eq!(
+            path_in_text("\n\n/first\n/second"),
+            Some(PathBuf::from("/first"))
+        );
         assert_eq!(path_in_text("   "), None);
         assert_eq!(path_in_text(""), None);
     }

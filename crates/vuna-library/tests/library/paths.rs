@@ -76,16 +76,26 @@ fn record_open_after_placeholder_media() {
 fn a_renamed_folder_takes_its_files_with_it() {
     let (_dir, lib) = open_temp();
     let (a, b) = (id(1), id(2));
-    lib.record_open(&a, Path::new("/v/old/a.mkv"), "A", None).unwrap();
-    lib.record_open(&a, Path::new("/v/old/sub/a2.mkv"), "A", None).unwrap();
+    lib.record_open(&a, Path::new("/v/old/a.mkv"), "A", None)
+        .unwrap();
+    lib.record_open(&a, Path::new("/v/old/sub/a2.mkv"), "A", None)
+        .unwrap();
     // A folder that merely starts with the same letters is not inside it.
-    lib.record_open(&b, Path::new("/v/older/b.mkv"), "B", None).unwrap();
-    lib.rename_folder(Path::new("/v/old"), Path::new("/v/new")).unwrap();
+    lib.record_open(&b, Path::new("/v/older/b.mkv"), "B", None)
+        .unwrap();
+    lib.rename_folder(Path::new("/v/old"), Path::new("/v/new"))
+        .unwrap();
     let mut got = lib.paths(&a).unwrap();
     got.sort();
     assert_eq!(
         got,
-        vec![PathBuf::from("/v/new/a.mkv"), PathBuf::from("/v/new/sub/a2.mkv")]
+        vec![
+            PathBuf::from("/v/new/a.mkv"),
+            PathBuf::from("/v/new/sub/a2.mkv")
+        ]
     );
-    assert_eq!(lib.paths(&b).unwrap(), vec![PathBuf::from("/v/older/b.mkv")]);
+    assert_eq!(
+        lib.paths(&b).unwrap(),
+        vec![PathBuf::from("/v/older/b.mkv")]
+    );
 }

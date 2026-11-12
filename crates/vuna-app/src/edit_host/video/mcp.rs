@@ -62,13 +62,20 @@ pub(crate) fn run(
         return Ok(status(e));
     }
     if e.index.is_none() {
-        return Err("the editor is still reading the video; call edit_status until `ready` is true".into());
+        return Err(
+            "the editor is still reading the video; call edit_status until `ready` is true".into(),
+        );
     }
     if e.exporting() {
         return Err("an export is running; wait for it to end (edit_status)".into());
     }
     // A song is only trimmed: its sound is copied as it is.
-    if e.audio && matches!(op, "set_sound" | "transition" | "speed" | "sound_fix" | "add_mask") {
+    if e.audio
+        && matches!(
+            op,
+            "set_sound" | "transition" | "speed" | "sound_fix" | "add_mask"
+        )
+    {
         return Err("a song, podcast or audiobook is only cut (edit_cut, edit_keep_only, edit_split) and exported as it is".into());
     }
     let result = match op {
@@ -150,7 +157,9 @@ fn split(e: &mut Editor, args: &Value) -> Result<Value, String> {
     if done {
         e.changed();
     }
-    Ok(json!({ "ok": true, "changed": done, "cut_points": e.edl.cut_points().iter().map(|t| round(*t)).collect::<Vec<_>>() }))
+    Ok(
+        json!({ "ok": true, "changed": done, "cut_points": e.edl.cut_points().iter().map(|t| round(*t)).collect::<Vec<_>>() }),
+    )
 }
 
 /// `original` or a clip's id.
@@ -180,7 +189,11 @@ fn set_sound(e: &mut Editor, args: &Value) -> Result<Value, String> {
         return Err("`volume_db` must be a number".into());
     }
     let secs = |k: &str| args.get(k).and_then(Value::as_f64);
-    if let Some(v) = secs("fade_in").into_iter().chain(secs("fade_out")).find(|v| !v.is_finite() || *v < 0.0) {
+    if let Some(v) = secs("fade_in")
+        .into_iter()
+        .chain(secs("fade_out"))
+        .find(|v| !v.is_finite() || *v < 0.0)
+    {
         return Err(format!("a fade must be 0 or more seconds, not {v}"));
     }
     let (fade_in, fade_out) = (secs("fade_in"), secs("fade_out"));
@@ -274,7 +287,9 @@ fn export(app: &mut App, args: &Value) -> Result<Value, String> {
         Some("standard") => 2,
         Some("small") => 3,
         Some(other) => {
-            return Err(format!("`quality` is as_is, high, standard or small, not `{other}`"));
+            return Err(format!(
+                "`quality` is as_is, high, standard or small, not `{other}`"
+            ));
         }
     };
     let height = args
@@ -295,11 +310,11 @@ fn export(app: &mut App, args: &Value) -> Result<Value, String> {
     e.export.open_result = None;
     app.video_edit_export();
     let running = app.front_editor().is_some_and(Editor::exporting);
-    let state = app
-        .front_editor()
-        .map_or(0, |e| e.export.job.state());
+    let state = app.front_editor().map_or(0, |e| e.export.job.state());
     if running || state == 1 {
-        Ok(json!({ "ok": true, "note": "the export runs; call edit_status until export.state is done" }))
+        Ok(
+            json!({ "ok": true, "note": "the export runs; call edit_status until export.state is done" }),
+        )
     } else {
         Err(format!(
             "the export did not start (state {state}); edit_status says why, or the user must look at the export sheet"
@@ -316,7 +331,9 @@ fn speed(e: &mut Editor, args: &Value) -> Result<Value, String> {
         .get("factor")
         .and_then(Value::as_f64)
         .filter(|f| f.is_finite() && *f > 0.0)
-        .ok_or("give `factor`: 2 is twice as fast, 0.5 half as fast, 1 puts the part back to normal")?;
+        .ok_or(
+            "give `factor`: 2 is twice as fast, 0.5 half as fast, 1 puts the part back to normal",
+        )?;
     let done = e.edl.set_speed(a, b, factor);
     if done {
         e.changed_keeping_range();
@@ -333,13 +350,19 @@ fn speed(e: &mut Editor, args: &Value) -> Result<Value, String> {
 
 fn transition(e: &mut Editor, args: &Value) -> Result<Value, String> {
     use vuna_videoedit::transition::{DEFAULT_SECS, Kind, Transition};
-    let id = args.get("kind").and_then(Value::as_str).ok_or("give `kind`")?;
+    let id = args
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or("give `kind`")?;
     let t = if id == "none" {
         None
     } else {
         let kind = Kind::from_id(id).ok_or_else(|| {
             let all: Vec<&str> = Kind::ALL.iter().map(|k| k.id()).collect();
-            format!("unknown `kind` `{id}`; use none or one of {}", all.join(", "))
+            format!(
+                "unknown `kind` `{id}`; use none or one of {}",
+                all.join(", ")
+            )
         })?;
         let secs = args
             .get("seconds")
@@ -411,8 +434,16 @@ fn status(e: &Editor) -> Value {
         ),
         Job::Cancelled => ("cancelled", None, None),
         Job::Failed(err) => ("failed", None, Some(err.to_string())),
-        Job::MissingClip(name) => ("failed", None, Some(format!("the sound file {name} is missing"))),
-        Job::UndrawableMasks(n) => ("failed", None, Some(format!("{n} masks cannot be drawn by this vuna"))),
+        Job::MissingClip(name) => (
+            "failed",
+            None,
+            Some(format!("the sound file {name} is missing")),
+        ),
+        Job::UndrawableMasks(n) => (
+            "failed",
+            None,
+            Some(format!("{n} masks cannot be drawn by this vuna")),
+        ),
     };
     json!({
         "open": true,
@@ -455,13 +486,21 @@ mod tests {
     fn a_part_is_sped_up_and_the_result_gets_shorter() {
         let mut e = editor();
         let before = status(&e)["result_duration"].as_f64().unwrap();
-        speed(&mut e, &json!({ "start": 10.0, "end": 20.0, "factor": 2.0 })).unwrap();
+        speed(
+            &mut e,
+            &json!({ "start": 10.0, "end": 20.0, "factor": 2.0 }),
+        )
+        .unwrap();
         let after = status(&e)["result_duration"].as_f64().unwrap();
         assert!((before - after - 5.0).abs() < 1e-6, "{before} {after}");
         assert_eq!(status(&e)["speeds"].as_array().unwrap().len(), 1);
         assert!(e.edl.has_changes());
         // Put back to normal, it is gone.
-        speed(&mut e, &json!({ "start": 10.0, "end": 20.0, "factor": 1.0 })).unwrap();
+        speed(
+            &mut e,
+            &json!({ "start": 10.0, "end": 20.0, "factor": 1.0 }),
+        )
+        .unwrap();
         assert!(status(&e)["speeds"].as_array().unwrap().is_empty());
         assert!(speed(&mut e, &json!({ "start": 5.0, "end": 4.0, "factor": 2.0 })).is_err());
         assert!(speed(&mut e, &json!({ "start": 1.0, "end": 4.0 })).is_err());
@@ -470,10 +509,17 @@ mod tests {
     #[test]
     fn a_transition_is_set_by_kind_and_length_and_taken_back() {
         let mut e = editor();
-        cut(&mut e, &json!({ "ranges": [{ "start": 10.0, "end": 20.0 }] })).unwrap();
+        cut(
+            &mut e,
+            &json!({ "ranges": [{ "start": 10.0, "end": 20.0 }] }),
+        )
+        .unwrap();
         let r = transition(&mut e, &json!({ "kind": "wipe_left", "seconds": 1.5 })).unwrap();
         assert_eq!(r["joins"], 1);
-        assert_eq!(status(&e)["transition"], json!({ "kind": "wipe_left", "seconds": 1.5 }));
+        assert_eq!(
+            status(&e)["transition"],
+            json!({ "kind": "wipe_left", "seconds": 1.5 })
+        );
         // A kind alone keeps the length.
         transition(&mut e, &json!({ "kind": "fade" })).unwrap();
         assert_eq!(status(&e)["transition"]["seconds"], 1.5);
@@ -485,7 +531,11 @@ mod tests {
     #[test]
     fn cutting_ranges_changes_the_kept_parts_and_can_be_undone() {
         let mut e = editor();
-        let r = cut(&mut e, &json!({ "ranges": [{ "start": 10.0, "end": 20.0 }, { "start": 30.0, "end": 31.0 }] })).unwrap();
+        let r = cut(
+            &mut e,
+            &json!({ "ranges": [{ "start": 10.0, "end": 20.0 }, { "start": 30.0, "end": 31.0 }] }),
+        )
+        .unwrap();
         assert_eq!(r["ranges_cut"], 2);
         assert_eq!(
             r["kept_ranges"],
@@ -499,7 +549,13 @@ mod tests {
     fn a_range_that_ends_before_it_starts_is_refused() {
         let mut e = editor();
         assert!(cut(&mut e, &json!({ "ranges": [{ "start": 9.0, "end": 3.0 }] })).is_err());
-        assert!(cut(&mut e, &json!({ "ranges": [{ "start": -1.0, "end": 3.0 }] })).is_err());
+        assert!(
+            cut(
+                &mut e,
+                &json!({ "ranges": [{ "start": -1.0, "end": 3.0 }] })
+            )
+            .is_err()
+        );
         assert!(cut(&mut e, &json!({})).is_err());
         assert!(!e.edl.has_changes());
     }
@@ -514,7 +570,11 @@ mod tests {
     #[test]
     fn the_sound_is_set_for_the_original_and_for_a_clip_that_is_there() {
         let mut e = editor();
-        let r = set_sound(&mut e, &json!({ "target": "original", "volume_db": -6.0, "muted": true })).unwrap();
+        let r = set_sound(
+            &mut e,
+            &json!({ "target": "original", "volume_db": -6.0, "muted": true }),
+        )
+        .unwrap();
         assert_eq!(r["changed"], true);
         assert_eq!(e.edl.audio().original.gain_db, -6.0);
         assert!(e.edl.audio().original.muted);
@@ -527,12 +587,19 @@ mod tests {
     fn a_compressor_preset_and_the_off_list_are_applied_in_order() {
         let mut e = editor();
         let t = FxOf::Original;
-        e.mcp_fix(t, &json!({ "compressor": { "preset": "lecture", "makeup_db": 4.0 } })).unwrap();
+        e.mcp_fix(
+            t,
+            &json!({ "compressor": { "preset": "lecture", "makeup_db": 4.0 } }),
+        )
+        .unwrap();
         let c = e.edl.audio().original.fx.compressor.unwrap();
         assert_eq!((c.ratio, c.makeup_db), (4.0, 4.0));
         e.mcp_fix(t, &json!({ "off": ["compressor"] })).unwrap();
         assert!(e.edl.audio().original.fx.compressor.is_none());
-        assert!(e.mcp_fix(t, &json!({ "compressor": { "preset": "loud" } })).is_err());
+        assert!(
+            e.mcp_fix(t, &json!({ "compressor": { "preset": "loud" } }))
+                .is_err()
+        );
         assert!(e.mcp_fix(t, &json!({ "off": ["hum"] })).is_err());
         assert!(e.mcp_fix(FxOf::Clip(5), &json!({})).is_err());
     }
@@ -540,7 +607,11 @@ mod tests {
     #[test]
     fn a_noise_level_given_by_hand_is_kept_when_the_sound_is_read_later() {
         let mut e = editor();
-        e.mcp_fix(FxOf::Original, &json!({ "noise": { "amount_db": 20.0, "floor_db": -40.0 } })).unwrap();
+        e.mcp_fix(
+            FxOf::Original,
+            &json!({ "noise": { "amount_db": 20.0, "floor_db": -40.0 } }),
+        )
+        .unwrap();
         let n = e.edl.audio().original.fx.denoise.unwrap();
         assert_eq!((n.amount_db, n.floor_db), (20.0, -40.0));
         assert!(!e.sound.fx.waiting[2]);
@@ -564,7 +635,11 @@ mod tests {
     #[test]
     fn the_status_tells_what_the_assistant_needs() {
         let mut e = editor();
-        cut(&mut e, &json!({ "ranges": [{ "start": 10.0, "end": 20.0 }] })).unwrap();
+        cut(
+            &mut e,
+            &json!({ "ranges": [{ "start": 10.0, "end": 20.0 }] }),
+        )
+        .unwrap();
         let s = status(&e);
         assert_eq!(s["duration"], 60.0);
         assert_eq!(s["has_changes"], true);

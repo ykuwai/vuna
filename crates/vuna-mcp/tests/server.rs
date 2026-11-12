@@ -846,7 +846,14 @@ async fn the_edit_tools_reach_the_host_with_their_arguments() {
 
     let out = ok_json(&call(&client, "edit_status", json!({})).await);
     assert_eq!(out["op"], "status");
-    let out = ok_json(&call(&client, "edit_cut", json!({ "ranges": [{ "start": 1.5, "end": 4.0 }], "tab": 3 })).await);
+    let out = ok_json(
+        &call(
+            &client,
+            "edit_cut",
+            json!({ "ranges": [{ "start": 1.5, "end": 4.0 }], "tab": 3 }),
+        )
+        .await,
+    );
     assert_eq!(out["op"], "cut");
     assert_eq!(out["tab"], 3);
     assert_eq!(out["args"]["ranges"][0]["end"], 4.0);

@@ -125,7 +125,14 @@ pub(super) fn ruler_ticks(view: (f64, f64), px: f64) -> Vec<(f64, String)> {
         let t = k as f64 * step;
         for (half, at) in [(false, t), (true, t + step / 2.0)] {
             if at >= a - 1e-9 && at <= b + 1e-9 {
-                out.push((at, if half { String::new() } else { tick_label(at, step) }));
+                out.push((
+                    at,
+                    if half {
+                        String::new()
+                    } else {
+                        tick_label(at, step)
+                    },
+                ));
             }
         }
     }
@@ -250,7 +257,8 @@ pub(super) fn push_wave(e: &mut Editor, ui: &AppWindow) {
             let mut bars = p.bars(e.strip.view.0, e.strip.view.1, n);
             // As loud as the lane's volume makes it (the bars grow and shrink with the slider),
             // then as the parts turned down or up make it, none where it is muted.
-            let gain = vuna_videoedit::audio::db_to_percent(e.edl.audio().original.gain_db) as f32 / 100.0;
+            let gain =
+                vuna_videoedit::audio::db_to_percent(e.edl.audio().original.gain_db) as f32 / 100.0;
             bars.iter_mut().for_each(|v| *v = (*v * gain).min(1.0));
             super::sound::under_regions(&mut bars, e.strip.view, regions, 1.0);
             bars

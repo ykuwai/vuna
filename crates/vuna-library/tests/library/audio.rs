@@ -753,7 +753,8 @@ fn what_listening_found_is_kept_with_the_spoken_answer_until_the_file_changes() 
         },
         ..loose
     };
-    lib.upsert_audio_scans(std::slice::from_ref(&settled)).unwrap();
+    lib.upsert_audio_scans(std::slice::from_ref(&settled))
+        .unwrap();
     assert!(
         lib.audio_unheard(None, 100)
             .unwrap()

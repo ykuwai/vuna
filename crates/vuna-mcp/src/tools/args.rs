@@ -342,7 +342,9 @@ pub(super) struct EditSoundArgs {
         (recorded or dropped sound; ids are in `edit_status`)."
     )]
     pub(super) target: String,
-    #[schemars(description = "Volume change in dB: 0 is the sound as it is, -6 half as loud, +6 twice. From -60 (silent) to +24.")]
+    #[schemars(
+        description = "Volume change in dB: 0 is the sound as it is, -6 half as loud, +6 twice. From -60 (silent) to +24."
+    )]
     pub(super) volume_db: Option<f64>,
     #[schemars(description = "true to mute it, false to turn it on again.")]
     pub(super) muted: Option<bool>,
@@ -352,7 +354,9 @@ pub(super) struct EditSoundArgs {
         the start of the clip."
     )]
     pub(super) fade_in: Option<f64>,
-    #[schemars(description = "Fade out, seconds (0 to 60): the sound falls to silence at the end of the result (`original`) or of the clip.")]
+    #[schemars(
+        description = "Fade out, seconds (0 to 60): the sound falls to silence at the end of the result (`original`) or of the clip."
+    )]
     pub(super) fade_out: Option<f64>,
     #[schemars(description = TAB_DESCRIPTION)]
     pub(super) tab: Option<TabId>,
@@ -369,7 +373,9 @@ pub(super) struct CompressorArgs {
     pub(super) preset: Option<String>,
     #[schemars(description = "Above this level (dBFS, -50 to -3) the sound is turned down.")]
     pub(super) threshold_db: Option<f64>,
-    #[schemars(description = "How much (1 to 20): 3 means 3 dB over the threshold comes out 1 dB over.")]
+    #[schemars(
+        description = "How much (1 to 20): 3 means 3 dB over the threshold comes out 1 dB over."
+    )]
     pub(super) ratio: Option<f64>,
     #[schemars(description = "How fast it reacts to a loud part, milliseconds (1 to 200).")]
     pub(super) attack_ms: Option<f64>,
@@ -396,9 +402,13 @@ pub(super) struct NoiseArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct PlosiveArgs {
-    #[schemars(description = "How sure the search is before it marks one, 0 to 1 (default 0.5). Higher finds fainter ones.")]
+    #[schemars(
+        description = "How sure the search is before it marks one, 0 to 1 (default 0.5). Higher finds fainter ones."
+    )]
     pub(super) sensitivity: Option<f64>,
-    #[schemars(description = "The low sound below this is turned down inside a plosive, Hz (60 to 300, default 150).")]
+    #[schemars(
+        description = "The low sound below this is turned down inside a plosive, Hz (60 to 300, default 150)."
+    )]
     pub(super) cutoff_hz: Option<f64>,
     #[schemars(description = "By how much, dB (6 to 40, default 24).")]
     pub(super) depth_db: Option<f64>,
@@ -406,18 +416,26 @@ pub(super) struct PlosiveArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct EditSoundFixArgs {
-    #[schemars(description = "Whose sound: `original` (the video's own) or a clip id from `edit_status`.")]
+    #[schemars(
+        description = "Whose sound: `original` (the video's own) or a clip id from `edit_status`."
+    )]
     pub(super) target: String,
-    #[schemars(description = "Turn the compressor on (or change it): evens out loud and soft parts.")]
+    #[schemars(
+        description = "Turn the compressor on (or change it): evens out loud and soft parts."
+    )]
     pub(super) compressor: Option<CompressorArgs>,
-    #[schemars(description = "Turn noise reduction on (or change it): takes out steady hiss (white noise).")]
+    #[schemars(
+        description = "Turn noise reduction on (or change it): takes out steady hiss (white noise)."
+    )]
     pub(super) noise: Option<NoiseArgs>,
     #[schemars(
         description = "Turn plosive repair on (or change it): turns down the low thump of \
         breath on the microphone where it is found automatically."
     )]
     pub(super) plosives: Option<PlosiveArgs>,
-    #[schemars(description = "true to repair clipped (flattened) peaks where they are found automatically.")]
+    #[schemars(
+        description = "true to repair clipped (flattened) peaks where they are found automatically."
+    )]
     pub(super) clipping: Option<bool>,
     #[schemars(
         description = "Fixes to turn off: any of `compressor`, `noise`, `plosives`, `clipping`."
@@ -433,7 +451,9 @@ pub(super) struct EditMaskArgs {
     pub(super) start: f64,
     #[schemars(description = "When the mask ends, seconds from the start of the video.")]
     pub(super) end: f64,
-    #[schemars(description = "Left edge of the covered part, as a fraction of the picture's width (0 to 1).")]
+    #[schemars(
+        description = "Left edge of the covered part, as a fraction of the picture's width (0 to 1)."
+    )]
     pub(super) x: f64,
     #[schemars(description = "Top edge, as a fraction of the picture's height (0 to 1).")]
     pub(super) y: f64,
