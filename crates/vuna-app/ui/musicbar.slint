@@ -550,7 +550,7 @@ component QueueRow inherits Rectangle {
         Rectangle {
             width: 24px;
             if root.now: Icon {
-                source: Icons.music-note;
+                source: NowPlaying.spoken ? Icons.voice : Icons.music-note;
                 size: 18px;
                 colorize: Theme.accent-ink;
             }
