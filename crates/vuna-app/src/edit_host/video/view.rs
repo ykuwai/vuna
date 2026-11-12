@@ -326,7 +326,8 @@ impl App {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
-        if e.index.is_none() {
+        // A song has no frames: its strip is its waveform.
+        if e.index.is_none() || e.audio {
             return;
         }
         if !e.strip.aspect_from_frame {

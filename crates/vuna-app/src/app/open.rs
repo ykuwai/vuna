@@ -156,8 +156,9 @@ impl App {
             self.open_photo(path, None, photo_view::Target::Tab(index));
             return;
         }
-        // A song plays in the music player, never in a tab (D-083).
-        if is_audio_path(path) {
+        // A song plays in the music player, never in a tab (D-083), unless it is opened to be
+        // edited (its tab holds the editor).
+        if is_audio_path(path) && !self.audio_into_tab {
             self.music_play_file(path, start);
             return;
         }

@@ -46,7 +46,7 @@ import { PhotoEditState } from "photoedit.slint";
 import { PhotoExportSheet, PhotoExportState } from "photoexport.slint";
 import { JoinSheet, JoinState } from "joinsheet.slint";
 import { ScrollKeys } from "scrollkeys.slint";
-import { EditPanel, ExportStopConfirm, MoveOriginalConfirm, VideoEditState, EditTick, EditSegment, EditThumb } from "videoedit.slint";
+import { EditPanel, ExportStopConfirm, MoveOriginalConfirm, SongStage, VideoEditState, EditTick, EditSegment, EditThumb } from "videoedit.slint";
 import { MaskOverlay, MaskState } from "masks.slint";
 import { OverlayFrames, OverlayState } from "overlays.slint";
 import { VideoTailState } from "videotail.slint";
@@ -862,6 +862,14 @@ export component AppWindow inherits Window {
         ambient-frame: root.ambient-frame;
         ambient-aspect: root.ambient-aspect;
         ambient-active: root.ambient-mode && !root.fullscreen;
+    }
+
+    // ---- a song being trimmed: its cover where the picture goes (videoedit.slint) ----
+    if root.edit-inset > 0 && VideoEditState.audio: SongStage {
+        x: root.left-shown;
+        y: root.top-inset;
+        width: root.video-shown-width;
+        height: root.height - root.top-inset - root.edit-inset;
     }
 
     // ---- the photo viewer: over the video's place, under the controls of the window ----

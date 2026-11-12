@@ -159,6 +159,9 @@ pub(crate) struct Slot {
 struct Editor {
     tab: TabId,
     path: PathBuf,
+    /// A song, a podcast, an audiobook: a file of sound only, trimmed. The strip shows its
+    /// waveform instead of frames, and only the tools that cut are offered.
+    audio: bool,
     edl: EditList,
     load: Arc<Mutex<Load>>,
     load_cancel: CancelFlag,
@@ -199,6 +202,8 @@ struct Editor {
     popovers_seen: Vec<popovers::Popover>,
     /// What the window last got, so an unchanged state is not pushed again.
     pushed: Last<Pushed>,
+    /// The song's title, artist and whether its cover was given, as the window last got them.
+    song_pushed: Last<(String, String, bool)>,
     /// The name a saved edit that did not fit the video was set aside as, for the window to say.
     set_aside: Option<String>,
     sound: sound::Sound,
@@ -339,6 +344,7 @@ impl Editor {
         let edl = edl.unwrap_or_else(|| EditList::new(duration.max(0.001)));
         Editor {
             tab,
+            audio: crate::app::is_audio_path(&path),
             path,
             load,
             load_cancel,
@@ -363,6 +369,7 @@ impl Editor {
             edits: 0,
             popovers_seen: Vec::new(),
             pushed: Last::default(),
+            song_pushed: Last::default(),
             set_aside: None,
             sound: sound::Sound::new(),
             masks: masks::Masks::default(),
@@ -826,10 +833,20 @@ impl App {
     }
 
     fn video_edit_close_now(&mut self) {
+        // A song's tab was opened for its editor: it goes with it, back to the page.
+        let song_tab = self
+            .slot()
+            .editor
+            .as_ref()
+            .filter(|e| e.audio)
+            .map(|e| e.tab);
         self.stash_editor();
         let ui = self.ui();
         ui.global::<VideoEditState>().set_open(false);
         ui.global::<VideoEditState>().set_sheet_open(false);
+        if let Some(tab) = song_tab {
+            self.close_edit_tab(tab);
+        }
     }
 
     /// Runs on every sync of the window: follows the tab in front, picks up the workers' news,
@@ -970,12 +987,48 @@ impl App {
         if pause {
             self.apply(PlayerCommand::Pause);
         }
+        self.push_song();
         self.tail_sync(position);
         self.transition_sync();
         self.masks_sync();
         self.overlays_sync();
         self.motion_sync();
         self.want_strip_frames();
+    }
+}
+
+impl App {
+    /// A song being trimmed: its cover, title and artist for the place of the picture, once
+    /// the open worker has read them (and again only when they change).
+    fn push_song(&mut self) {
+        let tab = self.tab();
+        let track = tab.audio.as_deref();
+        let title = track
+            .and_then(|t| t.title.clone())
+            .or_else(|| {
+                tab.path
+                    .as_deref()
+                    .and_then(Path::file_stem)
+                    .map(|s| s.to_string_lossy().into_owned())
+            })
+            .unwrap_or_default();
+        let artist = track.and_then(|t| t.artist.clone()).unwrap_or_default();
+        let cover = track.and_then(|t| t.cover_pixels.as_ref()).map(|c| c.pixels.clone());
+        let ui = self.ui();
+        let Some(e) = self.front_editor_mut().filter(|e| e.audio) else {
+            return;
+        };
+        if !e
+            .song_pushed
+            .changed((title.clone(), artist.clone(), cover.is_some()))
+        {
+            return;
+        }
+        let st = ui.global::<VideoEditState>();
+        st.set_song_title(title.into());
+        st.set_song_artist(artist.into());
+        st.set_song_has_cover(cover.is_some());
+        st.set_song_cover(cover.map(slint::Image::from_rgba8).unwrap_or_default());
     }
 }
 
@@ -1033,6 +1086,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     let total = e.edl.duration();
     st.set_duration(e.extent() as f32);
     st.set_ready(e.index.is_some());
+    st.set_audio(e.audio);
     st.set_state(e.load_state());
     let detail = match &*e.load.locked() {
         Load::Failed(why) | Load::OldTool(why) => why.clone(),

@@ -156,6 +156,12 @@ impl App {
                     self.play_mix(at);
                 }
             }
+            // A song's card: its editor, in a tab of its own.
+            (MenuAction::TrimAudio, _) => {
+                if let Some(p) = path {
+                    self.audio_edit_open(&p);
+                }
+            }
             // The rows of the Video editing page.
             (MenuAction::OpenEdit, Target::VideoEdit(p)) => {
                 self.video_edit_row_do(EditRowAction::Open, p);

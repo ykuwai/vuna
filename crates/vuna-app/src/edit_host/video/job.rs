@@ -467,16 +467,20 @@ pub(super) fn poll_job(e: &mut Editor) -> bool {
                 e.remember_export(&r.path);
             }
             // The original moves only after an export that went well, once the user agreed.
-            if r.report.ok()
-                && !e.export.assistant
-                && let Some(dir) = &e.export.move_to
-            {
+            // A trimmed song stays where it is, and is not opened (it would play in the music
+            // player, away from its editor): the sheet says where it went.
+            let settled = r.report.ok() && !e.export.assistant && !e.audio;
+            if settled && let Some(dir) = &e.export.move_to {
                 e.export.move_ask = Some((e.path.clone(), moved_to(&e.path, dir)));
-            } else if r.report.ok() && !e.export.assistant && e.export.trash {
+            } else if settled && e.export.trash {
                 e.export.move_ask = Some((e.path.clone(), PathBuf::new()));
             }
             // The new file is shown once that is settled (settings: open it, which is the usual).
-            if r.report.ok() && !e.export.assistant && settings::Settings::load().open_result() {
+            if r.report.ok()
+                && !e.export.assistant
+                && !e.audio
+                && settings::Settings::load().open_result()
+            {
                 e.export.open_result = Some(r.path.clone());
             }
             Job::Done(r)
@@ -1664,6 +1668,7 @@ mod tests {
             masks: Vec::new(),
             overlays: Vec::new(),
             joins: Vec::new(),
+            audio_only: false,
         }
     }
 

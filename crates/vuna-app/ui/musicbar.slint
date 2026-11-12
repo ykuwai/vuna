@@ -57,6 +57,9 @@ export global MusicBar {
     in-out property <int> panel;
     // The speed list of spoken audio is open.
     in-out property <bool> speed-open;
+    // The song can be trimmed in the editor (the build has it and it is allowed).
+    in property <bool> can-trim;
+    callback trim();
     // The height the bar takes from the page.
     out property <length> height: 72px;
 
@@ -733,6 +736,18 @@ export component MusicOverlay inherits Rectangle {
                 clicked => {
                     MusicBar.open = false;
                     KeyFocus.focus();
+                }
+            }
+            // The song opens in the editor, in a tab of its own (the music pauses).
+            if MusicBar.can-trim: RoundIconButton {
+                x: root.width - self.width - Theme.gap-l;
+                y: Theme.gap-l;
+                size: 40px;
+                icon-size: 22px;
+                icon: Icons.cut;
+                tip: @tr("Trim");
+                clicked => {
+                    MusicBar.trim();
                 }
             }
             if root.wide: SongColumn {

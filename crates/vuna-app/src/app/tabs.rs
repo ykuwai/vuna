@@ -664,6 +664,18 @@ impl App {
             .collect()
     }
 
+    /// Closes the tab that held a song's editor once the editor closes: the song's place is the
+    /// music player, not a tab. Never the window's last tab (the window would close with it).
+    pub(crate) fn close_edit_tab(&mut self, id: TabId) {
+        let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        if browse::closing_empties_window(&self.browse, &self.video_shown(), TabRef::Video(index)) {
+            return;
+        }
+        self.close_tab_at(index);
+    }
+
     pub fn close_tab_at(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;

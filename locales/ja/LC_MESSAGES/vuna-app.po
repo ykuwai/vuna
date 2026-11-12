@@ -7751,3 +7751,43 @@ msgstr "歌詞を検索…"
 msgctxt "Preferences"
 msgid "For a song without lyrics of its own, sends its title, artist, album and length to lrclib.net to look them up. A song without an artist or a title is searched for with words from its file name, and the lyrics found are offered to choose from."
 msgstr "歌詞のない曲は、曲名・アーティスト・アルバム・長さを lrclib.net に送って歌詞を探します。アーティストや曲名のない曲は、ファイル名から取った言葉で検索し、見つかった歌詞を候補として選べるようにします。"
+
+msgctxt "BandMessage"
+msgid "Reading the song. Nothing is decoded; this reads the file once."
+msgstr "曲を読み込んでいます。デコードはせず、ファイルを一度読むだけです。"
+
+msgctxt "BandMessage"
+msgid "This song could not be read for trimming."
+msgstr "この曲はトリミングのために読み込めませんでした。"
+
+msgctxt "ContextMenu"
+msgid "Trim…"
+msgstr "トリミング…"
+
+msgctxt "EditPanel"
+msgid "Close trimming"
+msgstr "トリミングを閉じる"
+
+msgctxt "EditPanel"
+msgid "Drag the ends of the waveform to trim the song, or press {0} and {1} to mark the part to keep."
+msgstr "波形の両端をドラッグして曲をトリミングします。{0} と {1} で残す区間を決めることもできます。"
+
+msgctxt "EditPanel"
+msgid "Playing the chosen part"
+msgstr "選んだ部分を再生中"
+
+msgctxt "EditPanel"
+msgid "Playing the trimmed song"
+msgstr "トリミング後の曲を再生中"
+
+msgctxt "EditStrip"
+msgid "Reading the waveform…"
+msgstr "波形を読み込んでいます…"
+
+msgctxt "ExportSheet"
+msgid "The sound is copied as it is, in its own format, with its tags and cover. Each cut lands within a few hundredths of a second of where it was set."
+msgstr "音声はそのままの形式で、タグとカバー画像ごとコピーされます。切る位置は指定した位置から数百分の1秒以内です。"
+
+msgctxt "MusicOverlay"
+msgid "Trim"
+msgstr "トリミング"
