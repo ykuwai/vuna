@@ -474,6 +474,9 @@ async fn tools_over_mcp() {
         "play_page_open",
         "navigate_back",
         "mini_player_toggle",
+        "make_subtitles",
+        "cancel_subtitles",
+        "subtitles_status",
     ]
     .into_iter()
     .map(String::from)

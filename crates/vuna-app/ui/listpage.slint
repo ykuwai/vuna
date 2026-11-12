@@ -143,6 +143,7 @@ export component ListPage inherits VerticalLayout {
             PageStop { }
             width: parent.width;
             items: root.page-videos;
+            arriving: true;
             removable: root.page == 1;
             reorderable: root.page == 4 && !root.shuffled;
             reorder(from, to) => {

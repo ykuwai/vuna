@@ -17,6 +17,8 @@ import { RecentItem, FolderSection, SidebarDevice, SidebarFolder, SidebarSlot, F
 import { TitleBar } from "titlebar.slint";
 import { PipState, PipLayer } from "pip.slint";
 import { CastState, CastConsent, CastBadge } from "cast.slint";
+import { SpeechState, SpeechSheet, SpeechBadge } from "speech.slint";
+export { SpeechState, SpeechModelRow } from "speech.slint";
 import { TabColumn } from "tabcolumn.slint";
 import { ResizeBorders } from "resize.slint";
 import { TabDrag, TabItem, TabSlot } from "tabslot.slint";
@@ -1895,11 +1897,24 @@ export component AppWindow inherits Window {
         height: root.height;
     }
 
+    // ---- the first "Make subtitles" asks first, and its choices ----
+    SpeechSheet {
+        width: root.width;
+        height: root.height;
+    }
+
     // ---- a video is open to the network and its card is not in sight ----
     CastBadge {
         visible: CastState.active && !root.pip && !PhotoState.overlay && !(CastState.here && root.has-media && !root.photo-mode);
         x: root.width - self.width - 20px;
         y: root.height - self.height - 16px;
+    }
+
+    // ---- subtitles are being made: how far, and the way to stop ----
+    SpeechBadge {
+        visible: SpeechState.busy && !root.pip;
+        x: root.width - self.width - 20px;
+        y: root.height - self.height - 16px - (CastState.active ? 36px : 0px) - (root.has-media && !root.photo-mode ? 64px : 0px);
     }
 
     // ---- command palette (Ctrl+K): frontmost of all ----

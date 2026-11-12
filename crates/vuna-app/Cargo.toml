@@ -13,7 +13,7 @@ name = "vuna"
 path = "src/main.rs"
 
 [features]
-default = ["edit"]
+default = ["edit", "speech-whisper"]
 # Photo and video editing (D-110). Without it the editing crates are not built and the app's
 # entry points to them are stubs that do nothing; the editors' windows (Slint) are still part of
 # the interface. The `cfg`s on it live mostly in `edit_host.rs` and `edit_entry.rs`.
@@ -23,6 +23,9 @@ official-build = ["vuna-core/official-build"]
 # Development and tests only: with `VUNA_CAST_FAKE` set, the device list shows one pretend Cast
 # device on loopback and nothing is asked of the network. Not in any release build.
 cast-fake = ["vuna-cast/fake"]
+# whisper.cpp for "Make subtitles": built from source, which needs cmake and a C++ compiler.
+# Without it only Apple's on-device recognition is offered (macOS).
+speech-whisper = ["vuna-speech/whisper"]
 
 [dependencies]
 dunce = "1"
@@ -33,6 +36,8 @@ vuna-mcp.workspace = true
 # Play on another device (D-205): the sender, the HTTP server for the device and the discovery.
 vuna-cast.workspace = true
 vuna-volumes.workspace = true
+# "Make subtitles": speech recognition on this computer (Apple's, or whisper.cpp).
+vuna-speech.workspace = true
 # Photos: their size, date and thumbnails (D-112).
 vuna-image.workspace = true
 # Music and spoken audio (D-083): tags, covers, lyrics.

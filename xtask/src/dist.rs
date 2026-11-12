@@ -79,6 +79,9 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
+/// The Swift helper of Apple's speech recognition (crates/vuna-speech/build.rs).
+const SPEECH_HELPER: &str = "vuna-speech-helper";
+
 /// macOS: wraps the binary in `dist/vuna.app`: an Info.plist, the icon, libmpv and the libraries
 /// it needs copied inside (`dylibbundler`, from Homebrew), and an ad hoc signature (Apple silicon
 /// refuses to run what is not signed at all). It is not signed with a Developer ID or notarized,
@@ -95,12 +98,32 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
     fs::copy(dist.join("vuna"), macos.join("vuna")).context("copying the binary into vuna.app")?;
+    // Apple's speech recognition for "Make subtitles": the Swift helper vuna-speech's build script
+    // made beside the binary. A build without swiftc has none, and the app offers Whisper only.
+    let helper = target_dir(root, std::env::var_os("CARGO_TARGET_DIR"))
+        .join("release")
+        .join(SPEECH_HELPER);
+    let helpers = contents.join("Helpers");
+    if helper.is_file() {
+        fs::create_dir_all(&helpers)?;
+        fs::copy(&helper, helpers.join(SPEECH_HELPER)).context("copying the speech helper")?;
+        util::run(
+            Command::new("codesign")
+                .args(["--force", "-s", "-"])
+                .arg(helpers.join(SPEECH_HELPER)),
+        )?;
+    } else {
+        println!(
+            "  (no speech helper: swiftc did not build it; Apple's speech recognition is left out)"
+        );
+    }
     fs::write(
         contents.join("Info.plist"),
         info_plist(&workspace_version(root)?),
     )?;
 
-    // The icon: an iconset of the logo's sizes, turned into .icns by the system's own tool.
+    // The icon: an iconset of the macOS icon's sizes (the mark on its white plate), turned into
+    // .icns by the system's own tool.
     let iconset = dist.join("vuna.iconset");
     fs::create_dir_all(&iconset)?;
     for (size, name) in [
@@ -116,11 +139,10 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
         (1024, "icon_512x512@2x.png"),
     ] {
         let logo = root
-            .join("assets/logo/app")
+            .join("assets/logo/app/macos")
             .join(format!("icon-{size}.png"));
-        if logo.is_file() {
-            fs::copy(&logo, iconset.join(name))?;
-        }
+        fs::copy(&logo, iconset.join(name))
+            .with_context(|| format!("copying {}", logo.display()))?;
     }
     let made = Command::new("iconutil")
         .args(["-c", "icns", "-o"])
@@ -280,6 +302,8 @@ fn info_plist(version: &str) -> String {
   <string>vuna answers the media keys of your keyboard and headset (play, pause, next, previous). It does not read your music library.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>vuna records your voice when you re-record part of a video.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>vuna makes subtitles from what is said in a video, on this Mac, when you ask it to.</string>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

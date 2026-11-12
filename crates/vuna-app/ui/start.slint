@@ -18,7 +18,7 @@ import { MixesPage } from "mixespage.slint";
 import { VideoEditsPage } from "videoedits.slint";
 import { VideoEditsState } from "videoeditsstate.slint";
 import { MusicPage } from "musicpage.slint";
-import { FolderSortOverlay } from "listtoolbar.slint";
+import { FolderSortOverlay, FolderToolbar } from "listtoolbar.slint";
 import { FilterState } from "filterstate.slint";
 import { PhotoFoldersPage } from "photopages.slint";
 import { ListPage } from "listpage.slint";
@@ -144,6 +144,9 @@ export component StartScreen inherits Rectangle {
     property <bool> confirm-clear;
     // How far the page is scrolled (zero or negative), so a browse tab can keep its place.
     in-out property <length> scroll-y <=> flick.content-y;
+    // How tall the head is that stays above the scrolled part (the title or the breadcrumb, and
+    // a folder page's toolbar).
+    out property <length> head-height: page-head.height;
     // A browse tab coming back asks for its place: `restore-y` is taken (kept inside the page)
     // when `restore-serial` changes, and again a moment later when the content has been laid
     // out. A page made after the request (coming back from a video) takes it at once.
@@ -285,473 +288,517 @@ export component StartScreen inherits Rectangle {
     // the keyboard.
     property <bool> pane-shown: root.page == 2 && !root.page-gone && FolderTools.list-view && (FolderTools.panel-index >= 0 || FolderTools.panel-count >= 2);
     HorizontalLayout {
-        // ---- content ----
-        flick := Flickable {
+        page-area := VerticalLayout {
             horizontal-stretch: 1;
-            opacity: root.fade-t;
-            // Wheel scrolling only: drag detection delays presses and swallows quick clicks.
-            interactive: false;
-            content-height: page-col.preferred-height;
-            animate content-y { duration: root.gliding ? 180ms : 0ms; easing: Ease.standard; }
-            // While a page that was put back is waiting for its content, the place asked for is
-            // taken again as soon as the content is tall enough, not a moment later: the page
-            // never shows its top first and then jumps.
-            changed viewport-height => {
-                if root.restoring {
-                    root.restore-early();
-                } else {
-                    root.keep-in-range();
-                }
-            }
-            changed height => {
-                if root.restoring {
-                    root.restore-early();
-                } else {
-                    root.keep-in-range();
-                }
-            }
-            // The empty part of a folder page: a right click there asks for "New folder".
-            if root.page == 2 && !root.page-gone: TouchArea {
-                x: 0px;
-                y: 0px;
-                width: flick.width;
-                height: max(flick.height, page-col.preferred-height);
-                pointer-event(e) => {
-                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                        FolderTools.page-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                    }
-                }
-            }
-            page-col := VerticalLayout {
-                padding: 28px;
-                padding-top: 22px;
-                // Room under the last row for the bar of picked cards.
-                padding-bottom: selection-bar.up ? 96px : 28px;
-                spacing: Theme.gap-xl;
+            // ---- the page's head ----
+            // The title or the breadcrumb with the page's buttons, and a folder page's toolbar. They
+            // stay at the top while the page scrolls under them; a hairline parts them from what has
+            // scrolled up. Outside the Flickable, so whatever is brought into view (the keyboard's
+            // card, a picked row) is brought below them, never under them.
+            page-head := Rectangle {
+                opacity: root.fade-t;
+                height: head-col.preferred-height;
+                head-col := VerticalLayout {
+                    width: parent.width;
+                    padding-left: 28px;
+                    padding-right: 28px;
+                    padding-top: 22px;
+                    padding-bottom: Theme.gap-m;
+                    spacing: Theme.gap-xl;
 
-                HorizontalLayout {
-                    spacing: Theme.gap-l;
-                    if root.page == 2: Breadcrumb {
-                        horizontal-stretch: 1;
-                        crumbs: root.page-crumbs;
-                        open(i) => {
-                            root.open-crumb(i);
-                        }
-                    }
-                    // Grid or list, a new folder, and reload, level with the breadcrumb.
-                    if root.page == 2 && !root.page-gone: VerticalLayout {
-                        alignment: center;
-                        PageTools { }
-                    }
-                    if root.page != 2: Text {
-                        horizontal-stretch: 1;
-                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 9 ? (root.fav-kinds == 1 ? @tr("Favorite videos") : root.fav-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos")) : root.page == 10 ? @tr("Videos with favorite scenes") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists") : root.page == 12 ? @tr("Video editing") : root.page == 13 ? @tr("Music")
-                            : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
-                        color: Theme.text;
-                        font-size: Theme.font-heading;
-                        font-weight: 700;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    // History: a quiet "clear all", confirmed in place.
-                    // In a layout of its own so it sits level with the heading, not at the top of the
-                    // row, where its height (shorter than the row's) would leave it.
-                    if root.page == 1 && root.page-videos.length > 0 && !root.confirm-clear: VerticalLayout {
-                        alignment: center;
-                        LinkButton {
-                            text: @tr("Clear all history");
-                            clicked => {
-                                root.confirm-clear = true;
+                    HorizontalLayout {
+                        spacing: Theme.gap-l;
+                        if root.page == 2: Breadcrumb {
+                            horizontal-stretch: 1;
+                            crumbs: root.page-crumbs;
+                            open(i) => {
+                                root.open-crumb(i);
                             }
                         }
-                    }
-                    if root.page == 1 && root.confirm-clear: HorizontalLayout {
-                        spacing: Theme.gap-m;
-                        Text {
-                            text: @tr("Clear everything you've watched?");
+                        // Grid or list, a new folder, and reload, level with the breadcrumb.
+                        if root.page == 2 && !root.page-gone: VerticalLayout {
+                            alignment: center;
+                            PageTools { }
+                        }
+                        if root.page != 2: Text {
+                            horizontal-stretch: 1;
+                            text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 9 ? (root.fav-kinds == 1 ? @tr("Favorite videos") : root.fav-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos")) : root.page == 10 ? @tr("Videos with favorite scenes") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists") : root.page == 12 ? @tr("Video editing") : root.page == 13 ? @tr("Music")
+                                : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
+                            color: Theme.text;
+                            font-size: Theme.font-heading;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        // History: a quiet "clear all", confirmed in place.
+                        // In a layout of its own so it sits level with the heading, not at the top of the
+                        // row, where its height (shorter than the row's) would leave it.
+                        if root.page == 1 && root.page-videos.length > 0 && !root.confirm-clear: VerticalLayout {
+                            alignment: center;
+                            LinkButton {
+                                text: @tr("Clear all history");
+                                clicked => {
+                                    root.confirm-clear = true;
+                                }
+                            }
+                        }
+                        if root.page == 1 && root.confirm-clear: HorizontalLayout {
+                            spacing: Theme.gap-m;
+                            Text {
+                                text: @tr("Clear everything you've watched?");
+                                color: Theme.text-muted;
+                                font-size: Theme.font-label;
+                                vertical-alignment: center;
+                            }
+                            GhostButton {
+                                icon: Icons.history;
+                                text: @tr("Clear");
+                                clicked => {
+                                    root.confirm-clear = false;
+                                    root.clear-history();
+                                }
+                            }
+                            GhostButton {
+                                icon: Icons.close;
+                                text: @tr("Cancel");
+                                clicked => {
+                                    root.confirm-clear = false;
+                                }
+                            }
+                        }
+                        if (root.page == 8 ? root.mixes.length > 1 : (root.page == 1 || root.page == 4 || root.page == 6 || root.page == 9 || root.page == 10 || root.page == 11) && root.page-videos.length > 1): VerticalLayout {
+                            alignment: center;
+                            ShuffleChip {
+                                selected: root.list-shuffled;
+                                clicked => {
+                                    root.shuffle-list();
+                                }
+                            }
+                        }
+                        if root.page == 11: Text {
+                            text: root.page-videos.length + " " + Strings.videos-unit;
                             color: Theme.text-muted;
                             font-size: Theme.font-label;
                             vertical-alignment: center;
                         }
-                        GhostButton {
-                            icon: Icons.history;
-                            text: @tr("Clear");
+                        if root.page == 11 && root.page-videos.length > 0: GhostButton {
+                            icon: Icons.playlist-add;
+                            text: @tr("Save as playlist");
                             clicked => {
-                                root.confirm-clear = false;
-                                root.clear-history();
+                                root.save-mix-page();
                             }
                         }
-                        GhostButton {
-                            icon: Icons.close;
-                            text: @tr("Cancel");
+                        if (root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11) && root.page-videos.length > 0: GhostButton {
+                            icon: Icons.play;
+                            text: @tr("Play all");
                             clicked => {
-                                root.confirm-clear = false;
+                                root.play-all();
+                            }
+                        }
+                        // The playlist's own menu: rename, move, delete.
+                        if root.page == 4 || root.page == 11: RoundIconButton {
+                            focusable: true;
+                            size: 40px;
+                            icon-size: 22px;
+                            tint: Theme.text;
+                            icon: Icons.more;
+                            label: @tr("More actions");
+                            tip: root.page == 11 ? @tr("Play, save as a playlist or don't suggest") : @tr("Rename, move or delete this playlist");
+                            clicked => {
+                                root.page-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                            }
+                        }
+                        if root.page == 2 && !root.page-folder-saved && !root.page-gone: GhostButton {
+                            icon: Icons.new-folder;
+                            text: @tr("Add to sidebar");
+                            clicked => {
+                                root.save-page-folder();
+                            }
+                        }
+                        // Next to "Open a file", on the Photos page: what is on the clipboard.
+                        if root.page == 5 && root.library-photos: RoundIconButton {
+                            focusable: true;
+                            size: 40px;
+                            icon-size: 22px;
+                            tint: Theme.text;
+                            icon: Icons.paste;
+                            label: @tr("Paste from the clipboard");
+                            tip: @tr("Opens the picture or video whose path is on the clipboard, or shows the picture that is on it");
+                            clicked => {
+                                root.paste-clipboard();
+                            }
+                        }
+                        // The empty Home has its own big buttons.
+                        if !(root.page == 0 && root.recent.length == 0 && root.folders.length == 0): OpenButton {
+                            clicked => {
+                                root.open-file();
                             }
                         }
                     }
-                    if (root.page == 8 ? root.mixes.length > 1 : (root.page == 1 || root.page == 4 || root.page == 6 || root.page == 9 || root.page == 10 || root.page == 11) && root.page-videos.length > 1): VerticalLayout {
-                        alignment: center;
-                        ShuffleChip {
-                            selected: root.list-shuffled;
-                            clicked => {
-                                root.shuffle-list();
-                            }
+                    // A folder page's toolbar: which kinds, the order, shuffle, the size of the
+                    // thumbnails, the grid/list switch and the file names.
+                    if root.page == 2 && !root.page-gone: FolderToolbar {
+                        kinds: root.folder-kinds;
+                        present: root.folder-present;
+                        count: root.page-videos.length - root.page-hidden;
+                        folders: root.page-folders.length;
+                        sort: root.folder-sort;
+                        base-sort: root.folder-base-sort;
+                        thumb-level: root.thumb-level;
+                        photo-names: root.photo-names;
+                        include-subfolders: root.include-subfolders;
+                        can-include-subfolders: root.can-include-subfolders;
+                        toggle-include-subfolders => {
+                            root.toggle-include-subfolders();
+                        }
+                        set-kinds(k) => {
+                            root.set-kinds(k);
+                        }
+                        toggle-shuffle => {
+                            root.toggle-folder-shuffle();
+                        }
+                        toggle-names => {
+                            root.toggle-photo-names();
+                        }
+                        set-thumb-level(l) => {
+                            root.set-thumb-level(l);
                         }
                     }
-                    if root.page == 11: Text {
-                        text: root.page-videos.length + " " + Strings.videos-unit;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-label;
-                        vertical-alignment: center;
+                }
+                // The hairline, once something has scrolled up under the head.
+                Rectangle {
+                    x: 0px;
+                    y: parent.height - 1px;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.divider;
+                    opacity: flick.content-y < -0.5px ? 1 : 0;
+                    animate opacity { duration: Theme.quick; }
+                }
+            }
+            // ---- content ----
+            flick := Flickable {
+                vertical-stretch: 1;
+                opacity: root.fade-t;
+                // Wheel scrolling only: drag detection delays presses and swallows quick clicks.
+                interactive: false;
+                content-height: page-col.preferred-height;
+                animate content-y { duration: root.gliding ? 180ms : 0ms; easing: Ease.standard; }
+                // While a page that was put back is waiting for its content, the place asked for is
+                // taken again as soon as the content is tall enough, not a moment later: the page
+                // never shows its top first and then jumps.
+                changed viewport-height => {
+                    if root.restoring {
+                        root.restore-early();
+                    } else {
+                        root.keep-in-range();
                     }
-                    if root.page == 11 && root.page-videos.length > 0: GhostButton {
-                        icon: Icons.playlist-add;
-                        text: @tr("Save as playlist");
-                        clicked => {
-                            root.save-mix-page();
+                }
+                changed height => {
+                    if root.restoring {
+                        root.restore-early();
+                    } else {
+                        root.keep-in-range();
+                    }
+                }
+                // The empty part of a folder page: a right click there asks for "New folder".
+                if root.page == 2 && !root.page-gone: TouchArea {
+                    x: 0px;
+                    y: 0px;
+                    width: flick.width;
+                    height: max(flick.height, page-col.preferred-height);
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                            FolderTools.page-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                         }
                     }
-                    if (root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11) && root.page-videos.length > 0: GhostButton {
-                        icon: Icons.play;
-                        text: @tr("Play all");
-                        clicked => {
-                            root.play-all();
-                        }
-                    }
-                    // The playlist's own menu: rename, move, delete.
-                    if root.page == 4 || root.page == 11: RoundIconButton {
-                        focusable: true;
-                        size: 40px;
-                        icon-size: 22px;
-                        tint: Theme.text;
-                        icon: Icons.more;
-                        label: @tr("More actions");
-                        tip: root.page == 11 ? @tr("Play, save as a playlist or don't suggest") : @tr("Rename, move or delete this playlist");
-                        clicked => {
-                            root.page-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
-                        }
-                    }
-                    if root.page == 2 && !root.page-folder-saved && !root.page-gone: GhostButton {
-                        icon: Icons.new-folder;
-                        text: @tr("Add to sidebar");
-                        clicked => {
-                            root.save-page-folder();
-                        }
-                    }
-                    // Next to "Open a file", on the Photos page: what is on the clipboard.
-                    if root.page == 5 && root.library-photos: RoundIconButton {
-                        focusable: true;
-                        size: 40px;
-                        icon-size: 22px;
-                        tint: Theme.text;
-                        icon: Icons.paste;
-                        label: @tr("Paste from the clipboard");
-                        tip: @tr("Opens the picture or video whose path is on the clipboard, or shows the picture that is on it");
-                        clicked => {
-                            root.paste-clipboard();
-                        }
-                    }
-                    // The empty Home has its own big buttons.
-                    if !(root.page == 0 && root.recent.length == 0 && root.folders.length == 0): OpenButton {
-                        clicked => {
+                }
+                page-col := VerticalLayout {
+                    padding: 28px;
+                    // The head above keeps its own gap; a little room here keeps the focus ring of
+                    // the first row from being cut by the edge.
+                    padding-top: Theme.gap-m;
+                    // Room under the last row for the bar of picked cards.
+                    padding-bottom: selection-bar.up ? 96px : 28px;
+                    spacing: Theme.gap-xl;
+
+                    // ---- the pages: each one is a component of its own ----
+                    if root.page == 0: HomePage {
+                        recent: root.recent;
+                        next-up: root.next-up;
+                        folders: root.folders;
+                        mixes: root.mixes;
+                        suggested: root.suggested;
+                        show-intro: root.show-intro;
+                        open-file => {
                             root.open-file();
                         }
+                        add-folder => {
+                            root.add-folder();
+                        }
+                        add-suggested(i) => {
+                            root.add-suggested(i);
+                        }
+                        dismiss-intro => {
+                            root.dismiss-intro();
+                        }
+                        restore-intro => {
+                            root.restore-intro();
+                        }
+                        show-shortcuts => {
+                            root.show-shortcuts();
+                        }
+                        open-settings => {
+                            root.open-settings();
+                        }
+                        nav(p) => {
+                            root.nav(p);
+                        }
+                        open-recent(i) => {
+                            root.open-recent(i);
+                        }
+                        remove-recent(i) => {
+                            root.remove-recent(i);
+                        }
+                        open-folder-video(s, i) => {
+                            root.open-folder-video(s, i);
+                        }
+                        more-folder(s) => {
+                            root.more-folder(s);
+                        }
+                        hide-folder(s) => {
+                            root.hide-folder(s);
+                        }
+                        open-mix(i) => {
+                            root.open-mix(i);
+                        }
+                        play-mix(i) => {
+                            root.play-mix(i);
+                        }
+                        mix-menu(i, x, y) => {
+                            root.mix-menu(i, x, y);
+                        }
+                        item-menu(s, i, x, y) => {
+                            root.item-menu(s, i, x, y);
+                        }
+                        folder-menu(s, x, y) => {
+                            root.folder-menu(s, x, y);
+                        }
                     }
-                }
-
-                // ---- the pages: each one is a component of its own ----
-                if root.page == 0: HomePage {
-                    recent: root.recent;
-                    next-up: root.next-up;
-                    folders: root.folders;
-                    mixes: root.mixes;
-                    suggested: root.suggested;
-                    show-intro: root.show-intro;
-                    open-file => {
-                        root.open-file();
+                    if root.page == 5 && root.library-photos: PhotoFoldersPage {
+                        tiles: root.page-folders;
+                        loading: root.page-loading;
+                        open(i) => {
+                            root.open-subfolder(i);
+                        }
+                        open-new(i) => {
+                            root.open-subfolder-new(i);
+                        }
+                        menu(i, x, y) => {
+                            root.subfolder-menu(i, x, y);
+                        }
                     }
-                    add-folder => {
-                        root.add-folder();
+                    if root.page == 5 && !root.library-photos: LibraryPage {
+                        playlists: root.playlists;
+                        queue: root.queue;
+                        recent: root.recent;
+                        page-videos: root.page-videos;
+                        favorites-total: root.favorites-total;
+                        page-loading: root.page-loading;
+                        nav(p) => {
+                            root.nav(p);
+                        }
+                        open-playlist(i) => {
+                            root.open-playlist(i);
+                        }
+                        open-playlist-new(i) => {
+                            root.open-playlist-new(i);
+                        }
+                        play-playlist(i) => {
+                            root.play-playlist(i);
+                        }
+                        playlist-menu(i, x, y) => {
+                            root.playlist-menu(i, x, y);
+                        }
+                        create-playlist(name) => {
+                            root.create-playlist(name);
+                        }
+                        move-playlist(from, to) => {
+                            root.move-playlist(from, to);
+                        }
+                        done-editing => {
+                            root.done-editing();
+                        }
+                        open-queued(i) => {
+                            root.open-queued(i);
+                        }
+                        open-page-video(i) => {
+                            root.open-page-video(i);
+                        }
+                        open-recent(i) => {
+                            root.open-recent(i);
+                        }
+                        remove-recent(i) => {
+                            root.remove-recent(i);
+                        }
+                        item-menu(s, i, x, y) => {
+                            root.item-menu(s, i, x, y);
+                        }
                     }
-                    add-suggested(i) => {
-                        root.add-suggested(i);
-                    }
-                    dismiss-intro => {
-                        root.dismiss-intro();
-                    }
-                    restore-intro => {
-                        root.restore-intro();
-                    }
-                    show-shortcuts => {
-                        root.show-shortcuts();
-                    }
-                    open-settings => {
-                        root.open-settings();
-                    }
-                    nav(p) => {
-                        root.nav(p);
-                    }
-                    open-recent(i) => {
-                        root.open-recent(i);
-                    }
-                    remove-recent(i) => {
-                        root.remove-recent(i);
-                    }
-                    open-folder-video(s, i) => {
-                        root.open-folder-video(s, i);
-                    }
-                    more-folder(s) => {
-                        root.more-folder(s);
-                    }
-                    hide-folder(s) => {
-                        root.hide-folder(s);
-                    }
-                    open-mix(i) => {
-                        root.open-mix(i);
-                    }
-                    play-mix(i) => {
-                        root.play-mix(i);
-                    }
-                    mix-menu(i, x, y) => {
-                        root.mix-menu(i, x, y);
-                    }
-                    item-menu(s, i, x, y) => {
-                        root.item-menu(s, i, x, y);
-                    }
-                    folder-menu(s, x, y) => {
-                        root.folder-menu(s, x, y);
-                    }
-                }
-                if root.page == 5 && root.library-photos: PhotoFoldersPage {
-                    tiles: root.page-folders;
-                    loading: root.page-loading;
-                    open(i) => {
-                        root.open-subfolder(i);
-                    }
-                    open-new(i) => {
-                        root.open-subfolder-new(i);
-                    }
-                    menu(i, x, y) => {
-                        root.subfolder-menu(i, x, y);
-                    }
-                }
-                if root.page == 5 && !root.library-photos: LibraryPage {
-                    playlists: root.playlists;
-                    queue: root.queue;
-                    recent: root.recent;
-                    page-videos: root.page-videos;
-                    favorites-total: root.favorites-total;
-                    page-loading: root.page-loading;
-                    nav(p) => {
-                        root.nav(p);
-                    }
-                    open-playlist(i) => {
-                        root.open-playlist(i);
-                    }
-                    open-playlist-new(i) => {
-                        root.open-playlist-new(i);
-                    }
-                    play-playlist(i) => {
-                        root.play-playlist(i);
-                    }
-                    playlist-menu(i, x, y) => {
-                        root.playlist-menu(i, x, y);
-                    }
-                    create-playlist(name) => {
-                        root.create-playlist(name);
-                    }
-                    move-playlist(from, to) => {
-                        root.move-playlist(from, to);
-                    }
-                    done-editing => {
-                        root.done-editing();
-                    }
-                    open-queued(i) => {
-                        root.open-queued(i);
-                    }
-                    open-page-video(i) => {
-                        root.open-page-video(i);
-                    }
-                    open-recent(i) => {
-                        root.open-recent(i);
-                    }
-                    remove-recent(i) => {
-                        root.remove-recent(i);
-                    }
-                    item-menu(s, i, x, y) => {
-                        root.item-menu(s, i, x, y);
-                    }
-                }
-                if root.page == 2: FolderPage {
-                    page-videos: root.page-videos;
-                    page-folders: root.page-folders;
-                    page-loading: root.page-loading;
-                    page-gone: root.page-gone;
-                    gone-name: root.page-gone-name;
-                    reload => {
-                        root.reload-page();
-                    }
-                    page-hidden: root.page-hidden;
-                    page-hidden-open <=> root.page-hidden-open;
-                    folder-sort: root.folder-sort;
-                    folder-base-sort: root.folder-base-sort;
-                    toggle-shuffle => {
-                        root.toggle-folder-shuffle();
-                    }
-                    folder-present: root.folder-present;
-                    thumb-level: root.thumb-level;
-                    set-thumb-level(l) => {
-                        root.set-thumb-level(l);
-                    }
-                    photo-names: root.photo-names;
-                    toggle-photo-names => {
-                        root.toggle-photo-names();
-                    }
-                    include-subfolders: root.include-subfolders;
-                    can-include-subfolders: root.can-include-subfolders;
-                    flat-state: root.flat-state;
-                    flat-count: root.flat-count;
-                    flat-limit: root.flat-limit;
-                    toggle-include-subfolders => {
-                        root.toggle-include-subfolders();
-                    }
-                    folder-kinds: root.folder-kinds;
+                    if root.page == 2: FolderPage {
+                        page-videos: root.page-videos;
+                        page-folders: root.page-folders;
+                        page-loading: root.page-loading;
+                        page-gone: root.page-gone;
+                        gone-name: root.page-gone-name;
+                        reload => {
+                            root.reload-page();
+                        }
+                        page-hidden: root.page-hidden;
+                        page-hidden-open <=> root.page-hidden-open;
+                        folder-base-sort: root.folder-base-sort;
+                        thumb-level: root.thumb-level;
+                        flat-state: root.flat-state;
+                        flat-count: root.flat-count;
+                        flat-limit: root.flat-limit;
+                        folder-kinds: root.folder-kinds;
                     folder-listed: root.folder-listed;
-                    photo-hint: root.photo-hint;
-                    hidden-tiles: root.hidden-tiles;
-                    hidden-tiles-kind: root.hidden-tiles-kind;
-                    photo-slots: root.photo-slots;
-                    photo-ghosts: root.photo-ghosts;
-                    photo-section-height: root.photo-section-height;
-                    view-top: flick.absolute-position.y;
-                    view-height: flick.height;
-                    set-kinds(k) => {
-                        root.set-kinds(k);
+                        photo-hint: root.photo-hint;
+                        hidden-tiles: root.hidden-tiles;
+                        hidden-tiles-kind: root.hidden-tiles-kind;
+                        photo-slots: root.photo-slots;
+                        photo-ghosts: root.photo-ghosts;
+                        photo-section-height: root.photo-section-height;
+                        view-top: flick.absolute-position.y;
+                        view-height: flick.height;
+                        set-kinds(k) => {
+                            root.set-kinds(k);
+                        }
+                        grid-viewport(w, above, h) => {
+                            root.grid-viewport(w, above, h);
+                        }
+                        list-visible(a, b) => {
+                            root.list-visible(a, b);
+                        }
+                        open-subfolder(i) => {
+                            root.open-subfolder(i);
+                        }
+                        open-subfolder-new(i) => {
+                            root.open-subfolder-new(i);
+                        }
+                        subfolder-menu(i, x, y) => {
+                            root.subfolder-menu(i, x, y);
+                        }
+                        open-page-video(i) => {
+                            root.open-page-video(i);
+                        }
+                        item-menu(s, i, x, y) => {
+                            root.item-menu(s, i, x, y);
+                        }
+                        reveal(y, h) => {
+                            root.reveal-glide(y, h);
+                        }
                     }
-                    grid-viewport(w, above, h) => {
-                        root.grid-viewport(w, above, h);
+                    if root.page == 1 || root.page == 3 || root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11: ListPage {
+                        page: root.page;
+                        shuffled: root.list-shuffled;
+                        page-videos: root.page-videos;
+                        folder-count: root.page-folders.length;
+                        page-loading: root.page-loading;
+                        kinds: root.folder-kinds;
+                        present: root.folder-present;
+                        justified: root.page-justified;
+                        whole: root.page-whole;
+                        whole-total: root.page-whole-total;
+                        scenes-total: root.page-scenes-total;
+                        photo-slots: root.photo-slots;
+                        photo-ghosts: root.photo-ghosts;
+                        photo-section-height: root.photo-section-height;
+                        view-top: flick.absolute-position.y;
+                        view-height: flick.height;
+                        set-kinds(k) => {
+                            root.set-kinds(k);
+                        }
+                        grid-viewport(w, above, h) => {
+                            root.grid-viewport(w, above, h);
+                        }
+                        reorder-video(from, to) => {
+                            root.reorder-video(from, to);
+                        }
+                        see-all(nav) => {
+                            root.nav(nav);
+                        }
+                        open-page-video(i) => {
+                            root.open-page-video(i);
+                        }
+                        remove-recent(i) => {
+                            root.remove-recent(i);
+                        }
+                        item-menu(s, i, x, y) => {
+                            root.item-menu(s, i, x, y);
+                        }
+                        reveal(y, h) => {
+                            root.reveal-glide(y, h);
+                        }
                     }
-                    list-visible(a, b) => {
-                        root.list-visible(a, b);
+                    if root.page == 6: SearchPage {
+                        page-videos: root.page-videos;
+                        page-title: root.page-title;
+                        page-loading: root.page-loading;
+                        has-folders: root.has-folders;
+                        search-selected: root.search-selected;
+                        search-active: root.search-active;
+                        result-thumb: root.result-thumb;
+                        open-page-video(i) => {
+                            root.open-page-video(i);
+                        }
+                        item-menu(s, i, x, y) => {
+                            root.item-menu(s, i, x, y);
+                        }
+                        reveal(y, h) => {
+                            root.reveal(y, h);
+                        }
+                        scroll-top => {
+                            flick.content-y = 0;
+                        }
                     }
-                    open-subfolder(i) => {
-                        root.open-subfolder(i);
+                    if root.page == 8: MixesPage {
+                        tiles: root.mixes;
+                        ready: root.mixes-ready;
+                        open(i) => {
+                            root.open-mix(i);
+                        }
+                        play(i) => {
+                            root.play-mix(i);
+                        }
+                        menu(i, x, y) => {
+                            root.mix-menu(i, x, y);
+                        }
                     }
-                    open-subfolder-new(i) => {
-                        root.open-subfolder-new(i);
+                    if root.page == 12: VideoEditsPage {
+                        thumb-level: root.thumb-level;
+                        set-thumb-level(l) => {
+                            root.set-thumb-level(l);
+                        }
                     }
-                    subfolder-menu(i, x, y) => {
-                        root.subfolder-menu(i, x, y);
+                    if root.page == 13: MusicPage {
+                        wide: root.width - pane-slot.width >= 760px;
+                        view-top: flick.absolute-position.y;
+                        view-height: flick.height;
+                        reveal(y, h) => {
+                            root.reveal-glide(y, h);
+                        }
+                        add-folder => {
+                            root.add-folder();
+                        }
                     }
-                    open-page-video(i) => {
-                        root.open-page-video(i);
-                    }
-                    item-menu(s, i, x, y) => {
-                        root.item-menu(s, i, x, y);
-                    }
-                    reveal(y, h) => {
-                        root.reveal-glide(y, h);
-                    }
-                }
-                if root.page == 1 || root.page == 3 || root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11: ListPage {
-                    page: root.page;
-                    shuffled: root.list-shuffled;
-                    page-videos: root.page-videos;
-                    folder-count: root.page-folders.length;
-                    page-loading: root.page-loading;
-                    kinds: root.folder-kinds;
-                    present: root.folder-present;
-                    justified: root.page-justified;
-                    whole: root.page-whole;
-                    whole-total: root.page-whole-total;
-                    scenes-total: root.page-scenes-total;
-                    photo-slots: root.photo-slots;
-                    photo-ghosts: root.photo-ghosts;
-                    photo-section-height: root.photo-section-height;
-                    view-top: flick.absolute-position.y;
-                    view-height: flick.height;
-                    set-kinds(k) => {
-                        root.set-kinds(k);
-                    }
-                    grid-viewport(w, above, h) => {
-                        root.grid-viewport(w, above, h);
-                    }
-                    reorder-video(from, to) => {
-                        root.reorder-video(from, to);
-                    }
-                    see-all(nav) => {
-                        root.nav(nav);
-                    }
-                    open-page-video(i) => {
-                        root.open-page-video(i);
-                    }
-                    remove-recent(i) => {
-                        root.remove-recent(i);
-                    }
-                    item-menu(s, i, x, y) => {
-                        root.item-menu(s, i, x, y);
-                    }
-                    reveal(y, h) => {
-                        root.reveal-glide(y, h);
-                    }
-                }
-                if root.page == 6: SearchPage {
-                    page-videos: root.page-videos;
-                    page-title: root.page-title;
-                    page-loading: root.page-loading;
-                    has-folders: root.has-folders;
-                    search-selected: root.search-selected;
-                    search-active: root.search-active;
-                    result-thumb: root.result-thumb;
-                    open-page-video(i) => {
-                        root.open-page-video(i);
-                    }
-                    item-menu(s, i, x, y) => {
-                        root.item-menu(s, i, x, y);
-                    }
-                    reveal(y, h) => {
-                        root.reveal(y, h);
-                    }
-                    scroll-top => {
-                        flick.content-y = 0;
-                    }
-                }
-                if root.page == 8: MixesPage {
-                    tiles: root.mixes;
-                    ready: root.mixes-ready;
-                    open(i) => {
-                        root.open-mix(i);
-                    }
-                    play(i) => {
-                        root.play-mix(i);
-                    }
-                    menu(i, x, y) => {
-                        root.mix-menu(i, x, y);
-                    }
-                }
-                if root.page == 12: VideoEditsPage {
-                    thumb-level: root.thumb-level;
-                    set-thumb-level(l) => {
-                        root.set-thumb-level(l);
-                    }
-                }
-                if root.page == 13: MusicPage {
-                    wide: root.width - pane-slot.width >= 760px;
-                    view-top: flick.absolute-position.y;
-                    view-height: flick.height;
-                    reveal(y, h) => {
-                        root.reveal-glide(y, h);
-                    }
-                    add-folder => {
-                        root.add-folder();
-                    }
-                }
-                if root.page == 7: DuplicatesPage {
-                    wide: root.width > 760px;
-                    view-top: flick.absolute-position.y;
-                    view-height: flick.height;
-                    reveal(y, h) => {
-                        root.reveal(y, h);
+                    if root.page == 7: DuplicatesPage {
+                        wide: root.width > 760px;
+                        view-top: flick.absolute-position.y;
+                        view-height: flick.height;
+                        reveal(y, h) => {
+                            root.reveal(y, h);
+                        }
                     }
                 }
             }
@@ -775,7 +822,9 @@ export component StartScreen inherits Rectangle {
     // The page's scrollbar, along its right edge (the window's resize border takes the last 6px).
     Scrollbar {
         x: root.width - self.width - pane-slot.width;
-        height: root.height;
+        // Beside the scrolled part only, under the head.
+        y: page-area.y + flick.y;
+        height: flick.height;
         inset: 6px;
         content-height: flick.content-height;
         content-y <=> flick.content-y;

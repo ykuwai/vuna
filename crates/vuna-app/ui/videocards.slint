@@ -86,8 +86,9 @@ export component RecentCard inherits Rectangle {
     // Fades and shrinks away before the card is really removed (see `gone`).
     property <bool> leaving;
     opacity: self.leaving ? 0 : 1;
-    // The old card of a Shuffle (not interactive) is faded by the clock of the fade itself.
-    animate opacity { duration: root.interactive ? Theme.hover : 0ms; easing: Ease.accelerate; }
+    // The cards of a Shuffle, old and new, are faded by the clock of the fade itself (see
+    // ShuffleFade).
+    animate opacity { duration: root.interactive && !ShuffleFade.active ? Theme.hover : 0ms; easing: Ease.accelerate; }
     gone := Timer {
         interval: 200ms;
         running: false;
@@ -760,6 +761,8 @@ export component CardGrid inherits Rectangle {
     // The old cards of a Shuffle, drawn over the new ones while they fade away (see
     // ShuffleFade). They take no clicks and tell the selection and the keyboard nothing.
     in property <bool> ghost;
+    // The grid a Shuffle's old cards are drawn over: its cards come in as those go.
+    in property <bool> arriving;
     // Which grid this is (-1 recent, -2 a page, -3 the queue), for hover previews.
     in property <int> section;
     // Only the items from `first`, `count` of them (-1: to the end), laid out as if they were
@@ -904,7 +907,7 @@ export component CardGrid inherits Rectangle {
         width: root.card-width;
         height: root.card-height;
         visible: i >= root.first && i < root.first + root.shown;
-        opacity: root.ghost ? ShuffleFade.alpha(i - root.first) * (item.dimmed ? 0.45 : 1) : i == root.drag-from ? 0 : item.dimmed && !self.hovered ? 0.45 : 1;
+        opacity: root.ghost ? ShuffleFade.alpha(i - root.first) * (item.dimmed ? 0.45 : 1) : i == root.drag-from ? 0 : (root.arriving ? ShuffleFade.arrive(i - root.first) : 1) * (item.dimmed && !self.hovered ? 0.45 : 1);
         interactive: !root.ghost;
         item: item;
         removable: root.removable;
@@ -971,6 +974,8 @@ export component SearchRow inherits Rectangle {
     // clicks and starts no preview.
     in property <bool> ghost;
     in property <float> ghost-alpha: 1;
+    // A new row of a Shuffle: how far it has come in (see ShuffleFade).
+    in property <float> arrive-alpha: 1;
     in property <length> thumb-width;
     callback clicked;
     callback menu(length, length);
@@ -1006,8 +1011,8 @@ export component SearchRow inherits Rectangle {
     background: root.selected ? Theme.row-selected : ta.has-hover ? Theme.hover-faint : transparent;
     animate background { duration: Theme.quick; }
     // Marked "not interested": listed after the others, faded until pointed at or picked.
-    opacity: root.ghost ? root.ghost-alpha * (root.item.dimmed ? 0.45 : 1) : root.item.dimmed && !root.hovered && !root.selected ? 0.45 : 1;
-    animate opacity { duration: root.ghost ? 0ms : Theme.hover; }
+    opacity: root.ghost ? root.ghost-alpha * (root.item.dimmed ? 0.45 : 1) : root.arrive-alpha * (root.item.dimmed && !root.hovered && !root.selected ? 0.45 : 1);
+    animate opacity { duration: root.ghost || ShuffleFade.active ? 0ms : Theme.hover; }
 
     ta := NavTouch {
         enabled: !root.renaming && !root.ghost;

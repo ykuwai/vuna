@@ -56,6 +56,10 @@ Settings, under AI assistant; ask them to turn it on.
 | Bookmarks (they count as chapters) | `list_bookmarks`, `add_bookmark` |
 | The user's memo of a file (2+ lines starting `0:00 Title` become its chapters) | `get_memo`, `set_memo`, `list_chapters` |
 | Tags (`#travel`) | `list_file_tags`, `add_tags`, `remove_tags`, `list_tags`, `list_tagged_files` |
+| Make subtitles from what is said (on this computer) | `make_subtitles` (`engine`, `model`, `language`, `download`), then poll `subtitles_status` until `running.finished` |
+
+`make_subtitles` never downloads a Whisper model unless you pass `download: true`; ask the user
+first (models are 32 MB to 1.6 GB). The new `.srt` is loaded into the video when it is ready.
 
 A search result may say `not_interested: true`: the user set that video aside. Mention it, and do
 not open it unasked.

@@ -12,6 +12,7 @@ mod doctor;
 #[path = "testdata/edit.rs"]
 mod edit;
 mod i18n;
+mod icons;
 mod libmpv;
 #[path = "testdata/photo_dupes.rs"]
 mod photo_dupes;
@@ -60,6 +61,9 @@ Tasks:
   fetch-libmpv [--force]   Windows: download libmpv into vendor/libmpv/
                            macOS/Linux: check that libmpv is installed
   doctor                   Check the development environment
+  icons [--sheet <file.png>]
+                           Render the app icons in assets/logo/app/ from their SVG masters
+                           (PNGs, icon.ico, macos/); --sheet also writes a preview of them
   install-desktop          Linux: add vuna (release build) to the app menu and dock with its icon
   dist                     Build the release binary and gather what runs it into dist/
                            (vuna, plus libmpv-2.dll on Windows); dist/ is emptied first
@@ -93,6 +97,9 @@ fn run() -> Result<()> {
     }
     if task == "i18n" {
         return i18n::run(args.collect());
+    }
+    if task == "icons" {
+        return icons::run(args.collect());
     }
     if task == "demo-media" {
         return demo_media::run(args.collect());
