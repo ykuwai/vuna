@@ -480,6 +480,11 @@ fn apply_to(index: &mut Index, changes: &[Change]) -> bool {
                 }
             }
             Change::Added(path) => {
+                // The watcher reports songs too (for the folder pages); search lists videos
+                // and photos only.
+                if !crate::folder::is_media_file(path, crate::folder::active_media_kinds()) {
+                    continue;
+                }
                 let Some((name, key)) = key_for(&index.bases, path) else {
                     continue;
                 };

@@ -274,20 +274,32 @@ mod tests {
     }
 
     #[test]
-    fn a_new_song_is_not_media_to_the_watcher() {
-        // Music is a scope of its own (D-083): the folder pages do not list it, so a song
-        // copied into a watched folder changes nothing they show.
-        let on = |p: &Path| crate::folder::is_media_file(p, crate::folder::active_media_kinds());
+    fn a_new_song_is_media_to_the_watcher() {
+        // The folder pages list songs beside the videos and photos (D-083), so a song copied
+        // into a watched folder, or removed from it, is noticed like a video; a song still
+        // being written waits for its final name.
+        let on = super::super::watcher::Settings::default().is_media;
         for name in [
             "/data/Videos/song.mp3",
             "/data/Videos/book.M4B",
             "/data/Videos/a.flac",
         ] {
             let created = ev(EventKind::Create(CreateKind::File), &[name]);
-            assert_eq!(classify(&created, &on, &roots()), Verdict::Ignore, "{name}");
+            assert!(
+                matches!(classify(&created, &on, &roots()), Verdict::Paths(p) if p.len() == 1),
+                "{name}"
+            );
             let removed = ev(EventKind::Remove(RemoveKind::File), &[name]);
-            assert_eq!(classify(&removed, &on, &roots()), Verdict::Ignore, "{name}");
+            assert!(
+                matches!(classify(&removed, &on, &roots()), Verdict::Paths(_)),
+                "{name}"
+            );
         }
+        let part = ev(
+            EventKind::Create(CreateKind::File),
+            &["/data/Videos/song.mp3.part"],
+        );
+        assert_eq!(classify(&part, &on, &roots()), Verdict::Ignore);
     }
 
     #[test]

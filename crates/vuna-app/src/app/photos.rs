@@ -8,8 +8,9 @@ use crate::home::Page;
 use crate::photo::justified;
 use crate::windows;
 
-/// The sidebar tree lists every folder that holds a video or a photo, whatever the chip says.
-pub const TREE_KINDS: MediaKinds = MediaKinds::ALL_VISUAL;
+/// The sidebar tree lists every folder that holds a video, a photo or a song, whatever the chip
+/// says (a folder of songs opens as a page of song cards).
+pub const TREE_KINDS: MediaKinds = MediaKinds::EVERYTHING;
 
 impl App {
     /// The kinds chip the user chose last, for every folder page.
