@@ -486,6 +486,75 @@ fn scans_below_an_empty_or_vanished_mount_are_kept() {
     assert!(left.iter().all(|p| p.starts_with(&nas)), "{left:?}");
 }
 
+/// What the file watcher saw go: only the rows at or below those paths are looked at, a folder
+/// takes everything below it, and the rule of the full prune still keeps what may be unplugged.
+#[test]
+fn scans_at_the_paths_seen_to_go_are_pruned_and_no_others() {
+    let (dir, lib) = open_temp();
+    let music = dir.path().join("Music");
+    let nas = music.join("nas");
+    std::fs::create_dir_all(&nas).unwrap();
+    std::fs::write(music.join("kept.mp3"), b"x").unwrap();
+    let rows: Vec<AudioEntry> = [
+        music.join("deleted.mp3"),
+        music.join("also gone.mp3"),
+        music.join("Album/01.mp3"),
+        music.join("Album/CD1/02.mp3"),
+        // A sibling whose name starts like the removed folder's.
+        music.join("Album 2/03.mp3"),
+        nas.join("song.mp3"),
+        music.join("kept.mp3"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, p)| AudioEntry {
+        path: p,
+        ..entry(i as u128 + 1, SONG)
+    })
+    .collect();
+    lib.upsert_audio_scans(&rows).unwrap();
+    let roots = std::slice::from_ref(&music);
+    // Nothing named: nothing looked at.
+    assert_eq!(lib.prune_audio_scans_at(roots, &[], |_| true).unwrap(), 0);
+    // A file that is still there, and a song below an empty mount point: kept.
+    assert_eq!(
+        lib.prune_audio_scans_at(roots, &[music.join("kept.mp3"), nas.clone()], |_| true)
+            .unwrap(),
+        0
+    );
+    // A root that is not there now: kept.
+    assert_eq!(
+        lib.prune_audio_scans_at(roots, &[music.join("deleted.mp3")], |_| false)
+            .unwrap(),
+        0
+    );
+    // A file, and a folder with everything below it; "also gone.mp3" was not named.
+    assert_eq!(
+        lib.prune_audio_scans_at(
+            roots,
+            &[music.join("deleted.mp3"), music.join("Album")],
+            |_| true
+        )
+        .unwrap(),
+        3
+    );
+    let mut left: Vec<PathBuf> = lib
+        .songs(AudioScope::Both)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.path)
+        .collect();
+    left.sort();
+    let mut want = vec![
+        music.join("Album 2/03.mp3"),
+        music.join("also gone.mp3"),
+        music.join("kept.mp3"),
+        nas.join("song.mp3"),
+    ];
+    want.sort();
+    assert_eq!(left, want);
+}
+
 /// The songs of a folder taken out of the sidebar go, plugged in or not; the others stay.
 #[test]
 fn scans_outside_the_saved_folders_are_dropped() {

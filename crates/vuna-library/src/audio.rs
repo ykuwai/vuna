@@ -559,10 +559,42 @@ impl Library {
     pub fn prune_audio_scans(
         &self,
         roots: &[PathBuf],
+        pace: impl FnMut(),
+        still_there: impl Fn(&Path) -> bool,
+    ) -> Result<usize> {
+        self.prune_audio_scans_where(roots, |_| true, pace, still_there)
+    }
+
+    /// [`Library::prune_audio_scans`] for the scans at or below `at` only: files and folders the
+    /// file watcher saw go, so that the files of the rest of the library are not looked at. A
+    /// folder in `at` takes the scans of everything below it. The same rule says when a missing
+    /// file counts as gone.
+    pub fn prune_audio_scans_at(
+        &self,
+        roots: &[PathBuf],
+        at: &[PathBuf],
+        still_there: impl Fn(&Path) -> bool,
+    ) -> Result<usize> {
+        if at.is_empty() {
+            return Ok(0);
+        }
+        let at: Vec<String> = at.iter().map(|p| path_to_db(p)).collect();
+        let wanted = |p: &str| at.iter().any(|a| p == a || below(p, a));
+        self.prune_audio_scans_where(roots, wanted, || {}, still_there)
+    }
+
+    fn prune_audio_scans_where(
+        &self,
+        roots: &[PathBuf],
+        wanted: impl Fn(&str) -> bool,
         mut pace: impl FnMut(),
         still_there: impl Fn(&Path) -> bool,
     ) -> Result<usize> {
-        let paths = self.audio_scan_paths()?;
+        let paths: Vec<String> = self
+            .audio_scan_paths()?
+            .into_iter()
+            .filter(|p| wanted(p))
+            .collect();
         let mut taken = vec![false; paths.len()];
         let mut gone: Vec<&String> = Vec::new();
         // Whether a folder that exists has anything in it, by folder.
