@@ -49,6 +49,10 @@ Settings, under AI assistant; ask them to turn it on.
 | Volume, mute | `set_volume`, `set_mute` |
 | Subtitles, audio track | `set_subtitles`, `set_audio_track` |
 | Bookmarks (they count as chapters) | `list_bookmarks`, `add_bookmark` |
+| Make subtitles from what is said (on this computer) | `make_subtitles` (`engine`, `model`, `language`, `download`), then poll `subtitles_status` until `running.finished` |
+
+`make_subtitles` never downloads a Whisper model unless you pass `download: true`; ask the user
+first (models are 32 MB to 1.6 GB). The new `.srt` is loaded into the video when it is ready.
 
 A search result may say `not_interested: true`: the user set that video aside. Mention it, and do
 not open it unasked.
