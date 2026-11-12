@@ -1,6 +1,6 @@
 //! Turning mpv's property values into [`PlayerState`]: pure functions, no mpv needed.
 
-use libmpv2::events::PropertyData;
+use crate::mpv::PropertyData;
 use serde::Deserialize;
 use std::path::Path;
 use vuna_core::{Chapter, MediaInfo, PlayerState, Track, TrackKind};

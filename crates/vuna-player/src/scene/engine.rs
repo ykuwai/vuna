@@ -143,10 +143,10 @@ impl Engine {
                         // an event and is handled in `next_event`.
                         unsafe {
                             sys::mpv_get_property_async(
-                                self.core.mpv.ctx.as_ptr(),
+                                self.core.mpv.ctx(),
                                 DURATION_REPLY,
                                 c"duration".as_ptr(),
-                                sys::mpv_format_MPV_FORMAT_DOUBLE,
+                                sys::MPV_FORMAT_DOUBLE,
                             )
                         };
                         return Ok(());
@@ -212,9 +212,7 @@ impl Engine {
         if !self.ended {
             let mut args = [c"stop".as_ptr(), ptr::null()];
             // SAFETY: valid handle; a NULL-terminated array of C strings that mpv copies.
-            unsafe {
-                sys::mpv_command_async(self.core.mpv.ctx.as_ptr(), STOP_REPLY, args.as_mut_ptr())
-            };
+            unsafe { sys::mpv_command_async(self.core.mpv.ctx(), STOP_REPLY, args.as_mut_ptr()) };
         }
         let mut stopped = self.ended;
         let mut asked = false;
@@ -227,10 +225,10 @@ impl Engine {
                 // SAFETY: valid handle and a NUL-terminated name; the reply arrives as an event.
                 unsafe {
                     sys::mpv_get_property_async(
-                        self.core.mpv.ctx.as_ptr(),
+                        self.core.mpv.ctx(),
                         VO_REPLY,
                         c"vo-configured".as_ptr(),
-                        sys::mpv_format_MPV_FORMAT_FLAG,
+                        sys::MPV_FORMAT_FLAG,
                     )
                 };
                 asked = true;
@@ -264,10 +262,8 @@ impl Engine {
             return Ok(false);
         }
         let flags = self.core.next_frame_info().map_or(0, |info| info.flags);
-        let present =
-            u64::from(sys::mpv_render_frame_info_flag_MPV_RENDER_FRAME_INFO_PRESENT) & flags;
-        let redraw =
-            u64::from(sys::mpv_render_frame_info_flag_MPV_RENDER_FRAME_INFO_REDRAW) & flags;
+        let present = sys::MPV_RENDER_FRAME_INFO_PRESENT & flags;
+        let redraw = sys::MPV_RENDER_FRAME_INFO_REDRAW & flags;
         // Render in any case: the VO waits for it before it takes the next frame.
         self.core.render()?;
         Ok(present != 0 && redraw == 0)
@@ -295,7 +291,7 @@ impl Engine {
                 Ok(MpvEvent::Other)
             }
             Ok(_) => Ok(MpvEvent::Other),
-            // libmpv2 turns an END_FILE carrying an error into `Err`.
+            // `wait_event` turns an END_FILE carrying an error into `Err`.
             Err(e) => {
                 self.ended = true;
                 Err(Exit::Failed(e.to_string()))
