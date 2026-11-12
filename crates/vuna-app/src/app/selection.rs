@@ -661,8 +661,12 @@ impl App {
                     .into_iter()
                     .filter(|p| current.as_ref() != Some(p))
                     .partition(|p| super::is_audio_path(p));
-                for song in &songs {
-                    self.music_add(song);
+                if action == MenuAction::PlayNext {
+                    self.music_play_next(&songs);
+                } else {
+                    for song in &songs {
+                        self.music_add(song);
+                    }
                 }
                 if videos.is_empty() || !self.has_player() {
                     return;
