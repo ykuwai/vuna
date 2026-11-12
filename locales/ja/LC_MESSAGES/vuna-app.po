@@ -8222,3 +8222,7 @@ msgctxt "TagHead"
 msgid "{} video"
 msgid_plural "{} videos"
 msgstr[0] "動画 {} 本"
+
+msgctxt "PlayState"
+msgid "That cannot be a tag: a name of 1 to 64 characters"
+msgstr "タグにできません。1〜64 文字の名前にしてください"

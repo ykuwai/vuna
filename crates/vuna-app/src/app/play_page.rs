@@ -84,8 +84,14 @@ pub(crate) struct PlayPage {
     /// The viewer's item of the mini player while a video or photo tab is in front: put away
     /// (its player stopped, where it stood kept), and back in the corner on the pages.
     parked: Option<Parked>,
-    /// When the song was paused because its page was left.
-    song_paused_at: Option<Instant>,
+    /// When the app itself last paused the song (its page was left, a video started, another
+    /// item opened): until mpv says it is paused, it is not "a song that plays".
+    song_paused_at: std::cell::Cell<Option<Instant>>,
+    /// The viewer's next video opens paused when it is this file (a parked one that was paused).
+    start_paused: Option<PathBuf>,
+    /// The tag suggestions asked last, and what a worker found (for which ask).
+    tag_asked: u64,
+    tag_inbox: Arc<std::sync::Mutex<Option<TagAnswer>>>,
     /// Lists made on a worker, waiting for the next sync.
     inbox: Arc<std::sync::Mutex<Option<Delivered>>>,
     /// The file the memo being written belongs to (taken when the editor opened).
@@ -100,8 +106,11 @@ pub(crate) struct PlayPage {
     song_base: Option<(Vec<PathBuf>, String)>,
     /// The blurred cover behind a song's artwork, and what it was made from.
     backdrop: Option<(PathBuf, slint::Image)>,
-    /// The header facts of the photo on show.
+    /// The header facts of the photo on show, the photo they were asked for, and what a worker
+    /// read.
     exif: Option<(PathBuf, PhotoExif)>,
+    exif_asked: Option<PathBuf>,
+    exif_inbox: Arc<std::sync::Mutex<Option<(PathBuf, PhotoExif)>>>,
     /// The size and time of the file on show, read once per file.
     facts: Option<(PathBuf, Option<u64>, Option<SystemTime>)>,
     /// What the library holds of the item on show, read once per file and per change of the
@@ -131,6 +140,35 @@ struct PhotoExif {
 
 /// The starts and the titles of a memo's chapters.
 pub(super) type MemoChapters = Vec<(f64, Option<String>)>;
+
+/// What a photo's header says for the info line. Blocking (reads the header).
+fn read_exif(path: &Path) -> PhotoExif {
+    vuna_image::read_info(path)
+        .map(|i| {
+            use crate::viewer::info as fmt;
+            let exposure = joined(&[
+                i.focal_length_mm.and_then(fmt::focal_length),
+                i.f_number.and_then(fmt::aperture),
+                i.exposure_seconds.and_then(fmt::shutter),
+                i.iso.map(|n| format!("ISO {n}")),
+            ]);
+            PhotoExif {
+                taken: i.taken.map(|t| {
+                    format!(
+                        "{:04}-{:02}-{:02} {:02}:{:02}",
+                        t.year, t.month, t.day, t.hour, t.minute
+                    )
+                }),
+                camera: fmt::camera_name(i.make.as_deref(), i.model.as_deref()),
+                lens: i.lens.filter(|l| !l.trim().is_empty()),
+                exposure: (!exposure.is_empty()).then_some(exposure),
+            }
+        })
+        .unwrap_or_default()
+}
+
+/// The tag suggestions a worker found: the ask they answer, and each tag with its count.
+type TagAnswer = (u64, Vec<(String, usize)>);
 
 /// What the chapter rows were made of.
 #[derive(Clone, PartialEq)]
@@ -169,6 +207,10 @@ struct Parked {
     list: Arc<Vec<PathBuf>>,
     name: String,
     at: Option<f64>,
+    /// Its video was paused (it comes back paused).
+    paused: bool,
+    /// Its slideshow ran (it runs again).
+    slideshow: bool,
 }
 
 /// Bumped whenever a memo or a tag is written (here or by MCP): the pages read them again.
@@ -395,7 +437,8 @@ impl App {
         if !self.showing_home || self.browse.is_empty() {
             self.go_home();
         }
-        // The viewer's item in the mini player gives way to the song.
+        // The viewer's item in the mini player (or put away under a tab) gives way to the song.
+        self.play.parked = None;
         if self.play.mini == Some(Mini::Viewer) {
             self.play.mini = None;
             if self.overlay_mini() {
@@ -436,7 +479,8 @@ impl App {
         self.play.base = Some(list.clone());
         self.play.chip = 0;
         self.page_to_top();
-        // Opening another item replaces the one in the mini player.
+        // Opening another item replaces the one in the mini player, or the one put away.
+        self.play.parked = None;
         if self.play.mini == Some(Mini::Viewer) {
             self.play.mini = None;
         }
@@ -498,18 +542,19 @@ impl App {
                 if self.play.song_front.take().is_some() && self.play.mini != Some(Mini::Song) {
                     self.play.song_left_playing = self.music_playing();
                     self.music_pause();
-                    self.play.song_paused_at = Some(Instant::now());
                 }
             }
         }
         // A song that plays with neither its page nor the mini player showing it (the media keys,
         // the system's controls played it): it shows in the mini player.
+        // A pause the app asked for takes mpv a moment to report: that song is not one that
+        // plays.
+        let asked = self.play.song_paused_at.get();
+        if !self.music_playing() || asked.is_some_and(|t| t.elapsed() > Duration::from_secs(3)) {
+            self.play.song_paused_at.set(None);
+        }
         if self.play.mini.is_none()
-            // (The pause of a page just left takes mpv a moment to report.)
-            && self
-                .play
-                .song_paused_at
-                .is_none_or(|t| t.elapsed() > Duration::from_secs(1))
+            && self.play.song_paused_at.get().is_none()
             && !matches!(front, Front::Song(_))
             && self.music_playing()
         {
@@ -519,6 +564,12 @@ impl App {
         self.reopen_viewer_layer();
         if self.play.mini == Some(Mini::Viewer) && !self.overlay_mini() {
             self.play.mini = None;
+        }
+        // The chapter frames' worker (its own mpv, a hold on the drive) goes with the page.
+        if front != Front::Viewer || !self.overlay_video_live() {
+            self.play.thumbs = None;
+            self.play.memo_markers = None;
+            self.play.chapter_sig = None;
         }
         self.publish_play_page(&front);
     }
@@ -593,6 +644,16 @@ impl App {
         self.play.next_start = Some((path.to_path_buf(), at));
     }
 
+    /// Whether the viewer's next video opens paused (a parked one that was), taken once.
+    pub(super) fn take_play_paused(&mut self, path: &Path) -> bool {
+        self.play.start_paused.take_if(|p| p == path).is_some()
+    }
+
+    /// The app paused the song itself.
+    pub(super) fn note_song_pause_asked(&self) {
+        self.play.song_paused_at.set(Some(Instant::now()));
+    }
+
     /// The start set for `path` by [`App::play_start_next`], taken once.
     pub(super) fn take_play_start(&mut self, path: &Path) -> Option<(PathBuf, f64)> {
         self.play.next_start.take_if(|(p, _)| p == path)
@@ -603,14 +664,27 @@ impl App {
     /// and viewer are its own; on the pages it comes back into the corner where it was.
     pub(super) fn park_mini(&mut self) {
         if self.showing_home {
+            if self.play.parked.is_none() || self.browse.is_empty() {
+                return;
+            }
+            // Something else took its place meanwhile (another item opened, a song plays or is
+            // in the mini player): the item put away is let go.
+            if self.photo_overlay.is_some()
+                || self.music_loaded()
+                || self.play.mini == Some(Mini::Song)
+            {
+                self.play.parked = None;
+                return;
+            }
             let Some(p) = self.play.parked.take() else {
                 return;
             };
-            if self.photo_overlay.is_some() || self.browse.is_empty() {
-                return;
-            }
             if let Some(at) = p.at {
                 self.play_start_next(&p.path, at);
+            }
+            // It comes back as it was: paused, or with its slideshow on.
+            if p.paused {
+                self.play.start_paused = Some(p.path.clone());
             }
             self.open_overlay(&p.path, Some(p.list), None, true);
             if let Some(o) = self.photo_overlay.as_mut() {
@@ -618,6 +692,9 @@ impl App {
                 o.host = (p.host, p.page);
             }
             self.set_overlay_mini(true);
+            if p.slideshow && !self.slideshow_on() {
+                self.slideshow_toggle();
+            }
             return;
         }
         if !self.overlay_mini() {
@@ -636,6 +713,11 @@ impl App {
             list: o.session.list.clone(),
             name: o.list_name.clone(),
             at: self.overlay_video_position(),
+            paused: self
+                .overlay_video
+                .as_ref()
+                .is_some_and(|ov| ov.tab.state.paused),
+            slideshow: self.slideshow_on(),
         };
         self.play.parked = Some(parked);
         self.play.mini = None;
@@ -1222,6 +1304,11 @@ impl App {
             .as_ref()
             .is_none_or(|(p, ..)| p != path)
         {
+            // A memo being written for the file before is saved, not lost.
+            if st.get_memo_editing() {
+                let draft = st.get_memo_draft().to_string();
+                self.play_save_memo(draft);
+            }
             st.set_memo_open(false);
             st.set_memo_editing(false);
             st.set_tag_open(false);
@@ -1238,7 +1325,15 @@ impl App {
             })
             .unwrap_or_default();
         st.set_added(added.into());
-        let tags: Vec<slint::SharedString> = notes.tags.iter().map(|t| t.into()).collect();
+        // The first few tags, and how many more (the row does not wrap).
+        const SHOWN_TAGS: usize = 6;
+        let tags: Vec<slint::SharedString> = notes
+            .tags
+            .iter()
+            .take(SHOWN_TAGS)
+            .map(|t| t.into())
+            .collect();
+        st.set_tags_more(i32::try_from(notes.tags.len().saturating_sub(SHOWN_TAGS)).unwrap_or(0));
         st.set_tags(slint::ModelRc::new(slint::VecModel::from(tags)));
         let memo = notes.memo.clone().unwrap_or_default();
         st.set_memo(slint::ModelRc::new(slint::VecModel::from(memo_lines(
@@ -1386,38 +1481,79 @@ impl App {
         let Some(lib) = self.library.clone() else {
             return;
         };
+        // The file's own tags are left out, compared as the library compares names.
         let has: Vec<String> = self
-            .play
-            .notes
-            .as_ref()
-            .map(|(_, _, n)| n.tags.clone())
+            .page_notes()
+            .map(|n| {
+                n.tags
+                    .iter()
+                    .filter_map(|t| vuna_library::tag_key(t))
+                    .collect()
+            })
             .unwrap_or_default();
-        let rows: Vec<crate::TagSuggest> = lib
-            .tag_suggestions(typed.trim(), 12)
-            .unwrap_or_default()
+        let typed = typed.trim().to_owned();
+        // One query per keystroke, on a worker; only the answer to the newest one is shown.
+        let asked = self.play.tag_asked.wrapping_add(1);
+        self.play.tag_asked = asked;
+        let (inbox, weak) = (self.play.tag_inbox.clone(), self.ui.clone());
+        crate::spawn::named("vuna-tag-suggest", move || {
+            let rows: Vec<(String, usize)> = lib
+                .tag_suggestions(&typed, 12)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|t| vuna_library::tag_key(&t.name).is_none_or(|k| !has.contains(&k)))
+                .take(6)
+                .map(|t| (t.name, t.count))
+                .collect();
+            *inbox.locked() = Some((asked, rows));
+            super::notify::tick(&weak);
+        });
+    }
+
+    /// The suggestions a worker found, when they answer the newest keystroke.
+    fn take_tag_suggestions(&mut self, st: &PlayState<'_>) {
+        let Some((asked, rows)) = self.play.tag_inbox.locked().take() else {
+            return;
+        };
+        if asked != self.play.tag_asked {
+            return;
+        }
+        let rows: Vec<crate::TagSuggest> = rows
             .into_iter()
-            .filter(|t| !has.iter().any(|h| h.eq_ignore_ascii_case(&t.name)))
-            .take(6)
-            .map(|t| crate::TagSuggest {
-                name: t.name.into(),
-                count: i32::try_from(t.count).unwrap_or(i32::MAX),
+            .map(|(name, count)| crate::TagSuggest {
+                name: name.into(),
+                count: i32::try_from(count).unwrap_or(i32::MAX),
             })
             .collect();
-        self.ui()
-            .global::<PlayState>()
-            .set_tag_suggestions(slint::ModelRc::new(slint::VecModel::from(rows)));
+        st.set_tag_suggestions(slint::ModelRc::new(slint::VecModel::from(rows)));
+    }
+
+    /// The notes read for the item on the page, if they are its own.
+    fn page_notes(&self) -> Option<&Notes> {
+        let path = self.play_item_path()?;
+        self.play
+            .notes
+            .as_ref()
+            .filter(|(p, ..)| *p == path)
+            .map(|(_, _, n)| n)
     }
 
     /// A tag given to the file on the page: written on a worker (a file the library does not
     /// know yet is fingerprinted first), then the page reads its tags again.
     pub fn play_add_tag(&mut self, name: &str) {
-        let name = name.trim().to_owned();
         let (Some(path), Some(lib)) = (self.play_item_path(), self.library.clone()) else {
             return;
         };
-        if name.is_empty() {
+        // A name the library would refuse (a bare #, too long) says so at once.
+        let Some(name) = vuna_library::tag_name(name)
+            .filter(|n| n.chars().count() <= vuna_library::TAG_NAME_MAX)
+        else {
+            if !name.trim().is_empty() {
+                let note = self.ui().global::<PlayState>().get_tag_refused();
+                self.note(note);
+            }
             return;
-        }
+        };
         let Some(kind) = Self::stored_kind(&path) else {
             return;
         };
@@ -1443,17 +1579,17 @@ impl App {
     pub fn play_remove_tag(&mut self, name: &str) {
         let (Some(lib), Some(media)) = (
             self.library.clone(),
-            self.play
-                .notes
-                .as_ref()
-                .and_then(|(_, _, n)| n.media.clone()),
+            self.page_notes().and_then(|n| n.media.clone()),
         ) else {
             return;
         };
-        match lib.remove_tag_named(&media, name) {
-            Ok(_) => notes_changed(),
-            Err(e) => tracing::warn!("tag: {e}"),
-        }
+        let name = name.to_owned();
+        crate::spawn::named("vuna-tag", move || {
+            match lib.remove_tag_named(&media, &name) {
+                Ok(_) => notes_changed(),
+                Err(e) => tracing::warn!("tag: {e}"),
+            }
+        });
     }
 
     /// A tag clicked: the page of the files that have it (the search for `#name`), as the next
@@ -1573,30 +1709,27 @@ impl App {
         {
             return exif.clone();
         }
-        let exif = vuna_image::read_info(path)
-            .map(|i| {
-                use crate::viewer::info as fmt;
-                let exposure = joined(&[
-                    i.focal_length_mm.and_then(fmt::focal_length),
-                    i.f_number.and_then(fmt::aperture),
-                    i.exposure_seconds.and_then(fmt::shutter),
-                    i.iso.map(|n| format!("ISO {n}")),
-                ]);
-                PhotoExif {
-                    taken: i.taken.map(|t| {
-                        format!(
-                            "{:04}-{:02}-{:02} {:02}:{:02}",
-                            t.year, t.month, t.day, t.hour, t.minute
-                        )
-                    }),
-                    camera: fmt::camera_name(i.make.as_deref(), i.model.as_deref()),
-                    lens: i.lens.filter(|l| !l.trim().is_empty()),
-                    exposure: (!exposure.is_empty()).then_some(exposure),
-                }
-            })
-            .unwrap_or_default();
-        self.play.exif = Some((path.to_path_buf(), exif.clone()));
-        exif
+        // Read on a worker (the header only): the line says the file's date until it is in.
+        if let Some((p, exif)) = self.play.exif_inbox.locked().take()
+            && p == path
+        {
+            self.play.exif = Some((p, exif.clone()));
+            return exif;
+        }
+        if self.play.exif_asked.as_deref() != Some(path) {
+            self.play.exif_asked = Some(path.to_path_buf());
+            let (inbox, weak, path) = (
+                self.play.exif_inbox.clone(),
+                self.ui.clone(),
+                path.to_path_buf(),
+            );
+            crate::spawn::named("vuna-photo-exif", move || {
+                let exif = read_exif(&path);
+                *inbox.locked() = Some((path, exif));
+                super::notify::tick(&weak);
+            });
+        }
+        PhotoExif::default()
     }
 
     /// The size and the time of the file, read once per file.
@@ -1630,6 +1763,7 @@ impl App {
             st.set_page(page);
             st.set_panel_closed(false);
         }
+        self.take_tag_suggestions(&st);
         match front {
             Front::Viewer => self.publish_viewer_page(&st),
             Front::Song(_) => self.publish_song_page(&st),

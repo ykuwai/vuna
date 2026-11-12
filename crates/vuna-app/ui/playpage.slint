@@ -67,10 +67,14 @@ export global PlayState {
         + (PlayState.added != "" ? @tr("Added {}", PlayState.added) : "");
     // The file's tags, without `#`, and the tag editor under them.
     in property <[string]> tags;
+    // How many tags there are beyond the ones listed.
+    in property <int> tags-more;
     in-out property <bool> tag-open;
     in-out property <string> tag-typed;
     in property <[TagSuggest]> tag-suggestions;
     callback tag-typed-changed(string);
+    // Said when a typed name cannot be a tag.
+    out property <string> tag-refused: @tr("That cannot be a tag: a name of 1 to 64 characters");
     callback add-tag(string);
     callback remove-tag(string);
     // A tag clicked: the page of the files with it.
@@ -82,6 +86,9 @@ export global PlayState {
     // The memo is shown whole (it is cut to three lines otherwise), or being written.
     in-out property <bool> memo-open;
     in-out property <bool> memo-editing;
+    // What is being written, kept apart from the field so it is saved even when the page moves
+    // on before the field is left.
+    in-out property <string> memo-draft;
     // The chapters come from the memo's timestamp lines (two or more), not the file's.
     in property <bool> memo-chapters;
     in property <[PanelItem]> chapters;
@@ -436,6 +443,12 @@ component Description inherits Rectangle {
                     }
                 }
             }
+            if PlayState.tags-more > 0: Text {
+                text: "+" + PlayState.tags-more;
+                font-size: Theme.font-label;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
             add-tag := Rectangle {
                 y: (parent.height - self.height) / 2;
                 width: add-row.preferred-width;
@@ -616,6 +629,7 @@ component Description inherits Rectangle {
             empty-hit := TouchArea {
                 mouse-cursor: MouseCursor.text;
                 clicked => {
+                    PlayState.memo-draft = PlayState.memo-text;
                     PlayState.memo-editing = true;
                     PlayState.start-memo();
                 }
@@ -684,7 +698,7 @@ component Description inherits Rectangle {
                 y: 8px;
                 width: parent.width - 16px;
                 height: parent.height - 16px;
-                text: PlayState.memo-text;
+                text <=> PlayState.memo-draft;
                 wrap: word-wrap;
                 single-line: false;
                 color: Theme.text;
@@ -713,7 +727,8 @@ component Description inherits Rectangle {
                     reject
                 }
                 changed has-focus => {
-                    if !self.has-focus && !self.done {
+                    // (Not when the page closed the editor: Rust saved the draft then.)
+                    if !self.has-focus && !self.done && PlayState.memo-editing {
                         self.done = true;
                         PlayState.save-memo(self.text);
                         PlayState.memo-editing = false;
@@ -744,7 +759,8 @@ component Description inherits Rectangle {
                 edit-hit := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => {
-                        PlayState.memo-editing = true;
+                        PlayState.memo-draft = PlayState.memo-text;
+                    PlayState.memo-editing = true;
                     PlayState.start-memo();
                     }
                 }
@@ -1271,10 +1287,13 @@ export component PlayPage inherits Rectangle {
                     color: Theme.text-muted;
                     overflow: elide;
                 }
+                // (A photo's line can be long: the camera, the lens and the exposure.)
                 if PlayState.info != "": Text {
                     text: PlayState.info;
                     font-size: Theme.font-label;
                     color: Theme.text-muted;
+                    wrap: word-wrap;
+                    max-lines: 2;
                     overflow: elide;
                 }
             }

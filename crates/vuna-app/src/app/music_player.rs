@@ -267,6 +267,7 @@ impl App {
         if let Some(tab) = self.music_tab()
             && !tab.state.paused
         {
+            self.note_song_pause_asked();
             tab.apply(PlayerCommand::Pause);
         }
     }
