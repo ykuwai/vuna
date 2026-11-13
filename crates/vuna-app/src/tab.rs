@@ -77,10 +77,10 @@ pub struct Tab {
     pub favorite_scenes: Vec<FavoriteScene>,
     /// This viewing was counted as a play (`vuna_core::watched::play_counts`), once.
     pub session_started: bool,
-    /// Seconds of this viewing actually played (wall time while playing, not seeks), and when
-    /// that was last added to.
+    /// Seconds of this viewing actually played (the position going on while playing, not
+    /// seeks), and the position it was last added at.
     pub played: f64,
-    pub played_tick: Option<Instant>,
+    pub played_from: Option<f64>,
     pub last_saved: Instant,
     pub saved_while_paused: bool,
     /// Title and duration have been written to the library for this file.
@@ -300,7 +300,7 @@ impl Tab {
             favorite_scenes: Vec::new(),
             session_started: false,
             played: 0.0,
-            played_tick: None,
+            played_from: None,
             last_saved: Instant::now(),
             saved_while_paused: false,
             details_recorded: false,
@@ -695,7 +695,7 @@ impl Tab {
         self.favorite_scenes.clear();
         self.session_started = false;
         self.played = 0.0;
-        self.played_tick = None;
+        self.played_from = None;
         self.saved_while_paused = false;
         self.details_recorded = false;
         self.in_history = false;

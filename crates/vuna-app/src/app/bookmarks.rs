@@ -52,14 +52,18 @@ impl App {
             if !tab.state_is_current() || tab.load_failed() {
                 return;
             }
-            // The time played, for the play count: what passed while it played, a moment at
-            // most per tick (a stalled timer or a sleeping machine adds nothing).
-            let now = Instant::now();
+            // The time played, for the play count: how far the position went on from one tick
+            // to the next while playing. A seek (a step of more than a few seconds, or back) adds
+            // nothing, and a player held up by a busy machine adds only what it really played.
             let playing = !tab.state.paused && !tab.state.eof && tab.state.position > 0.0;
-            if playing && let Some(last) = tab.played_tick {
-                tab.played += now.duration_since(last).min(PLAYED_STEP_MOST).as_secs_f64();
+            let position = tab.state.position;
+            if playing && let Some(last) = tab.played_from {
+                let step = position - last;
+                if step > 0.0 && step <= PLAYED_STEP_MOST {
+                    tab.played += step;
+                }
             }
-            tab.played_tick = playing.then_some(now);
+            tab.played_from = playing.then_some(position);
             let st = &tab.state;
             let Some(duration) = st.media.as_ref().and_then(|m| m.duration) else {
                 return;
@@ -505,8 +509,9 @@ fn keeps_position(kind: HostKind, audio: bool) -> bool {
     !audio || kind == HostKind::Music
 }
 
-/// The most one tick adds to the time played.
-const PLAYED_STEP_MOST: Duration = Duration::from_secs(1);
+/// The most one tick (100 ms, more on a busy machine) adds to the time played, in seconds of the
+/// file: more is a seek (the arrow keys step 5 s).
+const PLAYED_STEP_MOST: f64 = 3.0;
 
 #[cfg(test)]
 mod tests {
