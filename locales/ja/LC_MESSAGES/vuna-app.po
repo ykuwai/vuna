@@ -7761,10 +7761,6 @@ msgid "Chapters"
 msgstr "チャプター"
 
 msgctxt "InfoPanel"
-msgid "Close"
-msgstr "閉じる"
-
-msgctxt "InfoPanel"
 msgid "Lyrics"
 msgstr "歌詞"
 
@@ -7865,10 +7861,6 @@ msgid "Autoplay"
 msgstr "自動再生"
 
 msgctxt "UpNextCard"
-msgid "Hide"
-msgstr "隠す"
-
-msgctxt "UpNextCard"
 msgid "Repeat"
 msgstr "リピート"
 
@@ -7879,10 +7871,6 @@ msgstr "すべてリピート"
 msgctxt "UpNextCard"
 msgid "Repeat one"
 msgstr "1 曲リピート"
-
-msgctxt "UpNextCard"
-msgid "Show"
-msgstr "表示"
 
 msgctxt "UpNextCard"
 msgid "Shown next"
@@ -8336,10 +8324,6 @@ msgstr "タグは書き込みましたが、この曲のお気に入り・プレ
 msgctxt "Description"
 msgid "Done"
 msgstr "完了"
-
-msgctxt "InfoPanel"
-msgid "Show"
-msgstr "表示"
 
 msgctxt "MemoEditor"
 msgid "Done"
