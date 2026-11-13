@@ -656,12 +656,15 @@ impl Library {
     /// favorite, the not-interested mark, the playlists, the resume position and play count,
     /// the bookmarks and favorite scenes, the tags and the memo; and the path and the scan row
     /// are the new content's. What `new` already has stays as it is. When `old` still lives
-    /// somewhere else (a copy at another path, known to the history or the scan), it keeps all
-    /// of it too; otherwise it is dropped.
+    /// somewhere else (a copy at another path known to the history or the scan, which is still
+    /// there with the old content's size), it keeps all of it too; otherwise it is dropped, with
+    /// the rows of paths where it no longer is. Looks at those paths on disk.
     pub fn carry_edited_audio(&self, old: &MediaId, new: &MediaId, path: &Path) -> Result<()> {
         if old == new {
             return Ok(());
         }
+        let old_size = old.size();
+        let edited = path.to_path_buf();
         let (old, new, path) = (old.as_str(), new.as_str(), path_to_db(path));
         self.write(|tx| {
             let known: bool = tx
@@ -722,20 +725,37 @@ impl Library {
                     params![old, path],
                 )
                 .db()?;
+                // The file was not known at this path (it was moved in the file manager since
+                // it was played): the new content is known here now.
+                tx.execute(
+                    "INSERT INTO media_path (media, path, last_seen, seq, watched)
+                     SELECT ?1, ?2, CAST(strftime('%s', 'now') AS INTEGER),
+                            COALESCE((SELECT MAX(seq) FROM media_path), 0) + 1, 0
+                     WHERE NOT EXISTS (SELECT 1 FROM media_path WHERE media = ?1 AND path = ?2)",
+                    params![new, path],
+                )
+                .db()?;
             }
             tx.execute(
                 "UPDATE audio_scan SET media = ?2 WHERE path = ?3",
                 params![old, new, path],
             )
             .db()?;
-            let elsewhere: bool = tx
-                .query_row(
-                    "SELECT EXISTS (SELECT 1 FROM media_path WHERE media = ?1)
-                         OR EXISTS (SELECT 1 FROM audio_scan WHERE media = ?1)",
-                    [old],
-                    |r| r.get(0),
+            // Another copy of the old content still on disk keeps what was attached to it. A row
+            // of a path where it no longer is (moved, deleted, or edited elsewhere) does not
+            // count: the file there is gone or is something else.
+            let mut stmt = tx
+                .prepare(
+                    "SELECT path FROM media_path WHERE media = ?1
+                     UNION SELECT path FROM audio_scan WHERE media = ?1",
                 )
                 .db()?;
+            let others: Vec<String> = query_rows(&mut stmt, [old], |r| r.get(0))?;
+            drop(stmt);
+            let elsewhere = others.iter().map(PathBuf::from).any(|p| {
+                p != edited
+                    && std::fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() == old_size)
+            });
             if known && !elsewhere {
                 tx.execute("DELETE FROM media WHERE id = ?1", [old]).db()?;
             }

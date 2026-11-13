@@ -10,6 +10,10 @@
 //! (`music::scan::rescan_file`): the Music page, search and the play page show the new names.
 //!
 //! The file is read and written on a worker; what it hands back is taken in the window's sync.
+//! One song is written by one write at a time (the sheet and MCP both wait their turn: a second
+//! one is refused), and a write is noted in a small journal before the file is replaced, so a
+//! crash between the write and the carry-over is finished at the next start
+//! ([`finish_journal`]).
 
 use super::*;
 use crate::SongTags;
@@ -28,10 +32,15 @@ pub(crate) struct TagSheet {
     cover: Option<Picture>,
     /// Bumped by every open and close: what a worker of an earlier one hands back is dropped.
     serial: u64,
-    /// The song's player let go of the file while it is written (Windows): where it was, and
-    /// whether it was paused.
-    released: Option<(PathBuf, f64, bool)>,
     inbox: Arc<Mutex<Vec<Delivery>>>,
+}
+
+/// The song's player let go of the file while it is written (Windows): the song, where it was,
+/// and whether it was paused. Each write keeps its own.
+pub(crate) struct Released {
+    path: PathBuf,
+    position: f64,
+    paused: bool,
 }
 
 /// What a worker hands back to the window.
@@ -48,41 +57,119 @@ enum Delivery {
     Saved {
         serial: u64,
         path: PathBuf,
-        result: Result<Edited, String>,
+        result: Result<Box<Edited>, String>,
+        released: Option<Released>,
+    },
+    /// An `edit_song_tags` call, answered once the file is written.
+    Mcp {
+        path: PathBuf,
+        result: Result<Box<(Edited, AudioTags)>, String>,
+        released: Option<Released>,
+        answer: std::sync::mpsc::Sender<Result<serde_json::Value, String>>,
     },
 }
 
-/// A song whose tags were written: its content's fingerprint before and after, and the song as
-/// the player shows it now.
+/// A song whose tags were written: its content's fingerprint before and after, the song as the
+/// player shows it now, and whether what the library kept for it followed it.
 pub(crate) struct Edited {
-    pub old: Option<MediaId>,
+    pub old: MediaId,
     pub new: MediaId,
     pub track: Track,
+    pub carried: bool,
+}
+
+/// Said when the song is being written by another write already.
+pub(crate) const BUSY: &str = "the tags of this song are being written already; try again";
+
+/// The songs being written now.
+static WRITING_NOW: Mutex<std::collections::BTreeSet<PathBuf>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+/// A song taken for a write; let go when dropped.
+struct Writing(PathBuf);
+
+impl Writing {
+    fn claim(path: &Path) -> Option<Writing> {
+        WRITING_NOW
+            .locked()
+            .insert(path.to_path_buf())
+            .then(|| Writing(path.to_path_buf()))
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        WRITING_NOW.locked().remove(&self.0);
+    }
 }
 
 /// Writes `edit` into the song at `path` and carries what the library keeps for it over to its
-/// new content: see the module's documentation. Blocking: a worker (or an MCP call).
+/// new content: see the module's documentation. Refused while another write has the song, and
+/// when the file cannot be read first (what is kept for it could not follow it). Blocking: a
+/// worker.
 pub(crate) fn edit_file(
     lib: Option<&Library>,
     path: &Path,
     edit: &TagEdit,
 ) -> Result<Edited, String> {
-    let old = vuna_library::fingerprint(path).ok();
-    vuna_audio::tags::write(path, edit).map_err(|e| e.to_string())?;
-    let new = vuna_library::fingerprint(path).map_err(|e| e.to_string())?;
+    let path = canonical(path);
+    let _writing = Writing::claim(&path).ok_or(BUSY)?;
+    let old =
+        vuna_library::fingerprint(&path).map_err(|e| format!("the file could not be read: {e}"))?;
+    // What listening found (music or speech) stays: the sound does not change.
+    let heard = lib.and_then(|lib| heard_of(lib, &path));
+    journal::add(&path, &old);
+    if let Err(e) = vuna_audio::tags::write(&path, edit) {
+        journal::remove(&path);
+        return Err(e.to_string());
+    }
+    let new = vuna_library::fingerprint(&path).map_err(|e| e.to_string())?;
+    let carried = follow(lib, &path, &old, &new, heard);
+    if carried {
+        journal::remove(&path);
+    }
+    let track = crate::music::track::gather(lib, Some(&new), &path);
+    Ok(Edited {
+        old,
+        new,
+        track,
+        carried,
+    })
+}
+
+/// What listening to the song at `path` found, as the library has it: music or speech.
+fn heard_of(lib: &Library, path: &Path) -> Option<(Option<u8>, bool)> {
+    let dir = path.parent()?;
+    lib.audio_in_folder(dir)
+        .ok()?
+        .into_iter()
+        .find(|row| row.path == path)
+        .filter(|row| matches!(row.meta.content, Some(1 | 2)))
+        .map(|row| (row.meta.content, row.meta.spoken))
+}
+
+/// What the library keeps for the content `old` goes to `new`, the song is read again, and the
+/// lyrics picked for it follow. False when the library could not carry it over.
+fn follow(
+    lib: Option<&Library>,
+    path: &Path,
+    old: &MediaId,
+    new: &MediaId,
+    heard: Option<(Option<u8>, bool)>,
+) -> bool {
+    let mut carried = true;
     if let Some(lib) = lib {
-        if let Some(old) = &old
-            && let Err(e) = lib.carry_edited_audio(old, &new, path)
-        {
+        if let Err(e) = lib.carry_edited_audio(old, new, path) {
             tracing::warn!(
                 "what was kept for {} did not follow its edit: {e}",
                 path.display()
             );
+            carried = false;
         }
-        crate::music::scan::rescan_file(lib, path);
+        crate::music::scan::rescan_file(lib, path, heard);
     }
     // The lyrics the user picked among LRCLIB's candidates are kept by the content too.
-    if let (Some(old), Some(cache)) = (&old, crate::music::track::lyrics_cache())
+    if let Some(cache) = crate::music::track::lyrics_cache()
         && let Some(pick) = cache.pick(old.as_str())
         && let Err(e) = cache.keep_pick(new.as_str(), &pick, std::time::SystemTime::now())
     {
@@ -91,8 +178,98 @@ pub(crate) fn edit_file(
             path.display()
         );
     }
-    let track = crate::music::track::gather(lib, Some(&new), path);
-    Ok(Edited { old, new, track })
+    carried
+}
+
+/// Writes that were started and whose carry-over is not done yet: the song's path and its
+/// content's fingerprint before. Kept in the profile's config folder, one JSON list.
+mod journal {
+    use super::*;
+
+    #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
+    pub(super) struct Entry {
+        pub path: PathBuf,
+        pub old: MediaId,
+    }
+
+    static FILE: Mutex<()> = Mutex::new(());
+
+    fn file() -> Option<PathBuf> {
+        crate::prefs::config_dir().map(|d| d.join("song-tag-edits.json"))
+    }
+
+    pub(super) fn read_from(file: &Path) -> Vec<Entry> {
+        std::fs::read_to_string(file)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn save_to(file: &Path, entries: &[Entry]) {
+        let saved = if entries.is_empty() {
+            match std::fs::remove_file(file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        } else {
+            let tmp = file.with_extension("json.part");
+            serde_json::to_vec(entries)
+                .map_err(std::io::Error::other)
+                .and_then(|bytes| std::fs::write(&tmp, bytes))
+                .and_then(|()| std::fs::rename(&tmp, file))
+        };
+        if let Err(e) = saved {
+            tracing::warn!("the journal of song edits was not written: {e}");
+        }
+    }
+
+    pub(super) fn add(path: &Path, old: &MediaId) {
+        let Some(file) = file() else { return };
+        let _held = FILE.locked();
+        let mut entries = read_from(&file);
+        entries.retain(|e| e.path != path);
+        entries.push(Entry {
+            path: path.to_path_buf(),
+            old: old.clone(),
+        });
+        save_to(&file, &entries);
+    }
+
+    pub(super) fn remove(path: &Path) {
+        let Some(file) = file() else { return };
+        let _held = FILE.locked();
+        let mut entries = read_from(&file);
+        let before = entries.len();
+        entries.retain(|e| e.path != path);
+        if entries.len() != before {
+            save_to(&file, &entries);
+        }
+    }
+
+    pub(super) fn entries() -> Vec<Entry> {
+        file().map(|f| read_from(&f)).unwrap_or_default()
+    }
+}
+
+/// At start-up: writes a crash cut short between replacing the file and carrying over what the
+/// library keeps for it are finished (a file whose content did not change was never replaced).
+/// Blocking: a worker.
+pub(crate) fn finish_journal(lib: Arc<Library>) {
+    for entry in journal::entries() {
+        let Some(_writing) = Writing::claim(&entry.path) else {
+            continue;
+        };
+        match vuna_library::fingerprint(&entry.path) {
+            Ok(new) if new != entry.old => {
+                tracing::info!("finishing the tag edit of {}", entry.path.display());
+                if follow(Some(&lib), &entry.path, &entry.old, &new, None) {
+                    journal::remove(&entry.path);
+                }
+            }
+            // Not replaced, or gone: nothing to finish.
+            _ => journal::remove(&entry.path),
+        }
+    }
 }
 
 /// A blank field takes the tag away; a field that says what the file said is left alone.
@@ -271,7 +448,7 @@ impl App {
             return;
         }
         st.set_state(WRITING);
-        self.music.tag_sheet.released = self.song_release(&path);
+        let released = self.song_release(&path);
         let sheet = &mut self.music.tag_sheet;
         let (serial, inbox, weak, lib) = (
             sheet.serial,
@@ -280,11 +457,15 @@ impl App {
             self.library.clone(),
         );
         crate::spawn::named("vuna-song-tags", move || {
-            let result = edit_file(lib.as_deref(), &path, &edit);
+            if let Some(released) = &released {
+                wait_for_release(&released.path);
+            }
+            let result = edit_file(lib.as_deref(), &path, &edit).map(Box::new);
             inbox.locked().push(Delivery::Saved {
                 serial,
                 path,
                 result,
+                released,
             });
             super::notify::tick(&weak);
         });
@@ -346,28 +527,74 @@ impl App {
                     serial,
                     path,
                     result,
+                    released,
                 } => {
-                    let released = self.music.tag_sheet.released.take();
                     self.song_take_back(released);
                     let current = serial == self.music.tag_sheet.serial;
                     match result {
                         Ok(edited) => {
-                            self.song_tags_written(&path, edited);
+                            let carried = edited.carried;
+                            self.song_tags_written(&path, *edited);
                             if current {
                                 self.song_tags_close();
-                                let saved = self.ui().global::<SongTags>().get_saved();
-                                self.note(saved);
+                            }
+                            let ui = self.ui();
+                            let st = ui.global::<SongTags>();
+                            if carried {
+                                self.note(st.get_saved());
+                            } else {
+                                self.note_error(st.get_not_carried());
                             }
                         }
                         Err(e) if current => {
                             tracing::warn!("tags of {}: {e}", path.display());
                             let ui = self.ui();
                             let st = ui.global::<SongTags>();
-                            st.set_error(format!("{} ({e})", st.get_failed()).into());
+                            let why = if e == BUSY {
+                                st.get_busy()
+                            } else {
+                                format!("{} ({e})", st.get_failed()).into()
+                            };
+                            st.set_error(why);
                             st.set_state(FAILED);
                         }
                         Err(e) => tracing::warn!("tags of {}: {e}", path.display()),
                     }
+                }
+                Delivery::Mcp {
+                    path,
+                    result,
+                    released,
+                    answer,
+                } => {
+                    self.song_take_back(released);
+                    let reply = result.map(|done| {
+                        let (edited, tags) = *done;
+                        let (media, carried) = (edited.new.as_str().to_owned(), edited.carried);
+                        self.song_tags_written(&path, edited);
+                        crate::mcp_host::noticed(self);
+                        let mut reply = serde_json::json!({
+                            "ok": true,
+                            "path": path,
+                            "media": media,
+                            "carried": carried,
+                            "title": tags.title,
+                            "artist": tags.artist,
+                            "album": tags.album,
+                            "album_artist": tags.album_artist,
+                            "track": tags.track_no,
+                            "year": tags.year,
+                            "genre": tags.genre,
+                            "has_cover": tags.cover.is_some(),
+                        });
+                        if !carried {
+                            reply["warning"] = "the tags were written, but the favorite, \
+                                playlists, memo and tags of the song did not follow it"
+                                .into();
+                        }
+                        reply
+                    });
+                    let _ = answer.send(reply);
                 }
                 _ => {}
             }
@@ -375,9 +602,11 @@ impl App {
     }
 
     /// Windows does not let a file that is open be replaced: the song's player lets go of it
-    /// while it is written (it opens it again after, see [`App::song_take_back`]). Elsewhere the
-    /// player plays on from the file it opened, and nothing is done.
-    fn song_release(&mut self, path: &Path) -> Option<(PathBuf, f64, bool)> {
+    /// while it is written (the worker waits until the file can be opened alone, see
+    /// [`wait_for_release`], and the rename tries again for a moment), and opens it again after
+    /// through the player's own open ([`App::song_take_back`]). Elsewhere the player plays on
+    /// from the file it opened, and nothing is done.
+    fn song_release(&mut self, path: &Path) -> Option<Released> {
         if !cfg!(windows) {
             return None;
         }
@@ -385,38 +614,49 @@ impl App {
         let tab = self
             .music_tab()
             .filter(|t| t.path.as_deref() == Some(path))?;
-        let held = (path.to_path_buf(), tab.state.position, tab.state.paused);
+        let held = Released {
+            path: path.to_path_buf(),
+            position: tab.state.position,
+            paused: tab.state.paused,
+        };
         tab.apply(PlayerCommand::Stop);
         Some(held)
     }
 
-    /// The song's player opens the file again where it was (see [`App::song_release`]).
-    fn song_take_back(&mut self, released: Option<(PathBuf, f64, bool)>) {
-        let Some((path, position, paused)) = released else {
+    /// The song's player opens the file again where it was (see [`App::song_release`]), as any
+    /// open of a song does.
+    fn song_take_back(&mut self, released: Option<Released>) {
+        let Some(Released {
+            path,
+            position,
+            paused,
+        }) = released
+        else {
             return;
         };
-        if let Some(tab) = self
+        if self
             .music_tab()
-            .filter(|t| t.path.as_deref() == Some(&*path))
+            .is_none_or(|t| t.path.as_deref() != Some(&*path))
         {
-            tab.apply(PlayerCommand::Open {
-                path,
-                start: Some(position),
-            });
-            if paused {
-                tab.apply(PlayerCommand::Pause);
-            }
+            return;
+        }
+        self.start_open_in(Slot::Music, &path, Some(position), false);
+        if paused && let Some(tab) = self.music_tab() {
+            tab.apply(PlayerCommand::Pause);
         }
     }
 
     /// The tags of the song at `path` were written: the player, the play page, the Up next row
     /// and the pages that list songs show what the file says now.
     pub(crate) fn song_tags_written(&mut self, path: &Path, edited: Edited) {
-        let Edited { old, new, track } = edited;
+        let Edited {
+            old, new, track, ..
+        } = edited;
         tracing::info!(
-            "tags written into {} ({:?} is now {new:?})",
+            "tags written into {} ({} is now {})",
             path.display(),
-            old.as_ref().map(MediaId::as_str)
+            old.as_str(),
+            new.as_str()
         );
         if let Some(info) = self.music.info.get_mut(path) {
             if let Some(title) = &track.title {
@@ -438,11 +678,46 @@ impl App {
     }
 
     /// `edit_song_tags` over MCP: the fields given are written into the song at `path` (blank
-    /// takes a field away), at once.
-    pub fn mcp_edit_song_tags(
+    /// takes a field away) on a worker, and `answer` hears how it went once it is done.
+    pub(crate) fn mcp_edit_song_tags(
         &mut self,
         args: &serde_json::Value,
-    ) -> Result<serde_json::Value, String> {
+        answer: std::sync::mpsc::Sender<Result<serde_json::Value, String>>,
+    ) {
+        match self.mcp_song_edit(args) {
+            Ok((path, edit, cover)) => {
+                let released = self.song_release(&path);
+                let (inbox, weak, lib) = (
+                    self.music.tag_sheet.inbox.clone(),
+                    self.ui.clone(),
+                    self.library.clone(),
+                );
+                crate::spawn::named("vuna-song-tags", move || {
+                    if let Some(released) = &released {
+                        wait_for_release(&released.path);
+                    }
+                    let result = mcp_write(lib.as_deref(), &path, edit, cover).map(Box::new);
+                    inbox.locked().push(Delivery::Mcp {
+                        path,
+                        result,
+                        released,
+                        answer,
+                    });
+                    super::notify::tick(&weak);
+                });
+            }
+            Err(e) => {
+                let _ = answer.send(Err(e));
+            }
+        }
+    }
+
+    /// The song and the edit an `edit_song_tags` call asks for, checked; the cover is a file to
+    /// read on the worker.
+    fn mcp_song_edit(
+        &self,
+        args: &serde_json::Value,
+    ) -> Result<(PathBuf, TagEdit, Option<PathBuf>), String> {
         let path = args
             .get("path")
             .and_then(|p| p.as_str())
@@ -469,19 +744,6 @@ impl App {
                     .ok_or_else(|| format!("{key} must be a whole number above 0, or \"\"")),
             }
         };
-        let cover = match text("cover") {
-            None => None,
-            Some(file) => {
-                let data = std::fs::read(&file).map_err(|e| format!("cover {file}: {e}"))?;
-                let mime = vuna_audio::cover::sniff_mime(&data)
-                    .filter(|m| matches!(*m, "image/jpeg" | "image/png"))
-                    .ok_or("cover must be a JPEG or PNG file")?;
-                Some(Picture {
-                    data,
-                    mime: mime.to_owned(),
-                })
-            }
-        };
         let edit = TagEdit {
             title: text("title"),
             artist: text("artist"),
@@ -490,33 +752,58 @@ impl App {
             track_no: number("track")?,
             year: number("year")?,
             genre: text("genre"),
-            cover,
+            cover: None,
         };
-        if edit.is_empty() {
+        let cover = text("cover").map(PathBuf::from);
+        if edit.is_empty() && cover.is_none() {
             return Err("give at least one field to change".into());
         }
-        let released = self.song_release(&path);
-        let edited = edit_file(self.library.as_deref(), &path, &edit);
-        self.song_take_back(released);
-        let edited = edited?;
-        let media = edited.new.as_str().to_owned();
-        self.song_tags_written(&path, edited);
-        self.sync();
-        let tags = vuna_audio::tags::read(&path).map_err(|e| e.to_string())?;
-        Ok(serde_json::json!({
-            "ok": true,
-            "path": path,
-            "media": media,
-            "title": tags.title,
-            "artist": tags.artist,
-            "album": tags.album,
-            "album_artist": tags.album_artist,
-            "track": tags.track_no,
-            "year": tags.year,
-            "genre": tags.genre,
-            "has_cover": tags.cover.is_some(),
-        }))
+        Ok((path, edit, cover))
     }
+}
+
+/// The worker of an `edit_song_tags` call: the cover read, the tags written, the file read back.
+fn mcp_write(
+    lib: Option<&Library>,
+    path: &Path,
+    mut edit: TagEdit,
+    cover: Option<PathBuf>,
+) -> Result<(Edited, AudioTags), String> {
+    if let Some(file) = cover {
+        let data = std::fs::read(&file).map_err(|e| format!("cover {}: {e}", file.display()))?;
+        let mime = vuna_audio::cover::sniff_mime(&data)
+            .filter(|m| matches!(*m, "image/jpeg" | "image/png"))
+            .ok_or("cover must be a JPEG or PNG file")?;
+        edit.cover = Some(Picture {
+            data,
+            mime: mime.to_owned(),
+        });
+    }
+    let edited = edit_file(lib, path, &edit)?;
+    let tags = vuna_audio::tags::read(path).map_err(|e| e.to_string())?;
+    Ok((edited, tags))
+}
+
+/// Windows: waits (at most two seconds) until the song's player has let go of the file, that is
+/// until it can be opened with nobody else sharing it. Elsewhere it returns at once.
+fn wait_for_release(path: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        for _ in 0..20 {
+            let alone = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(path)
+                .is_ok();
+            if alone {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
 }
 
 /// The sheet's callbacks.
@@ -570,6 +857,46 @@ mod tests {
         assert_eq!(e.album, None);
         f.year = String::new();
         assert_eq!(edit_of(&b, &f, None).unwrap().year, Some(None));
+    }
+
+    #[test]
+    fn a_song_is_written_by_one_write_at_a_time() {
+        let path = Path::new("/music/one.mp3");
+        let first = Writing::claim(path).expect("free");
+        assert!(
+            Writing::claim(path).is_none(),
+            "a second write waits its turn"
+        );
+        assert!(Writing::claim(Path::new("/music/two.mp3")).is_some());
+        drop(first);
+        assert!(Writing::claim(path).is_some(), "free again");
+    }
+
+    #[test]
+    fn a_write_the_library_could_not_follow_is_refused_before_anything_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("gone.mp3");
+        let edit = TagEdit {
+            title: Some("x".into()),
+            ..Default::default()
+        };
+        let err = edit_file(None, &missing, &edit).err().unwrap();
+        assert!(err.contains("could not be read"), "{err}");
+    }
+
+    #[test]
+    fn the_journal_keeps_one_entry_a_song() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("journal.json");
+        let entry = |p: &str, n: u64| journal::Entry {
+            path: PathBuf::from(p),
+            old: MediaId::v1(n, u128::from(n)),
+        };
+        journal::save_to(&file, &[entry("/a.mp3", 1), entry("/b.mp3", 2)]);
+        assert_eq!(journal::read_from(&file).len(), 2);
+        journal::save_to(&file, &[]);
+        assert!(!file.exists(), "an empty journal is no file");
+        assert!(journal::read_from(&file).is_empty());
     }
 
     #[test]

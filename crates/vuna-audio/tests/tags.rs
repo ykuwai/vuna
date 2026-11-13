@@ -283,6 +283,139 @@ fn an_edit_replaces_the_front_cover() {
     assert_eq!(cover.data, png.data);
 }
 
+fn title_edit(title: &str) -> tags::TagEdit {
+    tags::TagEdit {
+        title: Some(title.to_owned()),
+        ..Default::default()
+    }
+}
+
+fn copies_left(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains("vuna-tags"))
+        .collect()
+}
+
+#[test]
+fn writes_at_the_same_time_each_have_their_own_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(path) = copy_of("tagged.mp3", tmp.path()) else {
+        return;
+    };
+    let threads: Vec<_> = (0..4)
+        .map(|i| {
+            let path = path.clone();
+            std::thread::spawn(move || tags::write(&path, &title_edit(&format!("Take {i}"))))
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap().unwrap();
+    }
+    // The file is whole: one of the writes, with everything else it had.
+    let after = tags::read(&path).unwrap();
+    assert!(after.title.as_deref().unwrap().starts_with("Take "));
+    assert!(after.lyrics.is_some() && after.cover.is_some());
+    assert!(copies_left(tmp.path()).is_empty());
+}
+
+#[test]
+fn a_copy_a_crash_left_is_removed_and_a_read_only_file_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(path) = copy_of("tagged.flac", tmp.path()) else {
+        return;
+    };
+    let left = tmp.path().join(".tagged.flac.vuna-tags.999-0.tmp");
+    std::fs::write(&left, b"half").unwrap();
+    tags::write(&path, &title_edit("Again")).unwrap();
+    assert!(copies_left(tmp.path()).is_empty());
+    let mut perms = std::fs::metadata(&path).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&path, perms).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let err = tags::write(&path, &title_edit("Refused")).unwrap_err();
+    assert!(err.to_string().contains("read-only"), "{err}");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(copies_left(tmp.path()).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_stays_a_link_and_its_file_gets_the_tags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(path) = copy_of("tagged.flac", tmp.path()) else {
+        return;
+    };
+    let link = tmp.path().join("link.flac");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    tags::write(&link, &title_edit("Through a link")).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        tags::read(&path).unwrap().title.as_deref(),
+        Some("Through a link")
+    );
+}
+
+#[test]
+fn an_id3v2_3_tag_stays_v2_3() {
+    use lofty::config::WriteOptions;
+    use lofty::file::AudioFile;
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(path) = copy_of("podcast.mp3", tmp.path()) else {
+        return;
+    };
+    let file = lofty::read_from_path(&path).unwrap();
+    file.save_to_path(&path, WriteOptions::default().use_id3v23(true))
+        .unwrap();
+    let version = |p: &Path| std::fs::read(p).unwrap()[3];
+    assert_eq!(version(&path), 3);
+    tags::write(&path, &title_edit("Still 2.3")).unwrap();
+    assert_eq!(version(&path), 3);
+    assert_eq!(
+        tags::read(&path).unwrap().title.as_deref(),
+        Some("Still 2.3")
+    );
+    // A v2.3 tag lofty cannot write back as v2.3 (tagged.mp3's) is written as v2.4, whole.
+    let Some(other) = copy_of("tagged.mp3", tmp.path()) else {
+        return;
+    };
+    assert_eq!(version(&other), 3);
+    tags::write(&other, &title_edit("As 2.4")).unwrap();
+    assert_eq!(tags::read(&other).unwrap().title.as_deref(), Some("As 2.4"));
+    assert!(copies_left(tmp.path()).is_empty());
+}
+
+#[test]
+fn a_vorbis_year_and_date_both_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(path) = copy_of("tagged.flac", tmp.path()) else {
+        return;
+    };
+    {
+        use lofty::config::WriteOptions;
+        use lofty::file::{AudioFile, TaggedFileExt};
+        use lofty::prelude::ItemKey;
+        let mut file = lofty::read_from_path(&path).unwrap();
+        let tag = file.primary_tag_mut().unwrap();
+        tag.insert_text(ItemKey::Year, "1980".into());
+        tag.insert_text(ItemKey::RecordingDate, "1980-05-01".into());
+        file.save_to_path(&path, WriteOptions::default()).unwrap();
+    }
+    let edit = tags::TagEdit {
+        year: Some(Some(2001)),
+        ..Default::default()
+    };
+    tags::write(&path, &edit).unwrap();
+    assert_eq!(tags::read(&path).unwrap().year, Some(2001));
+}
+
 #[test]
 fn a_file_that_cannot_be_written_is_left_as_it_was() {
     let tmp = tempfile::tempdir().unwrap();

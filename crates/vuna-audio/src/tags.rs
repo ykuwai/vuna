@@ -214,24 +214,117 @@ impl TagEdit {
 
 /// Writes `edit` into the tags of the audio file at `path`, keeping everything else the tags
 /// hold (lyrics, other pictures, fields vuna does not show). The file is replaced whole or not
-/// at all: the tags are written into a copy beside it (a hidden `.tmp` name, which the folder
-/// watcher takes for a file in progress), which is synced and renamed over it. Blocking I/O:
-/// never call it on the UI thread.
+/// at all: the tags are written into a copy beside it, which is synced and renamed over it.
+///
+/// - A link is followed: the file it points to gets the tags, the link stays a link.
+/// - The copy has a name of its own for each write (a hidden `.tmp` name, which the folder
+///   watcher takes for a file in progress), made new, so two writes never share one; copies a
+///   crashed write left behind are removed first. A failed write leaves no copy.
+/// - A read-only file is refused before anything is copied.
+/// - An MP3 with an ID3v2.3 tag keeps v2.3 (other players read it better than v2.4).
+/// - On Windows the rename is tried again for a moment while another program (the player
+///   letting go of the file) still has it open.
+///
+/// `lofty` keeps what it knows how to map; items of APE and RIFF INFO tags it has no name for
+/// may not survive a write. MP3, MP4/M4A, FLAC, Ogg and Opus keep everything.
+///
+/// Blocking I/O: never call it on the UI thread.
 pub fn write(path: &Path, edit: &TagEdit) -> Result<()> {
-    let name = path
-        .file_name()
-        .ok_or_else(|| Error::Tags("not a file".to_owned()))?;
-    let tmp = path.with_file_name(format!(".{}.vuna-tags.tmp", name.to_string_lossy()));
-    let result = write_copy(path, &tmp, edit).and_then(|()| Ok(std::fs::rename(&tmp, path)?));
+    let path = std::fs::canonicalize(path)?;
+    let meta = std::fs::metadata(&path)?;
+    if !meta.is_file() {
+        return Err(Error::Tags("not a file".to_owned()));
+    }
+    if meta.permissions().readonly() {
+        return Err(Error::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the file is read-only",
+        )));
+    }
+    let (dir, name) = match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) => (dir, name.to_string_lossy().into_owned()),
+        _ => return Err(Error::Tags("not a file".to_owned())),
+    };
+    let prefix = format!(".{name}.vuna-tags.");
+    remove_left_copies(dir, &prefix);
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!("{prefix}{}-{n}.tmp", std::process::id()));
+    let v23 = is_id3v23(&path);
+    let mut result = write_copy(&path, &tmp, &meta, edit, v23);
+    if result.is_err() && v23 {
+        // `lofty` cannot write some v2.3 tags back as v2.3 (non-Latin text comes out broken,
+        // and the copy does not read back): v2.4 then,
+        // which every current player reads.
+        let _ = std::fs::remove_file(&tmp);
+        result = write_copy(&path, &tmp, &meta, edit, false);
+    }
+    let result = result.and_then(|()| rename_over(&tmp, &path));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     result
 }
 
-fn write_copy(path: &Path, tmp: &Path, edit: &TagEdit) -> Result<()> {
+/// The copies earlier writes of this file left behind (a crash between the copy and the
+/// rename): only the hidden names `write` makes.
+fn remove_left_copies(dir: &Path, prefix: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        // (A copy of this process is a write still going on: a failed one removes its own.)
+        let ours = name.contains(&format!(".{}-", std::process::id()));
+        if name.starts_with(prefix) && name.ends_with(".tmp") && !ours {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn rename_over(tmp: &Path, path: &Path) -> Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(tmp, path) {
+            Ok(()) => return Ok(()),
+            // Windows: the file is still open in another program (32 is a sharing violation,
+            // 5 a denied access while a handle is closing).
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32)) && tries < 30 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// The file starts with an ID3v2.3 tag (an MP3's, as many taggers still write).
+fn is_id3v23(path: &Path) -> bool {
+    use std::io::Read as _;
+    let mut head = [0u8; 4];
+    std::fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut head).is_ok())
+        && &head[..3] == b"ID3"
+        && head[3] == 3
+}
+
+fn write_copy(
+    path: &Path,
+    tmp: &Path,
+    meta: &std::fs::Metadata,
+    edit: &TagEdit,
+    id3v23: bool,
+) -> Result<()> {
     use std::io::Seek as _;
+    // The name is taken first (made new: never another write's copy), then filled.
+    drop(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(tmp)?,
+    );
     std::fs::copy(path, tmp)?;
+    let _ = std::fs::set_permissions(tmp, meta.permissions());
     let mut file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -243,10 +336,16 @@ fn write_copy(path: &Path, tmp: &Path, edit: &TagEdit) -> Result<()> {
         .map_err(|e| Error::Tags(e.to_string()))?;
     apply(&mut tagged, edit);
     file.rewind()?;
+    let options = lofty::config::WriteOptions::default().use_id3v23(id3v23);
     tagged
-        .save_to(&mut file, lofty::config::WriteOptions::default())
+        .save_to(&mut file, options)
         .map_err(|e| Error::Tags(e.to_string()))?;
     file.sync_all()?;
+    drop(file);
+    // The copy must read back before it replaces the file: `lofty` writes some v2.3 text it
+    // cannot read itself (non-Latin text as UTF-16 without its byte order mark), and nothing
+    // broken may replace a song.
+    read(tmp)?;
     Ok(())
 }
 
@@ -282,7 +381,14 @@ fn apply(file: &mut TaggedFile, edit: &TagEdit) {
         }
         if let Some(y) = edit.year {
             match y.filter(|y| *y > 0) {
-                Some(y) if main || tag.year().is_some() => tag.set_year(y),
+                Some(y) if main || tag.year().is_some() => {
+                    tag.set_year(y);
+                    // A Vorbis comment can hold both YEAR and DATE: `set_year` changes DATE
+                    // then, and YEAR (which is read first) would keep the old year.
+                    if tag.get_string(&ItemKey::Year).is_some() {
+                        tag.insert_text(ItemKey::Year, y.to_string());
+                    }
+                }
                 Some(_) => {}
                 None => tag.remove_year(),
             }

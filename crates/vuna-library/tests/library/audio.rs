@@ -883,17 +883,47 @@ fn a_song_whose_tags_were_edited_keeps_what_was_attached_to_it() {
 
 #[test]
 fn a_copy_elsewhere_keeps_its_own_marks_when_one_is_edited() {
-    let (_dir, lib) = open_temp();
-    let (a, b) = (Path::new("/music/a.mp3"), Path::new("/backup/a.mp3"));
+    let (dir, lib) = open_temp();
+    let (a, b) = (dir.path().join("a.mp3"), dir.path().join("b.mp3"));
     let (old, new) = (id(1), id(2));
-    lib.record_open_kind(StoredKind::Audio, &old, a, "Song", None)
+    // The copy at b still holds the old content (its size says so).
+    std::fs::write(&b, vec![0u8; old.size() as usize]).unwrap();
+    std::fs::write(&a, b"edited").unwrap();
+    lib.record_open_kind(StoredKind::Audio, &old, &a, "Song", None)
         .unwrap();
-    lib.record_open_kind(StoredKind::Audio, &old, b, "Song", None)
+    lib.record_open_kind(StoredKind::Audio, &old, &b, "Song", None)
         .unwrap();
     lib.set_favorite(&old, true).unwrap();
-    lib.carry_edited_audio(&old, &new, a).unwrap();
+    lib.carry_edited_audio(&old, &new, &a).unwrap();
     assert!(lib.is_favorite(&new).unwrap());
     assert!(lib.is_favorite(&old).unwrap());
-    assert_eq!(lib.paths(&old).unwrap(), [b.to_path_buf()]);
-    assert_eq!(lib.paths(&new).unwrap(), [a.to_path_buf()]);
+    assert_eq!(lib.paths(&old).unwrap(), [b]);
+    assert_eq!(lib.paths(&new).unwrap(), [a]);
+}
+
+#[test]
+fn a_song_moved_in_the_file_manager_then_edited_takes_its_marks_along() {
+    let (dir, lib) = open_temp();
+    let (was, now) = (dir.path().join("old/a.mp3"), dir.path().join("new/a.mp3"));
+    let (old, new) = (id(1), id(2));
+    // Played at `was`, moved to `now` behind vuna's back: the row of `was` is stale.
+    lib.record_open_kind(StoredKind::Audio, &old, &was, "Song", None)
+        .unwrap();
+    lib.set_favorite(&old, true).unwrap();
+    lib.set_memo(StoredKind::Audio, &old, &was, "kept").unwrap();
+    std::fs::create_dir_all(now.parent().unwrap()).unwrap();
+    std::fs::write(&now, b"edited").unwrap();
+    // A copy of another size at the old place is not the old content either.
+    std::fs::create_dir_all(was.parent().unwrap()).unwrap();
+    std::fs::write(&was, b"something else").unwrap();
+    lib.carry_edited_audio(&old, &new, &now).unwrap();
+    assert!(lib.is_favorite(&new).unwrap());
+    assert_eq!(
+        lib.memo(&new).unwrap().map(|m| m.text).as_deref(),
+        Some("kept")
+    );
+    assert_eq!(lib.media_at(&now).unwrap(), Some(new.clone()));
+    // Moved, not copied: the old content is gone with its stale row.
+    assert!(!lib.is_favorite(&old).unwrap());
+    assert!(lib.paths(&old).unwrap().is_empty());
 }

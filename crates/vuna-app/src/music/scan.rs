@@ -552,9 +552,13 @@ pub fn scan_files(
 
 /// Reads the song at `path` again at once, whatever its row says and while music plays: vuna
 /// has just written its tags (`app::song_tags`). What listening to it found (music or speech)
-/// stays with it, as the sound did not change. Returns the new row, or `None` when the file
+/// stays with it, as the sound did not change: `heard`, as the library had it before the write. Returns the new row, or `None` when the file
 /// cannot be read or the row not written. Blocking: a worker thread.
-pub fn rescan_file(lib: &Library, path: &Path) -> Option<AudioEntry> {
+pub fn rescan_file(
+    lib: &Library,
+    path: &Path,
+    heard: Option<(Option<u8>, bool)>,
+) -> Option<AudioEntry> {
     let meta = std::fs::metadata(path)
         .ok()
         .filter(std::fs::Metadata::is_file)?;
@@ -568,14 +572,18 @@ pub fn rescan_file(lib: &Library, path: &Path) -> Option<AudioEntry> {
         super::covers::dir().as_deref(),
         vuna_audio::tags::read,
     )?;
-    let heard = lib
-        .audio_of(&entry.meta.media)
-        .ok()
-        .flatten()
-        .filter(|before| matches!(before.meta.content, Some(1 | 2)));
-    if let Some(before) = heard {
-        entry.meta.content = before.meta.content;
-        entry.meta.spoken = before.meta.spoken;
+    // `heard` was taken before the file changed: a rescan by the watcher in between wrote a
+    // row that was not listened to yet.
+    let heard = heard.or_else(|| {
+        lib.audio_of(&entry.meta.media)
+            .ok()
+            .flatten()
+            .filter(|before| matches!(before.meta.content, Some(1 | 2)))
+            .map(|before| (before.meta.content, before.meta.spoken))
+    });
+    if let Some((content, spoken)) = heard {
+        entry.meta.content = content;
+        entry.meta.spoken = spoken;
     }
     if let Err(e) = lib.upsert_audio_scans(std::slice::from_ref(&entry)) {
         tracing::warn!("the scan of {} was not written: {e}", path.display());
