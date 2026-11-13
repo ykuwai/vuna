@@ -13,6 +13,7 @@ import { TabStop } from "tabstop.slint";
 import { ClickArea, NavTouch, RoundIconButton } from "buttons.slint";
 import { Icon, Icons, ItemIcon } from "icons.slint";
 import { FolderTile, RecentItem } from "types.slint";
+import { FolderNote } from "folders.slint";
 import { PickCheck, Selection, TileFocus } from "selection.slint";
 import { CardEdit } from "preview.slint";
 import { RenameField } from "renamefield.slint";
@@ -682,6 +683,13 @@ component FolderRow inherits Rectangle {
         size: 22px;
         colorize: ta.has-hover ? Theme.accent-ink.transparentize(30%) : Theme.glyph-faint;
         animate colorize { duration: Theme.hover; }
+    }
+    // Only songs or other audio inside: a note cut out of the folder's front.
+    if root.tile.audio-only: FolderNote {
+        x: FolderTools.x-pic + (root.pic-w - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        size: 22px;
+        ground: Theme.bg;
     }
     Text {
         x: FolderTools.x-pic + root.pic-w + 12px;

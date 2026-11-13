@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::tab::Tab;
 use crate::{AppWindow, NowPlaying};
 use slint::{ComponentHandle, Model as _, SharedString};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
@@ -29,6 +29,22 @@ const LEVEL_EVERY: Duration = Duration::from_millis(50);
 const LEVEL_GONE: Duration = Duration::from_secs(1);
 /// Above this many synced lines (a long talk), each row is kept plain (`many-lines`).
 const MANY_LINES: usize = 400;
+/// How long a clicked line is shown as the one being sung before the player has reported a
+/// position in it (see [`Pin`]).
+const PIN_FOR: Duration = Duration::from_millis(1500);
+/// How far into a clicked line the seek lands: a start of 12.34 s is 12.339999… as a float, and
+/// a player that lands on it (or reports a sample a hair before it) would be in the line before.
+const LINE_LEAD_IN: f64 = 0.02;
+
+/// A line the user clicked: shown as the line being sung at once, and kept so until the
+/// player reports a position in it or [`PIN_FOR`] has passed. The seek takes a moment, and the
+/// positions reported meanwhile are from before it: without this the view went back to the
+/// old line (the one just above a line clicked below it stayed lit).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pin {
+    pub line: i32,
+    pub until: Instant,
+}
 
 /// What the view shows now, to tell when it must be filled again.
 #[derive(Clone, PartialEq)]
@@ -80,6 +96,8 @@ pub struct NowPlayingState {
     timer: slint::Timer,
     /// What the running timer was started for: the tab, and whether it draws the picture.
     running: RefCell<Option<(TabId, bool)>>,
+    /// The line clicked last, while the seek to it is under way.
+    pin: Rc<Cell<Option<Pin>>>,
 }
 
 impl Default for NowPlayingState {
@@ -90,6 +108,7 @@ impl Default for NowPlayingState {
             clock: Rc::new(RefCell::new(Clock::new())),
             timer: slint::Timer::default(),
             running: RefCell::new(None),
+            pin: Rc::default(),
         }
     }
 }
@@ -143,13 +162,28 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     ui.global::<NowPlaying>().on_seek_line(move |i| {
         let Ok(app) = a.try_borrow() else { return };
-        let time = usize::try_from(i)
-            .ok()
-            .and_then(|i| app.now_playing.times.borrow().get(i).copied());
+        let (time, next) = {
+            let times = app.now_playing.times.borrow();
+            let at = usize::try_from(i).ok();
+            (
+                at.and_then(|i| times.get(i).copied()),
+                at.and_then(|i| times.get(i + 1).copied()),
+            )
+        };
         let duration = app.music_tab().map_or(f64::NAN, Tab::duration);
         if let Some(time) = time {
+            // The line is the one being sung from now on, not once the player says so.
+            app.now_playing.pin.set(Some(Pin {
+                line: i,
+                until: Instant::now() + PIN_FOR,
+            }));
+            let ui = app.ui();
+            let np = ui.global::<NowPlaying>();
+            if np.get_current() != i {
+                np.set_current(i);
+            }
             app.music_apply(vuna_core::PlayerCommand::Seek(SeekTarget::Absolute(
-                line_seek(time, duration),
+                line_seek(time, next, duration),
             )));
         }
     });
@@ -207,7 +241,7 @@ pub fn sync(app: &App) {
     let current = tab.state_is_current();
     let (position, moving) = (tab.state.position, !tab.state.paused && !tab.state.eof);
     if current {
-        set_current(&np, &state.times.borrow(), position);
+        set_current(&np, &state.times.borrow(), position, &state.pin);
     }
     let playing = current && moving;
     if np.get_playing() != playing {
@@ -262,23 +296,46 @@ pub fn speed_text(speed: f64) -> String {
     format!("{}×", (speed * 100.0).round() / 100.0)
 }
 
-/// The index of the synced line being sung at `position` into the view.
-fn set_current(np: &NowPlaying<'_>, times: &[f64], position: f64) {
-    let line = line_at(times, position);
+/// The index of the synced line being sung at `position` into the view (or the line clicked,
+/// see [`shown_line`]).
+fn set_current(np: &NowPlaying<'_>, times: &[f64], position: f64, pin: &Cell<Option<Pin>>) {
+    let (line, kept) = shown_line(times, position, pin.get(), Instant::now());
+    pin.set(kept);
     if np.get_current() != line {
         np.set_current(line);
     }
 }
 
-/// Where a click on a line that starts at `time` plays from: inside the song (a line timed
+/// The line to show as the one being sung at `position`, and the pin still held: the line
+/// clicked (`pin`) until the position is in it or the pin ran out at `now`, else the line of
+/// the position ([`line_at`]).
+pub fn shown_line(
+    times: &[f64],
+    position: f64,
+    pin: Option<Pin>,
+    now: Instant,
+) -> (i32, Option<Pin>) {
+    let line = line_at(times, position);
+    match pin {
+        Some(p) if line != p.line && now < p.until => (p.line, Some(p)),
+        _ => (line, None),
+    }
+}
+
+/// Where a click on a line that starts at `time` plays from: a hair into the line
+/// ([`LINE_LEAD_IN`], never as far as the `next` line's start), inside the song (a line timed
 /// past its end, or before 0, would be a seek out of it). `duration` is not finite until mpv
 /// knows it.
-pub fn line_seek(time: f64, duration: f64) -> f64 {
-    let time = time.max(0.0);
+pub fn line_seek(time: f64, next: Option<f64>, duration: f64) -> f64 {
+    let start = time.max(0.0);
+    let mut at = start + LINE_LEAD_IN;
+    if let Some(next) = next.filter(|n| *n > start) {
+        at = at.min(start + (next - start) / 2.0);
+    }
     if duration.is_finite() && duration > 0.0 {
-        time.min(duration)
+        at.min(duration)
     } else {
-        time
+        at
     }
 }
 
@@ -437,6 +494,7 @@ fn start(ui: &AppWindow, state: &NowPlayingState, player: &Arc<vuna_player::Play
     let player: Weak<vuna_player::Player> = Arc::downgrade(player);
     let clock = state.clock.clone();
     let times = state.times.clone();
+    let pin = state.pin.clone();
     clock.borrow_mut().last = None;
     let every = if draws { FRAME } else { LYRICS_FRAME };
     state
@@ -448,7 +506,7 @@ fn start(ui: &AppWindow, state: &NowPlayingState, player: &Arc<vuna_player::Play
             };
             let np = ui.global::<NowPlaying>();
             let (position, moving) = player.clock();
-            set_current(&np, &times.borrow(), position);
+            set_current(&np, &times.borrow(), position, &pin);
             if !draws {
                 return;
             }
@@ -510,13 +568,61 @@ mod tests {
 
     #[test]
     fn a_click_on_a_line_stays_inside_the_song() {
-        assert_eq!(line_seek(12.5, 200.0), 12.5);
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(near(line_seek(12.5, Some(15.0), 200.0), 12.52));
         // A line timed past the end (a sidecar made for another cut of the song).
-        assert_eq!(line_seek(250.0, 200.0), 200.0);
-        assert_eq!(line_seek(-1.0, 200.0), 0.0);
+        assert_eq!(line_seek(250.0, None, 200.0), 200.0);
+        assert!(near(line_seek(-1.0, Some(3.0), 200.0), 0.02));
         // The length not known yet.
-        assert_eq!(line_seek(250.0, f64::NAN), 250.0);
-        assert_eq!(line_seek(250.0, 0.0), 250.0);
+        assert!(near(line_seek(250.0, None, f64::NAN), 250.02));
+        assert!(near(line_seek(250.0, None, 0.0), 250.02));
+        // A line right after another: not as far as the next one.
+        assert!(near(line_seek(10.0, Some(10.01), 200.0), 10.005));
+    }
+
+    #[test]
+    fn a_clicked_line_becomes_the_line_being_sung_and_stays() {
+        // Times as LRC gives them: centiseconds, not exact in binary.
+        let lyrics = vuna_audio::lrc::parse(
+            "[00:10.07]One\n[00:12.34]Two\n[00:14.29]Three\n[00:16.83]Four\n[00:19.11]Five",
+        );
+        let times: Vec<f64> = lyrics.synced.unwrap().iter().map(|(t, _)| *t).collect();
+        let n = times.len();
+        for current in 0..n {
+            for clicked in 0..n {
+                let next = times.get(clicked + 1).copied();
+                let at = line_seek(times[clicked], next, 200.0);
+                // The player lands on the target, or a sample (1/44100 s) before it.
+                for landed in [at, at - 1.0 / 44100.0, (at * 1000.0).round() / 1000.0] {
+                    assert_eq!(
+                        line_at(&times, landed),
+                        clicked as i32,
+                        "line {clicked} from {current}, landed at {landed}"
+                    );
+                }
+            }
+        }
+        // While the seek is under way the player still reports where it was: the clicked
+        // line is shown all the same, and once the position is in it the pin goes.
+        let now = Instant::now();
+        let pin = Some(Pin {
+            line: 2,
+            until: now + PIN_FOR,
+        });
+        let old = times[1] + 0.5;
+        assert_eq!(shown_line(&times, old, pin, now), (2, pin));
+        let landed = line_seek(times[2], Some(times[3]), 200.0);
+        assert_eq!(shown_line(&times, landed, pin, now), (2, None));
+        // The line before the one being sung, the same.
+        let back = Some(Pin {
+            line: 0,
+            until: now + PIN_FOR,
+        });
+        assert_eq!(shown_line(&times, times[1] + 0.3, back, now), (0, back));
+        // A seek that never came: the position rules again once the pin ran out.
+        let later = now + PIN_FOR + Duration::from_millis(1);
+        assert_eq!(shown_line(&times, old, pin, later), (1, None));
+        assert_eq!(shown_line(&times, old, None, now), (1, None));
     }
 
     #[test]

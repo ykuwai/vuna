@@ -92,8 +92,34 @@ impl App {
         if h.state != State::Asking(c.search) {
             return;
         }
+        // The search made by itself (the user did not open the candidates) for a song still
+        // without lyrics: a candidate that is clearly the song is applied, first in the list
+        // "Change lyrics" opens. A pick of the user's own is kept for the file; this one is not
+        // (the next open finds it again in the kept search, without the network).
+        let auto = match (&c.found, self.music.tab.as_mut()) {
+            (Some(found), Some(tab)) if !h.open => tab
+                .audio
+                .as_deref_mut()
+                .filter(|t| t.lyrics.is_none() && !t.lyrics_declined && !t.spoken)
+                .and_then(|t| {
+                    let i = vuna_audio::lrclib::auto_pick(found, &t.wanted()?)?;
+                    t.lyrics = Some(FoundLyrics {
+                        source: LyricsSource::Online,
+                        lyrics: found[i].lyrics.clone(),
+                    });
+                    Some(i)
+                }),
+            _ => None,
+        };
         h.state = match c.found {
-            Some(found) => State::Found(found),
+            Some(mut found) => {
+                if let Some(i) = auto {
+                    let chosen = found.remove(i);
+                    found.insert(0, chosen);
+                    h.picks = h.picks.wrapping_add(1);
+                }
+                State::Found(found)
+            }
             None => State::Failed,
         };
         h.changed();
