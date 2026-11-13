@@ -1441,24 +1441,12 @@ impl WinitWindowAdapter {
 
                 self.dispatch_internal_event(event);
             }
+            // vuna patch: a composition starting over a selection replaces it (see ime.rs).
             WinitWindowEvent::Ime(winit::event::Ime::Preedit(string, preedit_selection)) => {
-                let event = InternalKeyEvent {
-                    event_type: KeyEventType::UpdateComposition,
-                    preedit_text: string.into(),
-                    preedit_selection: preedit_selection.map(|e| e.0 as i32..e.1 as i32),
-                    ..Default::default()
-                };
-                self.dispatch_internal_event(event);
+                crate::ime::dispatch_ime_preedit(self.window(), string.into(), preedit_selection);
             }
             WinitWindowEvent::Ime(winit::event::Ime::Commit(string)) => {
-                let mut key_event = KeyEvent::default();
-                key_event.text = string.into();
-                let event = InternalKeyEvent {
-                    event_type: KeyEventType::CommitComposition,
-                    key_event,
-                    ..Default::default()
-                };
-                self.dispatch_internal_event(event);
+                crate::ime::dispatch_ime_commit(self.window(), string.into());
             }
             WinitWindowEvent::CursorMoved { position, .. } => {
                 self.current_resize_direction.set(handle_cursor_move_for_resize(
