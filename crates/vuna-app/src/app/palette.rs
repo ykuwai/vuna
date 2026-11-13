@@ -32,6 +32,7 @@ named_enum! {
         Library = "library",
         Favorites = "favorites",
         Music = "music",
+        Tags = "tags",
         AddFolder = "add-folder",
         Settings = "settings",
         Sidebar = "sidebar",
@@ -440,6 +441,7 @@ impl App {
             | C::Library
             | C::Favorites
             | C::Music
+            | C::Tags
             | C::AddFolder
             | C::Settings
             | C::Sidebar
@@ -490,7 +492,8 @@ impl App {
                 Some(BrowseKind::Favorites) => icons.get_star(),
                 Some(BrowseKind::Folder) => icons.get_folder(),
                 Some(BrowseKind::Playlist) => icons.get_playlist(),
-                Some(BrowseKind::Search) | Some(BrowseKind::Tag) => icons.get_search(),
+                Some(BrowseKind::Search) => icons.get_search(),
+                Some(BrowseKind::Tag) | Some(BrowseKind::Tags) => icons.get_tag(),
                 Some(BrowseKind::Duplicates) => icons.get_duplicates_fill(),
                 Some(BrowseKind::Mixes) => icons.get_playlist(),
                 Some(BrowseKind::VideoEdits) => icons.get_edit_video(),
@@ -602,6 +605,7 @@ impl App {
             C::Library => self.show_page(Page::Library),
             C::Favorites => self.show_page(Page::Favorites),
             C::Music => self.show_page(Page::Music),
+            C::Tags => self.show_page(Page::Tags),
             C::AddFolder => self.add_folder_dialog(),
             C::Settings => ui.set_prefs_open(true),
             C::AutoplayOn => self.set_autoplay(true),

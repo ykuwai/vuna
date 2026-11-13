@@ -19,12 +19,14 @@ pub enum NavId {
     Duplicates,
     /// The music and spoken audio of the sidebar folders (D-083).
     Music,
+    /// Every tag of the user's files.
+    Tags,
 }
 
 impl NavId {
     /// Every page, by the number `sidebar.slint` knows it by: a page added later comes last
     /// here, so the numbers of the others stay.
-    pub const ALL: [NavId; 8] = [
+    pub const ALL: [NavId; 9] = [
         NavId::Library,
         NavId::Photos,
         NavId::Favorites,
@@ -33,14 +35,16 @@ impl NavId {
         NavId::History,
         NavId::Duplicates,
         NavId::Music,
+        NavId::Tags,
     ];
 
     /// Every page in the order of the default layout (main list, then More).
-    pub const DEFAULT: [NavId; 8] = [
+    pub const DEFAULT: [NavId; 9] = [
         NavId::Library,
         NavId::Photos,
         NavId::Music,
         NavId::Favorites,
+        NavId::Tags,
         NavId::VideoEditing,
         NavId::Mixes,
         NavId::History,
@@ -67,6 +71,7 @@ impl NavId {
             NavId::History => "history",
             NavId::Duplicates => "duplicates",
             NavId::Music => "music",
+            NavId::Tags => "tags",
         }
     }
 
@@ -79,6 +84,7 @@ impl NavId {
     pub fn default_after(self) -> Option<NavId> {
         match self {
             NavId::Music => Some(NavId::Photos),
+            NavId::Tags => Some(NavId::Favorites),
             _ => None,
         }
     }
@@ -300,10 +306,11 @@ mod tests {
             assert_eq!(NavId::from_key(id.key()), Some(id));
         }
         assert_eq!(NavId::from_code(-1), None);
-        assert_eq!(NavId::from_code(8), None);
+        assert_eq!(NavId::from_code(9), None);
         // The numbers the sidebar knows the pages by stay where they were.
         assert_eq!(NavId::Duplicates.code(), 6);
         assert_eq!(NavId::Music.code(), 7);
+        assert_eq!(NavId::Tags.code(), 8);
         let mut sorted = NavId::DEFAULT.to_vec();
         sorted.sort_by_key(|p| p.code());
         assert_eq!(sorted, NavId::ALL);
@@ -316,7 +323,7 @@ mod tests {
         assert!(l.move_to(Mixes, false, 1));
         assert_eq!(
             l.main(),
-            [Library, Mixes, Photos, Music, Favorites, VideoEditing]
+            [Library, Mixes, Photos, Music, Favorites, Tags, VideoEditing]
         );
         assert_eq!(l.more(), [History, Duplicates]);
     }
@@ -325,7 +332,7 @@ mod tests {
     fn a_page_moves_from_the_bar_into_more() {
         let mut l = Layout::default();
         assert!(l.move_to(Photos, true, 0));
-        assert_eq!(l.main(), [Library, Music, Favorites, VideoEditing]);
+        assert_eq!(l.main(), [Library, Music, Favorites, Tags, VideoEditing]);
         assert_eq!(l.more(), [Photos, Mixes, History, Duplicates]);
         // Past the end is the end.
         assert!(l.move_to(Library, true, 99));
@@ -342,18 +349,18 @@ mod tests {
     fn reordering_inside_a_list_counts_the_insertion_point_between_rows() {
         let mut l = Layout::default();
         assert!(l.move_to(Music, true, 99));
-        // Drop Library after Favorites: the point between Favorites and Video editing is 3.
+        // Drop Library after Favorites: the point between Favorites and Tags is 3.
         assert!(l.move_to(Library, false, 3));
-        assert_eq!(l.main(), [Photos, Favorites, Library, VideoEditing]);
+        assert_eq!(l.main(), [Photos, Favorites, Library, Tags, VideoEditing]);
         // Drop Video editing before Photos.
         assert!(l.move_to(VideoEditing, false, 0));
-        assert_eq!(l.main(), [VideoEditing, Photos, Favorites, Library]);
+        assert_eq!(l.main(), [VideoEditing, Photos, Favorites, Library, Tags]);
         // Dropping a page on its own place (before or after itself) changes nothing.
         assert!(!l.move_to(Photos, false, 1));
         assert!(!l.move_to(Photos, false, 2));
         // The end of the list.
-        assert!(l.move_to(VideoEditing, false, 4));
-        assert_eq!(l.main(), [Photos, Favorites, Library, VideoEditing]);
+        assert!(l.move_to(VideoEditing, false, 5));
+        assert_eq!(l.main(), [Photos, Favorites, Library, Tags, VideoEditing]);
         // Inside More as well.
         assert!(l.move_to(Duplicates, true, 0));
         assert_eq!(l.more(), [Duplicates, Mixes, History, Music]);
@@ -374,11 +381,11 @@ mod tests {
         l.move_to(Photos, true, 0);
         let slots = l.slots();
         let ids: Vec<i32> = slots.iter().map(|s| s.id).collect();
-        assert_eq!(ids, [0, 7, 2, 3, -1, 1, 4, 5, 6]);
-        let marker = slots[4];
-        assert_eq!((marker.more, marker.pos), (false, 4));
-        assert!(slots[5].more && slots[5].pos == 0);
-        assert!(slots[7].more && slots[7].pos == 2);
+        assert_eq!(ids, [0, 7, 2, 8, 3, -1, 1, 4, 5, 6]);
+        let marker = slots[5];
+        assert_eq!((marker.more, marker.pos), (false, 5));
+        assert!(slots[6].more && slots[6].pos == 0);
+        assert!(slots[8].more && slots[8].pos == 2);
     }
 
     #[test]
@@ -406,8 +413,8 @@ mod tests {
             more: s(&["mixes", "library", "photos"]),
         };
         let l = Layout::from_stored(&stored);
-        // Photos is in More here: Music goes to the end of the bar.
-        assert_eq!(l.main(), [Favorites, Library, VideoEditing, Music]);
+        // Photos is in More here: Music goes to the end of the bar. Tags goes after Favorites.
+        assert_eq!(l.main(), [Favorites, Tags, Library, VideoEditing, Music]);
         assert_eq!(l.more(), [Mixes, Photos, History, Duplicates]);
         assert_eq!(l.main().len() + l.more().len(), NavId::ALL.len());
     }
@@ -420,8 +427,12 @@ mod tests {
             more: s(&["mixes", "history", "duplicates"]),
         };
         let l = Layout::from_stored(&stored);
-        assert_eq!(l.main(), [Favorites, Photos, Music, Library, VideoEditing]);
+        assert_eq!(
+            l.main(),
+            [Favorites, Tags, Photos, Music, Library, VideoEditing]
+        );
         assert_eq!(Layout::default().main()[2], Music);
+        assert_eq!(Layout::default().main()[4], Tags);
     }
 
     #[test]

@@ -64,6 +64,7 @@ mod slideshow;
 pub(crate) mod speech;
 mod tabcard;
 mod tabs;
+pub(crate) mod tags;
 pub(crate) mod tilefocus;
 mod upnext;
 mod video_layer;

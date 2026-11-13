@@ -538,6 +538,7 @@ impl App {
             Page::MusicArtist(name) => name.clone(),
             Page::Favorites => strings.get_tab_favorites().into(),
             Page::Tag(name) => format!("#{name}"),
+            Page::Tags => strings.get_tab_tags().into(),
             Page::FavoriteVideos => strings.get_tab_favorite_videos().into(),
             Page::FavoriteScenes => strings.get_tab_favorite_scenes().into(),
             Page::Folder(dir) => {
@@ -645,6 +646,7 @@ impl App {
                     Page::MusicAlbum { title, .. } => title.clone(),
                     Page::MusicArtist(name) | Page::Tag(name) => name.clone(),
                     Page::Music
+                    | Page::Tags
                     | Page::Home
                     | Page::Library
                     | Page::History

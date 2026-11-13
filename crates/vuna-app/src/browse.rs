@@ -434,7 +434,8 @@ pub fn kind_code(kind: Option<BrowseKind>) -> i32 {
         Some(BrowseKind::Mixes) => 10,
         Some(BrowseKind::VideoEdits) => 11,
         Some(BrowseKind::Music) => 12,
-        Some(BrowseKind::Tag) => 13,
+        // The tag page and the Tags page share the tag icon.
+        Some(BrowseKind::Tag) | Some(BrowseKind::Tags) => 13,
     }
 }
 

@@ -49,3 +49,5 @@ The editor's pictures and texts over the video use icons drawn by hand in the sa
 `join.svg` (the selection bar's "join" button: two clips side by side that become one) is drawn by hand in the same style and licence.
 
 `music-note.svg` and `music-note-fill.svg` (the Music page: its sidebar entry, tab and palette row, and the mark of a song without a picture) are drawn by hand in the same style and licence: a round note head with a stem and a flag, outlined (a hole in the head) and filled.
+
+`tag.svg` and `tag-fill.svg` (the Tags page and the tags the search offers: a label with a hole, outlined with a dot or filled) are drawn by hand in the same style and licence.

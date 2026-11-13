@@ -87,6 +87,9 @@ pub enum Page {
     /// The files with one tag (its shown name, without `#`): its counts per kind, the tags it
     /// shares files with, and the files, most recently tagged first.
     Tag(String),
+    /// Every tag, with its files of each kind (the sidebar's "Tags"): each opens its tag page,
+    /// and can be renamed or deleted there. Its rows are `HomeData::tag_list`.
+    Tags,
 }
 
 impl Page {
@@ -105,6 +108,7 @@ impl Page {
             Page::Search(..) => BrowseKind::Search,
             Page::Music | Page::MusicAlbum { .. } | Page::MusicArtist(_) => BrowseKind::Music,
             Page::Tag(_) => BrowseKind::Tag,
+            Page::Tags => BrowseKind::Tags,
         }
     }
 
@@ -138,6 +142,7 @@ impl Page {
             12 => Page::FavoriteScenes,
             13 => Page::VideoEdits,
             14 => Page::Music,
+            15 => Page::Tags,
             _ => Page::Home,
         }
     }
@@ -563,6 +568,8 @@ pub struct HomeData {
     pub favorite_kinds: MediaKinds,
     /// The tag page's head: its counts per kind and the tags it shares files with.
     pub tag: Option<crate::favorites::TagHead>,
+    /// The Tags page: every tag, most used first (the page sorts and filters them itself).
+    pub tag_list: Vec<vuna_library::TagOverview>,
     /// The Favorites page: how many of `page_videos` are favorites as a whole; the rest are the
     /// videos with favorite scenes (see `favorites::list_sections`). Only the first few of each
     /// are held (see [`OVERVIEW_CARDS`]).
@@ -878,6 +885,7 @@ impl HomeData {
         let mut partial = None;
         let mut favorite_kinds = MediaKinds::NONE;
         let mut tag = None;
+        let mut tag_list = Vec::new();
         let mut favorites_whole = None;
         let mut favorites_counts = (0, 0);
         let page_videos = match page {
@@ -930,6 +938,10 @@ impl HomeData {
                 favorite_kinds = listed.present;
                 tag = listed.head;
                 listed.entries
+            }
+            Page::Tags => {
+                tag_list = lib.tag_overview().unwrap_or_default();
+                Vec::new()
             }
             Page::Duplicates
             | Page::Mixes
@@ -1045,6 +1057,7 @@ impl HomeData {
             favorites: std::sync::Arc::new(crate::favorites::FavoritePaths::load(lib)),
             favorite_kinds,
             tag,
+            tag_list,
             favorites_whole,
             favorites_counts,
             suggested,
