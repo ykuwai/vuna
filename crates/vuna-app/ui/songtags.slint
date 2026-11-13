@@ -35,6 +35,8 @@ export global SongTags {
     out property <string> bad-number: @tr("The track number and the year are whole numbers.");
     out property <string> bad-picture: @tr("Choose a JPEG or PNG picture.");
     out property <string> picture-kind: @tr("Pictures");
+    out property <string> busy: @tr("This song's tags are being written already. Try again in a moment.");
+    out property <string> not-carried: @tr("The tags were written, but the favorite, playlists, memo and tags of the song did not follow it.");
     // "Edit info" on the play page of a song: the sheet opens for it.
     callback start();
     callback choose-cover();
@@ -66,7 +68,8 @@ component Field inherits VerticalLayout {
                     SongTags.save();
                     return accept;
                 }
-                if e.text == Key.Escape {
+                // (Not while the file is being written: the sheet waits for the answer.)
+                if e.text == Key.Escape && SongTags.state != 2 {
                     SongTags.cancel();
                     return accept;
                 }

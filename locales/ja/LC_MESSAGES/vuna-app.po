@@ -8330,3 +8330,11 @@ msgstr "キャンセル"
 msgctxt "SongTagsSheet"
 msgid "Save"
 msgstr "保存"
+
+msgctxt "SongTags"
+msgid "This song's tags are being written already. Try again in a moment."
+msgstr "この曲のタグは書き込み中です。少し待ってからもう一度お試しください。"
+
+msgctxt "SongTags"
+msgid "The tags were written, but the favorite, playlists, memo and tags of the song did not follow it."
+msgstr "タグは書き込みましたが、この曲のお気に入り・プレイリスト・メモ・タグを引き継げませんでした。"

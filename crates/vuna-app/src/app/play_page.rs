@@ -2192,7 +2192,6 @@ impl App {
                 self.sync();
                 return Ok(serde_json::json!({ "ok": true, "tag": tag.name, "count": tag.count }));
             }
-            "edit_song_tags" => return self.mcp_edit_song_tags(args),
             "back" | "forward" => {
                 if !self.showing_home {
                     return Err("a video tab is in front, not a page".into());
