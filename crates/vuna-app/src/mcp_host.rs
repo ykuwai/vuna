@@ -809,8 +809,8 @@ fn open_tags_page(host: &AppHost, args: serde_json::Value) -> Result<serde_json:
 /// The state of a play page's player with the file under the name it has now: one renamed while
 /// it plays goes on in mpv, which keeps the name it opened it by.
 fn named_now(mut state: PlayerState, tab: &Tab) -> PlayerState {
-    if let (Some(media), Some(path)) = (state.media.as_mut(), tab.path.as_ref()) {
-        media.path = path.clone();
+    if let (Some(media), Some(path)) = (state.media.as_mut(), tab.state_file()) {
+        media.path = path;
     }
     state
 }

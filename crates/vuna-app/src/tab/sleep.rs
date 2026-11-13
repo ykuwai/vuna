@@ -174,7 +174,7 @@ impl Tab {
             .enumerate()
             .map(|(i, p)| (p.clone(), tracks.added_selected == Some(i)))
             .collect();
-        self.mpv_path = Some(path);
+        self.set_mpv_path(Some(path));
         self.waking = Some(Waking {
             since: Instant::now(),
             start,

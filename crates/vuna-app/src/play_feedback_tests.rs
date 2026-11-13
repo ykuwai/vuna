@@ -145,6 +145,11 @@ fn tag_field_picks_as_notion_does() {
     answer(&st, "tri", &["Trip", "trips"], false);
     type_text(w, "s");
     key(w, Key::DownArrow);
+    assert_eq!(
+        st.get_tag_pick(),
+        0,
+        "Down waits for the answer to what is typed"
+    );
     key(w, Key::Return);
     assert_eq!(added.borrow().last().unwrap(), "trips", "what was typed");
     assert_eq!(added.borrow().len(), 4);
@@ -219,6 +224,29 @@ fn the_title_renames_the_file_in_place() {
     click(w, &marks, 600.0, 760.0);
     assert_eq!(asked.borrow().last().unwrap(), "Dawn", "a click outside");
     assert!(!st.get_renaming());
+
+    // Refused by a click outside: the field takes the keyboard back to be corrected; the line
+    // under it is no outside; the next click outside gives the edit up without asking again.
+    click(w, &marks, pencil.0, pencil.1);
+    type_text(w, "taken");
+    click(w, &marks, 600.0, 760.0);
+    assert!(st.get_renaming(), "a refused name stays");
+    assert_eq!(asked.borrow().len(), 4);
+    type_text(w, "x");
+    assert_eq!(
+        st.get_rename_text(),
+        "takenx",
+        "the field has the keyboard again"
+    );
+    assert_eq!(st.get_rename_error(), "", "typing clears the reason");
+    st.set_rename_error("That name is taken".into());
+    tick(16);
+    // The reason's line, under the field.
+    click(w, &marks, 60.0, pencil.1 + 30.0);
+    assert!(st.get_renaming(), "the line under the field is not outside");
+    click(w, &marks, 600.0, 760.0);
+    assert!(!st.get_renaming(), "the second click outside gives up");
+    assert_eq!(asked.borrow().len(), 4, "without renaming");
 }
 
 fn theater_and_the_fold_headers() {

@@ -522,11 +522,11 @@ impl VunaServer {
         of the play page's title does: `name` is the new name without the extension (the file \
         keeps its extension). What plays it goes on where it was, and what the user attached to \
         it (position, favorite, memo, tags, playlists) goes with it. A file is never replaced: \
-        an error for a taken name, an empty one, `/` or `:`, or a read-only file. Answers with \
-        the new path.",
+        an error for a taken name, an empty one, a leading `.`, `/` or `:`, or a locked file. \
+        `path` must be absolute. Answers with the new path.",
         annotations(
             destructive_hint = false,
-            idempotent_hint = true,
+            idempotent_hint = false,
             open_world_hint = false
         )
     )]

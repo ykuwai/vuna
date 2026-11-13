@@ -8522,8 +8522,8 @@ msgid "Theater mode"
 msgstr "シアターモード"
 
 msgctxt "PlayState"
-msgid "This file is read-only: its name cannot be changed"
-msgstr "このファイルは読み取り専用のため、名前を変更できません"
+msgid "This file is locked: its name cannot be changed"
+msgstr "このファイルはロックされているため、名前を変更できません"
 
 msgctxt "PlayTitle"
 msgid "Rename the file"
