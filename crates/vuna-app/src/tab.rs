@@ -817,10 +817,13 @@ impl Tab {
 
     fn ensure_thumbnailer(&mut self, ui: &slint::Weak<AppWindow>) {
         let overlay = self.thumbs_to_overlay;
-        // The overlay's file by the name it has now (a rename keeps the player on the file, not
-        // on its old name).
+        // The overlay's file as mpv opened it, or by the name it has now when it was renamed
+        // since (the player goes on with the file, its old name is gone).
         let Some(path) = (if overlay {
-            self.path.clone().or_else(|| self.mpv_path.clone())
+            self.mpv_path
+                .clone()
+                .filter(|p| p.exists())
+                .or_else(|| self.path.clone())
         } else {
             self.state.media.as_ref().map(|m| m.path.clone())
         }) else {
