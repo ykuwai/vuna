@@ -425,6 +425,7 @@ impl App {
     /// In every sync: the player's state, the end of a song, the folder that came for a song
     /// opened by itself, and a video that started.
     pub(super) fn music_sync(&mut self) {
+        self.song_tags_sync();
         let video_playing = self.video_playing();
         let started = video_started(self.music.video_was_playing, video_playing);
         self.music.video_was_playing = video_playing;

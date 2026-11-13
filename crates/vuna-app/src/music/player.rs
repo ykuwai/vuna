@@ -75,6 +75,8 @@ pub struct MusicPlayer {
     pub hunt: RefCell<super::hunt::Hunt>,
     /// The small covers of the songs listed on the play page.
     pub row_covers: RefCell<super::rowcovers::RowCovers>,
+    /// The sheet that edits a song's tags (情報を編集).
+    pub tag_sheet: crate::app::song_tags::TagSheet,
 }
 
 impl MusicPlayer {

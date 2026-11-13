@@ -105,7 +105,7 @@ pub(crate) struct PlayPage {
     song_chip: usize,
     song_base: Option<(Vec<PathBuf>, String)>,
     /// The blurred cover behind a song's artwork, and what it was made from.
-    backdrop: Option<(PathBuf, slint::Image)>,
+    pub(super) backdrop: Option<(PathBuf, slint::Image)>,
     /// The header facts of the photo on show, the photo they were asked for, and what a worker
     /// read.
     exif: Option<(PathBuf, PhotoExif)>,

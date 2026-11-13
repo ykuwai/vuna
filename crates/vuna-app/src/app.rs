@@ -61,6 +61,7 @@ mod shortcuts;
 mod sibling_thumbs;
 mod sleep;
 mod slideshow;
+pub(crate) mod song_tags;
 pub(crate) mod speech;
 mod tabcard;
 mod tabs;

@@ -130,6 +130,20 @@ pub fn sync(app: &App) {
     } else {
         String::new()
     };
+    // The stage's clock, as a video's: "1:05 / 3:41" and "-2:36 / 3:41", a string per
+    // character (a cell of one width per digit). Made again only when the text changes.
+    let shown_total = if known && current { duration } else { 0.0 };
+    let played = format!("{} / {}", Clock(position), Clock(shown_total));
+    if bar.get_time_text().as_str() != played {
+        let left = format!(
+            "-{} / {}",
+            Clock((shown_total - position).max(0.0)),
+            Clock(shown_total)
+        );
+        bar.set_time_chars(chars(&played));
+        bar.set_time_chars_left(chars(&left));
+        bar.set_time_text(played.into());
+    }
     set_text(&bar.get_total(), total, |t| bar.set_total(t));
     let volume = st.volume as f32;
     if current && bar.get_volume() != volume {
@@ -195,6 +209,15 @@ pub fn sync(app: &App) {
     if bar.get_speed_open() && !tab.audio.as_ref().is_some_and(|t| t.spoken) {
         bar.set_speed_open(false);
     }
+}
+
+/// One string per character of `text`.
+fn chars(text: &str) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from(
+        text.chars()
+            .map(|c| SharedString::from(c.to_string()))
+            .collect::<Vec<_>>(),
+    ))
 }
 
 fn set_text(now: &SharedString, want: String, set: impl FnOnce(SharedString)) {

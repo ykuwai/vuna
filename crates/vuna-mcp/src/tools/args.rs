@@ -38,6 +38,34 @@ pub(super) struct TagPageArgs {
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct EditSongTagsArgs {
+    #[schemars(description = "Absolute path of the song (an audio file) whose tags to change.")]
+    pub(super) path: String,
+    #[schemars(description = "The title. Omit to keep it, \"\" to take it away.")]
+    pub(super) title: Option<String>,
+    #[schemars(description = "The artist. Omit to keep it, \"\" to take it away.")]
+    pub(super) artist: Option<String>,
+    #[schemars(description = "The album. Omit to keep it, \"\" to take it away.")]
+    pub(super) album: Option<String>,
+    #[schemars(description = "The album artist. Omit to keep it, \"\" to take it away.")]
+    pub(super) album_artist: Option<String>,
+    #[schemars(
+        description = "The track number, a whole number from 1 (`\"3\"` or `3`). Omit to keep \
+        it, \"\" to take it away."
+    )]
+    pub(super) track: Option<serde_json::Value>,
+    #[schemars(description = "The year, e.g. `1999`. Omit to keep it, \"\" to take it away.")]
+    pub(super) year: Option<serde_json::Value>,
+    #[schemars(description = "The genre. Omit to keep it, \"\" to take it away.")]
+    pub(super) genre: Option<String>,
+    #[schemars(
+        description = "Absolute path of a JPEG or PNG picture that becomes the song's front \
+        cover. Omit to keep the cover."
+    )]
+    pub(super) cover: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 pub(super) struct NavArgs {
     #[schemars(description = "Go forward instead of back (the Forward button).")]
     pub(super) forward: Option<bool>,

@@ -16,6 +16,7 @@ slint::slint! {
         width: 400px;
         height: 300px;
         out property <length> scroll: panel.scroll;
+        out property <bool> held: panel.held;
         panel := LyricsPanel {
             width: 400px;
             height: 300px;
@@ -102,4 +103,51 @@ pub(crate) fn the_line_being_sung_is_kept_in_view() {
         button: PointerEventButton::Left,
     });
     assert_eq!(asked.get(), 5, "scrolled to {y}");
+}
+
+/// Run from `lane_drag_tests`. The wheel scrolls the lines away from the one being sung; a few
+/// seconds later the view goes back to it by itself, with no new line coming; and nothing waits
+/// once it is back.
+pub(crate) fn a_scrolled_view_goes_back_to_the_line_being_sung() {
+    let h = Harness::new().unwrap();
+    let np = h.global::<NowPlaying>();
+    let lines: Vec<SharedString> = (0..40).map(|i| format!("Line {i}").into()).collect();
+    np.set_lines(ModelRc::new(VecModel::from(lines)));
+    np.set_lyrics_kind(1);
+    np.set_current(20);
+    h.show().unwrap();
+    settle();
+    let kept = h.get_scroll();
+    assert!(kept < 0.0, "{kept}");
+    assert!(!h.get_held());
+    h.window().dispatch_event(WindowEvent::PointerScrolled {
+        position: LogicalPosition::new(200.0, 150.0),
+        delta_x: 0.0,
+        delta_y: 240.0,
+    });
+    settle();
+    let away = h.get_scroll();
+    assert!(
+        away > kept + 50.0,
+        "the wheel moved the lines: {kept} {away}"
+    );
+    assert!(h.get_held());
+    // Two seconds on, the view is where the user left it.
+    for _ in 0..80 {
+        mock_elapsed_time(Duration::from_millis(25));
+        update_timers_and_animations();
+    }
+    assert!((h.get_scroll() - away).abs() < 1.0);
+    // A few seconds more: back at the line being sung.
+    for _ in 0..120 {
+        mock_elapsed_time(Duration::from_millis(25));
+        update_timers_and_animations();
+    }
+    settle();
+    assert!(
+        (h.get_scroll() - kept).abs() < 1.0,
+        "{} {kept}",
+        h.get_scroll()
+    );
+    assert!(!h.get_held(), "the timer stopped");
 }

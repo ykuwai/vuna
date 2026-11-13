@@ -135,6 +135,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             if app.video_editing() {
                 // In the editor a click plays the result, as Space does (the edited sound).
                 app.video_edit_play_result();
+            } else if app.song_stage_front() {
+                // The stage of a song's play page: the song.
+                app.music_toggle();
             } else {
                 app.video_apply(PlayerCommand::TogglePause);
             }
@@ -471,6 +474,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     crate::music::nowplaying::wire(ui, app);
     crate::music::bar::wire(ui, app);
     crate::app::wire_play_page(ui, app);
+    crate::app::song_tags::wire(ui, app);
     crate::music::page::wire(ui, app);
     on!(app, ui.on_sort_folder, |a, i| if let Some(i) = idx(i) {
         a.set_folder_sort(i);

@@ -7622,7 +7622,7 @@ msgstr "動画、写真、音声"
 
 msgctxt "CandidateRow"
 msgid "Synced"
-msgstr "同期"
+msgstr "時間同期"
 
 msgctxt "HuntField"
 msgid "Title and artist"
@@ -7793,30 +7793,6 @@ msgid "Play"
 msgstr "再生"
 
 msgctxt "MiniPlayer"
-msgid "Previous"
-msgstr "前へ"
-
-msgctxt "MusicStageBar"
-msgid "Exit full screen"
-msgstr "全画面を終了"
-
-msgctxt "MusicStageBar"
-msgid "Full screen"
-msgstr "全画面"
-
-msgctxt "MusicStageBar"
-msgid "Next"
-msgstr "次へ"
-
-msgctxt "MusicStageBar"
-msgid "Pause"
-msgstr "一時停止"
-
-msgctxt "MusicStageBar"
-msgid "Play"
-msgstr "再生"
-
-msgctxt "MusicStageBar"
 msgid "Previous"
 msgstr "前へ"
 
@@ -8230,3 +8206,139 @@ msgstr[0] "動画 {} 本"
 msgctxt "PlayState"
 msgid "That cannot be a tag: a name of 1 to 64 characters"
 msgstr "タグにできません。1〜64 文字の名前にしてください"
+
+msgctxt "ControlBar"
+msgid "Previous"
+msgstr "前へ"
+
+msgctxt "ControlBar"
+msgid "Next"
+msgstr "次へ"
+
+msgctxt "MusicStage"
+msgid "Back to the artwork"
+msgstr "ジャケットに戻す"
+
+msgctxt "MusicStage"
+msgid "Show the lyrics large"
+msgstr "歌詞を大きく表示"
+
+msgctxt "CandidateRow"
+msgid "Timed to the song: the lines appear one by one as it plays"
+msgstr "時間同期の歌詞です。曲の再生に合わせて一行ずつ表示されます"
+
+msgctxt "LyricsPanel"
+msgid "Small"
+msgstr "小"
+
+msgctxt "LyricsPanel"
+msgid "Medium"
+msgstr "中"
+
+msgctxt "LyricsPanel"
+msgid "Large"
+msgstr "大"
+
+msgctxt "LyricsPanel"
+msgid "Text size of the lyrics"
+msgstr "歌詞の文字の大きさ"
+
+msgctxt "LyricsPanel"
+msgid "Show large"
+msgstr "大きく表示"
+
+msgctxt "LyricsPanel"
+msgid "Show the lyrics large on the player, the artwork at the left"
+msgstr "プレーヤーに歌詞を大きく表示します（ジャケットは左に寄せます）"
+
+msgctxt "Actions"
+msgid "Edit info"
+msgstr "情報を編集"
+
+msgctxt "SongTags"
+msgid "The song's info was saved"
+msgstr "曲の情報を保存しました"
+
+msgctxt "SongTags"
+msgid "The tags could not be written into the file."
+msgstr "ファイルにタグを書き込めませんでした。"
+
+msgctxt "SongTags"
+msgid "The tags of this file could not be read."
+msgstr "このファイルのタグを読み込めませんでした。"
+
+msgctxt "SongTags"
+msgid "The track number and the year are whole numbers."
+msgstr "トラック番号と年は数字で入力してください。"
+
+msgctxt "SongTags"
+msgid "Choose a JPEG or PNG picture."
+msgstr "JPEG か PNG の画像を選んでください。"
+
+msgctxt "SongTags"
+msgid "Pictures"
+msgstr "画像"
+
+msgctxt "SongTagsSheet"
+msgid "Edit info"
+msgstr "情報を編集"
+
+msgctxt "SongTagsSheet"
+msgid "Change cover…"
+msgstr "ジャケットを変更…"
+
+msgctxt "SongTagsSheet"
+msgid "Title"
+msgstr "タイトル"
+
+msgctxt "SongTagsSheet"
+msgid "Artist"
+msgstr "アーティスト"
+
+msgctxt "SongTagsSheet"
+msgid "Album"
+msgstr "アルバム"
+
+msgctxt "SongTagsSheet"
+msgid "Album artist"
+msgstr "アルバムアーティスト"
+
+msgctxt "SongTagsSheet"
+msgid "Track no."
+msgstr "トラック番号"
+
+msgctxt "SongTagsSheet"
+msgid "Year"
+msgstr "年"
+
+msgctxt "SongTagsSheet"
+msgid "Genre"
+msgstr "ジャンル"
+
+msgctxt "SongTagsSheet"
+msgid "Reading the file…"
+msgstr "ファイルを読み込んでいます…"
+
+msgctxt "SongTagsSheet"
+msgid "Writing the tags into the file…"
+msgstr "ファイルにタグを書き込んでいます…"
+
+msgctxt "SongTagsSheet"
+msgid "The tags are written into the file itself. Favorites, tags and memos stay with the song."
+msgstr "タグはファイル自体に書き込まれます。お気に入り・タグ・メモはこの曲に残ります。"
+
+msgctxt "SongTagsSheet"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "SongTagsSheet"
+msgid "Save"
+msgstr "保存"
+
+msgctxt "SongTags"
+msgid "This song's tags are being written already. Try again in a moment."
+msgstr "この曲のタグは書き込み中です。少し待ってからもう一度お試しください。"
+
+msgctxt "SongTags"
+msgid "The tags were written, but the favorite, playlists, memo and tags of the song did not follow it."
+msgstr "タグは書き込みましたが、この曲のお気に入り・プレイリスト・メモ・タグを引き継げませんでした。"

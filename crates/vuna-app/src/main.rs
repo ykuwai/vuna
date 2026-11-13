@@ -312,6 +312,11 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Some(library) = shared.library.clone() {
         // From then on, songs the file watcher sees come and go in them follow.
         music::live::follow(library.clone());
+        // A tag edit a crash cut short is finished (see `app::song_tags`).
+        let journal = library.clone();
+        spawn::named("vuna-song-tags-journal", move || {
+            app::song_tags::finish_journal(journal);
+        });
         slint::Timer::single_shot(
             app::duplicates::FIRST_SCAN_AFTER + std::time::Duration::from_secs(4),
             move || music::scan::request(library),

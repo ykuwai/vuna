@@ -177,8 +177,15 @@ impl App {
         };
         ui.set_fullscreen(fullscreen);
         ui.set_is_maximized(ui.window().is_maximized());
+        // The play page of a song has a video's bar, shown and put away as a video's is: it
+        // stays up while the song is paused or the pointer is on it.
+        let song = self.song_stage_front();
         // A photo is never paused: its controls go after a moment like a playing video's.
-        let paused = self.video_state().paused && !self.viewer_front();
+        let paused = if song {
+            !self.music_playing()
+        } else {
+            self.video_state().paused && !self.viewer_front()
+        };
         let timeout = if self.pip_active() {
             super::pip::PIP_CONTROLS_TIMEOUT
         } else {
@@ -191,7 +198,7 @@ impl App {
         let level = self.prefs.borrow().key_feedback;
         let paused_shows =
             paused && feedback_allowed(level, fullscreen, self.last_input, Feedback::Bar);
-        let visible = (self.has_media() || self.overlay_exists())
+        let visible = (self.has_media() || self.overlay_exists() || song)
             && (paused_shows
                 || ui.get_pointer_over_controls()
                 || ui.get_scrubbing()
