@@ -1123,6 +1123,7 @@ impl App {
     pub fn shutdown(&mut self) {
         self.flush_audio();
         self.cast_shutdown();
+        self.play_flush_memo();
         self.save_position(true);
         self.video_edit_stop();
     }

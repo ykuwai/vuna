@@ -367,5 +367,13 @@ fn the_sidebar_opens_over_the_play_page() {
         "a row of the sidebar was reached"
     );
     assert!(!ui.get_play_drawer_open(), "picking an item closes it");
+    // Another item on the page (autoplay, N, the media keys) closes it too.
+    ui.invoke_toggle_rail();
+    tick(32);
+    assert!(ui.get_play_drawer_open());
+    ui.global::<crate::PlayState>()
+        .set_title("The next one".into());
+    tick(32);
+    assert!(!ui.get_play_drawer_open(), "the next item closes it");
     ui.hide().unwrap();
 }

@@ -53,24 +53,31 @@ impl App {
                 return;
             }
             // The time played, for the play count: how far the position went on from one tick
-            // to the next while playing. A seek (a step of more than a few seconds, or back) adds
-            // nothing, and a player held up by a busy machine adds only what it really played.
+            // to the next while playing, up to what the time passed allows at the speed playing
+            // (ticks come late when the app is throttled in the background). A step back, or one
+            // further than that, is a seek and adds nothing; a player held up by a busy machine
+            // adds only what it really played.
             let playing = !tab.state.paused && !tab.state.eof && tab.state.position > 0.0;
             let position = tab.state.position;
-            if playing && let Some(last) = tab.played_from {
+            let now = Instant::now();
+            if playing && let Some((last, at)) = tab.played_from {
                 let step = position - last;
-                if step > 0.0 && step <= PLAYED_STEP_MOST {
+                let most = now.duration_since(at).as_secs_f64() * tab.state.speed.max(0.25)
+                    + PLAYED_STEP_SLACK;
+                if step > 0.0 && step <= most {
                     tab.played += step;
                 }
             }
-            tab.played_from = playing.then_some(position);
+            tab.played_from = playing.then_some((position, now));
             let st = &tab.state;
-            let Some(duration) = st.media.as_ref().and_then(|m| m.duration) else {
-                return;
-            };
+            let duration = st.media.as_ref().and_then(|m| m.duration);
             // A play is counted once per viewing, and saved at once when it comes to count.
             let count = !tab.session_started
-                && vuna_core::watched::play_counts(tab.played, st.position, Some(duration), st.eof);
+                && vuna_core::watched::play_counts(tab.played, st.position, duration, st.eof);
+            // A file whose length is not known has its play counted, nothing else saved.
+            if duration.is_none() && !count {
+                return;
+            }
             let due = force
                 || count
                 || (!st.paused && tab.last_saved.elapsed() >= SAVE_EVERY)
@@ -78,11 +85,14 @@ impl App {
             if !due || st.position <= 0.0 {
                 return;
             }
-            let position = if st.eof { duration } else { st.position };
-            match lib.save_position(&id, position, Some(duration), count) {
+            let position = match duration {
+                Some(d) if st.eof => d,
+                _ => st.position,
+            };
+            match lib.save_position(&id, position, duration, count) {
                 Ok(()) => {
                     if !tab.in_history
-                        && vuna_core::watched::counts(position, Some(duration), st.eof)
+                        && vuna_core::watched::counts(position, duration, st.eof)
                         && let Some(media) = st.media.as_ref()
                     {
                         // A song enters the history as audio, which the video pages never list.
@@ -92,10 +102,10 @@ impl App {
                                 &id,
                                 &media.path,
                                 &media.title,
-                                Some(duration),
+                                duration,
                             )
                         } else {
-                            lib.record_open(&id, &media.path, &media.title, Some(duration))
+                            lib.record_open(&id, &media.path, &media.title, duration)
                         };
                         match recorded {
                             Ok(()) => tab.in_history = true,
@@ -112,7 +122,13 @@ impl App {
                     tab.last_saved = Instant::now();
                     tab.saved_while_paused = st.paused;
                 }
-                Err(e) => tracing::warn!("save_position: {e}"),
+                Err(e) => {
+                    tracing::warn!("save_position: {e}");
+                    // Not asked again every tick: this viewing's play is given up.
+                    if count {
+                        tab.session_started = true;
+                    }
+                }
             }
         });
         // The play page shows the new count.
@@ -509,9 +525,10 @@ fn keeps_position(kind: HostKind, audio: bool) -> bool {
     !audio || kind == HostKind::Music
 }
 
-/// The most one tick (100 ms, more on a busy machine) adds to the time played, in seconds of the
-/// file: more is a seek (the arrow keys step 5 s).
-const PLAYED_STEP_MOST: f64 = 3.0;
+/// How much further than the time passed (at the speed playing) the position may go from one
+/// tick to the next and still be playing, in seconds of the file: more is a seek (the arrow keys
+/// step 5 s).
+const PLAYED_STEP_SLACK: f64 = 1.0;
 
 #[cfg(test)]
 mod tests {
