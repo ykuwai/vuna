@@ -12,17 +12,26 @@ slint::slint! {
         height: 40px;
         in-out property <string> text <=> input.text;
         in property <bool> read-only;
+        in property <bool> number;
         out property <int> cursor: input.cursor-position-byte-offset;
         out property <int> anchor: input.anchor-position-byte-offset;
         out property <string> preedit: input.preedit-text;
+        out property <bool> scope-focused: scope.has-focus;
         out property <int> edits;
         public function select(anchor: int, focus: int) {
             input.focus();
             input.set-selection-offsets(anchor, focus);
         }
+        // The keyboard on a FocusScope while the TextInput keeps a selection.
+        public function select-unfocused(anchor: int, focus: int) {
+            scope.focus();
+            input.set-selection-offsets(anchor, focus);
+        }
+        scope := FocusScope {}
         input := TextInput {
             single-line: true;
             read-only: root.read-only;
+            input-type: root.number ? InputType.number : InputType.text;
             edited => {
                 root.edits += 1;
             }
@@ -136,4 +145,48 @@ fn an_empty_preedit_or_a_read_only_input_keeps_the_selection() {
     ui.invoke_select(0, 2);
     preedit(&ui, "k");
     assert_eq!(ui.get_text(), "abc");
+}
+
+#[test]
+fn a_multi_byte_selection_is_replaced_whole() {
+    let ui = harness("日本語");
+    ui.invoke_select(0, "日本".len() as i32);
+    preedit(&ui, "e");
+    assert_eq!(ui.get_text(), "語");
+    assert_eq!((ui.get_cursor(), ui.get_anchor()), (0, 0));
+    commit(&ui, "英");
+    assert_eq!(ui.get_text(), "英語");
+    assert_eq!(ui.get_cursor(), "英".len() as i32);
+}
+
+#[test]
+fn a_number_field_keeps_its_selection_until_a_commit_it_accepts() {
+    // A number field refuses kana and full-width digits on commit: deleting the selection when
+    // the composition starts would only empty it.
+    let ui = harness("120");
+    ui.set_number(true);
+    ui.invoke_select(0, 3);
+    preedit(&ui, "あ");
+    assert_eq!(ui.get_text(), "120");
+    assert_eq!(ui.get_edits(), 0);
+    commit(&ui, "あ");
+    assert_eq!(ui.get_text(), "120");
+    assert_eq!(ui.get_edits(), 0);
+    // A commit the field accepts still replaces the selection, as it always did.
+    ui.invoke_select(0, 3);
+    preedit(&ui, "5");
+    commit(&ui, "5");
+    assert_eq!(ui.get_text(), "5");
+}
+
+#[test]
+fn a_composition_with_the_keyboard_elsewhere_leaves_the_text_input_alone() {
+    let ui = harness("abc");
+    ui.invoke_select_unfocused(0, 3);
+    assert!(ui.get_scope_focused());
+    preedit(&ui, "k");
+    assert_eq!(ui.get_text(), "abc");
+    assert_eq!((ui.get_anchor(), ui.get_cursor()), (0, 3));
+    assert_eq!(ui.get_preedit(), "");
+    assert_eq!(ui.get_edits(), 0);
 }
