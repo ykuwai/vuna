@@ -188,3 +188,139 @@ fn synced_id3_lyrics(id3: &lofty::id3::v2::Id3v2Tag) -> Option<String> {
             Some(lrc::to_lrc(&lines))
         })
 }
+
+/// What an edit of a song's tags changes. A field left `None` stays as it is; a blank text (or
+/// `Some(None)` for a number) takes the field away, from every tag of the file, so an older tag
+/// (an MP3's ID3v1) cannot bring it back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TagEdit {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub track_no: Option<Option<u32>>,
+    pub year: Option<Option<u32>>,
+    pub genre: Option<String>,
+    /// A new front cover (JPEG or PNG): it replaces the front cover the file has.
+    pub cover: Option<Picture>,
+}
+
+impl TagEdit {
+    /// Nothing would change.
+    pub fn is_empty(&self) -> bool {
+        *self == TagEdit::default()
+    }
+}
+
+/// Writes `edit` into the tags of the audio file at `path`, keeping everything else the tags
+/// hold (lyrics, other pictures, fields vuna does not show). The file is replaced whole or not
+/// at all: the tags are written into a copy beside it (a hidden `.tmp` name, which the folder
+/// watcher takes for a file in progress), which is synced and renamed over it. Blocking I/O:
+/// never call it on the UI thread.
+pub fn write(path: &Path, edit: &TagEdit) -> Result<()> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::Tags("not a file".to_owned()))?;
+    let tmp = path.with_file_name(format!(".{}.vuna-tags.tmp", name.to_string_lossy()));
+    let result = write_copy(path, &tmp, edit).and_then(|()| Ok(std::fs::rename(&tmp, path)?));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn write_copy(path: &Path, tmp: &Path, edit: &TagEdit) -> Result<()> {
+    use std::io::Seek as _;
+    std::fs::copy(path, tmp)?;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(tmp)?;
+    let mut tagged = Probe::new(std::io::BufReader::new(&mut file))
+        .options(options())
+        .guess_file_type()?
+        .read()
+        .map_err(|e| Error::Tags(e.to_string()))?;
+    apply(&mut tagged, edit);
+    file.rewind()?;
+    tagged
+        .save_to(&mut file, lofty::config::WriteOptions::default())
+        .map_err(|e| Error::Tags(e.to_string()))?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// Puts `edit` into the tags of `file`: a value goes into the main tag (made when the file has
+/// none) and into the other tags that already hold that field; a blank goes from all of them.
+fn apply(file: &mut TaggedFile, edit: &TagEdit) {
+    let primary = file.primary_tag_type();
+    if file.tag(primary).is_none() {
+        file.insert_tag(Tag::new(primary));
+    }
+    let types: Vec<_> = file.tags().iter().map(Tag::tag_type).collect();
+    for ty in types {
+        let Some(tag) = file.tag_mut(ty) else {
+            continue;
+        };
+        let main = ty == primary;
+        text_field(tag, main, edit.title.as_deref(), ItemKey::TrackTitle);
+        text_field(tag, main, edit.artist.as_deref(), ItemKey::TrackArtist);
+        text_field(tag, main, edit.album.as_deref(), ItemKey::AlbumTitle);
+        text_field(
+            tag,
+            main,
+            edit.album_artist.as_deref(),
+            ItemKey::AlbumArtist,
+        );
+        text_field(tag, main, edit.genre.as_deref(), ItemKey::Genre);
+        if let Some(n) = edit.track_no {
+            match n.filter(|n| *n > 0) {
+                Some(n) if main || tag.track().is_some() => tag.set_track(n),
+                Some(_) => {}
+                None => tag.remove_track(),
+            }
+        }
+        if let Some(y) = edit.year {
+            match y.filter(|y| *y > 0) {
+                Some(y) if main || tag.year().is_some() => tag.set_year(y),
+                Some(_) => {}
+                None => tag.remove_year(),
+            }
+        }
+        if let Some(cover) = &edit.cover
+            && main
+        {
+            // The picture shown as the cover goes: the front cover, else the first picture
+            // (what `read` takes; ffmpeg marks an attached picture "other").
+            let fronts = tag
+                .pictures()
+                .iter()
+                .any(|p| p.pic_type() == PictureType::CoverFront);
+            if fronts {
+                tag.remove_picture_type(PictureType::CoverFront);
+            } else if !tag.pictures().is_empty() {
+                tag.remove_picture(0);
+            }
+            tag.push_picture(lofty::picture::Picture::new_unchecked(
+                PictureType::CoverFront,
+                Some(lofty::picture::MimeType::from_str(&cover.mime)),
+                None,
+                cover.data.clone(),
+            ));
+        }
+    }
+}
+
+/// One text field of `tag`: set (in the main tag, or where the tag has it already), or taken
+/// away when blank.
+fn text_field(tag: &mut Tag, main: bool, value: Option<&str>, key: ItemKey) {
+    let Some(value) = value else {
+        return;
+    };
+    let value = value.trim();
+    if value.is_empty() {
+        tag.remove_key(&key);
+    } else if main || tag.get_string(&key).is_some() {
+        tag.insert_text(key, value.to_owned());
+    }
+}

@@ -475,6 +475,7 @@ async fn tools_over_mcp() {
         "navigate_back",
         "mini_player_toggle",
         "open_tag_page",
+        "edit_song_tags",
         "make_subtitles",
         "cancel_subtitles",
         "subtitles_status",

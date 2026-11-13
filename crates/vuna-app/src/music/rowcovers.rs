@@ -31,6 +31,12 @@ impl RowCovers {
         self.shown.get(path).cloned().flatten()
     }
 
+    /// The song at `path` changed (a new cover written into it): its cover is made again.
+    pub fn forget(&mut self, path: &Path) {
+        self.shown.remove(path);
+        self.asked.remove(path);
+    }
+
     /// Takes what the worker made. True when anything came.
     pub fn take(&mut self) -> bool {
         let made = std::mem::take(&mut *self.inbox.locked());

@@ -22,6 +22,8 @@ export component SeekBar inherits Rectangle {
     in property <image> thumbnail;
     in property <bool> thumbnail-ready;
     in property <float> thumbnail-aspect: 16 / 9;
+    // The preview's ground while there is no picture.
+    in property <brush> blank: Theme.video;
 
     // "0:34 · Middle part" for a position 0..1
     pure callback describe(float) -> string;
@@ -229,7 +231,9 @@ export component SeekBar inherits Rectangle {
         property <length> th: min(240px / root.thumbnail-aspect, 135px);
         property <length> pw: self.th * root.thumbnail-aspect;
         // The box is at least as wide as the time pill under the picture.
-        property <length> tw: max(self.pw, label.preferred-width + 20px);
+        // The text under it (a long lyric line) is cut to the bar's width, at most 420px.
+        property <length> lw: min(label.preferred-width, min(420px, root.width) - 20px);
+        property <length> tw: max(self.pw, self.lw + 20px);
         visible: self.opacity > 0;
         // A bar this narrow (the small picture in picture window) has no room for a picture
         // that is half of its width.
@@ -247,7 +251,7 @@ export component SeekBar inherits Rectangle {
             height: parent.th;
             border-radius: Theme.radius-control;
             clip: true;
-            background: Theme.video;
+            background: root.blank;
             // White frame, like YouTube: a dark frame looks too heavy over video.
             border-width: 2px;
             border-color: Theme.over-fg;
@@ -265,15 +269,18 @@ export component SeekBar inherits Rectangle {
         Rectangle {
             y: parent.th + 8px;
             x: (parent.width - self.width) / 2;
-            width: label.preferred-width + 20px;
+            width: parent.lw + 20px;
             height: 24px;
             border-radius: self.height / 2;
             background: Theme.pill;
             label := Text {
+                width: parent.width - 20px;
                 text: root.describe(root.at);
                 color: Theme.over-fg;
                 font-size: Theme.font-small;
                 vertical-alignment: center;
+                horizontal-alignment: center;
+                overflow: elide;
             }
         }
     }

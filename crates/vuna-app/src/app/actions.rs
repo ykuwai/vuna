@@ -26,7 +26,12 @@ impl App {
     pub fn flash_pause_toggle(&self) {
         let ui = self.ui();
         let icons = ui.global::<Icons>();
-        let was_paused = self.video_state().paused || self.video_state().eof;
+        // The play page of a song: the song's play/pause (a click on its stage).
+        let was_paused = if self.song_stage_front() {
+            !self.music_playing()
+        } else {
+            self.video_state().paused || self.video_state().eof
+        };
         self.flash(
             if was_paused {
                 icons.get_play()
@@ -35,6 +40,11 @@ impl App {
             },
             "",
         );
+    }
+
+    /// The play page of a song is what a click on the player acts on (no video in front).
+    pub fn song_stage_front(&self) -> bool {
+        self.music_page_open() && !self.has_media() && !self.overlay_exists()
     }
 
     /// `k` / Space: play or pause, with the bezel icon.

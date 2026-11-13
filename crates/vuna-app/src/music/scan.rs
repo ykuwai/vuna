@@ -550,6 +550,41 @@ pub fn scan_files(
     (stats, written, changing)
 }
 
+/// Reads the song at `path` again at once, whatever its row says and while music plays: vuna
+/// has just written its tags (`app::song_tags`). What listening to it found (music or speech)
+/// stays with it, as the sound did not change. Returns the new row, or `None` when the file
+/// cannot be read or the row not written. Blocking: a worker thread.
+pub fn rescan_file(lib: &Library, path: &Path) -> Option<AudioEntry> {
+    let meta = std::fs::metadata(path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)?;
+    let file = Found {
+        path: path.to_path_buf(),
+        size: meta.len(),
+        mtime_ns: vuna_library::mtime_ns(&meta),
+    };
+    let mut entry = read_file(
+        &file,
+        super::covers::dir().as_deref(),
+        vuna_audio::tags::read,
+    )?;
+    let heard = lib
+        .audio_of(&entry.meta.media)
+        .ok()
+        .flatten()
+        .filter(|before| matches!(before.meta.content, Some(1 | 2)));
+    if let Some(before) = heard {
+        entry.meta.content = before.meta.content;
+        entry.meta.spoken = before.meta.spoken;
+    }
+    if let Err(e) = lib.upsert_audio_scans(std::slice::from_ref(&entry)) {
+        tracing::warn!("the scan of {} was not written: {e}", path.display());
+        return None;
+    }
+    bump_generation();
+    Some(entry)
+}
+
 /// The row for one file, its cover saved to `covers` on the way. `None` when the file cannot
 /// be read at all (it has no fingerprint). A tag reader that panics gives a row without tags.
 fn read_file(
