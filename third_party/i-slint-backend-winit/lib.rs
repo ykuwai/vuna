@@ -32,6 +32,9 @@ mod clipboard;
 mod drag_resize_window;
 // vuna patch: see VUNA_PATCH.md.
 pub use drag_resize_window::set_resize_edges_suspended;
+// vuna patch: see VUNA_PATCH.md and ime.rs.
+mod ime;
+pub use ime::{dispatch_ime_commit, dispatch_ime_preedit};
 
 // vuna patch: see VUNA_PATCH.md. While set, the backend does not install its own default menu
 // bar on macOS, so an application menu made elsewhere (directly with muda) stays in place.

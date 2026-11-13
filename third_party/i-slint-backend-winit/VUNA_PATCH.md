@@ -21,3 +21,13 @@ the window is activated. vuna builds its menu bar directly with `muda` (it has t
 last window), so it switches that default off. Nothing changes on other systems. Drop it when the
 backend lets an application opt out of the default menu bar at run time through
 `BackendSelector`.
+
+A fourth change, in the new `ime.rs` (exported from `lib.rs` as `dispatch_ime_preedit` and
+`dispatch_ime_commit`, called from the `Ime::Preedit` and `Ime::Commit` arms of
+`winitwindowadapter.rs`): an input method composition that starts while the focused `TextInput`
+has a selection replaces that selection at once, as native text fields do on macOS, Windows and
+Linux. The core shows the pre-edit at the cursor and deleted the selection only on commit, so text
+selected and then typed over in Japanese stayed on screen beside the pre-edit until Enter. The
+first non-empty pre-edit now carries a `replacement_range` covering the selection, which the core
+deletes before showing the pre-edit; later updates, an empty pre-edit and a cancel delete nothing.
+The commit is delivered as before. Drop it when Slint replaces the selection itself.

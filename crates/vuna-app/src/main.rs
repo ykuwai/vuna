@@ -27,6 +27,8 @@ mod file_manager;
 mod folder;
 mod framefile;
 mod home;
+#[cfg(test)]
+mod ime_tests;
 mod instance;
 mod keymap;
 mod keys;
