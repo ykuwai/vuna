@@ -212,4 +212,6 @@ fn drags_on_the_boxes_and_bars() {
     crate::lyrics_tests::a_scrolled_view_goes_back_to_the_line_being_sung();
     crate::play_edit_tests::the_play_pages_editors_and_column();
     crate::tags_page_tests::the_tags_page_renames_and_deletes_through_its_menu();
+    crate::home_ui_tests::the_logo_name_lands_on_a_spring();
+    crate::home_ui_tests::the_list_headings_stay_in_view();
 }

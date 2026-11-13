@@ -10,7 +10,7 @@ import { DuplicatesPage, DupeConfirm, DupeState } from "duplicates.slint";
 import { Crumb, FolderSection, FolderTile, PhotoSlot, RecentItem } from "types.slint";
 import { Breadcrumb } from "folders.slint";
 import { FolderTools, PageTools, SelectionPane } from "detaillist.slint";
-import { GhostButton, LinkButton, OpenButton } from "pageparts.slint";
+import { GhostButton, LinkButton } from "pageparts.slint";
 import { FolderPage } from "folderpage.slint";
 import { HomePage } from "homepage.slint";
 import { LibraryPage } from "librarypage.slint";
@@ -302,10 +302,13 @@ export component StartScreen inherits Rectangle {
             // The title or the breadcrumb with the page's buttons, and a folder page's toolbar. They
             // stay at the top while the page scrolls under them; a hairline parts them from what has
             // scrolled up. Outside the Flickable, so whatever is brought into view (the keyboard's
-            // card, a picked row) is brought below them, never under them.
+            // card, a picked row) is brought below them, never under them. Home has no title and
+            // no buttons ("Open a file" is in the toolbar), so it has no head: its content starts
+            // at the top.
             page-head := Rectangle {
                 opacity: root.fade-t;
-                height: head-col.preferred-height;
+                visible: root.page != 0;
+                height: root.page == 0 ? 0px : head-col.preferred-height;
                 head-col := VerticalLayout {
                     width: parent.width;
                     padding-left: 28px;
@@ -423,7 +426,8 @@ export component StartScreen inherits Rectangle {
                                 root.save-page-folder();
                             }
                         }
-                        // Next to "Open a file", on the Photos page: what is on the clipboard.
+                        // On the Photos page: what is on the clipboard. ("Open a file" is in the
+                        // toolbar, beside the settings.)
                         if root.page == 5 && root.library-photos: RoundIconButton {
                             focusable: true;
                             size: 40px;
@@ -434,12 +438,6 @@ export component StartScreen inherits Rectangle {
                             tip: @tr("Opens the picture or video whose path is on the clipboard, or shows the picture that is on it");
                             clicked => {
                                 root.paste-clipboard();
-                            }
-                        }
-                        // The empty Home has its own big buttons.
-                        if !(root.page == 0 && root.recent.length == 0 && root.folders.length == 0): OpenButton {
-                            clicked => {
-                                root.open-file();
                             }
                         }
                     }
@@ -524,8 +522,8 @@ export component StartScreen inherits Rectangle {
                 page-col := VerticalLayout {
                     padding: 28px;
                     // The head above keeps its own gap; a little room here keeps the focus ring of
-                    // the first row from being cut by the edge.
-                    padding-top: Theme.gap-m;
+                    // the first row from being cut by the edge. Home has no head: room of its own.
+                    padding-top: root.page == 0 ? 24px : Theme.gap-m;
                     // Room under the last row for the bar of picked cards.
                     padding-bottom: selection-bar.up ? 96px : 28px;
                     spacing: Theme.gap-xl;

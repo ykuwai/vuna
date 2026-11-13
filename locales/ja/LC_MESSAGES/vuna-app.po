@@ -288,7 +288,7 @@ msgctxt "Strings"
 msgid "Continue from"
 msgstr "続きから"
 
-msgctxt "OpenButton"
+msgctxt "OpenFileButton"
 msgid "Open a file"
 msgstr "ファイルを開く"
 
@@ -5307,23 +5307,23 @@ msgctxt "AppSidebar"
 msgid "Show {} more"
 msgstr "さらに {} 件を表示"
 
-msgctxt "DetailList"
+msgctxt "ListHead"
 msgid "Date modified"
 msgstr "更新日時"
 
-msgctxt "DetailList"
+msgctxt "ListHead"
 msgid "Length"
 msgstr "長さ"
 
-msgctxt "DetailList"
+msgctxt "ListHead"
 msgid "Name"
 msgstr "名前"
 
-msgctxt "DetailList"
+msgctxt "ListHead"
 msgid "Size"
 msgstr "サイズ"
 
-msgctxt "DetailList"
+msgctxt "ListHead"
 msgid "Type"
 msgstr "種類"
 
@@ -5819,21 +5819,9 @@ msgctxt "EditPanel"
 msgid "Add a sound file at the playhead"
 msgstr "再生位置に音声ファイルを追加"
 
-msgctxt "FolderList"
+msgctxt "ListHead"
 msgid "Contents"
 msgstr "内容"
-
-msgctxt "FolderList"
-msgid "Length"
-msgstr "長さ"
-
-msgctxt "FolderList"
-msgid "Name"
-msgstr "名前"
-
-msgctxt "FolderList"
-msgid "Size"
-msgstr "サイズ"
 
 msgctxt "ClipTools"
 msgid "Volume of this sound"

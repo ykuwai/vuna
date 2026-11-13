@@ -198,6 +198,59 @@ component NavButton inherits Rectangle {
     }
 }
 
+// "Open a file", in the toolbar beside the settings: a calm tonal pill (the accent faded under
+// accent text), not a loud filled one. In a narrow window only its icon stays, and the tip names it.
+component OpenFileButton inherits Rectangle {
+    in property <bool> icon-only;
+    callback clicked;
+    property <string> label: @tr("Open a file");
+    height: 32px;
+    width: root.icon-only ? 40px : content.preferred-width + 30px;
+    border-radius: self.height / 2;
+    background: ta.pressed ? Theme.accent-tonal-pressed : ta.has-hover ? Theme.accent-tonal-hover : Theme.accent-tonal;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.clicked();
+    }
+    content := HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        Icon {
+            source: Icons.open-folder;
+            size: 18px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.accent-tonal-ink;
+        }
+        if !root.icon-only: Text {
+            text: root.label;
+            color: Theme.accent-tonal-ink;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+    TabStop {
+        in-titlebar: true;
+        ring-radius: root.height / 2;
+        activated => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.label;
+        key: KeyHints.open-file;
+    }
+}
+
 export component TitleBar inherits Rectangle {
     in property <string> title;
     in property <bool> maximized;
@@ -263,6 +316,7 @@ export component TitleBar inherits Rectangle {
         search.focus-input();
     }
     callback open-settings <=> gear-ta.clicked;
+    callback open-file <=> open-btn.clicked;
     // Tabs are named by id (TabItem.id).
     callback tab-activate(int);
     callback tab-close(int);
@@ -544,15 +598,21 @@ export component TitleBar inherits Rectangle {
         }
     }
 
-    // The toolbar's right end: the settings. (The queue and the same-folder list moved to the
-    // pill over the video, D-061.)
+    // The toolbar's right end: "Open a file" and the settings. (The queue and the same-folder
+    // list moved to the pill over the video, D-061.)
     tool-row := HorizontalLayout {
         visible: !root.compact;
         x: root.width - self.preferred-width - 12px - (root.vertical ? root.caption-w : 0px);
         y: root.tool-y;
         width: self.preferred-width;
         height: root.bar-h;
-        spacing: Theme.gap-xs;
+        spacing: Theme.gap-s;
+        open-btn := OpenFileButton {
+            y: (parent.height - self.height) / 2;
+            // Its words go first when the window narrows, before the search box has to.
+            // (With the tabs in the column the window buttons share the row.)
+            icon-only: root.width < 820px + (root.vertical ? 2 * root.caption-w : 0px);
+        }
         // App settings (appearance, AI assistants)
         gear-btn := Rectangle {
             width: 40px;
