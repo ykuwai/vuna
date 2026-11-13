@@ -977,6 +977,8 @@ export component SearchRow inherits Rectangle {
     // A new row of a Shuffle: how far it has come in (see ShuffleFade).
     in property <float> arrive-alpha: 1;
     in property <length> thumb-width;
+    // How the file's notes matched the search: the part of its memo, or the tag (search.rs).
+    in property <string> snippet;
     callback clicked;
     callback menu(length, length);
     // The row became the picked one: its place in the window, so the page can scroll to it.
@@ -1104,6 +1106,15 @@ export component SearchRow inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+            }
+            // One line, cut (search.rs cuts it around the match, so the words found show).
+            if root.snippet != "": Text {
+                text: root.snippet;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                font-italic: true;
+                wrap: no-wrap;
+                overflow: elide;
             }
             if root.selected && root.keyboard: HorizontalLayout {
                 alignment: start;

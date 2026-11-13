@@ -330,3 +330,89 @@ fn a_provisional_photo_keeps_its_tags_and_memo_when_resolved_and_pruned() {
         real
     );
 }
+
+#[test]
+fn notes_search_finds_memos_and_tags_of_every_kind_whatever_the_width_and_case() {
+    let (_dir, lib) = open_temp();
+    let (v, p, s, other) = (id(1), id(2), id(3), id(4));
+    lib.set_memo(
+        StoredKind::Video,
+        &v,
+        Path::new("/v/a.mp4"),
+        "0:10 the ＴＲＡＩＮ leaves\nsecond line",
+    )
+    .unwrap();
+    lib.add_tag(StoredKind::Image, &p, Path::new("/p/b.jpg"), "Trains")
+        .unwrap();
+    lib.set_memo(StoredKind::Audio, &s, Path::new("/m/c.mp3"), "ｶﾞｲﾄﾞ の 曲")
+        .unwrap();
+    lib.set_memo(StoredKind::Video, &other, Path::new("/v/d.mp4"), "nothing")
+        .unwrap();
+
+    let sorted = |mut ids: Vec<MediaId>| {
+        ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        ids
+    };
+    assert_eq!(
+        sorted(media_of(&lib.search_notes("train", ALL, 50).unwrap())),
+        sorted(vec![v.clone(), p.clone()])
+    );
+    // Full-width typed, upper case typed: the same.
+    assert_eq!(
+        media_of(&lib.search_notes("ＴＲＡＩＮＳ", ALL, 50).unwrap()),
+        [p]
+    );
+    // Half-width katakana in the memo is found by the full-width word.
+    assert_eq!(media_of(&lib.search_notes("ガイド", ALL, 50).unwrap()), [s]);
+    // Only the kinds asked for.
+    assert_eq!(
+        media_of(&lib.search_notes("train", StoredKinds::VIDEO, 50).unwrap()),
+        [v]
+    );
+    assert!(lib.search_notes("  ", ALL, 50).unwrap().is_empty());
+    assert!(lib.search_notes("absent", ALL, 50).unwrap().is_empty());
+    assert_eq!(vuna_library::note_fold("ＡＢｶﾞ"), "abガ");
+}
+
+#[test]
+fn the_overview_counts_each_tags_files_by_kind_and_knows_when_it_was_last_used() {
+    let (_dir, lib) = open_temp();
+    let (a, b, c) = (id(1), id(2), id(3));
+    lib.add_tag(StoredKind::Video, &a, Path::new("/v/a.mp4"), "travel")
+        .unwrap();
+    lib.add_tag(StoredKind::Image, &b, Path::new("/p/b.jpg"), "Travel")
+        .unwrap();
+    lib.add_tag(StoredKind::Audio, &c, Path::new("/m/c.mp3"), "travel")
+        .unwrap();
+    lib.add_tag(StoredKind::Audio, &c, Path::new("/m/c.mp3"), "music")
+        .unwrap();
+    let overview = lib.tag_overview().unwrap();
+    let rows: Vec<(String, usize, usize, usize, usize)> = overview
+        .iter()
+        .map(|o| {
+            (
+                o.tag.name.clone(),
+                o.tag.count,
+                o.counts.video,
+                o.counts.image,
+                o.counts.audio,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("travel".to_owned(), 3, 1, 1, 1),
+            ("music".to_owned(), 1, 0, 0, 1)
+        ]
+    );
+    assert!(overview.iter().all(|o| o.last_tagged >= now() - 5));
+    // Renamed onto another tag's key: one row with the files of both.
+    lib.rename_tag(overview[1].tag.id, "TRAVEL").unwrap();
+    let overview = lib.tag_overview().unwrap();
+    assert_eq!(overview.len(), 1);
+    assert_eq!(overview[0].tag.count, 3);
+    assert_eq!(overview[0].counts.total(), 3);
+    lib.delete_tag(overview[0].tag.id).unwrap();
+    assert!(lib.tag_overview().unwrap().is_empty());
+}

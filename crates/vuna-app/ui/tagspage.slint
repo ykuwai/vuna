@@ -1,0 +1,523 @@
+// The Tags page (`Page::Tags`, the page id 15 of `StartScreen`; the sidebar's "Tags"): every tag
+// the user's files have, with how many videos, photos and songs have each, sorted by use, name
+// or the last time it was put on a file, and narrowed by a filter. A tag opens its own page; its
+// ⋯ (or a right click) renames it, which merges it into a tag of the same name, or deletes it
+// from every file. The rows, the sorting and the filtering are Rust's (app/tags.rs).
+
+import { Theme, KeyFocus } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Chip, ClickArea, PillButton } from "buttons.slint";
+import { PopupSurface } from "menuparts.slint";
+import { ConfirmSheet } from "modal.slint";
+import { EditMenu } from "editmenu.slint";
+import { PaletteState } from "palette.slint";
+import { Tip } from "tip.slint";
+
+export struct TagRow {
+    id: int,
+    name: string,
+    videos: int,
+    photos: int,
+    songs: int,
+    // Files with the tag in all (those whose place is not known count here only).
+    total: int,
+}
+
+export global TagsState {
+    // The tags shown, after the filter, in the order picked.
+    in property <[TagRow]> rows;
+    // Tags in all, before the filter (0: none yet, the page explains how to add them).
+    in property <int> total;
+    in property <bool> loading;
+    // The filter's text, and the order: 0 most used, 1 by name, 2 most recently used.
+    in-out property <string> filter;
+    in-out property <int> sort;
+    // The tag being renamed in its row (-1 none), and the text typed for it.
+    in-out property <int> renaming: -1;
+    // The tag asked about before it is deleted (-1 none), with its name and files.
+    in-out property <int> confirm-id: -1;
+    in-out property <string> confirm-name;
+    in-out property <int> confirm-total;
+    // The filter or the order changed: the rows are made again.
+    callback changed;
+    callback open(string);
+    callback rename(int, string);
+    callback delete(int);
+    // The tag a rename to `text` would merge into ("" when none): said under the field.
+    pure callback merge-into(int, string) -> string;
+}
+
+// The counts of a tag: "3 videos · 2 photos · 1 song".
+component Counts inherits Text {
+    in property <TagRow> tag;
+    text: (root.tag.videos > 0 ? @tr("{} video" | "{} videos" % root.tag.videos, root.tag.videos) : "")
+        + (root.tag.videos > 0 && root.tag.photos > 0 ? " · " : "")
+        + (root.tag.photos > 0 ? @tr("{} photo" | "{} photos" % root.tag.photos, root.tag.photos) : "")
+        + ((root.tag.videos > 0 || root.tag.photos > 0) && root.tag.songs > 0 ? " · " : "")
+        + (root.tag.songs > 0 ? @tr("{} song" | "{} songs" % root.tag.songs, root.tag.songs) : "")
+        + (root.tag.videos + root.tag.photos + root.tag.songs == 0 ? @tr("No file in reach") : "");
+    color: Theme.text-muted;
+    font-size: Theme.font-label;
+    vertical-alignment: center;
+    wrap: no-wrap;
+    overflow: elide;
+}
+
+// A row of the ⋯ menu.
+component MenuRow inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> danger;
+    callback clicked <=> ta.clicked;
+    height: 34px;
+    border-radius: Theme.radius-small;
+    background: ta.has-hover ? Theme.hover-fill : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 14px;
+        spacing: Theme.gap-m;
+        Icon {
+            source: root.icon;
+            size: 16px;
+            y: (parent.height - 16px) / 2;
+            colorize: root.danger ? Theme.danger-text : Theme.text-muted;
+        }
+        Text {
+            text: root.text;
+            color: root.danger ? Theme.danger-text : Theme.text;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+        }
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.text;
+    }
+}
+
+component TagLine inherits Rectangle {
+    in property <TagRow> tag;
+    property <bool> editing: TagsState.renaming == root.tag.id;
+    // What is typed in the rename field, and the pointer on the ⋯ button.
+    property <string> typed;
+    property <bool> more-hover;
+    property <string> merge: root.editing ? TagsState.merge-into(root.tag.id, root.typed) : "";
+    height: root.editing && root.merge != "" ? 72px : 56px;
+    border-radius: Theme.radius-card;
+    background: root.editing ? Theme.well : ta.has-hover || root.more-hover ? Theme.hover-soft : transparent;
+    animate background { duration: Theme.quick; }
+
+    function begin-rename() {
+        root.typed = root.tag.name;
+        TagsState.renaming = root.tag.id;
+    }
+
+    ta := ClickArea {
+        enabled: !root.editing;
+        accessible-role: button;
+        accessible-label: "#" + root.tag.name;
+        clicked => {
+            TagsState.open(root.tag.name);
+            KeyFocus.focus();
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                menu.show();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.gap-l;
+        padding-right: Theme.gap-s;
+        spacing: Theme.gap-l;
+        Rectangle {
+            width: 36px;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.chip;
+                Icon {
+                    source: Icons.tag-outline;
+                    size: 18px;
+                    colorize: Theme.text-muted;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            if !root.editing: Text {
+                text: "#" + root.tag.name;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                font-weight: Theme.weight-medium;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+            if !root.editing: Counts {
+                tag: root.tag;
+            }
+            if root.editing: Rectangle {
+                height: 30px;
+                border-radius: Theme.radius-small;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.accent-ink;
+                FocusScope {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    capture-key-pressed(e) => {
+                        if e.text == Key.Escape {
+                            TagsState.renaming = -1;
+                            KeyFocus.focus();
+                            return accept;
+                        }
+                        reject
+                    }
+                    field := TextInput {
+                        text: root.tag.name;
+                        color: Theme.text;
+                        font-size: Theme.font-body;
+                        vertical-alignment: center;
+                        single-line: true;
+                        selection-background-color: Theme.selection;
+                        selection-foreground-color: Theme.selection-text;
+                        init => {
+                            self.focus();
+                            self.select-all();
+                        }
+                        edited => {
+                            root.typed = self.text;
+                        }
+                        accepted => {
+                            TagsState.rename(root.tag.id, self.text);
+                            TagsState.renaming = -1;
+                            KeyFocus.focus();
+                        }
+                        changed has-focus => {
+                            // Clicked away: the name stays as it was.
+                            if !self.has-focus && root.editing {
+                                TagsState.renaming = -1;
+                            }
+                        }
+                    }
+                    EditMenu {
+                        cut => {
+                            field.cut();
+                        }
+                        copy => {
+                            field.copy();
+                        }
+                        paste => {
+                            field.paste();
+                        }
+                        select-all => {
+                            field.select-all();
+                        }
+                    }
+                }
+            }
+            if root.editing && root.merge != "": Text {
+                text: @tr("Merges into “#{}”, which has the same name", root.merge);
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+        }
+        if !root.editing: Rectangle {
+            width: 36px;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: more-ta.pressed ? Theme.chip-pressed : more-ta.has-hover ? Theme.hover-strong : transparent;
+                opacity: ta.has-hover || root.more-hover ? 1 : 0.6;
+                Icon {
+                    source: Icons.more-horizontal;
+                    size: 20px;
+                    colorize: Theme.text;
+                }
+                more-ta := ClickArea {
+                    changed has-hover => {
+                        root.more-hover = self.has-hover;
+                    }
+                    accessible-role: button;
+                    accessible-label: @tr("Rename or delete this tag");
+                    clicked => {
+                        menu.show();
+                    }
+                }
+                Tip {
+                    hover: more-ta.has-hover;
+                    pressed: more-ta.pressed;
+                    text: @tr("Rename or delete this tag");
+                }
+            }
+        }
+    }
+
+    menu := PopupWindow {
+        x: root.width - 200px - Theme.gap-s;
+        y: root.height - 4px;
+        width: 200px;
+        PopupSurface {
+            width: 200px;
+            height: items.preferred-height;
+            items := VerticalLayout {
+                padding: 6px;
+                spacing: 2px;
+                MenuRow {
+                    text: @tr("Rename");
+                    icon: Icons.edit;
+                    clicked => {
+                        menu.close();
+                        root.begin-rename();
+                    }
+                }
+                MenuRow {
+                    text: @tr("Delete the tag…");
+                    icon: Icons.delete;
+                    danger: true;
+                    clicked => {
+                        menu.close();
+                        TagsState.confirm-name = root.tag.name;
+                        TagsState.confirm-total = root.tag.total;
+                        TagsState.confirm-id = root.tag.id;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The filter over the list.
+component TagFilter inherits Rectangle {
+    height: 36px;
+    border-radius: 18px;
+    background: input.has-focus ? Theme.well-hover : Theme.well;
+    Icon {
+        x: 12px;
+        source: Icons.search;
+        size: 18px;
+        colorize: Theme.icon-muted;
+    }
+    if TagsState.filter == "" && input.preedit-text == "": Text {
+        x: 38px;
+        width: parent.width - 38px - 12px;
+        height: parent.height;
+        text: @tr("Filter tags");
+        color: Theme.text-muted;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    FocusScope {
+        x: 38px;
+        width: parent.width - 38px - (TagsState.filter != "" ? 36px : 12px);
+        capture-key-pressed(e) => {
+            if PaletteState.own-key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta) {
+                PaletteState.toggle();
+                return accept;
+            }
+            if e.text == Key.Escape {
+                if TagsState.filter != "" {
+                    TagsState.filter = "";
+                    TagsState.changed();
+                } else {
+                    input.clear-focus();
+                    KeyFocus.focus();
+                }
+                return accept;
+            }
+            reject
+        }
+        input := TextInput {
+            text <=> TagsState.filter;
+            color: Theme.text;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+            single-line: true;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.selection-text;
+            edited => {
+                TagsState.changed();
+            }
+        }
+        EditMenu {
+            cut => {
+                input.cut();
+            }
+            copy => {
+                input.copy();
+            }
+            paste => {
+                input.paste();
+            }
+            select-all => {
+                input.select-all();
+            }
+        }
+    }
+    if TagsState.filter != "": Rectangle {
+        x: parent.width - self.width - 8px;
+        y: (parent.height - self.height) / 2;
+        width: 24px;
+        height: 24px;
+        border-radius: self.height / 2;
+        background: clear-ta.has-hover ? Theme.pressed : transparent;
+        Icon {
+            source: Icons.close;
+            size: 14px;
+            colorize: Theme.text;
+        }
+        clear-ta := TouchArea {
+            clicked => {
+                TagsState.filter = "";
+                TagsState.changed();
+                input.focus();
+            }
+        }
+        Tip {
+            hover: clear-ta.has-hover;
+            pressed: clear-ta.pressed;
+            text: @tr("Clear the filter");
+        }
+    }
+}
+
+export component TagsPage inherits VerticalLayout {
+    spacing: Theme.gap-l;
+    if TagsState.total > 0: HorizontalLayout {
+        spacing: Theme.gap-l;
+        alignment: space-between;
+        TagFilter {
+            min-width: 160px;
+            preferred-width: 280px;
+            max-width: 320px;
+            horizontal-stretch: 1;
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-s;
+            alignment: end;
+            Chip {
+                text: @tr("By name");
+                selected: TagsState.sort == 1;
+                focusable: true;
+                clicked => {
+                    TagsState.sort = 1;
+                    TagsState.changed();
+                }
+            }
+            Chip {
+                text: @tr("Most used");
+                selected: TagsState.sort == 0;
+                focusable: true;
+                clicked => {
+                    TagsState.sort = 0;
+                    TagsState.changed();
+                }
+            }
+            Chip {
+                text: @tr("Recent");
+                tip: @tr("The tags put on a file most recently first");
+                selected: TagsState.sort == 2;
+                focusable: true;
+                clicked => {
+                    TagsState.sort = 2;
+                    TagsState.changed();
+                }
+            }
+        }
+    }
+    if TagsState.total > 0: Text {
+        text: TagsState.filter == "" ? @tr("{} tag" | "{} tags" % TagsState.total, TagsState.total)
+            : @tr("{} of {} tags", TagsState.rows.length, TagsState.total);
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+    }
+    VerticalLayout {
+        spacing: 2px;
+        for row in TagsState.rows: TagLine {
+            tag: row;
+        }
+    }
+    if TagsState.total > 0 && TagsState.rows.length == 0: Text {
+        text: @tr("No tag matches “{}”", TagsState.filter);
+        color: Theme.text-muted;
+        font-size: Theme.font-body;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    // Nothing tagged yet: where tags come from.
+    if !TagsState.loading && TagsState.total == 0: VerticalLayout {
+        padding-top: 72px;
+        spacing: Theme.gap-l;
+        Rectangle {
+            height: 56px;
+            Icon {
+                source: Icons.tag-outline;
+                size: 56px;
+                colorize: Theme.glyph-ghost;
+            }
+        }
+        Text {
+            text: @tr("No tags yet");
+            color: Theme.text;
+            font-size: Theme.font-title;
+            font-weight: 600;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Text {
+            text: @tr("Open a video, a photo or a song, and use “Add a tag” in the description under it. Every tag you add is listed here, with its files.");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// Asked before a tag is deleted: the files keep everything but the tag.
+export component TagDeleteConfirm inherits ConfirmSheet {
+    card-width: 480px;
+    title: @tr("Delete the tag “#{}”?", TagsState.confirm-name);
+    close => {
+        TagsState.confirm-id = -1;
+        KeyFocus.focus();
+    }
+    Text {
+        text: @tr("It is taken off {} file. The file itself is not changed, moved or deleted." | "It is taken off {} files. The files themselves are not changed, moved or deleted." % TagsState.confirm-total, TagsState.confirm-total);
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end;
+        padding-top: 6px;
+        spacing: Theme.gap-l;
+        PillButton {
+            font-weight: Theme.weight-medium;
+            text: @tr("Cancel");
+            clicked => {
+                TagsState.confirm-id = -1;
+                KeyFocus.focus();
+            }
+        }
+        PillButton {
+            font-weight: Theme.weight-medium;
+            dim-disabled: true;
+            text: @tr("Delete the tag");
+            enabled: root.armed;
+            clicked => {
+                TagsState.delete(TagsState.confirm-id);
+                TagsState.confirm-id = -1;
+                KeyFocus.focus();
+            }
+        }
+    }
+}

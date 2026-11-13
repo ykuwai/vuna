@@ -87,6 +87,17 @@ pub struct TaggedFile {
     pub tagged_at: i64,
 }
 
+/// A tag as the tag list page shows it ([`Library::tag_overview`]): its files of each kind
+/// (with a known path, as [`Library::tag_kind_counts`] counts them) and when it was last put on
+/// a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagOverview {
+    pub tag: Tag,
+    pub counts: TagKindCounts,
+    /// Unix seconds: the latest time the tag was put on a file.
+    pub last_tagged: i64,
+}
+
 /// The play page's "再生 N 回 · YYYY/MM/DD 追加" facts of a file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PlayFacts {
@@ -120,6 +131,12 @@ pub fn tag_query(query: &str) -> Option<String> {
     let folded = fold_width(query);
     let rest = folded.trim_start().strip_prefix('#')?;
     tag_name(rest)
+}
+
+/// `text` as [`Library::search_notes`] compares it: widths folded as in [`tag_name`] and
+/// lowercased (spaces kept). A word is found in a memo when its [`tag_key`] is in this.
+pub fn note_fold(text: &str) -> String {
+    fold_width(text).to_lowercase()
 }
 
 impl Library {
@@ -434,6 +451,72 @@ impl Library {
                 shared: usize::try_from(row.get::<_, i64>(4)?).unwrap_or(0),
             })
         })
+    }
+
+    /// Every tag that a file has, with its files of each kind and when it was last used, most
+    /// used first, then by name (the order of [`Library::tags`]). One query for the whole list.
+    pub fn tag_overview(&self) -> Result<Vec<TagOverview>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT t.id, t.name, COUNT(*), t.created_at, MAX(f.added_at),
+                        SUM(m.kind = 0 AND k.known), SUM(m.kind = 1 AND k.known),
+                        SUM(m.kind = 2 AND k.known)
+                 FROM tag t
+                 JOIN file_tag f ON f.tag = t.id
+                 LEFT JOIN media m ON m.id = f.media
+                 LEFT JOIN (SELECT DISTINCT media, 1 AS known FROM media_path) k
+                        ON k.media = f.media
+                 GROUP BY t.id
+                 ORDER BY 3 DESC, t.norm",
+            )
+            .db()?;
+        let n = |row: &rusqlite::Row<'_>, i: usize| -> rusqlite::Result<usize> {
+            Ok(usize::try_from(row.get::<_, Option<i64>>(i)?.unwrap_or(0)).unwrap_or(0))
+        };
+        query_rows(&mut stmt, [], |row| {
+            Ok(TagOverview {
+                tag: tag_row(row)?,
+                last_tagged: row.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                counts: TagKindCounts {
+                    video: n(row, 5)?,
+                    image: n(row, 6)?,
+                    audio: n(row, 7)?,
+                },
+            })
+        })
+    }
+
+    /// Media of the given kinds whose memo contains `word`, or that have a tag whose key
+    /// contains it, most recently seen first; at most `limit`. Width and case are folded on both
+    /// sides (`ｔｒａｖｅｌ` in a memo is found by `Travel`), as tag keys are ([`tag_key`]). The
+    /// search box adds these to the files it finds by name. A blank word finds nothing.
+    pub fn search_notes(
+        &self,
+        word: &str,
+        kinds: StoredKinds,
+        limit: usize,
+    ) -> Result<Vec<KnownMedia>> {
+        let Some(key) = tag_key(word) else {
+            return Ok(Vec::new());
+        };
+        macro_rules! sql {
+            ($kinds:literal) => {
+                concat!(
+                    known_media_select!(kinds: $kinds),
+                    "
+                 WHERE EXISTS (SELECT 1 FROM memo n
+                               WHERE n.media = m.id AND vuna_folded_contains(n.text, ?1))
+                    OR EXISTS (SELECT 1 FROM file_tag f JOIN tag t ON t.id = f.tag
+                               WHERE f.media = m.id AND instr(t.norm, ?1) > 0)
+                 ORDER BY p.seq DESC, m.id
+                 LIMIT ?2"
+                )
+            };
+        }
+        let conn = self.lock();
+        let mut stmt = conn.prepare_cached(by_kinds!(kinds, sql)).db()?;
+        known_media(&mut stmt, params![key, sql_int(limit)])
     }
 
     /// The play count and the date vuna first saw `media`.

@@ -1025,8 +1025,8 @@ msgid "Add a folder to widen what can be searched."
 msgstr "フォルダを追加すると、検索の対象が広がります。"
 
 msgctxt "SearchPage"
-msgid "File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders"
-msgstr "開いたことのある動画のファイル名、タイトル、ブックマークのメモと、サイドバーのフォルダにあるすべての動画が対象です"
+msgid "File names, titles and bookmark notes of the videos you've opened, every video in your sidebar folders, and the memos and tags of your videos, photos and songs"
+msgstr "開いたことのある動画のファイル名、タイトル、ブックマークのメモ、サイドバーのフォルダにあるすべての動画、それに動画・写真・曲のメモとタグが対象です"
 
 msgctxt "Toasts"
 msgid "Add to “{}”"
@@ -8226,3 +8226,143 @@ msgstr[0] "動画 {} 本"
 msgctxt "PlayState"
 msgid "That cannot be a tag: a name of 1 to 64 characters"
 msgstr "タグにできません。1〜64 文字の名前にしてください"
+
+msgctxt "SearchPage"
+msgid "Tag “{}”"
+msgstr "タグ「{}」"
+
+msgctxt "SearchPage"
+msgid "Open the page of this tag"
+msgstr "このタグのページを開く"
+
+msgctxt "Strings"
+msgid "Tags"
+msgstr "タグ"
+
+msgctxt "AppSidebar"
+msgid "Tags"
+msgstr "タグ"
+
+msgctxt "StartScreen"
+msgid "Tags"
+msgstr "タグ"
+
+msgctxt "PaletteState"
+msgid "Go to Tags"
+msgstr "タグへ移動"
+
+msgctxt "Counts"
+msgid "{} video"
+msgid_plural "{} videos"
+msgstr[0] "動画 {} 本"
+
+msgctxt "Counts"
+msgid "{} photo"
+msgid_plural "{} photos"
+msgstr[0] "写真 {} 枚"
+
+msgctxt "Counts"
+msgid "{} song"
+msgid_plural "{} songs"
+msgstr[0] "{} 曲"
+
+msgctxt "Counts"
+msgid "No file in reach"
+msgstr "場所のわかるファイルなし"
+
+msgctxt "TagLine"
+msgid "Merges into “#{}”, which has the same name"
+msgstr "同じ名前の「#{}」にまとめます"
+
+msgctxt "TagLine"
+msgid "Rename or delete this tag"
+msgstr "名前の変更・削除"
+
+msgctxt "TagLine"
+msgid "Rename"
+msgstr "名前を変更"
+
+msgctxt "TagLine"
+msgid "Delete the tag…"
+msgstr "タグを削除…"
+
+msgctxt "TagFilter"
+msgid "Filter tags"
+msgstr "タグを絞り込む"
+
+msgctxt "TagFilter"
+msgid "Clear the filter"
+msgstr "絞り込みを解除"
+
+msgctxt "TagsPage"
+msgid "By name"
+msgstr "名前順"
+
+msgctxt "TagsPage"
+msgid "Most used"
+msgstr "よく使う順"
+
+msgctxt "TagsPage"
+msgid "Recent"
+msgstr "最近"
+
+msgctxt "TagsPage"
+msgid "The tags put on a file most recently first"
+msgstr "最近ファイルに付けたタグから並べます"
+
+msgctxt "TagsPage"
+msgid "{} tag"
+msgid_plural "{} tags"
+msgstr[0] "タグ {} 個"
+
+msgctxt "TagsPage"
+msgid "{} of {} tags"
+msgstr "{} 個（全 {} 個中）"
+
+msgctxt "TagsPage"
+msgid "No tag matches “{}”"
+msgstr "「{}」に一致するタグはありません"
+
+msgctxt "TagsPage"
+msgid "No tags yet"
+msgstr "タグはまだありません"
+
+msgctxt "TagsPage"
+msgid "Open a video, a photo or a song, and use “Add a tag” in the description under it. Every tag you add is listed here, with its files."
+msgstr "動画・写真・曲を開き、その下の説明欄にある「タグを追加」からタグを付けられます。付けたタグはファイルとともにここに並びます。"
+
+msgctxt "TagDeleteConfirm"
+msgid "Delete the tag “#{}”?"
+msgstr "タグ「#{}」を削除しますか？"
+
+msgctxt "TagDeleteConfirm"
+msgid "It is taken off {} file. The file itself is not changed, moved or deleted."
+msgid_plural "It is taken off {} files. The files themselves are not changed, moved or deleted."
+msgstr[0] "{} 個のファイルからこのタグを外します。ファイル自体は変更・移動・削除されません。"
+
+msgctxt "TagDeleteConfirm"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "TagDeleteConfirm"
+msgid "Delete the tag"
+msgstr "タグを削除"
+
+msgctxt "SuggestPopup"
+msgid "{} video"
+msgid_plural "{} videos"
+msgstr[0] "動画 {} 本"
+
+msgctxt "SuggestPopup"
+msgid "{} photo"
+msgid_plural "{} photos"
+msgstr[0] "写真 {} 枚"
+
+msgctxt "SuggestPopup"
+msgid "{} song"
+msgid_plural "{} songs"
+msgstr[0] "{} 曲"
+
+msgctxt "SuggestPopup"
+msgid "No tags match “{}”"
+msgstr "「{}」に一致するタグはありません"
