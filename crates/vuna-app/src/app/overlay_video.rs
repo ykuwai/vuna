@@ -398,6 +398,10 @@ impl App {
         // A mini player's video put away paused comes back paused.
         let paused = self.take_play_paused(&path);
         self.start_open_in(Slot::Overlay, &path, start, paused);
+        // The page's video is the one that plays: a tab's video playing unseen waits.
+        if !paused {
+            self.pause_tab_videos();
+        }
         self.poke();
     }
 

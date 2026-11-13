@@ -11,7 +11,7 @@ use args::{
     EditOpenArgs, EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditSplitArgs,
     EditTransitionArgs, FileArgs, MakeSubtitlesArgs, MiniArgs, MusicSearchArgs, MuteArgs, NavArgs,
     OpenArgs, PlayPageOpenArgs, SearchArgs, SeekArgs, SetMemoArgs, SpeedArgs, SubtitleArgs,
-    TabArgs, TagPageArgs, TaggedFilesArgs, TagsArgs, VolumeArgs,
+    TabArgs, TagPageArgs, TaggedFilesArgs, TagsArgs, ViewArgs, VolumeArgs,
 };
 use json::{
     bookmark_json, browse_tab_json, chapter_json, file_tags_json, hit_json, play_item_json,
@@ -33,7 +33,7 @@ give (get_memo, set_memo, list_file_tags, add_tags, remove_tags, list_tags, list
 list_chapters), searching the user's video library and their music, podcasts and \
 audiobooks (search_music; a song plays in vuna's music player, listed by get_status with kind \
 `audio` and `host` `music`), the play page (a video, photo or song opened as the next page of a \
-browse tab: play_page_open, navigate_back, mini_player_toggle), and the video editor \
+browse tab: play_page_open, navigate_back, mini_player_toggle, view_toggle), and the video editor \
 (`edit_*`: cut and keep parts, fix the sound, hide parts of the picture, export a new file; \
 start with edit_open and edit_status), and subtitles made from what is said in a video \
 (make_subtitles, on this computer). Each window can hold several \
@@ -467,6 +467,33 @@ impl VunaServer {
             "mini"
         };
         reply(async {
+            self.host_call(move |host| host.play_page(op, json!({})))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
+        description = "How the window shows what is in front, as its keys do: picture in \
+        picture, full screen, or the photo viewer's fit and fill. Acts on the window used last \
+        and answers whether it is now picture in picture and full screen (the window manager \
+        may take a moment to follow), and what the mini player holds.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn view_toggle(&self, Parameters(args): Parameters<ViewArgs>) -> CallToolResult {
+        reply(async {
+            let op = match args.action.as_str() {
+                "picture_in_picture" => "pip",
+                "fullscreen" => "fullscreen",
+                "photo_fit" => "photo_fit",
+                "photo_fill" => "photo_fill",
+                other => {
+                    return Err(format!(
+                        "action must be picture_in_picture, fullscreen, photo_fit or photo_fill, \
+                         got {other:?}"
+                    ));
+                }
+            };
             self.host_call(move |host| host.play_page(op, json!({})))
                 .await?
         })

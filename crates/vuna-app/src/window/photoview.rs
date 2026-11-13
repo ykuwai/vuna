@@ -5,8 +5,21 @@ use crate::app::App;
 use crate::codes::idx;
 use crate::{AppWindow, FileManager, PhotoInfoState, PhotoState, SlideshowState};
 use slint::ComponentHandle;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// The viewer's size: given to the app now, or once the app is free (then the newest size
+/// reported meanwhile, not this one).
+fn resized(app: &std::rc::Weak<RefCell<App>>, latest: &Rc<Cell<(f32, f32)>>) {
+    let Some(rc) = app.upgrade() else { return };
+    if let Ok(mut a) = rc.try_borrow_mut() {
+        let (w, h) = latest.get();
+        a.photo_resized(w, h);
+        return;
+    }
+    let (app, latest) = (app.clone(), latest.clone());
+    slint::Timer::single_shot(std::time::Duration::ZERO, move || resized(&app, &latest));
+}
 
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let st = ui.global::<PhotoState>();
@@ -71,7 +84,15 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         .photo_panel_changed());
     on!(app, st.on_panel_resized, |a, width| a
         .photo_panel_resized(width));
-    on!(app, st.on_resized, |a, w, h| a.photo_resized(w, h));
+    // From the viewers' change handlers, which also run while the app is busy: a window being
+    // resized by the system (maximized again as the small window of picture in picture turns
+    // back) draws frames inside that call. The size is then taken a moment later.
+    let weak = Rc::downgrade(app);
+    let latest = Rc::new(Cell::new((0.0, 0.0)));
+    st.on_resized(move |w, h| {
+        latest.set((w, h));
+        resized(&weak, &latest);
+    });
     app.borrow().photo_panel_publish_width();
     ui.global::<FileManager>()
         .set_os(crate::file_manager::os_code());

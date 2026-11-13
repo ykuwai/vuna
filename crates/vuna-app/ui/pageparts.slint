@@ -17,10 +17,12 @@ export component OpenButton inherits PillButton {
     text: @tr("Open a file");
 }
 
+// Clearly bigger than the names of the cards under it (14 px), so the sections of a page stand
+// apart.
 export component SectionTitle inherits Text {
     color: Theme.text;
-    font-size: Theme.font-section;
-    font-weight: 700;
+    font-size: Theme.font-shelf;
+    font-weight: Theme.weight-title;
 }
 
 export component LinkButton inherits PillButton {

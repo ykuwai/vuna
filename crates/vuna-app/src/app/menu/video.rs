@@ -39,7 +39,7 @@ pub(super) fn video_menu_items(ctx: &VideoMenuCtx) -> Vec<ContextItem> {
             ..hinted(MenuAction::CopyFrame, key(Action::CopyFrame))
         },
         hinted(MenuAction::SaveFrame, key(Action::SaveFrame)),
-        item(MenuAction::Thumbnail),
+        hinted(MenuAction::Thumbnail, key(Action::ThumbnailHere)),
         after_line(ctx.favorite),
         item(MenuAction::Playlists),
     ];

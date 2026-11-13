@@ -220,7 +220,7 @@ impl App {
         // A menu's "Continue from" / "Play from the beginning" beats the saved position and
         // the setting alike; so does any start the caller gave.
         let start = self.start_override_for(&path).or(start);
-        let mode = self.resume_mode();
+        let mode = super::resume::mode_for_open(self.resume_mode(), &path);
         // The cue of the video that was open here, or of the one in front, is over. A video
         // opened behind the one in front (autoplay in a background tab, a middle click) leaves
         // that one's cue alone; a tab coming in front ends it in `sync_resume_offer`.

@@ -1200,9 +1200,15 @@ impl Session {
         out.mode = self.view.mode.code();
         out.can_pan = self.view.can_pan(&frame);
         if let Some(shown) = &self.shown {
-            // The texture is pulled larger than its own pixels by this much on screen.
+            // The texture is pulled larger than its own pixels by this much on screen. Sharp
+            // pixels only for the user's own zoom into the picture's real pixels: a picture
+            // enlarged by fit, fill or full screen, or a texture smaller than the picture (a
+            // stand-in while the full one is decoded), is drawn smooth, not blocky.
             let drawn = out.main.w * env.scale;
-            out.pixelated = shown.tex.0 > 0 && drawn / shown.tex.0 as f32 >= 4.0;
+            out.pixelated = self.view.mode == Mode::Custom
+                && shown.tex == shown.source
+                && shown.tex.0 > 0
+                && drawn / shown.tex.0 as f32 >= 4.0;
         }
         if let Some(d) = &self.detail {
             let z = self.view.effective_zoom(&frame);

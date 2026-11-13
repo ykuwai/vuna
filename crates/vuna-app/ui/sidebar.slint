@@ -398,6 +398,9 @@ component IncomingRow inherits Rectangle {
 
 export component AppSidebar inherits Rectangle {
     in property <int> page;                   // as StartScreen.page, -1 none (playing)
+    // Home is showing, scrolled to its top: a click on the logo has nowhere to go and spins the
+    // name instead.
+    in property <bool> home-at-top;
     // Whether the Library showing is the one in the photos scope (D-111).
     in property <bool> library-photos;
     in property <[SidebarFolder]> saved-folders;
@@ -1032,6 +1035,9 @@ export component AppSidebar inherits Rectangle {
     // colour. A width with room for the mark only leaves the name out.
     property <bool> logo-shown: !root.rail;
     property <bool> name-shown: root.expanded-width >= 160px;
+    // Half turns of the name so far. The name reads the same upside down, so each click on Home's
+    // top turns it by another 180° and it never has to turn back.
+    out property <int> name-turns;
     logo-home := Rectangle {
         x: 10px + 52px;
         y: 12px;
@@ -1062,12 +1068,20 @@ export component AppSidebar inherits Rectangle {
             colorize: Theme.text;
             opacity: root.name-shown ? 1 : 0;
             animate opacity { duration: Theme.quick; easing: Ease.standard; }
+            // About its own centre (the default origin). It gathers speed, swings a little past
+            // the half turn and settles back, like a spring.
+            transform-rotation: root.name-turns * 180deg;
+            animate transform-rotation { duration: 560ms; easing: cubic-bezier(0.5, 0, 0.2, 1.35); }
         }
         logo-ta := NavTouch {
             enabled: root.logo-shown;
             menu-enabled: false;
             activated => {
-                root.nav(0);
+                if root.home-at-top && root.name-shown {
+                    root.name-turns += 1;
+                } else {
+                    root.nav(0);
+                }
             }
             open-new => {
                 root.open-new(0, 0);

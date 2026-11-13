@@ -1336,6 +1336,7 @@ export component AppWindow inherits Window {
         height: root.height - root.top-inset;
         visible: !root.chrome-hidden && (!root.has-media || root.sidebar-off > -self.width - 12px);
         page: root.has-media ? -1 : root.home-page;
+        home-at-top: !root.has-media && !root.play-shown && root.home-page == 0 && root.home-scroll >= -1px;
         library-photos: root.library-photos;
         collapsed: root.sidebar-rail;
         fit: root.sidebar-fit;
@@ -1496,7 +1497,8 @@ export component AppWindow inherits Window {
         y: root.top-inset;
         width: root.width - self.x;
         height: root.height - root.top-inset;
-        fullscreen: root.fullscreen;
+        // The small window of picture in picture (from full screen) is the player alone.
+        fullscreen: root.chrome-hidden;
         chrome: root.controls-visible;
         cursor-hidden: root.cursor-hidden;
         menu(x, y) => {
@@ -1923,10 +1925,23 @@ export component AppWindow inherits Window {
         y: root.height - self.height - 16px;
     }
 
-    // ---- subtitles are being made: how far, and the way to stop ----
+    // ---- where the notes about the video go: over the player of the play page, or of the mini
+    // player while it shows the viewer's item, else over the video's own place in the window.
+    // A player scrolled up out of the page keeps them in sight. ----
+    property <bool> notes-play: root.play-shown;
+    property <bool> notes-mini: !root.play-shown && root.mini-shown && PlayState.mini == 1;
+    property <bool> notes-player: root.notes-play || root.notes-mini;
+    // The mini player: 400 px wide, its picture the top 225 px of 289, 16 px from the corner.
+    property <length> notes-x0: root.notes-play ? play-page.x + play-page.player-x : root.notes-mini ? root.width - 416px : root.left-shown;
+    property <length> notes-x1: root.notes-play ? root.notes-x0 + play-page.player-width : root.notes-mini ? root.width - 16px : root.width - root.panel-shown;
+    property <length> notes-y0: root.notes-play ? max(root.top-inset, play-page.y + play-page.player-y) : root.notes-mini ? root.height - 305px : root.top-inset;
+    property <length> notes-y1: root.notes-play ? clamp(play-page.y + play-page.player-y + play-page.player-height, root.notes-y0 + 160px, root.height) : root.notes-mini ? root.height - 80px : root.height - root.edit-inset;
+
+    // ---- subtitles are being made: how far, and the way to stop. Beside the play page's player
+    // column, clear of the list at its right ----
     SpeechBadge {
         visible: SpeechState.busy && !root.pip;
-        x: root.width - self.width - 20px;
+        x: (root.notes-play && !root.fullscreen ? root.notes-x1 : root.width - 20px) - self.width;
         y: root.height - self.height - 16px - (CastState.active ? 36px : 0px) - (root.has-media && !root.photo-mode ? 64px : 0px);
     }
 
@@ -1941,12 +1956,20 @@ export component AppWindow inherits Window {
     Toasts {
         width: root.width;
         height: root.height;
-        left-shown: root.left-shown;
+        left-shown: root.notes-player ? root.notes-x0 : root.left-shown;
         // The photo viewer's list or info panel at the right takes room from the picture too, so
         // the notes centre on the picture and not on the window.
-        panel-shown: root.panel-shown + (PhotoState.overlay && !PhotoState.overlay-layer ? overlay-view.panel-width : root.photo-mode ? photo-view.panel-width : 0px);
-        top-inset: root.top-inset;
-        bottom-inset: root.edit-inset;
+        panel-shown: root.notes-player ? root.width - root.notes-x1 : root.panel-shown + (PhotoState.overlay && !PhotoState.overlay-layer ? overlay-view.panel-width : root.photo-mode ? photo-view.panel-width : 0px);
+        top-inset: root.notes-player ? root.notes-y0 : root.top-inset;
+        bottom-inset: root.notes-player ? root.height - root.notes-y1 : root.edit-inset;
+        // The assistant's note is about the window: at its top right, left of the play page's
+        // list.
+        app-top: root.top-inset;
+        // Over a video (in a tab, the play page's player, the mini player): above the bar and the
+        // resume note's band at its left, so the two never cover each other. Near the bottom of
+        // a page otherwise.
+        note-lift: root.notes-mini ? 64px : root.notes-player || root.has-media ? 136px : 32px;
+        app-right: root.notes-play ? root.width - root.notes-x1 : root.panel-shown;
         has-media: root.has-media;
         bezel-icon: root.bezel-icon;
         bezel-text: root.bezel-text;
@@ -1961,19 +1984,23 @@ export component AppWindow inherits Window {
 
     // ---- the note after a frame was saved: it takes the click on its button ----
     SavedFrameNote {
-        left-shown: root.left-shown;
-        panel-shown: root.panel-shown;
+        left-shown: root.notes-player ? root.notes-x0 : root.left-shown;
+        panel-shown: root.notes-player ? root.width - root.notes-x1 : root.panel-shown;
         area-width: root.width;
-        area-height: root.height;
+        area-height: root.notes-player ? root.notes-y1 : root.height;
+        bottom-inset: root.notes-mini ? 12px : 132px;
     }
 
     // ---- "Continued from 12:34 - Start over" / "Playing from the beginning - Continue from 12:34" ----
+    // Just above the play button of the player's bar: over the play page's player and the mini
+    // player too, and in full screen.
     ResumeNoteView {
-        left-shown: root.left-shown;
-        panel-shown: root.panel-shown;
+        left-shown: root.notes-player ? root.notes-x0 : root.left-shown;
+        panel-shown: root.notes-player ? root.width - root.notes-x1 : root.panel-shown;
         area-width: root.width;
-        area-height: root.height;
-        edit-inset: root.edit-inset;
+        area-height: root.notes-player ? root.notes-y1 : root.height;
+        edit-inset: root.notes-player ? 0px : root.edit-inset;
+        bottom-inset: root.notes-mini ? 12px : 78px;
     }
 
     // ---- skip cue: chevrons and the total at the edge of the video, no input taken. Over the

@@ -2209,6 +2209,7 @@ impl App {
                 }
                 self.mini_close();
             }
+            "pip" | "fullscreen" | "photo_fit" | "photo_fill" => return self.mcp_view(op),
             _ => return Err(format!("unknown operation {op}")),
         }
         self.sync();

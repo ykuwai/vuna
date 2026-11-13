@@ -103,6 +103,10 @@ fn documented(mac: bool) -> Vec<Case> {
         case("d", NONE, VIDEO, Action::AudioDelayEarlier),
         case("D", SHIFT, VIDEO, Action::AudioDelayLater),
         case("s", CMD, VIDEO, Action::SaveFrame),
+        // The scene on screen as the video's thumbnail: plain Shift+T, apart from Mod+Shift+T
+        // (reopen the closed tab).
+        case("T", SHIFT, VIDEO, Action::ThumbnailHere),
+        case("T", CMD_SHIFT, VIDEO, Action::ReopenTab),
         case("s", NONE, VIDEO, Action::FavoriteToggle),
         case("a", NONE, VIDEO, Action::AudioTrackNext),
         case("C", SHIFT, VIDEO, Action::SubtitleTrackNext),
