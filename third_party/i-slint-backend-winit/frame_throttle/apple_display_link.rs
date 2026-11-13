@@ -36,9 +36,13 @@ define_class!(
                 // The window is gone, so there is nothing for this display link to drive.
                 return;
             };
-            corelib::window::WindowInner::from_pub(adapter.window())
-                .context()
-                .update_timers_and_animations();
+            // vuna: not from inside the event loop's own run of the timers (a timer callback
+            // that started a window animation): that would run the timers recursively.
+            if !crate::event_loop::TIMERS_RUNNING.with(|r| r.get()) {
+                corelib::window::WindowInner::from_pub(adapter.window())
+                    .context()
+                    .update_timers_and_animations();
+            }
             // Call draw() directly rather than request_redraw(), because
             // during modal tracking loops (e.g. context menus) winit's
             // event loop is blocked and would never process RedrawRequested.

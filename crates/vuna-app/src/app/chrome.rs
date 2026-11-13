@@ -14,12 +14,14 @@ impl App {
         let entered_here = self.fullscreen_requested_at.is_some();
         match fullscreen_step(cfg!(target_os = "macos"), os_fs, entered_here) {
             FullscreenStep::Enter => {
-                ui.window().set_fullscreen(true);
+                // As an event of its own: the call may animate the window and draw frames inside
+                // it, while the app is borrowed (see `pip::outside_app`).
+                super::pip::outside_app(&ui, |ui| ui.window().set_fullscreen(true));
                 ui.set_fullscreen(true);
                 self.fullscreen_requested_at = Some(Instant::now());
             }
             FullscreenStep::Leave => {
-                ui.window().set_fullscreen(false);
+                super::pip::outside_app(&ui, |ui| ui.window().set_fullscreen(false));
                 ui.set_fullscreen(false);
                 self.fullscreen_requested_at = None;
             }

@@ -15,7 +15,14 @@ use corelib::window::*;
 use i_slint_core as corelib;
 
 #[allow(unused_imports)]
-use std::cell::{RefCell, RefMut};
+use std::cell::{Cell, RefCell, RefMut};
+
+thread_local! {
+    /// vuna: the timers and animations are being run by the event loop. A timer's callback that
+    /// resizes or zooms the window on macOS runs a nested run loop whose display link ticks; such a
+    /// tick must not run the timers again (Slint asserts "Recursion in timer code" and aborts).
+    pub(crate) static TIMERS_RUNNING: Cell<bool> = const { Cell::new(false) };
+}
 use std::rc::Rc;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
@@ -222,7 +229,9 @@ impl winit::application::ApplicationHandler<SlintEvent> for EventLoopState {
 
         event_loop.set_control_flow(ControlFlow::Wait);
 
+        TIMERS_RUNNING.with(|r| r.set(true));
         self.shared_backend_data.context().update_timers_and_animations();
+        TIMERS_RUNNING.with(|r| r.set(false));
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

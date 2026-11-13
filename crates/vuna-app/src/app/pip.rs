@@ -381,17 +381,22 @@ impl App {
     }
 }
 
-/// Runs `f` on the window right after the call that asked for it, when the app is no longer
-/// borrowed. Maximizing a window (or leaving full screen) on macOS animates it inside the call
-/// and draws frames meanwhile; the viewers' change handlers that run in those frames call the
-/// app, which panicked as already borrowed when the small window turned back maximized.
-fn outside_app(ui: &AppWindow, f: impl FnOnce(&AppWindow) + 'static) {
+/// Runs `f` on the window on the next turn of the event loop, as an event of its own: the app is
+/// no longer borrowed then, and no timer callback is running. Maximizing a window (or leaving
+/// full screen) on macOS animates it inside the call and draws frames meanwhile: the viewers'
+/// change handlers that run in those frames call the app, which panicked as already borrowed
+/// when the small window turned back maximized; and from inside a timer's callback the frames
+/// would run the timers again (see `TIMERS_RUNNING` in the vendored winit backend).
+pub(super) fn outside_app(ui: &AppWindow, f: impl FnOnce(&AppWindow) + Send + 'static) {
     let weak = ui.as_weak();
-    slint::Timer::single_shot(Duration::ZERO, move || {
+    let sent = slint::invoke_from_event_loop(move || {
         if let Some(ui) = weak.upgrade() {
             f(&ui);
         }
     });
+    if sent.is_err() {
+        tracing::warn!("the event loop is gone; the window is left as it is");
+    }
 }
 
 fn window_rect(position: PhysicalPosition, size: PhysicalSize) -> Rect {

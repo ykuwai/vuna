@@ -222,8 +222,14 @@ static OPENED_THIS_RUN: std::sync::LazyLock<Mutex<std::collections::HashSet<Path
 /// card again) goes on where it was left, with the cue offering "Start over". The first open
 /// of each file in a run follows the setting.
 pub(super) fn mode_for_open(mode: ResumeMode, path: &Path) -> ResumeMode {
-    let again = !OPENED_THIS_RUN.locked().insert(path.to_path_buf());
+    let again = OPENED_THIS_RUN.locked().contains(path);
     session_mode(mode, again)
+}
+
+/// A video was handed to the player in front (not opened in the background, not a song): it
+/// counts as opened in this run.
+pub(super) fn note_opened(path: &Path) {
+    OPENED_THIS_RUN.locked().insert(path.to_path_buf());
 }
 
 fn session_mode(mode: ResumeMode, again: bool) -> ResumeMode {
@@ -280,6 +286,12 @@ mod tests {
         assert_eq!(session_mode(Continue, false), Continue);
         let path = Path::new("/nowhere/opened-twice.mp4");
         assert_eq!(mode_for_open(Beginning, path), Beginning);
+        assert_eq!(
+            mode_for_open(Beginning, path),
+            Beginning,
+            "asked for, not yet opened"
+        );
+        note_opened(path);
         assert_eq!(mode_for_open(Beginning, path), Continue);
     }
 

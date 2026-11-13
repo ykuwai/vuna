@@ -196,6 +196,13 @@ pub fn plan(
 /// and where it stood on the screen it was on. `None` when it is not on any screen.
 pub fn remember(window: Rect, scale: f64, screens: &[Screen]) -> Option<Saved> {
     let screen = &screens[screen_of(window, screens)?];
+    // A window that never really turned small (the window manager kept it large) is not a
+    // place to come back to.
+    if u64::from(window.w) * 2 > u64::from(screen.rect.w)
+        || u64::from(window.h) * 2 > u64::from(screen.rect.h)
+    {
+        return None;
+    }
     let scale = if scale > 0.0 { scale } else { 1.0 };
     Some(Saved {
         width: (f64::from(window.w) / scale) as f32,
@@ -241,6 +248,34 @@ pub fn allows(action: crate::keymap::Action) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_window_that_stayed_large_is_not_remembered() {
+        let screen = Screen {
+            rect: Rect {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            },
+            scale: 1.0,
+            name: None,
+        };
+        let large = Rect {
+            x: 71,
+            y: 30,
+            w: 1849,
+            h: 1040,
+        };
+        assert!(remember(large, 1.0, std::slice::from_ref(&screen)).is_none());
+        let small = Rect {
+            x: 1384,
+            y: 754,
+            w: 480,
+            h: 270,
+        };
+        assert!(remember(small, 1.0, std::slice::from_ref(&screen)).is_some());
+    }
+
     use super::*;
     use crate::keymap::Action;
 
