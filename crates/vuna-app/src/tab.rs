@@ -78,9 +78,9 @@ pub struct Tab {
     /// This viewing was counted as a play (`vuna_core::watched::play_counts`), once.
     pub session_started: bool,
     /// Seconds of this viewing actually played (the position going on while playing, not
-    /// seeks), and the position it was last added at.
+    /// seeks), and the position it was last added at, with when.
     pub played: f64,
-    pub played_from: Option<f64>,
+    pub played_from: Option<(f64, Instant)>,
     pub last_saved: Instant,
     pub saved_while_paused: bool,
     /// Title and duration have been written to the library for this file.

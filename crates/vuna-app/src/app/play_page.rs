@@ -1301,17 +1301,22 @@ impl App {
             return;
         }
         // Another file: its memo starts folded and not being written.
-        if self
-            .play
-            .notes_shown
-            .as_ref()
-            .is_none_or(|(p, ..)| p != path)
-        {
+        let before = self.play.notes_shown.as_ref().map(|(p, ..)| p.clone());
+        if before.as_deref() != Some(path) {
             // A memo being written for the file before is saved, not lost.
             if st.get_memo_editing() {
                 let draft = st.get_memo_draft().to_string();
                 self.play_save_memo(draft);
             }
+            // So is a tag left typed in its tag field (as Done would add it).
+            let typed = st.get_tag_typed().to_string();
+            if st.get_tag_open()
+                && !typed.trim().is_empty()
+                && let Some(before) = before
+            {
+                self.play_add_tag_to(before, &typed);
+            }
+            st.set_tag_typed("".into());
             st.set_memo_open(false);
             st.set_memo_editing(false);
             st.set_tag_open(false);
@@ -1338,6 +1343,8 @@ impl App {
             .collect();
         st.set_tags_more(i32::try_from(notes.tags.len().saturating_sub(SHOWN_TAGS)).unwrap_or(0));
         st.set_tags(slint::ModelRc::new(slint::VecModel::from(tags)));
+        let all: Vec<slint::SharedString> = notes.tags.iter().map(|t| t.into()).collect();
+        st.set_all_tags(slint::ModelRc::new(slint::VecModel::from(all)));
         let memo = notes.memo.clone().unwrap_or_default();
         st.set_memo(slint::ModelRc::new(slint::VecModel::from(memo_lines(
             &memo,
@@ -1391,8 +1398,14 @@ impl App {
             crate::marks::MarkKind::Favorite => scene_times[m.index],
         };
         let row_times: Vec<f64> = marks.iter().map(row_time).collect();
-        // The row being played: the last chapter or scene started.
-        let current = row_times.iter().rposition(|t| *t <= state.position);
+        // The row being played: the chapter or scene started last (a scene before the first
+        // chapter is listed under it, so the rows are not in the order of their times).
+        let current = row_times
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| **t <= state.position)
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| i);
         // The seek bar takes the memo's chapters (see `publish_overlay_video`).
         self.play.memo_markers = memo.then(|| {
             (
@@ -1591,7 +1604,14 @@ impl App {
     /// A tag given to the file on the page: written on a worker (a file the library does not
     /// know yet is fingerprinted first), then the page reads its tags again.
     pub fn play_add_tag(&mut self, name: &str) {
-        let (Some(path), Some(lib)) = (self.play_item_path(), self.library.clone()) else {
+        if let Some(path) = self.play_item_path() {
+            self.play_add_tag_to(path, name);
+        }
+    }
+
+    /// [`App::play_add_tag`] for the file at `path` (the page may have moved on from it).
+    fn play_add_tag_to(&mut self, path: PathBuf, name: &str) {
+        let Some(lib) = self.library.clone() else {
             return;
         };
         // A name the library would refuse (a bare #, too long) says so at once.
@@ -1702,6 +1722,21 @@ impl App {
     /// The memo written on the page: saved on a worker (a file the library does not know yet is
     /// fingerprinted first), then the page reads it again.
     pub fn play_save_memo(&mut self, text: String) {
+        self.save_memo_now_or_later(text, false);
+    }
+
+    /// The window is closing or the app quitting: a memo being written is saved now, on this
+    /// thread (a worker might not finish before the process ends).
+    pub fn play_flush_memo(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let st = ui.global::<PlayState>();
+        if st.get_memo_editing() {
+            st.set_memo_editing(false);
+            self.save_memo_now_or_later(st.get_memo_draft().to_string(), true);
+        }
+    }
+
+    fn save_memo_now_or_later(&mut self, text: String, now: bool) {
         // The file the editor was opened on, even if the page moved on meanwhile.
         let path = self
             .play
@@ -1734,7 +1769,7 @@ impl App {
             Some(crate::folder::MediaKind::Audio) => vuna_library::StoredKind::Audio,
             _ => return,
         };
-        crate::spawn::named("vuna-memo", move || {
+        let save = move || {
             let media = known
                 .or_else(|| lib.media_at(&path).ok().flatten())
                 .or_else(|| vuna_library::fingerprint(&path).ok());
@@ -1748,7 +1783,12 @@ impl App {
                 Ok(()) => notes_changed(),
                 Err(e) => tracing::warn!("memo: {e}"),
             }
-        });
+        };
+        if now {
+            save();
+        } else {
+            crate::spawn::named("vuna-memo", save);
+        }
     }
 
     /// What a photo's header says for the info line, read once per photo (the header only, as

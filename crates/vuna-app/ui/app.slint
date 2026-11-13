@@ -571,6 +571,20 @@ export component AppWindow inherits Window {
     changed play-shown => {
         root.play-drawer-open = false;
     }
+    // Nor does it stay for another item of the page, or under full screen and picture in picture
+    // (unseen, it would take the next Esc and come back after them).
+    property <int> play-opened: PlayState.opened;
+    changed play-opened => {
+        root.play-drawer-open = false;
+    }
+    // (Autoplay, N and the media keys go on to the next item without opening the page again.)
+    property <string> play-title: PlayState.title;
+    changed play-title => {
+        root.play-drawer-open = false;
+    }
+    changed chrome-hidden => {
+        root.play-drawer-open = false;
+    }
     // Width of the open sidebar: dragged by its edge anywhere down to the rail's 72px,
     // remembered (settings.json). What its rows show at that width is `sidebar-fit` (0 all, 1
     // without the secondary parts, 2 icons only), stepped with some hysteresis by Rust

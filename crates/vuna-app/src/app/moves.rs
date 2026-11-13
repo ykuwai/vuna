@@ -231,6 +231,7 @@ impl App {
         // A running export stops now: the process may end right after this.
         self.video_edit_stop();
         crate::watch::forget_window(self.window);
+        self.play_flush_memo();
         self.save_position(true);
         self.stop_preview();
         for tab in &self.tabs {
