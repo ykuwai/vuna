@@ -56,6 +56,7 @@ Settings, under AI assistant; ask them to turn it on.
 | Bookmarks (they count as chapters) | `list_bookmarks`, `add_bookmark` |
 | The user's memo of a file (2+ lines starting `0:00 Title` become its chapters) | `get_memo`, `set_memo`, `list_chapters` |
 | Tags (`#travel`) | `list_file_tags`, `add_tags`, `remove_tags`, `list_tags`, `list_tagged_files` |
+| Show a tag's files, or the list of every tag | `open_tag_page` (`tag`), `open_tags_page` (optional `filter`, `sort`) |
 | Make subtitles from what is said (on this computer) | `make_subtitles` (`engine`, `model`, `language`, `download`), then poll `subtitles_status` until `running.finished` |
 
 `make_subtitles` never downloads a Whisper model unless you pass `download: true`; ask the user

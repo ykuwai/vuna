@@ -325,6 +325,31 @@ fn merge_cards(
 
 /// The card of a favorite photo: what the library's scan of it says, read now (once) when it
 /// was never scanned.
+/// The card of a file the library knows, by its kind: a video's (with its place and picture), a
+/// photo's (its facts read once, within `budget`, from a file `allowed` to be read) or a song's.
+/// `None` for a file that is gone. The search results list every kind this way.
+pub(crate) fn entry_of_kind(
+    lib: &Library,
+    k: KnownMedia,
+    allowed: &dyn Fn(&Path) -> bool,
+    budget: &mut usize,
+) -> Option<VideoEntry> {
+    match k.kind {
+        StoredKind::Video => known_entries(lib, vec![k]).pop(),
+        StoredKind::Image => photo_entry(lib, &k, allowed, budget),
+        StoredKind::Audio => k.path.is_file().then(|| VideoEntry {
+            kind: EntryKind::Audio,
+            title: crate::folder::title_or_name(&k.title, &k.path),
+            duration: k.duration,
+            media: Some(k.media.clone()),
+            ..file_entry(&k.path)
+        }),
+    }
+}
+
+/// Photos a list reads the facts of, at most, when it is made.
+pub(crate) const PHOTO_SCAN_BUDGET: usize = SCAN_BUDGET;
+
 fn photo_entry(
     lib: &Library,
     k: &KnownMedia,

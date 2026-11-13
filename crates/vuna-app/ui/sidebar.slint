@@ -445,7 +445,7 @@ export component AppSidebar inherits Rectangle {
     // (it is where a page goes into More).
     property <bool> more-has-pages: root.nav-in-more[0] || root.nav-in-more[1] || root.nav-in-more[2]
         || (root.nav-in-more[3] && root.video-edits-shown) || root.nav-in-more[4] || root.nav-in-more[5]
-        || root.nav-in-more[6] || root.nav-in-more[7];
+        || root.nav-in-more[6] || root.nav-in-more[7] || root.nav-in-more[8];
     property <bool> drop-after;
     property <bool> drop-more;
     property <int> drop-index;
@@ -460,19 +460,19 @@ export component AppSidebar inherits Rectangle {
     }
     pure function icon-of(id: int) -> image {
         return id == 0 ? Icons.library : id == 1 ? Icons.photos : id == 2 ? Icons.star : id == 3 ? Icons.edit-video
-            : id == 4 ? Icons.shuffle : id == 5 ? Icons.history : id == 7 ? Icons.music-note : Icons.duplicates-fill;
+            : id == 4 ? Icons.shuffle : id == 5 ? Icons.history : id == 7 ? Icons.music-note : id == 8 ? Icons.tag : Icons.duplicates-fill;
     }
     pure function icon-off-of(id: int) -> image {
         return id == 0 ? Icons.library-outline : id == 1 ? Icons.photos-outline : id == 2 ? Icons.star-outline
-            : id == 6 ? Icons.duplicates : id == 7 ? Icons.music-note-outline : root.no-icon;
+            : id == 6 ? Icons.duplicates : id == 7 ? Icons.music-note-outline : id == 8 ? Icons.tag-outline : root.no-icon;
     }
     pure function text-of(id: int) -> string {
         return id == 0 ? @tr("Library") : id == 1 ? @tr("Photos") : id == 2 ? @tr("Favorites") : id == 3 ? @tr("Video editing")
-            : id == 4 ? @tr("Mix lists") : id == 5 ? @tr("History") : id == 7 ? @tr("Music") : @tr("Duplicates");
+            : id == 4 ? @tr("Mix lists") : id == 5 ? @tr("History") : id == 7 ? @tr("Music") : id == 8 ? @tr("Tags") : @tr("Duplicates");
     }
     // The page number `nav` and `open-new` take.
     pure function nav-of(id: int) -> int {
-        return id == 0 ? 5 : id == 1 ? 9 : id == 2 ? 3 : id == 3 ? 13 : id == 4 ? 10 : id == 5 ? 1 : id == 7 ? 14 : 7;
+        return id == 0 ? 5 : id == 1 ? 9 : id == 2 ? 3 : id == 3 ? 13 : id == 4 ? 10 : id == 5 ? 1 : id == 7 ? 14 : id == 8 ? 15 : 7;
     }
     pure function active-of(id: int) -> bool {
         return id == 0 ? root.page == 5 && !root.library-photos
@@ -480,13 +480,14 @@ export component AppSidebar inherits Rectangle {
             : id == 2 ? root.page == 3 || root.page == 9 || root.page == 10
             : id == 3 ? root.page == 12
             : id == 4 ? root.page == 8
-            : id == 5 ? root.page == 1 : id == 7 ? root.page == 13 : root.page == 7;
+            : id == 5 ? root.page == 1 : id == 7 ? root.page == 13 : id == 8 ? root.page == 15 : root.page == 7;
     }
     // One of the pages under "More" is the page showing.
     property <bool> more-page: (root.nav-in-more[0] && root.active-of(0)) || (root.nav-in-more[1] && root.active-of(1))
         || (root.nav-in-more[2] && root.active-of(2)) || (root.nav-in-more[3] && root.active-of(3))
         || (root.nav-in-more[4] && root.active-of(4)) || (root.nav-in-more[5] && root.active-of(5))
-        || (root.nav-in-more[6] && root.active-of(6)) || (root.nav-in-more[7] && root.active-of(7));
+        || (root.nav-in-more[6] && root.active-of(6)) || (root.nav-in-more[7] && root.active-of(7))
+        || (root.nav-in-more[8] && root.active-of(8));
     property <bool> more-shown: root.more-open;
     // Going to one of them opens "More" so the page is seen in its list; "More" can still be
     // closed afterwards, and then it carries the highlight for the page it hides.

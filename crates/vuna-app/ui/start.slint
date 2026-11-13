@@ -19,6 +19,7 @@ import { VideoEditsPage } from "videoedits.slint";
 import { VideoEditsState } from "videoeditsstate.slint";
 import { MusicPage } from "musicpage.slint";
 import { TagHead } from "tagpage.slint";
+import { TagsPage, TagsState, TagDeleteConfirm } from "tagspage.slint";
 import { FolderSortOverlay, FolderToolbar } from "listtoolbar.slint";
 import { FilterState } from "filterstate.slint";
 import { PhotoFoldersPage } from "photopages.slint";
@@ -32,7 +33,7 @@ import { Selection, SelectionBar, UndoToast } from "selection.slint";
 import { ShuffleChip } from "shuffle.slint";
 
 export component StartScreen inherits Rectangle {
-    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates, 8 Mix lists, 12 Video editing, 13 Music
+    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates, 8 Mix lists, 12 Video editing, 13 Music, 14 a tag, 15 Tags
     // Search results page: the row picked with ↑ ↓, and whether the search box has focus.
     in property <int> search-selected;
     in property <bool> search-active;
@@ -329,7 +330,7 @@ export component StartScreen inherits Rectangle {
                         }
                         if root.page != 2: Text {
                             horizontal-stretch: 1;
-                            text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 9 ? (root.fav-kinds == 1 ? @tr("Favorite videos") : root.fav-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos")) : root.page == 10 ? @tr("Videos with favorite scenes") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists") : root.page == 12 ? @tr("Video editing") : root.page == 13 ? @tr("Music")
+                            text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 9 ? (root.fav-kinds == 1 ? @tr("Favorite videos") : root.fav-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos")) : root.page == 10 ? @tr("Videos with favorite scenes") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists") : root.page == 12 ? @tr("Video editing") : root.page == 13 ? @tr("Music") : root.page == 15 ? @tr("Tags")
                                 : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
                             color: Theme.text;
                             font-size: Theme.font-heading;
@@ -791,6 +792,7 @@ export component StartScreen inherits Rectangle {
                             root.mix-menu(i, x, y);
                         }
                     }
+                    if root.page == 15: TagsPage { }
                     if root.page == 12: VideoEditsPage {
                         thumb-level: root.thumb-level;
                         set-thumb-level(l) => {
@@ -869,6 +871,12 @@ export component StartScreen inherits Rectangle {
 
     // The duplicates page's confirmation, over the whole page.
     if root.page == 7 && DupeState.confirm-open: DupeConfirm {
+        width: root.width;
+        height: root.height;
+    }
+
+    // Deleting a tag on the Tags page, asked over the whole page.
+    if root.page == 15 && TagsState.confirm-id >= 0: TagDeleteConfirm {
         width: root.width;
         height: root.height;
     }

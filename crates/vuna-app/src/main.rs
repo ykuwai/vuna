@@ -72,6 +72,8 @@ mod tab_focus_tests;
 mod tabdrag;
 mod tabdrive;
 mod tabghost;
+#[cfg(test)]
+mod tags_page_tests;
 mod thumbs;
 mod tilenav;
 mod upnext;

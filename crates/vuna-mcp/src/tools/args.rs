@@ -66,6 +66,20 @@ pub(super) struct EditSongTagsArgs {
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct TagsPageArgs {
+    #[schemars(
+        description = "Narrow the list to the tags whose name holds this text (case and width \
+        do not matter). Omit to keep the page's filter; pass \"\" to clear it."
+    )]
+    pub(super) filter: Option<String>,
+    #[schemars(
+        description = "The order: `used` (most files first, the default), `name`, or `recent` \
+        (the tag put on a file most recently first). Omit to keep the page's order."
+    )]
+    pub(super) sort: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 pub(super) struct NavArgs {
     #[schemars(description = "Go forward instead of back (the Forward button).")]
     pub(super) forward: Option<bool>,

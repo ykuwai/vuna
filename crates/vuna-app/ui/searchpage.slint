@@ -7,7 +7,23 @@ import { Icon, Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
 import { SearchRow } from "videocards.slint";
 import { ShuffleFade } from "shuffle.slint";
-import { Theme } from "theme.slint";
+import { Theme, KeyFocus } from "theme.slint";
+import { Chip } from "buttons.slint";
+
+// A tag whose name holds what was typed, offered above the results.
+export struct SearchTag {
+    name: string,
+    count: int,
+}
+
+// What the results say about the files' notes (search.rs `SearchSummary`): the tags offered
+// above the rows, each opening its tag page, and, row by row, the part of a file's memo that
+// holds a word (or the tag that matched), shown under its row.
+export global SearchNotes {
+    in property <[SearchTag]> tags;
+    in property <[string]> snippets;
+    callback open-tag(string);
+}
 
 export component SearchPage inherits VerticalLayout {
     in property <[RecentItem]> page-videos;
@@ -28,6 +44,21 @@ export component SearchPage inherits VerticalLayout {
 
     // Sorting and narrowing (D-059; ui/filters.slint).
     if root.page-title != "": FilterBar { }
+    // The tags that hold the words: a tag's page lists everything that has it.
+    if root.page-title != "" && SearchNotes.tags.length > 0: HorizontalLayout {
+        spacing: Theme.gap-s;
+        alignment: start;
+        for t in SearchNotes.tags: Chip {
+            icon: Icons.tag;
+            text: @tr("Tag “{}”", t.name);
+            detail: t.count;
+            tip: @tr("Open the page of this tag");
+            clicked => {
+                SearchNotes.open-tag(t.name);
+                KeyFocus.focus();
+            }
+        }
+    }
     // The rows, with the old ones of a Shuffle fading away over them (see ShuffleFade).
     Rectangle {
         height: rows.preferred-height;
@@ -37,6 +68,7 @@ export component SearchPage inherits VerticalLayout {
             for item[i] in root.page-videos: SearchRow {
                 item: item;
                 index: i;
+                snippet: SearchNotes.snippets[i];
                 arrive-alpha: ShuffleFade.arrive(i);
                 selected: root.search-active && i == root.search-selected;
                 keyboard: root.search-active;
@@ -90,7 +122,7 @@ export component SearchPage inherits VerticalLayout {
             wrap: word-wrap;
         }
         if root.page-title == "": Text {
-            text: @tr("File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders");
+            text: @tr("File names, titles and bookmark notes of the videos you've opened, every video in your sidebar folders, and the memos and tags of your videos, photos and songs");
             color: Theme.text-muted;
             font-size: Theme.font-label;
             horizontal-alignment: center;

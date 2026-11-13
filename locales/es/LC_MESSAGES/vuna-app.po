@@ -3251,7 +3251,7 @@ msgid "Add a folder to widen what can be searched."
 msgstr ""
 
 msgctxt "SearchPage"
-msgid "File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders"
+msgid "File names, titles and bookmark notes of the videos you've opened, every video in your sidebar folders, and the memos and tags of your videos, photos and songs"
 msgstr ""
 
 msgctxt "SearchPage"
@@ -5018,3 +5018,150 @@ msgctxt "AppSidebar"
 msgid "Show {} more"
 msgstr "Mostrar {} más"
 
+msgctxt "SearchPage"
+msgid "Tag “{}”"
+msgstr ""
+
+msgctxt "SearchPage"
+msgid "Open the page of this tag"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Tags"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Tags"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Tags"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Go to Tags"
+msgstr ""
+
+msgctxt "Counts"
+msgid "{} video"
+msgid_plural "{} videos"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "Counts"
+msgid "{} photo"
+msgid_plural "{} photos"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "Counts"
+msgid "{} song"
+msgid_plural "{} songs"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "Counts"
+msgid "No file in reach"
+msgstr ""
+
+msgctxt "TagLine"
+msgid "Merges into “#{}”, which has the same name"
+msgstr ""
+
+msgctxt "TagLine"
+msgid "Rename or delete this tag"
+msgstr ""
+
+msgctxt "TagLine"
+msgid "Rename"
+msgstr ""
+
+msgctxt "TagLine"
+msgid "Delete the tag…"
+msgstr ""
+
+msgctxt "TagFilter"
+msgid "Filter tags"
+msgstr ""
+
+msgctxt "TagFilter"
+msgid "Clear the filter"
+msgstr ""
+
+msgctxt "TagsPage"
+msgid "By name"
+msgstr ""
+
+msgctxt "TagsPage"
+msgid "Most used"
+msgstr ""
+
+msgctxt "TagsPage"
+msgid "Recent"
+msgstr ""
+
+msgctxt "TagsPage"
+msgid "The tags put on a file most recently first"
+msgstr ""
+
+msgctxt "TagsPage"
+msgid "{} tag"
+msgid_plural "{} tags"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "TagsPage"
+msgid "{} of {} tags"
+msgstr ""
+
+msgctxt "TagsPage"
+msgid "No tag matches “{}”"
+msgstr ""
+
+msgctxt "TagsPage"
+msgid "No tags yet"
+msgstr ""
+
+msgctxt "TagsPage"
+msgid "Open a video, a photo or a song, and use “Add a tag” in the description under it. Every tag you add is listed here, with its files."
+msgstr ""
+
+msgctxt "TagDeleteConfirm"
+msgid "Delete the tag “#{}”?"
+msgstr ""
+
+msgctxt "TagDeleteConfirm"
+msgid "It is taken off {} file. The file itself is not changed, moved or deleted."
+msgid_plural "It is taken off {} files. The files themselves are not changed, moved or deleted."
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "TagDeleteConfirm"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "TagDeleteConfirm"
+msgid "Delete the tag"
+msgstr ""
+
+msgctxt "SuggestPopup"
+msgid "{} video"
+msgid_plural "{} videos"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "SuggestPopup"
+msgid "{} photo"
+msgid_plural "{} photos"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "SuggestPopup"
+msgid "{} song"
+msgid_plural "{} songs"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "SuggestPopup"
+msgid "No tags match “{}”"
+msgstr ""

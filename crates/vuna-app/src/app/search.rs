@@ -30,6 +30,69 @@ pub struct SearchState {
     suggest_gen: Arc<AtomicU64>,
     /// The files behind the suggestions on screen, row by row.
     suggest_paths: Arc<Mutex<Vec<PathBuf>>>,
+    /// The tags behind the suggestions on screen when the box holds `#…` (then there are no
+    /// files), row by row.
+    suggest_tags: Arc<Mutex<Vec<String>>>,
+    /// Every tag, read once when the box starts with `#` and kept while it does, so a keystroke
+    /// after the `#` only filters it.
+    tag_cache: Arc<Mutex<Option<Arc<Vec<vuna_library::TagOverview>>>>>,
+}
+
+/// The suggestions that a video opened from them plays through: the videos among them (a memo
+/// or a tag can suggest photos and songs too).
+fn suggested_videos(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .filter(|p| crate::viewer::is_video(p))
+        .cloned()
+        .collect()
+}
+
+/// Tags suggested under the box for `#…`.
+const TAG_SUGGESTIONS: usize = 8;
+
+/// The text after a leading `#` (or `＃`) in the box, if it starts with one: the box then
+/// suggests tags. `Some("")` for a lone `#`.
+fn typed_tag(query: &str) -> Option<String> {
+    let rest = query.trim_start().strip_prefix(['#', '＃'])?;
+    Some(rest.trim().to_owned())
+}
+
+/// The tags to suggest for `typed`: those whose name starts with it first, then those that hold
+/// it, each most used first (all of them, most used first, for nothing typed).
+/// The text is compared as tag names are ([`vuna_library::tag_key`]: widths, case and runs of
+/// spaces folded).
+fn tags_for(list: &[vuna_library::TagOverview], typed: &str) -> Vec<vuna_library::TagOverview> {
+    let key = vuna_library::tag_key(typed).unwrap_or_default();
+    let mut found: Vec<(bool, vuna_library::TagOverview)> = list
+        .iter()
+        .filter_map(|t| {
+            let name = vuna_library::tag_key(&t.tag.name).unwrap_or_default();
+            name.find(key.as_str()).map(|at| (at != 0, t.clone()))
+        })
+        .collect();
+    // Stable: the library lists them most used first, then by name.
+    found.sort_by_key(|(inside, _)| *inside);
+    found
+        .into_iter()
+        .map(|(_, t)| t)
+        .take(TAG_SUGGESTIONS)
+        .collect()
+}
+
+/// The suggestion rows for tags.
+fn tag_items(tags: &[vuna_library::TagOverview]) -> Vec<SuggestItem> {
+    let n = |v: usize| i32::try_from(v).unwrap_or(i32::MAX);
+    tags.iter()
+        .map(|t| SuggestItem {
+            title: format!("#{}", t.tag.name).into(),
+            tag: true,
+            videos: n(t.counts.video),
+            photos: n(t.counts.image),
+            songs: n(t.counts.audio),
+            ..SuggestItem::default()
+        })
+        .collect()
 }
 
 /// The paths of the results to play through: the videos, in the order the page shows them.
@@ -65,6 +128,12 @@ fn suggest_items(entries: &[VideoEntry]) -> Vec<SuggestItem> {
                 has_thumb: thumb.is_some(),
                 thumb: thumb.unwrap_or_default(),
                 dimmed: e.not_interested,
+                kind: match e.kind {
+                    crate::photo::EntryKind::Video => 0,
+                    crate::photo::EntryKind::Photo => 1,
+                    crate::photo::EntryKind::Audio => 2,
+                },
+                ..SuggestItem::default()
             }
         })
         .collect()
@@ -168,12 +237,22 @@ impl App {
         let query = text.trim().to_owned();
         let generation = self.search.suggest_gen.fetch_add(1, Ordering::AcqRel) + 1;
         let ui = self.ui();
+        let tag = typed_tag(&query);
+        ui.global::<crate::SuggestTags>().set_active(tag.is_some());
         let Some(lib) = self.library.clone().filter(|_| !query.is_empty()) else {
             self.search.suggest_paths.locked().clear();
+            self.search.suggest_tags.locked().clear();
+            *self.search.tag_cache.locked() = None;
             ui.set_suggest_ready(false);
             ui.set_suggest_empty(false);
             return;
         };
+        if let Some(typed) = tag {
+            self.suggest_tags(lib, query, typed, generation);
+            return;
+        }
+        self.search.suggest_tags.locked().clear();
+        *self.search.tag_cache.locked() = None;
         let roots = self.saved_dirs();
         let latest = self.search.suggest_gen.clone();
         let paths = self.search.suggest_paths.clone();
@@ -213,7 +292,7 @@ impl App {
             if !current() {
                 return;
             }
-            let mut entries = crate::home::suggestions(&lib, &query, &roots, SUGGESTIONS);
+            let mut entries = crate::home::suggestions(&lib, &query, &roots, SUGGESTIONS, &current);
             if !current() {
                 return;
             }
@@ -233,9 +312,60 @@ impl App {
         });
     }
 
+    /// `#…` in the box: the tags whose name holds what follows, read on a worker, as the
+    /// suggestions (a lone `#` lists the most used).
+    fn suggest_tags(
+        &mut self,
+        lib: Arc<vuna_library::Library>,
+        query: String,
+        typed: String,
+        generation: u64,
+    ) {
+        let latest = self.search.suggest_gen.clone();
+        let paths = self.search.suggest_paths.clone();
+        let names = self.search.suggest_tags.clone();
+        let cache = self.search.tag_cache.clone();
+        let weak = self.ui.clone();
+        crate::spawn::named("vuna-suggest-tags", move || {
+            let cached = cache.locked().clone();
+            let list = match cached {
+                Some(list) => list,
+                None => {
+                    let list = Arc::new(lib.tag_overview().unwrap_or_default());
+                    *cache.locked() = Some(list.clone());
+                    list
+                }
+            };
+            let tags = tags_for(&list, &typed);
+            let _ = slint::invoke_from_event_loop(move || {
+                if latest.load(Ordering::Acquire) != generation {
+                    return;
+                }
+                let Some(ui) = weak.upgrade() else { return };
+                paths.locked().clear();
+                *names.locked() = tags.iter().map(|t| t.tag.name.clone()).collect();
+                ui.set_suggestions(ModelRc::new(VecModel::from(tag_items(&tags))));
+                ui.set_suggest_selected(-1);
+                let typed_now = ui.get_search_text();
+                ui.set_suggest_empty(tags.is_empty() && typed_now.trim() == query);
+                ui.set_suggest_ready(true);
+            });
+        });
+    }
+
     /// Enter on a suggested video, or a click on it: it plays in a tab, like a Home card, and
-    /// the search is over.
+    /// the search is over. A suggested tag opens its page.
     pub fn search_open_suggestion(&mut self, row: usize) {
+        let tag = self.search.suggest_tags.locked().get(row).cloned();
+        if let Some(name) = tag {
+            let typed = self.ui().get_search_text();
+            self.remember_search(&typed);
+            self.leave_search();
+            self.search.suggest_tags.locked().clear();
+            *self.search.tag_cache.locked() = None;
+            self.play_open_tag(&name);
+            return;
+        }
         let Some(path) = self.search.suggest_paths.locked().get(row).cloned() else {
             return;
         };
@@ -249,16 +379,14 @@ impl App {
         self.preview_left_at.clear();
         let typed = self.ui().get_search_text();
         self.remember_search(&typed);
-        let suggested: Vec<PathBuf> = self
-            .search
-            .suggest_paths
-            .locked()
-            .iter()
-            .filter(|p| !super::photo_view::is_photo(p))
-            .cloned()
-            .collect();
+        let suggested = suggested_videos(&self.search.suggest_paths.locked());
         self.leave_search();
         self.open_in_new_tab(&path);
+        // A photo (the viewer) or a song (the music player), found by its memo or a tag, has no
+        // tab whose list the suggestions could be.
+        if !crate::viewer::is_video(&path) {
+            return;
+        }
         // The suggestions are what the user was looking at: next and the panel go through them.
         self.attach_list(
             self.active,
@@ -469,6 +597,8 @@ impl App {
         // Suggestions still being looked up are dropped, and the popup closes.
         self.search.suggest_gen.fetch_add(1, Ordering::AcqRel);
         self.search.suggest_paths.locked().clear();
+        self.search.suggest_tags.locked().clear();
+        *self.search.tag_cache.locked() = None;
         self.search.back = None;
         self.search.open_when_ready = None;
         if let Some(ui) = self.ui.upgrade() {
@@ -483,6 +613,70 @@ impl App {
 mod tests {
     use super::*;
     use crate::photo::EntryKind;
+
+    #[test]
+    fn a_video_opened_from_the_suggestions_plays_through_the_videos_only() {
+        let paths: Vec<PathBuf> = ["/v/a.mp4", "/p/b.jpg", "/m/c.mp3", "/v/d.mkv"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(
+            suggested_videos(&paths),
+            [PathBuf::from("/v/a.mp4"), PathBuf::from("/v/d.mkv")]
+        );
+    }
+
+    #[test]
+    fn a_hash_in_the_box_suggests_tags_that_start_with_the_text_first() {
+        use vuna_library::{Tag, TagKindCounts, TagOverview};
+        let tag = |id: i64, name: &str, count: usize| TagOverview {
+            tag: Tag {
+                id,
+                name: name.into(),
+                count,
+                created_at: 0,
+            },
+            counts: TagKindCounts {
+                video: count,
+                image: 1,
+                audio: 0,
+            },
+            last_tagged: 0,
+        };
+        // As the library lists them: most used first.
+        let list = vec![
+            tag(1, "Summer trip", 9),
+            tag(2, "travel", 5),
+            tag(3, "Trip", 2),
+        ];
+        assert_eq!(typed_tag("#tr").as_deref(), Some("tr"));
+        assert_eq!(typed_tag(" ＃ ").as_deref(), Some(""));
+        assert_eq!(typed_tag("travel"), None);
+        let names =
+            |l: Vec<TagOverview>| -> Vec<String> { l.into_iter().map(|t| t.tag.name).collect() };
+        assert_eq!(
+            names(tags_for(&list, "TR")),
+            ["travel", "Trip", "Summer trip"]
+        );
+        assert_eq!(
+            names(tags_for(&list, "")),
+            ["Summer trip", "travel", "Trip"]
+        );
+        assert!(tags_for(&list, "zz").is_empty());
+        // Spaces typed as tag names fold them.
+        let spaced = vec![tag(4, "summer trip", 1)];
+        assert_eq!(
+            names(tags_for(&spaced, "summer  ＴＲＩＰ")),
+            ["summer trip"]
+        );
+        let items = tag_items(&tags_for(&list, "trav"));
+        assert_eq!(items[0].title, "#travel");
+        assert!(items[0].tag);
+        assert_eq!(
+            (items[0].videos, items[0].photos, items[0].songs),
+            (5, 1, 0)
+        );
+    }
 
     fn entry(path: &str, kind: EntryKind) -> VideoEntry {
         VideoEntry {
