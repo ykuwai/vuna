@@ -60,8 +60,8 @@ pub use history::RemovedHistory;
 pub use images::{ImageEntry, ImageFacts, ImageMeta, ImageOrder, PendingFingerprint};
 pub use kinds::{StoredKind, StoredKinds};
 pub use notes::{
-    Memo, PlayFacts, RelatedTag, TAG_NAME_MAX, Tag, TagKindCounts, TaggedFile, tag_key, tag_name,
-    tag_query,
+    Memo, PlayFacts, RelatedTag, TAG_NAME_MAX, Tag, TagKindCounts, TagOverview, TaggedFile,
+    note_fold, tag_key, tag_name, tag_query,
 };
 pub use playlists::Playlist;
 
@@ -256,6 +256,15 @@ fn configure(conn: &Connection) -> Result<()> {
         let haystack: Option<String> = ctx.get(0)?;
         let needle: String = ctx.get(1)?;
         Ok(haystack.is_some_and(|h| h.to_lowercase().contains(&needle)))
+    })
+    .db()?;
+    // vuna_folded_contains(haystack, needle): like vuna_contains, with the haystack's widths
+    // folded as tag keys fold them (full-width ASCII, half-width katakana); the needle must
+    // already be folded and lowercase (a `tag_key`). NULL never matches.
+    conn.create_scalar_function("vuna_folded_contains", 2, flags, |ctx| {
+        let haystack: Option<String> = ctx.get(0)?;
+        let needle: String = ctx.get(1)?;
+        Ok(haystack.is_some_and(|h| notes::note_fold(&h).contains(&needle)))
     })
     .db()?;
     // vuna_file_name(path): the last component of a stored path, per this OS's path rules.

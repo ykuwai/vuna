@@ -11,7 +11,7 @@ use args::{
     EditOpenArgs, EditSongTagsArgs, EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditSplitArgs,
     EditTransitionArgs, FileArgs, MakeSubtitlesArgs, MiniArgs, MusicSearchArgs, MuteArgs, NavArgs,
     OpenArgs, PlayPageOpenArgs, SearchArgs, SeekArgs, SetMemoArgs, SpeedArgs, SubtitleArgs,
-    TabArgs, TagPageArgs, TaggedFilesArgs, TagsArgs, ViewArgs, VolumeArgs,
+    TabArgs, TagPageArgs, TaggedFilesArgs, TagsArgs, TagsPageArgs, ViewArgs, VolumeArgs,
 };
 use json::{
     bookmark_json, browse_tab_json, chapter_json, file_tags_json, hit_json, play_item_json,
@@ -30,7 +30,7 @@ pub(crate) const INSTRUCTIONS: &str = "vuna is a local video player on the user'
 These tools control it: play/pause, seek, speed, volume, subtitles and audio tracks, chapters, \
 bookmarks, opening files, the user's memos and tags of files and the chapters their memos \
 give (get_memo, set_memo, list_file_tags, add_tags, remove_tags, list_tags, list_tagged_files, \
-list_chapters), searching the user's video library and their music, podcasts and \
+list_chapters; open_tag_page and open_tags_page show them), searching the user's video library and their music, podcasts and \
 audiobooks (search_music; a song plays in vuna's music player, listed by get_status with kind \
 `audio` and `host` `music`), the play page (a video, photo or song opened as the next page of a \
 browse tab: play_page_open, navigate_back, mini_player_toggle, view_toggle), and the video editor \
@@ -493,6 +493,24 @@ impl VunaServer {
                 }
             }
             self.host_call(move |host| host.play_page("edit_song_tags", body))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Open the Tags page (the sidebar's Tags), the next page of the browse tab \
+        in front of the window used last: every tag the user's files have, with how many videos, \
+        photos and songs have each, where the user opens, renames or deletes a tag. Optional \
+        `filter` and `sort` (`used`, `name`, `recent`). Answers with how many tags there are \
+        and the names shown, in order. get_status then lists the tab with `page` `tags`. \
+        list_tags reads the same tags without showing anything.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn open_tags_page(&self, Parameters(args): Parameters<TagsPageArgs>) -> CallToolResult {
+        reply(async {
+            let body = json!({ "filter": args.filter, "sort": args.sort });
+            self.host_call(move |host| host.play_page("tags", body))
                 .await?
         })
         .await

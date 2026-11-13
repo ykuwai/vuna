@@ -18,6 +18,18 @@ export struct SuggestItem {
     has-thumb: bool,
     /// Marked "not interested" (D-034): shown last and dimmed.
     dimmed: bool,
+    /// 0 a video, 1 a photo, 2 a song (a memo or a tag finds photos and songs too).
+    kind: int,
+    /// A tag (the box holds `#…`): its files of each kind instead of a folder and a picture.
+    tag: bool,
+    videos: int,
+    photos: int,
+    songs: int,
+}
+
+// The box holds `#…`: the suggestions are tags (app/search.rs).
+export global SuggestTags {
+    in property <bool> active;
 }
 
 export component SuggestPopup inherits PopupSurface {
@@ -46,7 +58,7 @@ export component SuggestPopup inherits PopupSurface {
                 padding-left: 6px;
                 padding-right: Theme.pad-control;
                 spacing: Theme.gap-l;
-                VideoThumb {
+                if !item.tag && (item.kind == 0 || item.has-thumb): VideoThumb {
                     y: (parent.height - self.height) / 2;
                     width: 64px;
                     height: 36px;
@@ -55,6 +67,28 @@ export component SuggestPopup inherits PopupSurface {
                     placeholder-size: 18px;
                     picture: item.thumb;
                     has-picture: item.has-thumb;
+                }
+                // A photo or a song without a picture yet: what it is.
+                if !item.tag && item.kind != 0 && !item.has-thumb: Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 64px;
+                    height: 36px;
+                    border-radius: Theme.radius-tiny;
+                    background: Theme.well;
+                    opacity: item.dimmed ? 0.55 : 1;
+                    Icon {
+                        source: item.kind == 1 ? Icons.image : Icons.music-note;
+                        size: 18px;
+                        colorize: Theme.icon-muted;
+                    }
+                }
+                if item.tag: Rectangle {
+                    width: 64px;
+                    Icon {
+                        source: Icons.tag-outline;
+                        size: 20px;
+                        colorize: Theme.icon-muted;
+                    }
                 }
                 VerticalLayout {
                     alignment: center;
@@ -69,7 +103,12 @@ export component SuggestPopup inherits PopupSurface {
                         overflow: elide;
                     }
                     Text {
-                        text: item.folder;
+                        text: !item.tag ? item.folder
+                            : (item.videos > 0 ? @tr("{} video" | "{} videos" % item.videos, item.videos) : "")
+                            + (item.videos > 0 && item.photos > 0 ? " · " : "")
+                            + (item.photos > 0 ? @tr("{} photo" | "{} photos" % item.photos, item.photos) : "")
+                            + ((item.videos > 0 || item.photos > 0) && item.songs > 0 ? " · " : "")
+                            + (item.songs > 0 ? @tr("{} song" | "{} songs" % item.songs, item.songs) : "");
                         color: Theme.text-muted;
                         font-size: Theme.font-small;
                         wrap: no-wrap;
@@ -104,7 +143,7 @@ export component SuggestPopup inherits PopupSurface {
                 }
                 Text {
                     horizontal-stretch: 1;
-                    text: @tr("No videos match “{}”", root.query);
+                    text: SuggestTags.active ? @tr("No tags match “{}”", root.query) : @tr("No videos match “{}”", root.query);
                     color: Theme.text-muted;
                     font-size: Theme.font-label;
                     vertical-alignment: center;

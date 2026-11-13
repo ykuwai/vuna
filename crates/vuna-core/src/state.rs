@@ -170,10 +170,12 @@ pub enum BrowseKind {
     Search,
     /// The files with one tag (the tag page).
     Tag,
+    /// Every tag (the "Tags" page).
+    Tags,
 }
 
 impl BrowseKind {
-    pub const ALL: [BrowseKind; 12] = [
+    pub const ALL: [BrowseKind; 13] = [
         BrowseKind::Home,
         BrowseKind::Library,
         BrowseKind::History,
@@ -186,6 +188,7 @@ impl BrowseKind {
         BrowseKind::Playlist,
         BrowseKind::Search,
         BrowseKind::Tag,
+        BrowseKind::Tags,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -202,6 +205,7 @@ impl BrowseKind {
             BrowseKind::Playlist => "playlist",
             BrowseKind::Search => "search",
             BrowseKind::Tag => "tag",
+            BrowseKind::Tags => "tags",
         }
     }
 }

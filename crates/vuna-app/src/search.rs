@@ -1,5 +1,6 @@
 //! Search (`/`): videos vuna knows (the library: titles, file names, bookmark titles and
-//! notes) and the video files inside the sidebar folders, matched by name and folder.
+//! notes), files of every kind (videos, photos, songs) whose memo or tags hold the words, and the
+//! video files inside the sidebar folders, matched by name and folder.
 //!
 //! The sidebar folders are walked once into a small in-memory index (file paths only) that
 //! later keystrokes reuse. The walk is bounded (depth, count, time), follows no symlinks,
@@ -12,14 +13,17 @@ use crate::folder::is_video_file;
 use crate::folder::{
     canonical, file_name, natural_cmp, now_secs, outermost, stem_title, title_or_name,
 };
-use crate::home::{NotInterested, VideoEntry, file_entry, known_entries};
+use crate::home::{NotInterested, VideoEntry, file_entry};
 use crate::sync::MutexExt;
 use crate::watch::Change;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
-use vuna_library::{Candidate, Facts, KnownMedia, Library, SearchFilter};
+use vuna_core::MediaId;
+use vuna_library::{
+    Candidate, Facts, KnownMedia, Library, SearchFilter, StoredKind, StoredKinds, tag_key,
+};
 
 /// Results shown at most.
 pub const MAX_RESULTS: usize = 120;
@@ -109,15 +113,52 @@ pub struct Found {
 const POOL_KNOWN: usize = 2_000;
 const POOL_ALL: usize = 22_000;
 
-/// Blocking (database and, the first time, a walk of the sidebar folders): call on a worker.
-pub fn find(lib: &Library, query: &str, roots: &[PathBuf]) -> Found {
-    find_within(lib, query, roots, MAX_RESULTS, MAX_RESULTS)
+/// How far a search looks into the memos and tags ([`Library::search_notes`]).
+#[derive(Clone, Copy)]
+struct NotesScope {
+    /// Files found by notes for one word, at most.
+    cap: usize,
+    /// Words shorter than this (in characters) are not looked for in the notes: one letter
+    /// typed would match nearly every memo.
+    min_chars: usize,
 }
 
-/// Like [`find`], but without stopping at the first [`MAX_RESULTS`]: the results page filters and
-/// orders everything that matches (D-059) and only then cuts the list. Blocking, like `find`.
+/// The results page: every match.
+const NOTES_ALL: NotesScope = NotesScope {
+    cap: 2_000,
+    min_chars: 1,
+};
+/// The suggestions under the box, asked for on every keystroke.
+const NOTES_SUGGEST: NotesScope = NotesScope {
+    cap: 200,
+    min_chars: 2,
+};
+
+/// What the suggestions under the box list: the first [`MAX_RESULTS`], with fewer notes looked
+/// at, none for a one-letter word, and given up (an empty result) as soon as `live` says the
+/// typing has moved on. Blocking (database and, the first time, a walk of the sidebar folders):
+/// call on a worker.
+pub fn find_suggestions(
+    lib: &Library,
+    query: &str,
+    roots: &[PathBuf],
+    live: &dyn Fn() -> bool,
+) -> Found {
+    find_within(
+        lib,
+        query,
+        roots,
+        MAX_RESULTS,
+        MAX_RESULTS,
+        NOTES_SUGGEST,
+        live,
+    )
+}
+
+/// Like [`find_suggestions`], but without stopping at the first [`MAX_RESULTS`]: the results page filters and
+/// orders everything that matches (D-059) and only then cuts the list. Blocking, like `find_suggestions`.
 pub fn find_all(lib: &Library, query: &str, roots: &[PathBuf]) -> Found {
-    find_within(lib, query, roots, POOL_KNOWN, POOL_ALL)
+    find_within(lib, query, roots, POOL_KNOWN, POOL_ALL, NOTES_ALL, &|| true)
 }
 
 /// At most `known_cap` known videos and `cap` videos in all.
@@ -127,6 +168,8 @@ fn find_within(
     roots: &[PathBuf],
     known_cap: usize,
     cap: usize,
+    notes: NotesScope,
+    live: &dyn Fn() -> bool,
 ) -> Found {
     // `#travel`: the files with the tag `travel`, most recently tagged first.
     if let Some(name) = vuna_library::tag_query(query) {
@@ -142,7 +185,13 @@ fn find_within(
             files: Vec::new(),
         };
     }
-    let known = known_matching(lib, &words, known_cap);
+    let known = known_matching(lib, &words, known_cap, notes, live);
+    if !live() {
+        return Found {
+            known: Vec::new(),
+            files: Vec::new(),
+        };
+    }
     let seen: std::collections::HashSet<&Path> = known.iter().map(|k| k.path.as_path()).collect();
     let index = index_for(roots);
     let mut by_name: Vec<&Indexed> = Vec::new();
@@ -170,13 +219,17 @@ fn find_within(
     Found { known, files }
 }
 
+/// Videos, photos and songs.
+fn every_kind() -> StoredKinds {
+    StoredKinds::ALL.with(StoredKind::Audio)
+}
+
 /// The files with the tag `name` (any spelling of it), of every kind, `cap` at most.
 fn tagged(lib: &Library, name: &str, cap: usize) -> Vec<KnownMedia> {
     let Ok(Some(tag)) = lib.tag_named(name) else {
         return Vec::new();
     };
-    let kinds = vuna_library::StoredKinds::ALL.with(vuna_library::StoredKind::Audio);
-    lib.files_with_tag(tag.id, kinds, cap, 0)
+    lib.files_with_tag(tag.id, every_kind(), cap, 0)
         .unwrap_or_default()
         .into_iter()
         .map(|t| t.known)
@@ -193,7 +246,27 @@ pub struct SearchSummary {
     pub unknown_length: usize,
     /// Folders the results can be narrowed to, with how many videos each holds.
     pub folders: Vec<FolderOption>,
+    /// Tags whose key holds what was typed (the page offers them above the rows, each opening
+    /// its tag page): the closest first, [`TAG_CHIPS`] at most. None for a `#tag` search.
+    pub tags: Vec<TagChip>,
+    /// For a listed file whose memo holds one of the words, the part of the memo line around
+    /// it; for one found by a tag only, that tag (`#travel`). Shown under the row.
+    pub snippets: std::collections::HashMap<PathBuf, String>,
 }
+
+/// A tag offered on the results page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TagChip {
+    pub name: String,
+    /// Files that have it.
+    pub count: usize,
+}
+
+/// Most tags offered above the results.
+pub const TAG_CHIPS: usize = 3;
+/// Characters of a memo line shown under a result, and how many of them come before the match.
+const SNIPPET_CHARS: usize = 72;
+const SNIPPET_LEAD: usize = 16;
 
 /// A folder offered in the filter panel.
 #[derive(Clone, Debug)]
@@ -236,10 +309,25 @@ pub fn results(
         summary,
     } = pick(lib, query, filter, roots);
     let hidden = NotInterested::load(lib);
+    let mut summary = summary;
+    let words = if vuna_library::tag_query(query).is_some() {
+        Vec::new()
+    } else {
+        summary.tags = tag_chips(lib, query);
+        terms(query)
+    };
     let mut entries = Vec::new();
+    // Photos are read for their facts as their folder pages would read them.
+    let allowed = |p: &Path| crate::volumes::auto_scan_allowed(p, roots);
+    let mut budget = crate::favorites::PHOTO_SCAN_BUDGET;
     for &i in picked.iter().take(MAX_RESULTS) {
         let entry = match found.known.get(i) {
-            Some(k) => known_entries(lib, vec![k.clone()]).pop(),
+            Some(k) => {
+                if let Some(snippet) = note_snippet(lib, &k.media, &words) {
+                    summary.snippets.insert(k.path.clone(), snippet);
+                }
+                crate::favorites::entry_of_kind(lib, k.clone(), &allowed, &mut budget)
+            }
             None => Some(file_entry(&found.files[i - found.known.len()])),
         };
         if let Some(mut e) = entry {
@@ -248,6 +336,74 @@ pub fn results(
         }
     }
     (entries, summary)
+}
+
+/// The tags offered above the results for `query`: those whose key holds the query's (the ones
+/// it starts first), most used first.
+fn tag_chips(lib: &Library, query: &str) -> Vec<TagChip> {
+    if tag_key(query).is_none() {
+        return Vec::new();
+    }
+    lib.tag_suggestions(query, TAG_CHIPS)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| TagChip {
+            name: t.name,
+            count: t.count,
+        })
+        .collect()
+}
+
+/// What a result says under it about how its notes matched `words`: the memo line around the
+/// first word it holds, else the first of its tags that holds a word (`#travel`).
+fn note_snippet(lib: &Library, media: &MediaId, words: &[String]) -> Option<String> {
+    let keys: Vec<String> = words.iter().filter_map(|w| tag_key(w)).collect();
+    if keys.is_empty() {
+        return None;
+    }
+    if let Some(memo) = lib.memo(media).ok().flatten()
+        && let Some(snippet) = memo_snippet(&memo.text, &keys)
+    {
+        return Some(snippet);
+    }
+    lib.tags_of(media)
+        .ok()?
+        .into_iter()
+        .find(|t| {
+            let key = tag_key(&t.name).unwrap_or_default();
+            keys.iter().any(|k| key.contains(k.as_str()))
+        })
+        .map(|t| format!("#{}", t.name))
+}
+
+/// The first line of `memo` that holds one of `keys` (as [`vuna_library::note_fold`] compares),
+/// cut to [`SNIPPET_CHARS`] around the match with "…" where it was cut.
+pub fn memo_snippet(memo: &str, keys: &[String]) -> Option<String> {
+    for line in memo.lines() {
+        let folded = vuna_library::note_fold(line);
+        let Some(at) = keys.iter().filter_map(|k| folded.find(k.as_str())).min() else {
+            continue;
+        };
+        let chars: Vec<char> = line.trim_end().chars().collect();
+        // Folding keeps one character for one, but for rare marks and letters: then the line is
+        // shown from its start.
+        let start = if folded.chars().count() == line.chars().count() {
+            folded[..at].chars().count().saturating_sub(SNIPPET_LEAD)
+        } else {
+            0
+        };
+        let first = start.min(chars.len());
+        let end = (first + SNIPPET_CHARS).min(chars.len());
+        let body: String = chars[first..end].iter().collect();
+        let body = body.trim();
+        return Some(format!(
+            "{}{}{}",
+            if first > 0 { "…" } else { "" },
+            body,
+            if end < chars.len() { "…" } else { "" }
+        ));
+    }
+    None
 }
 
 /// The videos `query` finds under `filter`, in the order the results page lists them but not
@@ -324,6 +480,7 @@ fn pick(lib: &Library, query: &str, filter: &SearchFilter, roots: &[PathBuf]) ->
         total: picked.len(),
         unknown_length,
         folders: folder_options(&items, &filter.without_folders(), now, roots),
+        ..SearchSummary::default()
     };
 
     Picked {
@@ -377,12 +534,25 @@ fn folder_options(
         .collect()
 }
 
-/// Known videos matching every word. The library matches one phrase at a time, so each word is
-/// looked up and only videos found for all of them are kept (in the first word's order).
-fn known_matching(lib: &Library, words: &[String], cap: usize) -> Vec<KnownMedia> {
+/// Known files matching every word. The library matches one phrase at a time, so each word is
+/// looked up and only files found for all of them are kept (in the first word's order). A word
+/// finds videos by their names, titles and bookmarks, and files of every kind (videos, photos,
+/// songs) by their memo or a tag whose key holds it; those come after the name matches, so the
+/// order of what is found by name stays as it was.
+fn known_matching(
+    lib: &Library,
+    words: &[String],
+    cap: usize,
+    notes: NotesScope,
+    live: &dyn Fn() -> bool,
+) -> Vec<KnownMedia> {
     const PER_WORD: usize = 2_000;
     let mut found: Option<Vec<KnownMedia>> = None;
     for word in words {
+        // The typing moved on: whatever this finds is thrown away.
+        if !live() {
+            return Vec::new();
+        }
         let mut hits = lib.search(word, PER_WORD).unwrap_or_default();
         // Names recorded on macOS may be decomposed; the library compares them as stored.
         let nfd = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd().normalize(word);
@@ -394,6 +564,16 @@ fn known_matching(lib: &Library, words: &[String], cap: usize) -> Vec<KnownMedia
             }
             hits.sort_by_key(|k| std::cmp::Reverse(k.last_opened));
         }
+        let named: std::collections::HashSet<MediaId> =
+            hits.iter().map(|h| h.media.clone()).collect();
+        if word.chars().count() >= notes.min_chars {
+            hits.extend(
+                lib.search_notes(word, every_kind(), notes.cap)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|k| !named.contains(&k.media)),
+            );
+        }
         found = Some(match found {
             None => hits,
             Some(prev) => {
@@ -404,11 +584,14 @@ fn known_matching(lib: &Library, words: &[String], cap: usize) -> Vec<KnownMedia
             }
         });
     }
-    let mut known = found.unwrap_or_default();
-    // Files that moved away or sit on a disconnected drive can't be opened.
-    known.retain(|k| k.path.is_file());
-    known.truncate(cap);
-    known
+    // Files that moved away or sit on a disconnected drive can't be opened. Only as many are
+    // looked at on the disk as are kept.
+    found
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|k| k.path.is_file())
+        .take(cap)
+        .collect()
 }
 
 /// Forgets the index when it lists files under `mount` (that volume is being ejected or was
@@ -943,6 +1126,105 @@ mod tests {
         assert_eq!(summary.total, 1);
         // Only folders holding a favorite are offered.
         assert_eq!(summary.folders.len(), 1);
+    }
+
+    #[test]
+    fn memos_and_tags_find_files_of_every_kind_after_the_name_matches() {
+        use vuna_core::MediaId;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = dunce::canonicalize(tmp.path()).unwrap();
+        let file = |name: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, b"x").unwrap();
+            p
+        };
+        let lib = Library::open(&dir.join("library.sqlite3")).unwrap();
+        let named = file("Travel diary.mp4");
+        let memo_video = file("clip.mp4");
+        let photo = file("beach.jpg");
+        let song = file("song.mp3");
+        let id = |n: u64| MediaId::v1(n, n as u128);
+        lib.record_open(&id(1), &named, "", Some(60.0)).unwrap();
+        lib.set_memo(
+            StoredKind::Video,
+            &id(2),
+            &memo_video,
+            "0:00 intro\n1:30 the train to the ＴＲＡＶＥＬ fair, a long line that goes on and on and on past the room a row has",
+        )
+        .unwrap();
+        lib.add_tag(StoredKind::Image, &id(3), &photo, "Travel")
+            .unwrap();
+        lib.add_tag(StoredKind::Audio, &id(4), &song, "travel")
+            .unwrap();
+        let filter = SearchFilter::default();
+        let (rows, summary) = results(&lib, "travel", &filter, &[]);
+        let paths: Vec<&Path> = rows.iter().map(|e| e.path.as_path()).collect();
+        // The name match first, as before; then the notes matches.
+        assert_eq!(paths[0], named.as_path());
+        assert_eq!(paths.len(), 4);
+        for p in [&memo_video, &photo, &song] {
+            assert!(paths.contains(&p.as_path()), "{p:?} missing");
+        }
+        let kinds: Vec<_> = rows.iter().map(|e| e.kind).collect();
+        assert!(kinds.contains(&crate::photo::EntryKind::Photo));
+        assert!(kinds.contains(&crate::photo::EntryKind::Audio));
+        // The tag is offered, with how many files have it.
+        assert_eq!(
+            summary.tags,
+            [TagChip {
+                name: "Travel".into(),
+                count: 2
+            }]
+        );
+        // The memo line around the match, cut; a tag-only match says the tag.
+        let memo = &summary.snippets[&memo_video];
+        assert!(
+            memo.starts_with('…') && memo.contains("ＴＲＡＶＥＬ fair"),
+            "{memo}"
+        );
+        assert!(memo.ends_with('…'));
+        assert_eq!(summary.snippets[&photo], "#Travel");
+        assert!(!summary.snippets.contains_key(&named));
+        // Several words: each may match a different field (the name and the memo).
+        let (rows, _) = results(&lib, "clip train", &filter, &[]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, memo_video);
+        // Full width and case typed.
+        let (rows, _) = results(&lib, "ＴＲＡＩＮ", &filter, &[]);
+        assert_eq!(rows.len(), 1);
+        // The suggestions look for a one-letter word by name only, and give up when told to.
+        let in_notes = |q: &str| find_suggestions(&lib, q, &[], &|| true).known.len();
+        assert_eq!(in_notes("tr"), 4);
+        assert_eq!(in_notes("t"), 1);
+        assert!(
+            find_suggestions(&lib, "travel", &[], &|| false)
+                .known
+                .is_empty()
+        );
+        // `#travel` lists the tag's files and offers no chips.
+        let (rows, summary) = results(&lib, "#travel", &filter, &[]);
+        assert_eq!(rows.len(), 2);
+        assert!(summary.tags.is_empty());
+    }
+
+    #[test]
+    fn a_memo_snippet_is_the_line_around_the_match() {
+        let keys = |w: &[&str]| -> Vec<String> { w.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(
+            memo_snippet("first\n  Second Line  ", &keys(&["second"])).as_deref(),
+            Some("Second Line")
+        );
+        assert_eq!(memo_snippet("nothing here", &keys(&["x"])), None);
+        let long = format!("{}needle{}", "a".repeat(40), "b".repeat(100));
+        let got = memo_snippet(&long, &keys(&["needle"])).unwrap();
+        assert!(got.starts_with('…') && got.ends_with('…'));
+        assert!(got.contains("needle"));
+        assert_eq!(got.chars().count(), SNIPPET_CHARS + 2);
+        // Half-width katakana in the memo matches the folded word.
+        assert_eq!(
+            memo_snippet("ｶﾞｲﾄﾞ", &keys(&["ガイド"])).as_deref(),
+            Some("ｶﾞｲﾄﾞ")
+        );
     }
 
     #[test]

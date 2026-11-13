@@ -364,7 +364,10 @@ impl App {
 
     /// The Library page's favorites strip holds photos (D-157): how many cards it has.
     pub(crate) fn strip_photos(&self) -> Option<usize> {
-        if !matches!(self.page, Page::Library | Page::Favorites) {
+        if !matches!(
+            self.page,
+            Page::Library | Page::Favorites | Page::Search(..)
+        ) {
             return None;
         }
         self.with_home(|h| {

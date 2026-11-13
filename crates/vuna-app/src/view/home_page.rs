@@ -244,7 +244,7 @@ pub(super) fn sync_history(app: &App) {
     let shown = home.laid_out() - cards.page_hidden as usize;
     // The Library page's strip of favorites gets its photos' pictures like the grid does.
     let strip = loaded
-        && matches!(app.page, Page::Library | Page::Favorites)
+        && matches!(app.page, Page::Library | Page::Favorites | Page::Search(..))
         && home.page_videos.iter().any(|e| e.kind == EntryKind::Photo);
     if strip {
         photos.set_rows(home.page_videos.iter());
@@ -331,6 +331,8 @@ pub(super) fn sync_history(app: &App) {
         Page::Tag(_) if loaded => home.tag.clone(),
         _ => None,
     };
+    let search_notes = crate::app::tags::search_notes(&app.page, &home, loaded);
+    let tag_rows = matches!(app.page, Page::Tags).then(|| home.tag_list.clone());
     drop(home);
     // The results page's conditions (D-059).
     app.sync_filters(&search_summary);
@@ -356,6 +358,8 @@ pub(super) fn sync_history(app: &App) {
             tag_head,
         },
     );
+    crate::app::tags::publish_search_notes(&ui, search_notes);
+    crate::app::tags::publish_tag_list(&ui, tag_rows, loaded);
     if on_folder {
         tracing::debug!(
             target: "shuffle",
@@ -602,6 +606,8 @@ fn page_video_card(
     // A listing that includes the subfolders says where each file is.
     let caption = if flat {
         crate::folder::flat::caption(&e.folder)
+    } else if matches!(page, Page::Search(..)) {
+        e.folder.clone()
     } else {
         String::new()
     };
@@ -937,6 +943,7 @@ fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
             false,
         ),
         Page::Tag(name) => (14, format!("#{name}"), false),
+        Page::Tags => (15, String::new(), false),
         // The text the results on screen are for (see `loaded`).
         Page::Search(query, _) => match &home.page {
             Page::Search(shown, _) => (6, shown.clone(), false),

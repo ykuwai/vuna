@@ -977,6 +977,8 @@ export component SearchRow inherits Rectangle {
     // A new row of a Shuffle: how far it has come in (see ShuffleFade).
     in property <float> arrive-alpha: 1;
     in property <length> thumb-width;
+    // How the file's notes matched the search: the part of its memo, or the tag (search.rs).
+    in property <string> snippet;
     callback clicked;
     callback menu(length, length);
     // The row became the picked one: its place in the window, so the page can scroll to it.
@@ -1006,7 +1008,9 @@ export component SearchRow inherits Rectangle {
         }
     }
 
-    height: root.thumb-width * 9 / 16 + 16px;
+    // The picture's height, or more when the words need it (a two-line title, the folder, a
+    // memo line and the Enter hint beside a small picture).
+    height: max(root.thumb-width * 9 / 16, info.preferred-height) + 16px;
     border-radius: Theme.radius-sheet;
     background: root.selected ? Theme.row-selected : ta.has-hover ? Theme.hover-faint : transparent;
     animate background { duration: Theme.quick; }
@@ -1070,7 +1074,7 @@ export component SearchRow inherits Rectangle {
                 shown: root.pickable && (root.hovered || Selection.picking(-2));
             }
         }
-        VerticalLayout {
+        info := VerticalLayout {
             alignment: start;
             padding-top: 4px;
             spacing: Theme.gap-m;
@@ -1104,6 +1108,15 @@ export component SearchRow inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+            }
+            // One line, cut (search.rs cuts it around the match, so the words found show).
+            if root.snippet != "": Text {
+                text: root.snippet;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                font-italic: true;
+                wrap: no-wrap;
+                overflow: elide;
             }
             if root.selected && root.keyboard: HorizontalLayout {
                 alignment: start;

@@ -211,4 +211,5 @@ fn drags_on_the_boxes_and_bars() {
     crate::play_page_tests::the_song_stage_keeps_its_bar_under_the_pointer();
     crate::lyrics_tests::a_scrolled_view_goes_back_to_the_line_being_sung();
     crate::play_edit_tests::the_play_pages_editors_and_column();
+    crate::tags_page_tests::the_tags_page_renames_and_deletes_through_its_menu();
 }

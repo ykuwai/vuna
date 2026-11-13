@@ -98,6 +98,19 @@ impl BrowseTab {
         }
     }
 
+    /// A tag was renamed (or merged into another one): the pages of this tab's history that
+    /// show it under its old name show it under `new`.
+    pub fn tag_renamed(&mut self, old: &str, new: &str) {
+        let old = vuna_library::tag_key(old);
+        for entry in &mut self.history {
+            if let Page::Tag(name) = &mut entry.page
+                && vuna_library::tag_key(name) == old
+            {
+                *name = new.to_owned();
+            }
+        }
+    }
+
     pub fn new(id: TabId, page: Page) -> Self {
         BrowseTab {
             id,
@@ -434,7 +447,8 @@ pub fn kind_code(kind: Option<BrowseKind>) -> i32 {
         Some(BrowseKind::Mixes) => 10,
         Some(BrowseKind::VideoEdits) => 11,
         Some(BrowseKind::Music) => 12,
-        Some(BrowseKind::Tag) => 13,
+        // The tag page and the Tags page share the tag icon.
+        Some(BrowseKind::Tag) | Some(BrowseKind::Tags) => 13,
     }
 }
 
@@ -452,6 +466,20 @@ mod tests {
 
     fn folder(name: &str) -> Page {
         Page::Folder(PathBuf::from(name))
+    }
+
+    #[test]
+    fn a_renamed_tag_is_followed_through_the_history() {
+        let mut t = tab(1, Page::Tag("Trip".into()), 0);
+        t.navigate(Page::Home);
+        t.navigate(Page::Tag("other".into()));
+        t.tag_renamed("ＴＲＩＰ", "travel");
+        assert!(t.go_back());
+        assert!(t.go_back());
+        assert_eq!(t.page(), &Page::Tag("travel".into()));
+        assert!(t.go_forward());
+        assert!(t.go_forward());
+        assert_eq!(t.page(), &Page::Tag("other".into()));
     }
 
     #[test]

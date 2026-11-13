@@ -122,6 +122,9 @@ export global Icons {
     out property <image> add-queue: @image-url("../../../assets/icons/add-to-queue.svg");
     out property <image> star: @image-url("../../../assets/icons/star-fill.svg");
     out property <image> star-outline: @image-url("../../../assets/icons/star.svg");
+    // The user's tags (the Tags page, a tag offered by the search): drawn by hand.
+    out property <image> tag: @image-url("../../../assets/icons/tag-fill.svg");
+    out property <image> tag-outline: @image-url("../../../assets/icons/tag.svg");
     // "Not interested" (D-034); filled when the video is marked.
     out property <image> thumb-down: @image-url("../../../assets/icons/thumb-down.svg");
     out property <image> thumb-down-fill: @image-url("../../../assets/icons/thumb-down-fill.svg");
@@ -233,6 +236,7 @@ export global KindIcon {
         if kind == 10 { return Icons.playlist; }
         if kind == 11 { return Icons.edit-video; }
         if kind == 12 { return Icons.music-note; }
+        if kind == 13 { return Icons.tag; }
         return Icons.search;
     }
 }
