@@ -201,6 +201,7 @@ pub fn sync(app: &App) {
     }
     let Some(tab) = tab else {
         stop(state);
+        state.pin.set(None);
         state.key.replace(None);
         return;
     };
@@ -316,8 +317,13 @@ pub fn shown_line(
     now: Instant,
 ) -> (i32, Option<Pin>) {
     let line = line_at(times, position);
+    let start = |i: i32| usize::try_from(i).ok().and_then(|i| times.get(i).copied());
     match pin {
-        Some(p) if line != p.line && now < p.until => (p.line, Some(p)),
+        // Not there yet. (Lines that start together, as the two languages of bilingual lyrics,
+        // are the same place: the position in either one is in the line clicked.)
+        Some(p) if line != p.line && start(line) != start(p.line) && now < p.until => {
+            (p.line, Some(p))
+        }
         _ => (line, None),
     }
 }
@@ -429,6 +435,10 @@ fn fill(
     }
     np.set_lyrics_kind(kind);
     np.set_plain(plain.into());
+    // Other lines: a line clicked in the ones before is no line of these.
+    if *state.times.borrow() != times {
+        state.pin.set(None);
+    }
     state.times.replace(times);
 
     if new_song {
@@ -620,6 +630,14 @@ mod tests {
         });
         assert_eq!(shown_line(&times, times[1] + 0.3, back, now), (0, back));
         // A seek that never came: the position rules again once the pin ran out.
+        // Two lines at one time (bilingual lyrics): the position in either is the line clicked.
+        let twins = [5.0, 10.0, 10.0, 20.0];
+        let first_twin = Some(Pin {
+            line: 1,
+            until: now + PIN_FOR,
+        });
+        assert_eq!(shown_line(&twins, 10.02, first_twin, now), (2, None));
+        assert_eq!(shown_line(&twins, 7.0, first_twin, now), (1, first_twin));
         let later = now + PIN_FOR + Duration::from_millis(1);
         assert_eq!(shown_line(&times, old, pin, later), (1, None));
         assert_eq!(shown_line(&times, old, None, now), (1, None));

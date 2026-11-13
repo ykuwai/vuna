@@ -327,7 +327,11 @@ pub(crate) fn every_song_row_answers_a_click() {
             button: PointerEventButton::Left,
         });
         rest(100);
-        eprintln!("playing on: {:?}", picks.borrow());
+        assert_eq!(
+            picks.borrow().as_slice(),
+            &[i],
+            "the song played on during the click"
+        );
         // The list is made again while the button is down (the covers came in).
         picks.borrow_mut().clear();
         w.dispatch_event(WindowEvent::PointerMoved { position });

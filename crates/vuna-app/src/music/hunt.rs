@@ -50,6 +50,9 @@ pub struct Hunt {
     pub path: Option<PathBuf>,
     /// The search made by itself was sent (once per song).
     pub auto_sent: bool,
+    /// That search: only its answer may be applied without asking (not one the user sent and
+    /// then cancelled).
+    pub auto_search: Option<Search>,
     /// The Lyrics tab was shown for this song.
     pub seen: bool,
     /// The user opened the candidates: over lyrics already shown ("Change lyrics"), or to

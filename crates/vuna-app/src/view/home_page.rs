@@ -820,7 +820,7 @@ fn build_page_tiles(
             let (length, size) = totals_text(f.totals.as_ref());
             crate::FolderTile {
                 empty: f.counted && videos == 0 && photos == 0 && songs == 0 && f.folders == 0,
-                audio_only: f.counted && songs > 0 && videos == 0 && photos == 0,
+                audio_only: audio_only(f.counted, videos, photos, songs),
                 length: length.into(),
                 size: size.into(),
                 name: f.name.as_str().into(),
@@ -850,6 +850,13 @@ fn build_page_tiles(
         })
         .collect();
     (page_folders, tiles)
+}
+
+/// Whether a folder's tile shows the note of a folder of audio: it was counted, holds songs or
+/// other audio and no video, and its pictures are an album's few (a `cover.jpg`, a scan of the
+/// booklet: three at most, or no more than half as many as the songs), not photos of their own.
+pub(crate) fn audio_only(counted: bool, videos: usize, photos: usize, songs: usize) -> bool {
+    counted && songs > 0 && videos == 0 && (photos <= 3 || photos * 2 <= songs)
 }
 
 /// What a folder's videos add up to as text: their length ("2:41:05", with a "+" when some
@@ -1287,5 +1294,24 @@ mod shelf_tests {
         let after = current.row_data(0).unwrap().items;
         assert!(before == after, "the same model, so the rows stay");
         assert_eq!(after.row_data(1).unwrap().title, "z");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::audio_only;
+
+    #[test]
+    fn an_album_folder_with_its_cover_is_a_folder_of_audio() {
+        // Twelve songs and their cover.jpg (and a few scans).
+        assert!(audio_only(true, 0, 0, 12));
+        assert!(audio_only(true, 0, 1, 12));
+        assert!(audio_only(true, 0, 3, 2));
+        assert!(audio_only(true, 0, 6, 12));
+        // Photos of their own, a video, nothing counted or no audio: not.
+        assert!(!audio_only(true, 0, 40, 12));
+        assert!(!audio_only(true, 1, 0, 12));
+        assert!(!audio_only(false, 0, 0, 12));
+        assert!(!audio_only(true, 0, 0, 0));
     }
 }

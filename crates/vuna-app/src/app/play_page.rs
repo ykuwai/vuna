@@ -2413,12 +2413,18 @@ pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
     });
     let a = app.clone();
     st.on_rows_moved(move |first, end| {
-        if let Ok(mut app) = a.try_borrow_mut()
-            && app.play_page_shown()
-            && app.ui().global::<PlayState>().get_page() == 1
-        {
+        let Ok(mut app) = a.try_borrow_mut() else {
+            return;
+        };
+        if !app.play_page_shown() {
+            return;
+        }
+        if app.ui().global::<PlayState>().get_page() == 1 {
             app.photo_panel_moved(first, end);
         }
+        // The rows moved under a pointer that did not: what is under it now is lit (and its
+        // remove button), not what was.
+        crate::view::replay_pointer(&app);
     });
     // A related tag on a tag page.
     let a = app.clone();

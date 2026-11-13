@@ -56,6 +56,7 @@ impl App {
             };
             if let Some(search) = hunt::auto_due(&h, track, enabled, seen, played) {
                 h.auto_sent = true;
+                h.auto_search = Some(search.clone());
                 self.send_search(&mut h, search, track.lyrics_query());
             }
         }
@@ -89,15 +90,16 @@ impl App {
             return;
         }
         let mut h = self.music.hunt.borrow_mut();
-        if h.state != State::Asking(c.search) {
+        if h.state != State::Asking(c.search.clone()) {
             return;
         }
         // The search made by itself (the user did not open the candidates) for a song still
         // without lyrics: a candidate that is clearly the song is applied, first in the list
         // "Change lyrics" opens. A pick of the user's own is kept for the file; this one is not
         // (the next open finds it again in the kept search, without the network).
+        let by_itself = !h.open && h.auto_search.as_ref() == Some(&c.search);
         let auto = match (&c.found, self.music.tab.as_mut()) {
-            (Some(found), Some(tab)) if !h.open => tab
+            (Some(found), Some(tab)) if by_itself => tab
                 .audio
                 .as_deref_mut()
                 .filter(|t| t.lyrics.is_none() && !t.lyrics_declined && !t.spoken)
