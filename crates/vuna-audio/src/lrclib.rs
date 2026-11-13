@@ -514,16 +514,43 @@ pub fn bare_title(s: &str) -> String {
     if out.is_empty() { n } else { out }
 }
 
-/// An artist as artists are compared: normalised, and cut before "feat." ("YOASOBI feat. X" is
-/// YOASOBI).
-pub fn bare_artist(s: &str) -> String {
-    let n = crate::names::normalise(s);
-    let words: Vec<&str> = n.split(' ').collect();
-    let cut = words
+/// The names an artist credit is made of, each normalised: "YOASOBI feat. Ayase", "米津玄師、菅田将暉",
+/// "Ado × Vaundy" and "A & B / C" are split at "feat." ("ft.", "featuring"), "x", ",", "、", "&",
+/// "×", "/" and ";". A word of these at the very start is the name's own ("FT Island").
+pub fn artist_names(s: &str) -> Vec<String> {
+    let folded = crate::names::fold_width(s).to_lowercase();
+    let mut marked = String::with_capacity(folded.len());
+    for c in folded.chars() {
+        if matches!(c, ',' | '、' | '&' | '×' | '/' | ';') {
+            marked.push_str(" \u{1} ");
+        } else {
+            marked.push(c);
+        }
+    }
+    let mut names: Vec<Vec<&str>> = vec![Vec::new()];
+    for word in marked.split_whitespace() {
+        let cut = word == "\u{1}"
+            || (matches!(
+                word.trim_end_matches('.'),
+                "feat" | "ft" | "featuring" | "x"
+            ) && names.last().is_some_and(|n| !n.is_empty()));
+        if cut {
+            names.push(Vec::new());
+        } else {
+            names.last_mut().expect("one name at least").push(word);
+        }
+    }
+    names
         .iter()
-        .position(|w| matches!(*w, "feat" | "ft" | "featuring"))
-        .unwrap_or(words.len());
-    words[..cut].join(" ")
+        .map(|words| crate::names::normalise(&words.join(" ")))
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+/// An artist as artists are compared: the first name of the credit, normalised
+/// ("YOASOBI feat. Ayase" is YOASOBI; [`artist_names`]).
+pub fn bare_artist(s: &str) -> String {
+    artist_names(s).into_iter().next().unwrap_or_default()
 }
 
 /// Whether two bare titles name the same song.
@@ -531,19 +558,15 @@ fn same_title(a: &str, b: &str) -> bool {
     !a.is_empty() && (a == b || crate::names::similarity(a, b) >= 0.9)
 }
 
-/// Whether two bare artists are the same: alike, or one of them is among the names of the
-/// other ("YOASOBI" and "YOASOBI, Ayase", "米津玄師" and "米津玄師 菅田将暉").
+/// Whether two artist credits share an artist: a whole name of one is (nearly) a whole name
+/// of the other ("YOASOBI" and "YOASOBI, Ayase", "米津玄師" and "米津玄師、菅田将暉"; never
+/// "Queen" and "Queen Latifah").
 fn same_artist(a: &str, b: &str) -> bool {
-    if a.is_empty() || b.is_empty() {
-        return false;
-    }
-    if a == b || crate::names::similarity(a, b) >= 0.85 {
-        return true;
-    }
-    let within = |short: &str, long: &str| {
-        short.chars().count() >= 3 && format!(" {long} ").contains(&format!(" {short} "))
-    };
-    within(a, b) || within(b, a)
+    let (a, b) = (artist_names(a), artist_names(b));
+    a.iter().any(|x| {
+        b.iter()
+            .any(|y| x == y || crate::names::similarity(x, y) >= 0.85)
+    })
 }
 
 /// The candidate of `found` that is clearly the song `wanted`, to apply without asking: its
@@ -562,8 +585,7 @@ pub fn auto_pick(found: &[Candidate], wanted: &Wanted) -> Option<usize> {
     let artist = wanted
         .artist
         .as_deref()
-        .map(bare_artist)
-        .filter(|a| !a.is_empty());
+        .filter(|a| !artist_names(a).is_empty());
     let off = |c: &Candidate| match (wanted.duration, c.duration) {
         (Some(a), Some(b)) if a.is_finite() && a > 0.0 => Some((a - b).abs()),
         _ => None,
@@ -573,9 +595,7 @@ pub fn auto_pick(found: &[Candidate], wanted: &Wanted) -> Option<usize> {
         .enumerate()
         .filter(|(_, c)| !c.lyrics.is_empty() && same_title(&title, &bare_title(&c.plain_title())))
         .filter(|(_, c)| match &artist {
-            Some(a) => {
-                same_artist(a, &bare_artist(&c.artist)) && off(c).is_none_or(|o| o <= SAME_LENGTH)
-            }
+            Some(a) => same_artist(a, &c.artist) && off(c).is_none_or(|o| o <= SAME_LENGTH),
             None => off(c).is_some_and(|o| o <= TITLE_ONLY_LENGTH),
         })
         .map(|(i, _)| i)
@@ -1585,6 +1605,16 @@ mod tests {
         assert_eq!(bare_title("Yellow [Instrumental]"), "yellow");
         assert_eq!(bare_title("Ｙｅｌｌｏｗ (Karaoke Version)"), "yellow");
         assert_eq!(bare_artist("YOASOBI feat. Ayase"), "yoasobi");
+        // Credits split into whole names; a leading "FT" is a name's own.
+        assert_eq!(bare_artist("FT Island"), "ft island");
+        assert_eq!(
+            artist_names("米津玄師、菅田将暉 & Ado × Vaundy ft. X / Y"),
+            ["米津玄師", "菅田将暉", "ado", "vaundy", "x", "y"]
+        );
+        assert!(same_artist("YOASOBI", "YOASOBI, Ayase"));
+        assert!(same_artist("ＹＯＡＳＯＢＩ", "yoasobi"));
+        assert!(!same_artist("Queen", "Queen Latifah"));
+        assert!(!same_artist("Queen", "Hollywood Undead"));
         // The ranking lists YOASOBI's first too.
         let ranked = rank(found, &by_text("YOASOBI アンデッド", Some(184.0)));
         assert_eq!(ranked[0].id, 2);

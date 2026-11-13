@@ -8,10 +8,12 @@ import { TileFocus } from "selection.slint";
 import { Icon, Icons } from "icons.slint";
 
 // The note cut out of the front of a folder icon `size` big, centred over it, in the colour of
-// what is behind the icon (`ground`): the folder of a subfolder that holds only audio.
+// what is behind the icon: `ground`, with `over` laid on it (a row's translucent hover fill).
+// The folder of a subfolder that holds only audio.
 export component FolderNote inherits Rectangle {
     in property <length> size;
     in property <color> ground;
+    in property <color> over: transparent;
     width: self.size;
     height: self.size;
     Icon {
@@ -21,6 +23,13 @@ export component FolderNote inherits Rectangle {
         y: parent.height * 0.57 - self.height / 2;
         size: root.size * 0.42;
         colorize: root.ground;
+    }
+    Icon {
+        source: Icons.music-note;
+        x: (parent.width - self.width) / 2;
+        y: parent.height * 0.57 - self.height / 2;
+        size: root.size * 0.42;
+        colorize: root.over;
     }
 }
 
