@@ -1568,6 +1568,20 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---- the gear menu goes with the video it was opened over ----
+    // (The next video in the same tab, the next item of a viewer or of the play page.)
+    changed media-title => {
+        VideoView.settings-open = false;
+    }
+    property <string> layer-title: PhotoState.video-title;
+    changed layer-title => {
+        VideoView.settings-open = false;
+    }
+    property <int> page-opened: PlayState.opened;
+    changed page-opened => {
+        VideoView.settings-open = false;
+    }
+
     // ---- the play page's player going into the mini player (I) and coming back ----
     // Rust calls `mini-morph` just before it changes the page: the picture's place then is where
     // the move starts. Into the corner, the mini player is drawn from there, scaled to the
@@ -1591,7 +1605,13 @@ export component AppWindow inherits Window {
     property <bool> shrinking: root.morph-on && root.morph-into;
     property <bool> growing: root.morph-on && !root.morph-into;
     public function mini-morph(into: bool) {
-        if root.chrome-hidden || root.width < 1px {
+        // A move still going (I pressed twice quickly) ends where it is going: the next one
+        // would start from a place the picture is not at.
+        if root.morph-on {
+            root.morph-on = false;
+            return;
+        }
+        if root.chrome-hidden || root.pip || PipState.active || root.width < 1px {
             return;
         }
         if into {

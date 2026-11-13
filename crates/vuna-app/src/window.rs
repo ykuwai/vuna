@@ -29,7 +29,7 @@ macro_rules! on_ref {
 }
 
 mod appmenu;
-mod callbacks;
+pub(crate) mod callbacks;
 mod cast;
 mod events;
 mod navhistory;

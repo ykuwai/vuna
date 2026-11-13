@@ -1450,6 +1450,7 @@ component PlayChapters inherits ChapterOverlay {
     property <int> opened: PlayState.opened;
     changed opened => {
         PlayState.chapters-over = false;
+        PlayState.stop-naming();
     }
     rows: PlayState.chapters;
     naming-time: PlayState.naming-time;

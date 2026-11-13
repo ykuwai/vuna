@@ -75,6 +75,24 @@ pub(crate) fn the_gear_menu_goes_on_a_press_outside_it() {
     ui.set_has_media(true);
     ui.show().unwrap();
     tick(320);
+    // The window's click on the video, as `window/callbacks.rs` decides it (a click that only
+    // put a menu away does not pause).
+    let pauses = std::rc::Rc::new(std::cell::Cell::new(0));
+    let weak = ui.as_weak();
+    let p = pauses.clone();
+    ui.on_video_clicked(move || {
+        let ui = weak.unwrap();
+        let video = ui.global::<VideoView>();
+        if crate::window::callbacks::click_only_dismisses(
+            video.get_settings_open() || ui.get_menu_open(),
+            video.get_dismissed_press(),
+            ui.global::<MarkEdit>().get_press_gen(),
+        ) {
+            video.set_settings_open(false);
+            return;
+        }
+        p.set(p.get() + 1);
+    });
 
     // The gear: the buttons at the right end of the bar are, from the right, full screen,
     // picture in picture and the gear (48 px each, the plate 12 px in from the edge).
@@ -92,11 +110,13 @@ pub(crate) fn the_gear_menu_goes_on_a_press_outside_it() {
     );
     assert_ne!(video.get_dismissed_press(), marks.get_press_gen());
 
-    // A press on the picture puts it away, and says that press did.
-    ui.invoke_pointer_pressed(400.0, 300.0);
-    tick(32);
+    // A click on the picture puts it away (its press did, and says so) and does not pause.
+    click(&ui, 400.0, 300.0);
     assert!(!video.get_settings_open(), "a press outside puts it away");
     assert_eq!(video.get_dismissed_press(), marks.get_press_gen());
+    assert_eq!(pauses.get(), 0, "the click that put it away did not pause");
+    click(&ui, 400.0, 300.0);
+    assert_eq!(pauses.get(), 1, "the next click pauses");
 
     // A click on the gear while it is open: the press puts it away, and the click does not open
     // it again.

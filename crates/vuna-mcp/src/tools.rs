@@ -1150,8 +1150,9 @@ impl VunaServer {
         or the text alone without times (`txt`). Text subtitles only (subtitles drawn as \
         pictures cannot be exported); a track inside the video is read with ffmpeg. Returns \
         the file written (`path`), its `format`, the number of `cues` and the `source`. Refuses \
-        to replace a file unless `overwrite` is true.",
-        annotations(destructive_hint = false, open_world_hint = false)
+        to replace a file unless `overwrite` is true, and never writes over the video or the \
+        subtitle file it reads. `dest` must be a full path ending in .srt, .vtt or .txt.",
+        annotations(destructive_hint = true, open_world_hint = false)
     )]
     async fn export_subtitles(
         &self,

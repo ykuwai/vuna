@@ -62,8 +62,20 @@ impl Format {
 
 /// `cues` written as `format`.
 pub fn write(cues: &[Cue], format: Format) -> String {
+    write_counted(cues, format).0
+}
+
+/// [`write`], with the number of cues the file holds (empty ones are left out).
+pub fn write_counted(cues: &[Cue], format: Format) -> (String, usize) {
     let cues = tidy(cues);
-    match format {
+    let count = match format {
+        Format::Text => cues
+            .iter()
+            .filter(|c| !plain_text(&c.text).is_empty())
+            .count(),
+        _ => cues.len(),
+    };
+    let text = match format {
         Format::Srt => {
             let mut out = String::new();
             for (i, c) in cues.iter().enumerate() {
@@ -102,7 +114,8 @@ pub fn write(cues: &[Cue], format: Format) -> String {
             }
             out
         }
-    }
+    };
+    (text, count)
 }
 
 /// The cues as they are written: text with `\n` line ends, no blank line inside, no space at the
@@ -185,16 +198,68 @@ fn vtt_text(text: &str) -> String {
     out
 }
 
-/// The length of a markup tag (`<font color="red">`, `</font>`) at the start of `s`: a `<`, an
-/// optional `/`, a letter, and the rest up to the `>` on the same line.
+/// The markup tags of SubRip and WebVTT cues, by name.
+const TAG_NAMES: [&str; 10] = ["i", "b", "u", "s", "font", "v", "c", "lang", "ruby", "rt"];
+
+/// The length of a markup tag at the start of `s`: one of [`TAG_NAMES`] (`<font color="red">`,
+/// `</font>`, `<v Joe>`, `<c.yellow>`) or a WebVTT time (`<00:00:01.500>`), up to its `>` on the
+/// same line. Other text between `<` and `>` (`x<y and z>w`) is text.
 fn tag_len(s: &str) -> Option<usize> {
     let body = s.strip_prefix('<')?;
-    let name = body.strip_prefix('/').unwrap_or(body);
-    if !name.chars().next()?.is_ascii_alphabetic() {
+    let end = s.find('>')?;
+    if s[..end].contains('\n') {
         return None;
     }
-    let end = s.find('>')?;
-    (!s[..end].contains('\n')).then_some(end + 1)
+    let inner = &s[1..end];
+    if inner.contains(':')
+        && inner
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == ':' || c == '.')
+    {
+        return Some(end + 1);
+    }
+    let name_part = body.strip_prefix('/').unwrap_or(body);
+    let name: String = name_part
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let after = name_part[name.len()..].chars().next();
+    let known = TAG_NAMES.iter().any(|t| t.eq_ignore_ascii_case(&name));
+    (known && matches!(after, Some('>' | ' ' | '.' | '\t'))).then_some(end + 1)
+}
+
+/// A cue's text as WebVTT wrote it, made plain SubRip-style text: the tags the two formats share
+/// kept (`<i>`), the others (voices, classes, times) taken out, and the entities read back.
+fn from_vtt(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c == '<'
+            && let Some(len) = tag_len(rest)
+        {
+            if let Some(tag) = KEPT_TAGS
+                .iter()
+                .find(|t| rest[..len].eq_ignore_ascii_case(t))
+            {
+                out.push_str(tag);
+            }
+            rest = &rest[len..];
+            continue;
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    unescape(&out)
+}
+
+/// The entities of WebVTT (and of some SubRip files) read back.
+fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", "\u{a0}")
+        .replace("&lrm;", "\u{200e}")
+        .replace("&rlm;", "\u{200f}")
+        .replace("&amp;", "&")
 }
 
 /// A cue's text with its tags (`<i>`, `<font ...>`) and ASS overrides (`{\an8}`) taken out and
@@ -219,11 +284,7 @@ fn plain_text(text: &str) -> String {
         out.push(c);
         rest = &rest[c.len_utf8()..];
     }
-    let out = out
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&");
+    let out = unescape(&out).replace('\u{a0}', " ");
     out.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
@@ -234,30 +295,117 @@ fn plain_text(text: &str) -> String {
 /// The cues of a SubRip or WebVTT text: blocks of a time line (`00:00:01,000 --> 00:00:02,500`,
 /// a `.` instead of the `,`, hours left out, WebVTT's cue settings after it) and the lines after
 /// it up to a blank one. A number or a cue name before the time line, WebVTT's header, `NOTE` and
-/// `STYLE` blocks are skipped.
+/// `STYLE` blocks are skipped. A line of spaces ends a cue as an empty one does. WebVTT text is
+/// read as SubRip text ([`from_vtt`]): its entities read back, its voices and inner times taken
+/// out.
 pub fn parse(text: &str) -> Vec<Cue> {
-    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let text = text.trim_start_matches('\u{feff}');
+    let vtt = text.trim_start().starts_with("WEBVTT");
     let mut cues = Vec::new();
-    for block in text.replace('\r', "\n").split("\n\n") {
-        let mut lines = block.lines().skip_while(|l| l.trim().is_empty());
-        let mut times = None;
-        for line in lines.by_ref() {
-            if let Some(t) = time_line(line) {
-                times = Some(t);
-                break;
-            }
+    let mut current: Option<(f64, f64, Vec<&str>)> = None;
+    let done = |c: Option<(f64, f64, Vec<&str>)>, cues: &mut Vec<Cue>| {
+        if let Some((start, end, body)) = c {
+            let text = body.join("\n");
+            cues.push(Cue {
+                start,
+                end,
+                text: if vtt { from_vtt(&text) } else { text },
+            });
         }
-        let Some((start, end)) = times else {
-            continue;
-        };
-        let body: Vec<&str> = lines.collect();
-        cues.push(Cue {
-            start,
-            end,
-            text: body.join("\n"),
-        });
+    };
+    for line in text.lines().flat_map(|l| l.split('\r')) {
+        if line.trim().is_empty() {
+            done(current.take(), &mut cues);
+        } else if let Some((start, end)) = time_line(line) {
+            done(current.take(), &mut cues);
+            current = Some((start, end, Vec::new()));
+        } else if let Some((_, _, body)) = current.as_mut() {
+            body.push(line);
+        }
     }
+    done(current.take(), &mut cues);
     cues
+}
+
+/// The text of a subtitle file: UTF-8 or UTF-16 with its byte order mark, UTF-8, else Shift_JIS
+/// (Japanese subtitles often are), else Windows-1252.
+pub fn decode(bytes: &[u8]) -> String {
+    if let Some((encoding, bom)) = encoding_rs::Encoding::for_bom(bytes) {
+        return encoding
+            .decode_without_bom_handling(&bytes[bom..])
+            .0
+            .into_owned();
+    }
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_owned();
+    }
+    if let Some(text) =
+        encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(bytes)
+    {
+        return text.into_owned();
+    }
+    encoding_rs::WINDOWS_1252
+        .decode_without_bom_handling(bytes)
+        .0
+        .into_owned()
+}
+
+/// Why a place to export to is refused.
+#[derive(Debug, thiserror::Error, PartialEq)]
+pub enum DestError {
+    #[error("the place must be a full path")]
+    NotAbsolute,
+    #[error("the file must end in .srt, .vtt or .txt")]
+    NotSubtitles,
+    #[error("that is the video, or the subtitles being exported, itself")]
+    Protected,
+}
+
+/// Checks `dest`, a place to write subtitles to: a full path, a subtitle file's name, and when a
+/// file is there, not one of `protected` (the video, the subtitle file read) under another name
+/// (another case, `..`, a link). Returns the format its name says.
+pub fn check_dest(dest: &Path, protected: &[&Path]) -> Result<Format, DestError> {
+    if !dest.is_absolute() {
+        return Err(DestError::NotAbsolute);
+    }
+    let format = Format::of_path(dest).ok_or(DestError::NotSubtitles)?;
+    if dest.exists() && protected.iter().any(|p| same_file(dest, p)) {
+        return Err(DestError::Protected);
+    }
+    Ok(format)
+}
+
+/// `dest` with `format`'s extension added when its name ends otherwise (`clip` and `clip.mp4`
+/// become `clip.srt` and `clip.mp4.srt`).
+pub fn with_extension(dest: &Path, format: Format) -> std::path::PathBuf {
+    if Format::of_path(dest).is_some() {
+        return dest.to_path_buf();
+    }
+    let mut name = dest.as_os_str().to_owned();
+    name.push(".");
+    name.push(format.extension());
+    name.into()
+}
+
+/// The two paths name one file (the same device and inode on Unix).
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::metadata(a), std::fs::metadata(b)) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            (Ok(x), Ok(y)) => {
+                x.to_string_lossy().to_lowercase() == y.to_string_lossy().to_lowercase()
+            }
+            _ => false,
+        }
+    }
 }
 
 /// `00:00:01,000 --> 00:00:02,500` (and what may follow it) as seconds.
@@ -300,8 +448,8 @@ pub enum ReadError {
 pub enum Track<'a> {
     /// A file of its own (`movie.ja.srt`, `movie.ass`).
     File(&'a Path),
-    /// A stream of the video, by its index among all the streams of the file (mpv's
-    /// `ff-index`), with its codec when known.
+    /// A subtitle stream of the video, by its place among the video's subtitle streams
+    /// (ffmpeg's `-map 0:s:<index>`), with its codec when known.
     Stream {
         video: &'a Path,
         index: i64,
@@ -324,6 +472,20 @@ pub fn is_picture_codec(codec: &str) -> bool {
     )
 }
 
+/// A subtitle file whose subtitles are pictures (`.sup`, VobSub's `.idx` and its `.sub`).
+pub fn is_picture_file(path: &Path) -> bool {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("sup" | "idx") => true,
+        Some("sub") => path.with_extension("idx").exists(),
+        _ => false,
+    }
+}
+
 /// The cues of `track`. SubRip and WebVTT files are read here; anything else is converted by
 /// `ffmpeg` (the path of the program).
 pub fn read_track(
@@ -331,16 +493,20 @@ pub fn read_track(
     ffmpeg: Option<&Path>,
     cancel: &CancelFlag,
 ) -> Result<Vec<Cue>, ReadError> {
+    // ffmpeg cannot write picture subtitles as text.
+    let run = |args: &[OsString]| -> Result<String, ReadError> {
+        let ffmpeg = ffmpeg.ok_or(ExportError::ToolMissing)?;
+        run_capture(ffmpeg, args, cancel).map_err(|e| match e {
+            ExportError::Ffmpeg { ref log, .. } if log.contains("bitmap") => ReadError::Picture,
+            other => ReadError::Ffmpeg(other),
+        })
+    };
     let cues = match track {
+        Track::File(path) if is_picture_file(path) => return Err(ReadError::Picture),
         Track::File(path) if matches!(Format::of_path(path), Some(Format::Srt | Format::Vtt)) => {
-            let bytes = std::fs::read(path)?;
-            parse(&String::from_utf8_lossy(&bytes))
+            parse(&decode(&std::fs::read(path)?))
         }
-        Track::File(path) => {
-            let ffmpeg = ffmpeg.ok_or(ExportError::ToolMissing)?;
-            let args = to_srt_args(path, None);
-            parse(&run_capture(ffmpeg, &args, cancel)?)
-        }
+        Track::File(path) => parse(&run(&to_srt_args(path, None))?),
         Track::Stream {
             video,
             index,
@@ -349,9 +515,7 @@ pub fn read_track(
             if codec.is_some_and(is_picture_codec) {
                 return Err(ReadError::Picture);
             }
-            let ffmpeg = ffmpeg.ok_or(ExportError::ToolMissing)?;
-            let args = to_srt_args(video, Some(*index));
-            parse(&run_capture(ffmpeg, &args, cancel)?)
+            parse(&run(&to_srt_args(video, Some(*index)))?)
         }
     };
     if tidy(&cues).is_empty() {
@@ -360,13 +524,10 @@ pub fn read_track(
     Ok(cues)
 }
 
-/// ffmpeg's arguments to write the subtitles of `input` (its stream `index`, else its first
-/// subtitle stream) as SubRip to its standard output.
+/// ffmpeg's arguments to write the subtitles of `input` (its subtitle stream `index`, else its
+/// first) as SubRip to its standard output.
 fn to_srt_args(input: &Path, index: Option<i64>) -> Vec<OsString> {
-    let map = match index {
-        Some(i) => format!("0:{i}"),
-        None => "0:s:0".to_owned(),
-    };
+    let map = format!("0:s:{}", index.unwrap_or(0));
     let mut args: Vec<OsString> = ["-nostdin", "-v", "error", "-i"]
         .iter()
         .map(OsString::from)
@@ -483,6 +644,111 @@ mod tests {
             Format::Text,
         );
         assert_eq!(s, "Hello,\nworld\nTom & Jerry\n2 < 3\n");
+    }
+
+    #[test]
+    fn webvtt_text_is_read_back_as_plain_text() {
+        let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n\
+                   <v Joe>Tom &amp; <c.yellow>Jerry</c></v> <00:00:01.500><i>run</i> &lt;3\n";
+        let cues = parse(vtt);
+        assert_eq!(cues, vec![cue(1.0, 2.0, "Tom & Jerry <i>run</i> <3")]);
+        // Written again as WebVTT, it is escaped once; as SubRip, not at all.
+        assert_eq!(
+            write(&cues, Format::Vtt),
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nTom &amp; Jerry <i>run</i> &lt;3\n\n"
+        );
+        assert_eq!(
+            write(&cues, Format::Srt),
+            "1\n00:00:01,000 --> 00:00:02,000\nTom & Jerry <i>run</i> <3\n\n"
+        );
+    }
+
+    #[test]
+    fn a_line_of_spaces_ends_a_cue_and_text_in_angle_brackets_stays() {
+        let srt = "1\n00:00:01,000 --> 00:00:02,000\nA\n   \n2\n00:00:03,000 --> 00:00:04,000\nx<y and z>w\n";
+        let cues = parse(srt);
+        assert_eq!(cues, vec![cue(1.0, 2.0, "A"), cue(3.0, 4.0, "x<y and z>w")]);
+        assert_eq!(write(&cues, Format::Text), "A\nx<y and z>w\n");
+        assert_eq!(write_counted(&cues, Format::Srt).1, 2);
+    }
+
+    #[test]
+    fn files_in_other_encodings_are_read() {
+        let (sjis, _, _) =
+            encoding_rs::SHIFT_JIS.encode("1\r\n00:00:01,000 --> 00:00:02,000\r\nこんにちは\r\n");
+        assert_eq!(parse(&decode(&sjis)), vec![cue(1.0, 2.0, "こんにちは")]);
+        let mut utf16: Vec<u8> = vec![0xff, 0xfe];
+        for u in "1\n00:00:01,000 --> 00:00:02,000\n字幕\n".encode_utf16() {
+            utf16.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(parse(&decode(&utf16)), vec![cue(1.0, 2.0, "字幕")]);
+        let mut bom8 = vec![0xef, 0xbb, 0xbf];
+        bom8.extend_from_slice("x".as_bytes());
+        assert_eq!(decode(&bom8), "x");
+    }
+
+    #[test]
+    fn the_place_to_export_to_is_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Movie.mkv");
+        std::fs::write(&video, "video").unwrap();
+        let subs = dir.path().join("movie.ja.srt");
+        std::fs::write(&subs, "subs").unwrap();
+        let protected = [video.as_path(), subs.as_path()];
+        assert_eq!(
+            check_dest(Path::new("out.srt"), &protected),
+            Err(DestError::NotAbsolute)
+        );
+        assert_eq!(check_dest(&video, &protected), Err(DestError::NotSubtitles));
+        assert_eq!(
+            check_dest(&dir.path().join(".zshrc"), &protected),
+            Err(DestError::NotSubtitles)
+        );
+        assert_eq!(check_dest(&subs, &protected), Err(DestError::Protected));
+        // The same file by another way there.
+        let dotted = dir.path().join("x").join("..").join("movie.ja.srt");
+        std::fs::create_dir(dir.path().join("x")).unwrap();
+        assert_eq!(check_dest(&dotted, &protected), Err(DestError::Protected));
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.srt");
+            std::os::unix::fs::symlink(&subs, &link).unwrap();
+            assert_eq!(check_dest(&link, &protected), Err(DestError::Protected));
+            let hard = dir.path().join("hard.vtt");
+            std::fs::hard_link(&subs, &hard).unwrap();
+            assert_eq!(check_dest(&hard, &protected), Err(DestError::Protected));
+        }
+        assert_eq!(
+            check_dest(&dir.path().join("new.vtt"), &protected),
+            Ok(Format::Vtt)
+        );
+        assert_eq!(
+            with_extension(&dir.path().join("clip.mp4"), Format::Srt),
+            dir.path().join("clip.mp4.srt")
+        );
+        assert_eq!(
+            with_extension(&dir.path().join("clip.txt"), Format::Srt),
+            dir.path().join("clip.txt")
+        );
+    }
+
+    #[test]
+    fn picture_subtitle_files_are_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("a.sub");
+        std::fs::write(&sub, "x").unwrap();
+        assert!(!is_picture_file(&sub), "MicroDVD text");
+        std::fs::write(dir.path().join("a.idx"), "x").unwrap();
+        assert!(is_picture_file(&sub), "VobSub");
+        assert!(is_picture_file(Path::new("/x/b.SUP")));
+        assert!(matches!(
+            read_track(
+                &Track::File(Path::new("/x/b.sup")),
+                None,
+                &CancelFlag::new()
+            ),
+            Err(ReadError::Picture)
+        ));
     }
 
     #[test]

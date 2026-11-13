@@ -255,7 +255,15 @@ impl Host for AppHost {
         op: &str,
         args: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        self.call(|tx| Request::Subtitles(tab, op.to_string(), args, tx))
+        // An export may read a whole film with ffmpeg (on a worker): it may take a while.
+        let timeout = if op == "export" {
+            Duration::from_secs(600)
+        } else {
+            UI_TIMEOUT
+        };
+        self.call_within(timeout, |tx| {
+            Request::Subtitles(tab, op.to_string(), args, tx)
+        })
     }
 
     fn search(
@@ -504,6 +512,10 @@ pub fn run(app: &mut App, request: Request) {
         Request::PlayPage(op, args, tx) => {
             let result = app.mcp_play_page(&op, &args);
             answer_change(app, tx, result)
+        }
+        // An export reads and writes the files on a worker, which answers when it is done.
+        Request::Subtitles(tab, op, args, tx) if op == "export" => {
+            app.mcp_export_subtitles(tab, &args, tx);
         }
         Request::Subtitles(tab, op, args, tx) => {
             let result = app.mcp_subtitles(tab, &op, &args);

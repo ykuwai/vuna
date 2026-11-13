@@ -8608,3 +8608,7 @@ msgstr "下のボタン（{}）で、いま再生している場面にチャプ�
 msgctxt "ChapterOverlay"
 msgid "Add a chapter here"
 msgstr "ここにチャプターを追加"
+
+msgctxt "SettingsMenu"
+msgid "Make the subtitles again"
+msgstr "字幕を作り直す"

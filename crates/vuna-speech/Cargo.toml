@@ -25,6 +25,9 @@ sha2 = "0.10"
 # Model downloads from Hugging Face over HTTPS (MIT or Apache-2.0). rustls with the ring provider,
 # as vuna-cast already builds; the roots are Mozilla's list (webpki-roots, CDLA-Permissive-2.0).
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# Subtitle files in other encodings than UTF-8 (Shift_JIS, UTF-16), for "Export subtitles"
+# ((Apache-2.0 OR MIT) AND BSD-3-Clause).
+encoding_rs = "0.8"
 
 # Metal on Apple computers: the GPU does the heavy part. The shader library is embedded in the
 # binary, so there is nothing more to bundle. `raw-api` only names the C types of the progress and cancel

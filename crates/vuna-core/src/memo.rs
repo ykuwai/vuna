@@ -201,52 +201,89 @@ pub fn add_chapter_line(memo: &str, seconds: f64, title: &str, first_title: &str
         return (memo.to_owned(), seconds);
     }
     let line = format!("{} {}", format_timestamp(seconds), title.trim());
-    let mut lines: Vec<String> = memo.lines().map(str::to_owned).collect();
+    let eol = line_end(memo);
+    let mut lines = split_lines(memo);
+    let trailing = memo.ends_with('\n');
     if stamps.is_empty() {
         // The chapters go after what is written, a blank line between.
-        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        while lines.last().is_some_and(|l| l.0.trim().is_empty()) {
             lines.pop();
         }
-        if !lines.is_empty() {
-            lines.push(String::new());
+        let mut texts: Vec<String> = lines.into_iter().map(|l| l.0).collect();
+        if !texts.is_empty() {
+            texts.push(String::new());
         }
         if seconds >= SAME_CHAPTER {
-            lines.push(format!("{} {}", format_timestamp(0.0), first_title.trim()));
+            texts.push(format!("{} {}", format_timestamp(0.0), first_title.trim()));
         }
-        lines.push(line);
-    } else {
-        // After the last line of an earlier time, else before the first one.
-        let at = stamps
-            .iter()
-            .filter(|s| s.time < seconds)
-            .map(|s| s.line + 1)
-            .max()
-            .unwrap_or_else(|| stamps.iter().map(|s| s.line).min().unwrap_or(0));
-        lines.insert(at.min(lines.len()), line);
+        texts.push(line);
+        let mut out = texts.join(eol);
+        if trailing {
+            out.push_str(eol);
+        }
+        return (out, seconds);
     }
-    (lines.join("\n"), seconds)
+    // After the last line of an earlier time, else before the first one.
+    let at = stamps
+        .iter()
+        .filter(|s| s.time < seconds)
+        .map(|s| s.line + 1)
+        .max()
+        .unwrap_or_else(|| stamps.iter().map(|s| s.line).min().unwrap_or(0))
+        .min(lines.len());
+    if at == lines.len() {
+        // The new last line: the one before it gets a line end, and the new one ends as the
+        // memo did.
+        if let Some(last) = lines.last_mut()
+            && last.1.is_empty()
+        {
+            last.1 = eol.to_owned();
+        }
+        lines.push((
+            line,
+            if trailing {
+                eol.to_owned()
+            } else {
+                String::new()
+            },
+        ));
+    } else {
+        lines.insert(at, (line, eol.to_owned()));
+    }
+    (join_lines(&lines), seconds)
 }
 
 /// `memo` with the title of its chapter line at `seconds` (within a second) changed to `title`:
-/// the time as it is written stays. `None` when there is no such line.
+/// the time as it is written stays, and so do the line ends. `None` when there is no such line.
 pub fn rename_chapter_line(memo: &str, seconds: f64, title: &str) -> Option<String> {
-    let mut done = false;
-    let lines: Vec<String> = memo
-        .lines()
-        .map(|text| {
-            if !done
-                && let Some(found) = leading_time(text)
-                && (found.seconds - seconds).abs() < SAME_CHAPTER
-            {
-                done = true;
-                return format!("{} {}", &text[..found.end], title.trim())
-                    .trim_end()
-                    .to_owned();
-            }
-            text.to_owned()
+    let mut lines = split_lines(memo);
+    let line = lines.iter_mut().find(|(text, _)| {
+        leading_time(text).is_some_and(|found| (found.seconds - seconds).abs() < SAME_CHAPTER)
+    })?;
+    let found = leading_time(&line.0)?;
+    line.0 = format!("{} {}", &line.0[..found.end], title.trim())
+        .trim_end()
+        .to_owned();
+    Some(join_lines(&lines))
+}
+
+/// The line end `memo` uses: Windows' when it has one, else `\n`.
+fn line_end(memo: &str) -> &'static str {
+    if memo.contains("\r\n") { "\r\n" } else { "\n" }
+}
+
+/// The lines of `memo` with the end each had (`\n`, `\r\n`, or none for a last line without).
+fn split_lines(memo: &str) -> Vec<(String, String)> {
+    memo.split_inclusive('\n')
+        .map(|l| {
+            let text = l.trim_end_matches(['\n', '\r']);
+            (text.to_owned(), l[text.len()..].to_owned())
         })
-        .collect();
-    done.then(|| lines.join("\n"))
+        .collect()
+}
+
+fn join_lines(lines: &[(String, String)]) -> String {
+    lines.iter().map(|(t, e)| format!("{t}{e}")).collect()
 }
 
 /// Where the time of a timestamp line is (byte offsets into the line).
@@ -598,11 +635,28 @@ mod tests {
     #[test]
     fn a_memo_without_chapters_gets_two_lines_so_they_count() {
         let (out, _) = add_chapter_line("My notes\n\n", 90.0, "Chapter 2", "Chapter 1");
-        assert_eq!(out, "My notes\n\n0:00 Chapter 1\n1:30 Chapter 2");
+        assert_eq!(out, "My notes\n\n0:00 Chapter 1\n1:30 Chapter 2\n");
         assert_eq!(memo_chapters(&out, None).len(), MIN_MEMO_CHAPTERS);
         // At the very start, one line only (a second one comes with the next).
         let (out, _) = add_chapter_line("", 0.2, "Opening", "x");
         assert_eq!(out, "0:00 Opening");
+    }
+
+    #[test]
+    fn line_ends_and_the_last_newline_are_kept() {
+        let memo = "Notes\r\n0:00 Start\r\n2:00 End\r\n";
+        let (out, _) = add_chapter_line(memo, 61.0, "Middle", "x");
+        assert_eq!(out, "Notes\r\n0:00 Start\r\n1:01 Middle\r\n2:00 End\r\n");
+        let (out, _) = add_chapter_line("0:00 A\n1:00 B", 90.0, "C", "x");
+        assert_eq!(out, "0:00 A\n1:00 B\n1:30 C");
+        let (out, _) = add_chapter_line("0:00 A\n1:00 B\n", 90.0, "C", "x");
+        assert_eq!(out, "0:00 A\n1:00 B\n1:30 C\n");
+        let (out, _) = add_chapter_line("Notes\r\n", 90.0, "Two", "One");
+        assert_eq!(out, "Notes\r\n\r\n0:00 One\r\n1:30 Two\r\n");
+        assert_eq!(
+            rename_chapter_line("0:00 A\r\n1:00 B\r\n", 60.0, "Bee").as_deref(),
+            Some("0:00 A\r\n1:00 Bee\r\n")
+        );
     }
 
     #[test]
