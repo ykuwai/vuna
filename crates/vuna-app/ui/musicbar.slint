@@ -1,7 +1,8 @@
 // The app-wide music player's state (D-083): what the play page of a song and the mini player
 // show and send (`playpage.slint`). Rust (`music::bar`) fills the `MusicBar` global; the song
-// itself (its names, cover and lyrics) is `NowPlaying`'s. The pieces here are the seek line and
-// the skips and speeds of spoken audio, which the play page puts under the player.
+// itself (its names, cover and lyrics) is `NowPlaying`'s. The piece here is the skips and speeds
+// of spoken audio, which the play page puts under the player; the stage's bar is a video's
+// (`ControlBar`).
 
 import { Theme, KeyFocus } from "theme.slint";
 import { Chip } from "buttons.slint";
@@ -28,6 +29,12 @@ export global MusicBar {
     in property <float> progress;
     in property <string> elapsed;
     in property <string> total;
+    // The clock of the bar on the stage, as the video's (see `ControlBar.time-chars`): "1:05 /
+    // 3:41", one string per character, and with the time left; a click on it switches them.
+    in property <string> time-text;
+    in property <[string]> time-chars;
+    in property <[string]> time-chars-left;
+    in-out property <bool> show-left;
     in property <bool> has-prev;
     in property <bool> has-next;
     // 0..100.
@@ -63,49 +70,6 @@ export global MusicBar {
     callback set-speed(float);
     // What the seek line says at a share of the song: the time, and the line sung then.
     pure callback hover-text(float) -> string;
-}
-
-// The seek line of a song. Thin at rest, thicker with a knob under the pointer.
-export component SeekLine inherits Rectangle {
-    in property <color> track: Theme.rule;
-    // The pointer's share of the song while it is over the line (or pressing it), -1 otherwise.
-    out property <float> at: ta.has-hover || ta.pressed ? clamp(ta.mouse-x / max(1px, root.width), 0, 1) : -1;
-    out property <bool> pressed: ta.pressed;
-    property <bool> active: root.at >= 0;
-    property <float> shown: ta.pressed ? root.at : clamp(MusicBar.progress, 0, 1);
-    property <length> thick: root.active ? 4px : 2px;
-    height: 12px;
-    Rectangle {
-        y: 0;
-        height: root.thick;
-        background: root.track;
-        animate height { duration: Theme.quick; }
-    }
-    Rectangle {
-        x: 0;
-        y: 0;
-        width: root.width * root.shown;
-        height: root.thick;
-        background: Theme.accent-fill;
-        animate height { duration: Theme.quick; }
-    }
-    if root.active: Rectangle {
-        x: root.width * root.shown - 6px;
-        y: root.thick / 2 - 6px;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
-        background: Theme.accent-fill;
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        pointer-event(e) => {
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
-                MusicBar.seek(clamp(self.mouse-x / max(1px, root.width), 0, 1));
-                KeyFocus.focus();
-            }
-        }
-    }
 }
 
 // The speeds of spoken audio, under its speed chip.

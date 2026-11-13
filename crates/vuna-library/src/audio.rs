@@ -651,6 +651,118 @@ impl Library {
         ids.into_iter().map(parse_id).collect()
     }
 
+    /// The song at `path` was edited in place (its tags), so its content, and with it its
+    /// fingerprint, went from `old` to `new`. What the user attached to it goes with it: the
+    /// favorite, the not-interested mark, the playlists, the resume position and play count,
+    /// the bookmarks and favorite scenes, the tags and the memo; and the path and the scan row
+    /// are the new content's. What `new` already has stays as it is. When `old` still lives
+    /// somewhere else (a copy at another path known to the history or the scan, which is still
+    /// there with the old content's size), it keeps all of it too; otherwise it is dropped, with
+    /// the rows of paths where it no longer is. Looks at those paths on disk.
+    pub fn carry_edited_audio(&self, old: &MediaId, new: &MediaId, path: &Path) -> Result<()> {
+        if old == new {
+            return Ok(());
+        }
+        let old_size = old.size();
+        let edited = path.to_path_buf();
+        let (old, new, path) = (old.as_str(), new.as_str(), path_to_db(path));
+        self.write(|tx| {
+            let known: bool = tx
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM media WHERE id = ?1)",
+                    [old],
+                    |r| r.get(0),
+                )
+                .db()?;
+            if known {
+                tx.execute(
+                    "INSERT OR IGNORE INTO media (id, title, duration, width, height, codec,
+                                                  first_seen, kind)
+                     SELECT ?2, title, duration, width, height, codec, first_seen, kind
+                     FROM media WHERE id = ?1",
+                    [old, new],
+                )
+                .db()?;
+                for sql in [
+                    "INSERT OR IGNORE INTO favorite (media, created_at)
+                     SELECT ?2, created_at FROM favorite WHERE media = ?1",
+                    "INSERT OR IGNORE INTO not_interested (media, created_at)
+                     SELECT ?2, created_at FROM not_interested WHERE media = ?1",
+                    "INSERT OR IGNORE INTO playlist_item (playlist, media, position, added_at)
+                     SELECT playlist, ?2, position, added_at FROM playlist_item WHERE media = ?1",
+                    "INSERT OR IGNORE INTO playback (media, position, duration, updated_at,
+                                                     play_count)
+                     SELECT ?2, position, duration, updated_at, play_count FROM playback
+                     WHERE media = ?1",
+                    "INSERT OR IGNORE INTO file_tag (media, tag, added_at)
+                     SELECT ?2, tag, added_at FROM file_tag WHERE media = ?1",
+                    "INSERT OR IGNORE INTO memo (media, text, updated_at)
+                     SELECT ?2, text, updated_at FROM memo WHERE media = ?1",
+                    "INSERT INTO bookmark (media, time, title, note, created_at, kind, favorite)
+                     SELECT ?2, time, title, note, created_at, kind, favorite FROM bookmark
+                     WHERE media = ?1 AND NOT EXISTS (SELECT 1 FROM bookmark WHERE media = ?2)",
+                    "INSERT INTO favorite_scene (media, time, title, note, created_at)
+                     SELECT ?2, time, title, note, created_at FROM favorite_scene
+                     WHERE media = ?1
+                       AND NOT EXISTS (SELECT 1 FROM favorite_scene WHERE media = ?2)",
+                ] {
+                    tx.execute(sql, [old, new]).db()?;
+                }
+                // This path holds the new content now.
+                tx.execute(
+                    "INSERT INTO media_path (media, path, last_seen, seq, watched)
+                     SELECT ?2, path, last_seen, seq, watched FROM media_path
+                     WHERE media = ?1 AND path = ?3
+                     ON CONFLICT (media, path) DO UPDATE SET
+                         last_seen = MAX(media_path.last_seen, excluded.last_seen),
+                         seq = MAX(media_path.seq, excluded.seq),
+                         watched = MAX(media_path.watched, excluded.watched)",
+                    params![old, new, path],
+                )
+                .db()?;
+                tx.execute(
+                    "DELETE FROM media_path WHERE media = ?1 AND path = ?2",
+                    params![old, path],
+                )
+                .db()?;
+                // The file was not known at this path (it was moved in the file manager since
+                // it was played): the new content is known here now.
+                tx.execute(
+                    "INSERT INTO media_path (media, path, last_seen, seq, watched)
+                     SELECT ?1, ?2, CAST(strftime('%s', 'now') AS INTEGER),
+                            COALESCE((SELECT MAX(seq) FROM media_path), 0) + 1, 0
+                     WHERE NOT EXISTS (SELECT 1 FROM media_path WHERE media = ?1 AND path = ?2)",
+                    params![new, path],
+                )
+                .db()?;
+            }
+            tx.execute(
+                "UPDATE audio_scan SET media = ?2 WHERE path = ?3",
+                params![old, new, path],
+            )
+            .db()?;
+            // Another copy of the old content still on disk keeps what was attached to it. A row
+            // of a path where it no longer is (moved, deleted, or edited elsewhere) does not
+            // count: the file there is gone or is something else.
+            let mut stmt = tx
+                .prepare(
+                    "SELECT path FROM media_path WHERE media = ?1
+                     UNION SELECT path FROM audio_scan WHERE media = ?1",
+                )
+                .db()?;
+            let others: Vec<String> = query_rows(&mut stmt, [old], |r| r.get(0))?;
+            drop(stmt);
+            let elsewhere = others.iter().map(PathBuf::from).any(|p| {
+                p != edited
+                    && std::fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() == old_size)
+            });
+            if known && !elsewhere {
+                tx.execute("DELETE FROM media WHERE id = ?1", [old]).db()?;
+            }
+            Ok(())
+        })
+    }
+
     fn audio_scan_paths(&self) -> Result<Vec<String>> {
         let conn = self.lock();
         let mut stmt = conn.prepare("SELECT path FROM audio_scan").db()?;

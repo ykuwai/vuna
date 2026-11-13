@@ -174,12 +174,21 @@ impl AppHost {
         &self,
         make: impl FnOnce(Sender<Result<T, String>>) -> Request,
     ) -> Result<T, String> {
+        self.call_within(UI_TIMEOUT, make)
+    }
+
+    /// As [`AppHost::call`], waiting at most `timeout` for the answer.
+    fn call_within<T>(
+        &self,
+        timeout: Duration,
+        make: impl FnOnce(Sender<Result<T, String>>) -> Request,
+    ) -> Result<T, String> {
         let (tx, rx) = channel();
         self.queue.locked().push(make(tx));
         // Whichever window holds the tab runs it (see `windows::drain_mcp`).
         slint::invoke_from_event_loop(crate::windows::drain_mcp)
             .map_err(|_| "vuna is shutting down".to_string())?;
-        rx.recv_timeout(UI_TIMEOUT)
+        rx.recv_timeout(timeout)
             .map_err(|_| "vuna did not respond in time".to_string())?
     }
 }
@@ -228,7 +237,13 @@ impl Host for AppHost {
     }
 
     fn play_page(&self, op: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
-        self.call(|tx| Request::PlayPage(op.to_string(), args, tx))
+        // Writing a song's tags copies the whole file: it may take longer than a look.
+        let timeout = if op == "edit_song_tags" {
+            Duration::from_secs(120)
+        } else {
+            UI_TIMEOUT
+        };
+        self.call_within(timeout, |tx| Request::PlayPage(op.to_string(), args, tx))
     }
 
     fn subtitles(
@@ -479,6 +494,10 @@ pub fn run(app: &mut App, request: Request) {
             let result = crate::edit_host::mcp_edit(app, tab, &op, &args);
             answer_change(app, tx, result)
         }
+        // Writing a song's tags runs on a worker: the window answers when it is done.
+        Request::PlayPage(op, args, tx) if op == "edit_song_tags" => {
+            app.mcp_edit_song_tags(&args, tx);
+        }
         Request::PlayPage(op, args, tx) => {
             let result = app.mcp_play_page(&op, &args);
             answer_change(app, tx, result)
@@ -712,7 +731,7 @@ impl App {
 
 /// An assistant changed something: the window shows a quiet note for a moment, so a change the
 /// user didn't make isn't a mystery.
-fn noticed(app: &App) {
+pub(crate) fn noticed(app: &App) {
     let ui = app.ui();
     ui.set_ai_seq(ui.get_ai_seq().wrapping_add(1));
 }

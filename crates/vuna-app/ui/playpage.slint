@@ -19,9 +19,9 @@ import { PanelItem } from "panelrow.slint";
 import { PhotoView, PhotoState } from "photoview.slint";
 import { VideoView, VideoActions } from "videoview.slint";
 import { NowPlaying, Artwork, LyricsPanel } from "nowplaying.slint";
-import { MusicBar, MusicRow, SeekLine, SpokenControls } from "musicbar.slint";
-import { TransportPill } from "transport.slint";
-import { VolumeControl } from "controls.slint";
+import { MusicBar, MusicRow, SpokenControls } from "musicbar.slint";
+import { ControlBar } from "controlbar.slint";
+import { SongTags } from "songtags.slint";
 import { KeyHints } from "tip.slint";
 
 // A tag offered as the user types: its name and how many files have it.
@@ -201,110 +201,28 @@ component PageSwitch inherits Rectangle {
     }
 }
 
-// ---- the stage of a song: the artwork on its blurred cover, with the music's bar ----
+// ---- the stage of a song: the artwork on its blurred cover, with the player's bar ----
 
-// The music's own bar on the stage: the seek line, previous / play / next, the volume, the time
-// and full screen.
-component MusicStageBar inherits Rectangle {
-    in property <bool> fullscreen;
-    out property <bool> hovered: ta.has-hover || volume.hovered;
-    height: 88px;
-    background: @linear-gradient(0deg, #000000a0 0%, #00000000 100%);
-    ta := TouchArea { }
-    seek := SeekLine {
-        x: 16px;
-        y: 22px;
-        width: parent.width - 32px;
-        track: Theme.over-track-soft;
-    }
-    if seek.at >= 0: Rectangle {
-        property <string> said: MusicBar.hover-text(seek.at);
-        x: clamp(seek.x + seek.width * seek.at - self.width / 2, 4px, parent.width - self.width - 4px);
-        y: seek.y - self.height - 6px;
-        width: hover-text.preferred-width + 16px;
-        height: 24px;
-        border-radius: 12px;
-        background: Theme.over-badge;
-        hover-text := Text {
-            text: parent.said;
-            color: Theme.over-text;
-            font-size: Theme.font-small;
-        }
-    }
-    HorizontalLayout {
-        x: 12px;
-        y: parent.height - 52px;
-        width: parent.width - 24px;
-        height: 40px;
-        spacing: Theme.gap-m;
-        TransportPill {
-            has-prev: MusicBar.has-prev || MusicBar.progress > 0;
-            has-next: MusicBar.has-next;
-            center-icon: MusicBar.playing ? Icons.pause : Icons.play;
-            prev-label: @tr("Previous");
-            center-label: MusicBar.playing ? @tr("Pause") : @tr("Play");
-            next-label: @tr("Next");
-            center-key: KeyHints.play-pause;
-            prev => {
-                MusicBar.previous();
-            }
-            center => {
-                MusicBar.toggle();
-            }
-            next => {
-                MusicBar.next();
-            }
-        }
-        volume := VolumeControl {
-            volume: MusicBar.volume;
-            muted: MusicBar.muted;
-            toggle-mute => {
-                MusicBar.toggle-mute();
-            }
-            set-volume(v) => {
-                MusicBar.set-volume(v);
-            }
-        }
-        Rectangle {
-            horizontal-stretch: 0;
-            preferred-width: time.preferred-width + 28px;
-            border-radius: self.height / 2;
-            background: Theme.over-plate;
-            time := Text {
-                text: MusicBar.total == "" ? MusicBar.elapsed : MusicBar.elapsed + " / " + MusicBar.total;
-                color: Theme.over-time;
-                font-size: Theme.font-body;
-                font-weight: Theme.weight-medium;
-            }
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-        }
-        Rectangle {
-            horizontal-stretch: 0;
-            preferred-width: 48px;
-            border-radius: self.height / 2;
-            background: Theme.over-plate;
-            RoundIconButton {
-                size: 40px;
-                icon-size: 24px;
-                over: true;
-                icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
-                tip: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
-                clicked => {
-                    VideoActions.toggle-fullscreen();
-                    KeyFocus.focus();
-                }
-            }
-        }
-    }
+// The ground of a song without a cover, in the theme's accent (see `NowPlaying.shown-hue`).
+global SongGround {
+    out property <brush> ground: @linear-gradient(135deg, hsv(NowPlaying.shown-hue, 0.55, 0.42) 0%, hsv(NowPlaying.shown-hue2, 0.6, 0.22) 100%);
 }
 
-// The stage of a song.
+// The stage of a song: the artwork in the middle of its blurred cover, and the same control bar
+// as a video's (`ControlBar`, with its `audio` set), shown and put away as a video's is. With
+// the lyrics shown large, the artwork moves to the left and the lines being sung fill the right.
 component MusicStage inherits Rectangle {
     in property <bool> fullscreen;
     in property <bool> chrome: true;
-    out property <bool> hovered: bar.hovered;
+    out property <bool> hovered: bar.hovered || big-button.hovered;
+    // A click on the stage: the window decides between play/pause and a double click.
+    callback clicked();
+    // The lyrics are shown large on the stage.
+    property <bool> big: NowPlaying.lyrics-big && NowPlaying.lyrics-kind != 0 && !NowPlaying.loading;
+    // The room kept free around the artwork.
+    property <length> m: max(20px, root.height * 0.06);
+    property <length> left-w: root.big ? root.width * 0.42 : root.width;
+    property <length> art: clamp(min(root.height - 2 * root.m, root.left-w - 2 * root.m), 64px, 630px);
     background: Theme.video;
     clip: true;
     if PlayState.has-backdrop: Image {
@@ -315,32 +233,108 @@ component MusicStage inherits Rectangle {
     }
     // No cover: the song's colours.
     if !PlayState.has-backdrop: Rectangle {
-        background: @linear-gradient(135deg, hsv(NowPlaying.hue, 0.55, 0.42) 0%, hsv(NowPlaying.hue2, 0.6, 0.22) 100%);
+        background: SongGround.ground;
     }
     Rectangle {
-        background: #00000040;
+        background: root.big ? #00000073 : #00000040;
+        animate background { duration: Theme.show; }
     }
-    // A click on the stage: play or pause (a double click is full screen, decided in Rust).
     TouchArea {
         clicked => {
-            MusicBar.toggle();
             KeyFocus.focus();
-        }
-        double-clicked => {
-            VideoActions.toggle-fullscreen();
+            root.clicked();
         }
     }
     Artwork {
-        size: max(64px, min(root.height - 128px, root.width - 64px, 420px));
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - 72px - self.height) / 2 + 8px;
+        size: root.art;
+        x: (root.left-w - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        animate x, size { duration: Theme.show; easing: Ease.standard; }
     }
-    bar := MusicStageBar {
-        y: parent.height - self.height;
-        width: parent.width;
-        fullscreen: root.fullscreen;
+    if root.big: LyricsPanel {
+        x: root.left-w;
+        y: 8px;
+        width: parent.width - root.left-w - max(24px, parent.width * 0.04);
+        // Above the bar's plates (the lines would run under them while it is up).
+        height: parent.height - 92px;
+        on-stage: true;
+        align: left;
+        anchor: 0.42;
+        font-size: clamp(parent.height / 15, 18px, 46px) * (NowPlaying.lyrics-size == 0 ? 0.8 : NowPlaying.lyrics-size == 2 ? 1.25 : 1);
+    }
+    // Lyrics large, or back: over the stage's top right corner, with the bar.
+    big-button := RoundIconButton {
+        x: parent.width - self.width - 12px;
+        y: 12px;
+        visible: NowPlaying.lyrics-kind != 0 && !NowPlaying.loading;
         opacity: root.chrome || self.hovered ? 1 : 0;
         animate opacity { duration: Theme.show; }
+        size: 40px;
+        icon-size: 22px;
+        over: true;
+        icon: root.big ? Icons.close : Icons.text-fields;
+        tip: root.big ? @tr("Back to the artwork") : @tr("Show the lyrics large");
+        clicked => {
+            NowPlaying.lyrics-big = !NowPlaying.lyrics-big;
+            NowPlaying.lyrics-prefs-changed();
+            KeyFocus.focus();
+        }
+    }
+    bar := ControlBar {
+        x: 0;
+        y: parent.height - self.height;
+        width: parent.width;
+        audio: true;
+        on-page: true;
+        controls-visible: root.chrome;
+        paused: !MusicBar.playing;
+        has-prev: MusicBar.has-prev || MusicBar.progress > 0;
+        has-next: MusicBar.has-next;
+        progress: MusicBar.progress;
+        time-text: MusicBar.time-text;
+        time-chars: MusicBar.time-chars;
+        time-chars-left: MusicBar.time-chars-left;
+        show-left: MusicBar.show-left;
+        segments: [{ start: 0, end: 1 }];
+        volume: MusicBar.volume;
+        muted: MusicBar.muted;
+        fullscreen: root.fullscreen;
+        // The seek bar's preview: the cover, or the song's colours, and the time with the line
+        // sung then.
+        thumbnail: NowPlaying.cover;
+        thumbnail-ready: NowPlaying.has-cover;
+        thumbnail-aspect: 1;
+        thumbnail-blank: SongGround.ground;
+        describe-position(p) => {
+            MusicBar.hover-text(p)
+        }
+        toggle-left => {
+            MusicBar.show-left = !MusicBar.show-left;
+        }
+        video-clicked => {
+            root.clicked();
+        }
+        toggle-pause => {
+            MusicBar.toggle();
+        }
+        prev-video => {
+            MusicBar.previous();
+        }
+        next-video => {
+            MusicBar.next();
+        }
+        toggle-mute => {
+            MusicBar.toggle-mute();
+        }
+        set-volume(v) => {
+            MusicBar.set-volume(v);
+        }
+        toggle-fullscreen => {
+            VideoActions.toggle-fullscreen();
+        }
+        commit-seek(p) => {
+            MusicBar.seek(p);
+        }
     }
 }
 
@@ -386,6 +380,15 @@ component Actions inherits HorizontalLayout {
         text: @tr("Save");
         clicked => {
             PlayState.save(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+        }
+    }
+    // A song's tags: its names, number, year, genre and cover (the sheet of `songtags.slint`).
+    if PlayState.kind == 1: Chip {
+        chip-height: 36px;
+        icon: Icons.edit;
+        text: @tr("Edit info");
+        clicked => {
+            SongTags.start();
         }
     }
     if PlayState.can-edit: Chip {
@@ -932,8 +935,9 @@ component InfoPanel inherits Rectangle {
             LyricsPanel {
                 x: 6px;
                 width: parent.width - 12px;
-                font-size: 18px;
+                font-size: NowPlaying.lyrics-size == 0 ? 15px : NowPlaying.lyrics-size == 2 ? 23px : 18px;
                 anchor: 0.32;
+                tools: true;
             }
         }
     }
@@ -1439,6 +1443,9 @@ export component PlayPage inherits Rectangle {
             height: parent.height;
             fullscreen: root.fullscreen;
             chrome: root.chrome;
+            clicked => {
+                root.video-clicked();
+            }
         }
     }
 }
@@ -1478,7 +1485,7 @@ export component MiniPlayer inherits Rectangle {
                 image-fit: cover;
             }
             if root.song && !PlayState.has-backdrop: Rectangle {
-                background: @linear-gradient(135deg, hsv(NowPlaying.hue, 0.55, 0.42) 0%, hsv(NowPlaying.hue2, 0.6, 0.22) 100%);
+                background: SongGround.ground;
             }
             if root.song: Artwork {
                 size: 168px;

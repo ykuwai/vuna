@@ -99,11 +99,40 @@ impl NowPlayingState {
     pub fn times(&self) -> Rc<RefCell<Vec<f64>>> {
         self.times.clone()
     }
+
+    /// The song was read again (its tags were edited): the next sync fills the view anew.
+    pub fn forget(&self) {
+        self.key.replace(None);
+    }
 }
 
 /// A click on a synced line (or a chapter) plays from it; the skips of spoken audio skip.
 pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     super::hunt::wire(ui, app);
+    // The lyrics' size and whether they show large on the stage: the user's settings, the
+    // same in every window.
+    let np = ui.global::<NowPlaying>();
+    if let Ok(app) = app.try_borrow() {
+        let prefs = app.prefs.borrow();
+        np.set_lyrics_size(lyrics_size_code(prefs.lyrics_size));
+        np.set_lyrics_big(prefs.lyrics_big);
+    }
+    let a = app.clone();
+    np.on_lyrics_prefs_changed(move || {
+        let Ok(app) = a.try_borrow() else { return };
+        let ui = app.ui();
+        let np = ui.global::<NowPlaying>();
+        let (size, big) = (np.get_lyrics_size().clamp(0, 2), np.get_lyrics_big());
+        crate::prefs::update(&app.prefs, |p| {
+            p.lyrics_size = i8::try_from(size - 1).unwrap_or(0);
+            p.lyrics_big = big;
+        });
+        crate::windows::each_ui(|ui| {
+            let np = ui.global::<NowPlaying>();
+            np.set_lyrics_size(size);
+            np.set_lyrics_big(big);
+        });
+    });
     let a = app.clone();
     ui.global::<NowPlaying>().on_skip(move |secs| {
         let Ok(app) = a.try_borrow() else {
@@ -211,6 +240,16 @@ fn chapter_lines(tab: &Tab, chapter_word: &str) -> Vec<(f64, String)> {
     let markers = tab.markers();
     let labels = crate::tab::marker_labels(&markers, chapter_word);
     markers.iter().map(|m| m.time).zip(labels).collect()
+}
+
+/// The lyrics' size of the settings (-1, 0, 1) as the view's 0 small, 1 medium, 2 large; an
+/// unknown value is medium.
+pub fn lyrics_size_code(saved: i8) -> i32 {
+    match saved {
+        -1 => 0,
+        1 => 2,
+        _ => 1,
+    }
 }
 
 /// The speed as the view shows it: "1×", "1.25×".

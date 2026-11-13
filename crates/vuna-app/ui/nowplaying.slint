@@ -7,7 +7,8 @@
 // (`music::nowplaying`) fills the `NowPlaying` global.
 
 import { Theme, KeyFocus, Ease } from "theme.slint";
-import { RoundIconButton, PillButton, PillKind } from "buttons.slint";
+import { RoundIconButton, PillButton, PillKind, Chip } from "buttons.slint";
+import { Tip } from "tip.slint";
 import { Icon, Icons } from "icons.slint";
 import { MusicVisual } from "musicvisual.slint";
 import { EditMenu } from "editmenu.slint";
@@ -53,7 +54,18 @@ export global NowPlaying {
     in property <float> hue2: 280;
     in property <int> seed: 1;
     in property <int> style: 0;
+    // The hues the generated picture is drawn in: the theme's accent, so it follows the colour
+    // chosen in Settings at once, and a second hue as far from it as the song's mood has its
+    // own two apart (the style, the seed and the energy stay the song's).
+    out property <float> shown-hue: Theme.accent.to-hsv().hue;
+    out property <float> shown-hue2: Math.mod(NowPlaying.shown-hue + Math.mod(NowPlaying.hue2 - NowPlaying.hue + 540, 360) - 180 + 360, 360);
     in property <bool> playing;
+    // The size of the lyrics: 0 small, 1 medium, 2 large (a setting, kept by Rust).
+    in-out property <int> lyrics-size: 1;
+    // The lyrics are shown large on the play page's stage, the artwork moved to the left.
+    in-out property <bool> lyrics-big;
+    // One of the two above was changed by the user (Rust keeps them).
+    callback lyrics-prefs-changed();
     // A click on a synced line: play from it.
     callback seek-line(int);
     // Spoken audio: the skips and the speed under the names.
@@ -91,11 +103,20 @@ export global NowPlaying {
 // uses its lyrics.
 component CandidateRow inherits Rectangle {
     in property <LyricsCandidate> item;
-    callback clicked <=> hit.clicked;
+    callback clicked;
+    // The pointer is on the "Synced" mark (which has a tip of its own over the row).
+    property <bool> on-mark;
+    property <bool> mark-pressed;
     height: 56px;
     border-radius: Theme.radius-control;
-    background: hit.pressed ? Theme.hover-fill : hit.has-hover ? Theme.hover-soft : transparent;
+    background: hit.pressed || root.mark-pressed ? Theme.hover-fill : hit.has-hover || root.on-mark ? Theme.hover-soft : transparent;
     animate background { duration: Theme.quick; }
+    hit := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
@@ -118,6 +139,7 @@ component CandidateRow inherits Rectangle {
                 overflow: elide;
             }
         }
+        // Synced lyrics show one line at a time with the song; the tip says so.
         if root.item.synced: Rectangle {
             horizontal-stretch: 0;
             width: synced.preferred-width + 12px;
@@ -133,6 +155,23 @@ component CandidateRow inherits Rectangle {
                 vertical-alignment: center;
                 horizontal-alignment: center;
             }
+            synced-hit := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                changed has-hover => {
+                    root.on-mark = self.has-hover;
+                }
+                changed pressed => {
+                    root.mark-pressed = self.pressed;
+                }
+                clicked => {
+                    root.clicked();
+                }
+            }
+            Tip {
+                hover: synced-hit.has-hover;
+                pressed: synced-hit.pressed;
+                text: @tr("Timed to the song: the lines appear one by one as it plays");
+            }
         }
         Text {
             text: root.item.length;
@@ -143,9 +182,6 @@ component CandidateRow inherits Rectangle {
             horizontal-alignment: right;
             min-width: 36px;
         }
-    }
-    hit := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
     }
 }
 
@@ -375,8 +411,8 @@ export component Artwork inherits Rectangle {
             time: NowPlaying.time;
             level: NowPlaying.level;
             energy: NowPlaying.energy;
-            hue: NowPlaying.hue;
-            hue2: NowPlaying.hue2;
+            hue: NowPlaying.shown-hue;
+            hue2: NowPlaying.shown-hue2;
             seed: NowPlaying.seed;
             style: NowPlaying.style;
             dark: Theme.dark;
@@ -421,10 +457,26 @@ export component LyricsPanel inherits Rectangle {
     in property <TextHorizontalAlignment> align: left;
     // Where the current line is kept, as a share of the panel's height from its top.
     in property <float> anchor: 0.38;
+    // Drawn over the play page's stage (the lyrics shown large): light lines on the dark
+    // picture, no soft edges, nothing but the lines.
+    in property <bool> on-stage;
+    // The text size and "Show large" under the lines (the lyrics tab).
+    in property <bool> tools;
     // The scroll the view follows to (for the tests), and whether the user scrolled away.
     out property <length> scroll: flick.content-y;
+    out property <bool> held: root.hold;
     // Until then the view does not follow the song: the user scrolled the lines.
     property <duration> held-until: 0ms;
+    // The user scrolled the lines: the view goes back to the line being sung a few seconds
+    // later, even when no new line comes (a long pause in the singing). Only a scroll starts the
+    // timer, and it stops once it fired.
+    property <bool> hold;
+    // Where the line being sung is in the list (see `follow`).
+    property <length> now-y;
+    property <length> now-h;
+    property <color> ink: root.on-stage ? #ffffff : Theme.text;
+    property <color> ink-muted: root.on-stage ? #ffffffb8 : Theme.text-muted;
+    property <color> ink-faint: root.on-stage ? #ffffff70 : Theme.text-faint;
     // Bumped once just after the panel is made and laid out: a panel that opens in the middle
     // of a song (the Lyrics chip, a resize across the wide layout, the tab coming back) goes
     // to the line already being sung, which no `changed` reports.
@@ -432,7 +484,10 @@ export component LyricsPanel inherits Rectangle {
     // The candidates take the lyrics' place.
     property <bool> hunting: NowPlaying.hunt >= 2;
     init => {
-        NowPlaying.lyrics-shown();
+        // (The stage's large lyrics are the lyrics already found: they ask for nothing.)
+        if !root.on-stage {
+            NowPlaying.lyrics-shown();
+        }
     }
     Timer {
         interval: 30ms;
@@ -446,16 +501,29 @@ export component LyricsPanel inherits Rectangle {
     // Brings the line at `y` (`h` high, in the list's coordinates) to the anchor, inside the
     // list's bounds.
     public function follow(y: length, h: length) {
+        root.now-y = y;
+        root.now-h = h;
         if animation-tick() < root.held-until {
             return;
         }
         flick.content-y = root.target(y, h);
     }
+    Timer {
+        interval: 1s;
+        running: root.hold;
+        triggered => {
+            if animation-tick() < root.held-until {
+                return;
+            }
+            root.hold = false;
+            flick.content-y = root.target(root.now-y, root.now-h);
+        }
+    }
     pure public function target(y: length, h: length) -> length {
         return clamp(root.height * root.anchor - (y + h / 2), min(0px, root.height - flick.content-height), 0px);
     }
 
-    if NowPlaying.lyrics-kind == 0 && !NowPlaying.loading && NowPlaying.hunt != 1 && !root.hunting: Text {
+    if NowPlaying.lyrics-kind == 0 && !NowPlaying.loading && NowPlaying.hunt != 1 && !root.hunting && !root.on-stage: Text {
         text: NowPlaying.spoken ? @tr("No chapters") : @tr("No lyrics");
         font-size: Theme.font-lead;
         color: Theme.text-faint;
@@ -463,7 +531,7 @@ export component LyricsPanel inherits Rectangle {
         vertical-alignment: center;
     }
     // No lyrics, and LRCLIB may be searched.
-    if NowPlaying.lyrics-kind == 0 && !NowPlaying.loading && NowPlaying.hunt == 1: VerticalLayout {
+    if NowPlaying.lyrics-kind == 0 && !NowPlaying.loading && NowPlaying.hunt == 1 && !root.on-stage: VerticalLayout {
         alignment: center;
         spacing: Theme.gap-l;
         Text {
@@ -485,18 +553,19 @@ export component LyricsPanel inherits Rectangle {
             }
         }
     }
-    if root.hunting: LyricsHunt {
+    if root.hunting && !root.on-stage: LyricsHunt {
         width: root.width;
         height: root.height;
     }
 
     flick := Flickable {
-        visible: NowPlaying.lyrics-kind == 1 && !root.hunting;
+        visible: NowPlaying.lyrics-kind == 1 && (!root.hunting || root.on-stage);
         content-height: lines.preferred-height;
         animate content-y { duration: 450ms; easing: Ease.standard; }
         flicked => {
-            // Left alone for a few seconds; the next line brings the view back.
+            // Left alone for a few seconds; then the view goes back to the line being sung.
             root.held-until = animation-tick() + 4s;
+            root.hold = true;
         }
         lines := VerticalLayout {
             padding-top: max(0px, root.height * root.anchor - root.font-size);
@@ -522,7 +591,7 @@ export component LyricsPanel inherits Rectangle {
                     }
                 }
                 border-radius: Theme.radius-control;
-                background: hit.has-hover ? Theme.hover-soft : transparent;
+                background: hit.has-hover ? (root.on-stage ? #ffffff1a : Theme.hover-soft) : transparent;
                 animate background { duration: NowPlaying.many-lines ? 0ms : Theme.quick; }
                 HorizontalLayout {
                     padding-left: 10px;
@@ -536,7 +605,7 @@ export component LyricsPanel inherits Rectangle {
                         font-size: root.font-size;
                         font-weight: Theme.weight-title;
                         horizontal-alignment: root.align;
-                        color: row.now ? Theme.text : !NowPlaying.many-lines && i < NowPlaying.current ? Theme.text-faint : Theme.text-muted;
+                        color: row.now ? root.ink : !NowPlaying.many-lines && i < NowPlaying.current ? root.ink-faint : root.ink-muted;
                         opacity: row.now ? 1 : !NowPlaying.many-lines && i < NowPlaying.current ? 0.55 : 0.8;
                         animate color, opacity { duration: NowPlaying.many-lines ? 0ms : 250ms; }
                     }
@@ -552,7 +621,7 @@ export component LyricsPanel inherits Rectangle {
         }
     }
 
-    if NowPlaying.lyrics-kind == 2 && !root.hunting: Flickable {
+    if NowPlaying.lyrics-kind == 2 && (!root.hunting || root.on-stage): Flickable {
         content-height: plain.preferred-height;
         plain := VerticalLayout {
             // Below the soft edge at the top.
@@ -566,24 +635,24 @@ export component LyricsPanel inherits Rectangle {
                 font-size: root.font-size * 0.75;
                 font-weight: Theme.weight-medium;
                 horizontal-alignment: root.align;
-                color: Theme.text;
+                color: root.ink;
             }
         }
     }
 
     // The lines come in and go out softly at the edges.
-    if NowPlaying.lyrics-kind != 0 && !root.hunting: Rectangle {
+    if NowPlaying.lyrics-kind != 0 && !root.hunting && !root.on-stage: Rectangle {
         y: 0;
         height: min(56px, root.height / 6);
         background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg.transparentize(100%) 100%);
     }
-    if NowPlaying.lyrics-kind != 0 && !root.hunting: Rectangle {
+    if NowPlaying.lyrics-kind != 0 && !root.hunting && !root.on-stage: Rectangle {
         y: root.height - self.height;
         height: min(72px, root.height / 5);
         background: @linear-gradient(0deg, Theme.bg 0%, Theme.bg.transparentize(100%) 100%);
     }
     // Lyrics LRCLIB gave may be changed for other candidates.
-    if NowPlaying.lyrics-kind != 0 && NowPlaying.can-change-lyrics && !root.hunting: PillButton {
+    if NowPlaying.lyrics-kind != 0 && NowPlaying.can-change-lyrics && !root.hunting && !root.on-stage: PillButton {
         x: root.width - self.width;
         y: root.height - self.height - 4px;
         kind: PillKind.ghost;
@@ -596,6 +665,43 @@ export component LyricsPanel inherits Rectangle {
         font-size: Theme.font-label;
         clicked => {
             NowPlaying.hunt-start();
+        }
+    }
+    // The text size (small, medium, large) and "Show large" (on the stage), at the top right
+    // over the soft edge.
+    if root.tools && NowPlaying.lyrics-kind != 0 && !root.hunting: HorizontalLayout {
+        x: root.width - self.width - 4px;
+        y: 2px;
+        height: 30px;
+        width: self.preferred-width;
+        spacing: 4px;
+        for label[i] in [@tr("Small"), @tr("Medium"), @tr("Large")]: Chip {
+            chip-height: 28px;
+            font-size: Theme.font-label;
+            text: label;
+            selected: NowPlaying.lyrics-size == i;
+            tip: @tr("Text size of the lyrics");
+            clicked => {
+                NowPlaying.lyrics-size = i;
+                NowPlaying.lyrics-prefs-changed();
+                KeyFocus.focus();
+            }
+        }
+        Rectangle {
+            width: 4px;
+        }
+        Chip {
+            chip-height: 28px;
+            font-size: Theme.font-label;
+            icon: Icons.text-fields;
+            text: @tr("Show large");
+            selected: NowPlaying.lyrics-big;
+            tip: @tr("Show the lyrics large on the player, the artwork at the left");
+            clicked => {
+                NowPlaying.lyrics-big = !NowPlaying.lyrics-big;
+                NowPlaying.lyrics-prefs-changed();
+                KeyFocus.focus();
+            }
         }
     }
 }
