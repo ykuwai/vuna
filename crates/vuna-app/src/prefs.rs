@@ -216,6 +216,9 @@ pub struct Prefs {
     /// Settings, Playback: the scissors at the top right of a video are hidden (they show by
     /// default). The E key and the context menu still open the editor.
     pub edit_button_off: bool,
+    /// Settings, Playback: the play page does not say how many times a file was played (it
+    /// does by default).
+    pub play_count_off: bool,
     /// Where the picture in picture window was left: its size, and its place on a screen. A value
     /// this build cannot read costs nothing else (see `pip`).
     #[serde(deserialize_with = "tolerant")]
@@ -751,6 +754,13 @@ mod tests {
         assert!(!Prefs::default().edit_button_off);
         assert!(!parse(r#"{"theme":"dark"}"#).edit_button_off);
         assert!(parse(r#"{"edit_button_off":true}"#).edit_button_off);
+    }
+
+    #[test]
+    fn the_play_count_shows_until_it_is_turned_off() {
+        assert!(!Prefs::default().play_count_off);
+        assert!(!parse(r#"{"theme":"dark"}"#).play_count_off);
+        assert!(parse(r#"{"play_count_off":true}"#).play_count_off);
     }
 
     #[test]

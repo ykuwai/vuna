@@ -11,6 +11,7 @@ import { ScrollKeys } from "scrollkeys.slint";
 import { SlideshowState } from "slideshow.slint";
 import { FrameOptions } from "framesaved.slint";
 import { EditButton } from "videopill.slint";
+import { PlayState } from "playpage.slint";
 import { CastState } from "cast.slint";
 import { Features } from "features.slint";
 import { EditMenu } from "editmenu.slint";
@@ -1146,6 +1147,17 @@ export component Preferences inherits ModalSheet {
                             }
 
                             if Features.video-edit: Divider { }
+
+                            ToggleRow {
+                                heading: @tr("Show play counts");
+                                note: @tr("The page of a video or a song says how many times it was played. A play counts after 30 seconds of playing, or at its end for a file shorter than a minute, once each time it is opened.");
+                                on: PlayState.plays-shown;
+                                toggled => {
+                                    PlayState.toggle-plays-shown();
+                                }
+                            }
+
+                            Divider { }
 
                             ToggleRow {
                                 heading: @tr("Zoom a video with the mouse wheel");

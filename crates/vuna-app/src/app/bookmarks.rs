@@ -34,11 +34,14 @@ impl App {
     }
 
     /// Saves the position of every player, those of the tabs and the overlay's: always when `force`, otherwise every few seconds while
-    /// a tab plays (in the background too) and once when its playback pauses.
+    /// a tab plays (in the background too) and once when its playback pauses. Called every tick
+    /// (100 ms): it also adds up how long each one played, and counts a play once that is enough
+    /// (`vuna_core::watched::play_counts`).
     pub fn save_position(&mut self, force: bool) {
         let Some(lib) = self.library.clone() else {
             return;
         };
+        let mut counted = false;
         self.each_video_mut(|tab, kind| {
             if !keeps_position(kind, tab.is_audio()) {
                 return;
@@ -49,21 +52,47 @@ impl App {
             if !tab.state_is_current() || tab.load_failed() {
                 return;
             }
+            // The time played, for the play count: how far the position went on from one tick
+            // to the next while playing, up to what the time passed allows at the speed playing
+            // (ticks come late when the app is throttled in the background). A step back, or one
+            // further than that, is a seek and adds nothing; a player held up by a busy machine
+            // adds only what it really played.
+            let playing = !tab.state.paused && !tab.state.eof && tab.state.position > 0.0;
+            let position = tab.state.position;
+            let now = Instant::now();
+            if playing && let Some((last, at)) = tab.played_from {
+                let step = position - last;
+                let most = now.duration_since(at).as_secs_f64() * tab.state.speed.max(0.25)
+                    + PLAYED_STEP_SLACK;
+                if step > 0.0 && step <= most {
+                    tab.played += step;
+                }
+            }
+            tab.played_from = playing.then_some((position, now));
             let st = &tab.state;
-            let Some(duration) = st.media.as_ref().and_then(|m| m.duration) else {
+            let duration = st.media.as_ref().and_then(|m| m.duration);
+            // A play is counted once per viewing, and saved at once when it comes to count.
+            let count = !tab.session_started
+                && vuna_core::watched::play_counts(tab.played, st.position, duration, st.eof);
+            // A file whose length is not known has its play counted, nothing else saved.
+            if duration.is_none() && !count {
                 return;
-            };
+            }
             let due = force
+                || count
                 || (!st.paused && tab.last_saved.elapsed() >= SAVE_EVERY)
                 || (st.paused && !tab.saved_while_paused);
             if !due || st.position <= 0.0 {
                 return;
             }
-            let position = if st.eof { duration } else { st.position };
-            match lib.save_position(&id, position, Some(duration), !tab.session_started) {
+            let position = match duration {
+                Some(d) if st.eof => d,
+                _ => st.position,
+            };
+            match lib.save_position(&id, position, duration, count) {
                 Ok(()) => {
                     if !tab.in_history
-                        && vuna_core::watched::counts(position, Some(duration), st.eof)
+                        && vuna_core::watched::counts(position, duration, st.eof)
                         && let Some(media) = st.media.as_ref()
                     {
                         // A song enters the history as audio, which the video pages never list.
@@ -73,10 +102,10 @@ impl App {
                                 &id,
                                 &media.path,
                                 &media.title,
-                                Some(duration),
+                                duration,
                             )
                         } else {
-                            lib.record_open(&id, &media.path, &media.title, Some(duration))
+                            lib.record_open(&id, &media.path, &media.title, duration)
                         };
                         match recorded {
                             Ok(()) => tab.in_history = true,
@@ -86,13 +115,26 @@ impl App {
                     if tab.audio.as_ref().is_some_and(|t| t.spoken) {
                         crate::music::page::note_heard();
                     }
-                    tab.session_started = true;
+                    if count {
+                        tab.session_started = true;
+                        counted = true;
+                    }
                     tab.last_saved = Instant::now();
                     tab.saved_while_paused = st.paused;
                 }
-                Err(e) => tracing::warn!("save_position: {e}"),
+                Err(e) => {
+                    tracing::warn!("save_position: {e}");
+                    // Not asked again every tick: this viewing's play is given up.
+                    if count {
+                        tab.session_started = true;
+                    }
+                }
             }
         });
+        // The play page shows the new count.
+        if counted {
+            super::play_page::notes_changed();
+        }
     }
 
     /// "Create chapters from scene changes": scan the visible video in the background. Cuts are
@@ -482,6 +524,11 @@ fn scene_is_near(times: &[f64], time: f64) -> bool {
 fn keeps_position(kind: HostKind, audio: bool) -> bool {
     !audio || kind == HostKind::Music
 }
+
+/// How much further than the time passed (at the speed playing) the position may go from one
+/// tick to the next and still be playing, in seconds of the file: more is a seek (the arrow keys
+/// step 5 s).
+const PLAYED_STEP_SLACK: f64 = 1.0;
 
 #[cfg(test)]
 mod tests {
