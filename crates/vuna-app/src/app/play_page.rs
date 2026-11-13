@@ -1708,6 +1708,13 @@ impl App {
         if let Some(path) = self.music.tab.as_mut().and_then(|t| t.path.as_mut()) {
             follow(path, old, new);
         }
+        // A song without a title of its own is named after its file in Up next.
+        if let Some(info) = self.music.info.get_mut(new)
+            && info.title == crate::folder::stem_title(old)
+        {
+            info.title = crate::folder::stem_title(new);
+            self.music.changed();
+        }
         self.overlay_video_renamed(old, new);
     }
 
