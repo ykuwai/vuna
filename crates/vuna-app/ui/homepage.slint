@@ -36,7 +36,8 @@ export component HomePage inherits VerticalLayout {
     callback mix-menu(int, length, length);
     callback item-menu(int, int, length, length);
     callback folder-menu(int, length, length);
-    spacing: Theme.gap-xl;
+    // As the Library page's: room above each section's title.
+    spacing: 36px;
 
     if root.recent.length == 0 && root.folders.length == 0: Hero {
         suggested: root.suggested;
@@ -142,7 +143,7 @@ export component HomePage inherits VerticalLayout {
         }
     }
     VerticalLayout {
-        spacing: 28px;
+        spacing: 36px;
         for section[s] in root.folders: shelf := VerticalLayout {
             // The rows are one stop for Tab, and the arrow keys move inside (see TabStop).
             property <int> stop;

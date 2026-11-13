@@ -91,10 +91,12 @@ impl App {
         self.music.info = songs.into_iter().map(|s| (s.path.clone(), s)).collect();
         self.music.changed();
         *self.music.pending_list.locked() = None;
-        // The user chose music: the video in front waits (it is not the one playing any more).
+        // The user chose music: the video in front waits (it is not the one playing any more),
+        // and so do the tabs' videos playing unseen.
         if self.has_media() && !self.photo_mode() && !self.tab().state.paused {
             self.apply(PlayerCommand::Pause);
         }
+        self.pause_tab_videos();
         self.music_open_current(None);
         // The song's play page comes in front (a window opened for a song has no page yet).
         if let Some(path) = self.music.queue.current().map(Path::to_path_buf) {

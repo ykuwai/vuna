@@ -562,6 +562,11 @@ fn perform(app: &mut App, action: Action) {
                 app.save_frame();
             }
         }
+        A::ThumbnailHere => {
+            if ctx_of(app).has_media {
+                app.thumbnail_here();
+            }
+        }
         A::SubtitleTrackNext => app.cycle_subtitle_with_bezel(),
         A::SubtitleBigger => apply_in_front(app, PlayerCommand::ScaleSubtitle(1.1)),
         A::SubtitleSmaller => apply_in_front(app, PlayerCommand::ScaleSubtitle(1.0 / 1.1)),

@@ -290,7 +290,8 @@ enum Why {
     /// E opens the video editor (phase E4) or the photo editor: new, the old cascade did nothing
     /// with it.
     Editor,
-    /// The A-B repeat, the subtitle and audio delays, adding a chapter and saving a frame are new:
+    /// The A-B repeat, the subtitle and audio delays, adding a chapter, saving a frame and taking
+    /// the scene as the thumbnail are new:
     /// the old cascade did nothing with their keys.
     Playback,
     /// Shift+Space plays the original while the video editor is open: the old cascade took it
@@ -365,6 +366,7 @@ fn allowed(
                     | Action::AudioDelayLater
                     | Action::ChapterAdd
                     | Action::SaveFrame
+                    | Action::ThumbnailHere
             )
         )
     {

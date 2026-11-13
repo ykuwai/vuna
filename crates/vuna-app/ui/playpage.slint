@@ -1397,6 +1397,12 @@ export component PlayPage inherits Rectangle {
     property <length> stage-y: root.fullscreen ? 0px : left.y + place.y + flick.content-y;
     property <length> stage-w: root.fullscreen ? root.width : root.lw;
     property <length> stage-hh: root.fullscreen ? root.height : root.stage-h;
+    // Where the player is in the page, for the notes about its video (the resume note, the
+    // bezel) that the window draws over it.
+    out property <length> player-x: root.stage-x;
+    out property <length> player-y: root.stage-y;
+    out property <length> player-width: root.stage-w;
+    out property <length> player-height: root.stage-hh;
     Rectangle {
         x: root.stage-x;
         y: root.stage-y;

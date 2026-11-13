@@ -1,5 +1,6 @@
-// Small notes over the window that never take input: the card carried to a playlist, the
-// bezel after a shortcut, and the note that an AI assistant made a change.
+// Small notes over the window: the card carried to a playlist, the bezel after a shortcut, the
+// toast of a note ("Set as thumbnail", "Added to favorites"), and the note that an AI assistant
+// made a change. Only the toast takes the pointer, so that resting on it keeps it.
 
 import { Ease, Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -73,6 +74,12 @@ export component Toasts inherits Rectangle {
     in property <int> end-ring-seq;
     // Goes up whenever an AI assistant changed something.
     in property <int> ai-seq;
+    // How far above the bottom of the area the toast of a note sits: clear of a player's bar.
+    in property <length> note-lift: 28px;
+    // Where the assistant's note goes (it is about the window, not the video): below this, and
+    // this far from the right edge.
+    in property <length> app-top: root.top-inset;
+    in property <length> app-right: root.panel-shown;
 
     // ---- a video card carried to a playlist: a small copy follows the pointer ----
     Rectangle {
@@ -143,7 +150,8 @@ export component Toasts inherits Rectangle {
         }
     }
     bezel-label := Rectangle {
-        visible: root.bezel-text != "";
+        // The words of playback feedback (the volume, the speed); a note alone is a toast.
+        visible: root.bezel-text != "" && root.bezel-icon.width > 0;
         y: root.top-inset + 48px;
         x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
         width: bezel-text.preferred-width + 28px;
@@ -238,16 +246,77 @@ export component Toasts inherits Rectangle {
         }
     }
     changed bezel-seq => {
+        if root.bezel-icon.width == 0 && root.bezel-text != "" {
+            toast.show(root.bezel-text, root.bezel-hold);
+            return;
+        }
         bezel.on = true;
         bezel-timer.running = false;
         bezel-timer.running = true;
     }
 
+    // ---- the toast of a note: every note of the app, one at a time ----
+    // It rises 14 px into place while it fades in, stays 2 s and 50 ms a character (2.5 s to 5 s,
+    // longer while the pointer rests on it), then fades while it drifts back down. A new note
+    // takes the place of the one showing (its words change, its width follows), so notes in a
+    // row never stack or blink. Its timer runs only while it shows.
+    toast := Rectangle {
+        property <string> words;
+        property <bool> on;
+        property <duration> least;
+        property <duration> hold: max(self.least, clamp(2000ms + 50ms * self.words.character-count, 2500ms, 5000ms));
+        function show(text: string, least: duration) {
+            self.words = text;
+            self.least = least;
+            self.on = true;
+            toast-timer.running = false;
+            toast-timer.running = true;
+        }
+        visible: self.opacity > 0;
+        x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
+        y: root.height - root.bottom-inset - root.note-lift - self.height + (self.on ? 0px : 14px);
+        animate y { duration: self.on ? 240ms : 250ms; easing: self.on ? Ease.decelerate : Ease.accelerate; }
+        width: min(toast-text.preferred-width + 36px, max(160px, root.width - root.left-shown - root.panel-shown - 32px));
+        animate width { duration: 160ms; easing: Ease.standard; }
+        height: max(40px, toast-text.preferred-height + 20px);
+        border-radius: 20px;
+        background: Theme.pill;
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 3px;
+        drop-shadow-color: #00000040;
+        opacity: self.on ? 1 : 0;
+        animate opacity { duration: self.on ? 220ms : 250ms; easing: Ease.decelerate; }
+        toast-text := Text {
+            x: 18px;
+            width: parent.width - 36px;
+            text: toast.words;
+            color: #ffffff;
+            font-size: Theme.font-body;
+            font-weight: Theme.weight-medium;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        toast-hover := TouchArea { }
+    }
+    toast-timer := Timer {
+        interval: toast.hold;
+        running: false;
+        triggered => {
+            // Resting on it keeps it; it goes a moment after the pointer leaves.
+            if toast-hover.has-hover {
+                return;
+            }
+            toast.on = false;
+            self.running = false;
+        }
+    }
+
     // ---- "an AI assistant did this" (MCP): a quiet note at the top right ----
     ai-note := Rectangle {
         property <bool> on: false;
-        x: root.width - root.panel-shown - self.width - 16px;
-        y: root.top-inset + (root.has-media ? 60px : 12px) + (self.on ? 0px : -6px);
+        x: root.width - root.app-right - self.width - 16px;
+        y: root.app-top + (root.has-media ? 60px : 12px) + (self.on ? 0px : -6px);
         animate y { duration: Theme.show; easing: Ease.decelerate; }
         width: ai-row.preferred-width + 24px;
         height: 32px;

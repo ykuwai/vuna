@@ -1041,6 +1041,16 @@ impl App {
         }
     }
 
+    /// Shift+T: the scene on screen becomes the thumbnail of the video in front (the play page's,
+    /// a tab's, full screen), with a note over the player.
+    pub fn thumbnail_here(&mut self) {
+        let time = self.video().state.position;
+        if self.set_thumbnail_at(time) {
+            let note = self.ui().global::<crate::Strings>().get_thumbnail_set();
+            self.note(note);
+        }
+    }
+
     /// Copies a file's full path to the clipboard (Ctrl+Shift+C, right-click menus).
     pub fn copy_path(&self, path: &Path) {
         let note = self.ui().global::<crate::Strings>().get_path_copied();

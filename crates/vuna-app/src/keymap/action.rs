@@ -92,6 +92,7 @@ named_enum! {
         FavoriteToggle = "favorite-toggle",
         CopyFrame = "copy-frame",
         SaveFrame = "save-frame",
+        ThumbnailHere = "thumbnail-here",
         CopyPath = "copy-path",
         SearchFocus = "search-focus",
         CommandPalette = "command-palette",
@@ -349,6 +350,7 @@ impl Action {
             | A::BookmarkAdd
             | A::FavoriteToggle
             | A::SaveFrame
+            | A::ThumbnailHere
             | A::PipToggle
             | A::CastToggle
             | A::EditToggle => Scope::Video,
@@ -518,6 +520,7 @@ impl Action {
             | A::FavoriteToggle
             | A::CopyFrame
             | A::SaveFrame
+            | A::ThumbnailHere
             | A::CopyPath
             | A::SearchFocus
             | A::CommandPalette
@@ -672,6 +675,7 @@ impl Action {
             A::FavoriteToggle => &["S"],
             A::CopyFrame => &["Mod+C"],
             A::SaveFrame => &["Mod+S"],
+            A::ThumbnailHere => &["Shift+T"],
             A::CopyPath => &["Mod+Shift+C"],
             A::SearchFocus => &["Slash", "Mod+F"],
             A::CommandPalette => &["Mod+K"],

@@ -2426,6 +2426,10 @@ msgid "Save this scene as an image"
 msgstr "今の場面を画像として保存"
 
 msgctxt "ShortcutState"
+msgid "Use this moment as the thumbnail"
+msgstr "この場面をサムネイルにする"
+
+msgctxt "ShortcutState"
 msgid "Jump to 0% – 90%"
 msgstr "0%〜90% の位置へ"
 

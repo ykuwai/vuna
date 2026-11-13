@@ -62,8 +62,8 @@ impl Rect {
 /// How the picture is laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Mode {
-    /// The whole picture, as large as the viewer allows (small pictures are enlarged only a
-    /// little, see [`FIT_UPSCALE_MAX`]).
+    /// The whole picture, as large as the viewer allows (tiny pictures are enlarged only a
+    /// little, see [`TINY_PICTURE`]).
     #[default]
     Fit,
     /// The viewer is filled, the picture is cut off along one side.
@@ -83,9 +83,14 @@ impl Mode {
     }
 }
 
-/// A small picture is not stretched past this many physical pixels per picture pixel when it is
+/// A tiny picture is not stretched past this many physical pixels per picture pixel when it is
 /// fitted (a 100 pixel icon stays an icon and is not blown up to the window).
 pub const FIT_UPSCALE_MAX: f32 = 2.0;
+
+/// A picture whose longer side has at most this many pixels is tiny (an icon, a sticker). Any
+/// larger one is fitted to the viewer ("contain"), however much that enlarges it, so that it
+/// looks the same in the play page's player and in full screen.
+pub const TINY_PICTURE: f32 = 256.0;
 
 /// The most the viewer magnifies, in physical pixels per picture pixel.
 pub const MAX_MAGNIFICATION: f32 = 16.0;
@@ -131,6 +136,9 @@ impl Frame {
 
     /// The zoom of [`Mode::Fit`].
     pub fn fit_zoom(&self) -> f32 {
+        if self.image.w.max(self.image.h) > TINY_PICTURE {
+            return self.whole_zoom();
+        }
         self.whole_zoom().min(FIT_UPSCALE_MAX / self.scale)
     }
 
@@ -494,6 +502,20 @@ mod tests {
         let p = View::default().placement(&f);
         assert!(approx(p.w, 1000.0) && approx(p.h, 166.67));
         assert!(approx(p.y, (800.0 - p.h) / 2.0));
+    }
+
+    #[test]
+    fn a_picture_of_a_few_hundred_pixels_is_fitted_to_the_viewer() {
+        // Like the 640 px photo of a phone's chat: as large as the player, at any scale.
+        for scale in [1.0, 2.0] {
+            let f = frame((640, 640), (1000.0, 800.0), scale);
+            let p = View::default().placement(&f);
+            assert!(approx(p.h, 800.0), "contain at {scale}x, got {}", p.h);
+        }
+        let stage = frame((1080, 1080), (752.0, 423.0), 2.0);
+        let full = frame((1080, 1080), (1728.0, 1117.0), 2.0);
+        assert!(approx(View::default().placement(&stage).h, 423.0));
+        assert!(approx(View::default().placement(&full).h, 1117.0));
     }
 
     #[test]

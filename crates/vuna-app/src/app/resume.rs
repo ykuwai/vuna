@@ -213,6 +213,27 @@ impl App {
     }
 }
 
+/// The files opened since vuna started, in any window.
+static OPENED_THIS_RUN: std::sync::LazyLock<Mutex<std::collections::HashSet<PathBuf>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// The setting for an open of `path` happening now. "Start from the beginning" is about coming
+/// back to a video another day: within one run of vuna, a video opened again (Back, then its
+/// card again) goes on where it was left, with the cue offering "Start over". The first open
+/// of each file in a run follows the setting.
+pub(super) fn mode_for_open(mode: ResumeMode, path: &Path) -> ResumeMode {
+    let again = !OPENED_THIS_RUN.locked().insert(path.to_path_buf());
+    session_mode(mode, again)
+}
+
+fn session_mode(mode: ResumeMode, again: bool) -> ResumeMode {
+    if again && mode.resolved() == ResumeMode::Beginning {
+        ResumeMode::Continue
+    } else {
+        mode
+    }
+}
+
 /// The player whose cue may show: the overlay's (`overlay`, while it plays a video), else the
 /// active tab's (`active`) unless Home is in front.
 fn cue_front(overlay: Option<TabId>, showing_home: bool, active: Option<TabId>) -> Option<TabId> {
@@ -245,6 +266,22 @@ fn resume_cue_shows(cue: Option<TabId>, front: Option<TabId>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_opened_again_in_the_same_run_goes_on_where_it_was_left() {
+        use ResumeMode::*;
+        assert_eq!(
+            session_mode(Beginning, false),
+            Beginning,
+            "the first open follows the setting"
+        );
+        assert_eq!(session_mode(Beginning, true), Continue);
+        assert_eq!(session_mode(Continue, true), Continue);
+        assert_eq!(session_mode(Continue, false), Continue);
+        let path = Path::new("/nowhere/opened-twice.mp4");
+        assert_eq!(mode_for_open(Beginning, path), Beginning);
+        assert_eq!(mode_for_open(Beginning, path), Continue);
+    }
 
     #[test]
     fn the_cue_is_only_for_the_video_in_front() {

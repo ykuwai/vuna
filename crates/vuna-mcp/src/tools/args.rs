@@ -44,6 +44,17 @@ pub(super) struct NavArgs {
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct ViewArgs {
+    #[schemars(
+        description = "`picture_in_picture` (Ctrl+Shift+P: on a play page the video goes into \
+        the mini player, as with the I key; a video in full screen or in a tab of its own turns \
+        the window small, or back), `fullscreen` (F), `photo_fit` (the whole photo) or \
+        `photo_fill` (the photo fills the viewer)."
+    )]
+    pub(super) action: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 pub(super) struct MiniArgs {
     #[schemars(description = "Close the mini player instead of toggling it.")]
     pub(super) close: Option<bool>,

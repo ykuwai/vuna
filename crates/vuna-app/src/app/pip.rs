@@ -74,9 +74,33 @@ impl App {
     pub fn toggle_pip(&mut self) {
         if self.pip.is_some() {
             self.leave_pip();
+        } else if self.pip_goes_mini() {
+            // On a play page the video has its place in the page: shrinking the whole window
+            // would keep the title, the info and the list beside it. It goes into the mini
+            // player instead, as with the I key, and plays on while the user browses.
+            self.toggle_mini_player();
         } else {
             self.enter_pip();
         }
+    }
+
+    /// Picture in picture means the mini player: a video plays on the play page in front, in its
+    /// place in the page (not full screen). A video filling the window or in a tab of its own
+    /// still turns the window small.
+    fn pip_goes_mini(&self) -> bool {
+        // Pressed again with that video in the mini player: its page comes back, as with I.
+        if self.showing_home
+            && !self.play_page_shown()
+            && self.mini_player() == Some(super::Mini::Viewer)
+            && self.overlay_video_live()
+        {
+            return true;
+        }
+        self.play_page_shown()
+            && self.overlay_video_live()
+            && !self.overlay_mini()
+            // The page's own full screen: the player covers the window (`PlayPage.fullscreen`).
+            && !self.ui().get_fullscreen()
     }
 
     /// The close of the window (Alt+F4, the system's menu, Close Window): the small window
@@ -88,6 +112,34 @@ impl App {
         }
         self.leave_pip();
         true
+    }
+
+    /// The MCP tool `view_toggle`: `pip`, `fullscreen`, `photo_fit` or `photo_fill`, as their
+    /// keys do.
+    pub(super) fn mcp_view(&mut self, op: &str) -> Result<serde_json::Value, String> {
+        match op {
+            "pip" => {
+                if self.pip.is_none() && !self.pip_goes_mini() && !self.pip_video_in_front() {
+                    return Err("no video is in front".into());
+                }
+                self.toggle_pip();
+            }
+            "fullscreen" => self.toggle_fullscreen(),
+            _ => {
+                if !self.viewer_front() {
+                    return Err("no photo is in front".into());
+                }
+                self.photo_set_mode(if op == "photo_fit" { 0 } else { 1 });
+            }
+        }
+        self.sync();
+        let ui = self.ui();
+        Ok(serde_json::json!({
+            "ok": true,
+            "picture_in_picture": self.pip.is_some() || self.pip_pending.is_some(),
+            "fullscreen": ui.get_fullscreen(),
+            "mini_player": self.mini_player_status().map(|s| serde_json::to_value(s).unwrap_or_default()),
+        }))
     }
 
     /// A video is on screen for the window to turn small around.
@@ -111,14 +163,16 @@ impl App {
         match crate::pip::before(fullscreen, maximized) {
             Before::Now => self.begin_pip(false),
             Before::Settle => {
-                if fullscreen {
-                    ui.window().set_fullscreen(false);
-                    ui.set_fullscreen(false);
-                }
-                if maximized {
-                    ui.window().set_maximized(false);
-                    ui.set_is_maximized(false);
-                }
+                outside_app(&ui, move |ui| {
+                    if fullscreen {
+                        ui.window().set_fullscreen(false);
+                        ui.set_fullscreen(false);
+                    }
+                    if maximized {
+                        ui.window().set_maximized(false);
+                        ui.set_is_maximized(false);
+                    }
+                });
                 crate::refocus::state_change_requested(self.window, &ui);
                 self.pip_pending = Some(Pending::Enter {
                     since: Instant::now(),
@@ -203,15 +257,16 @@ impl App {
             crate::prefs::update(&self.prefs, |p| p.pip = Some(saved));
         }
         ui.global::<PipState>().set_active(false);
-        {
+        let restore = pip.restore;
+        outside_app(&ui, move |ui| {
             let w = ui.window();
-            w.set_size(pip.restore.size);
-            w.set_position(pip.restore.position);
-            if pip.restore.maximized {
+            w.set_size(restore.size);
+            w.set_position(restore.position);
+            if restore.maximized {
                 w.set_maximized(true);
                 ui.set_is_maximized(true);
             }
-        }
+        });
         drop(pip);
         crate::refocus::state_change_requested(self.window, &ui);
         self.poke();
@@ -324,6 +379,19 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// Runs `f` on the window right after the call that asked for it, when the app is no longer
+/// borrowed. Maximizing a window (or leaving full screen) on macOS animates it inside the call
+/// and draws frames meanwhile; the viewers' change handlers that run in those frames call the
+/// app, which panicked as already borrowed when the small window turned back maximized.
+fn outside_app(ui: &AppWindow, f: impl FnOnce(&AppWindow) + 'static) {
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        if let Some(ui) = weak.upgrade() {
+            f(&ui);
+        }
+    });
 }
 
 fn window_rect(position: PhysicalPosition, size: PhysicalSize) -> Rect {
