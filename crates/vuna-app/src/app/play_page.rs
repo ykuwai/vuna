@@ -118,8 +118,9 @@ pub(crate) struct PlayPage {
     notes: Option<(PathBuf, u64, Notes)>,
     /// The notes the page was last given, for which file.
     notes_shown: Option<(PathBuf, u64, bool)>,
-    /// The starts of the chapters on show (the memo's or the file's).
-    memo_starts: Vec<f64>,
+    /// The times of the chapter list's rows (the chapters, the memo's or the file's, with the
+    /// favorite scenes under them), in the order shown.
+    row_times: Vec<f64>,
     /// What the chapter rows were last made of.
     chapter_sig: Option<ChapterSig>,
     /// The start frames of the chapter rows, for the video on the page.
@@ -177,6 +178,8 @@ struct ChapterSig {
     generation: u64,
     starts: Vec<f64>,
     titles: Vec<Option<String>>,
+    /// The favorite scenes (their times and titles), which change without `NOTES_GEN`.
+    scenes: Vec<(f64, Option<String>)>,
     current: Option<usize>,
     made: usize,
 }
@@ -1298,17 +1301,22 @@ impl App {
             return;
         }
         // Another file: its memo starts folded and not being written.
-        if self
-            .play
-            .notes_shown
-            .as_ref()
-            .is_none_or(|(p, ..)| p != path)
-        {
+        let before = self.play.notes_shown.as_ref().map(|(p, ..)| p.clone());
+        if before.as_deref() != Some(path) {
             // A memo being written for the file before is saved, not lost.
             if st.get_memo_editing() {
                 let draft = st.get_memo_draft().to_string();
                 self.play_save_memo(draft);
             }
+            // So is a tag left typed in its tag field (as Done would add it).
+            let typed = st.get_tag_typed().to_string();
+            if st.get_tag_open()
+                && !typed.trim().is_empty()
+                && let Some(before) = before
+            {
+                self.play_add_tag_to(before, &typed);
+            }
+            st.set_tag_typed("".into());
             st.set_memo_open(false);
             st.set_memo_editing(false);
             st.set_tag_open(false);
@@ -1335,6 +1343,8 @@ impl App {
             .collect();
         st.set_tags_more(i32::try_from(notes.tags.len().saturating_sub(SHOWN_TAGS)).unwrap_or(0));
         st.set_tags(slint::ModelRc::new(slint::VecModel::from(tags)));
+        let all: Vec<slint::SharedString> = notes.tags.iter().map(|t| t.into()).collect();
+        st.set_all_tags(slint::ModelRc::new(slint::VecModel::from(all)));
         let memo = notes.memo.clone().unwrap_or_default();
         st.set_memo(slint::ModelRc::new(slint::VecModel::from(memo_lines(
             &memo,
@@ -1349,6 +1359,7 @@ impl App {
         let Some(ov) = self.overlay_video.as_ref() else {
             st.set_memo_chapters(false);
             st.set_chapter_count(0);
+            st.set_scene_count(0);
             self.play.memo_markers = None;
             return;
         };
@@ -1369,7 +1380,32 @@ impl App {
         let choice = vuna_core::memo::choose_chapters(notes.memo.as_deref(), &embedded, duration);
         let memo = choice.source == vuna_core::memo::ChapterSource::Memo;
         let starts: Vec<f64> = choice.chapters.iter().map(|c| c.time).collect();
-        let current = starts.iter().rposition(|t| *t <= state.position);
+        // The favorite scenes, each under the chapter it falls in (as the player's chapter list
+        // shows them); not those of the file before, whose state may still be described.
+        let scenes: Vec<(f64, Option<String>)> = if ov.tab.state_is_current() {
+            ov.tab
+                .favorite_scenes
+                .iter()
+                .map(|f| (f.time, f.title.clone().filter(|t| !t.trim().is_empty())))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let scene_times: Vec<f64> = scenes.iter().map(|s| s.0).collect();
+        let marks = crate::marks::rows(&starts, &scene_times, crate::marks::MarksView::All);
+        let row_time = |m: &crate::marks::MarkRow| match m.kind {
+            crate::marks::MarkKind::Chapter => starts[m.index],
+            crate::marks::MarkKind::Favorite => scene_times[m.index],
+        };
+        let row_times: Vec<f64> = marks.iter().map(row_time).collect();
+        // The row being played: the chapter or scene started last (a scene before the first
+        // chapter is listed under it, so the rows are not in the order of their times).
+        let current = row_times
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| **t <= state.position)
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| i);
         // The seek bar takes the memo's chapters (see `publish_overlay_video`).
         self.play.memo_markers = memo.then(|| {
             (
@@ -1383,6 +1419,7 @@ impl App {
         });
         st.set_memo_chapters(memo);
         st.set_chapter_count(i32::try_from(choice.chapters.len()).unwrap_or(0));
+        st.set_scene_count(i32::try_from(scenes.len()).unwrap_or(0));
         // The start frames: asked while the panel shows, read as they come.
         let media = ov.tab.media.clone();
         if self.play.thumbs.as_ref().is_none_or(|t| !t.is_for(&path)) {
@@ -1393,18 +1430,27 @@ impl App {
                 })
             });
         }
-        let shown = !st.get_panel_closed() && !starts.is_empty();
-        let images = match &self.play.thumbs {
-            Some(thumbs) => {
-                if shown {
-                    thumbs.want_with(&crate::chapter_thumbs::play_page_wants(&starts, duration));
-                } else {
-                    thumbs.idle();
+        let shown = !st.get_panel_closed() && !row_times.is_empty();
+        let images =
+            match &self.play.thumbs {
+                Some(thumbs) => {
+                    if shown {
+                        // One ask for both: a second would replace the first.
+                        let mut wants = crate::chapter_thumbs::play_page_wants(&starts, duration);
+                        wants.extend(scene_times.iter().map(|&time| {
+                            crate::chapter_thumbs::Wanted {
+                                time,
+                                chapter: None,
+                            }
+                        }));
+                        thumbs.want_with(&wants);
+                    } else {
+                        thumbs.idle();
+                    }
+                    thumbs.images_for(&row_times)
                 }
-                thumbs.images_for(&starts)
-            }
-            None => vec![None; starts.len()],
-        };
+                None => vec![None; row_times.len()],
+            };
         let made = images.iter().filter(|i| i.is_some()).count();
         let generation = NOTES_GEN.load(std::sync::atomic::Ordering::Acquire);
         let titles: Vec<Option<String>> = choice.chapters.iter().map(|c| c.title.clone()).collect();
@@ -1413,6 +1459,7 @@ impl App {
             generation,
             starts: starts.clone(),
             titles,
+            scenes: scenes.clone(),
             current,
             made,
         };
@@ -1424,30 +1471,46 @@ impl App {
             .global::<crate::Strings>()
             .get_chapter()
             .to_string();
-        let rows: Vec<crate::PanelItem> = choice
-            .chapters
+        let scene_word = self
+            .ui()
+            .global::<crate::Strings>()
+            .get_favorite_scene()
+            .to_string();
+        let rows: Vec<crate::PanelItem> = marks
             .iter()
             .zip(images)
             .enumerate()
-            .map(|(i, (c, image))| crate::PanelItem {
-                title: c
-                    .title
-                    .clone()
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| format!("{word} {}", i + 1))
-                    .into(),
-                detail: Clock(c.time).to_string().into(),
-                current: Some(i) == current,
-                frame: true,
-                has_thumb: image.is_some(),
-                thumb: image.unwrap_or_default(),
-                list: 1,
-                source: i32::try_from(i).unwrap_or(0),
-                ..Default::default()
+            .map(|(row, (m, image))| {
+                let favorite = m.kind == crate::marks::MarkKind::Favorite;
+                let title = if favorite {
+                    scenes[m.index]
+                        .1
+                        .clone()
+                        .unwrap_or_else(|| scene_word.clone())
+                } else {
+                    choice.chapters[m.index]
+                        .title
+                        .clone()
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| format!("{word} {}", m.index + 1))
+                };
+                crate::PanelItem {
+                    title: title.into(),
+                    detail: Clock(row_times[row]).to_string().into(),
+                    current: Some(row) == current,
+                    favorite,
+                    frame: true,
+                    has_thumb: image.is_some(),
+                    thumb: image.unwrap_or_default(),
+                    list: if favorite { 3 } else { 1 },
+                    depth: i32::from(m.depth),
+                    source: i32::try_from(row).unwrap_or(0),
+                    ..Default::default()
+                }
             })
             .collect();
         st.set_chapters(slint::ModelRc::new(slint::VecModel::from(rows)));
-        self.play.memo_starts = starts;
+        self.play.row_times = row_times;
         self.play.chapter_sig = Some(sig);
     }
 
@@ -1541,7 +1604,14 @@ impl App {
     /// A tag given to the file on the page: written on a worker (a file the library does not
     /// know yet is fingerprinted first), then the page reads its tags again.
     pub fn play_add_tag(&mut self, name: &str) {
-        let (Some(path), Some(lib)) = (self.play_item_path(), self.library.clone()) else {
+        if let Some(path) = self.play_item_path() {
+            self.play_add_tag_to(path, name);
+        }
+    }
+
+    /// [`App::play_add_tag`] for the file at `path` (the page may have moved on from it).
+    fn play_add_tag_to(&mut self, path: PathBuf, name: &str) {
+        let Some(lib) = self.library.clone() else {
             return;
         };
         // A name the library would refuse (a bare #, too long) says so at once.
@@ -1644,7 +1714,7 @@ impl App {
     }
 
     pub fn play_pick_chapter(&mut self, index: usize) {
-        if let Some(&t) = self.play.memo_starts.get(index) {
+        if let Some(&t) = self.play.row_times.get(index) {
             self.play_seek_to(t);
         }
     }
@@ -1652,6 +1722,21 @@ impl App {
     /// The memo written on the page: saved on a worker (a file the library does not know yet is
     /// fingerprinted first), then the page reads it again.
     pub fn play_save_memo(&mut self, text: String) {
+        self.save_memo_now_or_later(text, false);
+    }
+
+    /// The window is closing or the app quitting: a memo being written is saved now, on this
+    /// thread (a worker might not finish before the process ends).
+    pub fn play_flush_memo(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let st = ui.global::<PlayState>();
+        if st.get_memo_editing() {
+            st.set_memo_editing(false);
+            self.save_memo_now_or_later(st.get_memo_draft().to_string(), true);
+        }
+    }
+
+    fn save_memo_now_or_later(&mut self, text: String, now: bool) {
         // The file the editor was opened on, even if the page moved on meanwhile.
         let path = self
             .play
@@ -1684,7 +1769,7 @@ impl App {
             Some(crate::folder::MediaKind::Audio) => vuna_library::StoredKind::Audio,
             _ => return,
         };
-        crate::spawn::named("vuna-memo", move || {
+        let save = move || {
             let media = known
                 .or_else(|| lib.media_at(&path).ok().flatten())
                 .or_else(|| vuna_library::fingerprint(&path).ok());
@@ -1698,7 +1783,12 @@ impl App {
                 Ok(()) => notes_changed(),
                 Err(e) => tracing::warn!("memo: {e}"),
             }
-        });
+        };
+        if now {
+            save();
+        } else {
+            crate::spawn::named("vuna-memo", save);
+        }
     }
 
     /// What a photo's header says for the info line, read once per photo (the header only, as
@@ -1764,6 +1854,11 @@ impl App {
             st.set_panel_closed(false);
         }
         self.take_tag_suggestions(&st);
+        set_str(
+            st.get_meta_font(),
+            crate::language::mixed_line_font(),
+            |s| st.set_meta_font(s),
+        );
         match front {
             Front::Viewer => self.publish_viewer_page(&st),
             Front::Song(_) => self.publish_song_page(&st),

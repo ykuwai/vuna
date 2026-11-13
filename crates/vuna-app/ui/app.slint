@@ -566,7 +566,27 @@ export component AppWindow inherits Window {
     property <bool> video-sidebar-on: root.has-media && root.video-sidebar-open && !root.chrome-hidden;
     // Over a video the sidebar is the expanded one while it is out; kept at the browse setting
     // while it waits, so a switch of tab does not fold or unfold it in view (D-095).
-    property <bool> sidebar-rail: root.has-media && root.video-sidebar-on ? false : root.sidebar-collapsed || root.play-shown;
+    property <bool> sidebar-rail: root.has-media && root.video-sidebar-on ? false : root.play-shown ? !root.play-drawer-open : root.sidebar-collapsed;
+    // On the play page the sidebar is its rail; ≡ (and Ctrl+B) open it whole over the page, with a
+    // scrim, until it is closed, an item is picked or the page goes (YouTube's watch page).
+    in-out property <bool> play-drawer-open;
+    changed play-shown => {
+        root.play-drawer-open = false;
+    }
+    // Nor does it stay for another item of the page, or under full screen and picture in picture
+    // (unseen, it would take the next Esc and come back after them).
+    property <int> play-opened: PlayState.opened;
+    changed play-opened => {
+        root.play-drawer-open = false;
+    }
+    // (Autoplay, N and the media keys go on to the next item without opening the page again.)
+    property <string> play-title: PlayState.title;
+    changed play-title => {
+        root.play-drawer-open = false;
+    }
+    changed chrome-hidden => {
+        root.play-drawer-open = false;
+    }
     // Width of the open sidebar: dragged by its edge anywhere down to the rail's 72px,
     // remembered (settings.json). What its rows show at that width is `sidebar-fit` (0 all, 1
     // without the secondary parts, 2 icons only), stepped with some hysteresis by Rust
@@ -585,6 +605,10 @@ export component AppWindow inherits Window {
     // a sidebar dragged so narrow that it shows only icons, opens (to the default width if its
     // own would show only icons).
     public function toggle-rail() {
+        if root.play-shown {
+            root.play-drawer-open = !root.play-drawer-open;
+            return;
+        }
         if root.sidebar-collapsed || root.sidebar-fit == 2 {
             if root.sidebar-fit == 2 {
                 root.set-sidebar-width(232px);
@@ -1304,20 +1328,44 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---- the play page, over the page it was opened from, right of the sidebar's rail ----
+    // (Before the sidebar: the sidebar opened over it as a drawer is drawn on top.)
+    play-page := PlayPage {
+        visible: root.play-shown;
+        x: root.chrome-hidden ? 0px : root.tab-col-shown + 72px;
+        y: root.top-inset;
+        width: root.width - self.x;
+        height: root.height - root.top-inset;
+        // The small window of picture in picture (from full screen) is the player alone.
+        fullscreen: root.chrome-hidden;
+        chrome: root.controls-visible;
+        cursor-hidden: root.cursor-hidden;
+        menu(x, y) => {
+            root.menu-over-video = true;
+            root.menu-request("photo", 0, 0, x, y);
+        }
+        video-clicked => {
+            root.video-clicked();
+        }
+    }
     // ---- scrim behind the sidebar while it is over a video ----
+    property <bool> drawer-on: root.play-shown && root.play-drawer-open && !root.chrome-hidden;
     sidebar-scrim := Rectangle {
-        visible: root.has-media && (root.video-sidebar-on || self.opacity > 0);
+        visible: (root.has-media || root.play-shown) && (root.video-sidebar-on || root.drawer-on || self.opacity > 0);
         x: root.tab-col-shown;
         width: root.width - root.tab-col-shown;
         y: root.top-inset;
         height: root.height - root.top-inset;
         background: Theme.over-scrim.transparentize(0.4);
-        opacity: root.video-sidebar-on ? 1 : 0;
+        opacity: root.video-sidebar-on || root.drawer-on ? 1 : 0;
         animate opacity { duration: Theme.hover; easing: Ease.standard; }
         BlockArea {
             pointer-event(e) => {
-                if e.kind == PointerEventKind.down {
+                // (Over the play page, a press on an empty part of the open sidebar comes
+                // through to here: it is no press outside it.)
+                if e.kind == PointerEventKind.down && !(root.drawer-on && self.mouse-x < sidebar.width) {
                     root.video-sidebar-open = false;
+                    root.play-drawer-open = false;
                     keys.focus();
                 }
             }
@@ -1391,6 +1439,7 @@ export component AppWindow inherits Window {
         page-on-device: root.page-on-device;
         incoming: root.drop-hover ? root.drop-folders : [];
         open-device(i) => {
+            root.play-drawer-open = false;
             root.open-device(i);
             keys.focus();
         }
@@ -1402,6 +1451,7 @@ export component AppWindow inherits Window {
             root.menu-request("device", i, 0, x, y);
         }
         open-playlist(i) => {
+            root.play-drawer-open = false;
             root.open-playlist(i);
             keys.focus();
         }
@@ -1416,14 +1466,17 @@ export component AppWindow inherits Window {
             }
         }
         nav(p) => {
+            root.play-drawer-open = false;
             root.home-nav(p);
             keys.focus();
         }
         open-new(kind, i) => {
+            root.play-drawer-open = false;
             root.open-in-new-tab(kind, i);
             keys.focus();
         }
         open-saved(i) => {
+            root.play-drawer-open = false;
             root.open-saved-folder(i);
             keys.focus();
         }
@@ -1492,25 +1545,6 @@ export component AppWindow inherits Window {
         }
     }
 
-    // ---- the play page, over the page it was opened from, right of the sidebar's rail ----
-    play-page := PlayPage {
-        visible: root.play-shown;
-        x: root.chrome-hidden ? 0px : root.tab-col-shown + 72px;
-        y: root.top-inset;
-        width: root.width - self.x;
-        height: root.height - root.top-inset;
-        // The small window of picture in picture (from full screen) is the player alone.
-        fullscreen: root.chrome-hidden;
-        chrome: root.controls-visible;
-        cursor-hidden: root.cursor-hidden;
-        menu(x, y) => {
-            root.menu-over-video = true;
-            root.menu-request("photo", 0, 0, x, y);
-        }
-        video-clicked => {
-            root.video-clicked();
-        }
-    }
     // ---- the mini player, in the bottom-right corner of the pages ----
     if root.mini-shown: MiniPlayer {
         x: root.width - self.width - PlayState.mini-margin;

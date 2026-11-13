@@ -813,6 +813,9 @@ fn escape(app: &mut App) -> bool {
         ui.set_about_open(false);
     } else if ui.get_shortcuts_open() {
         ui.set_shortcuts_open(false);
+    } else if ui.get_play_drawer_open() {
+        // The sidebar opened over the play page goes back to its rail before the page goes.
+        ui.set_play_drawer_open(false);
     } else if app.slideshow_menu_open() {
         // The slideshow's interval menu, over the viewer's bar.
         app.slideshow_menu_close();

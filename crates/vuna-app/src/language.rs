@@ -36,9 +36,39 @@ fn apply(language: &'static Language) -> &'static Language {
         tracing::warn!("language {}: {e:?}", language.code);
         // Back to the source texts, which every build has.
         let _ = slint::select_bundled_translation("");
+        *SHOWING.lock().unwrap_or_else(|e| e.into_inner()) = SOURCE.code;
         return SOURCE;
     }
+    *SHOWING.lock().unwrap_or_else(|e| e.into_inner()) = language.code;
     language
+}
+
+/// The code of the language showing.
+static SHOWING: std::sync::Mutex<&'static str> = std::sync::Mutex::new("en");
+
+/// A font of the system that has the letters of the language showing and digits and Latin
+/// letters drawn to sit with them, for a short line that mixes both (the play page's "再生 36 回
+/// · 2026/11/12 追加"): drawn with the app's font, the digits are Inter's and the kanji the
+/// system's, which stand on the baseline differently, so the digits look raised. Empty when the
+/// app's font has the language's letters.
+pub fn mixed_line_font() -> &'static str {
+    let code = *SHOWING.lock().unwrap_or_else(|e| e.into_inner());
+    cjk_font(code, std::env::consts::OS)
+}
+
+fn cjk_font(code: &str, os: &str) -> &'static str {
+    let fonts: [&'static str; 3] = match code {
+        "ja" => ["Hiragino Sans", "Yu Gothic UI", "Noto Sans CJK JP"],
+        "ko" => ["Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR"],
+        "zh-Hans" => ["PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC"],
+        "zh-Hant" => ["PingFang TC", "Microsoft JhengHei UI", "Noto Sans CJK TC"],
+        _ => return "",
+    };
+    match os {
+        "macos" => fonts[0],
+        "windows" => fonts[1],
+        _ => fonts[2],
+    }
 }
 
 /// [`select`] for the first window; later windows find the choice made (it is the thread's).
@@ -149,5 +179,15 @@ mod tests {
         assert_eq!(setting_of_row(2), Some("ja"));
         assert_eq!(setting_of_row(99), None);
         assert_eq!(setting_of_row(-1), None);
+    }
+
+    #[test]
+    fn a_line_of_mixed_scripts_gets_a_font_only_for_cjk_languages() {
+        assert_eq!(cjk_font("ja", "macos"), "Hiragino Sans");
+        assert_eq!(cjk_font("ja", "windows"), "Yu Gothic UI");
+        assert_eq!(cjk_font("ja", "linux"), "Noto Sans CJK JP");
+        assert_eq!(cjk_font("ko", "macos"), "Apple SD Gothic Neo");
+        assert_eq!(cjk_font("en", "macos"), "");
+        assert_eq!(cjk_font("es", "windows"), "");
     }
 }
