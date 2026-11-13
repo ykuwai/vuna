@@ -8368,7 +8368,7 @@ msgstr "完了"
 
 msgctxt "TagEditor"
 msgid "Make “{}” a new tag"
-msgstr "「{}」を新しいタグにする"
+msgstr "新しいタグにする「{}」"
 
 msgctxt "TagEditor"
 msgid "Remove the tag"
@@ -8516,3 +8516,43 @@ msgstr[0] "{} 曲"
 msgctxt "SuggestPopup"
 msgid "No tags match “{}”"
 msgstr "「{}」に一致するタグはありません"
+
+msgctxt "ControlBar"
+msgid "Default view"
+msgstr "デフォルト表示"
+
+msgctxt "ControlBar"
+msgid "Theater mode"
+msgstr "シアターモード"
+
+msgctxt "Description"
+msgid "Description"
+msgstr "概要"
+
+msgctxt "PhotoView"
+msgid "Default view"
+msgstr "デフォルト表示"
+
+msgctxt "PhotoView"
+msgid "Theater mode"
+msgstr "シアターモード"
+
+msgctxt "PlayState"
+msgid "This file is read-only: its name cannot be changed"
+msgstr "このファイルは読み取り専用のため、名前を変更できません"
+
+msgctxt "PlayTitle"
+msgid "Rename the file"
+msgstr "ファイル名を変更"
+
+msgctxt "ShortcutState"
+msgid "Theater mode (play page)"
+msgstr "シアターモード（再生ページ）"
+
+msgctxt "TitleRename"
+msgid "Enter or a click outside renames the file · Esc cancels"
+msgstr "Enter か枠の外のクリックで名前を変更 · Esc で取り消し"
+
+msgctxt "TitleRename"
+msgid "File name"
+msgstr "ファイル名"

@@ -478,6 +478,7 @@ async fn tools_over_mcp() {
         "open_tag_page",
         "edit_song_tags",
         "open_tags_page",
+        "rename_file",
         "make_subtitles",
         "cancel_subtitles",
         "subtitles_status",

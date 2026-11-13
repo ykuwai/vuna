@@ -10,8 +10,9 @@ use args::{
     AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
     EditOpenArgs, EditSongTagsArgs, EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditSplitArgs,
     EditTransitionArgs, FileArgs, MakeSubtitlesArgs, MiniArgs, MusicSearchArgs, MuteArgs, NavArgs,
-    OpenArgs, PlayPageOpenArgs, SearchArgs, SeekArgs, SetMemoArgs, SpeedArgs, SubtitleArgs,
-    TabArgs, TagPageArgs, TaggedFilesArgs, TagsArgs, TagsPageArgs, ViewArgs, VolumeArgs,
+    OpenArgs, PlayPageOpenArgs, RenameFileArgs, SearchArgs, SeekArgs, SetMemoArgs, SpeedArgs,
+    SubtitleArgs, TabArgs, TagPageArgs, TaggedFilesArgs, TagsArgs, TagsPageArgs, ViewArgs,
+    VolumeArgs,
 };
 use json::{
     bookmark_json, browse_tab_json, chapter_json, file_tags_json, hit_json, play_item_json,
@@ -517,6 +518,31 @@ impl VunaServer {
     }
 
     #[tool(
+        description = "Rename a video, photo or song file in its folder, as the pencil at the end \
+        of the play page's title does: `name` is the new name without the extension (the file \
+        keeps its extension). What plays it goes on where it was, and what the user attached to \
+        it (position, favorite, memo, tags, playlists) goes with it. A file is never replaced: \
+        an error for a taken name, an empty one, `/` or `:`, or a read-only file. Answers with \
+        the new path.",
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn rename_file(&self, Parameters(args): Parameters<RenameFileArgs>) -> CallToolResult {
+        reply(async {
+            if args.path.trim().is_empty() {
+                return Err("path must not be empty".to_owned());
+            }
+            let body = json!({ "path": args.path, "name": args.name });
+            self.host_call(move |host| host.play_page("rename", body))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
         description = "The I key: the play page in front goes into the mini player in the \
         bottom-right corner, where it keeps playing while the user browses (the tab goes back \
         to the page it was opened from); with the mini player up, its play page comes back. \
@@ -550,10 +576,11 @@ impl VunaServer {
                 "fullscreen" => "fullscreen",
                 "photo_fit" => "photo_fit",
                 "photo_fill" => "photo_fill",
+                "theater" => "theater",
                 other => {
                     return Err(format!(
-                        "action must be picture_in_picture, fullscreen, photo_fit or photo_fill, \
-                         got {other:?}"
+                        "action must be picture_in_picture, fullscreen, photo_fit, photo_fill or \
+                         theater, got {other:?}"
                     ));
                 }
             };

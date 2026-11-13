@@ -1,0 +1,13 @@
+// The play page's theater mode (the T key, as on YouTube): the column at the right is put away
+// and the player takes the width of the page, with the title and the description under it. It
+// lives apart from `PlayState` so the player's bars (`ControlBar`, `PhotoView`), which the play
+// page imports, can show its button.
+
+export global Theater {
+    // Theater mode is on (kept in the settings, `prefs.theater`).
+    in-out property <bool> on;
+    // The page is wide enough for a column beside the player: only then does the mode change
+    // anything, and only then do the bars show its button.
+    in-out property <bool> available;
+    callback toggle();
+}
