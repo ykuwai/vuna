@@ -221,6 +221,15 @@ pub fn notes_changed() {
     NOTES_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let _ = slint::invoke_from_event_loop(|| {
         crate::windows::each_ui(|ui| super::notify::tick(&ui.as_weak()));
+        // A tag put on or taken off a file: the pages that list tags show it.
+        crate::windows::each_other_app(|app| {
+            if matches!(
+                app.page,
+                crate::home::Page::Tags | crate::home::Page::Tag(_)
+            ) {
+                app.refresh_history();
+            }
+        });
     });
 }
 

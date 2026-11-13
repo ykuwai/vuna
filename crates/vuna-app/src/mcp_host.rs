@@ -228,6 +228,9 @@ impl Host for AppHost {
     }
 
     fn play_page(&self, op: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+        if op == "tags" {
+            return open_tags_page(self, args);
+        }
         self.call(|tx| Request::PlayPage(op.to_string(), args, tx))
     }
 
@@ -757,6 +760,31 @@ pub fn load_or_create_token() -> String {
         }
     }
     token
+}
+
+/// `open_tags_page`: the tags are read here, off the window's thread; the window shows the
+/// page with the filter and order asked for and says which it has, and the answer lists the
+/// tags it shows, in order.
+fn open_tags_page(host: &AppHost, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    use crate::app::tags::{TagSort, arrange};
+    let list = host.lib()?.tag_overview().map_err(|e| e.to_string())?;
+    let shown = host.call(|tx| Request::PlayPage("tags".into(), args, tx))?;
+    let filter = shown["filter"].as_str().unwrap_or_default();
+    let sort = shown["sort"]
+        .as_str()
+        .and_then(TagSort::from_name)
+        .unwrap_or(TagSort::Used);
+    let names: Vec<String> = arrange(&list, filter, sort)
+        .into_iter()
+        .map(|t| t.tag.name)
+        .collect();
+    Ok(serde_json::json!({
+        "ok": true,
+        "count": list.len(),
+        "filter": filter,
+        "sort": sort.name(),
+        "shown": names,
+    }))
 }
 
 #[cfg(test)]

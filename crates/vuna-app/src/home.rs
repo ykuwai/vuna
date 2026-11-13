@@ -1878,12 +1878,18 @@ pub fn file_entry(path: &Path) -> VideoEntry {
 /// files from the sidebar folders), with the ones marked "not interested" last. Files that
 /// are gone are not among them. Blocking (the database, and once a walk of the sidebar
 /// folders): call on a worker. Thumbnails are only those already made.
-pub fn suggestions(lib: &Library, query: &str, roots: &[PathBuf], max: usize) -> Vec<VideoEntry> {
+pub fn suggestions(
+    lib: &Library,
+    query: &str,
+    roots: &[PathBuf],
+    max: usize,
+    live: &dyn Fn() -> bool,
+) -> Vec<VideoEntry> {
     enum Hit {
         Known(vuna_library::KnownMedia),
         File(PathBuf),
     }
-    let found = crate::search::find(lib, query, roots);
+    let found = crate::search::find_suggestions(lib, query, roots, live);
     let hidden = NotInterested::load(lib);
     let mut hits: Vec<(bool, Hit)> = found
         .known
@@ -1904,10 +1910,14 @@ pub fn suggestions(lib: &Library, query: &str, roots: &[PathBuf], max: usize) ->
     // Stable: each part keeps the order of the results page.
     hits.sort_by_key(|(marked, _)| *marked);
     hits.truncate(max);
+    // Photos and songs found by a memo or a tag come as what they are (a photo's facts are read
+    // only if no folder page read them, and from a folder vuna may read).
+    let mut budget = crate::favorites::PHOTO_SCAN_BUDGET;
+    let allowed = |p: &Path| crate::volumes::auto_scan_allowed(p, roots);
     hits.into_iter()
         .filter_map(|(marked, hit)| {
             let mut entry = match hit {
-                Hit::Known(k) => known_entries(lib, vec![k]).pop()?,
+                Hit::Known(k) => crate::favorites::entry_of_kind(lib, k, &allowed, &mut budget)?,
                 Hit::File(p) => file_entry(&p),
             };
             // A video without a title of its own is named by its file, like the ones found in
@@ -2202,7 +2212,7 @@ mod tests {
             .unwrap();
         lib.set_not_interested(&a, true).unwrap();
 
-        let found = suggestions(&lib, "-", std::slice::from_ref(&clips), 5);
+        let found = suggestions(&lib, "-", std::slice::from_ref(&clips), 5, &|| true);
         let names: Vec<String> = found.iter().map(|e| e.title.clone()).collect();
         // Known videos first (newest first), then the file only found in the folder, and the
         // marked video last of all; the missing file is not there.
@@ -2210,10 +2220,10 @@ mod tests {
         assert!(found[2].not_interested && !found[0].not_interested);
         // Only as many as asked for, and nothing for words that match nothing.
         assert_eq!(
-            suggestions(&lib, "-", std::slice::from_ref(&clips), 2).len(),
+            suggestions(&lib, "-", std::slice::from_ref(&clips), 2, &|| true).len(),
             2
         );
-        assert!(suggestions(&lib, "zzz", std::slice::from_ref(&clips), 5).is_empty());
+        assert!(suggestions(&lib, "zzz", std::slice::from_ref(&clips), 5, &|| true).is_empty());
     }
 
     /// A video nobody opened still gets its length (for the badge), from a probe of the file
@@ -3152,7 +3162,7 @@ mod tests {
                 .iter()
                 .all(|p| p.extension().is_some_and(|e| e == "mp4"))
         );
-        let found = crate::search::find(&lib, "p0", std::slice::from_ref(&root));
+        let found = crate::search::find_all(&lib, "p0", std::slice::from_ref(&root));
         assert!(
             found
                 .files
@@ -3163,7 +3173,7 @@ mod tests {
         // Even a photo the library knows (it was viewed) is not a search result or a history
         // row: photos are for the pages that ask for them (D-109).
         lib.record_view_image(&dir.join("p01.jpg")).unwrap();
-        let found = crate::search::find(&lib, "p01", std::slice::from_ref(&root));
+        let found = crate::search::find_all(&lib, "p01", std::slice::from_ref(&root));
         assert!(found.known.is_empty() && found.files.is_empty());
         assert!(lib.history(10, 0).unwrap().is_empty());
     }

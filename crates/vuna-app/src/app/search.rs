@@ -33,6 +33,9 @@ pub struct SearchState {
     /// The tags behind the suggestions on screen when the box holds `#…` (then there are no
     /// files), row by row.
     suggest_tags: Arc<Mutex<Vec<String>>>,
+    /// Every tag, read once when the box starts with `#` and kept while it does, so a keystroke
+    /// after the `#` only filters it.
+    tag_cache: Arc<Mutex<Option<Arc<Vec<vuna_library::TagOverview>>>>>,
 }
 
 /// The suggestions that a video opened from them plays through: the videos among them (a memo
@@ -57,13 +60,15 @@ fn typed_tag(query: &str) -> Option<String> {
 
 /// The tags to suggest for `typed`: those whose name starts with it first, then those that hold
 /// it, each most used first (all of them, most used first, for nothing typed).
-fn tags_for(list: Vec<vuna_library::TagOverview>, typed: &str) -> Vec<vuna_library::TagOverview> {
-    let key = vuna_library::note_fold(typed);
+/// The text is compared as tag names are ([`vuna_library::tag_key`]: widths, case and runs of
+/// spaces folded).
+fn tags_for(list: &[vuna_library::TagOverview], typed: &str) -> Vec<vuna_library::TagOverview> {
+    let key = vuna_library::tag_key(typed).unwrap_or_default();
     let mut found: Vec<(bool, vuna_library::TagOverview)> = list
-        .into_iter()
+        .iter()
         .filter_map(|t| {
-            let name = vuna_library::note_fold(&t.tag.name);
-            name.find(key.as_str()).map(|at| (at != 0, t))
+            let name = vuna_library::tag_key(&t.tag.name).unwrap_or_default();
+            name.find(key.as_str()).map(|at| (at != 0, t.clone()))
         })
         .collect();
     // Stable: the library lists them most used first, then by name.
@@ -123,6 +128,11 @@ fn suggest_items(entries: &[VideoEntry]) -> Vec<SuggestItem> {
                 has_thumb: thumb.is_some(),
                 thumb: thumb.unwrap_or_default(),
                 dimmed: e.not_interested,
+                kind: match e.kind {
+                    crate::photo::EntryKind::Video => 0,
+                    crate::photo::EntryKind::Photo => 1,
+                    crate::photo::EntryKind::Audio => 2,
+                },
                 ..SuggestItem::default()
             }
         })
@@ -232,6 +242,7 @@ impl App {
         let Some(lib) = self.library.clone().filter(|_| !query.is_empty()) else {
             self.search.suggest_paths.locked().clear();
             self.search.suggest_tags.locked().clear();
+            *self.search.tag_cache.locked() = None;
             ui.set_suggest_ready(false);
             ui.set_suggest_empty(false);
             return;
@@ -241,6 +252,7 @@ impl App {
             return;
         }
         self.search.suggest_tags.locked().clear();
+        *self.search.tag_cache.locked() = None;
         let roots = self.saved_dirs();
         let latest = self.search.suggest_gen.clone();
         let paths = self.search.suggest_paths.clone();
@@ -280,7 +292,7 @@ impl App {
             if !current() {
                 return;
             }
-            let mut entries = crate::home::suggestions(&lib, &query, &roots, SUGGESTIONS);
+            let mut entries = crate::home::suggestions(&lib, &query, &roots, SUGGESTIONS, &current);
             if !current() {
                 return;
             }
@@ -312,9 +324,19 @@ impl App {
         let latest = self.search.suggest_gen.clone();
         let paths = self.search.suggest_paths.clone();
         let names = self.search.suggest_tags.clone();
+        let cache = self.search.tag_cache.clone();
         let weak = self.ui.clone();
         crate::spawn::named("vuna-suggest-tags", move || {
-            let tags = tags_for(lib.tag_overview().unwrap_or_default(), &typed);
+            let cached = cache.locked().clone();
+            let list = match cached {
+                Some(list) => list,
+                None => {
+                    let list = Arc::new(lib.tag_overview().unwrap_or_default());
+                    *cache.locked() = Some(list.clone());
+                    list
+                }
+            };
+            let tags = tags_for(&list, &typed);
             let _ = slint::invoke_from_event_loop(move || {
                 if latest.load(Ordering::Acquire) != generation {
                     return;
@@ -340,6 +362,7 @@ impl App {
             self.remember_search(&typed);
             self.leave_search();
             self.search.suggest_tags.locked().clear();
+            *self.search.tag_cache.locked() = None;
             self.play_open_tag(&name);
             return;
         }
@@ -575,6 +598,7 @@ impl App {
         self.search.suggest_gen.fetch_add(1, Ordering::AcqRel);
         self.search.suggest_paths.locked().clear();
         self.search.suggest_tags.locked().clear();
+        *self.search.tag_cache.locked() = None;
         self.search.back = None;
         self.search.open_when_ready = None;
         if let Some(ui) = self.ui.upgrade() {
@@ -631,15 +655,21 @@ mod tests {
         let names =
             |l: Vec<TagOverview>| -> Vec<String> { l.into_iter().map(|t| t.tag.name).collect() };
         assert_eq!(
-            names(tags_for(list.clone(), "TR")),
+            names(tags_for(&list, "TR")),
             ["travel", "Trip", "Summer trip"]
         );
         assert_eq!(
-            names(tags_for(list.clone(), "")),
+            names(tags_for(&list, "")),
             ["Summer trip", "travel", "Trip"]
         );
-        assert!(tags_for(list.clone(), "zz").is_empty());
-        let items = tag_items(&tags_for(list, "trav"));
+        assert!(tags_for(&list, "zz").is_empty());
+        // Spaces typed as tag names fold them.
+        let spaced = vec![tag(4, "summer trip", 1)];
+        assert_eq!(
+            names(tags_for(&spaced, "summer  ＴＲＩＰ")),
+            ["summer trip"]
+        );
+        let items = tag_items(&tags_for(&list, "trav"));
         assert_eq!(items[0].title, "#travel");
         assert!(items[0].tag);
         assert_eq!(
