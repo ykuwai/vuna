@@ -23,10 +23,12 @@ impl App {
             let Some(duration) = media.duration.filter(|d| *d > 0.0) else {
                 return;
             };
-            if media.path.as_os_str().is_empty() {
+            // The file by the name it has now (renamed while it plays, mpv keeps the old one).
+            let path = tab.state_file().unwrap_or_default();
+            if path.as_os_str().is_empty() {
                 return;
             }
-            if let Err(e) = lib.remember_details(id, &media.path, &media.title, Some(duration)) {
+            if let Err(e) = lib.remember_details(id, &path, &media.title, Some(duration)) {
                 tracing::warn!("remember_details: {e}");
             }
             tab.details_recorded = true;
@@ -95,17 +97,20 @@ impl App {
                         && vuna_core::watched::counts(position, duration, st.eof)
                         && let Some(media) = st.media.as_ref()
                     {
+                        // The file by the name it has now: a file renamed while it plays must not
+                        // bring its dead name back as the newest path.
+                        let path = tab.state_file().unwrap_or_else(|| media.path.clone());
                         // A song enters the history as audio, which the video pages never list.
                         let recorded = if tab.is_audio() {
                             lib.record_open_kind(
                                 vuna_library::StoredKind::Audio,
                                 &id,
-                                &media.path,
+                                &path,
                                 &media.title,
                                 duration,
                             )
                         } else {
-                            lib.record_open(&id, &media.path, &media.title, duration)
+                            lib.record_open(&id, &path, &media.title, duration)
                         };
                         match recorded {
                             Ok(()) => tab.in_history = true,

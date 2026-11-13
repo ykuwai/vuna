@@ -123,8 +123,9 @@ impl App {
             ov.tab.path = Some(new.to_path_buf());
             ov.tab.title_override = Some(crate::folder::stem_title(new));
         }
-        // `mpv_path` stays: it is the name mpv opened the file by, which its state goes on
-        // reporting (see `Tab::state_is_current`).
+        // `mpv_path` stays the name mpv opened the file by, which its state goes on reporting
+        // (see `Tab::state_is_current`); what is recorded of it uses the new one.
+        ov.tab.mpv_file_renamed(old, new);
     }
 
     /// The video on screen in the overlay that takes input.
@@ -457,7 +458,7 @@ impl App {
             // A file still being looked at is not handed to mpv after the stop.
             ov.tab.opening = None;
             ov.tab.apply(PlayerCommand::Stop);
-            ov.tab.mpv_path = None;
+            ov.tab.set_mpv_path(None);
             ov.tab.set_visible(false);
         }
     }

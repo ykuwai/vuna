@@ -476,6 +476,11 @@ fn a_renamed_file_keeps_everything_attached_to_it() {
     let items = lib.playlist_items(list).unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].path, new);
+    // Watched on after the rename: the history is written under the new name (the player's
+    // `Tab::state_file`), which stays the one the library lists.
+    lib.record_open(&media, new, "ep1", Some(600.0)).unwrap();
+    assert_eq!(lib.playlist_items(list).unwrap()[0].path, new);
+    assert_eq!(lib.media_at(old).unwrap(), None);
     let tag = lib.tag_named("trip").unwrap().unwrap();
     let tagged = lib.files_with_tag(tag.id, StoredKinds::ALL, 10, 0).unwrap();
     assert_eq!(tagged.len(), 1);

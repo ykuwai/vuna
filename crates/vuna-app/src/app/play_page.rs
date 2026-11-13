@@ -197,7 +197,32 @@ fn exact_first(typed: &str, rows: &mut [(String, usize)]) -> bool {
 /// empty one, and `/` or `:` (a path; a colon is a slash to the Finder and cannot be on Windows).
 fn play_name_problem(typed: &str) -> Option<RenameError> {
     let typed = typed.trim();
-    (typed.is_empty() || typed.contains(['/', ':'])).then_some(RenameError::Invalid)
+    // A leading dot hides the file in the Finder and in vuna's lists.
+    (typed.is_empty() || typed.starts_with('.') || typed.contains(['/', ':']))
+        .then_some(RenameError::Invalid)
+}
+
+/// The file is locked against changes (the Finder's Locked, `uchg`; or the system's `schg`): its
+/// name cannot be changed. A file without write permission can be renamed, as in the Finder.
+fn locked(meta: &std::fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const UF_IMMUTABLE: u32 = 0x2;
+        const SF_IMMUTABLE: u32 = 0x2_0000;
+        meta.st_flags() & (UF_IMMUTABLE | SF_IMMUTABLE) != 0
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// The name typed is the one the file has (as typed back with an input method, composed
+/// otherwise; spaces at its ends count, so "Clip " left as it was stays "Clip ").
+fn unchanged_name(typed: &str, stem: &str) -> bool {
+    super::rename::same_text(typed, stem)
 }
 
 /// The file's name without its extension, and the extension with its dot ("" without one), as
@@ -1621,7 +1646,7 @@ impl App {
     /// does: nothing for the name it has, the play page's rules first (no `/` or `:`, not a
     /// read-only file), then [`App::rename_file`]. The reason in the user's words when it can't.
     pub(super) fn rename_checked(&mut self, path: &Path, typed: &str) -> Result<PathBuf, String> {
-        if typed.trim() == stem_and_ext(path).0 {
+        if unchanged_name(typed, &stem_and_ext(path).0) {
             return Ok(path.to_path_buf());
         }
         if let Some(e) = play_name_problem(typed) {
@@ -1629,7 +1654,7 @@ impl App {
         }
         match std::fs::metadata(path) {
             Err(_) => return Err(self.rename_error_text(&RenameError::Missing)),
-            Ok(m) if m.permissions().readonly() => {
+            Ok(m) if locked(&m) => {
                 let ui = self.ui();
                 return Err(ui.global::<PlayState>().get_rename_read_only().into());
             }
@@ -1642,7 +1667,8 @@ impl App {
     /// The play page's theater mode (T): the column put away, the player across the page. Kept
     /// in the settings for every window. False (nothing done) without a play page in front.
     pub fn toggle_theater(&mut self) -> bool {
-        if !self.play_page_shown() {
+        // A narrow page has its column under the player already: the mode would change nothing.
+        if !self.play_page_shown() || !self.ui().global::<crate::Theater>().get_available() {
             return false;
         }
         let on = !self.prefs.borrow().theater;
@@ -1676,11 +1702,18 @@ impl App {
             p.notes_shown.as_mut().map(|(path, ..)| path),
             p.facts.as_mut().map(|(path, ..)| path),
             p.exif.as_mut().map(|(path, _)| path),
-            p.exif_asked.as_mut(),
         ]
         .into_iter()
         .flatten()
         {
+            follow(path, old, new);
+        }
+        // A photo's facts being read under the old name are asked again under the new one (the
+        // answer for the old name is not taken).
+        if p.exif_asked.as_deref() == Some(old) {
+            p.exif_asked = None;
+        }
+        if let Some((path, _)) = p.exif_inbox.locked().as_mut() {
             follow(path, old, new);
         }
         if let Some(parked) = p.parked.as_mut() {
@@ -1705,8 +1738,11 @@ impl App {
         }
         // The music player's file: mpv has it open, and goes on with it (`mpv_path` stays the
         // name mpv opened it by, as a tab's does).
-        if let Some(path) = self.music.tab.as_mut().and_then(|t| t.path.as_mut()) {
-            follow(path, old, new);
+        if let Some(tab) = self.music.tab.as_mut() {
+            tab.mpv_file_renamed(old, new);
+            if let Some(path) = tab.path.as_mut() {
+                follow(path, old, new);
+            }
         }
         // A song without a title of its own is named after its file in Up next.
         if let Some(info) = self.music.info.get_mut(new)
@@ -1763,6 +1799,14 @@ impl App {
                 .filter(|t| vuna_library::tag_key(&t.name).is_none_or(|k| !has.contains(&k)))
                 .map(|t| (t.name, t.count))
                 .collect();
+            // The tag of the typed name, wherever it ranks (and not one the file has).
+            if let Some(tag) = lib.tag_named(&typed).ok().flatten()
+                && tag.count > 0
+                && vuna_library::tag_key(&tag.name).is_none_or(|k| !has.contains(&k))
+                && !rows.iter().any(|(n, _)| *n == tag.name)
+            {
+                rows.push((tag.name, tag.count));
+            }
             let exact = exact_first(&typed, &mut rows);
             rows.truncate(6);
             *inbox.locked() = Some((asked, answers, rows, exact));
@@ -2518,8 +2562,15 @@ impl App {
             }
             "pip" | "fullscreen" | "photo_fit" | "photo_fill" => return self.mcp_view(op),
             "theater" => {
-                if !self.toggle_theater() {
+                if !self.play_page_shown() {
                     return Err("no play page is in front".into());
+                }
+                if !self.toggle_theater() {
+                    return Err(
+                        "the window is too narrow for theater mode: the column is under the \
+                         player already"
+                            .into(),
+                    );
                 }
                 self.sync();
                 return Ok(serde_json::json!({
@@ -2533,6 +2584,16 @@ impl App {
                     .and_then(|p| p.as_str())
                     .map(PathBuf::from)
                     .ok_or("path is missing")?;
+                if !path.is_absolute() {
+                    return Err(format!("path must be absolute: {}", path.display()));
+                }
+                // As the play page, the tabs and the lists know it: the page's own spelling, or
+                // the file's real path (as `open` gives them).
+                let path = if self.play_item_path().as_deref() == Some(path.as_path()) {
+                    path
+                } else {
+                    canonical(&path)
+                };
                 let name = args
                     .get("name")
                     .and_then(|n| n.as_str())
@@ -2703,6 +2764,31 @@ mod rename_tests {
         for good in ["Summit", "旅行 1日目", "a.b", "Ep.1 Pilot"] {
             assert!(play_name_problem(good).is_none(), "{good:?}");
         }
+    }
+
+    #[test]
+    fn a_leading_dot_is_refused_and_an_untouched_name_is_no_rename() {
+        assert!(play_name_problem(".hidden").is_some());
+        assert!(play_name_problem("  .hidden").is_some());
+        assert!(play_name_problem("a.b").is_none());
+        // Opened and left as it was: nothing to rename, spaces at the ends included.
+        assert!(unchanged_name("Clip ", "Clip "));
+        assert!(!unchanged_name("Clip", "Clip "));
+        // Typed back with an input method (composed), the file's name kept decomposed.
+        assert!(unchanged_name("\u{304c}", "\u{304b}\u{3099}"));
+        assert!(!unchanged_name("clip", "Clip"));
+    }
+
+    #[test]
+    fn a_plain_file_is_not_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.mp4");
+        std::fs::write(&file, b"x").unwrap();
+        // No write permission is no lock: the Finder renames such a file too.
+        let mut perms = std::fs::metadata(&file).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&file, perms).unwrap();
+        assert!(!locked(&std::fs::metadata(&file).unwrap()));
     }
 
     #[test]

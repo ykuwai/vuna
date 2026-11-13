@@ -146,6 +146,15 @@ impl App {
                 self.overlay_video_stop();
             }
         }
+        // The music player holds its song open as a tab does (it is not one of `tabs`).
+        let mut music_resume = None;
+        if reopen
+            && let Some(tab) = self.music.tab.as_mut()
+            && (tab.path.as_deref() == Some(old) || tab.mpv_path.as_deref() == Some(old))
+        {
+            music_resume = Some((tab.state.position, tab.state.paused));
+            tab.apply(PlayerCommand::Stop);
+        }
         let mut resume = Vec::new();
         if reopen {
             // A sleeping tab has no player holding the file; it wakes with the new name.
@@ -158,6 +167,7 @@ impl App {
         if let Err(e) = std::fs::rename(old, &new) {
             // The editor closed for the rename opens again on the file as it is.
             self.video_edit_after_rename(old, &old_real, old, reopen_editor);
+            self.music_reopen_after_rename(old, music_resume);
             // Put the stopped tabs back where they were.
             for &(i, position, paused) in &resume {
                 self.tabs[i].sync_audio_view();
@@ -173,6 +183,7 @@ impl App {
         }
         for &i in &holders {
             let tab = &mut self.tabs[i];
+            tab.mpv_file_renamed(old, &new);
             tab.path = Some(new.clone());
             tab.reset_thumbnails();
             tab.title_override = Some(crate::folder::stem_title(&new));
@@ -181,8 +192,9 @@ impl App {
                 tab.audio = None;
             }
         }
+        self.music_reopen_after_rename(&new, music_resume);
         for (i, position, paused) in resume {
-            self.tabs[i].mpv_path = Some(new.clone());
+            self.tabs[i].set_mpv_path(Some(new.clone()));
             // The new name may be another kind (x.mp3 to x.mp4): the load's per-file options
             // follow it.
             self.tabs[i].sync_audio_view();
@@ -213,6 +225,22 @@ impl App {
         self.refresh_history();
         self.sync();
         Ok(new)
+    }
+
+    /// The music player's song, stopped for a rename where open files can't be renamed
+    /// (Windows), plays again from `path` where it was, as it was.
+    fn music_reopen_after_rename(&mut self, path: &Path, resume: Option<(f64, bool)>) {
+        let (Some((position, paused)), Some(tab)) = (resume, self.music.tab.as_mut()) else {
+            return;
+        };
+        tab.set_mpv_path(Some(path.to_path_buf()));
+        tab.apply(PlayerCommand::Open {
+            path: path.to_path_buf(),
+            start: Some(position),
+        });
+        if paused {
+            tab.apply(PlayerCommand::Pause);
+        }
     }
 
     /// Everything of the window's own that is keyed by the old path moves to the new one.
@@ -343,8 +371,22 @@ fn name_taken(old: &Path, new: &Path) -> bool {
     if std::fs::symlink_metadata(new).is_err() {
         return false;
     }
-    let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
-    !(lower(old) == lower(new) && is_same_file(old, new))
+    let key = |p: &Path| p.file_name().map(|n| name_key(&n.to_string_lossy()));
+    !(key(old) == key(new) && is_same_file(old, new))
+}
+
+/// A file name as the file systems of macOS and Windows compare it: composed (macOS keeps "が"
+/// as "か" and a combining mark, an input method types it whole) and lowercase.
+pub(crate) fn name_key(name: &str) -> String {
+    icu_normalizer::ComposingNormalizerBorrowed::new_nfc()
+        .normalize(name)
+        .to_lowercase()
+}
+
+/// The same text, composed alike ("が" typed whole or kept as "か" and its mark).
+pub(crate) fn same_text(a: &str, b: &str) -> bool {
+    let nfc = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
+    nfc.normalize(a) == nfc.normalize(b)
 }
 
 #[derive(Debug)]
@@ -502,6 +544,32 @@ mod tests {
         if std::fs::write(&upper, "u").is_ok() && std::fs::read_to_string(&a).unwrap() == "a" {
             assert!(name_taken(&a, &upper));
         }
+    }
+
+    #[test]
+    fn names_compare_composed_and_in_any_case() {
+        // "が" as macOS keeps it (か and a combining mark) and as an input method types it.
+        let (nfd, nfc) = ("\u{304b}\u{3099}", "\u{304c}");
+        assert_eq!(name_key(nfd), name_key(nfc));
+        assert_eq!(name_key("Clip.MP4"), name_key("clip.mp4"));
+        assert!(same_text(nfd, nfc));
+        assert!(!same_text("Clip", "clip"));
+    }
+
+    #[test]
+    fn a_name_composed_otherwise_is_not_taken_by_its_own_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("\u{304b}\u{3099}.mp4");
+        std::fs::write(&old, b"x").unwrap();
+        let new = dir.path().join("\u{304c}.mp4");
+        // On APFS both names lead to the one file: it is not "taken" by another.
+        if std::fs::symlink_metadata(&new).is_ok() {
+            assert!(!name_taken(&old, &new));
+        }
+        // Another file of a name that differs only in case is taken where the system folds case.
+        let other = dir.path().join("Other.mp4");
+        std::fs::write(&other, b"y").unwrap();
+        assert!(name_taken(&old, &other));
     }
 
     #[test]

@@ -26,6 +26,7 @@ import { KeyHints } from "tip.slint";
 import { MarkEdit } from "markedit.slint";
 import { CaretInput } from "caretinput.slint";
 import { Theater } from "theater.slint";
+import { TabStop } from "tabstop.slint";
 
 // A tag offered as the user types: its name and how many files have it.
 export struct TagSuggest {
@@ -137,7 +138,7 @@ export global PlayState {
     // Why the name typed cannot be the file's (Rust says it, and the field stays open).
     in-out property <string> rename-error;
     // Said of a file that may not be changed.
-    out property <string> rename-read-only: @tr("This file is read-only: its name cannot be changed");
+    out property <string> rename-read-only: @tr("This file is locked: its name cannot be changed");
     // The pencil was clicked: the name being edited is the file on show now.
     callback start-rename();
     // Enter or a click outside: Rust renames the file (or says why not) and closes the field.
@@ -705,8 +706,9 @@ export component TagEditor inherits Rectangle {
                             return accept;
                         }
                         // Up and Down move the pick (not while an input method is composing:
-                        // its keys are its own).
-                        if self.preedit-text == "" && root.typing && root.rows > 0 {
+                        // its keys are its own; nor while the list answers an older keystroke:
+                        // Enter takes what is typed then, and the pick stays on its row).
+                        if self.preedit-text == "" && root.typing && root.fresh && root.rows > 0 {
                             if e.text == Key.DownArrow {
                                 PlayState.tag-pick = min(root.pick + 1, root.rows - 1);
                                 return accept;
@@ -1042,10 +1044,31 @@ export component TitleRename inherits VerticalLayout {
         PlayState.rename-error = "";
         KeyFocus.focus();
     }
+    // A click outside the field and the line under it renames. When the name was refused, the
+    // field takes the keyboard back to be corrected, and the next click outside gives the edit
+    // up (the click goes on to what it was meant for).
     changed presses => {
-        let at = box.absolute-position;
-        if MarkEdit.press-x < at.x || MarkEdit.press-x > at.x + box.width || MarkEdit.press-y < at.y || MarkEdit.press-y > at.y + box.height {
-            root.finish();
+        let at = root.absolute-position;
+        if MarkEdit.press-x < at.x || MarkEdit.press-x > at.x + root.width || MarkEdit.press-y < at.y || MarkEdit.press-y > at.y + root.height {
+            if PlayState.rename-error != "" {
+                PlayState.renaming = false;
+                PlayState.rename-error = "";
+            } else {
+                root.finish();
+                // After the click has gone where it was going (it may take the keyboard).
+                root.refocus = PlayState.renaming;
+            }
+        }
+    }
+    property <bool> refocus;
+    Timer {
+        interval: 1ms;
+        running: root.refocus;
+        triggered => {
+            root.refocus = false;
+            if PlayState.renaming {
+                input.focus-input();
+            }
         }
     }
     box := Rectangle {
@@ -1288,9 +1311,18 @@ component InfoPanel inherits Rectangle {
             animate background { duration: Theme.quick; }
             head-hit := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: root.song ? @tr("About the song") : @tr("About the video");
                 clicked => {
                     PlayState.panel-closed = !PlayState.panel-closed;
                     KeyFocus.focus();
+                }
+            }
+            // Tab comes to the header; Enter and Space fold and open it.
+            TabStop {
+                ring-radius: Theme.radius-control;
+                activated => {
+                    PlayState.panel-closed = !PlayState.panel-closed;
                 }
             }
             HorizontalLayout {
@@ -1398,9 +1430,18 @@ component UpNextCard inherits Rectangle {
             animate background { duration: Theme.quick; }
             head-hit := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: root.photo ? @tr("Shown next") : @tr("Up next");
                 clicked => {
                     PlayState.upnext-folded = !PlayState.upnext-folded;
                     KeyFocus.focus();
+                }
+            }
+            // Tab comes to the header; Enter and Space fold and open it.
+            TabStop {
+                ring-radius: Theme.radius-control;
+                activated => {
+                    PlayState.upnext-folded = !PlayState.upnext-folded;
                 }
             }
             head-row := HorizontalLayout {

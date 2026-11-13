@@ -373,7 +373,7 @@ impl App {
                 rescan.push(tab.id);
             }
             tab.last_saved = Instant::now();
-            tab.mpv_path = Some(r.path.clone());
+            tab.set_mpv_path(Some(r.path.clone()));
             // The player puts its zoom back at every load; so does what the window knows of it.
             tab.view_zoom.set((1.0, 0.0, 0.0));
             cast_probe_due = true;
