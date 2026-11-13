@@ -35,6 +35,16 @@ pub struct SearchState {
     suggest_tags: Arc<Mutex<Vec<String>>>,
 }
 
+/// The suggestions that a video opened from them plays through: the videos among them (a memo
+/// or a tag can suggest photos and songs too).
+fn suggested_videos(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .filter(|p| crate::viewer::is_video(p))
+        .cloned()
+        .collect()
+}
+
 /// Tags suggested under the box for `#…`.
 const TAG_SUGGESTIONS: usize = 8;
 
@@ -346,16 +356,14 @@ impl App {
         self.preview_left_at.clear();
         let typed = self.ui().get_search_text();
         self.remember_search(&typed);
-        let suggested: Vec<PathBuf> = self
-            .search
-            .suggest_paths
-            .locked()
-            .iter()
-            .filter(|p| !super::photo_view::is_photo(p))
-            .cloned()
-            .collect();
+        let suggested = suggested_videos(&self.search.suggest_paths.locked());
         self.leave_search();
         self.open_in_new_tab(&path);
+        // A photo (the viewer) or a song (the music player), found by its memo or a tag, has no
+        // tab whose list the suggestions could be.
+        if !crate::viewer::is_video(&path) {
+            return;
+        }
         // The suggestions are what the user was looking at: next and the panel go through them.
         self.attach_list(
             self.active,
@@ -581,6 +589,18 @@ impl App {
 mod tests {
     use super::*;
     use crate::photo::EntryKind;
+
+    #[test]
+    fn a_video_opened_from_the_suggestions_plays_through_the_videos_only() {
+        let paths: Vec<PathBuf> = ["/v/a.mp4", "/p/b.jpg", "/m/c.mp3", "/v/d.mkv"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(
+            suggested_videos(&paths),
+            [PathBuf::from("/v/a.mp4"), PathBuf::from("/v/d.mkv")]
+        );
+    }
 
     #[test]
     fn a_hash_in_the_box_suggests_tags_that_start_with_the_text_first() {

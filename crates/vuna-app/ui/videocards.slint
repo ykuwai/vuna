@@ -1008,7 +1008,9 @@ export component SearchRow inherits Rectangle {
         }
     }
 
-    height: root.thumb-width * 9 / 16 + 16px;
+    // The picture's height, or more when the words need it (a two-line title, the folder, a
+    // memo line and the Enter hint beside a small picture).
+    height: max(root.thumb-width * 9 / 16, info.preferred-height) + 16px;
     border-radius: Theme.radius-sheet;
     background: root.selected ? Theme.row-selected : ta.has-hover ? Theme.hover-faint : transparent;
     animate background { duration: Theme.quick; }
@@ -1072,7 +1074,7 @@ export component SearchRow inherits Rectangle {
                 shown: root.pickable && (root.hovered || Selection.picking(-2));
             }
         }
-        VerticalLayout {
+        info := VerticalLayout {
             alignment: start;
             padding-top: 4px;
             spacing: Theme.gap-m;
