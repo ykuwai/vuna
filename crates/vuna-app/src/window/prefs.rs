@@ -82,6 +82,14 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         prefs::update(&p, |p| p.edit_button_off = !shown);
         windows::each_ui(|ui| ui.global::<crate::EditButton>().set_shown(shown));
     });
+    let play = ui.global::<crate::PlayState>();
+    play.set_plays_shown(!prefs.borrow().play_count_off);
+    let p = prefs.clone();
+    play.on_toggle_plays_shown(move || {
+        let shown = p.borrow().play_count_off;
+        prefs::update(&p, |p| p.play_count_off = !shown);
+        windows::each_ui(|ui| ui.global::<crate::PlayState>().set_plays_shown(shown));
+    });
     on!(app, ui.on_toggle_autoplay, |a| {
         let on = !a.autoplay_on();
         a.set_autoplay(on);

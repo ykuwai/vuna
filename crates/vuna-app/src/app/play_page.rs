@@ -118,8 +118,9 @@ pub(crate) struct PlayPage {
     notes: Option<(PathBuf, u64, Notes)>,
     /// The notes the page was last given, for which file.
     notes_shown: Option<(PathBuf, u64, bool)>,
-    /// The starts of the chapters on show (the memo's or the file's).
-    memo_starts: Vec<f64>,
+    /// The times of the chapter list's rows (the chapters, the memo's or the file's, with the
+    /// favorite scenes under them), in the order shown.
+    row_times: Vec<f64>,
     /// What the chapter rows were last made of.
     chapter_sig: Option<ChapterSig>,
     /// The start frames of the chapter rows, for the video on the page.
@@ -177,6 +178,8 @@ struct ChapterSig {
     generation: u64,
     starts: Vec<f64>,
     titles: Vec<Option<String>>,
+    /// The favorite scenes (their times and titles), which change without `NOTES_GEN`.
+    scenes: Vec<(f64, Option<String>)>,
     current: Option<usize>,
     made: usize,
 }
@@ -1349,6 +1352,7 @@ impl App {
         let Some(ov) = self.overlay_video.as_ref() else {
             st.set_memo_chapters(false);
             st.set_chapter_count(0);
+            st.set_scene_count(0);
             self.play.memo_markers = None;
             return;
         };
@@ -1369,7 +1373,26 @@ impl App {
         let choice = vuna_core::memo::choose_chapters(notes.memo.as_deref(), &embedded, duration);
         let memo = choice.source == vuna_core::memo::ChapterSource::Memo;
         let starts: Vec<f64> = choice.chapters.iter().map(|c| c.time).collect();
-        let current = starts.iter().rposition(|t| *t <= state.position);
+        // The favorite scenes, each under the chapter it falls in (as the player's chapter list
+        // shows them); not those of the file before, whose state may still be described.
+        let scenes: Vec<(f64, Option<String>)> = if ov.tab.state_is_current() {
+            ov.tab
+                .favorite_scenes
+                .iter()
+                .map(|f| (f.time, f.title.clone().filter(|t| !t.trim().is_empty())))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let scene_times: Vec<f64> = scenes.iter().map(|s| s.0).collect();
+        let marks = crate::marks::rows(&starts, &scene_times, crate::marks::MarksView::All);
+        let row_time = |m: &crate::marks::MarkRow| match m.kind {
+            crate::marks::MarkKind::Chapter => starts[m.index],
+            crate::marks::MarkKind::Favorite => scene_times[m.index],
+        };
+        let row_times: Vec<f64> = marks.iter().map(row_time).collect();
+        // The row being played: the last chapter or scene started.
+        let current = row_times.iter().rposition(|t| *t <= state.position);
         // The seek bar takes the memo's chapters (see `publish_overlay_video`).
         self.play.memo_markers = memo.then(|| {
             (
@@ -1383,6 +1406,7 @@ impl App {
         });
         st.set_memo_chapters(memo);
         st.set_chapter_count(i32::try_from(choice.chapters.len()).unwrap_or(0));
+        st.set_scene_count(i32::try_from(scenes.len()).unwrap_or(0));
         // The start frames: asked while the panel shows, read as they come.
         let media = ov.tab.media.clone();
         if self.play.thumbs.as_ref().is_none_or(|t| !t.is_for(&path)) {
@@ -1393,18 +1417,27 @@ impl App {
                 })
             });
         }
-        let shown = !st.get_panel_closed() && !starts.is_empty();
-        let images = match &self.play.thumbs {
-            Some(thumbs) => {
-                if shown {
-                    thumbs.want_with(&crate::chapter_thumbs::play_page_wants(&starts, duration));
-                } else {
-                    thumbs.idle();
+        let shown = !st.get_panel_closed() && !row_times.is_empty();
+        let images =
+            match &self.play.thumbs {
+                Some(thumbs) => {
+                    if shown {
+                        // One ask for both: a second would replace the first.
+                        let mut wants = crate::chapter_thumbs::play_page_wants(&starts, duration);
+                        wants.extend(scene_times.iter().map(|&time| {
+                            crate::chapter_thumbs::Wanted {
+                                time,
+                                chapter: None,
+                            }
+                        }));
+                        thumbs.want_with(&wants);
+                    } else {
+                        thumbs.idle();
+                    }
+                    thumbs.images_for(&row_times)
                 }
-                thumbs.images_for(&starts)
-            }
-            None => vec![None; starts.len()],
-        };
+                None => vec![None; row_times.len()],
+            };
         let made = images.iter().filter(|i| i.is_some()).count();
         let generation = NOTES_GEN.load(std::sync::atomic::Ordering::Acquire);
         let titles: Vec<Option<String>> = choice.chapters.iter().map(|c| c.title.clone()).collect();
@@ -1413,6 +1446,7 @@ impl App {
             generation,
             starts: starts.clone(),
             titles,
+            scenes: scenes.clone(),
             current,
             made,
         };
@@ -1424,30 +1458,46 @@ impl App {
             .global::<crate::Strings>()
             .get_chapter()
             .to_string();
-        let rows: Vec<crate::PanelItem> = choice
-            .chapters
+        let scene_word = self
+            .ui()
+            .global::<crate::Strings>()
+            .get_favorite_scene()
+            .to_string();
+        let rows: Vec<crate::PanelItem> = marks
             .iter()
             .zip(images)
             .enumerate()
-            .map(|(i, (c, image))| crate::PanelItem {
-                title: c
-                    .title
-                    .clone()
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| format!("{word} {}", i + 1))
-                    .into(),
-                detail: Clock(c.time).to_string().into(),
-                current: Some(i) == current,
-                frame: true,
-                has_thumb: image.is_some(),
-                thumb: image.unwrap_or_default(),
-                list: 1,
-                source: i32::try_from(i).unwrap_or(0),
-                ..Default::default()
+            .map(|(row, (m, image))| {
+                let favorite = m.kind == crate::marks::MarkKind::Favorite;
+                let title = if favorite {
+                    scenes[m.index]
+                        .1
+                        .clone()
+                        .unwrap_or_else(|| scene_word.clone())
+                } else {
+                    choice.chapters[m.index]
+                        .title
+                        .clone()
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| format!("{word} {}", m.index + 1))
+                };
+                crate::PanelItem {
+                    title: title.into(),
+                    detail: Clock(row_times[row]).to_string().into(),
+                    current: Some(row) == current,
+                    favorite,
+                    frame: true,
+                    has_thumb: image.is_some(),
+                    thumb: image.unwrap_or_default(),
+                    list: if favorite { 3 } else { 1 },
+                    depth: i32::from(m.depth),
+                    source: i32::try_from(row).unwrap_or(0),
+                    ..Default::default()
+                }
             })
             .collect();
         st.set_chapters(slint::ModelRc::new(slint::VecModel::from(rows)));
-        self.play.memo_starts = starts;
+        self.play.row_times = row_times;
         self.play.chapter_sig = Some(sig);
     }
 
@@ -1644,7 +1694,7 @@ impl App {
     }
 
     pub fn play_pick_chapter(&mut self, index: usize) {
-        if let Some(&t) = self.play.memo_starts.get(index) {
+        if let Some(&t) = self.play.row_times.get(index) {
             self.play_seek_to(t);
         }
     }
@@ -1764,6 +1814,11 @@ impl App {
             st.set_panel_closed(false);
         }
         self.take_tag_suggestions(&st);
+        set_str(
+            st.get_meta_font(),
+            crate::language::mixed_line_font(),
+            |s| st.set_meta_font(s),
+        );
         match front {
             Front::Viewer => self.publish_viewer_page(&st),
             Front::Song(_) => self.publish_song_page(&st),

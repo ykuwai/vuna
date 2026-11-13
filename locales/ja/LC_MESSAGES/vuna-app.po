@@ -8184,21 +8184,12 @@ msgctxt "Description"
 msgid "Add a tag"
 msgstr "タグを追加"
 
-msgctxt "Description"
-msgid "Make “{}” a new tag"
-msgstr "「{}」を新しいタグにする"
 
-msgctxt "Description"
-msgid "Remove the tag"
-msgstr "タグを外す"
 
 msgctxt "Description"
 msgid "Tag"
 msgstr "タグ"
 
-msgctxt "Description"
-msgid "Type a tag"
-msgstr "タグを入力"
 
 msgctxt "ShortcutState"
 msgid "Keep playing in the mini player, or back to the play page"
@@ -8226,3 +8217,48 @@ msgstr[0] "動画 {} 本"
 msgctxt "PlayState"
 msgid "That cannot be a tag: a name of 1 to 64 characters"
 msgstr "タグにできません。1〜64 文字の名前にしてください"
+
+msgctxt "Description"
+msgid "Done"
+msgstr "完了"
+
+msgctxt "InfoPanel"
+msgid "Show"
+msgstr "表示"
+
+msgctxt "MemoEditor"
+msgid "Done"
+msgstr "完了"
+
+msgctxt "MemoEditor"
+msgid "Saved when you click outside or press Esc"
+msgstr "外をクリックするか Esc で保存されます"
+
+msgctxt "PlayState"
+msgid "{} favorite scene"
+msgid_plural "{} favorite scenes"
+msgstr[0] "お気に入りシーン {} 件"
+
+msgctxt "Preferences"
+msgid "Show play counts"
+msgstr "再生回数を表示"
+
+msgctxt "Preferences"
+msgid "The page of a video or a song says how many times it was played. A play counts after 30 seconds of playing, or at its end for a file shorter than a minute, once each time it is opened."
+msgstr "動画や曲のページに再生回数を表示します。30 秒再生すると 1 回と数えます（1 分より短いファイルは最後まで再生したとき）。開くたびに 1 回までです。"
+
+msgctxt "TagEditor"
+msgid "Done"
+msgstr "完了"
+
+msgctxt "TagEditor"
+msgid "Make “{}” a new tag"
+msgstr "「{}」を新しいタグにする"
+
+msgctxt "TagEditor"
+msgid "Remove the tag"
+msgstr "タグを外す"
+
+msgctxt "TagEditor"
+msgid "Type a tag and press Enter"
+msgstr "タグを入力して Enter"
