@@ -108,8 +108,8 @@ pub(super) struct Speech {
     made: Option<(PathBuf, u64, Vec<PathBuf>)>,
     /// What the gear menu's choices of "Make subtitles" stand for, in their order.
     choices: Vec<Choice>,
-    /// How the last "Export subtitles" ended, put here by the dialog's thread.
-    exported: Arc<Mutex<Option<Result<PathBuf, ExportFailure>>>>,
+    /// How the "Export subtitles" started ended, put here by the dialog's threads.
+    exported: Arc<Mutex<Vec<Result<PathBuf, ExportFailure>>>>,
 }
 
 /// An engine or a model to make subtitles with (`SpeechState.choices`).
@@ -119,10 +119,15 @@ enum Choice {
     Whisper(&'static str),
 }
 
-/// A subtitle track to export, owned (it goes to the dialog's thread).
+/// A subtitle track to export, owned (it goes to a worker).
 #[derive(Clone, Debug, PartialEq)]
 enum Source {
-    File(PathBuf),
+    /// A file of its own, with the codec mpv gave it when known.
+    File {
+        path: PathBuf,
+        codec: Option<String>,
+    },
+    /// A subtitle stream of the video, by its place among the video's subtitle streams.
     Stream {
         video: PathBuf,
         index: i64,
@@ -131,9 +136,13 @@ enum Source {
 }
 
 impl Source {
+    fn file(path: PathBuf) -> Source {
+        Source::File { path, codec: None }
+    }
+
     fn track(&self) -> subs_export::Track<'_> {
         match self {
-            Source::File(p) => subs_export::Track::File(p),
+            Source::File { path, .. } => subs_export::Track::File(path),
             Source::Stream {
                 video,
                 index,
@@ -152,7 +161,18 @@ impl Source {
             Source::Stream { codec, .. } => {
                 codec.as_deref().is_some_and(subs_export::is_picture_codec)
             }
-            Source::File(_) => false,
+            Source::File { path, codec } => {
+                codec.as_deref().is_some_and(subs_export::is_picture_codec)
+                    || subs_export::is_picture_file(path)
+            }
+        }
+    }
+
+    /// The file read, which an export must not write over.
+    fn own_file(&self) -> Option<&Path> {
+        match self {
+            Source::File { path, .. } => Some(path),
+            Source::Stream { .. } => None,
         }
     }
 }
@@ -165,19 +185,30 @@ enum ExportFailure {
 }
 
 /// The subtitle track of a player to export: the one shown, else one vuna made (`made`), else
-/// the first; a made file that is not loaded when there is none.
+/// the first; a made file that is not loaded when there is none. A track inside the video is
+/// named by its place among the video's own subtitle tracks (in mpv's order, which is the
+/// file's), as ffmpeg's `-map 0:s:<n>` takes it.
 fn export_source(st: &PlayerState, video: &Path, made: &[PathBuf]) -> Option<Source> {
     let tracks: Vec<&vuna_core::Track> = st.tracks_of(vuna_core::TrackKind::Subtitle).collect();
+    let mut inside: Vec<i64> = tracks
+        .iter()
+        .filter(|t| !t.external)
+        .map(|t| t.id)
+        .collect();
+    inside.sort_unstable();
     let of = |t: &vuna_core::Track| -> Option<Source> {
-        match (&t.file, t.ff_index) {
-            (Some(f), _) if t.external => Some(Source::File(PathBuf::from(f))),
-            (_, Some(index)) if !t.external => Some(Source::Stream {
-                video: video.to_path_buf(),
-                index,
+        if t.external {
+            return t.file.as_ref().map(|f| Source::File {
+                path: PathBuf::from(f),
                 codec: t.codec.clone(),
-            }),
-            _ => None,
+            });
         }
+        let index = inside.iter().position(|id| *id == t.id)?;
+        Some(Source::Stream {
+            video: video.to_path_buf(),
+            index: i64::try_from(index).ok()?,
+            codec: t.codec.clone(),
+        })
     };
     let is_made = |t: &&&vuna_core::Track| {
         t.file
@@ -190,52 +221,76 @@ fn export_source(st: &PlayerState, video: &Path, made: &[PathBuf]) -> Option<Sou
         .or_else(|| tracks.iter().find(is_made))
         .or_else(|| tracks.first())
         .and_then(|t| of(t))
-        .or_else(|| made.last().cloned().map(Source::File))
+        .or_else(|| made.last().cloned().map(Source::file))
+}
+
+/// A subtitle file named after `video`: `<stem>.<ext>` or `<stem>.<language>.<ext>` (a code
+/// such as `ja` or `pt-BR`, or vuna's `auto`), so that `Show.S01E02.srt` is not taken for
+/// `Show.mkv`'s.
+fn named_after(file: &Path, stem: &str) -> bool {
+    let Some(name) = file.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return false;
+    };
+    let Some(rest) = name.strip_prefix(stem).and_then(|r| r.strip_prefix('.')) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = rest.split('.').collect();
+    let Some(ext) = parts.pop() else {
+        return false;
+    };
+    let subtitle = matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "srt" | "vtt" | "ass" | "ssa"
+    );
+    let language = |p: &str| {
+        let base = p.split(['-', '_']).next().unwrap_or(p);
+        (2..=3).contains(&base.len()) && base.chars().all(|c| c.is_ascii_alphabetic())
+            || p.starts_with("auto")
+    };
+    subtitle && parts.iter().all(|p| language(p)) && parts.len() <= 2
 }
 
 /// The subtitles of a video that is not open: a file vuna made for it, else a subtitle file
 /// beside it named after it (`movie.srt`, `movie.en.vtt`), else its first subtitle stream.
+/// Reads the folder: off the UI thread.
 fn closed_source(video: &Path, made: &[PathBuf]) -> Source {
     if let Some(m) = made.last() {
-        return Source::File(m.clone());
+        return Source::file(m.clone());
     }
     let stem = video.file_stem().map(|s| s.to_string_lossy().into_owned());
     if let (Some(dir), Some(stem)) = (video.parent(), stem) {
-        let prefix = format!("{stem}.");
         let mut beside: Vec<PathBuf> = std::fs::read_dir(dir)
             .into_iter()
             .flatten()
             .flatten()
             .map(|e| e.path())
-            .filter(|p| {
-                let named = p
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with(&prefix));
-                let ext = p
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(str::to_lowercase);
-                named && ext.is_some_and(|e| matches!(e.as_str(), "srt" | "vtt" | "ass" | "ssa"))
-            })
+            .filter(|p| named_after(p, &stem))
             .collect();
         beside.sort();
         if let Some(p) = beside.into_iter().next() {
-            return Source::File(p);
+            return Source::file(p);
         }
     }
-    Source::File(video.to_path_buf())
+    Source::File {
+        path: video.to_path_buf(),
+        codec: None,
+    }
 }
 
-/// Reads `source` and writes it to `dest` as `format` (or as the format `dest`'s extension
-/// names). Returns how many cues were written. Runs off the UI thread: ffmpeg may read a whole
-/// film for a track inside it.
-fn export_to(source: &Source, dest: &Path, format: Format) -> Result<usize, ExportFailure> {
+/// Reads `source` and writes it to `dest`, in the format its name says (it must say one, see
+/// [`subs_export::check_dest`]), never over `video` or the file read. Returns how many cues were
+/// written. Runs off the UI thread: ffmpeg may read a whole film for a track inside it.
+fn export_to(source: &Source, dest: &Path, video: &Path) -> Result<usize, ExportFailure> {
+    let mut protected = vec![video];
+    protected.extend(source.own_file());
+    let format = subs_export::check_dest(dest, &protected)
+        .map_err(|e| ExportFailure::Other(e.to_string()))?;
     if source.is_picture() {
         return Err(ExportFailure::Picture);
     }
     let needs_ffmpeg = !matches!(
         source,
-        Source::File(p) if matches!(Format::of_path(p), Some(Format::Srt | Format::Vtt))
+        Source::File { path, .. } if matches!(Format::of_path(path), Some(Format::Srt | Format::Vtt))
     );
     let ffmpeg = if needs_ffmpeg {
         vuna_speech::Ffmpeg::locate(ffmpeg_setting().as_deref())
@@ -249,9 +304,8 @@ fn export_to(source: &Source, dest: &Path, format: Format) -> Result<usize, Expo
             subs_export::ReadError::Picture => ExportFailure::Picture,
             other => ExportFailure::Other(other.to_string()),
         })?;
-    let format = Format::of_path(dest).unwrap_or(format);
-    let text = subs_export::write(&cues, format);
-    // Read whole before it is written: the place may be the file it was read from.
+    let (text, written) = subs_export::write_counted(&cues, format);
+    // Read whole before it is written.
     let tmp = dest.with_file_name(format!(
         ".{}.vuna-{}",
         dest.file_name().unwrap_or_default().to_string_lossy(),
@@ -263,7 +317,7 @@ fn export_to(source: &Source, dest: &Path, format: Format) -> Result<usize, Expo
             let _ = std::fs::remove_file(&tmp);
             ExportFailure::Other(e.to_string())
         })?;
-    Ok(cues.len())
+    Ok(written)
 }
 
 /// The engine in use.
@@ -503,7 +557,8 @@ impl App {
             && *p == path
             && *g == generation
         {
-            return files.clone();
+            // A file deleted since (outside vuna) is not shown.
+            return files.iter().filter(|f| f.is_file()).cloned().collect();
         }
         let files = data_dir()
             .map(|d| Ledger::load(&d).made_for(&path))
@@ -950,49 +1005,68 @@ impl App {
             dialog,
             rfd::AsyncFileDialog::save_file,
             move |file: rfd::FileHandle| {
-                let dest = file.path().to_path_buf();
-                // Never over the video itself.
-                let result = if dest == path {
-                    Err(ExportFailure::Other("the video itself was chosen".into()))
-                } else {
-                    export_to(&source, &dest, format).map(|_| dest)
-                };
-                *slot.locked() = Some(result);
+                // A name without one of the three extensions gets the format's.
+                let dest = subs_export::with_extension(file.path(), format);
+                let result = export_to(&source, &dest, &path).map(|_| dest);
+                slot.locked().push(result);
             },
             |ui| ui.invoke_sync_tick(),
         );
     }
 
-    /// An export that ended: said in a note.
+    /// The exports that ended: said in a note.
     fn speech_take_export(&mut self) {
-        let Some(result) = self.speech.exported.locked().take() else {
-            return;
-        };
-        let ui = self.ui();
-        let state = ui.global::<SpeechState>();
-        let note = match result {
-            Ok(path) => {
-                tracing::info!("subtitles exported to {}", path.display());
-                state.get_exported_note()
-            }
-            Err(ExportFailure::Picture) => state.get_export_picture_note(),
-            Err(ExportFailure::Other(e)) => {
-                tracing::warn!("subtitles not exported: {e}");
-                state.get_export_failed_note()
-            }
-        };
-        self.note_requested(note);
+        let done: Vec<_> = std::mem::take(&mut *self.speech.exported.locked());
+        for result in done {
+            let ui = self.ui();
+            let state = ui.global::<SpeechState>();
+            let note = match result {
+                Ok(path) => {
+                    tracing::info!("subtitles exported to {}", path.display());
+                    state.get_exported_note()
+                }
+                Err(ExportFailure::Picture) => state.get_export_picture_note(),
+                Err(ExportFailure::Other(e)) => {
+                    tracing::warn!("subtitles not exported: {e}");
+                    state.get_export_failed_note()
+                }
+            };
+            self.note_requested(note);
+        }
     }
 
     /// The `export_subtitles` tool (MCP): the subtitles of `args.path` (a video; the one in
     /// front, or `tab`, when there is none) written as `args.format` to `args.dest` (next to
     /// the video, named after it, by default). A file that is there is replaced only with
-    /// `args.overwrite`.
-    fn mcp_export(
+    /// `args.overwrite`, and never the video or the subtitle file read. What the players hold
+    /// is read here; the files are read and written on a worker, which answers `answer`.
+    pub(crate) fn mcp_export_subtitles(
         &mut self,
         tab: Option<TabId>,
         args: &serde_json::Value,
-    ) -> Result<serde_json::Value, String> {
+        answer: std::sync::mpsc::Sender<Result<serde_json::Value, String>>,
+    ) {
+        match self.mcp_export_plan(tab, args) {
+            Ok(plan) => {
+                let started = crate::spawn::named("vuna-export-subtitles", move || {
+                    let _ = answer.send(plan.run());
+                });
+                if !started {
+                    tracing::warn!("export_subtitles: no thread");
+                }
+            }
+            Err(e) => {
+                let _ = answer.send(Err(e));
+            }
+        }
+    }
+
+    /// What an `export_subtitles` call asks for, checked as far as the UI thread may.
+    fn mcp_export_plan(
+        &mut self,
+        tab: Option<TabId>,
+        args: &serde_json::Value,
+    ) -> Result<ExportPlan, String> {
         let format_name = args.get("format").and_then(|v| v.as_str()).unwrap_or("srt");
         let format = Format::parse(format_name)
             .ok_or_else(|| format!("unknown format `{format_name}`: use srt, vtt or txt"))?;
@@ -1020,17 +1094,14 @@ impl App {
             (None, Some(p)) => (p, None),
             (None, None) => return Err("no video is open; pass `path`".into()),
         };
-        if !video.is_file() {
-            return Err(format!("{} is not a file", video.display()));
-        }
         let made = data_dir()
             .map(|d| Ledger::load(&d).made_for(&video))
             .unwrap_or_default();
         let source = match &state {
-            Some(st) => {
-                export_source(st, &video, &made).ok_or("the video has no subtitles to export")?
-            }
-            None => closed_source(&video, &made),
+            Some(st) => Some(
+                export_source(st, &video, &made).ok_or("the video has no subtitles to export")?,
+            ),
+            None => None,
         };
         let dest = match args.get("dest").and_then(|v| v.as_str()) {
             Some(d) if !d.trim().is_empty() => PathBuf::from(d),
@@ -1040,34 +1111,64 @@ impl App {
             .get("overwrite")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        if dest == video {
-            return Err("`dest` is the video itself".into());
+        Ok(ExportPlan {
+            video,
+            made,
+            source,
+            dest,
+            overwrite,
+        })
+    }
+}
+
+/// An `export_subtitles` call, to be carried out on a worker.
+struct ExportPlan {
+    video: PathBuf,
+    made: Vec<PathBuf>,
+    /// The track of an open video; `None` for a video that is not open (looked for on the
+    /// worker, see [`closed_source`]).
+    source: Option<Source>,
+    dest: PathBuf,
+    overwrite: bool,
+}
+
+impl ExportPlan {
+    fn run(self) -> Result<serde_json::Value, String> {
+        let video = self.video;
+        if !video.is_file() {
+            return Err(format!("{} is not a file", video.display()));
         }
-        if dest.exists() && !overwrite {
+        let dest = self.dest;
+        let source = self
+            .source
+            .unwrap_or_else(|| closed_source(&video, &self.made));
+        if dest.exists() && !self.overwrite {
             return Err(format!(
                 "{} is there already; pass overwrite: true to replace it",
                 dest.display()
             ));
         }
-        let cues = export_to(&source, &dest, format).map_err(|e| match e {
+        let cues = export_to(&source, &dest, &video).map_err(|e| match e {
             ExportFailure::Picture => "the subtitles are pictures: they have no text".to_owned(),
             ExportFailure::Other(e) => e,
         })?;
-        let format = Format::of_path(&dest).unwrap_or(format);
+        let format = Format::of_path(&dest).unwrap_or(Format::Srt);
         Ok(serde_json::json!({
             "video": video,
             "path": dest,
             "format": format.extension(),
             "cues": cues,
             "source": match &source {
-                Source::File(p) => serde_json::json!({ "file": p }),
+                Source::File { path, .. } => serde_json::json!({ "file": path }),
                 Source::Stream { index, codec, .. } => {
-                    serde_json::json!({ "stream": index, "codec": codec })
+                    serde_json::json!({ "subtitle_stream": index, "codec": codec })
                 }
             },
         }))
     }
+}
 
+impl App {
     /// The model being downloaded (by Settings or by a run) and how far.
     fn speech_downloading(&self) -> (Option<&'static str>, f64) {
         if let Some(d) = DOWNLOAD.locked().as_ref() {
@@ -1213,7 +1314,6 @@ impl App {
         let _ = support();
         match op {
             "status" => Ok(self.speech_status_json()),
-            "export" => self.mcp_export(tab, args),
             "cancel" => {
                 let running = RUN
                     .locked()
@@ -1474,6 +1574,66 @@ mod tests {
             file: None,
             ff_index: None,
         }
+    }
+
+    fn sub(id: i64, external: bool, selected: bool, file: Option<&str>) -> Track {
+        Track {
+            id,
+            kind: TrackKind::Subtitle,
+            title: None,
+            language: None,
+            codec: Some("subrip".into()),
+            external,
+            selected,
+            file: file.map(str::to_owned),
+            ff_index: Some(id + 5),
+        }
+    }
+
+    #[test]
+    fn a_track_inside_the_video_is_named_by_its_place_among_the_videos_subtitles() {
+        let video = Path::new("/v/movie.mkv");
+        let st = PlayerState {
+            tracks: vec![
+                sub(1, false, false, None),
+                sub(2, true, false, Some("/v/movie.ja.srt")),
+                sub(3, false, true, None),
+            ],
+            ..PlayerState::default()
+        };
+        // The second of the video's own subtitle tracks, whatever mpv's or ffmpeg's numbers.
+        assert_eq!(
+            export_source(&st, video, &[]),
+            Some(Source::Stream {
+                video: video.to_path_buf(),
+                index: 1,
+                codec: Some("subrip".into())
+            })
+        );
+        // Nothing shown: the one vuna made, an external file.
+        let made = [PathBuf::from("/v/movie.ja.srt")];
+        let mut st = st;
+        for t in &mut st.tracks {
+            t.selected = false;
+        }
+        assert_eq!(
+            export_source(&st, video, &made),
+            Some(Source::File {
+                path: made[0].clone(),
+                codec: Some("subrip".into())
+            })
+        );
+    }
+
+    #[test]
+    fn a_subtitle_file_beside_a_video_is_its_own_only_when_named_after_it() {
+        assert!(named_after(Path::new("/v/Show.srt"), "Show"));
+        assert!(named_after(Path::new("/v/Show.ja.srt"), "Show"));
+        assert!(named_after(Path::new("/v/Show.pt-BR.vtt"), "Show"));
+        assert!(named_after(Path::new("/v/Show.auto.ja.srt"), "Show"));
+        assert!(!named_after(Path::new("/v/Show.S01E02.srt"), "Show"));
+        assert!(!named_after(Path::new("/v/Show.ja.mkv"), "Show"));
+        assert!(!named_after(Path::new("/v/Showtime.srt"), "Show"));
     }
 
     #[test]

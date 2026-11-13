@@ -9,6 +9,7 @@ import { ClickArea, PillButton, PillKind } from "buttons.slint";
 import { PanelItem } from "panelrow.slint";
 import { KeyHints } from "tip.slint";
 import { MarkEdit } from "markedit.slint";
+import { VideoView } from "videoview.slint";
 
 // A chapter (or a favorite scene, indented under its chapter): its time and its name.
 component ChapterLine inherits Rectangle {
@@ -82,6 +83,9 @@ export component ChapterOverlay inherits Rectangle {
         let at = root.absolute-position;
         if MarkEdit.press-x < at.x || MarkEdit.press-x > at.x + root.width || MarkEdit.press-y < at.y || MarkEdit.press-y > at.y + root.height {
             root.dismissed-press = MarkEdit.press-gen;
+            // A press on the picture only puts the list away: it does not pause the video
+            // (the player's click reads this, as it does for its gear menu).
+            VideoView.dismissed-press = MarkEdit.press-gen;
             root.close();
         }
     }

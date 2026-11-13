@@ -1615,14 +1615,9 @@ impl App {
         self.page_notes().and_then(|n| n.media.clone())
     }
 
-    /// The memo is written for the file on the page, not the one the editor was opened on.
-    pub(super) fn play_clear_memo_target(&mut self) {
-        self.play.memo_target = None;
-    }
-
-    /// Saves `text` as the memo of the file on the page now.
-    pub(super) fn play_save_memo_now(&mut self, text: String) {
-        self.save_memo_now_or_later(text, true);
+    /// The file the memo being written belongs to (the editor was opened on it).
+    pub(super) fn play_memo_target(&self) -> Option<PathBuf> {
+        self.play.memo_target.clone()
     }
 
     fn page_notes(&self) -> Option<&Notes> {

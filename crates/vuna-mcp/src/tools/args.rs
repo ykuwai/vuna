@@ -678,7 +678,8 @@ pub(super) struct ExportSubtitlesArgs {
     )]
     pub(super) format: Option<String>,
     #[schemars(
-        description = "Where to write the file. Default: next to the video, named after it with \
+        description = "Where to write the file: a full path ending in .srt, .vtt or .txt (the \
+        format follows the extension). Default: next to the video, named after it with \
         the format's extension (`movie.srt`). A `.srt` beside the video with its name is loaded \
         by players as one more subtitle track."
     )]

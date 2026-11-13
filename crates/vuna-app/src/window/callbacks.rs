@@ -99,9 +99,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         let ui = app.ui();
         let video = ui.global::<VideoView>();
         // (Its press may have put the gear menu away already.)
-        let dismissed =
-            video.get_dismissed_press() == ui.global::<crate::MarkEdit>().get_press_gen();
-        if video.get_settings_open() || ui.get_menu_open() || dismissed {
+        if click_only_dismisses(
+            video.get_settings_open() || ui.get_menu_open(),
+            video.get_dismissed_press(),
+            ui.global::<crate::MarkEdit>().get_press_gen(),
+        ) {
             video.set_settings_open(false);
             ui.set_menu_open(false);
             return;
@@ -774,10 +776,28 @@ fn show_time(
     text.into()
 }
 
+/// A click on the video that only puts a menu away (YouTube): one is open, or the press of
+/// this click (`press_gen`) put the gear menu or the play page's chapter list away already
+/// (`dismissed_press`, see `VideoView.dismissed-press`). It neither pauses nor counts toward a
+/// double click.
+pub(crate) fn click_only_dismisses(menu_open: bool, dismissed_press: i32, press_gen: i32) -> bool {
+    menu_open || dismissed_press == press_gen
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use slint::platform::{Key, WindowEvent};
+
+    #[test]
+    fn a_click_whose_press_put_a_menu_away_does_nothing_else() {
+        assert!(click_only_dismisses(true, -1, 5), "a menu is open");
+        assert!(
+            click_only_dismisses(false, 5, 5),
+            "its own press put one away"
+        );
+        assert!(!click_only_dismisses(false, 4, 5), "an earlier press did");
+    }
 
     /// The command palette's key reaches the palette from the search box too: the field takes
     /// the typing, but Ctrl+K is not typing.
