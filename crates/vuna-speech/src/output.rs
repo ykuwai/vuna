@@ -103,6 +103,16 @@ impl Ledger {
         self.save();
     }
 
+    /// Every file vuna made for `video` that is still there (next to it or in the cache),
+    /// newest last.
+    pub fn made_for(&self, video: &Path) -> Vec<PathBuf> {
+        self.made
+            .iter()
+            .filter(|m| m.video == video && m.file.is_file())
+            .map(|m| m.file.clone())
+            .collect()
+    }
+
     /// The files vuna made for `video` in its cache (not next to it, where the player finds them
     /// by itself), newest last, those still there.
     pub fn cached_for(&self, video: &Path, cache: &Path) -> Vec<PathBuf> {
@@ -206,6 +216,11 @@ mod tests {
         // The ledger is kept on disk.
         let reread = Ledger::load(&dir.path().join("data"));
         assert!(reread.made_here(&p));
+        // Both files are the video's, and one that is gone is not.
+        assert_eq!(reread.made_for(&video), vec![p.clone(), plain.clone()]);
+        fs::remove_file(&plain).unwrap();
+        assert_eq!(reread.made_for(&video), vec![p]);
+        assert!(reread.made_for(&dir.path().join("other.mp4")).is_empty());
     }
 
     #[test]

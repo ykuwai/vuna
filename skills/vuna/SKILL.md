@@ -58,6 +58,7 @@ Settings, under AI assistant; ask them to turn it on.
 | Tags (`#travel`) | `list_file_tags`, `add_tags`, `remove_tags`, `list_tags`, `list_tagged_files` |
 | Show a tag's files, or the list of every tag | `open_tag_page` (`tag`), `open_tags_page` (optional `filter`, `sort`) |
 | Make subtitles from what is said (on this computer) | `make_subtitles` (`engine`, `model`, `language`, `download`), then poll `subtitles_status` until `running.finished` |
+| Export a video's subtitles as a file | `export_subtitles` (`path`, `format`: `srt`/`vtt`/`txt`, `dest`, `overwrite`) |
 
 `make_subtitles` never downloads a Whisper model unless you pass `download: true`; ask the user
 first (models are 32 MB to 1.6 GB). The new `.srt` is loaded into the video when it is ready.

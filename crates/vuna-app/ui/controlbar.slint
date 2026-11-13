@@ -11,6 +11,7 @@ import { TransportPill } from "transport.slint";
 import { PipState } from "pip.slint";
 import { CastState } from "cast.slint";
 import { TabStop, TabState } from "tabstop.slint";
+import { SpeechState } from "speech.slint";
 
 // What of the control bar fits (see `ControlBar.make-plan`).
 struct BarPlan {
@@ -64,6 +65,9 @@ export component ControlBar inherits Rectangle {
     in property <int> panel-tab;
     in-out property <bool> settings-open;
     in-out property <int> settings-page;
+    // The press that is ending in this click put the menu away (it was outside the menu): a
+    // click on the gear or the device button then leaves it closed.
+    in property <bool> settings-just-closed;
     // Previous and next stay on a bar that is narrow (a small window), and the bar's height.
     in property <bool> keep-skips: false;
     in property <length> bar-height: 120px;
@@ -144,7 +148,10 @@ export component ControlBar inherits Rectangle {
     property <length> time-w: root.time-shown ? time-measure.preferred-width + 32px : 0px;
     property <length> right-core: root.compact ? 0px : (root.audio ? 56px : 104px) + (root.slideshow-running ? 48px : 0px);
     property <length> core: transport.preferred-width + 48px + root.time-w + root.right-core + (root.compact ? 2 : 4) * root.gap;
-    property <BarPlan> plan: root.make-plan(root.width - 24px - root.core, root.has-subtitles, !root.editing && CastState.enabled && (CastState.has-devices || CastState.active), root.compact, root.editing, root.chapter-title != "", root.gap);
+    // A video without subtitles still has the subtitles button where they can be made from
+    // its speech: the button makes them (as the gear menu's "Make subtitles" does).
+    property <bool> can-make-subtitles: !root.has-subtitles && !root.editing && (SpeechState.apple-available || SpeechState.whisper-available);
+    property <BarPlan> plan: root.make-plan(root.width - 24px - root.core, root.has-subtitles || root.can-make-subtitles, !root.editing && CastState.enabled && (CastState.has-devices || CastState.active), root.compact, root.editing, root.chapter-title != "", root.gap);
     property <bool> vol-shown: root.plan.vol;
     property <bool> subs-shown: root.plan.subs;
     property <bool> chapters-shown: root.plan.chapters;
@@ -482,10 +489,16 @@ export component ControlBar inherits Rectangle {
                         focusable: true;
                         button-width: 48px;
                         icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
-                        label: root.subtitles-on ? @tr("Subtitles off") : @tr("Subtitles on");
-                        key: KeyHints.subtitles;
+                        label: root.can-make-subtitles ? (SpeechState.busy-here ? @tr("Making subtitles {}%", SpeechState.busy-percent) : @tr("Make subtitles")) : root.subtitles-on ? @tr("Subtitles off") : @tr("Subtitles on");
+                        key: root.can-make-subtitles ? "" : KeyHints.subtitles;
+                        // Faint while there are none yet.
+                        opacity: root.can-make-subtitles ? 0.7 : 1;
                         clicked => {
-                            root.toggle-subtitles();
+                            if root.can-make-subtitles {
+                                SpeechState.make();
+                            } else {
+                                root.toggle-subtitles();
+                            }
                         }
                         // Accent underline when subtitles are on (YouTube's red bar).
                         Rectangle {
@@ -520,6 +533,9 @@ export component ControlBar inherits Rectangle {
                         icon: Icons.settings;
                         label: @tr("Playback settings");
                         clicked => {
+                            if root.settings-just-closed && !self.by-key {
+                                return;
+                            }
                             root.settings-page = 0;
                             root.settings-open = !root.settings-open;
                             if root.settings-open && self.by-key {
@@ -539,6 +555,9 @@ export component ControlBar inherits Rectangle {
                         // something is going on.
                         opacity: CastState.preparing ? 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(Math.mod(animation-tick() / 1ms * 0.24, 360) * 1deg)) : 1;
                         clicked => {
+                            if root.settings-just-closed && !self.by-key {
+                                return;
+                            }
                             if root.settings-open && root.settings-page == 4 {
                                 root.settings-open = false;
                             } else {

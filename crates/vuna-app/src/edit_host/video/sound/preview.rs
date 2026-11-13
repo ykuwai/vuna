@@ -447,6 +447,8 @@ mod mix_check_tests {
             codec: None,
             external,
             selected,
+            file: None,
+            ff_index: None,
         }
     }
 

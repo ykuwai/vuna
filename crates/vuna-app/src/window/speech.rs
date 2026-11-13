@@ -10,6 +10,8 @@ use std::rc::Rc;
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let state = ui.global::<SpeechState>();
     on!(app, state.on_make, |a| a.speech_make());
+    on!(app, state.on_make_with, |a, i| a.speech_make_with(i));
+    on!(app, state.on_export, |a, format| a.speech_export(format));
     on!(app, state.on_start, |a| a.speech_sheet_start());
     on!(app, state.on_close_sheet, |a| a.speech_close_sheet());
     on!(app, state.on_cancel, |a| a.speech_cancel());

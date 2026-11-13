@@ -51,6 +51,10 @@ struct RawTrack {
     external: bool,
     #[serde(default)]
     selected: bool,
+    #[serde(rename = "external-filename")]
+    external_filename: Option<String>,
+    #[serde(rename = "ff-index")]
+    ff_index: Option<i64>,
 }
 
 /// mpv returns node properties such as `track-list` as JSON when asked for a string.
@@ -67,6 +71,8 @@ fn parse_tracks(json: &str) -> Vec<Track> {
                 codec: t.codec,
                 external: t.external,
                 selected: t.selected,
+                file: t.external_filename,
+                ff_index: t.ff_index,
             })
         })
         .collect()

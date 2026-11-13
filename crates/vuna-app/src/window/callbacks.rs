@@ -98,7 +98,10 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         // A click outside an open menu only closes it (YouTube).
         let ui = app.ui();
         let video = ui.global::<VideoView>();
-        if video.get_settings_open() || ui.get_menu_open() {
+        // (Its press may have put the gear menu away already.)
+        let dismissed =
+            video.get_dismissed_press() == ui.global::<crate::MarkEdit>().get_press_gen();
+        if video.get_settings_open() || ui.get_menu_open() || dismissed {
             video.set_settings_open(false);
             ui.set_menu_open(false);
             return;

@@ -440,6 +440,8 @@ mod tests {
             codec: None,
             external,
             selected,
+            file: None,
+            ff_index: None,
         }
     }
 
