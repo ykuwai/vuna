@@ -454,19 +454,22 @@ impl Library {
     }
 
     /// Every tag that a file has, with its files of each kind and when it was last used, most
-    /// used first, then by name (the order of [`Library::tags`]). One query for the whole list.
+    /// used first, then by name. One query for the whole list. Only files with a known path
+    /// count, in the kinds and in `tag.count` alike (as [`Library::files_with_tag`] lists them),
+    /// so a tag whose files are all unknown shows 0.
     pub fn tag_overview(&self) -> Result<Vec<TagOverview>> {
         let conn = self.lock();
         let mut stmt = conn
             .prepare_cached(
-                "SELECT t.id, t.name, COUNT(*), t.created_at, MAX(f.added_at),
-                        SUM(m.kind = 0 AND k.known), SUM(m.kind = 1 AND k.known),
-                        SUM(m.kind = 2 AND k.known)
+                "SELECT t.id, t.name, SUM(f.known), t.created_at, MAX(f.added_at),
+                        SUM(m.kind = 0 AND f.known), SUM(m.kind = 1 AND f.known),
+                        SUM(m.kind = 2 AND f.known)
                  FROM tag t
-                 JOIN file_tag f ON f.tag = t.id
+                 JOIN (SELECT tag, media, added_at,
+                              EXISTS (SELECT 1 FROM media_path p WHERE p.media = file_tag.media)
+                                  AS known
+                       FROM file_tag) f ON f.tag = t.id
                  LEFT JOIN media m ON m.id = f.media
-                 LEFT JOIN (SELECT DISTINCT media, 1 AS known FROM media_path) k
-                        ON k.media = f.media
                  GROUP BY t.id
                  ORDER BY 3 DESC, t.norm",
             )
@@ -490,7 +493,8 @@ impl Library {
     /// Media of the given kinds whose memo contains `word`, or that have a tag whose key
     /// contains it, most recently seen first; at most `limit`. Width and case are folded on both
     /// sides (`ｔｒａｖｅｌ` in a memo is found by `Travel`), as tag keys are ([`tag_key`]). The
-    /// search box adds these to the files it finds by name. A blank word finds nothing.
+    /// search box adds these to the files it finds by name. A blank word finds nothing. The
+    /// memo and tag tables (small) are read first, then only the media they name.
     pub fn search_notes(
         &self,
         word: &str,
@@ -505,10 +509,10 @@ impl Library {
                 concat!(
                     known_media_select!(kinds: $kinds),
                     "
-                 WHERE EXISTS (SELECT 1 FROM memo n
-                               WHERE n.media = m.id AND vuna_folded_contains(n.text, ?1))
-                    OR EXISTS (SELECT 1 FROM file_tag f JOIN tag t ON t.id = f.tag
-                               WHERE f.media = m.id AND instr(t.norm, ?1) > 0)
+                 WHERE m.id IN (SELECT media FROM memo WHERE vuna_folded_contains(text, ?1)
+                                UNION
+                                SELECT f.media FROM file_tag f JOIN tag t ON t.id = f.tag
+                                WHERE instr(t.norm, ?1) > 0)
                  ORDER BY p.seq DESC, m.id
                  LIMIT ?2"
                 )

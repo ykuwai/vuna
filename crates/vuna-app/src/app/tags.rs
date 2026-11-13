@@ -10,7 +10,7 @@ use crate::{AppWindow, SearchNotes, SearchTag, TagRow, TagsState};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
-use vuna_library::{TagOverview, note_fold, tag_key};
+use vuna_library::{TagOverview, tag_key};
 
 /// How the Tags page orders its rows (`TagsState.sort`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +40,15 @@ impl TagSort {
         }
     }
 
+    /// The name MCP's `open_tags_page` takes and answers with.
+    pub fn name(self) -> &'static str {
+        match self {
+            TagSort::Used => "used",
+            TagSort::Name => "name",
+            TagSort::Recent => "recent",
+        }
+    }
+
     /// The name MCP's `open_tags_page` takes.
     pub fn from_name(name: &str) -> Option<TagSort> {
         match name {
@@ -54,13 +63,13 @@ impl TagSort {
 /// The tags of `list` whose name holds `filter` (widths and case folded, as tag names are
 /// compared), in the order `sort` asks for.
 pub fn arrange(list: &[TagOverview], filter: &str, sort: TagSort) -> Vec<TagOverview> {
-    let wanted = note_fold(filter.trim());
+    let key = |t: &TagOverview| tag_key(&t.tag.name).unwrap_or_default();
+    let wanted = tag_key(filter).unwrap_or_default();
     let mut rows: Vec<TagOverview> = list
         .iter()
-        .filter(|t| wanted.is_empty() || note_fold(&t.tag.name).contains(wanted.as_str()))
+        .filter(|t| wanted.is_empty() || key(t).contains(wanted.as_str()))
         .cloned()
         .collect();
-    let key = |t: &TagOverview| tag_key(&t.tag.name).unwrap_or_default();
     match sort {
         TagSort::Used => {
             rows.sort_by(|a, b| b.tag.count.cmp(&a.tag.count).then(key(a).cmp(&key(b))))
@@ -137,6 +146,65 @@ pub(crate) fn publish_tag_list(ui: &AppWindow, list: Option<Vec<TagOverview>>, l
         g.set_total(total);
     }
     write_rows(&g, &list);
+    LIST.with(|l| *l.borrow_mut() = list);
+}
+
+thread_local! {
+    /// The tags the Tags page was last read with (every window shows the same library): what
+    /// its filter and order rearrange, and what a rename is checked against for a merge, with
+    /// no `App` borrowed.
+    static LIST: RefCell<Vec<TagOverview>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The filter or the order of the Tags page changed: its rows again, from the list it has.
+fn rearrange(ui: &AppWindow) {
+    LIST.with(|l| write_rows(&ui.global::<TagsState>(), &l.borrow()));
+}
+
+/// The tag a rename of `id` to `text` would merge into, if another tag has its key.
+fn merge_target(id: i64, text: &str) -> Option<String> {
+    let key = tag_key(text)?;
+    LIST.with(|l| {
+        l.borrow()
+            .iter()
+            .find(|t| t.tag.id != id && tag_key(&t.tag.name).as_deref() == Some(key.as_str()))
+            .map(|t| t.tag.name.clone())
+    })
+}
+
+/// Renames or deletes a tag on a worker. Then the pages that show the tag under its old name
+/// (in every tab's history) show it under the one it has now, and the pages that list tags or
+/// what they found are read again.
+fn tag_write(
+    lib: Option<std::sync::Arc<vuna_library::Library>>,
+    write: impl FnOnce(&vuna_library::Library) -> vuna_library::Result<Option<(String, String)>>
+    + Send
+    + 'static,
+) {
+    let Some(lib) = lib else {
+        return;
+    };
+    crate::spawn::named("vuna-tag-edit", move || {
+        let renamed = match write(&lib) {
+            Ok(renamed) => renamed,
+            Err(e) => {
+                tracing::warn!("tag: {e}");
+                None
+            }
+        };
+        // The Tags page and the tag pages are read again by this.
+        crate::app::notes_changed();
+        let _ = slint::invoke_from_event_loop(move || {
+            crate::windows::each_other_app(|app| {
+                if let Some((old, new)) = &renamed {
+                    app.tag_renamed(old, new);
+                }
+                if matches!(app.page, Page::Search(..) | Page::Tag(_)) {
+                    app.refresh_history();
+                }
+            });
+        });
+    });
 }
 
 fn write_rows(g: &TagsState<'_>, list: &[TagOverview]) {
@@ -183,8 +251,9 @@ impl App {
         self.tags_rearranged();
     }
 
-    /// MCP's `open_tags_page`: the page, with `filter` and `sort` (`used`, `name`, `recent`)
-    /// when given. Answers with how many tags there are and how many the filter keeps.
+    /// MCP's `open_tags_page` (the tags themselves are read by the MCP host, off this thread):
+    /// the page, with `filter` and `sort` (`used`, `name`, `recent`) when given. Answers with
+    /// the filter and order the page has then.
     pub(super) fn mcp_open_tags_page(
         &mut self,
         args: &serde_json::Value,
@@ -196,108 +265,85 @@ impl App {
                 format!("unknown sort {name:?}: use \"used\", \"name\" or \"recent\"")
             })?),
         };
-        let list = self
-            .library
-            .as_ref()
-            .ok_or("the library is not open")?
-            .tag_overview()
-            .map_err(|e| e.to_string())?;
         self.open_tags_page(filter, sort);
         self.sync();
         let ui = self.ui();
         let g = ui.global::<TagsState>();
-        let shown = arrange(&list, &g.get_filter(), TagSort::from_code(g.get_sort()));
         Ok(serde_json::json!({
             "ok": true,
-            "count": list.len(),
-            "shown": shown.iter().map(|t| t.tag.name.clone()).collect::<Vec<_>>(),
+            "filter": g.get_filter().as_str(),
+            "sort": TagSort::from_code(g.get_sort()).name(),
         }))
     }
 
     /// The filter or the order of the Tags page changed: its rows again, from the list it has.
     fn tags_rearranged(&self) {
-        let ui = self.ui();
-        let list = self.with_home(|h| (h.page == Page::Tags).then(|| h.tag_list.clone()));
-        if let Some(list) = list {
-            write_rows(&ui.global::<TagsState>(), &list);
+        rearrange(&self.ui());
+    }
+
+    /// The tag `old` is called `new` now (renamed, or merged into `new`): the pages of it in
+    /// every tab's history, and the one showing, follow.
+    fn tag_renamed(&mut self, old: &str, new: &str) {
+        for tab in &mut self.browse {
+            tab.tag_renamed(old, new);
         }
-    }
-
-    /// The tag a rename of `id` to `text` would merge into, if another tag has its key.
-    fn tag_merge_target(&self, id: i64, text: &str) -> Option<String> {
-        let key = tag_key(text)?;
-        self.with_home(|h| {
-            h.tag_list
-                .iter()
-                .find(|t| t.tag.id != id && tag_key(&t.tag.name).as_deref() == Some(key.as_str()))
-                .map(|t| t.tag.name.clone())
-        })
-    }
-
-    /// Renames or deletes a tag on a worker; the pages that show tags are read again after.
-    fn tag_write(
-        &self,
-        write: impl FnOnce(&vuna_library::Library) -> vuna_library::Result<()> + Send + 'static,
-    ) {
-        let Some(lib) = self.library.clone() else {
-            return;
-        };
-        crate::spawn::named("vuna-tag-edit", move || {
-            if let Err(e) = write(&lib) {
-                tracing::warn!("tag: {e}");
-            }
-            crate::app::notes_changed();
-            let _ = slint::invoke_from_event_loop(|| {
-                crate::windows::each_other_app(|app| {
-                    if matches!(app.page, Page::Tags | Page::Tag(_) | Page::Search(..)) {
-                        app.refresh_history();
-                    }
-                });
-            });
-        });
+        if let Page::Tag(name) = &mut self.page
+            && tag_key(name) == tag_key(old)
+        {
+            *name = new.to_owned();
+            self.refresh_history();
+        }
     }
 }
 
 /// Connects the Tags page and the tags the results page offers.
 pub(crate) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let g = ui.global::<TagsState>();
-    let a = app.clone();
+    // None of these needs the window's `App` borrowed but opening a tag, which waits for it.
+    let weak = ui.as_weak();
     g.on_changed(move || {
-        if let Ok(app) = a.try_borrow() {
-            app.tags_rearranged();
+        if let Some(ui) = weak.upgrade() {
+            rearrange(&ui);
         }
     });
     let a = app.clone();
-    g.on_open(move |name| {
-        if let Ok(mut app) = a.try_borrow_mut() {
-            app.play_open_tag(&name);
-        }
-    });
-    let a = app.clone();
-    g.on_merge_into(move |id, text| {
-        a.try_borrow()
-            .ok()
-            .and_then(|app| app.tag_merge_target(i64::from(id), &text))
+    g.on_open(move |name| open_tag(&a, name.to_string()));
+    g.on_merge_into(|id, text| {
+        merge_target(i64::from(id), &text)
             .unwrap_or_default()
             .into()
     });
-    let a = app.clone();
+    let lib = app.borrow().library.clone();
     g.on_rename(move |id, text| {
         let text = text.to_string();
-        if let Ok(app) = a.try_borrow() {
-            // An empty or too long name is refused by the library; the row keeps its name.
-            app.tag_write(move |lib| lib.rename_tag(i64::from(id), &text).map(|_| ()));
-        }
+        // An empty or too long name is refused by the library; the row keeps its name.
+        tag_write(lib.clone(), move |lib| {
+            let id = i64::from(id);
+            let old = lib.tag(id)?.name;
+            let now = lib.rename_tag(id, &text)?;
+            Ok((old != now.name).then_some((old, now.name)))
+        });
     });
-    let a = app.clone();
+    let lib = app.borrow().library.clone();
     g.on_delete(move |id| {
-        if let Ok(app) = a.try_borrow() {
-            app.tag_write(move |lib| lib.delete_tag(i64::from(id)));
-        }
+        tag_write(lib.clone(), move |lib| {
+            lib.delete_tag(i64::from(id)).map(|()| None)
+        });
     });
     let a = app.clone();
-    ui.global::<SearchNotes>().on_open_tag(move |name| {
-        if let Ok(mut app) = a.try_borrow_mut() {
+    ui.global::<SearchNotes>()
+        .on_open_tag(move |name| open_tag(&a, name.to_string()));
+}
+
+/// Opens the page of the tag `name`, now or, while the window's `App` is busy, right after.
+fn open_tag(app: &Rc<RefCell<App>>, name: String) {
+    if let Ok(mut app) = app.try_borrow_mut() {
+        app.play_open_tag(&name);
+        return;
+    }
+    let app = app.clone();
+    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+        if let Ok(mut app) = app.try_borrow_mut() {
             app.play_open_tag(&name);
         }
     });
@@ -355,6 +401,12 @@ mod tests {
             ["ep2", "ep10"]
         );
         assert!(arrange(&list, "zzz", TagSort::Used).is_empty());
+        // Spaces typed fold as in tag names.
+        let spaced = vec![tag(5, "summer trip", 1, 0)];
+        assert_eq!(
+            names(&arrange(&spaced, "summer  trip", TagSort::Used)),
+            ["summer trip"]
+        );
         assert_eq!(TagSort::from_code(TagSort::Recent.code()), TagSort::Recent);
         assert_eq!(TagSort::from_name("name"), Some(TagSort::Name));
         assert_eq!(TagSort::from_name("x"), None);

@@ -18,6 +18,8 @@ export struct SuggestItem {
     has-thumb: bool,
     /// Marked "not interested" (D-034): shown last and dimmed.
     dimmed: bool,
+    /// 0 a video, 1 a photo, 2 a song (a memo or a tag finds photos and songs too).
+    kind: int,
     /// A tag (the box holds `#…`): its files of each kind instead of a folder and a picture.
     tag: bool,
     videos: int,
@@ -56,7 +58,7 @@ export component SuggestPopup inherits PopupSurface {
                 padding-left: 6px;
                 padding-right: Theme.pad-control;
                 spacing: Theme.gap-l;
-                if !item.tag: VideoThumb {
+                if !item.tag && (item.kind == 0 || item.has-thumb): VideoThumb {
                     y: (parent.height - self.height) / 2;
                     width: 64px;
                     height: 36px;
@@ -65,6 +67,20 @@ export component SuggestPopup inherits PopupSurface {
                     placeholder-size: 18px;
                     picture: item.thumb;
                     has-picture: item.has-thumb;
+                }
+                // A photo or a song without a picture yet: what it is.
+                if !item.tag && item.kind != 0 && !item.has-thumb: Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 64px;
+                    height: 36px;
+                    border-radius: Theme.radius-tiny;
+                    background: Theme.well;
+                    opacity: item.dimmed ? 0.55 : 1;
+                    Icon {
+                        source: item.kind == 1 ? Icons.image : Icons.music-note;
+                        size: 18px;
+                        colorize: Theme.icon-muted;
+                    }
                 }
                 if item.tag: Rectangle {
                     width: 64px;

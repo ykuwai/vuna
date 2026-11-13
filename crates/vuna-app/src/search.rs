@@ -113,15 +113,52 @@ pub struct Found {
 const POOL_KNOWN: usize = 2_000;
 const POOL_ALL: usize = 22_000;
 
-/// Blocking (database and, the first time, a walk of the sidebar folders): call on a worker.
-pub fn find(lib: &Library, query: &str, roots: &[PathBuf]) -> Found {
-    find_within(lib, query, roots, MAX_RESULTS, MAX_RESULTS)
+/// How far a search looks into the memos and tags ([`Library::search_notes`]).
+#[derive(Clone, Copy)]
+struct NotesScope {
+    /// Files found by notes for one word, at most.
+    cap: usize,
+    /// Words shorter than this (in characters) are not looked for in the notes: one letter
+    /// typed would match nearly every memo.
+    min_chars: usize,
 }
 
-/// Like [`find`], but without stopping at the first [`MAX_RESULTS`]: the results page filters and
-/// orders everything that matches (D-059) and only then cuts the list. Blocking, like `find`.
+/// The results page: every match.
+const NOTES_ALL: NotesScope = NotesScope {
+    cap: 2_000,
+    min_chars: 1,
+};
+/// The suggestions under the box, asked for on every keystroke.
+const NOTES_SUGGEST: NotesScope = NotesScope {
+    cap: 200,
+    min_chars: 2,
+};
+
+/// What the suggestions under the box list: the first [`MAX_RESULTS`], with fewer notes looked
+/// at, none for a one-letter word, and given up (an empty result) as soon as `live` says the
+/// typing has moved on. Blocking (database and, the first time, a walk of the sidebar folders):
+/// call on a worker.
+pub fn find_suggestions(
+    lib: &Library,
+    query: &str,
+    roots: &[PathBuf],
+    live: &dyn Fn() -> bool,
+) -> Found {
+    find_within(
+        lib,
+        query,
+        roots,
+        MAX_RESULTS,
+        MAX_RESULTS,
+        NOTES_SUGGEST,
+        live,
+    )
+}
+
+/// Like [`find_suggestions`], but without stopping at the first [`MAX_RESULTS`]: the results page filters and
+/// orders everything that matches (D-059) and only then cuts the list. Blocking, like `find_suggestions`.
 pub fn find_all(lib: &Library, query: &str, roots: &[PathBuf]) -> Found {
-    find_within(lib, query, roots, POOL_KNOWN, POOL_ALL)
+    find_within(lib, query, roots, POOL_KNOWN, POOL_ALL, NOTES_ALL, &|| true)
 }
 
 /// At most `known_cap` known videos and `cap` videos in all.
@@ -131,6 +168,8 @@ fn find_within(
     roots: &[PathBuf],
     known_cap: usize,
     cap: usize,
+    notes: NotesScope,
+    live: &dyn Fn() -> bool,
 ) -> Found {
     // `#travel`: the files with the tag `travel`, most recently tagged first.
     if let Some(name) = vuna_library::tag_query(query) {
@@ -146,7 +185,13 @@ fn find_within(
             files: Vec::new(),
         };
     }
-    let known = known_matching(lib, &words, known_cap);
+    let known = known_matching(lib, &words, known_cap, notes, live);
+    if !live() {
+        return Found {
+            known: Vec::new(),
+            files: Vec::new(),
+        };
+    }
     let seen: std::collections::HashSet<&Path> = known.iter().map(|k| k.path.as_path()).collect();
     let index = index_for(roots);
     let mut by_name: Vec<&Indexed> = Vec::new();
@@ -494,10 +539,20 @@ fn folder_options(
 /// finds videos by their names, titles and bookmarks, and files of every kind (videos, photos,
 /// songs) by their memo or a tag whose key holds it; those come after the name matches, so the
 /// order of what is found by name stays as it was.
-fn known_matching(lib: &Library, words: &[String], cap: usize) -> Vec<KnownMedia> {
+fn known_matching(
+    lib: &Library,
+    words: &[String],
+    cap: usize,
+    notes: NotesScope,
+    live: &dyn Fn() -> bool,
+) -> Vec<KnownMedia> {
     const PER_WORD: usize = 2_000;
     let mut found: Option<Vec<KnownMedia>> = None;
     for word in words {
+        // The typing moved on: whatever this finds is thrown away.
+        if !live() {
+            return Vec::new();
+        }
         let mut hits = lib.search(word, PER_WORD).unwrap_or_default();
         // Names recorded on macOS may be decomposed; the library compares them as stored.
         let nfd = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd().normalize(word);
@@ -511,12 +566,14 @@ fn known_matching(lib: &Library, words: &[String], cap: usize) -> Vec<KnownMedia
         }
         let named: std::collections::HashSet<MediaId> =
             hits.iter().map(|h| h.media.clone()).collect();
-        hits.extend(
-            lib.search_notes(word, every_kind(), PER_WORD)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|k| !named.contains(&k.media)),
-        );
+        if word.chars().count() >= notes.min_chars {
+            hits.extend(
+                lib.search_notes(word, every_kind(), notes.cap)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|k| !named.contains(&k.media)),
+            );
+        }
         found = Some(match found {
             None => hits,
             Some(prev) => {
@@ -527,11 +584,14 @@ fn known_matching(lib: &Library, words: &[String], cap: usize) -> Vec<KnownMedia
             }
         });
     }
-    let mut known = found.unwrap_or_default();
-    // Files that moved away or sit on a disconnected drive can't be opened.
-    known.retain(|k| k.path.is_file());
-    known.truncate(cap);
-    known
+    // Files that moved away or sit on a disconnected drive can't be opened. Only as many are
+    // looked at on the disk as are kept.
+    found
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|k| k.path.is_file())
+        .take(cap)
+        .collect()
 }
 
 /// Forgets the index when it lists files under `mount` (that volume is being ejected or was
@@ -1132,6 +1192,15 @@ mod tests {
         // Full width and case typed.
         let (rows, _) = results(&lib, "ＴＲＡＩＮ", &filter, &[]);
         assert_eq!(rows.len(), 1);
+        // The suggestions look for a one-letter word by name only, and give up when told to.
+        let in_notes = |q: &str| find_suggestions(&lib, q, &[], &|| true).known.len();
+        assert_eq!(in_notes("tr"), 4);
+        assert_eq!(in_notes("t"), 1);
+        assert!(
+            find_suggestions(&lib, "travel", &[], &|| false)
+                .known
+                .is_empty()
+        );
         // `#travel` lists the tag's files and offers no chips.
         let (rows, summary) = results(&lib, "#travel", &filter, &[]);
         assert_eq!(rows.len(), 2);

@@ -32,8 +32,10 @@ export global TagsState {
     // The filter's text, and the order: 0 most used, 1 by name, 2 most recently used.
     in-out property <string> filter;
     in-out property <int> sort;
-    // The tag being renamed in its row (-1 none), and the text typed for it.
+    // The tag being renamed in its row (-1 none), and the text typed for it (kept here, so a
+    // row made again while the list is read keeps what was typed).
     in-out property <int> renaming: -1;
+    in-out property <string> rename-text;
     // The tag asked about before it is deleted (-1 none), with its name and files.
     in-out property <int> confirm-id: -1;
     in-out property <string> confirm-name;
@@ -98,17 +100,16 @@ component MenuRow inherits Rectangle {
 component TagLine inherits Rectangle {
     in property <TagRow> tag;
     property <bool> editing: TagsState.renaming == root.tag.id;
-    // What is typed in the rename field, and the pointer on the ⋯ button.
-    property <string> typed;
+    // The pointer on the ⋯ button.
     property <bool> more-hover;
-    property <string> merge: root.editing ? TagsState.merge-into(root.tag.id, root.typed) : "";
+    property <string> merge: root.editing ? TagsState.merge-into(root.tag.id, TagsState.rename-text) : "";
     height: root.editing && root.merge != "" ? 72px : 56px;
     border-radius: Theme.radius-card;
     background: root.editing ? Theme.well : ta.has-hover || root.more-hover ? Theme.hover-soft : transparent;
     animate background { duration: Theme.quick; }
 
     function begin-rename() {
-        root.typed = root.tag.name;
+        TagsState.rename-text = root.tag.name;
         TagsState.renaming = root.tag.id;
     }
 
@@ -178,7 +179,7 @@ component TagLine inherits Rectangle {
                         reject
                     }
                     field := TextInput {
-                        text: root.tag.name;
+                        text: TagsState.rename-text;
                         color: Theme.text;
                         font-size: Theme.font-body;
                         vertical-alignment: center;
@@ -190,7 +191,7 @@ component TagLine inherits Rectangle {
                             self.select-all();
                         }
                         edited => {
-                            root.typed = self.text;
+                            TagsState.rename-text = self.text;
                         }
                         accepted => {
                             TagsState.rename(root.tag.id, self.text);
