@@ -216,6 +216,21 @@ impl Track {
             None => title.to_owned(),
         })
     }
+
+    /// What a candidate must match to be applied without asking
+    /// ([`vuna_audio::lrclib::auto_pick`]): the tags' title and artist where they name them, the
+    /// file name's guess for the rest, and the song's length. `None` when neither names it.
+    pub fn wanted(&self) -> Option<vuna_audio::lrclib::Wanted> {
+        let (guess_artist, guess_title) = match &self.name_guess {
+            Guess::Song { artist, title } => (artist.as_deref(), Some(title.as_str())),
+            Guess::NotSong => (None, None),
+        };
+        Some(vuna_audio::lrclib::Wanted {
+            title: self.named_title().or(guess_title)?.to_owned(),
+            artist: self.named_artist().or(guess_artist).map(str::to_owned),
+            duration: self.duration,
+        })
+    }
 }
 
 /// Whether what the music scan found of a file (its row's `content` and `spoken`) says it is

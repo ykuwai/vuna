@@ -209,6 +209,7 @@ fn drags_on_the_boxes_and_bars() {
     crate::lyrics_tests::the_line_being_sung_is_kept_in_view();
     crate::play_page_tests::the_song_page_and_the_mini_player_call_the_app();
     crate::play_page_tests::the_song_stage_keeps_its_bar_under_the_pointer();
+    crate::play_page_tests::every_song_row_answers_a_click();
     crate::lyrics_tests::a_scrolled_view_goes_back_to_the_line_being_sung();
     crate::play_edit_tests::the_play_pages_editors_and_column();
     crate::tags_page_tests::the_tags_page_renames_and_deletes_through_its_menu();

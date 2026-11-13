@@ -364,6 +364,16 @@ mod tests {
     use std::cell::RefCell;
     use vuna_audio::mood::Mood;
 
+    #[test]
+    fn the_user_agent_names_the_app_and_no_one() {
+        assert!(USER_AGENT.starts_with("vuna/"));
+        assert!(!USER_AGENT.contains('@'), "{USER_AGENT}");
+        assert!(
+            !USER_AGENT.to_lowercase().contains("mailto"),
+            "{USER_AGENT}"
+        );
+    }
+
     /// Counts the requests; every one is a song LRCLIB knows (a lookup, or a search finding
     /// it), or (`limited`) a rate limit; `missing`: lookups find nothing.
     #[derive(Default)]

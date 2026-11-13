@@ -7,6 +7,23 @@ import { Crumb, FolderTile } from "types.slint";
 import { TileFocus } from "selection.slint";
 import { Icon, Icons } from "icons.slint";
 
+// The note cut out of the front of a folder icon `size` big, centred over it, in the colour of
+// what is behind the icon (`ground`): the folder of a subfolder that holds only audio.
+export component FolderNote inherits Rectangle {
+    in property <length> size;
+    in property <color> ground;
+    width: self.size;
+    height: self.size;
+    Icon {
+        source: Icons.music-note;
+        // The folder's front is the lower 60 % of the icon; the note sits in its middle.
+        x: (parent.width - self.width) / 2;
+        y: parent.height * 0.57 - self.height / 2;
+        size: root.size * 0.42;
+        colorize: root.ground;
+    }
+}
+
 // A subfolder, drawn like a YouTube playlist: a stack of sheets behind its first video, with
 // the count on the cover. The stack fans out a little on hover.
 export component FolderCard inherits Rectangle {
@@ -68,6 +85,11 @@ export component FolderCard inherits Rectangle {
                     colorize: root.hovered ? Theme.accent-ink.transparentize(30%) : Theme.glyph-ghost;
                     animate colorize { duration: Theme.hover; }
                 }
+                // Only songs or other audio inside: a note cut out of the folder's front.
+                if !root.tile.has-thumb && root.tile.audio-only: FolderNote {
+                    size: 44px;
+                    ground: Theme.cover-top.mix(Theme.cover-bottom, 0.45);
+                }
                 if root.tile.has-thumb: Image {
                     width: parent.width;
                     height: parent.height;
@@ -87,7 +109,7 @@ export component FolderCard inherits Rectangle {
                     size: BadgeSize.large;
                     x: parent.width - self.width - 8px;
                     y: parent.height - self.height - 8px;
-                    icon: Icons.folder;
+                    icon: root.tile.audio-only ? Icons.music-note : Icons.folder;
                     text: root.tile.badge;
                 }
             }
