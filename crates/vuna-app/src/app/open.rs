@@ -349,6 +349,10 @@ impl App {
                 _ => r.start,
             };
             let offered = r.offer.filter(|_| !forced && !tab.open_paused);
+            // A video handed to the player in front counts as opened in this run (`resume`).
+            if in_front && !tab.open_paused && r.audio.is_none() && r.media.is_some() {
+                super::resume::note_opened(&r.path);
+            }
             tab.opening = None;
             tab.audio = r.audio;
             // No lyrics in the file or beside it: looked up online (D-083).

@@ -1511,8 +1511,8 @@ export component AppWindow inherits Window {
     }
     // ---- the mini player, in the bottom-right corner of the pages ----
     if root.mini-shown: MiniPlayer {
-        x: root.width - self.width - 16px;
-        y: root.height - self.height - 16px;
+        x: root.width - self.width - PlayState.mini-margin;
+        y: root.height - self.height - PlayState.mini-margin;
         cursor-hidden: root.cursor-hidden;
     }
 
@@ -1931,11 +1931,13 @@ export component AppWindow inherits Window {
     property <bool> notes-play: root.play-shown;
     property <bool> notes-mini: !root.play-shown && root.mini-shown && PlayState.mini == 1;
     property <bool> notes-player: root.notes-play || root.notes-mini;
-    // The mini player: 400 px wide, its picture the top 225 px of 289, 16 px from the corner.
-    property <length> notes-x0: root.notes-play ? play-page.x + play-page.player-x : root.notes-mini ? root.width - 416px : root.left-shown;
-    property <length> notes-x1: root.notes-play ? root.notes-x0 + play-page.player-width : root.notes-mini ? root.width - 16px : root.width - root.panel-shown;
-    property <length> notes-y0: root.notes-play ? max(root.top-inset, play-page.y + play-page.player-y) : root.notes-mini ? root.height - 305px : root.top-inset;
-    property <length> notes-y1: root.notes-play ? clamp(play-page.y + play-page.player-y + play-page.player-height, root.notes-y0 + 160px, root.height) : root.notes-mini ? root.height - 80px : root.height - root.edit-inset;
+    // The mini player: its picture is the top of it, its bar (64 px) under it.
+    property <length> mini-picture-top: root.height - PlayState.mini-margin - PlayState.mini-picture-height - 64px;
+    property <length> notes-x0: root.notes-play ? play-page.x + play-page.player-x : root.notes-mini ? root.width - PlayState.mini-margin - PlayState.mini-width : root.left-shown;
+    property <length> notes-x1: root.notes-play ? root.notes-x0 + play-page.player-width : root.notes-mini ? root.width - PlayState.mini-margin : root.width - root.panel-shown;
+    property <length> notes-y0: root.notes-play ? max(root.top-inset, play-page.y + play-page.player-y) : root.notes-mini ? root.mini-picture-top : root.top-inset;
+    // At least 160 px below the top while the window has the room (a short window: its bottom).
+    property <length> notes-y1: root.notes-play ? min(root.height, max(play-page.y + play-page.player-y + play-page.player-height, root.notes-y0 + 160px)) : root.notes-mini ? root.mini-picture-top + PlayState.mini-picture-height : root.height - root.edit-inset;
 
     // ---- subtitles are being made: how far, and the way to stop. Beside the play page's player
     // column, clear of the list at its right ----
@@ -1969,6 +1971,7 @@ export component AppWindow inherits Window {
         // resume note's band at its left, so the two never cover each other. Near the bottom of
         // a page otherwise.
         note-lift: root.notes-mini ? 64px : root.notes-player || root.has-media ? 136px : 32px;
+        over-video: root.notes-player || root.has-media;
         app-right: root.notes-play ? root.width - root.notes-x1 : root.panel-shown;
         has-media: root.has-media;
         bezel-icon: root.bezel-icon;

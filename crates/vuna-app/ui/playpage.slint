@@ -40,6 +40,12 @@ export struct MemoLine {
 export global PlayState {
     // What is in front: 0 no play page, 1 the viewer's (a video or a photo), 2 a song's.
     in property <int> page;
+    // The mini player: its width, the height of its picture (its bar is under it), and how far
+    // it sits from the window's bottom-right corner. The window places the notes about its video
+    // over the picture with these.
+    out property <length> mini-width: 400px;
+    out property <length> mini-picture-height: 225px;
+    out property <length> mini-margin: 16px;
     // The item: 0 a video, 1 a song, 2 a photo.
     in property <int> kind;
     in property <string> title;
@@ -1443,8 +1449,8 @@ export component MiniPlayer inherits Rectangle {
     in property <bool> cursor-hidden;
     out property <bool> hovered: ta.has-hover;
     property <bool> song: PlayState.mini == 2;
-    width: 400px;
-    height: 225px + 64px;
+    width: PlayState.mini-width;
+    height: PlayState.mini-picture-height + 64px;
     border-radius: Theme.radius-panel;
     background: Theme.surface;
     drop-shadow-blur: 24px;
@@ -1455,7 +1461,7 @@ export component MiniPlayer inherits Rectangle {
         clip: true;
         picture := Rectangle {
             y: 0;
-            height: 225px;
+            height: PlayState.mini-picture-height;
             background: Theme.video;
             if !root.song: PhotoView {
                 width: parent.width;
@@ -1588,7 +1594,7 @@ export component MiniPlayer inherits Rectangle {
             }
         }
         HorizontalLayout {
-            y: 225px;
+            y: PlayState.mini-picture-height;
             height: 64px;
             padding-left: 14px;
             padding-right: 8px;

@@ -753,9 +753,15 @@ impl App {
     /// Something starts playing that has the window's attention (a video on the play page, a
     /// song): the videos of the tabs, which play on unseen while pages are browsed (D-058),
     /// wait, so that one thing plays at a time.
-    pub(super) fn pause_tab_videos(&self) {
-        for t in &self.tabs {
-            if t.loaded && !t.is_photo() && t.opening.is_none() && !t.state.paused {
+    pub(super) fn pause_tab_videos(&mut self) {
+        for t in &mut self.tabs {
+            if t.is_photo() {
+                continue;
+            }
+            if t.opening.is_some() {
+                // Its file is still being looked at: it is handed to mpv paused.
+                t.open_paused = true;
+            } else if t.loaded && !t.state.paused {
                 t.apply(PlayerCommand::Pause);
             }
         }

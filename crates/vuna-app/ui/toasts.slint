@@ -76,6 +76,9 @@ export component Toasts inherits Rectangle {
     in property <int> ai-seq;
     // How far above the bottom of the area the toast of a note sits: clear of a player's bar.
     in property <length> note-lift: 28px;
+    // The toast is over a player: it lets every click through (a click pauses, a double click is
+    // full screen), so it is not held by the pointer there.
+    in property <bool> over-video;
     // Where the assistant's note goes (it is about the window, not the video): below this, and
     // this far from the right edge.
     in property <length> app-top: root.top-inset;
@@ -265,10 +268,13 @@ export component Toasts inherits Rectangle {
         property <bool> on;
         property <duration> least;
         property <duration> hold: max(self.least, clamp(2000ms + 50ms * self.words.character-count, 2500ms, 5000ms));
+        // Its time ran out while the pointer rested on it: it goes a moment after it leaves.
+        property <bool> lingering;
         function show(text: string, least: duration) {
             self.words = text;
             self.least = least;
             self.on = true;
+            self.lingering = false;
             toast-timer.running = false;
             toast-timer.running = true;
         }
@@ -297,14 +303,24 @@ export component Toasts inherits Rectangle {
             vertical-alignment: center;
             wrap: word-wrap;
         }
-        toast-hover := TouchArea { }
+        toast-hover := TouchArea {
+            enabled: !root.over-video;
+            changed has-hover => {
+                if !self.has-hover && toast.lingering {
+                    toast-timer.running = false;
+                    toast-timer.running = true;
+                }
+            }
+        }
     }
     toast-timer := Timer {
-        interval: toast.hold;
+        interval: toast.lingering ? 1s : toast.hold;
         running: false;
         triggered => {
             // Resting on it keeps it; it goes a moment after the pointer leaves.
             if toast-hover.has-hover {
+                toast.lingering = true;
+                self.running = false;
                 return;
             }
             toast.on = false;
