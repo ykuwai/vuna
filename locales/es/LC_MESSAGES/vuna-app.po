@@ -1918,7 +1918,7 @@ msgctxt "NewPlaylistCard"
 msgid "Playlist name"
 msgstr ""
 
-msgctxt "OpenButton"
+msgctxt "OpenFileButton"
 msgid "Open a file"
 msgstr ""
 

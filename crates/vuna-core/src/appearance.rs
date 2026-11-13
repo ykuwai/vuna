@@ -103,13 +103,31 @@ pub fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
-/// Black or white, whichever reads better on `background`.
+/// The WCAG contrast a white label needs on a filled button for white to be chosen over a black
+/// one with a higher ratio: 3:1, the bar for bold labels and icons.
+pub const WHITE_INK_MIN: f64 = 3.0;
+
+/// Black or white for the labels and icons on `background` (a filled accent button). White
+/// whenever it reaches [`WHITE_INK_MIN`], else whichever has the higher contrast. The WCAG 2 ratio
+/// overrates black on saturated mid-bright colors: on the video-site red (`#ff2d2d`) it gives
+/// black 5.7:1 against white's 3.7:1, yet black on that red is the harder of the two to read.
+/// On a color white cannot reach 3:1 against (yellow, mint, sky) black stays.
 pub fn ink_on(background: Rgb) -> Rgb {
-    if contrast_ratio(BLACK, background) > contrast_ratio(WHITE, background) {
-        BLACK
-    } else {
+    let white = contrast_ratio(WHITE, background);
+    if white >= WHITE_INK_MIN || white >= contrast_ratio(BLACK, background) {
         WHITE
+    } else {
+        BLACK
     }
+}
+
+/// Weighted mix of two opaque colors, `factor` of `a` (as Slint's `color.mix`).
+pub fn mix(a: Rgb, b: Rgb, factor: f64) -> Rgb {
+    let channel = |shift: u32| {
+        let (x, y) = (((a >> shift) & 0xff) as f64, ((b >> shift) & 0xff) as f64);
+        ((x * factor + y * (1.0 - factor)).round().clamp(0.0, 255.0) as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
 }
 
 #[cfg(test)]
@@ -176,8 +194,8 @@ mod tests {
         assert_eq!(ink_on(0x0f0f10), WHITE);
     }
 
-    /// Whatever the accent, the chosen ink is the better of the two and stays readable (3:1 at
-    /// least, the bar for icons and large labels).
+    /// Whatever the accent, the chosen ink stays readable (3:1 at least, the bar for icons and
+    /// bold labels), and black is chosen only where white falls short of that.
     #[test]
     fn ink_on_every_accent_is_legible() {
         for a in Accent::ALL {
@@ -185,12 +203,46 @@ mod tests {
                 (a.on_dark(), a.ink_on_dark()),
                 (a.on_light(), a.ink_on_light()),
             ] {
-                let other = if ink == WHITE { BLACK } else { WHITE };
-                assert!(
-                    contrast_ratio(ink, bg) >= contrast_ratio(other, bg),
-                    "{a:?}"
-                );
                 assert!(contrast_ratio(ink, bg) >= 3.0, "{a:?} {bg:06x}");
+                if ink == BLACK {
+                    assert!(contrast_ratio(WHITE, bg) < WHITE_INK_MIN, "{a:?} {bg:06x}");
+                }
+            }
+            // The deep tones are made for white labels.
+            assert_eq!(a.ink_on_light(), WHITE, "{a:?}");
+        }
+    }
+
+    /// The owner's case: the red accent's buttons have white labels, not black ones.
+    #[test]
+    fn the_red_accent_has_white_labels() {
+        assert_eq!(Accent::Scarlet.ink_on_dark(), WHITE);
+        assert_eq!(Accent::Scarlet.ink_on_light(), WHITE);
+        // The light pastel tones keep black.
+        for a in [Accent::Moss, Accent::Gold, Accent::Tide, Accent::Ember] {
+            assert_eq!(a.ink_on_dark(), BLACK, "{a:?}");
+        }
+    }
+
+    /// The tonal button of the toolbar (`Theme.accent-tonal*` in the app's theme.slint): its
+    /// label on its faded fill keeps 4.5:1 with every accent, at rest, under the pointer and
+    /// pressed, in both themes.
+    #[test]
+    fn tonal_labels_are_legible() {
+        const TOOLBAR_DARK: Rgb = 0x202024;
+        const TOOLBAR_LIGHT: Rgb = 0xffffff;
+        for a in Accent::ALL {
+            let dark_ink = mix(a.on_dark(), WHITE, 0.65);
+            let light_ink = mix(a.on_light(), BLACK, 0.75);
+            for alpha in [0.16, 0.22, 0.28] {
+                let fill = mix(a.on_dark(), TOOLBAR_DARK, alpha);
+                let c = contrast_ratio(dark_ink, fill);
+                assert!(c >= 4.5, "{a:?} dark {alpha}: {c:.2}");
+            }
+            for alpha in [0.12, 0.18, 0.24] {
+                let fill = mix(a.on_light(), TOOLBAR_LIGHT, alpha);
+                let c = contrast_ratio(light_ink, fill);
+                assert!(c >= 4.5, "{a:?} light {alpha}: {c:.2}");
             }
         }
     }

@@ -10,6 +10,7 @@ import { VideoDrag } from "preview.slint";
 import { VideoEditsState } from "videoeditsstate.slint";
 import { SidebarDevice, SidebarFolder, SidebarSlot } from "types.slint";
 import { Scrollbar } from "scrollbar.slint";
+import { LogoSpin } from "logospin.slint";
 
 export struct SidebarPlaylist {
     name: string,
@@ -1036,9 +1037,8 @@ export component AppSidebar inherits Rectangle {
     // colour. A width with room for the mark only leaves the name out.
     property <bool> logo-shown: !root.rail;
     property <bool> name-shown: root.expanded-width >= 160px;
-    // Half turns of the name so far. The name reads the same upside down, so each click on Home's
-    // top turns it by another 180° and it never has to turn back.
-    out property <int> name-turns;
+    // Each click on Home's top turns the name by another 180°, on a spring (logospin.slint).
+    name-spin := LogoSpin { }
     logo-home := Rectangle {
         x: 10px + 52px;
         y: 12px;
@@ -1069,17 +1069,15 @@ export component AppSidebar inherits Rectangle {
             colorize: Theme.text;
             opacity: root.name-shown ? 1 : 0;
             animate opacity { duration: Theme.quick; easing: Ease.standard; }
-            // About its own centre (the default origin). It gathers speed, swings a little past
-            // the half turn and settles back, like a spring.
-            transform-rotation: root.name-turns * 180deg;
-            animate transform-rotation { duration: 560ms; easing: cubic-bezier(0.5, 0, 0.2, 1.35); }
+            // About its own centre (the default origin).
+            transform-rotation: name-spin.angle;
         }
         logo-ta := NavTouch {
             enabled: root.logo-shown;
             menu-enabled: false;
             activated => {
                 if root.home-at-top && root.name-shown {
-                    root.name-turns += 1;
+                    name-spin.spin();
                 } else {
                     root.nav(0);
                 }
