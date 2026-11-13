@@ -16,7 +16,7 @@ use core::ops::Range;
 use i_slint_core as corelib;
 use corelib::SharedString;
 use corelib::input::{InternalKeyEvent, KeyEvent, KeyEventType};
-use corelib::items::TextInput;
+use corelib::items::{InputType, TextInput};
 use corelib::platform::WindowEvent;
 use corelib::window::WindowInner;
 
@@ -25,11 +25,18 @@ use corelib::window::WindowInner;
 /// cursor at `cursor + end`, so `start` may be past `end` when the selection was made leftwards).
 /// None while a composition is already going on (its later updates, Backspace in it), without a
 /// selection, or when the focused item is not an editable `TextInput`.
+/// None too for a number or decimal field: the core refuses a commit that is not a valid number
+/// (an input method's kana or full-width digits), so the selection deleted at the start would be
+/// lost for nothing; there it stays until a commit the field accepts replaces it, as before.
 fn selection_replaced_by_composition(window: &corelib::api::Window) -> Option<Range<i32>> {
     let focus = WindowInner::from_pub(window).focus_item.borrow().upgrade()?;
     let input = focus.downcast::<TextInput>()?;
     let input = input.as_pin_ref();
-    if input.read_only() || !input.enabled() || !input.preedit_text().is_empty() {
+    if input.read_only()
+        || !input.enabled()
+        || !input.preedit_text().is_empty()
+        || matches!(input.input_type(), InputType::Number | InputType::Decimal)
+    {
         return None;
     }
     let text = input.text();
