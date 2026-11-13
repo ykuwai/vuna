@@ -2,10 +2,12 @@
 //! backend: a row of the list plays that song, the next row is a row lower; the mini player's
 //! picture brings the page back, its buttons play, pause and close.
 
+use i_slint_backend_testing::mock_elapsed_time;
 use slint::platform::{PointerEventButton, WindowEvent, update_timers_and_animations};
 use slint::{ComponentHandle, LogicalPosition, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 slint::slint! {
     import { PlayPage, MiniPlayer, PlayState } from "ui/playpage.slint";
@@ -15,9 +17,14 @@ slint::slint! {
     export component PageHarness inherits Window {
         width: 1280px;
         height: 800px;
-        PlayPage {
+        out property <bool> hovered: page.hovered;
+        callback stage-clicked();
+        page := PlayPage {
             width: 1280px;
             height: 800px;
+            video-clicked => {
+                root.stage-clicked();
+            }
         }
         MiniPlayer {
             x: 864px;
@@ -114,4 +121,69 @@ pub(crate) fn the_song_page_and_the_mini_player_call_the_app() {
     assert_eq!(expands.get(), 1, "a button is no click on the picture");
     click(&h, MINI.0 + 400.0 - 8.0 - 20.0, MINI.1 + 225.0 + 32.0);
     assert_eq!(closes.get(), 1, "the close button");
+}
+
+fn point(h: &PageHarness, x: f32, y: f32) {
+    h.window().dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(x, y),
+    });
+    update_timers_and_animations();
+}
+
+/// The pointer stays where it is for `ms` milliseconds.
+fn rest(ms: u64) {
+    for _ in 0..ms / 50 {
+        mock_elapsed_time(Duration::from_millis(50));
+        update_timers_and_animations();
+    }
+}
+
+/// Run from `lane_drag_tests`. The stage of a song has a video's bar: the pointer anywhere on it
+/// (the seek bar, a button, the clock) counts as on the controls, so the bar stays up however
+/// long the pointer rests there; a click on the stage asks the window (play/pause, with its
+/// flash).
+pub(crate) fn the_song_stage_keeps_its_bar_under_the_pointer() {
+    let h = PageHarness::new().unwrap();
+    let st = h.global::<PlayState>();
+    let bar = h.global::<MusicBar>();
+    st.set_page(2);
+    st.set_kind(1);
+    st.set_panel_closed(true);
+    st.set_mini(0);
+    bar.set_loaded(true);
+    bar.set_playing(true);
+    let t = "1:16 / 3:41";
+    bar.set_time_text(t.into());
+    bar.set_time_chars(ModelRc::new(VecModel::from(
+        t.chars()
+            .map(|c| SharedString::from(c.to_string()))
+            .collect::<Vec<_>>(),
+    )));
+    let clicks = Rc::new(Cell::new(0));
+    let c = clicks.clone();
+    h.on_stage_clicked(move || c.set(c.get() + 1));
+    h.show().unwrap();
+    update_timers_and_animations();
+    // The stage: 24 px in, 16 px down, 824 px wide (the page less its column), 16:9.
+    let (x0, y0, w) = (24.0, 16.0, 824.0);
+    let hgt = w * 9.0 / 16.0;
+    let seek_y = y0 + hgt - 69.0 + 11.0;
+    let plate_y = y0 + hgt - 12.0 - 20.0;
+    for (what, x, y) in [
+        ("the seek bar", x0 + 12.0 + (w - 24.0) * 0.5, seek_y),
+        ("the previous button", x0 + 12.0 + 22.0, plate_y),
+        ("the play button", x0 + 12.0 + 66.0, plate_y),
+        ("the full screen button", x0 + w - 12.0 - 28.0, plate_y),
+        ("the bar between its plates", x0 + w * 0.6, plate_y),
+    ] {
+        point(&h, x, y);
+        assert!(h.get_hovered(), "on {what}");
+        rest(5000);
+        assert!(h.get_hovered(), "still on {what} after a rest");
+    }
+    // The middle of the stage is the picture, not the controls.
+    point(&h, x0 + w / 2.0, y0 + 120.0);
+    assert!(!h.get_hovered(), "on the artwork");
+    click(&h, x0 + w / 2.0, y0 + 120.0);
+    assert_eq!(clicks.get(), 1, "a click on the stage");
 }

@@ -105,7 +105,7 @@ pub(crate) struct PlayPage {
     song_chip: usize,
     song_base: Option<(Vec<PathBuf>, String)>,
     /// The blurred cover behind a song's artwork, and what it was made from.
-    backdrop: Option<(PathBuf, slint::Image)>,
+    pub(super) backdrop: Option<(PathBuf, slint::Image)>,
     /// The header facts of the photo on show, the photo they were asked for, and what a worker
     /// read.
     exif: Option<(PathBuf, PhotoExif)>,
@@ -2192,6 +2192,7 @@ impl App {
                 self.sync();
                 return Ok(serde_json::json!({ "ok": true, "tag": tag.name, "count": tag.count }));
             }
+            "edit_song_tags" => return self.mcp_edit_song_tags(args),
             "back" | "forward" => {
                 if !self.showing_home {
                     return Err("a video tab is in front, not a page".into());

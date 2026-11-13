@@ -66,6 +66,8 @@ export { Features } from "features.slint";
 export { VideoView, VideoActions } from "videoview.slint";
 export { NowPlaying, LyricsCandidate } from "nowplaying.slint";
 export { MusicBar, MusicRow } from "musicbar.slint";
+export { SongTags } from "songtags.slint";
+import { SongTagsSheet } from "songtags.slint";
 export { PlayState, MemoLine, TagSuggest } from "playpage.slint";
 import { SavedFrame, SavedFrameNote } from "framesaved.slint";
 import { BlockArea } from "blocker.slint";
@@ -1820,6 +1822,10 @@ export component AppWindow inherits Window {
 
     // ---- the videos picked on a page, joined into one (結合) ----
     JoinSheet {
+    }
+
+    // ---- a song's tags (情報を編集) ----
+    SongTagsSheet {
     }
 
     // ---- keyboard shortcuts (?) ----

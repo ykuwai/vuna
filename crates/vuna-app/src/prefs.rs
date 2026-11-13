@@ -232,6 +232,11 @@ pub struct Prefs {
     /// Settings, Playback, "Online lyrics (LRCLIB)" switched off (it is on by default): a song
     /// without lyrics of its own is not looked up on lrclib.net, and nothing is sent there.
     pub online_lyrics_off: bool,
+    /// The size of the lyrics on the play page of a song (the lyrics tab's 小/中/大): -1 small,
+    /// 0 medium (the default), 1 large. Another value reads as medium.
+    pub lyrics_size: i8,
+    /// The play page of a song shows the lyrics large on its stage, the artwork at the left.
+    pub lyrics_big: bool,
     /// Settings, Automatic subtitles: the engine, `apple` or `whisper`. Empty, or one this build
     /// cannot run: Apple's where it runs, else Whisper.
     pub speech_engine: String,
@@ -756,6 +761,17 @@ mod tests {
         assert!(off.online_lyrics_off);
         let text = serde_json::to_string(&off).unwrap();
         assert!(parse(&text).online_lyrics_off);
+    }
+
+    #[test]
+    fn the_lyrics_are_medium_and_beside_the_artwork_until_changed() {
+        let p = Prefs::default();
+        assert_eq!((p.lyrics_size, p.lyrics_big), (0, false));
+        assert_eq!(parse(r#"{"theme":"dark"}"#).lyrics_size, 0);
+        let kept = parse(r#"{"lyrics_size":1,"lyrics_big":true}"#);
+        assert_eq!((kept.lyrics_size, kept.lyrics_big), (1, true));
+        let back = parse(&serde_json::to_string(&kept).unwrap());
+        assert_eq!((back.lyrics_size, back.lyrics_big), (1, true));
     }
 
     #[test]

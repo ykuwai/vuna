@@ -1,0 +1,252 @@
+// The sheet that edits a song's tags (情報を編集): its title, artist, album, album artist, track
+// number, year and genre, and a new cover picture. Rust (`app/song_tags.rs`) reads the file's
+// tags into it on a worker, and writes what the user saved into the file (a copy renamed over
+// it), then reads the song again so the Music page, the play page and search show the new names.
+
+import { Theme, KeyFocus } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { PillButton, PillKind } from "buttons.slint";
+import { ModalSheet } from "modal.slint";
+import { EditMenu } from "editmenu.slint";
+import { SmallHeading } from "pageparts.slint";
+
+export global SongTags {
+    in-out property <bool> open;
+    // 0 the file is being read, 1 ready, 2 being written, 3 it could not be written (`error`).
+    in property <int> state;
+    in property <string> error;
+    in property <string> file-name;
+    in-out property <string> title;
+    in-out property <string> artist;
+    in-out property <string> album;
+    in-out property <string> album-artist;
+    in-out property <string> track;
+    in-out property <string> year;
+    in-out property <string> genre;
+    // The cover the song has now, or the one chosen to replace it.
+    in property <image> cover;
+    in property <bool> has-cover;
+    // The name of the picture chosen to replace the cover ("" none).
+    in property <string> new-cover;
+    // What Rust says in the sheet and in the note after a save.
+    out property <string> saved: @tr("The song's info was saved");
+    out property <string> failed: @tr("The tags could not be written into the file.");
+    out property <string> not-read: @tr("The tags of this file could not be read.");
+    out property <string> bad-number: @tr("The track number and the year are whole numbers.");
+    out property <string> bad-picture: @tr("Choose a JPEG or PNG picture.");
+    out property <string> picture-kind: @tr("Pictures");
+    // "Edit info" on the play page of a song: the sheet opens for it.
+    callback start();
+    callback choose-cover();
+    callback save();
+    callback cancel();
+}
+
+// A labelled field. Enter saves, Esc closes the sheet; the player's keys never see the typing.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> text;
+    // Only digits are kept (the track number, the year).
+    in property <bool> number;
+    spacing: 4px;
+    SmallHeading {
+        text: root.label;
+    }
+    Rectangle {
+        height: 34px;
+        border-radius: Theme.radius-control;
+        background: Theme.well;
+        border-width: input.has-focus ? 2px : 0px;
+        border-color: Theme.accent-ink;
+        FocusScope {
+            x: 10px;
+            width: parent.width - 20px;
+            capture-key-pressed(e) => {
+                if e.text == Key.Return && SongTags.state == 1 {
+                    SongTags.save();
+                    return accept;
+                }
+                if e.text == Key.Escape {
+                    SongTags.cancel();
+                    return accept;
+                }
+                reject
+            }
+            input := TextInput {
+                text <=> root.text;
+                input-type: root.number ? InputType.number : InputType.text;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                vertical-alignment: center;
+                single-line: true;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.selection-text;
+                enabled: SongTags.state == 1 || SongTags.state == 3;
+            }
+            EditMenu {
+                cut => {
+                    input.cut();
+                }
+                copy => {
+                    input.copy();
+                }
+                paste => {
+                    input.paste();
+                }
+                select-all => {
+                    input.select-all();
+                }
+            }
+        }
+    }
+}
+
+export component SongTagsSheet inherits ModalSheet {
+    open: SongTags.open;
+    card-width: 560px;
+    card-margin: 48px;
+    content-height: body.preferred-height;
+    close => {
+        if SongTags.state != 2 {
+            SongTags.cancel();
+        }
+    }
+
+    body := VerticalLayout {
+        padding: 24px;
+        spacing: Theme.gap-l;
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: @tr("Edit info");
+                color: Theme.text;
+                font-size: Theme.font-title;
+                font-weight: 600;
+            }
+            Text {
+                text: SongTags.file-name;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                overflow: elide;
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-l;
+            // The cover, and a button to replace it.
+            VerticalLayout {
+                horizontal-stretch: 0;
+                spacing: Theme.gap-s;
+                alignment: start;
+                Rectangle {
+                    width: 120px;
+                    height: 120px;
+                    border-radius: Theme.radius-control;
+                    clip: true;
+                    background: Theme.well;
+                    if SongTags.has-cover: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: SongTags.cover;
+                        image-fit: cover;
+                    }
+                    if !SongTags.has-cover: Icon {
+                        source: Icons.music-note;
+                        size: 40px;
+                        colorize: Theme.text-faint;
+                    }
+                }
+                PillButton {
+                    width: 120px;
+                    text: @tr("Change cover…");
+                    pill-height: 30px;
+                    pad: 12px;
+                    font-size: Theme.font-label;
+                    enabled: SongTags.state == 1 || SongTags.state == 3;
+                    clicked => {
+                        SongTags.choose-cover();
+                    }
+                }
+                if SongTags.new-cover != "": Text {
+                    width: 120px;
+                    text: SongTags.new-cover;
+                    color: Theme.accent-ink;
+                    font-size: Theme.font-caption;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.gap-m;
+                Field {
+                    label: @tr("Title");
+                    text <=> SongTags.title;
+                }
+                Field {
+                    label: @tr("Artist");
+                    text <=> SongTags.artist;
+                }
+                Field {
+                    label: @tr("Album");
+                    text <=> SongTags.album;
+                }
+                Field {
+                    label: @tr("Album artist");
+                    text <=> SongTags.album-artist;
+                }
+                HorizontalLayout {
+                    spacing: Theme.gap-m;
+                    Field {
+                        horizontal-stretch: 1;
+                        label: @tr("Track no.");
+                        number: true;
+                        text <=> SongTags.track;
+                    }
+                    Field {
+                        horizontal-stretch: 1;
+                        label: @tr("Year");
+                        number: true;
+                        text <=> SongTags.year;
+                    }
+                    Field {
+                        horizontal-stretch: 2;
+                        label: @tr("Genre");
+                        text <=> SongTags.genre;
+                    }
+                }
+            }
+        }
+        Text {
+            text: SongTags.state == 0 ? @tr("Reading the file…")
+                : SongTags.state == 2 ? @tr("Writing the tags into the file…")
+                : SongTags.state == 3 ? SongTags.error
+                : @tr("The tags are written into the file itself. Favorites, tags and memos stay with the song.");
+            color: SongTags.state == 3 ? Theme.star-ink : Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.gap-m;
+            PillButton {
+                kind: PillKind.ghost;
+                text: @tr("Cancel");
+                pill-height: 34px;
+                pad: 28px;
+                enabled: SongTags.state != 2;
+                clicked => {
+                    SongTags.cancel();
+                }
+            }
+            PillButton {
+                kind: PillKind.filled;
+                text: @tr("Save");
+                pill-height: 34px;
+                pad: 32px;
+                enabled: SongTags.state == 1 || SongTags.state == 3;
+                clicked => {
+                    SongTags.save();
+                }
+            }
+        }
+    }
+}

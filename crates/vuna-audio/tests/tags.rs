@@ -215,3 +215,84 @@ fn what_is_not_audio_is_an_error() {
     assert!(tags::read(&text).is_err());
     assert!(tags::read(&tmp.path().join("missing.mp3")).is_err());
 }
+
+/// A copy of `testdata/audio/<name>` in `dir`, to be written to.
+fn copy_of(name: &str, dir: &Path) -> Option<PathBuf> {
+    let from = testdata(name)?;
+    let to = dir.join(name);
+    std::fs::copy(&from, &to).unwrap();
+    Some(to)
+}
+
+#[test]
+fn an_edit_sets_and_clears_fields_and_keeps_the_rest() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["tagged.mp3", "tagged.m4a", "tagged.flac"] {
+        let Some(path) = copy_of(name, tmp.path()) else {
+            return;
+        };
+        let before = tags::read(&path).unwrap();
+        let edit = tags::TagEdit {
+            title: Some("New Title 新".to_owned()),
+            artist: Some("New Artist".to_owned()),
+            album_artist: Some(String::new()),
+            track_no: Some(Some(7)),
+            year: Some(Some(1999)),
+            genre: Some("Ambient".to_owned()),
+            ..Default::default()
+        };
+        tags::write(&path, &edit).unwrap();
+        let after = tags::read(&path).unwrap();
+        assert_eq!(after.title.as_deref(), Some("New Title 新"), "{name}");
+        assert_eq!(after.artist.as_deref(), Some("New Artist"), "{name}");
+        assert_eq!(after.album_artist, None, "{name}");
+        assert_eq!(after.track_no, Some(7), "{name}");
+        assert_eq!(after.year, Some(1999), "{name}");
+        assert_eq!(after.genre.as_deref(), Some("Ambient"), "{name}");
+        // What was not edited stays: the album, the lyrics, the cover, the sound.
+        assert_eq!(after.album, before.album, "{name}");
+        assert_eq!(after.lyrics, before.lyrics, "{name}");
+        assert_eq!(after.cover, before.cover, "{name}");
+        assert!(near(after.duration, before.duration.unwrap()), "{name}");
+        // Nothing is left beside it.
+        let left: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains("vuna-tags"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+}
+
+#[test]
+fn an_edit_replaces_the_front_cover() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (Some(path), Some(m4a)) = (copy_of("tagged.mp3", tmp.path()), testdata("tagged.m4a"))
+    else {
+        return;
+    };
+    let png = tags::read(&m4a).unwrap().cover.expect("the m4a's cover");
+    let edit = tags::TagEdit {
+        cover: Some(png.clone()),
+        ..Default::default()
+    };
+    tags::write(&path, &edit).unwrap();
+    let cover = tags::read(&path).unwrap().cover.expect("a cover");
+    assert_eq!(cover.mime, "image/png");
+    assert_eq!(cover.data, png.data);
+}
+
+#[test]
+fn a_file_that_cannot_be_written_is_left_as_it_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    let text = tmp.path().join("notes.mp3");
+    std::fs::write(&text, b"this is not an mp3 at all").unwrap();
+    let edit = tags::TagEdit {
+        title: Some("x".to_owned()),
+        ..Default::default()
+    };
+    assert!(tags::write(&text, &edit).is_err());
+    assert_eq!(std::fs::read(&text).unwrap(), b"this is not an mp3 at all");
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+}

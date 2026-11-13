@@ -208,4 +208,6 @@ fn drags_on_the_boxes_and_bars() {
     crate::tab_focus_tests::the_music_page_walks_its_songs();
     crate::lyrics_tests::the_line_being_sung_is_kept_in_view();
     crate::play_page_tests::the_song_page_and_the_mini_player_call_the_app();
+    crate::play_page_tests::the_song_stage_keeps_its_bar_under_the_pointer();
+    crate::lyrics_tests::a_scrolled_view_goes_back_to_the_line_being_sung();
 }

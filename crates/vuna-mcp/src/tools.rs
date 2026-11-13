@@ -8,7 +8,7 @@ mod json;
 use crate::Host;
 use args::{
     AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
-    EditOpenArgs, EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditSplitArgs,
+    EditOpenArgs, EditSongTagsArgs, EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditSplitArgs,
     EditTransitionArgs, FileArgs, MakeSubtitlesArgs, MiniArgs, MusicSearchArgs, MuteArgs, NavArgs,
     OpenArgs, PlayPageOpenArgs, SearchArgs, SeekArgs, SetMemoArgs, SpeedArgs, SubtitleArgs,
     TabArgs, TagPageArgs, TaggedFilesArgs, TagsArgs, VolumeArgs,
@@ -36,12 +36,14 @@ audiobooks (search_music; a song plays in vuna's music player, listed by get_sta
 browse tab: play_page_open, navigate_back, mini_player_toggle), and the video editor \
 (`edit_*`: cut and keep parts, fix the sound, hide parts of the picture, export a new file; \
 start with edit_open and edit_status), and subtitles made from what is said in a video \
-(make_subtitles, on this computer). Each window can hold several \
+(make_subtitles, on this computer), and the tags of a song written into its file \
+(edit_song_tags). Each window can hold several \
 tabs (one video per tab); every tool acts on the active tab unless you pass `tab` (tab ids come \
 from get_status). Call get_status first to see what is open. Times accept `12:34`, `1:02:03`, \
 `90` or `90s` (seconds), `+30s` / `-10` (relative to the current position) and `50%` (of the \
-duration). Files cannot be deleted or moved through this server; editing never changes the \
-video file, an export writes a new one next to it.";
+duration). Files cannot be deleted or moved through this server; the video editor never changes \
+the video file, an export writes a new one next to it. Only edit_song_tags changes a file: the \
+tags of a song.";
 
 /// The speed range the player really plays at. `Player::apply` clamps `SetSpeed` to the same
 /// bounds (vuna-player, `PlayerCommand::SetSpeed`); keep them in step, or a request the schema
@@ -448,6 +450,49 @@ impl VunaServer {
         reply(async {
             let body = json!({ "tag": args.tag });
             self.host_call(move |host| host.play_page("tag", body))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Change the tags of a song (an audio file) in the file itself: title, \
+        artist, album, album artist, track number, year, genre, and the front cover from a JPEG \
+        or PNG file. Omitted fields stay as they are; \"\" takes a field away. The file is \
+        replaced whole (written beside it, then renamed), the rest of its tags (lyrics, other \
+        fields) and its sound stay, and what the user attached to the song (favorite, \
+        playlists, memo, tags, position) goes with it. The Music page, search and the play page \
+        show the new names at once. Answers with the tags as the file now says them.",
+        annotations(
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_song_tags(
+        &self,
+        Parameters(args): Parameters<EditSongTagsArgs>,
+    ) -> CallToolResult {
+        reply(async {
+            if args.path.trim().is_empty() {
+                return Err("path must not be empty".to_owned());
+            }
+            let mut body = json!({ "path": args.path });
+            for (key, value) in [
+                ("title", args.title.map(Value::from)),
+                ("artist", args.artist.map(Value::from)),
+                ("album", args.album.map(Value::from)),
+                ("album_artist", args.album_artist.map(Value::from)),
+                ("track", args.track),
+                ("year", args.year),
+                ("genre", args.genre.map(Value::from)),
+                ("cover", args.cover.map(Value::from)),
+            ] {
+                if let Some(value) = value {
+                    body[key] = value;
+                }
+            }
+            self.host_call(move |host| host.play_page("edit_song_tags", body))
                 .await?
         })
         .await
