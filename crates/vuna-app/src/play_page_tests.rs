@@ -19,14 +19,15 @@ slint::slint! {
             width: 1280px;
             height: 800px;
         }
+        // Over the player's side, away from the column's list.
         MiniPlayer {
-            x: 864px;
+            x: 20px;
             y: 495px;
         }
     }
 }
 
-const MINI: (f32, f32) = (864.0, 495.0);
+const MINI: (f32, f32) = (20.0, 495.0);
 
 fn click(h: &PageHarness, x: f32, y: f32) {
     let position = LogicalPosition::new(x, y);
@@ -57,7 +58,8 @@ pub(crate) fn the_song_page_and_the_mini_player_call_the_app() {
     st.set_page(2);
     st.set_kind(1);
     st.set_title("Carry the Light".into());
-    // The lyrics panel is closed: the list comes under the Up next card and the chips.
+    // The lyrics panel is folded to its header: the list comes under it, the Up next card and
+    // the chips.
     st.set_panel_closed(true);
     bar.set_loaded(true);
     bar.set_playing(true);

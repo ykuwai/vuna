@@ -75,8 +75,12 @@ pub struct Tab {
     pub bookmarks: Vec<Bookmark>,
     /// The scenes the user marked as favorites: a list apart from the chapters.
     pub favorite_scenes: Vec<FavoriteScene>,
-    /// The first position save of a viewing counts it as a new play.
+    /// This viewing was counted as a play (`vuna_core::watched::play_counts`), once.
     pub session_started: bool,
+    /// Seconds of this viewing actually played (wall time while playing, not seeks), and when
+    /// that was last added to.
+    pub played: f64,
+    pub played_tick: Option<Instant>,
     pub last_saved: Instant,
     pub saved_while_paused: bool,
     /// Title and duration have been written to the library for this file.
@@ -295,6 +299,8 @@ impl Tab {
             bookmarks: Vec::new(),
             favorite_scenes: Vec::new(),
             session_started: false,
+            played: 0.0,
+            played_tick: None,
             last_saved: Instant::now(),
             saved_while_paused: false,
             details_recorded: false,
@@ -688,6 +694,8 @@ impl Tab {
         self.bookmarks.clear();
         self.favorite_scenes.clear();
         self.session_started = false;
+        self.played = 0.0;
+        self.played_tick = None;
         self.saved_while_paused = false;
         self.details_recorded = false;
         self.in_history = false;
