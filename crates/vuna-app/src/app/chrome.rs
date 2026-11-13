@@ -141,6 +141,15 @@ impl App {
         self.show_flash_for(kind, icon, text, 450);
     }
 
+    /// The bezel of a state the user reads rather than glances at ("Subtitles on"): the circle
+    /// goes as quickly as ever, the words stay [`SOFT_NOTE_MS`] and come and go softly, as the
+    /// toast of a note does.
+    pub fn flash_soft(&self, icon: Image, text: impl Into<SharedString>) {
+        if self.allow(Feedback::Bezel) {
+            self.put_flash(icon, text.into(), SOFT_NOTE_MS, true);
+        }
+    }
+
     /// A note the user asked for that stays `ms` milliseconds before it fades.
     pub fn note_requested_for(&self, text: impl Into<SharedString>, ms: i64) {
         self.show_flash_for(Feedback::Requested, Image::default(), text, ms);
@@ -150,10 +159,15 @@ impl App {
         if !self.allow(kind) {
             return;
         }
+        self.put_flash(icon, text.into(), ms, false);
+    }
+
+    fn put_flash(&self, icon: Image, text: SharedString, ms: i64, soft: bool) {
         let ui = self.ui();
+        ui.set_bezel_soft(soft);
         ui.set_bezel_hold(ms);
         ui.set_bezel_icon(icon);
-        ui.set_bezel_text(text.into());
+        ui.set_bezel_text(text);
         ui.set_bezel_seq(ui.get_bezel_seq().wrapping_add(1));
     }
 
@@ -327,6 +341,8 @@ impl App {
 
 /// How far (logical pixels) the pointer must travel from where it last counted as moving.
 const POINTER_SLOP: f32 = 3.0;
+/// How long the words of a soft flash stay (`App::flash_soft`): a little longer than YouTube's.
+const SOFT_NOTE_MS: i64 = 1800;
 
 fn moved_past_slop(anchor: Option<(f32, f32)>, at: (f32, f32)) -> bool {
     match anchor {

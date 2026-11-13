@@ -7,20 +7,27 @@
 // goes out through `VideoActions` (Rust, `window/videoactions.rs`).
 
 import { KeyFocus } from "theme.slint";
+import { MarkEdit } from "markedit.slint";
+import { PipState } from "pip.slint";
 import { ControlBar } from "controlbar.slint";
-import { SettingsMenu, MenuItem } from "settings.slint";
+import { SettingsMenu, MenuItem, SpeechFlyout } from "settings.slint";
 import { Segment } from "seekbar.slint";
 import { PanelItem } from "panelrow.slint";
 import { VideoFailureCard } from "videofailure.slint";
 import { AmbientGlow } from "ambient.slint";
 import { CastCard, CastState } from "cast.slint";
 import { TabState } from "tabstop.slint";
+import { VideoZoomPill } from "zoompill.slint";
 
 export global VideoView {
     // The video of a page layer is being played (its picture is drawn once mpv has one).
     in property <bool> live;
     // The picture is zoomed in (the wheel, see `App::video_wheel`): a drag moves it.
     in-out property <bool> zoomed;
+    // The zoom the wheel or a pinch just set ("150%"); `zoom-seq` goes up with each change the
+    // user made, which says it for a moment over the picture.
+    in property <string> zoom-text;
+    in property <int> zoom-seq;
     // mpv has a picture of it: the poster is put away.
     in property <bool> has-frame;
     // The picture of the page layer's video. A tab's picture is the window's `video-frame`.
@@ -58,6 +65,10 @@ export global VideoView {
     // The gear menu.
     in-out property <bool> settings-open;
     in-out property <int> settings-page;
+    // The press of the pointer (`MarkEdit.press-gen`) that put the menu away by landing outside
+    // it: the click it ends in only did that (it neither pauses the video nor opens the menu
+    // again on the gear).
+    in-out property <int> dismissed-press: -1;
     in property <string> speed-value;
     in property <string> audio-value;
     in property <string> subtitle-value;
@@ -93,6 +104,9 @@ export global VideoActions {
     // a zoomed picture (how far, the room).
     callback wheel(float, length, length, length, length);
     callback pan(length, length, length, length);
+    // A pinch over the picture: how much larger since the last report, at the point (x, y) of a
+    // room of (w, h).
+    callback pinch(float, length, length, length, length);
     callback previous;
     callback next;
     callback toggle-mute;
@@ -214,6 +228,8 @@ export component VideoControls inherits Rectangle {
     in property <bool> editing;
     // The bar of the play page (see `ControlBar.on-page`).
     in property <bool> on-page;
+    // How far down the picture starts (the window's title bar is over the top of a video tab).
+    in property <length> top-inset;
     out property <bool> hovered: bar.hovered;
     out property <bool> scrubbing: bar.scrubbing;
     out property <float> bar-opacity: bar.opacity;
@@ -223,6 +239,41 @@ export component VideoControls inherits Rectangle {
     callback toggle-list(int);
     callback open-list(int);
     callback stop-slideshow;
+
+    // A press anywhere outside the gear menu puts it away (the window reports every press,
+    // `MarkEdit.press-*`). Only the copy of the controls on screen looks (`active`): the others'
+    // menus are elsewhere, or nowhere.
+    property <int> presses: MarkEdit.press-gen;
+    changed presses => {
+        if VideoView.settings-open && root.active {
+            let at = menu.absolute-position;
+            let fly = speech-flyout.absolute-position;
+            let in-fly = speech-flyout.visible && MarkEdit.press-x >= fly.x && MarkEdit.press-x <= fly.x + speech-flyout.width && MarkEdit.press-y >= fly.y && MarkEdit.press-y <= fly.y + speech-flyout.height;
+            if !in-fly && (MarkEdit.press-x < at.x || MarkEdit.press-x > at.x + menu.width || MarkEdit.press-y < at.y || MarkEdit.press-y > at.y + menu.height) {
+                VideoView.dismissed-press = MarkEdit.press-gen;
+                VideoView.settings-open = false;
+            }
+        }
+    }
+    // The menu goes when what it is about goes, or the video is not where it was: the controls
+    // are put away, another video or page comes (`active`).
+    changed active => {
+        if !self.active && VideoView.settings-open {
+            VideoView.settings-open = false;
+        }
+    }
+    // Full screen, and the small window of picture in picture, put it away too.
+    changed fullscreen => {
+        if self.active {
+            VideoView.settings-open = false;
+        }
+    }
+    property <bool> pip: PipState.active;
+    changed pip => {
+        if self.active {
+            VideoView.settings-open = false;
+        }
+    }
 
     // The bar goes away (a photo came up) with the keyboard on one of its buttons.
     changed bar-visible => {
@@ -272,6 +323,7 @@ export component VideoControls inherits Rectangle {
         panel-tab: root.panel-tab;
         settings-open <=> VideoView.settings-open;
         settings-page <=> VideoView.settings-page;
+        settings-just-closed: VideoView.dismissed-press == MarkEdit.press-gen;
         video-clicked => {
             root.video-clicked();
         }
@@ -339,6 +391,14 @@ export component VideoControls inherits Rectangle {
             VideoActions.chapter-menu(p, x, y);
         }
     }
+    // The zoom the wheel or a pinch set, near the top of the picture.
+    VideoZoomPill {
+        x: (parent.width - self.width) / 2;
+        y: root.top-inset + 28px;
+        text: VideoView.zoom-text;
+        seq: VideoView.zoom-seq;
+        live: root.active;
+    }
     // The gear menu (speed, audio, subtitles, loop), over the bar.
     menu := SettingsMenu {
         x: parent.width - self.width - 12px;
@@ -370,5 +430,13 @@ export component VideoControls inherits Rectangle {
                 KeyFocus.focus();
             }
         }
+    }
+    // The choices of "Make subtitles", at the left of the menu beside its row (the menu is at
+    // the right end of the picture), or under the menu's left edge when there is no room.
+    speech-flyout := SpeechFlyout {
+        x: max(4px, menu.x - self.width - 6px);
+        y: min(menu.y + menu.speech-row-y - 8px, parent.height - self.height - 8px);
+        menu-open: menu.open && menu.page == 0;
+        row-hovered: menu.speech-hovered;
     }
 }

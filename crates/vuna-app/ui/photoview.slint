@@ -31,6 +31,7 @@ import { VideoFailureCard } from "videofailure.slint";
 import { BlockArea } from "blocker.slint";
 import { PipState } from "pip.slint";
 import { TabState } from "tabstop.slint";
+import { ZoomPill } from "zoompill.slint";
 
 export global PhotoState {
     // A photo tab is in front. Set together with `has-media`, so no frame has a video's
@@ -214,6 +215,9 @@ export component PhotoView inherits Rectangle {
     in property <bool> on-page;
     // The viewer that is on screen reports its size (the tab's and the overlay's differ).
     in property <bool> live: true;
+    // It is drawn now (its host is visible): only then may its video's gear menu open, and a
+    // press outside that menu put it away. The mini player's never shows one.
+    in property <bool> shown: true;
     // The picture's scale about the middle of the viewer (the overlay grows it while fading in).
     in property <float> pic-scale: 1;
     // The pointer is over the arrows or the bar (it keeps them up).
@@ -425,7 +429,13 @@ export component PhotoView inherits Rectangle {
             self.last-scale = 1;
         }
         updated => {
-            PhotoState.pinch(self.scale / self.last-scale, self.center.x, self.center.y);
+            if PhotoState.video {
+                if VideoView.live {
+                    VideoActions.pinch(self.scale / self.last-scale, self.center.x, self.center.y, self.width, self.height);
+                }
+            } else {
+                PhotoState.pinch(self.scale / self.last-scale, self.center.x, self.center.y);
+            }
             self.last-scale = self.scale;
         }
         ta := TouchArea {
@@ -517,8 +527,9 @@ export component PhotoView inherits Rectangle {
             }
             clicked => {
                 KeyFocus.focus();
-                // A click outside an open menu only puts it away (the video tab's behavior).
-                if VideoView.settings-open {
+                // A click outside an open menu only puts it away (the video tab's behavior); its
+                // press may have done that already.
+                if VideoView.settings-open || VideoView.dismissed-press == MarkEdit.press-gen {
                     VideoView.settings-open = false;
                     return;
                 }
@@ -678,24 +689,12 @@ export component PhotoView inherits Rectangle {
         }
     }
 
-    // ---- the zoom, said for a moment ----
-    Rectangle {
+    // ---- the zoom, said for a moment (a video's is said by its controls) ----
+    ZoomPill {
         x: (parent.width - self.width) / 2;
         y: 28px;
-        width: flash-text.preferred-width + 28px;
-        height: 34px;
-        border-radius: self.height / 2;
-        background: Theme.over-bezel;
-        opacity: PhotoState.flash-visible ? 1 : 0;
-        animate opacity { duration: PhotoState.flash-visible ? Theme.quick : Theme.fade; easing: Ease.standard; }
-        flash-text := Text {
-            text: PhotoState.flash-text;
-            color: Theme.over-fg;
-            font-size: Theme.font-label;
-            font-weight: 600;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
+        text: PhotoState.flash-text;
+        on: PhotoState.flash-visible && !PhotoState.video;
     }
 
     // ---- the edge zones: a soft chevron where a click would go to the other photo ----
@@ -955,8 +954,9 @@ export component PhotoView inherits Rectangle {
             Rectangle {
                 horizontal-stretch: 1;
             }
-            // The two views: the whole picture, and the window filled. The one in use is lit; a zoom
-            // in between lights none and says its percentage.
+            // The two views, the whole picture and the window filled, on one button that shows
+            // the view a click goes to (as YouTube's full screen button does). A zoom in between
+            // says its percentage beside it and goes back to the whole picture.
             if root.width >= 500px: Rectangle {
                 horizontal-stretch: 0;
                 preferred-width: views.preferred-width + 8px;
@@ -975,25 +975,14 @@ export component PhotoView inherits Rectangle {
                         vertical-alignment: center;
                     }
                     IconButton {
+                        property <bool> to-fill: PhotoState.mode == 0;
                         focusable: true;
-                        icon: Icons.view-fit;
+                        icon: self.to-fill ? Icons.view-fill : Icons.view-fit;
                         icon-size: 26px;
-                        label: @tr("Show the whole photo");
-                        key: KeyHints.photo-fit;
-                        active: PhotoState.mode == 0;
+                        label: self.to-fill ? @tr("Fill the window") : @tr("Show the whole photo");
+                        key: self.to-fill ? KeyHints.photo-fill : KeyHints.photo-fit;
                         clicked => {
-                            PhotoState.set-mode(0);
-                        }
-                    }
-                    IconButton {
-                        focusable: true;
-                        icon: Icons.view-fill;
-                        icon-size: 26px;
-                        label: @tr("Fill the window");
-                        key: KeyHints.photo-fill;
-                        active: PhotoState.mode == 1;
-                        clicked => {
-                            PhotoState.set-mode(1);
+                            PhotoState.set-mode(self.to-fill ? 1 : 0);
                         }
                     }
                 }
@@ -1039,7 +1028,7 @@ export component PhotoView inherits Rectangle {
         y: 0;
         width: parent.width;
         height: parent.height;
-        active: PhotoState.video;
+        active: PhotoState.video && root.live && root.shown;
         bar-visible: PhotoState.video && (root.chrome || self.bar-opacity > 0 || TabState.player-keys);
         controls-visible: root.chrome;
         // The step goes to the next item of the sequence, a photo or a video.
@@ -1152,6 +1141,7 @@ export component PhotoViewer inherits Rectangle {
         fullscreen: root.fullscreen;
         overlay-mode: root.overlay-mode;
         live: root.live;
+        shown: root.visible && !root.ghosting;
         pic-scale: 0.98 + 0.02 * root.appear;
     }
     // The list beside the picture is the panel a video tab has: what comes next (the viewer's list,

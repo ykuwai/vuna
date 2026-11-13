@@ -10,12 +10,13 @@
 //! whenever the video opens.
 
 use super::*;
-use crate::{SpeechModelRow, SpeechState};
+use crate::{SpeechChoice, SpeechModelRow, SpeechState};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use vuna_speech::CancelFlag;
 use vuna_speech::apple::{self, Support};
 use vuna_speech::catalog::{self, Model};
+use vuna_speech::export::{self as subs_export, Format};
 use vuna_speech::output::Ledger;
 use vuna_speech::{Engine, Error as SpeechError, Outcome, Progress, Request, Stage};
 
@@ -102,6 +103,167 @@ pub(super) struct Speech {
     sheet_for: Option<(TabId, PathBuf)>,
     /// The cached subtitles were added to these players' videos.
     restored: HashMap<TabId, PathBuf>,
+    /// The files made for the video in front, read from the ledger for that video and list
+    /// generation.
+    made: Option<(PathBuf, u64, Vec<PathBuf>)>,
+    /// What the gear menu's choices of "Make subtitles" stand for, in their order.
+    choices: Vec<Choice>,
+    /// How the last "Export subtitles" ended, put here by the dialog's thread.
+    exported: Arc<Mutex<Option<Result<PathBuf, ExportFailure>>>>,
+}
+
+/// An engine or a model to make subtitles with (`SpeechState.choices`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Choice {
+    Apple,
+    Whisper(&'static str),
+}
+
+/// A subtitle track to export, owned (it goes to the dialog's thread).
+#[derive(Clone, Debug, PartialEq)]
+enum Source {
+    File(PathBuf),
+    Stream {
+        video: PathBuf,
+        index: i64,
+        codec: Option<String>,
+    },
+}
+
+impl Source {
+    fn track(&self) -> subs_export::Track<'_> {
+        match self {
+            Source::File(p) => subs_export::Track::File(p),
+            Source::Stream {
+                video,
+                index,
+                codec,
+            } => subs_export::Track::Stream {
+                video,
+                index: *index,
+                codec: codec.as_deref(),
+            },
+        }
+    }
+
+    /// Subtitles drawn as pictures, which have no text.
+    fn is_picture(&self) -> bool {
+        match self {
+            Source::Stream { codec, .. } => {
+                codec.as_deref().is_some_and(subs_export::is_picture_codec)
+            }
+            Source::File(_) => false,
+        }
+    }
+}
+
+/// Why an export made no file.
+#[derive(Clone, Debug, PartialEq)]
+enum ExportFailure {
+    Picture,
+    Other(String),
+}
+
+/// The subtitle track of a player to export: the one shown, else one vuna made (`made`), else
+/// the first; a made file that is not loaded when there is none.
+fn export_source(st: &PlayerState, video: &Path, made: &[PathBuf]) -> Option<Source> {
+    let tracks: Vec<&vuna_core::Track> = st.tracks_of(vuna_core::TrackKind::Subtitle).collect();
+    let of = |t: &vuna_core::Track| -> Option<Source> {
+        match (&t.file, t.ff_index) {
+            (Some(f), _) if t.external => Some(Source::File(PathBuf::from(f))),
+            (_, Some(index)) if !t.external => Some(Source::Stream {
+                video: video.to_path_buf(),
+                index,
+                codec: t.codec.clone(),
+            }),
+            _ => None,
+        }
+    };
+    let is_made = |t: &&&vuna_core::Track| {
+        t.file
+            .as_deref()
+            .is_some_and(|f| made.iter().any(|m| m == Path::new(f)))
+    };
+    tracks
+        .iter()
+        .find(|t| t.selected)
+        .or_else(|| tracks.iter().find(is_made))
+        .or_else(|| tracks.first())
+        .and_then(|t| of(t))
+        .or_else(|| made.last().cloned().map(Source::File))
+}
+
+/// The subtitles of a video that is not open: a file vuna made for it, else a subtitle file
+/// beside it named after it (`movie.srt`, `movie.en.vtt`), else its first subtitle stream.
+fn closed_source(video: &Path, made: &[PathBuf]) -> Source {
+    if let Some(m) = made.last() {
+        return Source::File(m.clone());
+    }
+    let stem = video.file_stem().map(|s| s.to_string_lossy().into_owned());
+    if let (Some(dir), Some(stem)) = (video.parent(), stem) {
+        let prefix = format!("{stem}.");
+        let mut beside: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let named = p
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with(&prefix));
+                let ext = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_lowercase);
+                named && ext.is_some_and(|e| matches!(e.as_str(), "srt" | "vtt" | "ass" | "ssa"))
+            })
+            .collect();
+        beside.sort();
+        if let Some(p) = beside.into_iter().next() {
+            return Source::File(p);
+        }
+    }
+    Source::File(video.to_path_buf())
+}
+
+/// Reads `source` and writes it to `dest` as `format` (or as the format `dest`'s extension
+/// names). Returns how many cues were written. Runs off the UI thread: ffmpeg may read a whole
+/// film for a track inside it.
+fn export_to(source: &Source, dest: &Path, format: Format) -> Result<usize, ExportFailure> {
+    if source.is_picture() {
+        return Err(ExportFailure::Picture);
+    }
+    let needs_ffmpeg = !matches!(
+        source,
+        Source::File(p) if matches!(Format::of_path(p), Some(Format::Srt | Format::Vtt))
+    );
+    let ffmpeg = if needs_ffmpeg {
+        vuna_speech::Ffmpeg::locate(ffmpeg_setting().as_deref())
+            .ok()
+            .map(|f| f.ffmpeg)
+    } else {
+        None
+    };
+    let cues = subs_export::read_track(&source.track(), ffmpeg.as_deref(), &CancelFlag::new())
+        .map_err(|e| match e {
+            subs_export::ReadError::Picture => ExportFailure::Picture,
+            other => ExportFailure::Other(other.to_string()),
+        })?;
+    let format = Format::of_path(dest).unwrap_or(format);
+    let text = subs_export::write(&cues, format);
+    // Read whole before it is written: the place may be the file it was read from.
+    let tmp = dest.with_file_name(format!(
+        ".{}.vuna-{}",
+        dest.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id()
+    ));
+    std::fs::write(&tmp, text)
+        .and_then(|()| std::fs::rename(&tmp, dest))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            ExportFailure::Other(e.to_string())
+        })?;
+    Ok(cues.len())
 }
 
 /// The engine in use.
@@ -273,9 +435,86 @@ impl App {
         matches!(l.as_str(), "ja" | "en").then_some(l)
     }
 
-    /// "Make subtitles" (the gear menu, the palette): for the video in front. The first time,
-    /// or when the model chosen still has to be downloaded, the sheet asks; else the run starts.
+    /// "Make subtitles" (the gear menu, the palette, the subtitles button): for the video in
+    /// front. Subtitles made for it already are shown instead (making them again is
+    /// [`App::speech_make_with`]).
     pub fn speech_make(&mut self) {
+        let made = self.speech_made_files();
+        if let Some(file) = made.last() {
+            self.ui()
+                .global::<crate::VideoView>()
+                .set_settings_open(false);
+            self.speech_show_made(file);
+            return;
+        }
+        self.speech_make_new();
+    }
+
+    /// The subtitles vuna made for the video in front are shown: their track is chosen (added
+    /// first when it is not loaded) and the subtitles turned on.
+    fn speech_show_made(&mut self, file: &Path) {
+        let Some(tab) = self.front_video_mut() else {
+            return;
+        };
+        let id = tab
+            .state
+            .tracks_of(vuna_core::TrackKind::Subtitle)
+            .find(|t| t.file.as_deref().is_some_and(|f| Path::new(f) == file))
+            .map(|t| t.id);
+        match id {
+            Some(id) => tab.apply(PlayerCommand::SetSubtitle(vuna_core::TrackSelection::Id(
+                id,
+            ))),
+            None => tab.add_subtitle_in(file, language_of(file).as_deref()),
+        }
+        tab.apply(PlayerCommand::SetSubtitleVisible(true));
+        self.poke();
+    }
+
+    /// The gear menu's choices of "Make subtitles": makes them (again) with choice `index`
+    /// (an engine, or a downloaded Whisper model), which is the one used from now on.
+    pub fn speech_make_with(&mut self, index: i32) {
+        let Some(choice) = usize::try_from(index)
+            .ok()
+            .and_then(|i| self.speech.choices.get(i).copied())
+        else {
+            return;
+        };
+        crate::prefs::update(&self.prefs, |p| match choice {
+            Choice::Apple => p.speech_engine = "apple".into(),
+            Choice::Whisper(id) => {
+                p.speech_engine = "whisper".into();
+                p.speech_model = id.into();
+            }
+        });
+        changed();
+        self.speech_publish(true);
+        self.speech_make_new();
+    }
+
+    /// The files vuna made for the video in front that are still there, newest last (read once
+    /// for each video and list generation).
+    fn speech_made_files(&mut self) -> Vec<PathBuf> {
+        let Some(path) = self.front_video().and_then(|t| t.path.clone()) else {
+            return Vec::new();
+        };
+        let generation = GENERATION.load(Ordering::Acquire);
+        if let Some((p, g, files)) = &self.speech.made
+            && *p == path
+            && *g == generation
+        {
+            return files.clone();
+        }
+        let files = data_dir()
+            .map(|d| Ledger::load(&d).made_for(&path))
+            .unwrap_or_default();
+        self.speech.made = Some((path, generation, files.clone()));
+        files
+    }
+
+    /// Makes subtitles for the video in front. The first time, or when the model chosen still
+    /// has to be downloaded, the sheet asks; else the run starts.
+    fn speech_make_new(&mut self) {
         let _ = support();
         let ui = self.ui();
         let state = ui.global::<SpeechState>();
@@ -533,6 +772,7 @@ impl App {
     /// changed, and the cached subtitles of videos that just opened.
     pub(super) fn speech_sync(&mut self) {
         self.speech_take_result();
+        self.speech_take_export();
         self.speech_take_download();
         let generation = GENERATION.load(Ordering::Acquire);
         let rows = generation != self.speech.published
@@ -602,6 +842,11 @@ impl App {
                 SharedString::new()
             });
             view::set_rows(s.get_models(), list, |m| s.set_models(m));
+            self.speech_publish_choices(&s, kind, model, dir.as_deref());
+        }
+        let made = !self.speech_made_files().is_empty();
+        if s.get_made_here() != made {
+            s.set_made_here(made);
         }
 
         let front = self.front_video().and_then(|t| t.path.clone());
@@ -617,6 +862,210 @@ impl App {
         } else {
             s.set_busy_here(false);
         }
+    }
+
+    /// The gear menu's choices of "Make subtitles": Apple's engine when it is there, and the
+    /// Whisper models that are downloaded (and the one chosen, which a run would download).
+    fn speech_publish_choices(
+        &mut self,
+        s: &SpeechState<'_>,
+        kind: Kind,
+        model: &'static Model,
+        dir: Option<&Path>,
+    ) {
+        let mut choices = Vec::new();
+        if support().is_some() {
+            choices.push(Choice::Apple);
+        }
+        if vuna_speech::WHISPER {
+            for m in catalog::MODELS {
+                if m.id == model.id || dir.is_some_and(|d| m.is_downloaded(d)) {
+                    choices.push(Choice::Whisper(m.id));
+                }
+            }
+        }
+        let rows: Vec<SpeechChoice> = choices
+            .iter()
+            .map(|c| match c {
+                Choice::Apple => SpeechChoice {
+                    label: s.get_apple_choice(),
+                    selected: kind == Kind::Apple,
+                },
+                Choice::Whisper(id) => {
+                    let m = catalog::model(id).expect("listed from the catalogue");
+                    let size = crate::dupes::text::format_size(m.size);
+                    SpeechChoice {
+                        label: format!(
+                            "{} · {} ({size})",
+                            s.get_whisper_choice(),
+                            s.invoke_family_name(m.family.code())
+                        )
+                        .into(),
+                        selected: kind == Kind::Whisper && m.id == model.id,
+                    }
+                }
+            })
+            .collect();
+        self.speech.choices = choices;
+        view::set_rows(s.get_choices(), rows, |m| s.set_choices(m));
+    }
+
+    /// "Export subtitles" in the gear menu: the subtitles shown (or the ones vuna made, or the
+    /// first track) of the video in front, written where the user says in a save dialog, in
+    /// format `format` (0 SubRip, 1 WebVTT, 2 text) unless the name given ends otherwise. The
+    /// dialog offers the video's name with the format's extension, next to the video.
+    pub fn speech_export(&mut self, format: i32) {
+        let ui = self.ui();
+        let video = ui.global::<crate::VideoView>();
+        video.set_settings_open(false);
+        video.set_settings_page(0);
+        let state = ui.global::<SpeechState>();
+        let made = self.speech_made_files();
+        let Some(tab) = self.front_video() else {
+            return;
+        };
+        let Some(path) = tab.path.clone() else {
+            return;
+        };
+        let Some(source) = export_source(&tab.state, &path, &made) else {
+            self.note_requested(state.get_export_none_note());
+            return;
+        };
+        if source.is_picture() {
+            self.note_requested(state.get_export_picture_note());
+            return;
+        }
+        let format = Format::ALL[usize::try_from(format).unwrap_or(0).min(2)];
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_file_name(subs_export::default_name(&path, format))
+            .add_filter(format.extension(), &[format.extension()]);
+        for other in Format::ALL.into_iter().filter(|f| *f != format) {
+            dialog = dialog.add_filter(other.extension(), &[other.extension()]);
+        }
+        if let Some(dir) = path.parent() {
+            dialog = dialog.set_directory(dir);
+        }
+        let slot = self.speech.exported.clone();
+        self.pick(
+            dialog,
+            rfd::AsyncFileDialog::save_file,
+            move |file: rfd::FileHandle| {
+                let dest = file.path().to_path_buf();
+                // Never over the video itself.
+                let result = if dest == path {
+                    Err(ExportFailure::Other("the video itself was chosen".into()))
+                } else {
+                    export_to(&source, &dest, format).map(|_| dest)
+                };
+                *slot.locked() = Some(result);
+            },
+            |ui| ui.invoke_sync_tick(),
+        );
+    }
+
+    /// An export that ended: said in a note.
+    fn speech_take_export(&mut self) {
+        let Some(result) = self.speech.exported.locked().take() else {
+            return;
+        };
+        let ui = self.ui();
+        let state = ui.global::<SpeechState>();
+        let note = match result {
+            Ok(path) => {
+                tracing::info!("subtitles exported to {}", path.display());
+                state.get_exported_note()
+            }
+            Err(ExportFailure::Picture) => state.get_export_picture_note(),
+            Err(ExportFailure::Other(e)) => {
+                tracing::warn!("subtitles not exported: {e}");
+                state.get_export_failed_note()
+            }
+        };
+        self.note_requested(note);
+    }
+
+    /// The `export_subtitles` tool (MCP): the subtitles of `args.path` (a video; the one in
+    /// front, or `tab`, when there is none) written as `args.format` to `args.dest` (next to
+    /// the video, named after it, by default). A file that is there is replaced only with
+    /// `args.overwrite`.
+    fn mcp_export(
+        &mut self,
+        tab: Option<TabId>,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let format_name = args.get("format").and_then(|v| v.as_str()).unwrap_or("srt");
+        let format = Format::parse(format_name)
+            .ok_or_else(|| format!("unknown format `{format_name}`: use srt, vtt or txt"))?;
+        let asked = args
+            .get("path")
+            .and_then(|v| v.as_str())
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from);
+        let open = match &asked {
+            Some(p) => self
+                .tabs
+                .iter()
+                .chain(self.overlay_video.as_ref().map(|ov| &ov.tab))
+                .find(|t| t.path.as_deref() == Some(p.as_path())),
+            None => match tab {
+                Some(id) => self.video_by_id(id),
+                None => self.front_video(),
+            },
+        };
+        let (video, state) = match (open, asked) {
+            (Some(t), _) => (
+                t.path.clone().ok_or("the video is not a file")?,
+                Some(t.state.clone()),
+            ),
+            (None, Some(p)) => (p, None),
+            (None, None) => return Err("no video is open; pass `path`".into()),
+        };
+        if !video.is_file() {
+            return Err(format!("{} is not a file", video.display()));
+        }
+        let made = data_dir()
+            .map(|d| Ledger::load(&d).made_for(&video))
+            .unwrap_or_default();
+        let source = match &state {
+            Some(st) => {
+                export_source(st, &video, &made).ok_or("the video has no subtitles to export")?
+            }
+            None => closed_source(&video, &made),
+        };
+        let dest = match args.get("dest").and_then(|v| v.as_str()) {
+            Some(d) if !d.trim().is_empty() => PathBuf::from(d),
+            _ => video.with_file_name(subs_export::default_name(&video, format)),
+        };
+        let overwrite = args
+            .get("overwrite")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if dest == video {
+            return Err("`dest` is the video itself".into());
+        }
+        if dest.exists() && !overwrite {
+            return Err(format!(
+                "{} is there already; pass overwrite: true to replace it",
+                dest.display()
+            ));
+        }
+        let cues = export_to(&source, &dest, format).map_err(|e| match e {
+            ExportFailure::Picture => "the subtitles are pictures: they have no text".to_owned(),
+            ExportFailure::Other(e) => e,
+        })?;
+        let format = Format::of_path(&dest).unwrap_or(format);
+        Ok(serde_json::json!({
+            "video": video,
+            "path": dest,
+            "format": format.extension(),
+            "cues": cues,
+            "source": match &source {
+                Source::File(p) => serde_json::json!({ "file": p }),
+                Source::Stream { index, codec, .. } => {
+                    serde_json::json!({ "stream": index, "codec": codec })
+                }
+            },
+        }))
     }
 
     /// The model being downloaded (by Settings or by a run) and how far.
@@ -764,6 +1213,7 @@ impl App {
         let _ = support();
         match op {
             "status" => Ok(self.speech_status_json()),
+            "export" => self.mcp_export(tab, args),
             "cancel" => {
                 let running = RUN
                     .locked()
@@ -1021,6 +1471,8 @@ mod tests {
             codec: None,
             external: false,
             selected,
+            file: None,
+            ff_index: None,
         }
     }
 

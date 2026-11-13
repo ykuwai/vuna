@@ -153,6 +153,8 @@ mod tests {
             codec: None,
             external: false,
             selected: false,
+            file: None,
+            ff_index: None,
         }
     }
     /// The words of the two languages these tests read, Japanese or English.

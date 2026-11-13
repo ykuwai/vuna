@@ -29,6 +29,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, v.on_wheel, |a, delta, x, y, w, h| a
         .video_wheel(delta, x, y, w, h));
     on!(app, v.on_pan, |a, dx, dy, w, h| a.video_pan(dx, dy, w, h));
+    on!(app, v.on_pinch, |a, ratio, x, y, w, h| a
+        .video_pinch(ratio, x, y, w, h));
     // While editing, the buttons beside play jump to the start and to the end (Home, End).
     on!(app, v.on_previous, |a| if page(a) {
         a.overlay_video_previous()

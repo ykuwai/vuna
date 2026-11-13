@@ -26,6 +26,12 @@ export struct SpeechModelRow {
     progress: float,
 }
 
+// An engine, or a Whisper model, to make the subtitles with (the gear menu's choices).
+export struct SpeechChoice {
+    label: string,
+    selected: bool,
+}
+
 export global SpeechState {
     // Apple's on-device recognition is there (macOS with the helper); whisper.cpp is built in.
     in property <bool> apple-available;
@@ -60,6 +66,12 @@ export global SpeechState {
     in property <int> busy-percent;
     // The run is for the video in front of this window.
     in property <bool> busy-here;
+    // Subtitles were made for the video in front already (their file is there): the gear menu
+    // shows them, and offers to make them again.
+    in property <bool> made-here;
+    // What they can be made with: the engines and the downloaded Whisper models (the one chosen
+    // is selected). With one only, there is nothing to choose.
+    in property <[SpeechChoice]> choices;
 
     // Words Rust shows in notes.
     out property <string> done-note: @tr("The subtitles are ready");
@@ -74,9 +86,20 @@ export global SpeechState {
     out property <string> busy-note: @tr("Subtitles are being made for another video. Wait until they are ready");
     out property <string> not-local-note: @tr("Subtitles can be made for a video on this computer only");
     out property <string> model-busy-note: @tr("This model is in use. Delete it when the subtitles are ready");
+    out property <string> exported-note: @tr("The subtitles were exported");
+    out property <string> export-failed-note: @tr("The subtitles could not be exported");
+    out property <string> export-picture-note: @tr("These subtitles are pictures: they have no text to export");
+    out property <string> export-none-note: @tr("This video has no subtitles to export");
+    out property <string> apple-choice: @tr("Apple speech recognition");
+    // A Whisper model, by the name of its family.
+    out property <string> whisper-choice: @tr("Whisper");
 
-    // "Make subtitles" in the gear menu (or the palette).
+    // "Make subtitles" in the gear menu (or the palette); once made, it shows them.
     callback make;
+    // Makes them (again) with choice `i` of `choices`.
+    callback make-with(int);
+    // "Export subtitles": the subtitles shown, in format `i` (0 SubRip, 1 WebVTT, 2 text).
+    callback export(int);
     // The sheet's buttons.
     callback start;
     callback close-sheet;

@@ -152,16 +152,16 @@ impl App {
             .next()
             .is_none()
         {
-            self.flash(icons.get_cc_off(), strings.get_no_subtitles());
+            self.flash_soft(icons.get_cc_off(), strings.get_no_subtitles());
             return;
         }
         let on = self.video_state().selected(TrackKind::Subtitle).is_some()
             && self.video_state().subtitle_visible;
         self.video_apply(PlayerCommand::ToggleSubtitle);
         if on {
-            self.flash(icons.get_cc_off(), strings.get_subtitles_off());
+            self.flash_soft(icons.get_cc_off(), strings.get_subtitles_off());
         } else {
-            self.flash(icons.get_cc_on(), strings.get_subtitles_on());
+            self.flash_soft(icons.get_cc_on(), strings.get_subtitles_on());
         }
     }
 

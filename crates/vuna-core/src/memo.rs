@@ -178,6 +178,77 @@ pub fn format_timestamp(seconds: f64) -> String {
     }
 }
 
+/// Two chapter lines closer than this (seconds) are the same chapter.
+const SAME_CHAPTER: f64 = 1.0;
+
+/// `memo` with a chapter at `seconds` called `title` (the play page's "Add a chapter here"): a
+/// timestamp line put among the others in the order of their times, or at the end of the memo
+/// when it has none. A memo makes chapters from two lines on ([`MIN_MEMO_CHAPTERS`]), so a memo
+/// without any gets a first line at 0:00 called `first_title` too (unless the new one is at the
+/// start). Where a line within a second is there already, the memo is returned as it is. Also
+/// returns the time the chapter's line has (the second it starts at).
+pub fn add_chapter_line(memo: &str, seconds: f64, title: &str, first_title: &str) -> (String, f64) {
+    let seconds = if seconds.is_finite() {
+        seconds.max(0.0).floor()
+    } else {
+        0.0
+    };
+    let stamps = memo_timestamps(memo);
+    if stamps
+        .iter()
+        .any(|s| (s.time - seconds).abs() < SAME_CHAPTER)
+    {
+        return (memo.to_owned(), seconds);
+    }
+    let line = format!("{} {}", format_timestamp(seconds), title.trim());
+    let mut lines: Vec<String> = memo.lines().map(str::to_owned).collect();
+    if stamps.is_empty() {
+        // The chapters go after what is written, a blank line between.
+        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.pop();
+        }
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        if seconds >= SAME_CHAPTER {
+            lines.push(format!("{} {}", format_timestamp(0.0), first_title.trim()));
+        }
+        lines.push(line);
+    } else {
+        // After the last line of an earlier time, else before the first one.
+        let at = stamps
+            .iter()
+            .filter(|s| s.time < seconds)
+            .map(|s| s.line + 1)
+            .max()
+            .unwrap_or_else(|| stamps.iter().map(|s| s.line).min().unwrap_or(0));
+        lines.insert(at.min(lines.len()), line);
+    }
+    (lines.join("\n"), seconds)
+}
+
+/// `memo` with the title of its chapter line at `seconds` (within a second) changed to `title`:
+/// the time as it is written stays. `None` when there is no such line.
+pub fn rename_chapter_line(memo: &str, seconds: f64, title: &str) -> Option<String> {
+    let mut done = false;
+    let lines: Vec<String> = memo
+        .lines()
+        .map(|text| {
+            if !done
+                && let Some(found) = leading_time(text)
+                && (found.seconds - seconds).abs() < SAME_CHAPTER
+            {
+                done = true;
+                return format!("{} {}", &text[..found.end], title.trim())
+                    .trim_end()
+                    .to_owned();
+            }
+            text.to_owned()
+        })
+        .collect();
+    done.then(|| lines.join("\n"))
+}
+
 /// Where the time of a timestamp line is (byte offsets into the line).
 struct Found {
     /// Start of the time (after the bullets and an opening bracket).
@@ -508,5 +579,43 @@ mod tests {
         assert_eq!(format_timestamp(3723.0), "1:02:03");
         assert_eq!(format_timestamp(f64::NAN), "0:00");
         assert_eq!(parse_timestamp(&format_timestamp(4530.0)), Some(4530.0));
+    }
+
+    #[test]
+    fn a_chapter_is_added_among_the_others_in_time_order() {
+        let memo = "Intro text\n0:00 Start\n2:00 End\nthanks";
+        let (out, at) = add_chapter_line(memo, 61.7, "Middle", "Start");
+        assert_eq!(at, 61.0);
+        assert_eq!(out, "Intro text\n0:00 Start\n1:01 Middle\n2:00 End\nthanks");
+        // Before every other one.
+        let (out, _) = add_chapter_line("1:00 A\n2:00 B", 5.0, "First", "x");
+        assert_eq!(out, "0:05 First\n1:00 A\n2:00 B");
+        // At the time of one that is there: nothing changes.
+        let (same, _) = add_chapter_line(memo, 0.4, "Again", "x");
+        assert_eq!(same, memo);
+    }
+
+    #[test]
+    fn a_memo_without_chapters_gets_two_lines_so_they_count() {
+        let (out, _) = add_chapter_line("My notes\n\n", 90.0, "Chapter 2", "Chapter 1");
+        assert_eq!(out, "My notes\n\n0:00 Chapter 1\n1:30 Chapter 2");
+        assert_eq!(memo_chapters(&out, None).len(), MIN_MEMO_CHAPTERS);
+        // At the very start, one line only (a second one comes with the next).
+        let (out, _) = add_chapter_line("", 0.2, "Opening", "x");
+        assert_eq!(out, "0:00 Opening");
+    }
+
+    #[test]
+    fn a_chapter_line_is_renamed_and_keeps_its_time_as_written() {
+        let memo = "- [1:01] Middle\n0:00 Start";
+        assert_eq!(
+            rename_chapter_line(memo, 61.0, " The talk ").as_deref(),
+            Some("- [1:01] The talk\n0:00 Start")
+        );
+        assert_eq!(rename_chapter_line(memo, 300.0, "x"), None);
+        assert_eq!(
+            rename_chapter_line("0:00 Start", 0.0, "").as_deref(),
+            Some("0:00")
+        );
     }
 }

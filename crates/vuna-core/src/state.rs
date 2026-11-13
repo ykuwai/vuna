@@ -48,6 +48,13 @@ pub struct Track {
     /// Loaded from a separate file (e.g. `movie.ja.srt`).
     pub external: bool,
     pub selected: bool,
+    /// The file of an external track (mpv's `external-filename`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The stream of a track inside the file, by its index among all of the file's streams
+    /// (mpv's `ff-index`, ffmpeg's `-map 0:<index>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ff_index: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

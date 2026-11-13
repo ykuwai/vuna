@@ -720,10 +720,10 @@ impl App {
     /// which shows the one asked for. The button of the list that is shown closes it.
     pub fn overlay_video_toggle_list(&mut self, tab: i32) {
         let ui = self.ui();
-        // On the play page the chapters are the panel at the top of its column.
+        // On the play page the chapters are the panel at the top of its column, or the list
+        // over the player (full screen, no chapters yet).
         if self.video_layer_open() {
-            let st = ui.global::<crate::PlayState>();
-            st.set_panel_closed(!st.get_panel_closed());
+            self.play_toggle_chapters();
             return;
         }
         let open = ui.global::<PhotoState>().get_panel_open();
@@ -738,7 +738,12 @@ impl App {
     pub fn overlay_video_open_list(&mut self, tab: i32) {
         let ui = self.ui();
         if self.video_layer_open() {
-            ui.global::<crate::PlayState>().set_panel_closed(false);
+            let st = ui.global::<crate::PlayState>();
+            if super::chrome_fullscreen(&ui) || st.get_chapter_count() == 0 {
+                st.set_chapters_over(true);
+            } else {
+                st.set_panel_closed(false);
+            }
             return;
         }
         if !ui.global::<PhotoState>().get_panel_open() {

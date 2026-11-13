@@ -15,6 +15,7 @@ pub mod apple;
 pub mod audio;
 pub mod catalog;
 pub mod download;
+pub mod export;
 pub mod job;
 pub mod output;
 pub mod segment;

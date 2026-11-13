@@ -313,9 +313,9 @@ pub trait Host: Send + Sync + 'static {
     fn tagged_files(&self, _name: &str, _limit: usize) -> Result<Vec<TaggedHit>, String> {
         Err(NOTES_UNAVAILABLE.into())
     }
-    /// "Make subtitles" (the `make_subtitles` and `subtitles_status` tools): `op` is `make` or
-    /// `status`, with the arguments as the tool checked them; the answer is JSON. The default
-    /// refuses.
+    /// "Make subtitles" (the `make_subtitles`, `cancel_subtitles`, `subtitles_status` and
+    /// `export_subtitles` tools): `op` is `make`, `cancel`, `status` or `export`, with the
+    /// arguments as the tool checked them; the answer is JSON. The default refuses.
     fn subtitles(
         &self,
         _tab: Option<TabId>,
