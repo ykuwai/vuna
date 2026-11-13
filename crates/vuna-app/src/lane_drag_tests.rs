@@ -214,4 +214,5 @@ fn drags_on_the_boxes_and_bars() {
     crate::tags_page_tests::the_tags_page_renames_and_deletes_through_its_menu();
     crate::home_ui_tests::the_logo_name_lands_on_a_spring();
     crate::home_ui_tests::the_list_headings_stay_in_view();
+    crate::home_ui_tests::the_folder_list_headings_stay_in_view();
 }

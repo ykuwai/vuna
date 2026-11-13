@@ -61,8 +61,10 @@ export component LogoSpin {
         root.turns += 1;
         root.offset = root.from - root.turns;
         root.push = (root.moving + root.decay * root.offset) / root.swing;
-        settle.running = false;
+        // A full span from now. (Setting `running` false then true in one handler is no change
+        // to Slint, which would leave a running timer on the first click's span.)
         settle.running = true;
+        settle.restart();
     }
 
     settle := Timer {

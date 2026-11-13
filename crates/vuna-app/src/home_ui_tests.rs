@@ -11,9 +11,10 @@ use std::time::Duration;
 
 slint::slint! {
     import { LogoSpin } from "ui/logospin.slint";
-    import { DetailList, FolderTools } from "ui/detaillist.slint";
-    import { RecentItem } from "ui/types.slint";
-    export { FolderTools, RecentItem }
+    import { DetailList, FolderList, FolderTools } from "ui/detaillist.slint";
+    import { TileFocus } from "ui/selection.slint";
+    import { FolderTile, RecentItem } from "ui/types.slint";
+    export { FolderTools, FolderTile, RecentItem, TileFocus }
     export component HomeHarness inherits Window {
         width: 900px;
         height: 400px;
@@ -23,9 +24,16 @@ slint::slint! {
         public function spin() {
             spring.spin();
         }
+        // The files' list, or (with `folders-only`) a folder's subfolders with their own
+        // headings, as a folder page without files has them.
+        in property <bool> folders-only;
         in property <[RecentItem]> items;
+        in property <[FolderTile]> tiles;
         in-out property <length> scroll;
         callback opened(int);
+        callback folder-opened(int);
+        // Where the list asked the page to scroll to (window coordinates).
+        callback revealed(length, length);
         // The page's view, 100 px below the window's top; the list starts 60 px into the page.
         flick := Flickable {
             y: 100px;
@@ -33,8 +41,8 @@ slint::slint! {
             height: 300px;
             interactive: false;
             content-y <=> root.scroll;
-            content-height: list.y + list.height + 400px;
-            list := DetailList {
+            content-height: 4000px;
+            if !root.folders-only: DetailList {
                 y: 60px;
                 width: 900px;
                 height: self.preferred-height;
@@ -45,6 +53,24 @@ slint::slint! {
                 view-height: flick.height;
                 open(i) => {
                     root.opened(i);
+                }
+                reveal(y, h) => {
+                    root.revealed(y, h);
+                }
+            }
+            if root.folders-only: FolderList {
+                y: 60px;
+                width: 900px;
+                height: self.preferred-height;
+                tiles: root.tiles;
+                header: true;
+                thumb-level: 0;
+                view-top: flick.absolute-position.y;
+                open(i) => {
+                    root.folder-opened(i);
+                }
+                reveal(y, h) => {
+                    root.revealed(y, h);
                 }
             }
         }
@@ -170,6 +196,40 @@ pub(crate) fn the_logo_name_lands_on_a_spring() {
     // (It carries the speed it had into the new half turn, so it may move faster than from rest.)
     assert!(biggest < 20.0, "a frame jumped {biggest}°");
     assert_eq!(ui.get_angle(), 4.0 * 180.0);
+    // A click late in a spring (1.15 s in) runs a whole spring of its own: the first one's end
+    // (0.1 s later) does not cut it short with a snap.
+    ui.invoke_spin();
+    for _ in 0..138 {
+        frame(1000.0 / 120.0);
+    }
+    ui.invoke_spin();
+    let target = 6.0 * 180.0;
+    let mut last = ui.get_angle();
+    let mut biggest = 0.0f32;
+    for _ in 0..144 {
+        frame(1000.0 / 120.0);
+        let a = ui.get_angle();
+        biggest = biggest.max((a - last).abs());
+        last = a;
+    }
+    assert!(biggest < 20.0, "a late click: a frame jumped {biggest}°");
+    // 1.2 s after the second click it still swings towards its half turn, and then it stops.
+    assert!(
+        slint::platform::duration_until_next_timer_update().is_some(),
+        "the spring of the second click was cut short"
+    );
+    let mut more = 0;
+    while slint::platform::duration_until_next_timer_update().is_some() && more < 60 {
+        frame(1000.0 / 120.0);
+        more += 1;
+    }
+    let ended = 1.2 + more as f64 / 120.0;
+    assert!(
+        (1.24..1.4).contains(&ended),
+        "the spring ended {ended} s after the click"
+    );
+    assert_eq!(ui.get_angle(), target);
+    assert_eq!(slint::platform::duration_until_next_timer_update(), None);
 }
 
 fn click(window: &slint::Window, x: f32, y: f32) {
@@ -249,4 +309,124 @@ pub(crate) fn the_list_headings_stay_in_view() {
     }
     click(ui.window(), name_x, 100.0 + 15.0);
     assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+
+    // The keyboard on a row: the page is asked to bring it into view with the headings' height
+    // above it, so it lands below them, not under them. Unscrolled, the rows start at
+    // 100 + 60 + 31 in the window.
+    ui.set_scroll(0.0);
+    for _ in 0..10 {
+        frame(16.0);
+    }
+    let asked = Rc::new(RefCell::new(Vec::<(f32, f32)>::new()));
+    let a = asked.clone();
+    ui.on_revealed(move |y, h| a.borrow_mut().push((y, h)));
+    let focus = ui.global::<TileFocus>();
+    focus.set_cards(true);
+    focus.set_index(5);
+    focus.set_serial(focus.get_serial() + 1);
+    frame(16.0);
+    assert_eq!(
+        asked.borrow().last().copied(),
+        Some((191.0 + 5.0 * 48.0 - 31.0, 48.0 + 31.0))
+    );
+    focus.set_cards(false);
+    focus.set_index(-1);
+
+    // A right click on the empty part of the headings (between the box and Name) asks for the
+    // page's menu, as the page around them does.
+    let l = log.clone();
+    ui.global::<FolderTools>()
+        .on_page_menu(move |_, _| l.borrow_mut().push("page menu".into()));
+    ui.set_scroll(-500.0);
+    for _ in 0..10 {
+        frame(16.0);
+    }
+    right_click(ui.window(), 80.0, 100.0 + 15.0);
+    assert_eq!(log.borrow().as_slice(), ["page menu"]);
+}
+
+fn right_click(window: &slint::Window, x: f32, y: f32) {
+    let position = LogicalPosition::new(x, y);
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Right,
+    });
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Right,
+    });
+    for _ in 0..30 {
+        frame(16.0);
+    }
+}
+
+/// Run by `lane_drag_tests`. A folder page with subfolders and no files: the subfolders' list
+/// has the headings, which stay in view over its rows as the files' do, and a folder brought
+/// into view with the keyboard lands below them.
+pub(crate) fn the_folder_list_headings_stay_in_view() {
+    let ui = HomeHarness::new().unwrap();
+    ui.set_folders_only(true);
+    let tiles: Vec<FolderTile> = (0..40)
+        .map(|i| FolderTile {
+            name: format!("folder {i}").into(),
+            badge: "3 videos".into(),
+            ..Default::default()
+        })
+        .collect();
+    ui.set_tiles(ModelRc::new(VecModel::from(tiles)));
+    let log = Rc::new(RefCell::new(Vec::<String>::new()));
+    let l = log.clone();
+    ui.global::<FolderTools>()
+        .on_sort_by(move |c| l.borrow_mut().push(format!("sort {c}")));
+    let l = log.clone();
+    ui.on_folder_opened(move |i| l.borrow_mut().push(format!("open {i}")));
+    let name_x = 44.0 + 64.0 + 12.0 + 20.0;
+    for _ in 0..10 {
+        frame(16.0);
+    }
+    click(ui.window(), name_x, 100.0 + 60.0 + 15.0);
+    assert_eq!(log.borrow().as_slice(), ["sort 0"]);
+    log.borrow_mut().clear();
+    // Scrolled 500 px: the headings at the view's top, and under them the folder there:
+    // 500 + 41 - (60 + 31) = 450 px into the 40 px rows, folder 11.
+    ui.set_scroll(-500.0);
+    for _ in 0..10 {
+        frame(16.0);
+    }
+    click(ui.window(), name_x, 100.0 + 15.0);
+    assert_eq!(
+        log.borrow().as_slice(),
+        ["sort 0"],
+        "the headings stayed in view"
+    );
+    log.borrow_mut().clear();
+    click(ui.window(), name_x, 100.0 + 41.0);
+    assert_eq!(log.borrow().as_slice(), ["open 11"]);
+    log.borrow_mut().clear();
+    // Past the end of the list the headings went with it.
+    ui.set_scroll(-(60.0 + 31.0 + 40.0 * 40.0 + 100.0));
+    for _ in 0..10 {
+        frame(16.0);
+    }
+    click(ui.window(), name_x, 100.0 + 15.0);
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+    // The keyboard on folder 4 (unscrolled, the list's top is 160 in the window): the room
+    // asked for starts at the row's top less the headings, and holds both.
+    ui.set_scroll(0.0);
+    for _ in 0..10 {
+        frame(16.0);
+    }
+    let asked = Rc::new(RefCell::new(Vec::<(f32, f32)>::new()));
+    let a = asked.clone();
+    ui.on_revealed(move |y, h| a.borrow_mut().push((y, h)));
+    let focus = ui.global::<TileFocus>();
+    focus.set_folder(4);
+    focus.set_folder_serial(focus.get_folder_serial() + 1);
+    frame(16.0);
+    assert_eq!(
+        asked.borrow().last().copied(),
+        Some((160.0 + 4.0 * 40.0, 40.0 + 31.0))
+    );
+    focus.set_folder(-1);
 }
