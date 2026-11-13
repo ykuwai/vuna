@@ -1703,14 +1703,10 @@ impl App {
                 follow(q, old, new);
             }
         }
-        // The music player's file: mpv has it open, and goes on with it.
-        if let Some(tab) = self.music.tab.as_mut() {
-            if let Some(path) = tab.path.as_mut() {
-                follow(path, old, new);
-            }
-            if let Some(path) = tab.mpv_path.as_mut() {
-                follow(path, old, new);
-            }
+        // The music player's file: mpv has it open, and goes on with it (`mpv_path` stays the
+        // name mpv opened it by, as a tab's does).
+        if let Some(path) = self.music.tab.as_mut().and_then(|t| t.path.as_mut()) {
+            follow(path, old, new);
         }
         self.overlay_video_renamed(old, new);
     }

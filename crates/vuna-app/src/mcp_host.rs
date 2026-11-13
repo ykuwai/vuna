@@ -572,7 +572,7 @@ impl App {
     pub fn mcp_music_status(&self) -> Option<TabStatus> {
         let tab = self.music_tab()?;
         let state = if tab.state_is_current() {
-            tab.state.clone()
+            named_now(tab.state.clone(), tab)
         } else {
             PlayerState::default()
         };
@@ -602,7 +602,7 @@ impl App {
         let video = self.front_video()?;
         // Right after a new file is chosen the state still describes the one before.
         let state = if video.state_is_current() {
-            video.state.clone()
+            named_now(video.state.clone(), video)
         } else {
             PlayerState::default()
         };
@@ -804,6 +804,15 @@ fn open_tags_page(host: &AppHost, args: serde_json::Value) -> Result<serde_json:
         "sort": sort.name(),
         "shown": names,
     }))
+}
+
+/// The state of a play page's player with the file under the name it has now: one renamed while
+/// it plays goes on in mpv, which keeps the name it opened it by.
+fn named_now(mut state: PlayerState, tab: &Tab) -> PlayerState {
+    if let (Some(media), Some(path)) = (state.media.as_mut(), tab.path.as_ref()) {
+        media.path = path.clone();
+    }
+    state
 }
 
 #[cfg(test)]

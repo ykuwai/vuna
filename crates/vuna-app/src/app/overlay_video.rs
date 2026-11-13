@@ -123,9 +123,8 @@ impl App {
             ov.tab.path = Some(new.to_path_buf());
             ov.tab.title_override = Some(crate::folder::stem_title(new));
         }
-        if let Some(p) = ov.tab.mpv_path.as_mut() {
-            swap(p);
-        }
+        // `mpv_path` stays: it is the name mpv opened the file by, which its state goes on
+        // reporting (see `Tab::state_is_current`).
     }
 
     /// The video on screen in the overlay that takes input.
