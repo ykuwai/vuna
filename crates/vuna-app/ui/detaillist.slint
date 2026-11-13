@@ -473,7 +473,15 @@ export component ListHead inherits Rectangle {
     // The headings and the line under them.
     height: 31px;
     background: Theme.bg;
-    TouchArea { }
+    // A right click on its empty part asks for the page's menu ("New folder"), as on the page
+    // around it; other presses stop here, not on the row under it.
+    TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                FolderTools.page-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
     if !root.folders: HeadCheck {
         x: 11px;
         y: (30px - self.height) / 2;
