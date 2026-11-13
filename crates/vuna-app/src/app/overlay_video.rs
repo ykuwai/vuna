@@ -94,6 +94,40 @@ impl App {
         ov.playing.as_deref() == Some(path.as_path())
     }
 
+    /// A file was renamed in vuna: the video over the page that plays it goes on with it under its
+    /// new name, without stopping (the file mpv has open is the same file, so nothing is opened
+    /// again and its picture, place and pause stay). On Windows it was stopped before the rename
+    /// (`move_file`) and the sequence opens it again.
+    pub(super) fn overlay_video_renamed(&mut self, old: &Path, new: &Path) {
+        let swap = |p: &mut PathBuf| {
+            if p == old {
+                *p = new.to_path_buf();
+            }
+        };
+        if let Some((p, _)) = self.overlay_seen.as_mut() {
+            swap(p);
+        }
+        let Some(ov) = self.overlay_video.as_mut() else {
+            return;
+        };
+        if let Some(p) = ov.playing.as_mut() {
+            swap(p);
+        }
+        if let Some((p, _)) = ov.seen.as_mut() {
+            swap(p);
+        }
+        if let Some((p, _)) = ov.next_start.as_mut() {
+            swap(p);
+        }
+        if ov.tab.path.as_deref() == Some(old) {
+            ov.tab.path = Some(new.to_path_buf());
+            ov.tab.title_override = Some(crate::folder::stem_title(new));
+        }
+        if let Some(p) = ov.tab.mpv_path.as_mut() {
+            swap(p);
+        }
+    }
+
     /// The video on screen in the overlay that takes input.
     pub(super) fn overlay_video_path(&self) -> Option<PathBuf> {
         let o = self.live_overlay()?;

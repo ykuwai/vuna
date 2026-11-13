@@ -245,6 +245,8 @@ impl App {
         self.view.photos.borrow_mut().renamed(old, new);
         crate::photo::thumbs::rename_cached(old, new);
         crate::dupes::get().renamed(old, new);
+        // The play pages (the layers of the browse tabs, the video over a page, the song) follow.
+        self.play_page_renamed(old, new);
     }
 }
 

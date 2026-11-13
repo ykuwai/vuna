@@ -90,6 +90,12 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         prefs::update(&p, |p| p.play_count_off = !shown);
         windows::each_ui(|ui| ui.global::<crate::PlayState>().set_plays_shown(shown));
     });
+    // The play page's theater mode (T, and the button on the player's bar).
+    ui.global::<crate::Theater>().set_on(prefs.borrow().theater);
+    let theater = ui.global::<crate::Theater>();
+    on!(app, theater.on_toggle, |a| {
+        a.toggle_theater();
+    });
     on!(app, ui.on_toggle_autoplay, |a| {
         let on = !a.autoplay_on();
         a.set_autoplay(on);

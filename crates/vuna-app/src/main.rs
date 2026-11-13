@@ -48,6 +48,8 @@ mod pip;
 #[cfg(test)]
 mod play_edit_tests;
 #[cfg(test)]
+mod play_feedback_tests;
+#[cfg(test)]
 mod play_page_tests;
 mod png_cache;
 mod pointer;

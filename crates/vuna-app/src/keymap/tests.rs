@@ -230,6 +230,15 @@ fn documented(mac: bool) -> Vec<Case> {
             },
             Action::MiniPlayer,
         ),
+        case(
+            "t",
+            NONE,
+            Ctx {
+                play: true,
+                ..OVERLAY_VIDEO
+            },
+            Action::Theater,
+        ),
         // E opens the photo editor; Shift+E still shows the photo in its folder.
         case("e", NONE, PHOTO, Action::PhotoEdit),
         case("f", NONE, PHOTO, Action::Fullscreen),
@@ -572,6 +581,41 @@ fn the_playback_keys_of_lane_l_keep_to_the_video_and_leave_the_old_keys_alone() 
     // Resets have no key until the person gives one.
     for a in [Action::SubtitleDelayReset, Action::AudioDelayReset] {
         assert!(map.chords(a).is_empty(), "{a:?}");
+    }
+}
+
+/// T is theater mode on the play page, and nothing elsewhere; Shift+T stays the thumbnail and
+/// Mod+T a new tab.
+#[test]
+fn t_is_theater_mode_on_the_play_page() {
+    let map = Keymap::new(false);
+    let play_video = Ctx {
+        play: true,
+        ..OVERLAY_VIDEO
+    };
+    let play_photo = Ctx {
+        play: true,
+        ..PHOTO
+    };
+    for ctx in [&play_video, &play_photo] {
+        assert_eq!(
+            press(&map, "t", NONE, ctx, false),
+            Class::Act(Action::Theater)
+        );
+    }
+    assert_eq!(
+        press(&map, "T", SHIFT, &play_video, false),
+        Class::Act(Action::ThumbnailHere)
+    );
+    assert_eq!(
+        press(&map, "t", CMD, &play_video, false),
+        Class::Act(Action::NewTab)
+    );
+    for ctx in [&VIDEO, &PHOTO, &EDITING] {
+        assert_ne!(
+            press(&map, "t", NONE, ctx, false),
+            Class::Act(Action::Theater)
+        );
     }
 }
 

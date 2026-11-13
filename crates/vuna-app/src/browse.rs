@@ -98,6 +98,27 @@ impl BrowseTab {
         }
     }
 
+    /// A file was renamed (or moved) in vuna: the layers of this tab's history that show it, or go
+    /// through it, name it under its new name (Back and Forward come to it as it is called now).
+    pub fn file_renamed(&mut self, old: &Path, new: &Path) {
+        for entry in &mut self.history {
+            match entry.layer.as_mut() {
+                Some(Layer::Viewer { path, list, .. }) => {
+                    if path == old {
+                        *path = new.to_path_buf();
+                    }
+                    if list.iter().any(|p| p == old) {
+                        for p in Arc::make_mut(list).iter_mut().filter(|p| *p == old) {
+                            *p = new.to_path_buf();
+                        }
+                    }
+                }
+                Some(Layer::Song { path }) if path == old => *path = new.to_path_buf(),
+                _ => {}
+            }
+        }
+    }
+
     /// A tag was renamed (or merged into another one): the pages of this tab's history that
     /// show it under its old name show it under `new`.
     pub fn tag_renamed(&mut self, old: &str, new: &str) {
@@ -466,6 +487,37 @@ mod tests {
 
     fn folder(name: &str) -> Page {
         Page::Folder(PathBuf::from(name))
+    }
+
+    #[test]
+    fn a_renamed_file_is_followed_through_the_layers() {
+        let (a, b) = (PathBuf::from("/v/a.mp4"), PathBuf::from("/v/b.mp4"));
+        let new = PathBuf::from("/v/Summit.mp4");
+        let list = Arc::new(vec![a.clone(), b.clone()]);
+        let mut t = tab(1, folder("/v"), 0);
+        t.push_layer(Layer::Viewer {
+            path: a.clone(),
+            list: list.clone(),
+            name: String::new(),
+        });
+        assert!(t.advance_layer(&b, &list));
+        t.file_renamed(&a, &new);
+        // The item now, and the one Back comes to, under its new name.
+        match t.layer() {
+            Some(Layer::Viewer { path, list, .. }) => {
+                assert_eq!(path, &b);
+                assert_eq!(list.as_slice(), [new.clone(), b.clone()]);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(t.go_back());
+        assert_eq!(t.layer().map(Layer::path), Some(new.as_path()));
+        // A song's page too.
+        let song = PathBuf::from("/m/a.mp3");
+        let mut s = tab(2, Page::Home, 0);
+        s.push_layer(Layer::Song { path: song.clone() });
+        s.file_renamed(&song, Path::new("/m/Carry.mp3"));
+        assert_eq!(s.layer().map(Layer::path), Some(Path::new("/m/Carry.mp3")));
     }
 
     #[test]

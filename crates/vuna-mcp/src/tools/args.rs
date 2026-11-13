@@ -38,6 +38,17 @@ pub(super) struct TagPageArgs {
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(super) struct RenameFileArgs {
+    #[schemars(description = "Absolute path of the video, photo or song to rename.")]
+    pub(super) path: String,
+    #[schemars(
+        description = "The new name without the extension, e.g. `Summit at dawn`: the file keeps \
+        its extension and its folder. No `/` or `:`."
+    )]
+    pub(super) name: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 pub(super) struct EditSongTagsArgs {
     #[schemars(description = "Absolute path of the song (an audio file) whose tags to change.")]
     pub(super) path: String,
@@ -91,7 +102,8 @@ pub(super) struct ViewArgs {
         description = "`picture_in_picture` (Ctrl+Shift+P: on a play page the video goes into \
         the mini player, as with the I key; a video in full screen or in a tab of its own turns \
         the window small, or back), `fullscreen` (F), `photo_fit` (the whole photo) or \
-        `photo_fill` (the photo fills the viewer)."
+        `photo_fill` (the photo fills the viewer), or `theater` (T: the play page in front puts \
+        its column away and the player takes the page's width, or back; kept in the settings)."
     )]
     pub(super) action: String,
 }

@@ -219,6 +219,9 @@ pub struct Prefs {
     /// Settings, Playback: the play page does not say how many times a file was played (it
     /// does by default).
     pub play_count_off: bool,
+    /// The play page in theater mode (the T key): the player across the page, the column put
+    /// away. Off by default.
+    pub theater: bool,
     /// Where the picture in picture window was left: its size, and its place on a screen. A value
     /// this build cannot read costs nothing else (see `pip`).
     #[serde(deserialize_with = "tolerant")]
@@ -761,6 +764,9 @@ mod tests {
         assert!(!Prefs::default().play_count_off);
         assert!(!parse(r#"{"theme":"dark"}"#).play_count_off);
         assert!(parse(r#"{"play_count_off":true}"#).play_count_off);
+        assert!(!Prefs::default().theater);
+        assert!(!parse(r#"{"theme":"dark"}"#).theater);
+        assert!(parse(r#"{"theater":true}"#).theater);
     }
 
     #[test]
