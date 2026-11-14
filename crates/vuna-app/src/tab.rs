@@ -561,18 +561,18 @@ impl Tab {
     pub fn render(
         &mut self,
         gl: GetProcAddress<'_>,
-        ui: &slint::Weak<AppWindow>,
+        redraw: &crate::app::notify::VideoRedraw,
         width: u32,
         height: u32,
     ) {
-        self.render_into(gl, ui, 0, width, height, true);
+        self.render_into(gl, redraw, 0, width, height, true);
     }
 
     /// Draws into framebuffer `fbo` (0 = window). See `VideoRenderer::render_flipped`.
     pub fn render_into(
         &mut self,
         gl: GetProcAddress<'_>,
-        ui: &slint::Weak<AppWindow>,
+        redraw: &crate::app::notify::VideoRedraw,
         fbo: i32,
         width: u32,
         height: u32,
@@ -582,13 +582,13 @@ impl Tab {
             return;
         };
         if self.renderer.is_none() {
-            let redraw = ui.clone();
+            let redraw = redraw.clone();
             let visible = self.visible.clone();
             match VideoRenderer::new(player, gl, move || {
                 if !visible.load(Ordering::Relaxed) {
                     return;
                 }
-                crate::app::notify::redraw(&redraw);
+                redraw.request();
             }) {
                 Ok(r) => self.renderer = Some(r),
                 Err(e) => {

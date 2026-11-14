@@ -55,6 +55,7 @@ pub(super) fn wire(
     let pacer = pacer.clone();
     let app = app.clone();
     let weak = ui.as_weak();
+    let redraw = crate::app::notify::VideoRedraw::new(weak.clone());
     let pacer = pacer.clone();
     let surface: Rc<RefCell<Option<surface::VideoSurface>>> = Rc::default();
     let ambient: Rc<RefCell<ambient::Ambient>> = Rc::default();
@@ -97,6 +98,7 @@ pub(super) fn wire(
                     resize::frame_begin();
                     let overlay_size = app.photo_viewport_size();
                     if let Some(ui) = weak.upgrade() {
+                        redraw.begin_frame();
                         let size = ui.window().size();
                         let scale = ui.window().scale_factor();
                         let width = ((ui.get_video_shown_width() * scale).round() as u32)
@@ -133,7 +135,7 @@ pub(super) fn wire(
                                 }
                                 app.tab_mut().render_into(
                                     *get_proc_address,
-                                    &weak,
+                                    &redraw,
                                     s.fbo_id(),
                                     width,
                                     height,
@@ -151,7 +153,7 @@ pub(super) fn wire(
                         } else {
                             // Below the title bar: the GL viewport starts at the bottom-left.
                             app.tab_mut()
-                                .render(*get_proc_address, &weak, width, height);
+                                .render(*get_proc_address, &redraw, width, height);
                         }
                         // A video playing in the photo overlay.
                         if fbo_mode && let Some(tab) = app.overlay_video_tab_mut() {
@@ -174,15 +176,15 @@ pub(super) fn wire(
                                     }
                                 });
                             }
-                            tab.render_into(*get_proc_address, &weak, s.fbo_id(), w, h, false);
+                            tab.render_into(*get_proc_address, &redraw, s.fbo_id(), w, h, false);
                             s.restore_window_target(size.width, size.height);
                         }
                         // Hover preview on a Home card.
                         if let Some(p) = app.preview.as_mut() {
-                            let redraw = weak.clone();
+                            let redraw = redraw.clone();
                             let fresh = p.render(
                                 *get_proc_address,
-                                move || crate::app::notify::redraw(&redraw),
+                                move || redraw.request(),
                                 (size.width, size.height),
                             );
                             if let Some(images) = fresh {
