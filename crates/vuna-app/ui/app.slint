@@ -18,7 +18,7 @@ import { TitleBar } from "titlebar.slint";
 import { PipState, PipLayer } from "pip.slint";
 import { CastState, CastConsent, CastBadge } from "cast.slint";
 import { SpeechState, SpeechSheet, SpeechBadge } from "speech.slint";
-export { SpeechState, SpeechModelRow } from "speech.slint";
+export { SpeechState, SpeechModelRow, SpeechChoice } from "speech.slint";
 import { TabColumn } from "tabcolumn.slint";
 import { ResizeBorders } from "resize.slint";
 import { TabDrag, TabItem, TabSlot } from "tabslot.slint";
@@ -186,6 +186,8 @@ export component AppWindow inherits Window {
     in property <string> bezel-text;
     in property <int> bezel-seq;            // incremented for each new flash
     in property <duration> bezel-hold: 450ms;
+    // The words stay and fade softly (see `Toasts.bezel-soft`).
+    in property <bool> bezel-soft;
     in property <string> end-hint;          // stays while a video is held at its end
     in property <int> end-ring-ms;          // the ring beside it sweeps over this long, 0 for none
     in property <int> end-ring-offset-ms;   // how far into the hold the ring was told
@@ -821,59 +823,72 @@ export component AppWindow inherits Window {
             reject
         }
 
-        // Click to play/pause, double-click for full screen (YouTube).
-        ClickArea {
-            mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
-            // Picture in picture is moved by dragging the picture itself: the move starts only
-            // after the pointer has travelled a few pixels with the button held, and then no
-            // click is made of it.
-            property <length> press-x;
-            property <length> press-y;
-            property <bool> dragging;
-            property <length> pan-x;
-            property <length> pan-y;
-            moved => {
-                if root.pip && self.pressed && !self.dragging && (abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px) {
-                    self.dragging = true;
-                    root.window-drag();
+        // A pinch over the video zooms its picture, as the wheel does.
+        ScaleRotateGestureHandler {
+            property <float> last-scale: 1;
+            started => {
+                self.last-scale = 1;
+            }
+            updated => {
+                if root.has-media && !root.pip {
+                    VideoActions.pinch(self.scale / self.last-scale, self.center.x, self.center.y, self.width, self.height);
                 }
-                // A zoomed picture is moved by dragging it (and a drag is no click).
-                if !root.pip && root.has-media && VideoView.zoomed && self.pressed {
-                    if !self.dragging && (abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px) {
+                self.last-scale = self.scale;
+            }
+            // Click to play/pause, double-click for full screen (YouTube).
+            ClickArea {
+                mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
+                // Picture in picture is moved by dragging the picture itself: the move starts only
+                // after the pointer has travelled a few pixels with the button held, and then no
+                // click is made of it.
+                property <length> press-x;
+                property <length> press-y;
+                property <bool> dragging;
+                property <length> pan-x;
+                property <length> pan-y;
+                moved => {
+                    if root.pip && self.pressed && !self.dragging && (abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px) {
                         self.dragging = true;
-                        self.pan-x = self.mouse-x;
-                        self.pan-y = self.mouse-y;
-                    } else if self.dragging {
-                        VideoActions.pan(self.mouse-x - self.pan-x, self.mouse-y - self.pan-y, self.width, self.height);
-                        self.pan-x = self.mouse-x;
-                        self.pan-y = self.mouse-y;
+                        root.window-drag();
+                    }
+                    // A zoomed picture is moved by dragging it (and a drag is no click).
+                    if !root.pip && root.has-media && VideoView.zoomed && self.pressed {
+                        if !self.dragging && (abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px) {
+                            self.dragging = true;
+                            self.pan-x = self.mouse-x;
+                            self.pan-y = self.mouse-y;
+                        } else if self.dragging {
+                            VideoActions.pan(self.mouse-x - self.pan-x, self.mouse-y - self.pan-y, self.width, self.height);
+                            self.pan-x = self.mouse-x;
+                            self.pan-y = self.mouse-y;
+                        }
                     }
                 }
-            }
-            // The wheel zooms the picture (Settings, Playback, can turn that off).
-            scroll-event(e) => {
-                if root.has-media && !root.pip && Math.abs(e.delta-y) > 0px {
-                    VideoActions.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, self.width, self.height);
-                    return accept;
+                // The wheel zooms the picture (Settings, Playback, can turn that off).
+                scroll-event(e) => {
+                    if root.has-media && !root.pip && Math.abs(e.delta-y) > 0px {
+                        VideoActions.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, self.width, self.height);
+                        return accept;
+                    }
+                    reject
                 }
-                reject
-            }
-            pointer-event(e) => {
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    self.press-x = self.mouse-x;
-                    self.press-y = self.mouse-y;
-                    self.dragging = false;
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                        self.press-x = self.mouse-x;
+                        self.press-y = self.mouse-y;
+                        self.dragging = false;
+                    }
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.has-media && !root.pip {
+                        root.menu-over-video = true;
+                        root.menu-request("video", 0, 0, self.at-x, self.at-y);
+                    }
                 }
-                if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.has-media && !root.pip {
-                    root.menu-over-video = true;
-                    root.menu-request("video", 0, 0, self.at-x, self.at-y);
-                }
-            }
-            // Single vs double click is decided in Rust, so a double click never pauses.
-            clicked => {
-                keys.focus();
-                if root.has-media && !self.dragging {
-                    root.video-clicked();
+                // Single vs double click is decided in Rust, so a double click never pauses.
+                clicked => {
+                    keys.focus();
+                    if root.has-media && !self.dragging {
+                        root.video-clicked();
+                    }
                 }
             }
         }
@@ -1181,6 +1196,7 @@ export component AppWindow inherits Window {
         y: 0;
         width: root.width - root.left-shown - root.panel-shown;
         height: root.height - root.edit-inset;
+        top-inset: root.top-inset;
         active: root.has-media && !root.photo-mode;
         bar-visible: root.has-media && !root.photo-mode;
         controls-visible: root.controls-visible;
@@ -1335,6 +1351,10 @@ export component AppWindow inherits Window {
     // (Before the sidebar: the sidebar opened over it as a drawer is drawn on top.)
     play-page := PlayPage {
         visible: root.play-shown;
+        // Its player grows out of the mini player's corner (see `mini-morph`).
+        grow-scale: root.growing && self.player-width > 0px ? root.morph-w0 / self.player-width + (1 - root.morph-w0 / self.player-width) * root.morph-e : 1;
+        grow-dx: root.growing ? (1 - root.morph-e) * (root.morph-x0 - self.x - self.player-x) : 0px;
+        grow-dy: root.growing ? (1 - root.morph-e) * (root.morph-y0 - self.y - self.player-y) : 0px;
         x: root.chrome-hidden ? 0px : root.tab-col-shown + 72px;
         y: root.top-inset;
         width: root.width - self.x;
@@ -1548,10 +1568,82 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---- the gear menu goes with the video it was opened over ----
+    // (The next video in the same tab, the next item of a viewer or of the play page.)
+    changed media-title => {
+        VideoView.settings-open = false;
+    }
+    property <string> layer-title: PhotoState.video-title;
+    changed layer-title => {
+        VideoView.settings-open = false;
+    }
+    property <int> page-opened: PlayState.opened;
+    changed page-opened => {
+        VideoView.settings-open = false;
+    }
+
+    // ---- the play page's player going into the mini player (I) and coming back ----
+    // Rust calls `mini-morph` just before it changes the page: the picture's place then is where
+    // the move starts. Into the corner, the mini player is drawn from there, scaled to the
+    // player's size, and moves and shrinks into place while its card fades in; back, the play
+    // page's player grows from the corner to its place. Both play the real picture all along
+    // (no snapshot, so nothing goes black). Not in full screen or the small window.
+    property <length> morph-x0;
+    property <length> morph-y0;
+    property <length> morph-w0;
+    property <bool> morph-into;
+    property <bool> morph-on;
+    property <duration> morph-start;
+    property <float> morph-t: root.morph-on ? clamp((animation-tick() - root.morph-start) / 280ms, 0, 1) : 1;
+    changed morph-t => {
+        if self.morph-t >= 1 {
+            self.morph-on = false;
+        }
+    }
+    // Eased out (cubic).
+    property <float> morph-e: 1 - (1 - root.morph-t) * (1 - root.morph-t) * (1 - root.morph-t);
+    property <bool> shrinking: root.morph-on && root.morph-into;
+    property <bool> growing: root.morph-on && !root.morph-into;
+    public function mini-morph(into: bool) {
+        // A move still going (I pressed twice quickly) ends where it is going: the next one
+        // would start from a place the picture is not at.
+        if root.morph-on {
+            root.morph-on = false;
+            return;
+        }
+        if root.chrome-hidden || root.pip || PipState.active || root.width < 1px {
+            return;
+        }
+        if into {
+            if !root.play-shown || play-page.player-width < 1px {
+                return;
+            }
+            root.morph-x0 = play-page.x + play-page.player-x;
+            root.morph-y0 = play-page.y + play-page.player-y;
+            root.morph-w0 = play-page.player-width;
+        } else {
+            if !root.mini-shown {
+                return;
+            }
+            root.morph-x0 = root.width - PlayState.mini-margin - PlayState.mini-width;
+            root.morph-y0 = root.height - PlayState.mini-margin - PlayState.mini-picture-height - 64px;
+            root.morph-w0 = PlayState.mini-width;
+        }
+        root.morph-into = into;
+        root.morph-start = animation-tick();
+        root.morph-on = true;
+    }
+
     // ---- the mini player, in the bottom-right corner of the pages ----
     if root.mini-shown: MiniPlayer {
-        x: root.width - self.width - PlayState.mini-margin;
-        y: root.height - self.height - PlayState.mini-margin;
+        property <length> end-x: root.width - self.width - PlayState.mini-margin;
+        property <length> end-y: root.height - self.height - PlayState.mini-margin;
+        x: self.end-x + (root.shrinking ? (1 - root.morph-e) * (root.morph-x0 - self.end-x) : 0px);
+        y: self.end-y + (root.shrinking ? (1 - root.morph-e) * (root.morph-y0 - self.end-y) : 0px);
+        transform-origin: { x: 0px, y: 0px };
+        transform-scale: root.shrinking ? root.morph-w0 / PlayState.mini-width + (1 - root.morph-w0 / PlayState.mini-width) * root.morph-e : 1;
+        // Its card (the title under the picture, the ground, the shadow) comes in at the end.
+        settle: root.shrinking ? clamp((root.morph-t - 0.55) / 0.45, 0, 1) : 1;
         cursor-hidden: root.cursor-hidden;
     }
 
@@ -2021,6 +2113,7 @@ export component AppWindow inherits Window {
         bezel-text: root.bezel-text;
         bezel-seq: root.bezel-seq;
         bezel-hold: root.bezel-hold;
+        bezel-soft: root.bezel-soft;
         end-hint: root.end-hint;
         end-ring-ms: root.end-ring-ms;
         end-ring-offset-ms: root.end-ring-offset-ms;

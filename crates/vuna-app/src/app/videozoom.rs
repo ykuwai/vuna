@@ -31,8 +31,29 @@ pub(super) fn after_wheel(
     room: (f64, f64),
     aspect: f64,
 ) -> (f64, f64, f64) {
+    after_zoom(
+        now,
+        STEP.powf((delta / 120.0).clamp(-4.0, 4.0)),
+        point,
+        room,
+        aspect,
+    )
+}
+
+/// The zoom and the move after the picture was made `factor` times larger (a pinch) about the
+/// point (`x`, `y`) of a room of `w` by `h`, which stays where it is.
+pub(super) fn after_zoom(
+    now: (f64, f64, f64),
+    factor: f64,
+    point: (f64, f64),
+    room: (f64, f64),
+    aspect: f64,
+) -> (f64, f64, f64) {
     let (z0, px, py) = now;
-    let mut z1 = (z0 * STEP.powf((delta / 120.0).clamp(-4.0, 4.0))).clamp(1.0, MAX_ZOOM);
+    if !factor.is_finite() || factor <= 0.0 {
+        return now;
+    }
+    let mut z1 = (z0 * factor).clamp(1.0, MAX_ZOOM);
     if z1 < 1.02 {
         z1 = 1.0;
     }
@@ -64,6 +85,11 @@ pub(super) fn after_drag(
     )
 }
 
+/// The zoom as the picture says it: "150%".
+fn zoom_text(zoom: f64) -> String {
+    format!("{:.0}%", zoom * 100.0)
+}
+
 impl App {
     /// Settings, Playback, "Zoom a video with the mouse wheel".
     pub fn video_zoom_enabled(&self) -> bool {
@@ -87,7 +113,7 @@ impl App {
                     });
                 }
             }
-            self.apply_view_zoom((1.0, 0.0, 0.0));
+            self.apply_view_zoom((1.0, 0.0, 0.0), false);
         }
     }
 
@@ -123,10 +149,13 @@ impl App {
         Some((aspect, tab))
     }
 
-    fn apply_view_zoom(&self, to: (f64, f64, f64)) {
+    /// `said`: the user changed the zoom (the wheel, a pinch), which the picture says for a
+    /// moment ("150%", and "100%" when it is back to fit).
+    fn apply_view_zoom(&self, to: (f64, f64, f64), said: bool) {
         let Some(tab) = self.front_video() else {
             return;
         };
+        let before = tab.view_zoom.get().0;
         tab.view_zoom.set(to);
         tab.apply_local(PlayerCommand::SetViewZoom {
             zoom: to.0,
@@ -134,7 +163,34 @@ impl App {
             pan_y: to.2,
         });
         let ui = self.ui();
-        ui.global::<VideoView>().set_zoomed(to.0 > 1.0);
+        let video = ui.global::<VideoView>();
+        video.set_zoomed(to.0 > 1.0);
+        if said && (to.0 - before).abs() > 1e-6 {
+            video.set_zoom_text(zoom_text(to.0).into());
+            video.set_zoom_seq(video.get_zoom_seq().wrapping_add(1));
+        }
+    }
+
+    /// A pinch over the video: `ratio` is how much larger since the last report, about the
+    /// point (`x`, `y`) of a room of `w` by `h` pixels.
+    pub fn video_pinch(&self, ratio: f32, x: f32, y: f32, w: f32, h: f32) {
+        let Some((aspect, tab)) = self.zoomable() else {
+            return;
+        };
+        if w < 1.0 || h < 1.0 {
+            return;
+        }
+        let now = tab.view_zoom.get();
+        let next = after_zoom(
+            now,
+            f64::from(ratio),
+            (f64::from(x), f64::from(y)),
+            (f64::from(w), f64::from(h)),
+            aspect,
+        );
+        if next != now {
+            self.apply_view_zoom(next, true);
+        }
     }
 
     /// The wheel over the video: `delta` is the wheel's (positive away from the user), the pointer
@@ -155,7 +211,7 @@ impl App {
             aspect,
         );
         if next != now {
-            self.apply_view_zoom(next);
+            self.apply_view_zoom(next, true);
         }
     }
 
@@ -175,7 +231,7 @@ impl App {
             aspect,
         );
         if next != now {
-            self.apply_view_zoom(next);
+            self.apply_view_zoom(next, false);
         }
     }
 }
@@ -229,5 +285,26 @@ mod tests {
         );
         let moved = after_drag((2.0, 0.0, 0.0), (160.0, -90.0), ROOM, 16.0 / 9.0);
         assert!((moved.1 - 0.05).abs() < 1e-9 && (moved.2 + 0.05).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_pinch_zooms_about_its_point_and_a_bad_ratio_changes_nothing() {
+        let doubled = after_zoom((1.0, 0.0, 0.0), 2.0, (800.0, 450.0), ROOM, 16.0 / 9.0);
+        assert_eq!(doubled, (2.0, 0.0, 0.0));
+        let back = after_zoom(doubled, 0.5, (800.0, 450.0), ROOM, 16.0 / 9.0);
+        assert_eq!(back, (1.0, 0.0, 0.0));
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                after_zoom(doubled, bad, (10.0, 10.0), ROOM, 16.0 / 9.0),
+                doubled
+            );
+        }
+    }
+
+    #[test]
+    fn the_zoom_is_said_in_percent() {
+        assert_eq!(zoom_text(1.0), "100%");
+        assert_eq!(zoom_text(1.5), "150%");
+        assert_eq!(zoom_text(1.149_999), "115%");
     }
 }

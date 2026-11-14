@@ -8516,3 +8516,99 @@ msgstr[0] "{} 曲"
 msgctxt "SuggestPopup"
 msgid "No tags match “{}”"
 msgstr "「{}」に一致するタグはありません"
+
+msgctxt "SettingsMenu"
+msgid "SubRip (.srt)"
+msgstr "SubRip（.srt）"
+
+msgctxt "SettingsMenu"
+msgid "WebVTT (.vtt)"
+msgstr "WebVTT（.vtt）"
+
+msgctxt "SettingsMenu"
+msgid "Text without times (.txt)"
+msgstr "時刻なしのテキスト（.txt）"
+
+msgctxt "SettingsMenu"
+msgid "Export subtitles"
+msgstr "字幕を書き出す"
+
+msgctxt "SettingsMenu"
+msgid "Automatic subtitles"
+msgstr "自動生成の字幕"
+
+msgctxt "SettingsMenu"
+msgid "Show"
+msgstr "表示する"
+
+msgctxt "SettingsMenu"
+msgid "Export subtitles…"
+msgstr "字幕を書き出す…"
+
+msgctxt "SpeechFlyout"
+msgid "Make them again with"
+msgstr "次のもので作り直す"
+
+msgctxt "SpeechFlyout"
+msgid "Make them with"
+msgstr "次のもので作る"
+
+msgctxt "SpeechState"
+msgid "The subtitles were exported"
+msgstr "字幕を書き出しました"
+
+msgctxt "SpeechState"
+msgid "The subtitles could not be exported"
+msgstr "字幕を書き出せませんでした"
+
+msgctxt "SpeechState"
+msgid "These subtitles are pictures: they have no text to export"
+msgstr "この字幕は画像なので、文字として書き出せません"
+
+msgctxt "SpeechState"
+msgid "This video has no subtitles to export"
+msgstr "この動画には書き出せる字幕がありません"
+
+msgctxt "SpeechState"
+msgid "Apple speech recognition"
+msgstr "Apple の音声認識"
+
+msgctxt "SpeechState"
+msgid "Whisper"
+msgstr "Whisper"
+
+msgctxt "ControlBar"
+msgid "Make subtitles"
+msgstr "字幕を作る"
+
+msgctxt "ControlBar"
+msgid "Making subtitles {}%"
+msgstr "字幕を作成中 {}%"
+
+msgctxt "ChapterOverlay"
+msgid "Chapters"
+msgstr "チャプター"
+
+msgctxt "ChapterOverlay"
+msgid "Close the chapter list"
+msgstr "チャプター一覧を閉じる"
+
+msgctxt "ChapterOverlay"
+msgid "Name of the chapter at {}"
+msgstr "{} のチャプターの名前"
+
+msgctxt "ChapterOverlay"
+msgid "This video has no chapters yet"
+msgstr "この動画にはまだチャプターがありません"
+
+msgctxt "ChapterOverlay"
+msgid "Add one where the video is now with the button below ({}). Lines of the memo that start with a time, such as “0:00 Opening” and “1:23 Main part”, also become chapters when there are two or more."
+msgstr "下のボタン（{}）で、いま再生している場面にチャプターを追加できます。メモに「0:00 オープニング」「1:23 本編」のように時刻で始まる行を 2 行以上書いても、チャプターになります。"
+
+msgctxt "ChapterOverlay"
+msgid "Add a chapter here"
+msgstr "ここにチャプターを追加"
+
+msgctxt "SettingsMenu"
+msgid "Make the subtitles again"
+msgstr "字幕を作り直す"

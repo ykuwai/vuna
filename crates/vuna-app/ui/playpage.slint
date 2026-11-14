@@ -24,6 +24,7 @@ import { ControlBar } from "controlbar.slint";
 import { SongTags } from "songtags.slint";
 import { KeyHints } from "tip.slint";
 import { MarkEdit } from "markedit.slint";
+import { ChapterOverlay } from "playchapters.slint";
 
 // A tag offered as the user types: its name and how many files have it.
 export struct TagSuggest {
@@ -116,6 +117,17 @@ export global PlayState {
         : @tr("Chapters in the file · {}", PlayState.chapter-count))
         + (PlayState.chapter-count > 0 && PlayState.scene-count > 0 ? " · " : "")
         + (PlayState.scene-count > 0 ? @tr("{} favorite scene" | "{} favorite scenes" % PlayState.scene-count, PlayState.scene-count) : "");
+    // The chapter list over the player (`playchapters.slint`): open, the chapter just added
+    // whose name it asks for (its time, empty when none, and the name typed), and the press that
+    // put it away.
+    in-out property <bool> chapters-over;
+    in property <string> naming-time;
+    in-out property <string> naming-text;
+    in property <int> naming-seq;
+    in-out property <int> chapters-dismissed: -1;
+    callback add-chapter();
+    callback name-chapter(string);
+    callback stop-naming();
     in property <bool> favorite;
     in property <bool> can-edit;
     // A song's cover, blurred and darkened, behind the artwork on the stage.
@@ -1431,6 +1443,40 @@ component SongRow inherits Rectangle {
     }
 }
 
+// ---- the chapter list over the player ----
+
+// Placed over the player's top right corner by the page; it closes with the item it was for.
+component PlayChapters inherits ChapterOverlay {
+    property <int> opened: PlayState.opened;
+    changed opened => {
+        PlayState.chapters-over = false;
+        PlayState.stop-naming();
+    }
+    rows: PlayState.chapters;
+    naming-time: PlayState.naming-time;
+    naming-text <=> PlayState.naming-text;
+    naming-seq: PlayState.naming-seq;
+    changed dismissed-press => {
+        PlayState.chapters-dismissed = self.dismissed-press;
+    }
+    close => {
+        PlayState.chapters-over = false;
+        PlayState.stop-naming();
+    }
+    pick(i) => {
+        PlayState.pick-chapter(i);
+    }
+    add-here => {
+        PlayState.add-chapter();
+    }
+    name(text) => {
+        PlayState.name-chapter(text);
+    }
+    stop-naming => {
+        PlayState.stop-naming();
+    }
+}
+
 export component PlayPage inherits Rectangle {
     in property <bool> fullscreen;
     in property <bool> chrome: true;
@@ -1663,9 +1709,16 @@ export component PlayPage inherits Rectangle {
     out property <length> player-y: root.stage-y;
     out property <length> player-width: root.stage-w;
     out property <length> player-height: root.stage-hh;
+    // The player growing out of the mini player (the window's `mini-morph`): drawn this much
+    // smaller and this far from its place, from its top left corner.
+    in property <float> grow-scale: 1;
+    in property <length> grow-dx;
+    in property <length> grow-dy;
     Rectangle {
-        x: root.stage-x;
-        y: root.stage-y;
+        x: root.stage-x + root.grow-dx;
+        y: root.stage-y + root.grow-dy;
+        transform-origin: { x: 0px, y: 0px };
+        transform-scale: root.grow-scale;
         width: root.stage-w;
         height: root.stage-hh;
         border-radius: root.fullscreen ? 0px : Theme.radius-panel;
@@ -1677,6 +1730,7 @@ export component PlayPage inherits Rectangle {
             height: parent.height;
             on-page: true;
             live: !root.song && PhotoState.overlay && PhotoState.overlay-layer && PlayState.mini == 0;
+            shown: root.visible;
             chrome: root.chrome;
             cursor-hidden: root.cursor-hidden;
             fullscreen: root.fullscreen;
@@ -1698,21 +1752,30 @@ export component PlayPage inherits Rectangle {
             }
         }
     }
+    // The chapter list over the player, clear of its bar.
+    if PlayState.chapters-over && !root.song && PlayState.mini == 0: PlayChapters {
+        x: root.stage-x + root.stage-w - self.width - 12px;
+        y: root.stage-y + 12px;
+        most-height: max(160px, root.stage-hh - 24px - 72px);
+    }
 }
 
 // ---- the mini player ----
 
 export component MiniPlayer inherits Rectangle {
     in property <bool> cursor-hidden;
+    // 0 while the player is still moving into the corner (only its picture shows), 1 once it
+    // is the mini player: the card around the picture fades in with it.
+    in property <float> settle: 1;
     out property <bool> hovered: ta.has-hover;
     property <bool> song: PlayState.mini == 2;
     width: PlayState.mini-width;
     height: PlayState.mini-picture-height + 64px;
     border-radius: Theme.radius-panel;
-    background: Theme.surface;
+    background: Theme.surface.transparentize(1 - root.settle);
     drop-shadow-blur: 24px;
     drop-shadow-offset-y: 8px;
-    drop-shadow-color: Theme.mini-shadow;
+    drop-shadow-color: Theme.mini-shadow.transparentize(1 - root.settle);
     Rectangle {
         border-radius: Theme.radius-panel;
         clip: true;
@@ -1725,6 +1788,7 @@ export component MiniPlayer inherits Rectangle {
                 height: parent.height;
                 on-page: true;
                 live: PlayState.mini == 1;
+                shown: false;
                 chrome: false;
                 cursor-hidden: root.cursor-hidden;
             }
@@ -1853,6 +1917,7 @@ export component MiniPlayer inherits Rectangle {
         HorizontalLayout {
             y: PlayState.mini-picture-height;
             height: 64px;
+            opacity: root.settle;
             padding-left: 14px;
             padding-right: 8px;
             spacing: 8px;
@@ -1900,5 +1965,6 @@ export component MiniPlayer inherits Rectangle {
         border-radius: Theme.radius-panel;
         border-width: 1px;
         border-color: Theme.divider;
+        opacity: root.settle;
     }
 }

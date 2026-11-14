@@ -1,0 +1,47 @@
+// The zoom of a picture, said for a moment near the top of it ("150%"): a photo's and a video's
+// (the wheel, a pinch, the + and - keys of a photo). It fades in, stays while the zoom changes,
+// and fades out a moment after the last change.
+
+import { Theme, Ease } from "theme.slint";
+
+export component ZoomPill inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    width: zoom-text.preferred-width + 28px;
+    height: 34px;
+    border-radius: self.height / 2;
+    background: Theme.over-bezel;
+    opacity: root.on ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: root.on ? 180ms : 400ms; easing: Ease.decelerate; }
+    zoom-text := Text {
+        text: root.text;
+        color: Theme.over-fg;
+        font-size: Theme.font-label;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A video's: shown on every new value (`seq` goes up), gone a second after the last one.
+export component VideoZoomPill inherits ZoomPill {
+    in property <int> seq;
+    // This copy is the one on screen.
+    in property <bool> live: true;
+    changed seq => {
+        root.shown = true;
+        hide.running = false;
+        hide.running = true;
+    }
+    property <bool> shown;
+    on: root.shown && root.live;
+    hide := Timer {
+        interval: 1s;
+        running: false;
+        triggered => {
+            root.shown = false;
+            self.running = false;
+        }
+    }
+}

@@ -18,6 +18,9 @@ component MainRow inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <string> value;
+    // The chevron says a click goes to a page of choices; a row that acts at once has none.
+    in property <bool> chevron: true;
+    out property <bool> hovered: ta.has-hover;
     // The keyboard comes to this row (see `SettingsMenu.arrive`).
     in property <bool> follow;
     callback gained;
@@ -57,6 +60,7 @@ component MainRow inherits Rectangle {
             size: 20px;
             y: (parent.height - 20px) / 2;
             colorize: Theme.over-text-muted;
+            opacity: root.chevron ? 1 : 0;
         }
     }
     ta := ClickArea {
@@ -140,7 +144,7 @@ component SwitchRow inherits Rectangle {
 
 export component SettingsMenu inherits Rectangle {
     in property <bool> open;
-    in-out property <int> page;       // 0 = main, 1 = speed, 2 = audio, 3 = subtitles, 4 = the devices to play on, 5 = the speed of a held period or comma
+    in-out property <int> page;       // 0 = main, 1 = speed, 2 = audio, 3 = subtitles, 4 = the devices to play on, 5 = the speed of a held period or comma, 6 = the format to export the subtitles in, 7 = what to make the subtitles (again) with (the keyboard's way to the choices the pointer finds beside the row)
     in property <string> speed-value;
     in property <string> audio-value;
     in property <string> subtitle-value;
@@ -154,6 +158,12 @@ export component SettingsMenu inherits Rectangle {
     in property <[MenuItem]> hold-speeds;
     callback toggle-loop;
     callback pick(int, int);          // page, index
+    // The pointer is on the row of "Make subtitles" (its choices open beside the menu), and
+    // where that row is in the menu.
+    out property <bool> speech-hovered;
+    out property <length> speech-row-y: 8px + 42px * (1 + (root.audio-tracks.length > 1 ? 1 : 0) + (root.subtitle-tracks.length > 1 ? 1 : 0));
+    // Subtitles can be made here (an engine is there).
+    property <bool> can-make: SpeechState.apple-available || SpeechState.whisper-available;
     // The menu was opened with the keyboard and is walked with it. A page of rows goes when
     // another comes, so the keyboard moves on to the first row of the new one (after a moment:
     // the menu is not there to focus at the start of its fade). When the menu closes the gear
@@ -174,6 +184,7 @@ export component SettingsMenu inherits Rectangle {
     }
     changed open => {
         if !root.open {
+            root.speech-hovered = false;
             root.pending = false;
             root.arrive = false;
             // Not if the keyboard has already gone elsewhere (a click on the video).
@@ -192,8 +203,14 @@ export component SettingsMenu inherits Rectangle {
         }
     }
 
-    property <[MenuItem]> choices: root.page == 1 ? root.speeds : root.page == 2 ? root.audio-tracks : root.page == 5 ? root.hold-speeds : root.subtitle-tracks;
-    property <string> title: root.page == 1 ? @tr("Playback speed") : root.page == 2 ? @tr("Audio") : root.page == 5 ? @tr("Speed while . or , is held") : @tr("Subtitles");
+    // The formats of "Export subtitles" (`SpeechState.export`, in this order).
+    property <[MenuItem]> export-formats: [
+        { label: @tr("SubRip (.srt)"), selected: false },
+        { label: @tr("WebVTT (.vtt)"), selected: false },
+        { label: @tr("Text without times (.txt)"), selected: false },
+    ];
+    property <[MenuItem]> choices: root.page == 1 ? root.speeds : root.page == 2 ? root.audio-tracks : root.page == 5 ? root.hold-speeds : root.page == 6 ? root.export-formats : root.page == 7 ? [] : root.subtitle-tracks;
+    property <string> title: root.page == 1 ? @tr("Playback speed") : root.page == 2 ? @tr("Audio") : root.page == 5 ? @tr("Speed while . or , is held") : root.page == 6 ? @tr("Export subtitles") : root.page == 7 ? (SpeechState.made-here ? @tr("Make the subtitles again") : @tr("Make subtitles")) : @tr("Subtitles");
 
     // The list of devices is on screen: Rust looks for devices only while it is.
     property <bool> cast-shown: root.open && root.page == 4;
@@ -261,15 +278,43 @@ export component SettingsMenu inherits Rectangle {
                 }
             }
             // Subtitles from what is said in the video, made on this computer (app/speech.rs).
-            if SpeechState.apple-available || SpeechState.whisper-available: MainRow {
+            // Once they are made the row shows them instead; making them again (with another
+            // engine or model too) is in the choices that open beside the row on hover.
+            if root.can-make: MainRow {
                 icon: Icons.cc-on;
-                label: @tr("Make subtitles");
-                value: SpeechState.busy-here ? SpeechState.busy-percent + "%" : "";
+                label: SpeechState.made-here ? @tr("Automatic subtitles") : @tr("Make subtitles");
+                value: SpeechState.busy-here ? SpeechState.busy-percent + "%" : SpeechState.made-here ? @tr("Show") : "";
+                chevron: SpeechState.made-here || SpeechState.choices.length > 1;
+                changed hovered => {
+                    root.speech-hovered = self.hovered;
+                }
+                property <bool> has-choices: SpeechState.made-here || SpeechState.choices.length > 1;
+                property <bool> keyed;
+                by-key => {
+                    root.by-keys = true;
+                    self.keyed = true;
+                }
+                clicked => {
+                    // With the keyboard, the choices the pointer finds beside the row are a page.
+                    if self.keyed && self.has-choices {
+                        self.keyed = false;
+                        root.page = 7;
+                        return;
+                    }
+                    self.keyed = false;
+                    SpeechState.make();
+                }
+            }
+            // The subtitles shown (or the first track) written to a file.
+            if root.subtitle-tracks.length > 1: MainRow {
+                icon: Icons.export-out;
+                label: @tr("Export subtitles…");
+                value: "";
                 by-key => {
                     root.by-keys = true;
                 }
                 clicked => {
-                    SpeechState.make();
+                    root.page = 6;
                 }
             }
             // How fast a held period plays on, and a held comma plays back (the frame steps).
@@ -346,7 +391,97 @@ export component SettingsMenu inherits Rectangle {
                     root.by-keys = true;
                 }
                 clicked => {
-                    root.pick(root.page, i);
+                    if root.page == 6 {
+                        SpeechState.export(i);
+                    } else {
+                        root.pick(root.page, i);
+                    }
+                }
+            }
+            if root.page == 7: VerticalLayout {
+                spacing: 2px;
+                for c[i] in SpeechState.choices: OverCheckRow {
+                    text: c.label;
+                    selected: c.selected;
+                    focusable: true;
+                    by-key => {
+                        root.by-keys = true;
+                    }
+                    clicked => {
+                        root.page = 0;
+                        SpeechState.make-with(i);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The choices of "Make subtitles", beside the gear menu while the pointer is on its row: the
+// engines and the downloaded models to make them with, or to make them again once they are made
+// (`SpeechState.choices`). A click makes the subtitles with that one.
+export component SpeechFlyout inherits Rectangle {
+    // The pointer is on the row it belongs to.
+    in property <bool> row-hovered;
+    // The menu shows its first page.
+    in property <bool> menu-open;
+    out property <bool> hovered: fly-ta.has-hover;
+    property <bool> wanted: root.menu-open && !SpeechState.busy-here && (SpeechState.made-here || SpeechState.choices.length > 1) && (root.row-hovered || fly-ta.has-hover);
+    // It stays a moment after the pointer left, so the way from the row to it may cross a gap.
+    property <bool> shown;
+    changed wanted => {
+        if self.wanted {
+            linger.running = false;
+            root.shown = true;
+        } else {
+            linger.running = true;
+        }
+    }
+    changed menu-open => {
+        if !self.menu-open {
+            linger.running = false;
+            root.shown = false;
+        }
+    }
+    linger := Timer {
+        interval: 250ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if !root.wanted {
+                root.shown = false;
+            }
+        }
+    }
+    width: 280px;
+    height: col.preferred-height;
+    visible: self.opacity > 0;
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: root.shown ? Theme.show : Theme.hide; easing: root.shown ? Ease.decelerate : Ease.accelerate; }
+    border-radius: Theme.radius-panel;
+    background: Theme.over-menu;
+    border-width: 1px;
+    border-color: Theme.over-row-hover;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: Theme.over-shadow;
+    fly-ta := TouchArea {
+        enabled: root.shown;
+        col := VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            Text {
+                height: 32px;
+                text: SpeechState.made-here ? @tr("Make them again with") : @tr("Make them with");
+                color: Theme.over-text-muted;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+            for c[i] in SpeechState.choices: OverCheckRow {
+                text: c.label;
+                selected: c.selected;
+                clicked => {
+                    root.shown = false;
+                    SpeechState.make-with(i);
                 }
             }
         }

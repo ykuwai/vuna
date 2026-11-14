@@ -547,6 +547,9 @@ fn perform(app: &mut App, action: Action) {
         A::NextVideo | A::PrevVideo if app.video_editing() => {}
         A::NextVideo => next_video(app),
         A::PrevVideo => previous_video(app),
+        // The play page keeps its chapters where its list reads them (the memo, or the
+        // library's), and names the new one in its list over the player.
+        A::ChapterAdd if app.video_layer_open() => app.play_add_chapter(),
         A::ChapterAdd => app.add_chapter_here(),
         A::AbLoop => app.ab_loop_press(),
         A::AbLoopClear => app.ab_loop_clear(),

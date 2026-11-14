@@ -64,6 +64,10 @@ export component Toasts inherits Rectangle {
     in property <int> bezel-seq;
     // How long a flash stays before it fades.
     in property <duration> bezel-hold: 450ms;
+    // A note that is read rather than glanced at ("Subtitles on"): the circle goes as quickly as
+    // ever, and the words stay for `bezel-hold`, rising into place as they fade in and drifting
+    // down as they fade out, as the toast of a note does.
+    in property <bool> bezel-soft;
     // Stays while a video is held at its end; empty hides it.
     in property <string> end-hint;
     // The ring beside the hint: it sweeps once over `end-ring-ms` (0 = no ring). The hold had
@@ -153,16 +157,20 @@ export component Toasts inherits Rectangle {
         }
     }
     bezel-label := Rectangle {
+        property <bool> on: false;
+        // How the words came (see `bezel-soft`), kept while they fade out.
+        property <bool> soft: false;
         // The words of playback feedback (the volume, the speed); a note alone is a toast.
-        visible: root.bezel-text != "" && root.bezel-icon.width > 0;
-        y: root.top-inset + 48px;
+        visible: root.bezel-text != "" && root.bezel-icon.width > 0 && self.opacity > 0;
+        y: root.top-inset + 48px + ((self.soft || root.bezel-soft) && !self.on ? 12px : 0px);
+        animate y { duration: self.soft ? (self.on ? 240ms : 250ms) : 0ms; easing: self.on ? Ease.decelerate : Ease.accelerate; }
         x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
         width: bezel-text.preferred-width + 28px;
         height: 36px;
         border-radius: self.height / 2;
         background: Theme.over-scrim;
-        opacity: bezel.on ? 1 : 0;
-        animate opacity { duration: bezel.on ? 60ms : 500ms; easing: Ease.decelerate; }
+        opacity: self.on ? 1 : 0;
+        animate opacity { duration: self.on ? (self.soft ? 220ms : 60ms) : (self.soft ? 250ms : 500ms); easing: Ease.decelerate; }
         bezel-text := Text {
             text: root.bezel-text;
             color: Theme.over-fg;
@@ -241,10 +249,18 @@ export component Toasts inherits Rectangle {
         }
     }
     bezel-timer := Timer {
-        interval: root.bezel-hold;
+        interval: root.bezel-soft ? min(root.bezel-hold, 450ms) : root.bezel-hold;
         running: false;
         triggered => {
             bezel.on = false;
+            self.running = false;
+        }
+    }
+    label-timer := Timer {
+        interval: root.bezel-hold;
+        running: false;
+        triggered => {
+            bezel-label.on = false;
             self.running = false;
         }
     }
@@ -256,6 +272,10 @@ export component Toasts inherits Rectangle {
         bezel.on = true;
         bezel-timer.running = false;
         bezel-timer.running = true;
+        bezel-label.soft = root.bezel-soft;
+        bezel-label.on = true;
+        label-timer.running = false;
+        label-timer.running = true;
     }
 
     // ---- the toast of a note: every note of the app, one at a time ----

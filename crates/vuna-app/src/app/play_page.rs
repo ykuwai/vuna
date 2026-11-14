@@ -128,6 +128,8 @@ pub(crate) struct PlayPage {
     /// The memo's chapters of the video on the page, when they are the ones chosen: the seek bar
     /// shows them.
     pub(super) memo_markers: Option<(PathBuf, MemoChapters)>,
+    /// The chapter just added from the list over the player, whose name it asks for.
+    pub(super) naming: Option<super::play_chapters::Naming>,
 }
 
 /// A photo's facts for the info line.
@@ -755,6 +757,8 @@ impl App {
     pub fn toggle_mini_player(&mut self) -> bool {
         match self.play_front() {
             Front::Viewer => {
+                // The player moves into the corner from where it is now.
+                self.ui().invoke_mini_morph(true);
                 self.set_overlay_mini(true);
                 self.save_browse_scroll();
                 let ahead = self.photo_overlay.as_ref().and_then(|o| {
@@ -776,6 +780,7 @@ impl App {
                 true
             }
             Front::Song(_) => {
+                self.ui().invoke_mini_morph(true);
                 self.play.mini = Some(Mini::Song);
                 self.play.song_front = None;
                 self.save_browse_scroll();
@@ -796,6 +801,10 @@ impl App {
     /// The mini player's picture or its expand button: its play page comes back, in the tab it
     /// was opened in when that tab is still here, and in the tab in front otherwise.
     pub fn mini_expand(&mut self) {
+        // The page's player grows out of the corner the mini player is in.
+        if self.mini_player().is_some() {
+            self.ui().invoke_mini_morph(false);
+        }
         match self.mini_player() {
             Some(Mini::Viewer) => {
                 let Some(o) = self.photo_overlay.as_ref() else {
@@ -1524,7 +1533,7 @@ impl App {
     }
 
     /// The file on the play page in front.
-    fn play_item_path(&self) -> Option<PathBuf> {
+    pub(super) fn play_item_path(&self) -> Option<PathBuf> {
         match self.play_front() {
             Front::Song(_) => self.music_tab().and_then(|t| t.path.clone()),
             Front::Viewer => self.photo_path(),
@@ -1601,6 +1610,16 @@ impl App {
     }
 
     /// The notes read for the item on the page, if they are its own.
+    /// The library's id of the file on the page, when it has one.
+    pub(super) fn page_notes_media(&self) -> Option<vuna_core::MediaId> {
+        self.page_notes().and_then(|n| n.media.clone())
+    }
+
+    /// The file the memo being written belongs to (the editor was opened on it).
+    pub(super) fn play_memo_target(&self) -> Option<PathBuf> {
+        self.play.memo_target.clone()
+    }
+
     fn page_notes(&self) -> Option<&Notes> {
         let path = self.play_item_path()?;
         self.play
@@ -2357,6 +2376,14 @@ pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
         }
     });
     st.on_start_memo(with(App::play_memo_started));
+    st.on_add_chapter(with(App::play_add_chapter));
+    st.on_stop_naming(with(App::play_stop_naming));
+    let a = app.clone();
+    st.on_name_chapter(move |name| {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.play_name_chapter(&name);
+        }
+    });
     let a = app.clone();
     st.on_tag_typed_changed(move |text| {
         if let Ok(mut app) = a.try_borrow_mut() {

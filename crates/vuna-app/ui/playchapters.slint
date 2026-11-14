@@ -1,0 +1,277 @@
+// The play page's chapter list over the player: what the chapter button shows in full screen
+// (the column's list is out of sight there) and while the video has no chapters, when it says
+// how to make some. "Add a chapter here" adds one where the video is, and a field asks for its
+// name (Rust, `app/play_chapters.rs`). The page feeds it from `PlayState`.
+
+import { Theme, KeyFocus, Ease } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { ClickArea, PillButton, PillKind } from "buttons.slint";
+import { PanelItem } from "panelrow.slint";
+import { KeyHints } from "tip.slint";
+import { MarkEdit } from "markedit.slint";
+import { VideoView } from "videoview.slint";
+
+// A chapter (or a favorite scene, indented under its chapter): its time and its name.
+component ChapterLine inherits Rectangle {
+    in property <PanelItem> item;
+    callback picked;
+    height: 40px;
+    border-radius: Theme.radius-control;
+    background: root.item.current ? Theme.over-row-hover : ta.has-hover ? Theme.over-row-hover.transparentize(40%) : transparent;
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.item.title;
+        clicked => {
+            root.picked();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 10px + root.item.depth * 18px;
+        padding-right: 10px;
+        spacing: Theme.gap-l;
+        Rectangle {
+            width: time.preferred-width + 10px;
+            height: 20px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-tiny;
+            background: root.item.current ? Theme.accent : Theme.over-plate;
+            time := Text {
+                text: root.item.detail;
+                color: Theme.over-fg;
+                font-size: Theme.font-small;
+                font-weight: Theme.weight-medium;
+            }
+        }
+        if root.item.favorite: Icon {
+            source: Icons.scene;
+            size: 14px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.star;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.item.title;
+            color: root.item.current ? Theme.over-text : Theme.over-text-soft;
+            font-size: Theme.font-label;
+            font-weight: root.item.current ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component ChapterOverlay inherits Rectangle {
+    in property <[PanelItem]> rows;
+    // The chapter just added whose name is asked for: its time ("1:23"), empty when none; the
+    // name in the field; `naming-seq` goes up for each new one (the field takes the keyboard).
+    in property <string> naming-time;
+    in-out property <string> naming-text;
+    in property <int> naming-seq;
+    // The most the list may take (it scrolls beyond).
+    in property <length> most-height: 400px;
+    callback close;
+    callback pick(int);
+    callback add-here;
+    callback name(string);
+    callback stop-naming;
+
+    // A press anywhere outside it puts it away (the window reports every press). The press that
+    // did so is told, so that the chapter button it may have been on does not open it again.
+    out property <int> dismissed-press: -1;
+    property <int> presses: MarkEdit.press-gen;
+    changed presses => {
+        let at = root.absolute-position;
+        if MarkEdit.press-x < at.x || MarkEdit.press-x > at.x + root.width || MarkEdit.press-y < at.y || MarkEdit.press-y > at.y + root.height {
+            root.dismissed-press = MarkEdit.press-gen;
+            // A press on the picture only puts the list away: it does not pause the video
+            // (the player's click reads this, as it does for its gear menu).
+            VideoView.dismissed-press = MarkEdit.press-gen;
+            root.close();
+        }
+    }
+    changed naming-seq => {
+        field.focus();
+        field.select-all();
+    }
+    init => {
+        if root.naming-time != "" {
+            field.focus();
+            field.select-all();
+        }
+    }
+
+    width: 340px;
+    height: min(root.most-height, col.preferred-height);
+    border-radius: Theme.radius-panel;
+    background: Theme.over-menu;
+    border-width: 1px;
+    border-color: Theme.over-row-hover;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: Theme.over-shadow;
+    clip: true;
+    // Keeps clicks off the video under it.
+    TouchArea { }
+
+    col := VerticalLayout {
+        padding: 8px;
+        spacing: 4px;
+        HorizontalLayout {
+            height: 40px;
+            padding-left: 10px;
+            spacing: Theme.gap-m;
+            Text {
+                horizontal-stretch: 1;
+                text: @tr("Chapters");
+                color: Theme.over-text;
+                font-size: Theme.font-body;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 36px;
+                border-radius: Theme.radius-control;
+                background: close-ta.has-hover ? Theme.over-row-hover : transparent;
+                Icon {
+                    source: Icons.close;
+                    size: 18px;
+                    colorize: Theme.over-text-soft;
+                }
+                close-ta := ClickArea {
+                    accessible-role: button;
+                    accessible-label: @tr("Close the chapter list");
+                    clicked => {
+                        root.close();
+                        KeyFocus.focus();
+                    }
+                }
+            }
+        }
+        // The name of the chapter just added.
+        Rectangle {
+            visible: root.naming-time != "";
+            height: root.naming-time != "" ? naming.preferred-height : 0px;
+            naming := VerticalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-bottom: 6px;
+                spacing: 6px;
+                Text {
+                    text: @tr("Name of the chapter at {}", root.naming-time);
+                    color: Theme.over-text-muted;
+                    font-size: Theme.font-small;
+                }
+                Rectangle {
+                    height: 34px;
+                    border-radius: Theme.radius-small;
+                    border-width: 1px;
+                    border-color: field.has-focus ? Theme.accent : Theme.over-row-hover;
+                    background: Theme.over-plate;
+                    FocusScope {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        key-pressed(e) => {
+                            if e.text == Key.Escape {
+                                root.stop-naming();
+                                KeyFocus.focus();
+                                return accept;
+                            }
+                            reject
+                        }
+                        field := TextInput {
+                            text <=> root.naming-text;
+                            color: Theme.over-text;
+                            font-size: Theme.font-label;
+                            vertical-alignment: center;
+                            single-line: true;
+                            accepted => {
+                                root.name(self.text);
+                                KeyFocus.focus();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.rows.length == 0: VerticalLayout {
+            padding: 12px;
+            padding-top: 4px;
+            spacing: Theme.gap-m;
+            HorizontalLayout {
+                alignment: start;
+                Icon {
+                    source: Icons.chapter;
+                    size: 28px;
+                    colorize: Theme.over-text-muted;
+                }
+            }
+            Text {
+                text: @tr("This video has no chapters yet");
+                color: Theme.over-text;
+                font-size: Theme.font-body;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text {
+                text: @tr("Add one where the video is now with the button below ({}). Lines of the memo that start with a time, such as “0:00 Opening” and “1:23 Main part”, also become chapters when there are two or more.", KeyHints.chapter-add);
+                color: Theme.over-text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+        }
+        if root.rows.length > 0: Rectangle {
+            height: min(list.preferred-height, root.most-height - 150px - (root.naming-time != "" ? 70px : 0px));
+            Flickable {
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    spacing: 2px;
+                    for r in root.rows: ChapterLine {
+                        item: r;
+                        picked => {
+                            root.pick(r.source);
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.over-row-hover;
+        }
+        Rectangle {
+            height: 40px;
+            border-radius: Theme.radius-control;
+            background: add-ta.has-hover ? Theme.over-row-hover : transparent;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: Theme.gap-l;
+                Icon {
+                    source: Icons.add;
+                    size: 20px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.over-text;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("Add a chapter here");
+                    color: Theme.over-text;
+                    font-size: Theme.font-label;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: KeyHints.chapter-add;
+                    color: Theme.over-text-muted;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                }
+            }
+            add-ta := ClickArea {
+                accessible-role: button;
+                accessible-label: @tr("Add a chapter here");
+                clicked => {
+                    root.add-here();
+                }
+            }
+        }
+    }
+}

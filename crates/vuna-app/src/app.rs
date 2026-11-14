@@ -44,6 +44,7 @@ mod photo_panel;
 mod photo_view;
 mod photos;
 mod pip;
+mod play_chapters;
 mod play_page;
 mod playlists;
 mod queue;

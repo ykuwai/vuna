@@ -662,3 +662,30 @@ pub(super) struct MakeSubtitlesArgs {
     #[schemars(description = TAB_DESCRIPTION)]
     pub(super) tab: Option<TabId>,
 }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct ExportSubtitlesArgs {
+    #[schemars(
+        description = "The video whose subtitles to export. Omit for the video in front (or \
+        `tab`). An open video exports the subtitle track it shows (else the one vuna made, else \
+        its first); a video that is not open exports the subtitles vuna made for it, else a \
+        subtitle file beside it named after it, else its first subtitle stream."
+    )]
+    pub(super) path: Option<String>,
+    #[schemars(
+        description = "`srt` (SubRip, the default), `vtt` (WebVTT) or `txt` (the text alone, \
+        without times)."
+    )]
+    pub(super) format: Option<String>,
+    #[schemars(
+        description = "Where to write the file: a full path ending in .srt, .vtt or .txt (the \
+        format follows the extension). Default: next to the video, named after it with \
+        the format's extension (`movie.srt`). A `.srt` beside the video with its name is loaded \
+        by players as one more subtitle track."
+    )]
+    pub(super) dest: Option<String>,
+    #[schemars(description = "Replace the file at `dest` if it is there. Default false.")]
+    pub(super) overwrite: Option<bool>,
+    #[schemars(description = TAB_DESCRIPTION)]
+    pub(super) tab: Option<TabId>,
+}

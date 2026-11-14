@@ -81,6 +81,8 @@ fn track(id: i64, kind: TrackKind, lang: &str, selected: bool) -> Track {
         codec: None,
         external: false,
         selected,
+        file: None,
+        ff_index: None,
     }
 }
 
@@ -480,6 +482,7 @@ async fn tools_over_mcp() {
         "open_tags_page",
         "make_subtitles",
         "cancel_subtitles",
+        "export_subtitles",
         "subtitles_status",
     ]
     .into_iter()

@@ -393,6 +393,8 @@ mod tests {
             codec: None,
             external: false,
             selected: false,
+            file: None,
+            ff_index: None,
         };
         PlayerState {
             tracks: vec![

@@ -9,9 +9,10 @@ use crate::Host;
 use args::{
     AddBookmarkArgs, AudioArgs, EditCutArgs, EditExportArgs, EditKeepArgs, EditMaskArgs,
     EditOpenArgs, EditSongTagsArgs, EditSoundArgs, EditSoundFixArgs, EditSpeedArgs, EditSplitArgs,
-    EditTransitionArgs, FileArgs, MakeSubtitlesArgs, MiniArgs, MusicSearchArgs, MuteArgs, NavArgs,
-    OpenArgs, PlayPageOpenArgs, SearchArgs, SeekArgs, SetMemoArgs, SpeedArgs, SubtitleArgs,
-    TabArgs, TagPageArgs, TaggedFilesArgs, TagsArgs, TagsPageArgs, ViewArgs, VolumeArgs,
+    EditTransitionArgs, ExportSubtitlesArgs, FileArgs, MakeSubtitlesArgs, MiniArgs,
+    MusicSearchArgs, MuteArgs, NavArgs, OpenArgs, PlayPageOpenArgs, SearchArgs, SeekArgs,
+    SetMemoArgs, SpeedArgs, SubtitleArgs, TabArgs, TagPageArgs, TaggedFilesArgs, TagsArgs,
+    TagsPageArgs, ViewArgs, VolumeArgs,
 };
 use json::{
     bookmark_json, browse_tab_json, chapter_json, file_tags_json, hit_json, play_item_json,
@@ -36,7 +37,7 @@ audiobooks (search_music; a song plays in vuna's music player, listed by get_sta
 browse tab: play_page_open, navigate_back, mini_player_toggle, view_toggle), and the video editor \
 (`edit_*`: cut and keep parts, fix the sound, hide parts of the picture, export a new file; \
 start with edit_open and edit_status), and subtitles made from what is said in a video \
-(make_subtitles, on this computer), and the tags of a song written into its file \
+(make_subtitles, on this computer; export_subtitles writes a track as .srt, .vtt or .txt), and the tags of a song written into its file \
 (edit_song_tags). Each window can hold several \
 tabs (one video per tab); every tool acts on the active tab unless you pass `tab` (tab ids come \
 from get_status). Call get_status first to see what is open. Times accept `12:34`, `1:02:03`, \
@@ -1139,6 +1140,33 @@ impl VunaServer {
         let tab = args.tab;
         reply(async {
             self.host_call(move |host| host.subtitles(tab, "cancel", json!({})))
+                .await?
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Export the subtitles of a video to a file: SubRip (`srt`), WebVTT (`vtt`) \
+        or the text alone without times (`txt`). Text subtitles only (subtitles drawn as \
+        pictures cannot be exported); a track inside the video is read with ffmpeg. Returns \
+        the file written (`path`), its `format`, the number of `cues` and the `source`. Refuses \
+        to replace a file unless `overwrite` is true, and never writes over the video or the \
+        subtitle file it reads. `dest` must be a full path ending in .srt, .vtt or .txt.",
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn export_subtitles(
+        &self,
+        Parameters(args): Parameters<ExportSubtitlesArgs>,
+    ) -> CallToolResult {
+        let tab = args.tab;
+        let body = json!({
+            "path": args.path,
+            "format": args.format,
+            "dest": args.dest,
+            "overwrite": args.overwrite,
+        });
+        reply(async {
+            self.host_call(move |host| host.subtitles(tab, "export", body))
                 .await?
         })
         .await
