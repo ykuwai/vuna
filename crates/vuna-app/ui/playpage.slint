@@ -647,6 +647,7 @@ export component TagEditor inherits Rectangle {
         // Every tag of the file (the row above lists the first few), in a strip that scrolls
         // sideways when they are many.
         if PlayState.all-tags.length > 0: Flickable {
+            mouse-drag-pan-enabled: false;
             height: 26px;
             content-width: max(self.width, all-row.preferred-width);
             all-row := HorizontalLayout {
@@ -1399,6 +1400,7 @@ component InfoPanel inherits Rectangle {
                     property <[PanelItem]> rows: PlayState.chapters;
                     height: min(5 * 74px, chapters.preferred-height);
                     flick := Flickable {
+                        mouse-drag-pan-enabled: false;
                         content-height: chapters.preferred-height;
                         chapters := VerticalLayout {
                             padding-left: 8px;
@@ -1770,6 +1772,7 @@ component PlayChapters inherits ChapterOverlay {
 }
 
 export component PlayPage inherits Rectangle {
+    out property <length> scroll-y: flick.content-y;
     in property <bool> fullscreen;
     in property <bool> chrome: true;
     in property <bool> cursor-hidden;
@@ -1831,7 +1834,24 @@ export component PlayPage inherits Rectangle {
 
     // The page: the player, the title and what the file is scroll here. Beside them (a wide
     // window) the column scrolls on its own; under them (a narrow one) it goes with the page.
+    // Restarted by every page movement, including trackpad momentum. A direction change
+    // within the gesture keeps scrolling; a fresh gesture may zoom again after 300 ms.
+    property <bool> page-scrolling;
+    scroll-idle := Timer {
+        interval: 300ms;
+        running: false;
+        triggered => {
+            root.page-scrolling = false;
+            self.running = false;
+        }
+    }
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        changed content-y => {
+            root.page-scrolling = true;
+            scroll-idle.running = true;
+            scroll-idle.restart();
+        }
         visible: !root.fullscreen;
         width: root.width;
         height: root.height;
@@ -1928,6 +1948,7 @@ export component PlayPage inherits Rectangle {
         // where the page's top is) and scrolls by itself; under the player it is as tall as what
         // it holds, so it has nothing to scroll and the wheel goes on to the page.
         side := Flickable {
+            mouse-drag-pan-enabled: false;
             visible: !root.theater;
             x: root.narrow ? root.pad : 2 * root.pad + root.lw;
             y: root.narrow ? left.y + left.height + 24px : -flick.content-y;
@@ -2024,6 +2045,14 @@ export component PlayPage inherits Rectangle {
             width: parent.width;
             height: parent.height;
             on-page: true;
+            page-scroll-enabled: true;
+            page-scrolling: root.page-scrolling;
+            page-scroll(dy) => {
+                root.page-scrolling = true;
+                scroll-idle.running = true;
+                scroll-idle.restart();
+                flick.content-y = clamp(flick.content-y + dy, min(0px, flick.height - flick.content-height), 0px);
+            }
             live: !root.song && PhotoState.overlay && PhotoState.overlay-layer && PlayState.mini == 0;
             shown: root.visible;
             chrome: root.chrome;

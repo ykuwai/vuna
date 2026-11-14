@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use vuna_library::Library;
 
 /// Cards (rows of the page's list) around the ones in view that count as near.
-pub const NEAR: usize = 96;
+pub const NEAR: usize = 24;
 /// How many files far from the view are worked on before the worker waits for the view to move,
 /// on a machine with room (fewer on a small one, see `budget`). They are the rest of a long
 /// list: made one at a time, behind everything near.
@@ -37,6 +37,8 @@ pub const PATCH_TICK: Duration = Duration::from_millis(120);
 const FAR_PAUSE: Duration = Duration::from_millis(120);
 /// How many workers make what is in view and near it. The far rest has one more of its own.
 const NEAR_WORKERS: usize = 2;
+/// A moving viewport should not start decoders for cards it is already leaving behind.
+const SCROLL_QUIET: Duration = Duration::from_millis(160);
 /// Files on a removable volume that one refresh works on.
 const DEVICE_LIMIT: usize = 60;
 
@@ -48,7 +50,7 @@ pub struct Focus {
     end: AtomicUsize,
     known: std::sync::atomic::AtomicBool,
     generation: AtomicU64,
-    wake: (Mutex<()>, Condvar),
+    wake: (Mutex<Option<Instant>>, Condvar),
 }
 
 impl Focus {
@@ -64,7 +66,8 @@ impl Focus {
         self.end.store(range.end, Ordering::Relaxed);
         self.known.store(true, Ordering::Release);
         self.generation.fetch_add(1, Ordering::AcqRel);
-        let _held = self.wake.0.locked();
+        let mut moved = self.wake.0.locked();
+        *moved = Some(Instant::now());
         self.wake.1.notify_all();
     }
 
@@ -78,7 +81,8 @@ impl Focus {
     pub fn clear(&self) {
         self.known.store(false, Ordering::Release);
         self.generation.fetch_add(1, Ordering::AcqRel);
-        let _held = self.wake.0.locked();
+        let mut moved = self.wake.0.locked();
+        *moved = None;
         self.wake.1.notify_all();
     }
 
@@ -87,6 +91,14 @@ impl Focus {
         self.known
             .load(Ordering::Acquire)
             .then(|| self.first.load(Ordering::Relaxed)..self.end.load(Ordering::Relaxed))
+    }
+
+    /// Time left before starting more decoding after a viewport change. In-flight work
+    /// finishes normally, and cached pictures already held by the UI stay visible.
+    fn quiet_remaining(&self, now: Instant) -> Duration {
+        self.wake.0.locked().map_or(Duration::ZERO, |moved| {
+            SCROLL_QUIET.saturating_sub(now.saturating_duration_since(moved))
+        })
     }
 
     /// Changes with every move of the view.
@@ -523,6 +535,11 @@ fn work(w: &Work<'_>, state: &Mutex<State>, role: Role, pace: Pace) {
             return;
         }
         let seen = w.focus.generation();
+        let quiet = w.focus.quiet_remaining(Instant::now());
+        if !quiet.is_zero() {
+            w.focus.wait_for_move(seen, quiet);
+            continue;
+        }
         let view = w.focus.get();
         let key = |picture: bool| {
             let view = view.clone();
@@ -758,6 +775,20 @@ pub fn same_layout(old: Option<f32>, new: Option<f32>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_viewports_defer_new_work_but_repeated_reports_do_not() {
+        let focus = Focus::default();
+        assert_eq!(focus.quiet_remaining(Instant::now()), Duration::ZERO);
+        focus.set(&(100..130));
+        let moved = focus.wake.0.locked().unwrap();
+        assert_eq!(focus.quiet_remaining(moved), SCROLL_QUIET);
+        focus.set(&(100..130));
+        assert_eq!(*focus.wake.0.locked(), Some(moved));
+        assert_eq!(focus.quiet_remaining(moved + SCROLL_QUIET), Duration::ZERO);
+        focus.nudge();
+        assert_eq!(*focus.wake.0.locked(), Some(moved));
+    }
 
     #[test]
     fn rows_in_view_are_at_distance_zero_and_the_rest_by_how_far() {
