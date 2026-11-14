@@ -1,0 +1,29 @@
+// Reusable read-only text selection. Parents that scroll must disable mouse-drag-pan-enabled
+// so a mouse drag belongs to this input; touch and wheel scrolling can stay enabled.
+import { Theme } from "theme.slint";
+
+export component SelectableText inherits TextInput {
+    read-only: true;
+    single-line: false;
+    wrap: word-wrap;
+    color: Theme.text;
+    selection-background-color: Theme.selection;
+    selection-foreground-color: Theme.selection-text;
+    in property <bool> tag-enabled;
+    callback add-tag(string, int, int);
+    public function request-tag() {
+        root.add-tag(root.text, root.anchor-position-byte-offset, root.cursor-position-byte-offset);
+    }
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: @tr("Copy");
+                activated => { root.copy(); }
+            }
+            if root.tag-enabled: MenuItem {
+                title: @tr("Add as tag");
+                activated => { root.request-tag(); }
+            }
+        }
+    }
+}

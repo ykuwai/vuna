@@ -5165,3 +5165,27 @@ msgstr[1] ""
 msgctxt "SuggestPopup"
 msgid "No tags match “{}”"
 msgstr ""
+
+msgctxt "SelectableText"
+msgid "Add as tag"
+msgstr "Añadir como etiqueta"
+
+msgctxt "Preferences"
+msgid "Show file extensions"
+msgstr "Mostrar extensiones de archivo"
+
+msgctxt "Preferences"
+msgid "Automatic"
+msgstr "Automático"
+
+msgctxt "Preferences"
+msgid "Show"
+msgstr "Mostrar"
+
+msgctxt "Preferences"
+msgid "Hide"
+msgstr "Ocultar"
+
+msgctxt "SelectableText"
+msgid "Copy"
+msgstr "Copiar"

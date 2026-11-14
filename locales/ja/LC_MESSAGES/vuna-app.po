@@ -8624,3 +8624,27 @@ msgstr "Enter か枠の外のクリックで名前を変更 · Esc で取り消�
 msgctxt "TitleRename"
 msgid "File name"
 msgstr "ファイル名"
+
+msgctxt "SelectableText"
+msgid "Add as tag"
+msgstr "タグとして追加"
+
+msgctxt "Preferences"
+msgid "Show file extensions"
+msgstr "拡張子を表示"
+
+msgctxt "Preferences"
+msgid "Automatic"
+msgstr "自動"
+
+msgctxt "Preferences"
+msgid "Show"
+msgstr "表示"
+
+msgctxt "Preferences"
+msgid "Hide"
+msgstr "非表示"
+
+msgctxt "SelectableText"
+msgid "Copy"
+msgstr "コピー"

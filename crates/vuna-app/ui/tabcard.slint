@@ -1,3 +1,4 @@
+import { FileNames } from "filenames.slint";
 // The card that floats under a tab after the pointer rests on it for a moment (D-058), like
 // the preview a browser shows: for a video tab the picture at the place where it was left, its
 // name, its folder and the time; for a browse tab its page and location. It is drawn once at
@@ -25,6 +26,7 @@ export global TabCard {
     in-out property <bool> ready;
     in-out property <int> kind;
     in-out property <string> title;
+    in-out property <string> file-path;
     in-out property <string> detail;
     in-out property <string> time;
     in-out property <image> thumb;
@@ -127,7 +129,7 @@ export component TabCardLayer inherits Rectangle {
                 padding-top: 9px;
                 spacing: 2px;
                 Text {
-                    text: TabCard.title;
+                    text: FileNames.display(TabCard.title, TabCard.file-path);
                     color: Theme.text;
                     font-size: Theme.font-label;
                     font-weight: Theme.weight-medium;
@@ -163,7 +165,7 @@ export component TabCardLayer inherits Rectangle {
                 alignment: center;
                 spacing: 2px;
                 Text {
-                    text: TabCard.title;
+                    text: FileNames.display(TabCard.title, TabCard.file-path);
                     color: Theme.text;
                     font-size: Theme.font-label;
                     font-weight: Theme.weight-medium;

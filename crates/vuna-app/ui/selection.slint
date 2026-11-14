@@ -41,6 +41,7 @@ export global Selection {
     // A card of the list `list` (its section) at `index` was clicked to pick: 0 takes it or
     // leaves it, 1 picks the span from the last card clicked.
     callback pick(int, int, int);
+    callback span(int, int, int);
     // A button of the bar, with the place of the button for the menu it may open.
     callback act(string, length, length);
     // A strip of cards says how many of its cards it draws (the others are folded away by its
@@ -123,6 +124,7 @@ export component FocusRing inherits Rectangle {
 // The round check in the top left corner of a picture: shown while the pointer is on the card,
 // or on every card while picking. A click takes the card or leaves it (with Shift, the span).
 export component PickCheck inherits Rectangle {
+    callback picked();
     in property <bool> on;
     // The picked card's file: the circle wears its number among the picked cards.
     in property <string> file;
@@ -169,6 +171,7 @@ export component PickCheck inherits Rectangle {
         }
         clicked => {
             Selection.pick(root.list, root.index, root.span ? 1 : 0);
+            root.picked();
         }
     }
     property <bool> span;

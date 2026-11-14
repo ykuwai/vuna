@@ -166,6 +166,20 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     ui.set_mix_dismissed_count(prefs.borrow().mix_dismissed.len() as i32);
     on!(app, ui.on_reset_mix_dismissed, |a| a.reset_mix_dismissed());
     ui.set_photo_names(prefs.borrow().photo_names);
+    let names = ui.global::<crate::FileNames>();
+    names.on_format(|title, path, mode| {
+        crate::folder::display_title(&title, std::path::Path::new(path.as_str()), mode).into()
+    });
+    names.set_mode(match prefs.borrow().extension_display {
+        mode @ (1 | 2) => mode,
+        _ => 0,
+    });
+    let p = prefs.clone();
+    names.on_choose(move |mode| {
+        let mode = mode.clamp(0, 2);
+        prefs::update(&p, |p| p.extension_display = mode);
+        windows::each_ui(|ui| ui.global::<crate::FileNames>().set_mode(mode));
+    });
     ui.set_video_zoom(!prefs.borrow().video_zoom_off);
     on!(app, ui.on_toggle_video_zoom, |a| {
         let on = !a.video_zoom_enabled();

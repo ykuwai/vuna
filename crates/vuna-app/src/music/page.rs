@@ -223,6 +223,7 @@ impl Default for PageState {
 
 fn song_row(s: &catalog::Song, numbered: bool) -> MusicSong {
     MusicSong {
+        path: s.path.to_string_lossy().as_ref().into(),
         title: s.title.as_str().into(),
         artist: if s.artist.is_empty() {
             s.group.as_str().into()
@@ -290,6 +291,7 @@ fn spoken_row(s: &catalog::SpokenInfo) -> MusicSpoken {
         .map(|d| catalog::minutes((d - s.position).max(0.0)))
         .unwrap_or(0);
     MusicSpoken {
+        path: song.path.to_string_lossy().as_ref().into(),
         title: song.title.as_str().into(),
         detail: detail.into(),
         length: catalog::clock(song.duration).into(),

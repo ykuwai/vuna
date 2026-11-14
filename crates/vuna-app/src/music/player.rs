@@ -102,6 +102,7 @@ impl MusicPlayer {
             }
         };
         crate::MusicRow {
+            path: path.to_string_lossy().as_ref().into(),
             title: info.title.as_str().into(),
             artist: info.artist.as_str().into(),
             length: info

@@ -12,6 +12,7 @@ import { NowPlaying, SkipButton } from "nowplaying.slint";
 
 // A row of the Up next list.
 export struct MusicRow {
+    path: string,
     title: string,
     artist: string,
     // "3:41", or empty when the length is not known.

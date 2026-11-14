@@ -67,6 +67,8 @@ mod resize;
 mod scrub;
 mod search;
 mod search_history;
+#[cfg(test)]
+mod selectable_tests;
 mod selection;
 mod shuffle;
 mod sidebar_layout;

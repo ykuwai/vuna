@@ -128,6 +128,13 @@ pub(crate) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     global.on_pick(move |list, index, how| a.borrow_mut().pick_card(list, index, how));
     let a = app.clone();
+    global.on_span(move |list, from, to| {
+        if let (Some(section), Some(from), Some(to)) = (Section::from_i32(list), idx(from), idx(to))
+        {
+            a.borrow_mut().pick_span_in(section, from, to);
+        }
+    });
+    let a = app.clone();
     global.on_act(move |action, x, y| a.borrow_mut().selection_act(&action, x, y));
     let shown = app.borrow().selection.shown.clone();
     global.on_shown(move |list, count| {
@@ -249,7 +256,12 @@ impl App {
 
     /// Shift+arrow: the span from the card the keyboard focus left to the one it reached.
     pub(super) fn pick_span_from(&mut self, from: usize, to: usize) {
-        if !self.can_pick() {
+        self.pick_span_in(Section::PageGrid, from, to);
+    }
+
+    /// A keyboard range in a shelf (Home/Library) or the page's grid.
+    fn pick_span_in(&mut self, section: Section, from: usize, to: usize) {
+        if !self.can_pick() || self.overlay_exists() {
             return;
         }
         {
@@ -257,11 +269,14 @@ impl App {
             if !shown_in(&home, &self.page) {
                 return;
             }
-            let visible = self.pick_visible(&home);
+            let lists = self.pick_lists(&home);
+            let Some((_, cards, visible)) = lists.iter().find(|(s, ..)| *s == section) else {
+                return;
+            };
             self.selection
                 .picked
                 .borrow_mut()
-                .extend_from(&home.page_videos, visible, from, to);
+                .extend_from(cards, *visible, from, to);
         }
         self.publish_selection();
     }

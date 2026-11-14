@@ -29,6 +29,16 @@ impl App {
         };
         let ui = self.ui();
         let card = ui.global::<TabCard>();
+        let path = match &tab {
+            TabRef::Browse(i) => self.browse[*i].layer().map(|l| l.path().to_path_buf()),
+            TabRef::Video(i) => self.tabs[*i].path.clone(),
+        };
+        card.set_file_path(
+            path.as_deref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+                .into(),
+        );
         match tab {
             TabRef::Browse(i) => {
                 if self.showing_home && i == self.active_browse {

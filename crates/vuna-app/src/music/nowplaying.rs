@@ -378,6 +378,13 @@ fn fill(
         .map(crate::folder::stem_title)
         .unwrap_or_default();
     let title = track.and_then(|t| t.title.clone()).unwrap_or(stem);
+    np.set_file_path(
+        tab.path
+            .as_deref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .into(),
+    );
     np.set_title(title.into());
     np.set_artist(text(track.and_then(|t| t.artist.as_deref())));
     np.set_album(text(track.and_then(|t| t.album.as_deref())));

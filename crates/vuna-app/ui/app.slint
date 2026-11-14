@@ -1,3 +1,4 @@
+import { FileNames } from "filenames.slint";
 // The player window. Video is drawn underneath by mpv (see vuna-player's VideoRenderer);
 // everything here is an overlay.
 
@@ -77,6 +78,7 @@ import { ResumeNoteView } from "resumenote.slint";
 export { ResumeNote } from "resumenote.slint";
 export { EditButton } from "videopill.slint";
 export { FileManager } from "filemanager.slint";
+export { FileNames }
 export { HistoryUndo, Selection, TileFocus } from "selection.slint";
 export { ClipState } from "editmenu.slint";
 export { TabState } from "tabstop.slint";
@@ -110,7 +112,7 @@ export { PipState } from "pip.slint";
 export { CastState, CastDevice } from "cast.slint";
 
 export component AppWindow inherits Window {
-    title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
+    title: root.displayed-media-title == "" ? "vuna" : root.displayed-media-title + " — vuna";
     icon: Icons.app-icon;
     background: Theme.video;
     // vuna draws its own title bar (D-014). On macOS the OS frame stays for its traffic lights
@@ -141,6 +143,8 @@ export component AppWindow inherits Window {
     in property <image> ambient-frame;
     in property <float> ambient-aspect;   // picture width / height while bars are lit, else 0
     in property <string> media-title;
+    in property <string> media-path;
+    property <string> displayed-media-title: FileNames.display(root.media-title, root.media-path);
     in property <bool> fullscreen;
     // The window is the small picture in picture one (see pip.slint): the chrome around the video
     // goes, as in full screen.
@@ -1182,7 +1186,7 @@ export component AppWindow inherits Window {
         Text {
             x: 24px;
             y: 20px;
-            text: root.media-title;
+            text: root.displayed-media-title;
             color: Theme.over-fg;
             font-size: Theme.font-title;
             font-weight: Theme.weight-medium;
@@ -1682,7 +1686,7 @@ export component AppWindow inherits Window {
     titlebar := TitleBar {
         y: 0;
         width: root.width;
-        title: root.media-title == "" ? "vuna" : root.media-title;
+        title: root.displayed-media-title == "" ? "vuna" : root.displayed-media-title;
         maximized: root.is-maximized;
         narrow-caption: root.narrow-caption;
         native-frame: root.native-frame;

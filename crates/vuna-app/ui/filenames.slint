@@ -1,0 +1,11 @@
+// Presentation only: models and rename fields always retain the real file names.
+export global FileNames {
+    // 0 preserves each view's existing spelling, 1 shows extensions, 2 hides them.
+    in-out property <int> mode;
+    callback choose(int);
+    pure callback format(string, string, int) -> string;
+    format(title, path, mode) => { return title; }
+    public pure function display(title: string, path: string) -> string {
+        return FileNames.format(title, path, FileNames.mode);
+    }
+}

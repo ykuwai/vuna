@@ -204,6 +204,8 @@ fn drags_on_the_boxes_and_bars() {
     a_box_dragged_goes_on_while_the_host_moves_it_live();
     a_box_resized_by_a_corner_goes_on_while_the_host_moves_it_live();
     the_start_of_a_bar_dragged_gives_new_ends();
+    crate::selectable_tests::text_drag_and_multiple_clicks_select_without_scrolling();
+    crate::selectable_tests::shift_arrows_extend_home_grid_ranges_and_shrink_them();
     crate::tab_focus_tests::tab_walks_the_page();
     crate::tab_focus_tests::the_music_page_walks_its_songs();
     crate::music_list_tests::the_music_lists_keep_their_rows_through_a_click();

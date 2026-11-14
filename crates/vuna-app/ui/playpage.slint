@@ -25,6 +25,8 @@ import { SongTags } from "songtags.slint";
 import { KeyHints } from "tip.slint";
 import { MarkEdit } from "markedit.slint";
 import { ChapterOverlay } from "playchapters.slint";
+import { SelectableText } from "selectabletext.slint";
+import { FileNames } from "filenames.slint";
 import { CaretInput } from "caretinput.slint";
 import { Theater } from "theater.slint";
 import { TabStop } from "tabstop.slint";
@@ -103,6 +105,8 @@ export global PlayState {
     // Said when a typed name cannot be a tag.
     out property <string> tag-refused: @tr("That cannot be a tag: a name of 1 to 64 characters");
     callback add-tag(string);
+    callback add-text-tag(string, int, int);
+    in property <string> file-path;
     callback remove-tag(string);
     // A tag clicked: the page of the files with it.
     callback open-tag(string);
@@ -170,6 +174,7 @@ export global PlayState {
         : PlayState.source-at + " / " + PlayState.source-count;
     in property <bool> has-next-item;
     in property <string> next-title;
+    in property <string> next-path;
     in property <string> next-meta;
     in property <image> next-thumb;
     in property <bool> next-has-thumb;
@@ -194,6 +199,7 @@ export global PlayState {
     // The mini player: 0 none, 1 the viewer's item, 2 the song.
     in property <int> mini;
     in property <string> mini-title;
+    in property <string> mini-path;
     in property <string> mini-sub;
     in property <bool> mini-playing;
     in property <float> mini-progress;
@@ -1146,15 +1152,15 @@ component PlayTitle inherits Rectangle {
     }
     row := HorizontalLayout {
         spacing: 8px;
-        Text {
+        SelectableText {
             horizontal-stretch: 1;
-            text: PlayState.title;
+            text: FileNames.display(PlayState.title, PlayState.file-path);
+            tag-enabled: true;
+            add-tag(text, anchor, cursor) => { PlayState.add-text-tag(text, anchor, cursor); }
             font-size: 20px;
             font-weight: Theme.weight-title;
             color: Theme.text;
             wrap: word-wrap;
-            max-lines: 2;
-            overflow: elide;
         }
         if PlayState.file-stem != "": VerticalLayout {
             alignment: start;
@@ -1532,7 +1538,7 @@ component UpNextCard inherits Rectangle {
                             alignment: center;
                             spacing: 4px;
                             Text {
-                                text: PlayState.next-title;
+                                text: FileNames.display(PlayState.next-title, PlayState.next-path);
                                 font-size: Theme.font-body;
                                 font-weight: Theme.weight-title;
                                 color: Theme.text;
@@ -1636,7 +1642,7 @@ component ItemRow inherits Rectangle {
             alignment: center;
             spacing: Theme.gap-xs;
             Text {
-                text: root.item.title;
+                text: FileNames.display(root.item.title, root.item.id);
                 color: Theme.text;
                 font-size: Theme.font-body;
                 font-weight: Theme.weight-title;
@@ -1702,7 +1708,7 @@ component SongRow inherits Rectangle {
             alignment: center;
             spacing: Theme.gap-xs;
             Text {
-                text: root.item.title;
+                text: FileNames.display(root.item.title, root.item.path);
                 color: root.now ? Theme.accent-ink : Theme.text;
                 font-size: Theme.font-body;
                 font-weight: Theme.weight-title;
@@ -1832,6 +1838,7 @@ export component PlayPage inherits Rectangle {
     // The page: the player, the title and what the file is scroll here. Beside them (a wide
     // window) the column scrolls on its own; under them (a narrow one) it goes with the page.
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         visible: !root.fullscreen;
         width: root.width;
         height: root.height;
@@ -1851,12 +1858,20 @@ export component PlayPage inherits Rectangle {
                 padding-top: 2px;
                 if !PlayState.renaming: PlayTitle { }
                 if PlayState.renaming: TitleRename { }
-                if PlayState.subtitle != "": Text {
+                if PlayState.file-stem != "" && PlayState.title != PlayState.file-stem && PlayState.title != PlayState.file-stem + PlayState.file-ext: SelectableText {
+                    text: FileNames.display(PlayState.file-stem + PlayState.file-ext, PlayState.file-path);
+                    font-size: Theme.font-label;
+                    color: Theme.text-muted;
+                    tag-enabled: true;
+                    add-tag(text, anchor, cursor) => { PlayState.add-text-tag(text, anchor, cursor); }
+                }
+                if PlayState.subtitle != "": SelectableText {
                     text: PlayState.subtitle;
+                    tag-enabled: true;
+                    add-tag(text, anchor, cursor) => { PlayState.add-text-tag(text, anchor, cursor); }
                     font-size: Theme.font-lead;
                     font-weight: Theme.weight-medium;
                     color: Theme.text-muted;
-                    overflow: elide;
                 }
                 // (A photo's line can be long: the camera, the lens and the exposure.)
                 if PlayState.info != "": Text {
@@ -2220,7 +2235,7 @@ export component MiniPlayer inherits Rectangle {
                 alignment: center;
                 spacing: 2px;
                 Text {
-                    text: PlayState.mini-title;
+                    text: FileNames.display(PlayState.mini-title, PlayState.mini-path);
                     font-size: Theme.font-body;
                     font-weight: Theme.weight-title;
                     color: Theme.text;

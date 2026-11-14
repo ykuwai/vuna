@@ -1,3 +1,4 @@
+import { FileNames } from "filenames.slint";
 // The Music page (D-083): the music and spoken audio of the sidebar folders, by song, album and
 // artist, with a filter. A page of one album or one artist is the same page with `detail` set.
 //
@@ -177,7 +178,7 @@ component SongRow inherits Rectangle {
         x: root.cols.title-x;
         width: root.cols.title-w;
         height: parent.height;
-        text: root.item.title;
+        text: FileNames.display(root.item.title, root.item.path);
         color: Theme.text;
         font-size: Theme.font-body;
         font-weight: Theme.weight-medium;
@@ -698,7 +699,7 @@ component SpokenRow inherits Rectangle {
         alignment: center;
         spacing: 4px;
         Text {
-            text: root.item.title;
+            text: FileNames.display(root.item.title, root.item.path);
             color: Theme.text;
             font-size: Theme.font-body;
             font-weight: Theme.weight-medium;

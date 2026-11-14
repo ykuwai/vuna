@@ -63,6 +63,20 @@ pub fn stem_title(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Changes only a file-derived label. Metadata titles and arbitrary chapter names stay intact.
+/// Mode 0 preserves the spelling that each view used before this preference existed.
+pub fn display_title(title: &str, path: &Path, mode: i32) -> String {
+    if !matches!(mode, 1 | 2) || path.file_name().is_none() {
+        return title.to_owned();
+    }
+    let stem = stem_title(path);
+    let name = file_name(path);
+    if title != stem && title != name {
+        return title.to_owned();
+    }
+    if mode == 1 { name } else { stem }
+}
+
 /// A `file://` URL for `path`, as a drag to another app (`text/uri-list`) and the system's media
 /// controls (the cover) want it: every byte that is not plain ASCII or a separator written as
 /// `%XX` (spaces, names in Japanese). A Unix path is taken as its raw bytes, so a name that is
@@ -471,6 +485,25 @@ fn take_number(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn extension_preferences_change_only_file_derived_display_labels() {
+        let path = Path::new("/videos/旅行.part.ONE.MP4");
+        for title in ["旅行.part.ONE", "旅行.part.ONE.MP4"] {
+            assert_eq!(display_title(title, path, 0), title);
+            assert_eq!(display_title(title, path, 1), "旅行.part.ONE.MP4");
+            assert_eq!(display_title(title, path, 2), "旅行.part.ONE");
+            assert_eq!(display_title(title, path, 99), title);
+        }
+        assert_eq!(display_title("Metadata title", path, 1), "Metadata title");
+        assert_eq!(display_title("Metadata title", path, 2), "Metadata title");
+        for name in ["README", ".hidden"] {
+            for mode in [0, 1, 2] {
+                assert_eq!(display_title(name, Path::new(name), mode), name);
+            }
+        }
+        assert_eq!(path.file_name().unwrap(), "旅行.part.ONE.MP4");
+    }
+
     #[test]
     fn a_path_becomes_a_file_uri() {
         use std::path::Path;
