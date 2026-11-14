@@ -512,9 +512,9 @@ export component PhotoView inherits Rectangle {
                         root.follow(root.swipe-raw + e.delta-x);
                         scroll-end.restart();
                     }
-                } else if PhotoState.video && VideoView.live {
+                } else if PhotoState.video && VideoView.live && !(self.mouse-y >= self.height - 75px && self.mouse-y <= self.height - 32px) {
                     VideoActions.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, self.width, self.height);
-                } else {
+                } else if !PhotoState.video {
                     PhotoState.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, e.modifiers.control);
                 }
                 accept
@@ -954,39 +954,6 @@ export component PhotoView inherits Rectangle {
             }
             Rectangle {
                 horizontal-stretch: 1;
-            }
-            // The two views, the whole picture and the window filled, on one button that shows
-            // the view a click goes to (as YouTube's full screen button does). A zoom in between
-            // says its percentage beside it and goes back to the whole picture.
-            if root.width >= 500px: Rectangle {
-                horizontal-stretch: 0;
-                preferred-width: views.preferred-width + 8px;
-                border-radius: self.height / 2;
-                background: Theme.over-plate;
-                views := HorizontalLayout {
-                    padding-left: 4px;
-                    padding-right: 4px;
-                    if PhotoState.mode == 3 && root.width >= 640px: Text {
-                        width: 52px;
-                        text: PhotoState.zoom-text;
-                        color: Theme.over-time;
-                        font-size: Theme.font-label;
-                        font-weight: Theme.weight-medium;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    IconButton {
-                        property <bool> to-fill: PhotoState.mode == 0;
-                        focusable: true;
-                        icon: self.to-fill ? Icons.view-fill : Icons.view-fit;
-                        icon-size: 26px;
-                        label: self.to-fill ? @tr("Fill the window") : @tr("Show the whole photo");
-                        key: self.to-fill ? KeyHints.photo-fill : KeyHints.photo-fit;
-                        clicked => {
-                            PhotoState.set-mode(self.to-fill ? 1 : 0);
-                        }
-                    }
-                }
             }
             // The rest: the photos of the folder in a list, and full screen.
             Rectangle {
