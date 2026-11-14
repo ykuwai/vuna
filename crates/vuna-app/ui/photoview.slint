@@ -214,6 +214,10 @@ export component PhotoView inherits Rectangle {
     // stand around it, so the photo's tools and the list button of the bar are not here, and the
     // video's bar has no Up next or autoplay (see `ControlBar.on-page`).
     in property <bool> on-page;
+    // The play page owns vertical scrolling, including momentum crossing onto the video.
+    in property <bool> page-scroll-enabled;
+    in property <bool> page-scrolling;
+    callback page-scroll(length);
     // The viewer that is on screen reports its size (the tab's and the overlay's differ).
     in property <bool> live: true;
     // It is drawn now (its host is visible): only then may its video's gear menu open, and a
@@ -513,7 +517,11 @@ export component PhotoView inherits Rectangle {
                         scroll-end.restart();
                     }
                 } else if PhotoState.video && VideoView.live {
-                    VideoActions.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, self.width, self.height);
+                    if root.page-scroll-enabled && !root.fullscreen && (root.page-scrolling || (!VideoView.zoomed && e.delta-y < 0px)) {
+                        root.page-scroll(e.delta-y);
+                    } else {
+                        VideoActions.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, self.width, self.height);
+                    }
                 } else {
                     PhotoState.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, e.modifiers.control);
                 }

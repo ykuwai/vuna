@@ -655,7 +655,7 @@ export component Preferences inherits ModalSheet {
         root.fit();
     }
     // The scroll of the right side, back to the top when another category comes up.
-    property <length> pane-y;
+    out property <length> pane-y;
     changed shown => {
         root.pane-y = 0px;
     }
@@ -685,6 +685,7 @@ export component Preferences inherits ModalSheet {
             // A Flickable would give the window the height of its content as the largest.
             max-height: 100000px;
             Flickable {
+                mouse-drag-pan-enabled: false;
                 content-height: nav.preferred-height;
                 nav := VerticalLayout {
                     padding: root.rail ? 12px : 16px;
@@ -775,6 +776,7 @@ export component Preferences inherits ModalSheet {
                 // it does not have, and the last section could not be scrolled to.
                 property <length> measured-end: 0px;
                 pane := Flickable {
+                    mouse-drag-pan-enabled: false;
                     content-height: max(col.preferred-height, pane-box.measured-end);
                     content-y <=> root.pane-y;
                     col := VerticalLayout {

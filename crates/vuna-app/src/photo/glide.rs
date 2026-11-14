@@ -447,6 +447,11 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
 
     /// The grid is `width` wide and the window's top edge is `above` below its top edge.
     pub fn set_view(&mut self, width: f32, above: f32, height: f32) {
+        // A rebuilt Slint grid reports zero geometry before layout. Keep the established
+        // layout until it has a real viewport, rather than emptying and rebuilding it twice.
+        if width < 1.0 || height < 1.0 {
+            return;
+        }
         if (self.width - width).abs() > f32::EPSILON {
             self.snap();
         }
@@ -1221,6 +1226,17 @@ mod tests {
 
     fn after(t0: Instant, ms: u64) -> Instant {
         t0 + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn transient_zero_geometry_keeps_the_grid_and_scroll_position() {
+        let (mut p, t0, _) = presenter(list(0..200), 1200.0);
+        let before = p.view();
+        let height = p.total_height();
+        p.set_view(0.0, 0.0, 0.0);
+        assert_eq!(p.view(), before);
+        assert_eq!(p.total_height(), height);
+        assert!(p.update(after(t0, 10)).is_none());
     }
 
     #[test]

@@ -107,6 +107,8 @@ pub struct Row {
     pub h: f32,
     /// Height of what hangs under them: the tallest of the row's cards.
     pub below: f32,
+    /// Pixel width for a row of equal shapes, independent of shapes in other rows.
+    cell: Option<f32>,
 }
 
 impl Row {
@@ -135,12 +137,6 @@ pub struct Layout {
     pub rows: Vec<Row>,
     /// Height of the whole section.
     pub height: f32,
-    /// Set when every card has the same shape: the aspect all of them are drawn with. Then the
-    /// cards form a plain grid and every one of them, the last row's too, is the same size.
-    pub uniform: Option<f32>,
-    /// With `uniform`: the width of every card, a whole number of pixels (the aspect times the
-    /// height would put the cards at fractions of a pixel, a little different in every row).
-    pub cell: f32,
 }
 
 /// How far the shapes of cards may differ (relative) and still count as one shape.
@@ -202,28 +198,26 @@ impl Layout {
             return layout;
         }
         let target = target_height(width) * scale;
-        if let Some(aspect) = common_aspect(items) {
-            let (cols, h, cell) = uniform_grid(aspect, width, target);
-            layout.cell = cell;
-            let below = items[0].below;
-            let mut y = 0.0;
-            for start in (0..items.len()).step_by(cols) {
-                layout.rows.push(Row {
-                    items: start..(start + cols).min(items.len()),
-                    y,
-                    h,
-                    below,
-                });
-                y += h + below + GAP;
-            }
-            layout.height = (y - GAP).max(0.0);
-            layout.uniform = Some(aspect);
-            return layout;
-        }
         let mut y = 0.0;
         let mut at = 0;
+        let mut shape = None;
+        let mut grid = (0, 0.0, 0.0);
         while at < items.len() {
-            let (end, h) = next_row(&items[at..], width, target);
+            // A distant size arriving must not switch the whole page between two layout
+            // algorithms. Equal-shaped rows use the same pixel grid as a uniform folder.
+            if shape != Some(items[at].aspect) {
+                grid = uniform_grid(items[at].aspect, width, target);
+                shape = Some(items[at].aspect);
+            }
+            let (cols, uniform_h, cell) = grid;
+            let end = (at + cols).min(items.len());
+            let same = common_aspect(&items[at..end]).is_some();
+            let (end, h, cell) = if same {
+                (end - at, uniform_h, Some(cell))
+            } else {
+                let (end, h) = next_row(&items[at..], width, target);
+                (end, h, None)
+            };
             let below = items[at..at + end]
                 .iter()
                 .map(|i| i.below)
@@ -233,6 +227,7 @@ impl Layout {
                 y,
                 h,
                 below,
+                cell,
             });
             y += h + below + GAP;
             at += end;
@@ -263,8 +258,8 @@ impl Layout {
         for row in &self.rows[rows] {
             let mut x = 0.0;
             for i in row.items.clone() {
-                let w = match self.uniform {
-                    Some(_) => self.cell,
+                let w = match row.cell {
+                    Some(cell) => cell,
                     None => items[i].aspect * row.h,
                 };
                 out.push(Slot {
@@ -286,8 +281,8 @@ impl Layout {
     pub fn slot(&self, items: &[Item], i: usize) -> Option<Slot> {
         let at = self.rows.partition_point(|r| r.items.end <= i);
         let row = self.rows.get(at).filter(|r| r.items.contains(&i))?;
-        let width = |c: &Item| match self.uniform {
-            Some(_) => self.cell,
+        let width = |c: &Item| match row.cell {
+            Some(cell) => cell,
             None => c.aspect * row.h,
         };
         let x: f32 = items[row.items.start..i]
@@ -360,6 +355,21 @@ mod tests {
         let slots = layout.slots(items, row..row + 1);
         let last = slots.last().unwrap();
         last.x + last.w
+    }
+
+    #[test]
+    fn distant_dimensions_and_appends_do_not_reflow_completed_rows() {
+        let items = photos(&[UNKNOWN_ASPECT; 600]);
+        for width in [640.0, 1000.0, 1600.0] {
+            let before = Layout::new(&items, width);
+            let mut next = items.clone();
+            next[599].aspect = 0.75;
+            next.extend(photos(&[2.0; 200]));
+            let after = Layout::new(&next, width);
+            for i in 0..500 {
+                assert_eq!(before.slot(&items, i), after.slot(&next, i));
+            }
+        }
     }
 
     #[test]

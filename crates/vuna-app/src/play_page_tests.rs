@@ -1,6 +1,7 @@
 //! The play page of a song and the mini player (playpage.slint) in a window of the testing
 //! backend: a row of the list plays that song, the next row is a row lower; the mini player's
-//! picture brings the page back, its buttons play, pause and close.
+//! picture brings the page back, its buttons play, pause and close. Video wheel gestures retain
+//! page scrolling until idle, and mouse dragging leaves the Settings pane still.
 
 use i_slint_backend_testing::mock_elapsed_time;
 use slint::platform::{PointerEventButton, WindowEvent, update_timers_and_animations};
@@ -10,14 +11,29 @@ use std::rc::Rc;
 use std::time::Duration;
 
 slint::slint! {
-    import { PlayPage, MiniPlayer, PlayState } from "ui/playpage.slint";
+    import { PlayPage, MiniPlayer, PlayState, MemoLine } from "ui/playpage.slint";
     import { MusicBar, MusicRow } from "ui/musicbar.slint";
     import { NowPlaying } from "ui/nowplaying.slint";
-    export { PlayState, MusicBar, MusicRow, NowPlaying }
+    import { Preferences } from "ui/prefs.slint";
+    import { PhotoState } from "ui/photoview.slint";
+    import { VideoView, VideoActions } from "ui/videoview.slint";
+    export { PlayState, MusicBar, MusicRow, NowPlaying, MemoLine, PhotoState, VideoView, VideoActions }
+    export component SettingsHarness inherits Window {
+        width: 1000px;
+        height: 500px;
+        out property <length> scroll-y: prefs.pane-y;
+        prefs := Preferences {
+            width: parent.width;
+            height: parent.height;
+            open: true;
+            category: "playback";
+        }
+    }
     export component PageHarness inherits Window {
         width: 1280px;
         height: 800px;
         out property <bool> hovered: page.hovered;
+        out property <length> scroll-y: page.scroll-y;
         callback stage-clicked();
         page := PlayPage {
             width: 1280px;
@@ -383,4 +399,107 @@ pub(crate) fn every_song_row_answers_a_click() {
     let seen = sweep(h.window(), &picks, 150.0, 10.0, 790.0);
     eprintln!("narrow: {seen:?}");
     assert!(seen.len() >= 2, "narrow rows answer: {seen:?}");
+}
+
+/// Real pointer events over the video and its page: a gesture retains its meaning until idle.
+pub(crate) fn video_wheel_keeps_page_scroll_until_idle() {
+    let h = PageHarness::new().unwrap();
+    let st = h.global::<PlayState>();
+    let photo = h.global::<PhotoState>();
+    let video = h.global::<VideoView>();
+    st.set_page(1);
+    st.set_title("Synthetic video".into());
+    st.set_memo_open(true);
+    st.set_memo(ModelRc::new(VecModel::from(
+        (0..100)
+            .map(|i| MemoLine {
+                text: format!("Memo line {i}").into(),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>(),
+    )));
+    photo.set_video(true);
+    photo.set_overlay(true);
+    photo.set_overlay_layer(true);
+    video.set_live(true);
+    let zooms = Rc::new(Cell::new(0));
+    let called = zooms.clone();
+    h.global::<VideoActions>()
+        .on_wheel(move |_, _, _, _, _| called.set(called.get() + 1));
+    h.show().unwrap();
+    rest(500);
+    let wheel = |x, y, delta_y| {
+        let position = LogicalPosition::new(x, y);
+        h.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        rest(50);
+        h.window().dispatch_event(WindowEvent::PointerScrolled {
+            position,
+            delta_x: 0.0,
+            delta_y,
+        });
+        rest(50);
+    };
+    // 100%: down over the video moves the page, without asking mpv to zoom.
+    wheel(500.0, 200.0, -60.0);
+    assert!(h.get_scroll_y() < -1.0);
+    assert_eq!(zooms.get(), 0);
+    // Reverse direction before the gesture ends: still a page scroll.
+    wheel(500.0, 200.0, 30.0);
+    assert_eq!(zooms.get(), 0);
+    rest(350);
+    wheel(500.0, 200.0, 30.0);
+    assert_eq!(zooms.get(), 1, "a fresh upward gesture may zoom");
+    // Starting on the memo and crossing onto the video retains page scrolling, even zoomed.
+    video.set_zoomed(true);
+    wheel(400.0, 720.0, -30.0);
+    let before = h.get_scroll_y();
+    wheel(500.0, 200.0, -30.0);
+    assert!(h.get_scroll_y() < before);
+    assert_eq!(zooms.get(), 1);
+    rest(350);
+    wheel(500.0, 200.0, -30.0);
+    assert_eq!(zooms.get(), 2, "a fresh gesture may zoom out above 100%");
+    h.hide().unwrap();
+}
+
+/// A drag over setting labels stays a text/field gesture; the wheel still scrolls the pane.
+pub(crate) fn settings_mouse_drag_does_not_scroll() {
+    let h = SettingsHarness::new().unwrap();
+    h.show().unwrap();
+    rest(500);
+    let w = h.window();
+    let start = LogicalPosition::new(700.0, 350.0);
+    w.dispatch_event(WindowEvent::PointerMoved { position: start });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: start,
+        button: PointerEventButton::Left,
+    });
+    for y in [330.0, 300.0, 270.0, 240.0, 200.0] {
+        w.dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(700.0, y),
+        });
+        rest(50);
+    }
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: LogicalPosition::new(700.0, 200.0),
+        button: PointerEventButton::Left,
+    });
+    rest(500);
+    assert_eq!(
+        h.get_scroll_y(),
+        0.0,
+        "mouse dragging must not pan Settings"
+    );
+    w.dispatch_event(WindowEvent::PointerScrolled {
+        position: LogicalPosition::new(700.0, 300.0),
+        delta_x: 0.0,
+        delta_y: -240.0,
+    });
+    rest(500);
+    assert!(
+        h.get_scroll_y() < -1.0,
+        "the wheel must still scroll Settings"
+    );
+    h.hide().unwrap();
 }

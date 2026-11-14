@@ -788,6 +788,7 @@ export component ShortcutsPane inherits Rectangle {
                 preferred-height: 0px;
                 max-height: 100000px;
                 list := Flickable {
+                    mouse-drag-pan-enabled: false;
                     content-height: col.preferred-height;
                     col := VerticalLayout {
                         alignment: start;
