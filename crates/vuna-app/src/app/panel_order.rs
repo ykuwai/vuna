@@ -274,6 +274,11 @@ impl App {
                 .borrow()
                 .folder_base_sort(dir)
                 .within(self.media_kinds_with(home)),
+            Page::Tag(_) => self
+                .list_shuffle
+                .tag_sort
+                .borrow()
+                .within(self.media_kinds_with(home)),
             _ => FolderSort::default(),
         }
     }
@@ -287,6 +292,12 @@ impl App {
                 .borrow()
                 .folder_sort(dir)
                 .within(self.media_kinds_with(home)),
+            Page::Tag(_) if self.list_shuffled() => FolderSort::Shuffle,
+            Page::Tag(_) => self
+                .list_shuffle
+                .tag_sort
+                .borrow()
+                .within(self.media_kinds_with(home)),
             _ => FolderSort::default(),
         }
     }
@@ -296,6 +307,20 @@ impl App {
     /// criterion. It replaces Shuffle if that was on, and then gives the order that was picked
     /// (the row of the order Shuffle covered, if it is that one, is not turned).
     pub fn set_folder_sort(&mut self, index: usize) {
+        if matches!(self.page, Page::Tag(_)) {
+            let Some(&picked) = FolderSort::ALL.get(index) else {
+                return;
+            };
+            if picked == FolderSort::Shuffle {
+                return self.shuffle_list();
+            }
+            let base = *self.list_shuffle.tag_sort.borrow();
+            let sort = FolderSort::after_menu(base, self.list_shuffled(), picked);
+            self.leave_list_shuffle();
+            *self.list_shuffle.tag_sort.borrow_mut() = sort;
+            self.reread_folder_page();
+            return;
+        }
         let (Page::Folder(dir), Some(&picked)) = (self.page.clone(), FolderSort::ALL.get(index))
         else {
             return;
@@ -314,6 +339,9 @@ impl App {
     /// another than the one before, and Shuffle stays on; a named order picked in the sort menu
     /// is the way back (D-094). The order holds for the session.
     pub fn shuffle_folder(&mut self) {
+        if matches!(self.page, Page::Tag(_)) {
+            return self.shuffle_list();
+        }
         let Page::Folder(dir) = self.page.clone() else {
             return;
         };

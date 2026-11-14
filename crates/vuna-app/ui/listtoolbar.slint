@@ -12,6 +12,7 @@ import { Ease, Theme } from "theme.slint";
 import { ListKeys, PopupSurface, SortOptionRow } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
 import { PageStop, TabStop, TabState } from "tabstop.slint";
+import { ShuffleChip } from "shuffle.slint";
 import { ViewSwitch } from "detaillist.slint";
 
 // A check box with its label, for a setting of the page that is on or off.
@@ -214,6 +215,26 @@ export component ThumbSize inherits HorizontalLayout {
     }
 }
 
+// Shared by folder/tag pages and the play page's list chips.
+export component OrderTools inherits HorizontalLayout {
+    in property <bool> compact;
+    in property <bool> sortable: true;
+    in property <bool> shufflable: true;
+    in property <int> sort;
+    in property <int> base-sort;
+    callback shuffle;
+    spacing: Theme.gap-l;
+    if root.sortable: SortChip {
+        text: root.compact ? "" : root.sort == 5 ? @tr("Sort") : root.sort < 0 ? SortNames.label(-1) : SortNames.order-label(root.base-sort);
+        trailing-icon: root.sort < 0 || root.sort == 5 ? @image-url("") : SortNames.ascending(root.base-sort) ? Icons.move-up : Icons.move-down;
+    }
+    if root.shufflable: ShuffleChip {
+        text: root.compact ? "" : SortNames.label(5);
+        selected: root.sort == 5;
+        clicked => { root.shuffle(); }
+    }
+}
+
 export component FolderToolbar inherits Rectangle {
     // The chip lit (1 videos, 2 photos, 4 audio, 3 all) and the kinds the folder holds (1, 2
     // and 4 summed; 0 until it is read). A kind the folder lacks has no chip, and with only one
@@ -335,20 +356,13 @@ export component FolderToolbar inherits Rectangle {
         width: min(self.preferred-width, root.width);
         height: root.row-h;
         spacing: Theme.gap-l;
-        if root.sortable: SortChip {
-            // While Shuffle is on there is no order to name, or to point an arrow for.
-            text: root.compact ? "" : root.sort == 5 ? @tr("Sort") : SortNames.order-label(root.base-sort);
-            trailing-icon: root.sort == 5 ? @image-url("") : SortNames.ascending(root.base-sort) ? Icons.move-up : Icons.move-down;
-        }
-        if root.shufflable: Chip {
-            focusable: true;
-            icon: Icons.shuffle;
-            text: root.compact ? "" : SortNames.label(5);
-            selected: root.sort == 5;
-            tip: @tr("Show the folder in a random order");
-            clicked => {
-                root.toggle-shuffle();
-            }
+        OrderTools {
+            compact: root.compact;
+            sortable: root.sortable;
+            shufflable: root.shufflable;
+            sort: root.sort;
+            base-sort: root.base-sort;
+            shuffle => { root.toggle-shuffle(); }
         }
     }
     gc := HorizontalLayout {

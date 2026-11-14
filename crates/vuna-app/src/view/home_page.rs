@@ -315,7 +315,7 @@ pub(super) fn sync_history(app: &App) {
     let listed = home
         .page_videos
         .iter()
-        .filter(|_| matches!(app.page, Page::Folder(_)))
+        .filter(|_| matches!(app.page, Page::Folder(_) | Page::Tag(_)))
         .fold(0, |bits, e| {
             bits | match e.kind {
                 EntryKind::Video => 1,
@@ -435,7 +435,7 @@ pub(super) fn sync_history(app: &App) {
 fn justified_page(app: &App, home: &HomeData, loaded: bool) -> bool {
     loaded
         && match app.page {
-            Page::Folder(_) => true,
+            Page::Folder(_) | Page::Tag(_) => true,
             Page::FavoriteVideos => home.page_videos.iter().any(|e| e.kind == EntryKind::Photo),
             _ => false,
         }

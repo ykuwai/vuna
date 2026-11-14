@@ -11,6 +11,9 @@
 // The mini player keeps the item playing small in the bottom-right corner while the user browses
 // (the I key); a click on it brings the play page back.
 
+import { RowDrag } from "rowdrag.slint";
+import { OrderTools, FolderSortOverlay } from "listtoolbar.slint";
+import { FilterState } from "filterstate.slint";
 import { Theme, KeyFocus, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Chip, RoundIconButton, BadgeSize } from "buttons.slint";
@@ -40,6 +43,15 @@ export struct MemoLine {
     stamp: string,
     seconds: float,
     text: string,
+}
+
+export struct QueuePreview {
+    title: string,
+    row: int,
+    current: bool,
+    previous: bool,
+    thumb: image,
+    has-thumb: bool,
 }
 
 export global PlayState {
@@ -168,6 +180,14 @@ export global PlayState {
         ? @tr("Folder “{}” · {} / {}", PlayState.source-name, PlayState.source-at, PlayState.source-count)
         : PlayState.source-name != "" ? @tr("“{}” · {} / {}", PlayState.source-name, PlayState.source-at, PlayState.source-count)
         : PlayState.source-at + " / " + PlayState.source-count;
+    in property <[QueuePreview]> queue-preview;
+    in property <int> queue-count;
+    in property <int> queue-revision;
+    in property <int> list-sort: -1;
+    callback sort-list(int);
+    callback reorder-row(int, int);
+    callback pick-queue-row(int);
+    callback pick-panel-row(int, int);
     in property <bool> has-next-item;
     in property <string> next-title;
     in property <string> next-meta;
@@ -1426,6 +1446,50 @@ component InfoPanel inherits Rectangle {
     }
 }
 
+export component QueuePreviewRow inherits Rectangle {
+    in property <QueuePreview> entry;
+    out property <string> status: root.entry.current ? @tr("Now playing") : root.entry.previous ? @tr("Previous item") : @tr("Up next");
+    height: 60px;
+    border-radius: Theme.radius-control;
+    background: root.entry.current ? Theme.row-selected : preview-hit.has-hover ? Theme.hover-soft : transparent;
+    preview-hit := TouchArea {
+        width: parent.width - 28px;
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        accessible-label: root.status + " · " + root.entry.title;
+        clicked => { PlayState.pick-queue-row(root.entry.row); }
+    }
+    HorizontalLayout {
+        padding: 6px;
+        padding-right: 28px;
+        spacing: 8px;
+        VideoThumb {
+            width: PlayState.kind == 1 ? 44px : 76px;
+            height: 44px;
+            border-radius: Theme.radius-small;
+            picture: root.entry.thumb;
+            has-picture: root.entry.has-thumb;
+            placeholder-icon: PlayState.kind == 1 ? Icons.music-note : PlayState.kind == 2 ? Icons.image : Icons.movie;
+            placeholder-size: 20px;
+        }
+        VerticalLayout {
+            alignment: center;
+            Text { text: root.status; color: root.entry.current ? Theme.accent-ink : Theme.text-muted; font-size: Theme.font-small; }
+            Text { text: root.entry.title; color: Theme.text; font-size: Theme.font-body; overflow: elide; }
+        }
+    }
+    RowDrag {
+        x: parent.width - self.width;
+        height: parent.height;
+        draggable: !root.entry.current;
+        index: root.entry.row;
+        count: PlayState.queue-count;
+        revision: PlayState.queue-revision;
+        step: 70px;
+        reordered(from, to) => { PlayState.reorder-row(from, to); }
+    }
+}
+
 component UpNextCard inherits Rectangle {
     property <bool> photo: PlayState.kind == 2;
     border-width: 1px;
@@ -1497,58 +1561,8 @@ component UpNextCard inherits Rectangle {
                 padding-right: 8px;
                 padding-bottom: 8px;
                 spacing: 10px;
-                if PlayState.has-next-item: Rectangle {
-                    height: next-row.preferred-height;
-                    border-radius: Theme.radius-control;
-                    background: next-hit.has-hover ? Theme.hover-soft : transparent;
-                    next-hit := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => {
-                            PlayState.pick-next();
-                            KeyFocus.focus();
-                        }
-                    }
-                    next-row := HorizontalLayout {
-                        spacing: 12px;
-                        Rectangle {
-                            width: PlayState.kind == 1 ? 56px : 112px;
-                            height: PlayState.kind == 1 ? 56px : 63px;
-                            border-radius: Theme.radius-small;
-                            clip: true;
-                            background: Theme.surface-raised;
-                            if PlayState.next-has-thumb: Image {
-                                width: 100%;
-                                height: 100%;
-                                source: PlayState.next-thumb;
-                                image-fit: cover;
-                            }
-                            if !PlayState.next-has-thumb: Icon {
-                                source: PlayState.kind == 1 ? Icons.music-note : root.photo ? Icons.image : Icons.movie;
-                                size: 22px;
-                                colorize: Theme.text-faint;
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 4px;
-                            Text {
-                                text: PlayState.next-title;
-                                font-size: Theme.font-body;
-                                font-weight: Theme.weight-title;
-                                color: Theme.text;
-                                wrap: word-wrap;
-                                max-lines: 2;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: PlayState.next-meta;
-                                font-size: Theme.font-small;
-                                color: Theme.text-muted;
-                                overflow: elide;
-                            }
-                        }
-                    }
-                }
+                for entry in PlayState.queue-preview: QueuePreviewRow { entry: entry; }
+
                 HorizontalLayout {
                     spacing: 8px;
                     // Songs go on by themselves (their repeat and shuffle are beside): no switch.
@@ -1606,17 +1620,19 @@ component UpNextCard inherits Rectangle {
 // A row of the viewer's list: a video's or a photo's thumbnail, its name and what it is.
 component ItemRow inherits Rectangle {
     in property <PanelItem> item;
+    in property <int> index;
     border-radius: Theme.radius-card;
     background: root.item.current ? Theme.row-selected : hit.has-hover ? Theme.hover-soft : transparent;
     hit := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            PlayState.pick-row(root.item.source);
+            PlayState.pick-panel-row(root.item.list, root.item.source);
             KeyFocus.focus();
         }
     }
     HorizontalLayout {
         padding: 4px;
+        padding-left: 28px;
         spacing: Theme.gap-l;
         VideoThumb {
             width: 168px;
@@ -1645,7 +1661,7 @@ component ItemRow inherits Rectangle {
                 overflow: elide;
             }
             Text {
-                text: root.item.current ? @tr("Now playing") : root.item.photo ? root.item.detail : "";
+                text: root.item.current ? @tr("Now playing") : root.index < PhotoState.panel-current ? @tr("Previous item") : root.index == PhotoState.panel-current + 1 ? @tr("Up next") : root.item.photo ? root.item.detail : "";
                 color: root.item.current ? Theme.accent-ink : Theme.text-muted;
                 font-size: Theme.font-small;
                 overflow: elide;
@@ -1671,6 +1687,7 @@ component SongRow inherits Rectangle {
     }
     HorizontalLayout {
         padding: 4px;
+        padding-left: 28px;
         spacing: Theme.gap-l;
         Rectangle {
             width: 64px;
@@ -1709,7 +1726,7 @@ component SongRow inherits Rectangle {
                 overflow: elide;
             }
             Text {
-                text: root.item.artist == "" ? root.item.length : root.item.length == "" ? root.item.artist : root.item.artist + " · " + root.item.length;
+                text: root.now ? @tr("Now playing") : root.index < MusicBar.current-row ? @tr("Previous item") : root.index == MusicBar.current-row + 1 ? @tr("Up next") : root.item.artist == "" ? root.item.length : root.item.length == "" ? root.item.artist : root.item.artist + " · " + root.item.length;
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
                 overflow: elide;
@@ -1961,6 +1978,11 @@ export component PlayPage inherits Rectangle {
                         }
                     }
                 }
+                OrderTools {
+                    sort: PlayState.list-sort;
+                    base-sort: PlayState.list-sort;
+                    shuffle => { PlayState.sort-list(5); }
+                }
                 list := Rectangle {
                     height: ceil(root.total / root.cols) * root.row-h;
                     if !root.song: Rectangle {
@@ -1971,6 +1993,19 @@ export component PlayPage inherits Rectangle {
                             width: root.col-w;
                             height: root.row-h - 4px;
                             item: item;
+                            index: self.at;
+                            RowDrag {
+                                x: 0px;
+                                height: parent.height;
+                                draggable: !item.current;
+                                index: parent.at;
+                                count: root.total;
+                                revision: PlayState.queue-revision;
+                                columns: root.cols;
+                                column-step: root.col-w + 12px;
+                                step: root.row-h;
+                                reordered(from, to) => { PlayState.reorder-row(from, to); }
+                            }
                         }
                     }
                     // As many rows as the column can show, made once and moved along as it
@@ -1986,11 +2021,29 @@ export component PlayPage inherits Rectangle {
                             width: root.col-w;
                             height: root.row-h - 4px;
                             item: MusicBar.rows[self.index];
+                            RowDrag {
+                                x: 0px;
+                                height: parent.height;
+                                draggable: parent.index != MusicBar.current-row;
+                                index: parent.index;
+                                count: root.total;
+                                revision: PlayState.queue-revision;
+                                columns: root.cols;
+                                column-step: root.col-w + 12px;
+                                step: root.row-h;
+                                reordered(from, to) => { PlayState.reorder-row(from, to); }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if !root.fullscreen && FilterState.folder-sort-open: FolderSortOverlay {
+        current: PlayState.list-sort == 5 ? -1 : PlayState.list-sort;
+        options: PlayState.kind == 2 ? [0, 1, 2, 6] : [0, 1, 2, 3];
+        picked(i) => { PlayState.sort-list(i); }
     }
 
     // The player, over its place in the page (or over the whole window in full screen).

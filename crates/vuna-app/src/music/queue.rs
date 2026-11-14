@@ -176,6 +176,38 @@ impl MusicQueue {
         self.current().map(Path::to_path_buf)
     }
 
+    /// Apply a permutation of visible rows without restarting the current occurrence.
+    pub fn arrange_rows(&mut self, rows: &[usize]) -> bool {
+        let mut checked = rows.to_vec();
+        checked.sort_unstable();
+        if checked != (0..self.order.len()).collect::<Vec<_>>() {
+            return false;
+        }
+        let current = self.order.get(self.pos).copied();
+        self.order = rows.iter().map(|&i| self.order[i]).collect();
+        self.pos = current
+            .and_then(|c| self.order.iter().position(|&i| i == c))
+            .unwrap_or(0);
+        self.shuffle = false;
+        // A later shuffle toggle returns to this explicitly chosen order.
+        let items = self.rows().map(Path::to_path_buf).collect();
+        self.items = items;
+        self.order = (0..self.items.len()).collect();
+        true
+    }
+
+    /// Move in play order, preserving the identity of the current occurrence, even with duplicates.
+    pub fn move_row(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.order.len() || to >= self.order.len() || from == to {
+            return false;
+        }
+        let current = self.order[self.pos];
+        let item = self.order.remove(from);
+        self.order.insert(to, item);
+        self.pos = self.order.iter().position(|i| *i == current).unwrap_or(0);
+        true
+    }
+
     /// Takes row `row` out of the list; the song playing stays (false for it).
     pub fn remove(&mut self, row: usize) -> bool {
         if row >= self.order.len() || row == self.pos {
@@ -318,6 +350,55 @@ mod tests {
 
     fn name(p: Option<PathBuf>) -> Option<String> {
         p.map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn dragging_keeps_the_current_occurrence_and_changes_what_plays_next() {
+        let mut queue = q(5, 2);
+        assert!(queue.move_row(2, 0));
+        assert_eq!(queue.position(), 0);
+        assert_eq!(
+            name(queue.current().map(Path::to_path_buf)).as_deref(),
+            Some("2")
+        );
+        assert_eq!(rows(&queue), ["2", "0", "1", "3", "4"]);
+        assert!(queue.move_row(4, 1));
+        assert_eq!(name(queue.next()).as_deref(), Some("4"));
+        assert!(!queue.move_row(99, 0));
+        assert!(!queue.move_row(0, 99));
+        assert!(!queue.move_row(0, 0));
+        let mut duplicate = MusicQueue::new(
+            vec!["a.mp3".into(), "a.mp3".into(), "b.mp3".into()],
+            1,
+            "Duplicates",
+            false,
+            Repeat::Off,
+            &mut rng(),
+        );
+        assert!(duplicate.move_row(0, 2));
+        assert_eq!(
+            duplicate.position(),
+            0,
+            "the second occurrence stays current"
+        );
+    }
+
+    #[test]
+    fn sorting_a_shuffled_queue_preserves_current_and_repeat() {
+        let mut queue = MusicQueue::new(songs(5), 2, "Songs", true, Repeat::All, &mut rng());
+        let current = queue.current().unwrap().to_path_buf();
+        let mut order: Vec<_> = queue
+            .rows()
+            .enumerate()
+            .map(|(i, p)| (i, p.to_path_buf()))
+            .collect();
+        order.sort_by(|a, b| a.1.cmp(&b.1));
+        assert!(queue.arrange_rows(&order.iter().map(|r| r.0).collect::<Vec<_>>()));
+        assert_eq!(queue.current(), Some(current.as_path()));
+        assert_eq!(rows(&queue), ["0", "1", "2", "3", "4"]);
+        assert!(!queue.shuffle());
+        assert_eq!(queue.repeat, Repeat::All);
+        assert!(!queue.arrange_rows(&[0, 0, 1, 2, 3]));
     }
 
     #[test]

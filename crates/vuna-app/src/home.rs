@@ -937,7 +937,17 @@ impl HomeData {
                     });
                 favorite_kinds = listed.present;
                 tag = listed.head;
-                listed.entries
+                let mut entries = listed.entries;
+                entries.sort_by(|a, b| crate::folder::name_cmp(&a.path, &b.path));
+                crate::folder::sort_items(
+                    &mut entries,
+                    Path::new("\0vuna-tag"),
+                    |e| &e.path,
+                    |e| e.duration,
+                    |e| e.photo.taken,
+                    sort,
+                );
+                entries
             }
             Page::Tags => {
                 tag_list = lib.tag_overview().unwrap_or_default();
@@ -3317,6 +3327,54 @@ mod tests {
         assert_eq!(Page::FavoriteScenes.browse_kind(), BrowseKind::Favorites);
         assert_eq!(Page::from_nav(11), Page::FavoriteVideos);
         assert_eq!(Page::from_nav(12), Page::FavoriteScenes);
+    }
+
+    #[test]
+    fn tagged_files_share_folder_sorting_and_filter_every_media_kind() {
+        use vuna_library::StoredKind;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        for (n, name, kind) in [
+            (1, "v10.mp4", StoredKind::Video),
+            (2, "v2.mp4", StoredKind::Video),
+            (3, "photo.jpg", StoredKind::Image),
+            (4, "song.mp3", StoredKind::Audio),
+        ] {
+            let path = root.join(name);
+            std::fs::write(&path, vec![b'x'; n as usize]).unwrap();
+            lib.add_tag(kind, &MediaId::v1(1, n), &path, "trip")
+                .unwrap();
+        }
+        let load = |sort, kinds| HomeData::load(&lib, &Page::Tag("trip".into()), sort, true, kinds);
+        let names = |data: &HomeData| {
+            data.page_videos
+                .iter()
+                .map(|e| file_name(&e.path))
+                .collect::<Vec<_>>()
+        };
+        let all = load(FolderSort::Name, MediaKinds::ALL_VISUAL);
+        assert_eq!(all.favorite_kinds, MediaKinds::EVERYTHING);
+        assert_eq!(names(&all), ["photo.jpg", "song.mp3", "v2.mp4", "v10.mp4"]);
+        assert_eq!(
+            names(&load(FolderSort::NameDesc, MediaKinds::VIDEO)),
+            ["v10.mp4", "v2.mp4"]
+        );
+        assert_eq!(
+            names(&load(FolderSort::Name, MediaKinds::IMAGE)),
+            ["photo.jpg"]
+        );
+        assert_eq!(
+            names(&load(FolderSort::Name, MediaKinds::AUDIO)),
+            ["song.mp3"]
+        );
+        let mut shuffled = load(FolderSort::Name, MediaKinds::ALL_VISUAL);
+        shuffled.shuffle_list(Path::new("\0tag tools test"));
+        let mut shuffled_names = names(&shuffled);
+        shuffled_names.sort();
+        let mut expected = names(&all);
+        expected.sort();
+        assert_eq!(shuffled_names, expected);
     }
 
     #[test]

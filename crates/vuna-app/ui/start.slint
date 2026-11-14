@@ -377,7 +377,7 @@ export component StartScreen inherits Rectangle {
                                 }
                             }
                         }
-                        if (root.page == 8 ? root.mixes.length > 1 : (root.page == 1 || root.page == 4 || root.page == 6 || root.page == 9 || root.page == 10 || root.page == 11 || root.page == 14) && root.page-videos.length > 1): VerticalLayout {
+                        if (root.page == 8 ? root.mixes.length > 1 : (root.page == 1 || root.page == 4 || root.page == 6 || root.page == 9 || root.page == 10 || root.page == 11) && root.page-videos.length > 1): VerticalLayout {
                             alignment: center;
                             ShuffleChip {
                                 selected: root.list-shuffled;
@@ -443,7 +443,7 @@ export component StartScreen inherits Rectangle {
                     }
                     // A folder page's toolbar: which kinds, the order, shuffle, the size of the
                     // thumbnails, the grid/list switch and the file names.
-                    if root.page == 2 && !root.page-gone: FolderToolbar {
+                    if (root.page == 2 || root.page == 14) && !root.page-gone: FolderToolbar {
                         kinds: root.folder-kinds;
                         present: root.folder-present;
                         count: root.page-videos.length - root.page-hidden;
@@ -651,7 +651,17 @@ export component StartScreen inherits Rectangle {
                             root.item-menu(s, i, x, y);
                         }
                     }
-                    if root.page == 2: FolderPage {
+                    if root.page == 14: TagHead {
+                        videos: root.tag-videos;
+                        photos: root.tag-photos;
+                        songs: root.tag-songs;
+                        related: root.tag-related;
+                        open-tag(t) => {
+                            root.open-tag(t);
+                        }
+                    }
+                    if root.page == 2 || root.page == 14: FolderPage {
+                        tagged: root.page == 14;
                         page-videos: root.page-videos;
                         page-folders: root.page-folders;
                         page-loading: root.page-loading;
@@ -705,16 +715,7 @@ export component StartScreen inherits Rectangle {
                             root.reveal-glide(y, h);
                         }
                     }
-                    if root.page == 14: TagHead {
-                        videos: root.tag-videos;
-                        photos: root.tag-photos;
-                        songs: root.tag-songs;
-                        related: root.tag-related;
-                        open-tag(t) => {
-                            root.open-tag(t);
-                        }
-                    }
-                    if root.page == 1 || root.page == 3 || root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11 || root.page == 14: ListPage {
+                    if root.page == 1 || root.page == 3 || root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11: ListPage {
                         page: root.page;
                         shuffled: root.list-shuffled;
                         page-videos: root.page-videos;
@@ -895,7 +896,7 @@ export component StartScreen inherits Rectangle {
         }
     }
     // The folder page's order menu: only the orders that mean something for what is listed.
-    if root.page == 2 && FilterState.folder-sort-open: FolderSortOverlay {
+    if (root.page == 2 || root.page == 14) && FilterState.folder-sort-open: FolderSortOverlay {
         width: root.width;
         height: root.height;
         // No row is marked while Shuffle is on.

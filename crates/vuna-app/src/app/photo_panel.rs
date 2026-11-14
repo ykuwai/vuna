@@ -428,7 +428,11 @@ impl App {
                 // A list that is not a folder's and is sorted here has no order of its own to drag
                 // rows in (a folder's list may be dragged out of its sort: the dragged order goes
                 // over it, as in a video tab).
-                if source == Source::Page && front.sort.is_some() && !front.custom {
+                if source == Source::Page
+                    && front.sort.is_some()
+                    && !front.custom
+                    && !self.play_page_shown()
+                {
                     return;
                 }
                 let Some(new) = panel::dragged(&front.list, from, to) else {
@@ -503,7 +507,12 @@ impl App {
 
     /// `list` in the order of `sort`, with what is known of the lengths of the videos and of when
     /// the photos were taken.
-    fn sort_list(&self, list: Vec<PathBuf>, key: &Path, sort: FolderSort) -> Vec<PathBuf> {
+    pub(super) fn sort_list(
+        &self,
+        list: Vec<PathBuf>,
+        key: &Path,
+        sort: FolderSort,
+    ) -> Vec<PathBuf> {
         let lib = self.library.as_deref();
         let lengths = (sort.key() == SortKey::Length)
             .then(|| {

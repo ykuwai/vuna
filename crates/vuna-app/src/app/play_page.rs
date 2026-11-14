@@ -68,6 +68,10 @@ fn chips_of(kind: i32) -> &'static [Chip] {
     }
 }
 
+fn chip_sort_key(song: bool, chip: usize) -> PathBuf {
+    PathBuf::from(format!("\0vuna-play-chip {song} {chip}"))
+}
+
 /// What the play page keeps between syncs.
 #[derive(Default)]
 pub(crate) struct PlayPage {
@@ -96,7 +100,9 @@ pub(crate) struct PlayPage {
     renaming: Option<PathBuf>,
     tag_inbox: Arc<std::sync::Mutex<Option<TagAnswer>>>,
     /// Lists made on a worker, waiting for the next sync.
-    inbox: Arc<std::sync::Mutex<Option<Delivered>>>,
+    inbox: Arc<std::sync::Mutex<Option<(u64, Delivered)>>>,
+    list_request: Arc<std::sync::atomic::AtomicU64>,
+    queue_signature: std::cell::Cell<Option<u64>>,
     /// The file the memo being written belongs to (taken when the editor opened).
     memo_target: Option<PathBuf>,
     /// The viewer's layer in front was opened again for this tab and file: not tried again.
@@ -104,6 +110,8 @@ pub(crate) struct PlayPage {
     /// The list the viewer was opened with (the "All" chip), and the chip chosen.
     base: Option<Arc<Vec<PathBuf>>>,
     chip: usize,
+    list_sorts: [Option<crate::home::FolderSort>; 4],
+    song_sorts: [Option<crate::home::FolderSort>; 4],
     /// The song the chips' lists are for, and the chip chosen for it.
     song_chip: usize,
     song_base: Option<(Vec<PathBuf>, String)>,
@@ -552,6 +560,10 @@ impl App {
         self.play.song_left_playing = false;
         self.play.song_chip = 0;
         self.play.song_base = None;
+        self.play.song_sorts = [None; 4];
+        self.play
+            .list_request
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.page_to_top();
         self.refresh_history();
     }
@@ -567,6 +579,10 @@ impl App {
     pub(super) fn viewer_page_opened(&mut self, list: &Arc<Vec<PathBuf>>) {
         self.play.base = Some(list.clone());
         self.play.chip = 0;
+        self.play.list_sorts = [None; 4];
+        self.play
+            .list_request
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.page_to_top();
         // Opening another item replaces the one in the mini player, or the one put away.
         self.play.parked = None;
@@ -1123,6 +1139,226 @@ impl App {
         self.poke();
     }
 
+    /// The shared toolbar orders the selected chip's playback list; its current file stays put.
+    pub fn play_sort_list(&mut self, code: i32) {
+        let Some(&picked) = usize::try_from(code)
+            .ok()
+            .and_then(|i| crate::home::FolderSort::ALL.get(i))
+        else {
+            return;
+        };
+        let song = matches!(self.play_front(), Front::Song(_));
+        let (sorts, chip) = match self.play_front() {
+            Front::Viewer => (&mut self.play.list_sorts, self.play.chip),
+            Front::Song(_) => (&mut self.play.song_sorts, self.play.song_chip),
+            Front::None => return,
+        };
+        let Some(slot) = sorts.get_mut(chip) else {
+            return;
+        };
+        *slot = Some(super::panel_order::sort_after_pick(*slot, picked));
+        if picked == crate::home::FolderSort::Shuffle {
+            crate::shuffle::reshuffle(&chip_sort_key(song, chip));
+        }
+        self.apply_play_sort();
+        self.poke();
+    }
+
+    fn apply_play_sort(&mut self) {
+        match self.play_front() {
+            Front::Viewer => {
+                let Some(sort) = self.play.list_sorts.get(self.play.chip).copied().flatten() else {
+                    return;
+                };
+                let Some(o) = self.photo_overlay.as_ref() else {
+                    return;
+                };
+                let list = self.sort_list(
+                    o.session.list.to_vec(),
+                    &chip_sort_key(false, self.play.chip),
+                    sort,
+                );
+                self.with_photo(|s, _| s.reorder(list, crate::viewer::panel::PanelOrder::Arranged));
+                self.photo_panel_changed();
+            }
+            Front::Song(_) => {
+                let Some(sort) = self
+                    .play
+                    .song_sorts
+                    .get(self.play.song_chip)
+                    .copied()
+                    .flatten()
+                else {
+                    return;
+                };
+                let mut rows: Vec<_> = self
+                    .music
+                    .queue
+                    .rows()
+                    .enumerate()
+                    .map(|(i, p)| (i, p.to_path_buf()))
+                    .collect();
+                rows.sort_by(|a, b| crate::folder::name_cmp(&a.1, &b.1));
+                crate::folder::sort_items(
+                    &mut rows,
+                    &chip_sort_key(true, self.play.song_chip),
+                    |r| &r.1,
+                    |r| self.music.info.get(&r.1).and_then(|s| s.duration),
+                    |_| None,
+                    sort,
+                );
+                self.music
+                    .queue
+                    .arrange_rows(&rows.iter().map(|r| r.0).collect::<Vec<_>>());
+                self.music.changed();
+            }
+            Front::None => {}
+        }
+    }
+
+    pub fn play_reorder_row(&mut self, from: usize, to: usize) {
+        // The playing row is an anchor. Moving another row across it retains the playing file.
+        let (rows, current) = self.play_queue_rows();
+        if from == current || from >= rows.len() || to >= rows.len() || from == to {
+            return;
+        }
+        self.play
+            .list_request
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        match self.play_front() {
+            Front::Song(_) => {
+                if self.music.queue.move_row(from, to) {
+                    self.play.song_sorts[self.play.song_chip] = None;
+                    self.music.changed();
+                }
+            }
+            Front::Viewer => {
+                self.play.list_sorts[self.play.chip] = None;
+                self.page_panel_reorder(0, from, to);
+            }
+            Front::None => return,
+        }
+        self.poke();
+    }
+
+    /// The same splice as the viewer's panel: queued files follow the current item.
+    fn play_queue_rows(&self) -> (Vec<(PathBuf, crate::upnext::Place)>, usize) {
+        if let Front::Song(_) = self.play_front() {
+            return (
+                self.music
+                    .queue
+                    .rows()
+                    .enumerate()
+                    .map(|(i, p)| (p.to_path_buf(), crate::upnext::Place::Context(i)))
+                    .collect(),
+                self.music.queue.position(),
+            );
+        }
+        let Some(o) = self.photo_overlay.as_ref() else {
+            return (Vec::new(), 0);
+        };
+        let s = &o.session;
+        let queue: Vec<_> = self.queue.iter().cloned().collect();
+        let lineup = crate::upnext::Lineup {
+            files: &s.list,
+            anchor: Some(s.index),
+            playing: s.path(),
+            queue: &queue,
+            played: &[],
+        };
+        let places = crate::upnext::layout(&lineup);
+        let current = crate::upnext::playing_row(&lineup, &places).unwrap_or(0);
+        let rows = places
+            .into_iter()
+            .filter_map(|place| {
+                let path = match place {
+                    crate::upnext::Place::Context(i) => s.list.get(i),
+                    crate::upnext::Place::Queued(i) => queue.get(i),
+                    crate::upnext::Place::Playing => s.list.get(s.index),
+                }?;
+                Some((path.clone(), place))
+            })
+            .collect();
+        (rows, current)
+    }
+
+    pub fn play_pick_queue_row(&mut self, row: usize) {
+        if matches!(self.play_front(), Front::Song(_)) {
+            self.music_jump(row);
+            return;
+        }
+        let (rows, current) = self.play_queue_rows();
+        if row == current {
+            return;
+        }
+        match rows.get(row).map(|r| r.1) {
+            Some(crate::upnext::Place::Context(i)) => self.photo_panel_pick(i),
+            Some(crate::upnext::Place::Queued(i)) => {
+                self.page_panel_pick(crate::codes::PanelList::Queue.to_i32(), i)
+            }
+            _ => {}
+        }
+    }
+
+    fn publish_queue_preview(&self, st: &PlayState<'_>) {
+        use std::hash::{Hash, Hasher};
+        let (rows, current) = self.play_queue_rows();
+        let mut signature = std::collections::hash_map::DefaultHasher::new();
+        for (path, _) in &rows {
+            path.hash(&mut signature);
+        }
+        current.hash(&mut signature);
+        let signature = signature.finish();
+        if self.play.queue_signature.replace(Some(signature)) != Some(signature) {
+            st.set_queue_revision(st.get_queue_revision().wrapping_add(1));
+        }
+        let song = matches!(self.play_front(), Front::Song(_));
+        let ui = self.ui();
+        let files = ui.global::<crate::PhotoState>().get_panel_files();
+        let preview: Vec<crate::QueuePreview> = rows
+            .iter()
+            .enumerate()
+            .skip(current.saturating_sub(1))
+            .take(if current > 0 { 3 } else { 2 })
+            .map(|(i, (path, _))| {
+                let thumb = if song {
+                    self.music.row_covers.borrow().get(path)
+                } else {
+                    let id = path.to_string_lossy();
+                    files
+                        .iter()
+                        .find(|r| r.id.as_str() == id.as_ref())
+                        .map(|r| r.thumb)
+                };
+                crate::QueuePreview {
+                    has_thumb: thumb.as_ref().is_some_and(|i| i.size().width > 0),
+                    thumb: thumb.unwrap_or_default(),
+                    title: if song {
+                        self.music.row_of(path).title
+                    } else {
+                        crate::folder::stem_title(path).into()
+                    },
+                    row: i as i32,
+                    current: i == current,
+                    previous: i < current,
+                }
+            })
+            .collect();
+        if st.get_queue_preview().iter().ne(preview.iter().cloned()) {
+            st.set_queue_preview(slint::ModelRc::new(slint::VecModel::from(preview)));
+        }
+        st.set_queue_count(rows.len() as i32);
+        let sort = if matches!(self.play_front(), Front::Song(_)) {
+            self.play.song_sorts[self.play.song_chip]
+        } else {
+            self.play.list_sorts[self.play.chip]
+        };
+        st.set_list_sort(
+            sort.and_then(|s| crate::home::FolderSort::ALL.iter().position(|x| *x == s))
+                .map_or(-1, |i| i as i32),
+        );
+    }
+
     fn viewer_chip(&mut self, index: usize) {
         let Some(o) = self.photo_overlay.as_ref() else {
             return;
@@ -1152,6 +1388,8 @@ impl App {
         chip: Chip,
         index: Option<usize>,
     ) {
+        let generation = self.play.list_request.clone();
+        let request = generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let sort = current
             .parent()
             .map(|dir| self.prefs.borrow().panel_sort(dir));
@@ -1198,11 +1436,19 @@ impl App {
             if !list.contains(&current) {
                 list.insert(0, current.clone());
             }
-            *inbox.locked() = Some(Delivered::Viewer {
-                current,
-                list,
-                chip: index,
-            });
+            let mut inbox = inbox.locked();
+            if generation.load(std::sync::atomic::Ordering::SeqCst) != request {
+                return;
+            }
+            *inbox = Some((
+                request,
+                Delivered::Viewer {
+                    current,
+                    list,
+                    chip: index,
+                },
+            ));
+            drop(inbox);
             super::notify::tick(&weak);
         });
     }
@@ -1211,6 +1457,8 @@ impl App {
         let Some(&chip) = chips_of(1).get(index) else {
             return;
         };
+        let generation = self.play.list_request.clone();
+        let request = generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if self.play.song_base.is_none() {
             let rows: Vec<PathBuf> = self.music.queue.rows().map(Path::to_path_buf).collect();
             self.play.song_base = Some((rows, self.music.queue.name.clone()));
@@ -1239,6 +1487,7 @@ impl App {
                 .collect();
             self.play.song_chip = index;
             self.music_relist(songs, path, &name);
+            self.apply_play_sort();
             return;
         }
         let recent_name: String = self.ui().global::<PlayState>().get_recent_name().into();
@@ -1292,12 +1541,20 @@ impl App {
             if songs.is_empty() {
                 return;
             }
-            *inbox.locked() = Some(Delivered::Song {
-                current,
-                songs,
-                name,
-                chip: index,
-            });
+            let mut inbox = inbox.locked();
+            if generation.load(std::sync::atomic::Ordering::SeqCst) != request {
+                return;
+            }
+            *inbox = Some((
+                request,
+                Delivered::Song {
+                    current,
+                    songs,
+                    name,
+                    chip: index,
+                },
+            ));
+            drop(inbox);
             super::notify::tick(&weak);
         });
     }
@@ -1305,9 +1562,17 @@ impl App {
     /// In every sync: a list a worker made for a chip (or for a page MCP opened) is taken in
     /// while the item it was made for is still on show.
     fn take_delivered(&mut self) {
-        let Some(d) = self.play.inbox.locked().take() else {
+        let Some((request, d)) = self.play.inbox.locked().take() else {
             return;
         };
+        if self
+            .play
+            .list_request
+            .load(std::sync::atomic::Ordering::SeqCst)
+            != request
+        {
+            return;
+        }
         match d {
             Delivered::Viewer {
                 current,
@@ -1343,6 +1608,7 @@ impl App {
                 self.music_relist(songs, &current, &name);
             }
         }
+        self.apply_play_sort();
     }
 
     // ---- what the page says ----
@@ -2252,6 +2518,7 @@ impl App {
         });
         st.set_source_at(i32::try_from(index + 1).unwrap_or(0));
         st.set_source_count(i32::try_from(len).unwrap_or(0));
+        self.publish_queue_preview(st);
         let next = list.get(index + 1).cloned();
         st.set_has_next_item(next.is_some());
         if let Some(next) = next {
@@ -2368,6 +2635,7 @@ impl App {
         st.set_source_at(i32::try_from(q.position() + 1).unwrap_or(0));
         st.set_source_count(i32::try_from(q.len()).unwrap_or(0));
         st.set_owner_songs(i32::try_from(q.len()).unwrap_or(0));
+        self.publish_queue_preview(st);
         let next = q.rows().nth(q.position() + 1).map(Path::to_path_buf);
         st.set_has_next_item(next.is_some());
         if let Some(next) = next {
@@ -2733,6 +3001,34 @@ pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
     st.on_mini_toggle(with(App::mini_toggle));
     st.on_mini_prev(with(|a| a.mini_step(false)));
     st.on_mini_next(with(|a| a.mini_step(true)));
+    let a = app.clone();
+    st.on_sort_list(move |code| {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.play_sort_list(code);
+        }
+    });
+    let a = app.clone();
+    st.on_reorder_row(move |from, to| {
+        if let (Ok(mut app), Ok(from), Ok(to)) = (
+            a.try_borrow_mut(),
+            usize::try_from(from),
+            usize::try_from(to),
+        ) {
+            app.play_reorder_row(from, to);
+        }
+    });
+    let a = app.clone();
+    st.on_pick_queue_row(move |row| {
+        if let (Ok(mut app), Ok(row)) = (a.try_borrow_mut(), usize::try_from(row)) {
+            app.play_pick_queue_row(row);
+        }
+    });
+    let a = app.clone();
+    st.on_pick_panel_row(move |list, row| {
+        if let (Ok(mut app), Ok(row)) = (a.try_borrow_mut(), usize::try_from(row)) {
+            app.page_panel_pick(list, row);
+        }
+    });
     let a = app.clone();
     st.on_pick_chip(move |i| {
         if let (Ok(mut app), Ok(i)) = (a.try_borrow_mut(), usize::try_from(i)) {

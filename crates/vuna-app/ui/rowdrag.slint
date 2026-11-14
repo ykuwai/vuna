@@ -1,0 +1,55 @@
+// LaneBars' pointer protocol, shared by the compact and full play queue rows.
+// Keep the pressed row and window coordinate until release; cancel never commits.
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+export component RowDrag inherits Rectangle {
+    in property <bool> draggable: true;
+    in property <int> index;
+    in property <int> count;
+    in property <int> revision;
+    changed revision => { root.held = false; }
+    changed count => { root.held = false; }
+    changed index => { root.held = false; }
+    in property <length> step;
+    in property <int> columns: 1;
+    in property <length> column-step;
+    callback reordered(int, int);
+    property <bool> held;
+    property <int> from;
+    property <length> press-x;
+    property <length> dx;
+    property <length> press-y;
+    property <length> dy;
+    width: 24px;
+    background: root.held ? Theme.hover-fill : transparent;
+    Icon { source: Icons.grip; size: 16px; colorize: root.draggable ? Theme.text-muted : Theme.text-faint; }
+    TouchArea {
+        enabled: root.draggable;
+        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        accessible-role: button;
+        accessible-label: @tr("PanelRow" => "Drag to reorder");
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.from = root.index;
+                root.press-x = self.absolute-position.x + self.mouse-x;
+                root.dx = 0px;
+                root.press-y = self.absolute-position.y + self.mouse-y;
+                root.dy = 0px;
+                root.held = true;
+            }
+            if e.kind == PointerEventKind.cancel { root.held = false; }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.held {
+                root.held = false;
+                let across = root.columns > 1 ? round(root.dx / max(1px, root.column-step)) : 0;
+                let to = clamp(root.from + round(root.dy / max(1px, root.step)) * root.columns + across, 0, root.count - 1);
+                if (abs(root.dy) > 4px || abs(root.dx) > 4px) && to != root.from { root.reordered(root.from, to); }
+            }
+        }
+        moved => {
+            if self.pressed && root.held {
+                root.dx = self.absolute-position.x + self.mouse-x - root.press-x;
+                root.dy = self.absolute-position.y + self.mouse-y - root.press-y;
+            }
+        }
+    }
+}

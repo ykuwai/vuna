@@ -64,6 +64,8 @@ mod preview;
 mod rail_peek;
 mod refocus;
 mod resize;
+#[cfg(test)]
+mod rightcol_tests;
 mod scrub;
 mod search;
 mod search_history;
