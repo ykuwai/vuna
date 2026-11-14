@@ -215,10 +215,11 @@ fn drags_on_the_boxes_and_bars() {
     crate::play_edit_tests::the_play_pages_editors_and_column();
     crate::play_feedback_tests::the_play_page_feedback();
     crate::tags_page_tests::the_tags_page_renames_and_deletes_through_its_menu();
-    crate::player_popup_tests::the_gear_menu_goes_on_a_press_outside_it();
-    crate::player_popup_tests::the_play_pages_gear_menu_goes_with_a_press_and_with_the_mini_player(
-    );
+    // Before the player's tests: the logo test checks that no timer is left running at rest.
     crate::home_ui_tests::the_logo_name_lands_on_a_spring();
     crate::home_ui_tests::the_list_headings_stay_in_view();
     crate::home_ui_tests::the_folder_list_headings_stay_in_view();
+    crate::player_popup_tests::the_gear_menu_goes_on_a_press_outside_it();
+    crate::player_popup_tests::the_play_pages_gear_menu_goes_with_a_press_and_with_the_mini_player(
+    );
 }
