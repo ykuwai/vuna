@@ -291,8 +291,10 @@ pub(crate) fn every_song_row_answers_a_click() {
         st.on_pick_row(move |i| p.borrow_mut().push(i));
         h.show().unwrap();
         rest(500);
-        let seen = sweep(h.window(), &picks, 1000.0, 60.0, 790.0);
+        // Below the lyrics panel's header: a click on the header folds the panel.
+        let seen = sweep(h.window(), &picks, 1000.0, 70.0, 790.0);
         eprintln!("wide, chip {chip}: {seen:?}");
+        assert!(!st.get_panel_closed(), "the sweep left the lyrics panel open");
         assert!(
             seen.len() >= 2,
             "rows in sight answer (chip {chip}): {seen:?}"
