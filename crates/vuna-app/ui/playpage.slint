@@ -25,6 +25,9 @@ import { SongTags } from "songtags.slint";
 import { KeyHints } from "tip.slint";
 import { MarkEdit } from "markedit.slint";
 import { ChapterOverlay } from "playchapters.slint";
+import { CaretInput } from "caretinput.slint";
+import { Theater } from "theater.slint";
+import { TabStop } from "tabstop.slint";
 
 // A tag offered as the user types: its name and how many files have it.
 export struct TagSuggest {
@@ -88,6 +91,14 @@ export global PlayState {
     in-out property <bool> tag-open;
     in-out property <string> tag-typed;
     in property <[TagSuggest]> tag-suggestions;
+    // What the suggestions answer (the field's text they were looked up for: an answer to an
+    // older keystroke is not picked by Enter), and whether one of them is the typed name itself
+    // (compared as the library compares names; Rust puts it first).
+    in property <string> tag-answered;
+    in property <bool> tag-exact;
+    // The row of the editor's list that Enter takes (the first one as the user types; Up and
+    // Down move it).
+    in-out property <int> tag-pick;
     callback tag-typed-changed(string);
     // Said when a typed name cannot be a tag.
     out property <string> tag-refused: @tr("That cannot be a tag: a name of 1 to 64 characters");
@@ -130,6 +141,20 @@ export global PlayState {
     callback stop-naming();
     in property <bool> favorite;
     in property <bool> can-edit;
+    // The file's name without its extension, and the extension with its dot ("" without one):
+    // the title's pencil renames the file in place (`TitleRename`).
+    in property <string> file-stem;
+    in property <string> file-ext;
+    in-out property <bool> renaming;
+    in-out property <string> rename-text;
+    // Why the name typed cannot be the file's (Rust says it, and the field stays open).
+    in-out property <string> rename-error;
+    // Said of a file that may not be changed.
+    out property <string> rename-read-only: @tr("This file is locked: its name cannot be changed");
+    // The pencil was clicked: the name being edited is the file on show now.
+    callback start-rename();
+    // Enter or a click outside: Rust renames the file (or says why not) and closes the field.
+    callback rename(string);
     // A song's cover, blurred and darkened, behind the artwork on the stage.
     in property <image> backdrop;
     in property <bool> has-backdrop;
@@ -554,6 +579,37 @@ export component TagEditor inherits Rectangle {
     in property <length> pill-w;
     in property <length> pill-h;
     property <int> presses: MarkEdit.press-gen;
+    // The list under the field, as in Notion: with something typed, its first row is picked
+    // (Enter takes it). That is the tag of the typed name when there is one, else the row that
+    // makes the typed name a new tag. Suggestions that answer an older keystroke are shown but
+    // never picked: Enter then takes what is typed.
+    property <bool> typing: PlayState.tag-typed != "";
+    property <bool> fresh: PlayState.tag-answered == PlayState.tag-typed;
+    property <bool> offer-new: root.typing && !(root.fresh && PlayState.tag-exact);
+    property <int> first-tag: root.offer-new ? 1 : 0;
+    property <int> rows: root.first-tag + PlayState.tag-suggestions.length;
+    property <int> pick: root.typing ? clamp(PlayState.tag-pick, 0, max(0, root.rows - 1)) : -1;
+    changed typing => {
+        PlayState.tag-pick = 0;
+    }
+    function added() {
+        PlayState.tag-typed = "";
+        PlayState.tag-pick = 0;
+        PlayState.tag-typed-changed("");
+    }
+    // Enter: the row picked, or what is typed.
+    function take() {
+        if !root.typing {
+            return;
+        }
+        let at = root.pick - root.first-tag;
+        if root.fresh && at >= 0 && at < PlayState.tag-suggestions.length {
+            PlayState.add-tag(PlayState.tag-suggestions[at].name);
+        } else {
+            PlayState.add-tag(PlayState.tag-typed);
+        }
+        root.added();
+    }
     border-radius: Theme.radius-control;
     border-width: 1px;
     border-color: Theme.divider;
@@ -568,6 +624,7 @@ export component TagEditor inherits Rectangle {
             PlayState.add-tag(PlayState.tag-typed);
         }
         PlayState.tag-typed = "";
+        PlayState.tag-pick = 0;
         PlayState.tag-typed-changed("");
         PlayState.tag-open = false;
         if focused {
@@ -628,10 +685,14 @@ export component TagEditor inherits Rectangle {
         HorizontalLayout {
             spacing: 8px;
             height: 32px;
+            // A quiet field: the page's ground with a thin line, the accent only around it while
+            // it has the keyboard.
             Rectangle {
                 horizontal-stretch: 1;
                 border-radius: Theme.radius-small;
-                background: Theme.well;
+                background: Theme.field;
+                border-width: tag-input.has-focus ? 1.5px : 1px;
+                border-color: tag-input.has-focus ? Theme.accent-ink : Theme.outline;
                 tag-input := TextInput {
                     x: 10px;
                     width: parent.width - 20px;
@@ -645,24 +706,35 @@ export component TagEditor inherits Rectangle {
                         self.focus();
                     }
                     edited => {
+                        PlayState.tag-pick = 0;
                         PlayState.tag-typed-changed(self.text);
                     }
                     accepted => {
-                        if self.text != "" {
-                            PlayState.add-tag(self.text);
-                            PlayState.tag-typed = "";
-                            PlayState.tag-typed-changed("");
-                        }
+                        root.take();
                     }
                     key-pressed(e) => {
                         if e.text == Key.Escape {
                             root.finish();
                             return accept;
                         }
+                        // Up and Down move the pick (not while an input method is composing:
+                        // its keys are its own; nor while the list answers an older keystroke:
+                        // Enter takes what is typed then, and the pick stays on its row).
+                        if self.preedit-text == "" && root.typing && root.fresh && root.rows > 0 {
+                            if e.text == Key.DownArrow {
+                                PlayState.tag-pick = min(root.pick + 1, root.rows - 1);
+                                return accept;
+                            }
+                            if e.text == Key.UpArrow {
+                                PlayState.tag-pick = max(root.pick - 1, 0);
+                                return accept;
+                            }
+                        }
                         reject
                     }
                 }
-                if PlayState.tag-typed == "": Text {
+                // Gone with the first letter, a letter being composed by an input method too.
+                if PlayState.tag-typed == "" && tag-input.preedit-text == "": Text {
                     x: 10px;
                     text: @tr("Type a tag and press Enter");
                     color: Theme.text-faint;
@@ -674,7 +746,7 @@ export component TagEditor inherits Rectangle {
                 horizontal-stretch: 0;
                 width: tag-done-text.preferred-width + 28px;
                 border-radius: self.height / 2;
-                background: tag-done.pressed ? Theme.accent-fill-pressed : tag-done.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
+                background: tag-done.pressed ? Theme.chip-hover : tag-done.has-hover ? Theme.chip-hover : Theme.chip;
                 tag-done := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => {
@@ -684,21 +756,62 @@ export component TagEditor inherits Rectangle {
                 tag-done-text := Text {
                     text: @tr("Done");
                     font-size: Theme.font-label;
-                    font-weight: Theme.weight-title;
-                    color: Theme.on-accent;
+                    font-weight: Theme.weight-medium;
+                    color: Theme.text;
                 }
             }
         }
-        for s in PlayState.tag-suggestions: Rectangle {
+        // With no tag of the typed name: the row that makes it one, first.
+        if root.offer-new: Rectangle {
             height: 28px;
             border-radius: Theme.radius-small;
-            background: sug-hit.has-hover ? Theme.hover-soft : transparent;
+            background: root.pick == 0 || new-hit.has-hover ? Theme.hover-soft : transparent;
+            new-hit := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                changed has-hover => {
+                    if self.has-hover {
+                        PlayState.tag-pick = 0;
+                    }
+                }
+                clicked => {
+                    PlayState.add-tag(PlayState.tag-typed);
+                    root.added();
+                }
+            }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 6px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    source: Icons.add;
+                    size: 16px;
+                    colorize: Theme.text-muted;
+                }
+                Text {
+                    text: @tr("Make “{}” a new tag", PlayState.tag-typed);
+                    font-size: Theme.font-body;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        for s[i] in PlayState.tag-suggestions: Rectangle {
+            height: 28px;
+            border-radius: Theme.radius-small;
+            background: root.pick == root.first-tag + i || sug-hit.has-hover ? Theme.hover-soft : transparent;
             sug-hit := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
+                changed has-hover => {
+                    if self.has-hover && root.typing {
+                        PlayState.tag-pick = root.first-tag + i;
+                    }
+                }
                 clicked => {
                     PlayState.add-tag(s.name);
-                    PlayState.tag-typed = "";
-                    PlayState.tag-typed-changed("");
+                    root.added();
                 }
             }
             HorizontalLayout {
@@ -719,26 +832,6 @@ export component TagEditor inherits Rectangle {
                 }
             }
         }
-        if PlayState.tag-typed != "": Rectangle {
-            height: 28px;
-            border-radius: Theme.radius-small;
-            background: new-hit.has-hover ? Theme.hover-soft : transparent;
-            new-hit := TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => {
-                    PlayState.add-tag(PlayState.tag-typed);
-                    PlayState.tag-typed = "";
-                    PlayState.tag-typed-changed("");
-                }
-            }
-            Text {
-                x: 8px;
-                text: @tr("Make “{}” a new tag", PlayState.tag-typed);
-                font-size: Theme.font-body;
-                color: Theme.accent-ink;
-                vertical-alignment: center;
-            }
-        }
     }
 }
 
@@ -752,6 +845,13 @@ component Description inherits Rectangle {
     desc := VerticalLayout {
         padding: 14px;
         spacing: 8px;
+        // What the box is: the file's description, the user's memo of it.
+        Text {
+            text: @tr("Description");
+            font-size: Theme.font-body;
+            font-weight: Theme.weight-title;
+            color: Theme.text;
+        }
         HorizontalLayout {
             spacing: 8px;
             // One text in one font, so the digits stand on the baseline with the words.
@@ -788,7 +888,7 @@ component Description inherits Rectangle {
                 width: add-row.preferred-width;
                 height: 24px;
                 border-radius: 12px;
-                background: PlayState.tag-open ? (add-hit.has-hover ? Theme.accent-fill-hover : Theme.accent-fill) : add-hit.has-hover ? Theme.well-hover : Theme.chip;
+                background: add-hit.has-hover ? Theme.chip-hover : Theme.chip;
                 add-hit := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => {
@@ -798,11 +898,13 @@ component Description inherits Rectangle {
                                 PlayState.add-tag(PlayState.tag-typed);
                             }
                             PlayState.tag-typed = "";
+                            PlayState.tag-pick = 0;
                             PlayState.tag-typed-changed("");
                             PlayState.tag-open = false;
                             KeyFocus.focus();
                         } else {
                             PlayState.tag-typed = "";
+                            PlayState.tag-pick = 0;
                             PlayState.tag-typed-changed("");
                             PlayState.tag-open = true;
                         }
@@ -816,13 +918,13 @@ component Description inherits Rectangle {
                         y: (parent.height - 14px) / 2;
                         source: PlayState.tag-open ? Icons.check : Icons.add;
                         size: 14px;
-                        colorize: PlayState.tag-open ? Theme.on-accent : Theme.text;
+                        colorize: Theme.text;
                     }
                     Text {
                         text: PlayState.tag-open ? @tr("Done") : PlayState.tags.length == 0 ? @tr("Add a tag") : @tr("Tag");
                         font-size: Theme.font-small;
                         font-weight: Theme.weight-medium;
-                        color: PlayState.tag-open ? Theme.on-accent : Theme.text;
+                        color: Theme.text;
                         vertical-alignment: center;
                     }
                 }
@@ -933,6 +1035,148 @@ component Description inherits Rectangle {
     }
 }
 
+// The file's name being changed in place of the title: the name without its extension in a
+// field, the extension after it (dimmed, it stays). Enter and a click outside rename the file
+// (Rust says why a name cannot be, and the field stays open with it); Esc gives the edit up.
+export component TitleRename inherits VerticalLayout {
+    property <int> presses: MarkEdit.press-gen;
+    spacing: 4px;
+    function finish() {
+        if !PlayState.renaming {
+            return;
+        }
+        let focused = input.has-focus;
+        PlayState.rename(PlayState.rename-text);
+        if !PlayState.renaming && focused {
+            KeyFocus.focus();
+        }
+    }
+    function cancel() {
+        PlayState.renaming = false;
+        PlayState.rename-error = "";
+        KeyFocus.focus();
+    }
+    // A click outside the field and the line under it renames. When the name was refused, the
+    // field takes the keyboard back to be corrected, and the next click outside gives the edit
+    // up (the click goes on to what it was meant for).
+    changed presses => {
+        let at = root.absolute-position;
+        if MarkEdit.press-x < at.x || MarkEdit.press-x > at.x + root.width || MarkEdit.press-y < at.y || MarkEdit.press-y > at.y + root.height {
+            if PlayState.rename-error != "" {
+                PlayState.renaming = false;
+                PlayState.rename-error = "";
+            } else {
+                root.finish();
+                // After the click has gone where it was going (it may take the keyboard).
+                root.refocus = PlayState.renaming;
+            }
+        }
+    }
+    property <bool> refocus;
+    Timer {
+        interval: 1ms;
+        running: root.refocus;
+        triggered => {
+            root.refocus = false;
+            if PlayState.renaming {
+                input.focus-input();
+            }
+        }
+    }
+    box := Rectangle {
+        height: 40px;
+        border-radius: Theme.radius-small;
+        border-width: 1.5px;
+        border-color: PlayState.rename-error != "" ? Theme.danger-text : Theme.accent-ink;
+        background: Theme.field;
+        ext := Text {
+            x: parent.width - self.width - 10px;
+            width: self.preferred-width;
+            text: PlayState.file-ext;
+            font-size: 20px;
+            font-weight: Theme.weight-title;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+        }
+        input := CaretInput {
+            x: 10px;
+            width: ext.x - 10px - (PlayState.file-ext == "" ? 0px : 2px);
+            height: parent.height;
+            text <=> PlayState.rename-text;
+            label: @tr("File name");
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: Theme.weight-title;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.text;
+            init => {
+                self.focus-input();
+                self.select-all();
+            }
+            edited => {
+                PlayState.rename-error = "";
+            }
+            accepted => {
+                root.finish();
+            }
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    root.cancel();
+                    return accept;
+                }
+                reject
+            }
+        }
+    }
+    Text {
+        text: PlayState.rename-error != "" ? PlayState.rename-error : @tr("Enter or a click outside renames the file · Esc cancels");
+        font-size: Theme.font-small;
+        color: PlayState.rename-error != "" ? Theme.danger-text : Theme.text-faint;
+        wrap: word-wrap;
+    }
+}
+
+// The title, with a faint pencil at its end that renames the file (stronger under the pointer).
+component PlayTitle inherits Rectangle {
+    height: row.preferred-height;
+    over := TouchArea {
+        clicked => {
+            KeyFocus.focus();
+        }
+    }
+    row := HorizontalLayout {
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: PlayState.title;
+            font-size: 20px;
+            font-weight: Theme.weight-title;
+            color: Theme.text;
+            wrap: word-wrap;
+            max-lines: 2;
+            overflow: elide;
+        }
+        if PlayState.file-stem != "": VerticalLayout {
+            alignment: start;
+            horizontal-stretch: 0;
+            pencil := RoundIconButton {
+                icon: Icons.edit;
+                size: 30px;
+                icon-size: 18px;
+                tint: Theme.text-muted;
+                tip: @tr("Rename the file");
+                opacity: self.hovered ? 1 : over.has-hover ? 0.7 : 0.35;
+                clicked => {
+                    PlayState.rename-text = PlayState.file-stem;
+                    PlayState.rename-error = "";
+                    PlayState.renaming = true;
+                    PlayState.start-rename();
+                }
+            }
+        }
+    }
+}
+
 // ---- the column at the right ----
 
 // A row of the chapter list: its start frame (when there is one), its name and its time. A
@@ -1018,6 +1262,26 @@ component ChapterView inherits Rectangle {
     }
 }
 
+// The chevron of a header that folds: up while what it holds is open, turned half a turn (the
+// way a clock's hands go, and back the other way) while it is folded, so the motion shows which
+// way the part goes.
+component FoldChevron inherits Rectangle {
+    in property <bool> folded;
+    in property <bool> lit;
+    width: 32px;
+    height: 32px;
+    border-radius: self.height / 2;
+    background: root.lit ? Theme.hover-strong : transparent;
+    animate background { duration: Theme.quick; }
+    Icon {
+        source: Icons.expand-less;
+        size: 22px;
+        colorize: Theme.text;
+        transform-rotation: root.folded ? 180deg : 0deg;
+        animate transform-rotation { duration: Theme.show; easing: Ease.standard; }
+    }
+}
+
 // How far a folding part of the column is open (0 folded, 1 open): a short ease-out, so the
 // parts under it slide up or down with it instead of jumping.
 component Fold inherits Rectangle {
@@ -1049,22 +1313,33 @@ component InfoPanel inherits Rectangle {
     col := VerticalLayout {
         padding-top: 4px;
         padding-bottom: 4px;
-        // The header: the title and × (folds); folded, the whole header opens it.
+        // The header: a click anywhere on it folds the panel, and opens it again.
         Rectangle {
+            x: 4px;
+            width: parent.width - 8px;
             height: 44px;
             border-radius: Theme.radius-control;
-            background: root.folded && head-hit.has-hover ? Theme.hover-soft : transparent;
+            background: head-hit.has-hover ? Theme.hover-soft : transparent;
+            animate background { duration: Theme.quick; }
             head-hit := TouchArea {
-                enabled: root.folded;
-                mouse-cursor: root.folded ? MouseCursor.pointer : MouseCursor.default;
+                mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: root.song ? @tr("About the song") : @tr("About the video");
                 clicked => {
-                    PlayState.panel-closed = false;
+                    PlayState.panel-closed = !PlayState.panel-closed;
                     KeyFocus.focus();
                 }
             }
+            // Tab comes to the header; Enter and Space fold and open it.
+            TabStop {
+                ring-radius: Theme.radius-control;
+                activated => {
+                    PlayState.panel-closed = !PlayState.panel-closed;
+                }
+            }
             HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 8px;
+                padding-left: 12px;
+                padding-right: 6px;
                 Text {
                     text: root.song ? @tr("About the song") : @tr("About the video");
                     font-size: Theme.font-section;
@@ -1075,16 +1350,10 @@ component InfoPanel inherits Rectangle {
                 Rectangle {
                     horizontal-stretch: 1;
                 }
-                RoundIconButton {
+                FoldChevron {
                     y: (parent.height - self.height) / 2;
-                    icon: root.folded ? Icons.expand-more : Icons.close;
-                    size: 36px;
-                    tint: Theme.text;
-                    tip: root.folded ? @tr("Show") : @tr("Close");
-                    clicked => {
-                        PlayState.panel-closed = !PlayState.panel-closed;
-                        KeyFocus.focus();
-                    }
+                    folded: root.folded;
+                    lit: head-hit.has-hover;
                 }
             }
         }
@@ -1164,35 +1433,55 @@ component UpNextCard inherits Rectangle {
     border-radius: Theme.radius-panel;
     height: card.preferred-height;
     card := VerticalLayout {
-        padding: 12px;
-        padding-left: 16px;
-        HorizontalLayout {
-            VerticalLayout {
-                spacing: 2px;
-                Text {
-                    text: root.photo ? @tr("Shown next") : @tr("Up next");
-                    font-size: Theme.font-lead;
-                    font-weight: Theme.weight-title;
-                    color: Theme.text;
-                }
-                Text {
-                    text: PlayState.source;
-                    font-size: Theme.font-small;
-                    color: Theme.text-muted;
-                    overflow: elide;
-                }
-            }
-            Rectangle {
-                horizontal-stretch: 1;
-            }
-            RoundIconButton {
-                icon: PlayState.upnext-folded ? Icons.expand-more : Icons.expand-less;
-                size: 32px;
-                tint: Theme.text;
-                tip: PlayState.upnext-folded ? @tr("Show") : @tr("Hide");
+        padding: 4px;
+        // The header: a click anywhere on it folds what comes next, and opens it again.
+        Rectangle {
+            height: head-row.preferred-height;
+            border-radius: Theme.radius-control;
+            background: head-hit.has-hover ? Theme.hover-soft : transparent;
+            animate background { duration: Theme.quick; }
+            head-hit := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: root.photo ? @tr("Shown next") : @tr("Up next");
                 clicked => {
                     PlayState.upnext-folded = !PlayState.upnext-folded;
                     KeyFocus.focus();
+                }
+            }
+            // Tab comes to the header; Enter and Space fold and open it.
+            TabStop {
+                ring-radius: Theme.radius-control;
+                activated => {
+                    PlayState.upnext-folded = !PlayState.upnext-folded;
+                }
+            }
+            head-row := HorizontalLayout {
+                padding: 8px;
+                padding-left: 12px;
+                padding-right: 6px;
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: root.photo ? @tr("Shown next") : @tr("Up next");
+                        font-size: Theme.font-lead;
+                        font-weight: Theme.weight-title;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: PlayState.source;
+                        font-size: Theme.font-small;
+                        color: Theme.text-muted;
+                        overflow: elide;
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                FoldChevron {
+                    y: (parent.height - self.height) / 2;
+                    folded: PlayState.upnext-folded;
+                    lit: head-hit.has-hover;
                 }
             }
         }
@@ -1203,7 +1492,10 @@ component UpNextCard inherits Rectangle {
             body := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
-                padding-top: 10px;
+                padding-top: 6px;
+                padding-left: 12px;
+                padding-right: 8px;
+                padding-bottom: 8px;
                 spacing: 10px;
                 if PlayState.has-next-item: Rectangle {
                     height: next-row.preferred-height;
@@ -1486,9 +1778,17 @@ export component PlayPage inherits Rectangle {
     callback menu(length, length);
     property <bool> song: PlayState.page == 2;
     property <bool> narrow: root.width < 1000px;
+    // Theater mode (T): the column is put away and the player takes the page's width. A narrow
+    // page has its column under the player already, and stays as it is.
+    property <bool> theater: Theater.on && !root.narrow;
+    changed narrow => {
+        Theater.available = !root.narrow;
+    }
     property <length> pad: 24px;
     property <length> rw: 384px;
-    property <length> lw: root.narrow ? root.width - 2 * root.pad : root.width - 3 * root.pad - root.rw;
+    property <length> lw: root.narrow || root.theater ? root.width - 2 * root.pad : root.width - 3 * root.pad - root.rw;
+    // Room under the last part of the page, so it does not stop at the window's edge.
+    property <length> tail: max(root.pad, root.height / 3);
     // The player is 16:9, and never taller than the window leaves room for (the title shows).
     property <length> stage-h: max(160px, min(root.lw * 9 / 16, root.height - 150px));
     // The list: the viewer's rows (built in a window around what is in sight) or the songs.
@@ -1509,6 +1809,7 @@ export component PlayPage inherits Rectangle {
         PlayState.rows-moved(root.first, root.end);
     }
     init => {
+        Theater.available = !root.narrow;
         PlayState.rows-moved(root.first, root.end);
     }
     property <int> opened: PlayState.opened;
@@ -1534,7 +1835,7 @@ export component PlayPage inherits Rectangle {
         visible: !root.fullscreen;
         width: root.width;
         height: root.height;
-        content-height: max(root.height, root.narrow ? side.y + side.height + root.pad : left.y + left.height + root.pad);
+        content-height: max(root.height, (root.narrow ? side.y + side.height : left.y + left.height) + root.tail);
         left := VerticalLayout {
             x: root.pad;
             y: 16px;
@@ -1548,15 +1849,8 @@ export component PlayPage inherits Rectangle {
             VerticalLayout {
                 spacing: 4px;
                 padding-top: 2px;
-                Text {
-                    text: PlayState.title;
-                    font-size: 20px;
-                    font-weight: Theme.weight-title;
-                    color: Theme.text;
-                    wrap: word-wrap;
-                    max-lines: 2;
-                    overflow: elide;
-                }
+                if !PlayState.renaming: PlayTitle { }
+                if PlayState.renaming: TitleRename { }
                 if PlayState.subtitle != "": Text {
                     text: PlayState.subtitle;
                     font-size: Theme.font-lead;
@@ -1634,6 +1928,7 @@ export component PlayPage inherits Rectangle {
         // where the page's top is) and scrolls by itself; under the player it is as tall as what
         // it holds, so it has nothing to scroll and the wheel goes on to the page.
         side := Flickable {
+            visible: !root.theater;
             x: root.narrow ? root.pad : 2 * root.pad + root.lw;
             y: root.narrow ? left.y + left.height + 24px : -flick.content-y;
             width: root.narrow ? root.lw : root.rw + root.pad;

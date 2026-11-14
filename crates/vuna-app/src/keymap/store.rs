@@ -161,7 +161,7 @@ impl Keymap {
     /// does without it until the user gives it one.
     fn keep_users_keys_from_new_actions(&mut self) {
         let mac = self.mac;
-        for new in [Action::MiniPlayer] {
+        for new in [Action::MiniPlayer, Action::Theater] {
             if self.overrides.contains_key(new.as_str()) {
                 continue;
             }

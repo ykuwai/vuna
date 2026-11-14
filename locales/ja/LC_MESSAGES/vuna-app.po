@@ -7761,10 +7761,6 @@ msgid "Chapters"
 msgstr "チャプター"
 
 msgctxt "InfoPanel"
-msgid "Close"
-msgstr "閉じる"
-
-msgctxt "InfoPanel"
 msgid "Lyrics"
 msgstr "歌詞"
 
@@ -7865,10 +7861,6 @@ msgid "Autoplay"
 msgstr "自動再生"
 
 msgctxt "UpNextCard"
-msgid "Hide"
-msgstr "隠す"
-
-msgctxt "UpNextCard"
 msgid "Repeat"
 msgstr "リピート"
 
@@ -7879,10 +7871,6 @@ msgstr "すべてリピート"
 msgctxt "UpNextCard"
 msgid "Repeat one"
 msgstr "1 曲リピート"
-
-msgctxt "UpNextCard"
-msgid "Show"
-msgstr "表示"
 
 msgctxt "UpNextCard"
 msgid "Shown next"
@@ -8337,10 +8325,6 @@ msgctxt "Description"
 msgid "Done"
 msgstr "完了"
 
-msgctxt "InfoPanel"
-msgid "Show"
-msgstr "表示"
-
 msgctxt "MemoEditor"
 msgid "Done"
 msgstr "完了"
@@ -8368,7 +8352,7 @@ msgstr "完了"
 
 msgctxt "TagEditor"
 msgid "Make “{}” a new tag"
-msgstr "「{}」を新しいタグにする"
+msgstr "新しいタグにする「{}」"
 
 msgctxt "TagEditor"
 msgid "Remove the tag"
@@ -8612,3 +8596,43 @@ msgstr "ここにチャプターを追加"
 msgctxt "SettingsMenu"
 msgid "Make the subtitles again"
 msgstr "字幕を作り直す"
+
+msgctxt "ControlBar"
+msgid "Default view"
+msgstr "デフォルト表示"
+
+msgctxt "ControlBar"
+msgid "Theater mode"
+msgstr "シアターモード"
+
+msgctxt "Description"
+msgid "Description"
+msgstr "概要"
+
+msgctxt "PhotoView"
+msgid "Default view"
+msgstr "デフォルト表示"
+
+msgctxt "PhotoView"
+msgid "Theater mode"
+msgstr "シアターモード"
+
+msgctxt "PlayState"
+msgid "This file is locked: its name cannot be changed"
+msgstr "このファイルはロックされているため、名前を変更できません"
+
+msgctxt "PlayTitle"
+msgid "Rename the file"
+msgstr "ファイル名を変更"
+
+msgctxt "ShortcutState"
+msgid "Theater mode (play page)"
+msgstr "シアターモード（再生ページ）"
+
+msgctxt "TitleRename"
+msgid "Enter or a click outside renames the file · Esc cancels"
+msgstr "Enter か枠の外のクリックで名前を変更 · Esc で取り消し"
+
+msgctxt "TitleRename"
+msgid "File name"
+msgstr "ファイル名"

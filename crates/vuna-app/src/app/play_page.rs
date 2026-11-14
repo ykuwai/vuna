@@ -16,6 +16,7 @@
 //! for later: the chapter rows' start frames (`ChapterThumbs::for_play_page`), the tag popover
 //! and the tag page.
 
+use super::rename::RenameError;
 use super::*;
 use crate::PlayState;
 use crate::browse::Layer;
@@ -91,6 +92,8 @@ pub(crate) struct PlayPage {
     start_paused: Option<PathBuf>,
     /// The tag suggestions asked last, and what a worker found (for which ask).
     tag_asked: u64,
+    /// The file whose name the title's field is changing (taken when the pencil was clicked).
+    renaming: Option<PathBuf>,
     tag_inbox: Arc<std::sync::Mutex<Option<TagAnswer>>>,
     /// Lists made on a worker, waiting for the next sync.
     inbox: Arc<std::sync::Mutex<Option<Delivered>>>,
@@ -170,8 +173,80 @@ fn read_exif(path: &Path) -> PhotoExif {
         .unwrap_or_default()
 }
 
-/// The tag suggestions a worker found: the ask they answer, and each tag with its count.
-type TagAnswer = (u64, Vec<(String, usize)>);
+/// The tag suggestions a worker found: the ask they answer, the field's text they were looked up
+/// for, each tag with its count, and whether the first is the typed name itself.
+type TagAnswer = (u64, String, Vec<(String, usize)>, bool);
+
+/// The tag of the typed name (compared as the library compares names) goes first, as the row
+/// Enter takes. Whether there is one.
+fn exact_first(typed: &str, rows: &mut [(String, usize)]) -> bool {
+    let Some(key) = vuna_library::tag_key(typed) else {
+        return false;
+    };
+    match rows
+        .iter()
+        .position(|(name, _)| vuna_library::tag_key(name).as_deref() == Some(key.as_str()))
+    {
+        Some(at) => {
+            rows[..=at].rotate_right(1);
+            true
+        }
+        None => false,
+    }
+}
+
+/// What makes a name typed on the play page no name for the file, before the system is asked: an
+/// empty one, and `/` or `:` (a path; a colon is a slash to the Finder and cannot be on Windows).
+fn play_name_problem(typed: &str) -> Option<RenameError> {
+    let typed = typed.trim();
+    // A leading dot hides the file in the Finder and in vuna's lists.
+    (typed.is_empty() || typed.starts_with('.') || typed.contains(['/', ':']))
+        .then_some(RenameError::Invalid)
+}
+
+/// The file is locked against changes (the Finder's Locked, `uchg`; or the system's `schg`): its
+/// name cannot be changed. A file without write permission can be renamed, as in the Finder.
+fn locked(meta: &std::fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const UF_IMMUTABLE: u32 = 0x2;
+        const SF_IMMUTABLE: u32 = 0x2_0000;
+        meta.st_flags() & (UF_IMMUTABLE | SF_IMMUTABLE) != 0
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// The name typed is the one the file has (as typed back with an input method, composed
+/// otherwise; spaces at its ends count, so "Clip " left as it was stays "Clip ").
+fn unchanged_name(typed: &str, stem: &str) -> bool {
+    super::rename::same_text(typed, stem)
+}
+
+/// The file's name without its extension, and the extension with its dot ("" without one), as
+/// the title's rename field shows them.
+fn stem_and_ext(path: &Path) -> (String, String) {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (stem, ext)
+}
+
+/// `path` follows a rename of `old` to `new`.
+fn follow(path: &mut PathBuf, old: &Path, new: &Path) {
+    if path == old {
+        *path = new.to_path_buf();
+    }
+}
 
 /// What the chapter rows were made of.
 #[derive(Clone, PartialEq)]
@@ -1541,6 +1616,153 @@ impl App {
         }
     }
 
+    /// The title's pencil was clicked: the field renames the file on show now.
+    pub fn play_rename_started(&mut self) {
+        self.play.renaming = self.play_item_path();
+        if self.play.renaming.is_none() {
+            self.ui().global::<PlayState>().set_renaming(false);
+        }
+    }
+
+    /// Enter in the title's field, or a click outside it: the file on the page gets the name
+    /// typed (its extension stays). It goes on playing as it was, and what is attached to it
+    /// (its place, favorite, memo, tags, playlists) goes with it. A name that cannot be stays in
+    /// the field with the reason under it.
+    pub fn play_rename(&mut self, typed: &str) {
+        let ui = self.ui();
+        let st = ui.global::<PlayState>();
+        let Some(path) = self
+            .play
+            .renaming
+            .clone()
+            .filter(|p| self.play_item_path().as_ref() == Some(p))
+        else {
+            self.play.renaming = None;
+            st.set_renaming(false);
+            return;
+        };
+        match self.rename_checked(&path, typed) {
+            Ok(_) => {
+                self.play.renaming = None;
+                st.set_renaming(false);
+                st.set_rename_error("".into());
+            }
+            Err(message) => st.set_rename_error(message.into()),
+        }
+    }
+
+    /// Renames the file at `path` to `typed` (a name without its extension) as the play page
+    /// does: nothing for the name it has, the play page's rules first (no `/` or `:`, not a
+    /// read-only file), then [`App::rename_file`]. The reason in the user's words when it can't.
+    pub(super) fn rename_checked(&mut self, path: &Path, typed: &str) -> Result<PathBuf, String> {
+        if unchanged_name(typed, &stem_and_ext(path).0) {
+            return Ok(path.to_path_buf());
+        }
+        if let Some(e) = play_name_problem(typed) {
+            return Err(self.rename_error_text(&e));
+        }
+        match std::fs::metadata(path) {
+            Err(_) => return Err(self.rename_error_text(&RenameError::Missing)),
+            Ok(m) if locked(&m) => {
+                let ui = self.ui();
+                return Err(ui.global::<PlayState>().get_rename_read_only().into());
+            }
+            Ok(_) => {}
+        }
+        self.rename_file(path, typed)
+            .map_err(|e| self.rename_error_text(&e))
+    }
+
+    /// The play page's theater mode (T): the column put away, the player across the page. Kept
+    /// in the settings for every window. False (nothing done) without a play page in front.
+    pub fn toggle_theater(&mut self) -> bool {
+        // A narrow page has its column under the player already: the mode would change nothing.
+        if !self.play_page_shown() || !self.ui().global::<crate::Theater>().get_available() {
+            return false;
+        }
+        let on = !self.prefs.borrow().theater;
+        crate::prefs::update(&self.prefs, |p| p.theater = on);
+        crate::windows::each_ui(|ui| ui.global::<crate::Theater>().set_on(on));
+        // The window this runs for may not be listed yet (a test, a window being made).
+        self.ui().global::<crate::Theater>().set_on(on);
+        true
+    }
+
+    /// A file was renamed (or moved) in vuna: what the play page keeps of it, and the layers of
+    /// the browse tabs' histories, follow it; the video or the song playing goes on as it was
+    /// (the open file is the same file).
+    pub(super) fn play_page_renamed(&mut self, old: &Path, new: &Path) {
+        for tab in &mut self.browse {
+            tab.file_renamed(old, new);
+        }
+        let p = &mut self.play;
+        for (_, path, _) in &mut p.left_at {
+            follow(path, old, new);
+        }
+        for path in [
+            p.next_start.as_mut().map(|(path, _)| path),
+            p.start_paused.as_mut(),
+            p.memo_target.as_mut(),
+            p.reopened.as_mut().map(|(_, path)| path),
+            p.renaming.as_mut(),
+            p.backdrop.as_mut().map(|(path, _)| path),
+            p.memo_markers.as_mut().map(|(path, _)| path),
+            p.notes.as_mut().map(|(path, ..)| path),
+            p.notes_shown.as_mut().map(|(path, ..)| path),
+            p.facts.as_mut().map(|(path, ..)| path),
+            p.exif.as_mut().map(|(path, _)| path),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            follow(path, old, new);
+        }
+        // A photo's facts being read under the old name are asked again under the new one (the
+        // answer for the old name is not taken).
+        if p.exif_asked.as_deref() == Some(old) {
+            p.exif_asked = None;
+        }
+        if let Some((path, _)) = p.exif_inbox.locked().as_mut() {
+            follow(path, old, new);
+        }
+        if let Some(parked) = p.parked.as_mut() {
+            follow(&mut parked.path, old, new);
+            if parked.list.iter().any(|q| q == old) {
+                for q in Arc::make_mut(&mut parked.list).iter_mut() {
+                    follow(q, old, new);
+                }
+            }
+        }
+        if let Some(base) = p.base.as_mut()
+            && base.iter().any(|q| q == old)
+        {
+            for q in Arc::make_mut(base).iter_mut() {
+                follow(q, old, new);
+            }
+        }
+        if let Some((songs, _)) = p.song_base.as_mut() {
+            for q in songs.iter_mut() {
+                follow(q, old, new);
+            }
+        }
+        // The music player's file: mpv has it open, and goes on with it (`mpv_path` stays the
+        // name mpv opened it by, as a tab's does).
+        if let Some(tab) = self.music.tab.as_mut() {
+            tab.mpv_file_renamed(old, new);
+            if let Some(path) = tab.path.as_mut() {
+                follow(path, old, new);
+            }
+        }
+        // A song without a title of its own is named after its file in Up next.
+        if let Some(info) = self.music.info.get_mut(new)
+            && info.title == crate::folder::stem_title(old)
+        {
+            info.title = crate::folder::stem_title(new);
+            self.music.changed();
+        }
+        self.overlay_video_renamed(old, new);
+    }
+
     /// The library kind of a file, for writing its memo or its tags.
     fn stored_kind(path: &Path) -> Option<vuna_library::StoredKind> {
         use crate::folder::MediaKind as K;
@@ -1572,33 +1794,46 @@ impl App {
                     .collect()
             })
             .unwrap_or_default();
+        let answers = typed.to_owned();
         let typed = typed.trim().to_owned();
         // One query per keystroke, on a worker; only the answer to the newest one is shown.
         let asked = self.play.tag_asked.wrapping_add(1);
         self.play.tag_asked = asked;
         let (inbox, weak) = (self.play.tag_inbox.clone(), self.ui.clone());
         crate::spawn::named("vuna-tag-suggest", move || {
-            let rows: Vec<(String, usize)> = lib
+            let mut rows: Vec<(String, usize)> = lib
                 .tag_suggestions(&typed, 12)
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|t| vuna_library::tag_key(&t.name).is_none_or(|k| !has.contains(&k)))
-                .take(6)
                 .map(|t| (t.name, t.count))
                 .collect();
-            *inbox.locked() = Some((asked, rows));
+            // The tag of the typed name, wherever it ranks (and not one the file has).
+            if let Some(tag) = lib.tag_named(&typed).ok().flatten()
+                && tag.count > 0
+                && vuna_library::tag_key(&tag.name).is_none_or(|k| !has.contains(&k))
+                && !rows.iter().any(|(n, _)| *n == tag.name)
+            {
+                rows.push((tag.name, tag.count));
+            }
+            let exact = exact_first(&typed, &mut rows);
+            rows.truncate(6);
+            *inbox.locked() = Some((asked, answers, rows, exact));
             super::notify::tick(&weak);
         });
     }
 
     /// The suggestions a worker found, when they answer the newest keystroke.
     fn take_tag_suggestions(&mut self, st: &PlayState<'_>) {
-        let Some((asked, rows)) = self.play.tag_inbox.locked().take() else {
+        let Some((asked, answers, rows, exact)) = self.play.tag_inbox.locked().take() else {
             return;
         };
         if asked != self.play.tag_asked {
             return;
         }
+        st.set_tag_answered(answers.into());
+        st.set_tag_exact(exact);
+        st.set_tag_pick(0);
         let rows: Vec<crate::TagSuggest> = rows
             .into_iter()
             .map(|(name, count)| crate::TagSuggest {
@@ -1891,6 +2126,17 @@ impl App {
             Front::Viewer => self.publish_viewer_page(&st),
             Front::Song(_) => self.publish_song_page(&st),
             Front::None => {}
+        }
+        // The title's pencil: the file's own name. An edit of another file (the page moved on)
+        // is given up.
+        let item = self.play_item_path();
+        let (stem, ext) = item.as_deref().map(stem_and_ext).unwrap_or_default();
+        set_str(st.get_file_stem(), &stem, |v| st.set_file_stem(v));
+        set_str(st.get_file_ext(), &ext, |v| st.set_file_ext(v));
+        if st.get_renaming() && (item.is_none() || self.play.renaming != item) {
+            self.play.renaming = None;
+            st.set_renaming(false);
+            st.set_rename_error("".into());
         }
         self.publish_mini(&st);
     }
@@ -2334,6 +2580,60 @@ impl App {
                 self.mini_close();
             }
             "pip" | "fullscreen" | "photo_fit" | "photo_fill" => return self.mcp_view(op),
+            "theater" => {
+                if !self.play_page_shown() {
+                    return Err("no play page is in front".into());
+                }
+                if !self.toggle_theater() {
+                    return Err(
+                        "the window is too narrow for theater mode: the column is under the \
+                         player already"
+                            .into(),
+                    );
+                }
+                self.sync();
+                return Ok(serde_json::json!({
+                    "ok": true,
+                    "theater": self.prefs.borrow().theater,
+                }));
+            }
+            "rename" => {
+                let path = args
+                    .get("path")
+                    .and_then(|p| p.as_str())
+                    .map(PathBuf::from)
+                    .ok_or("path is missing")?;
+                if !path.is_absolute() {
+                    return Err(format!("path must be absolute: {}", path.display()));
+                }
+                // As the play page, the tabs and the lists know it: the page's own spelling, or
+                // the file's real path (as `open` gives them).
+                let path = if self.play_item_path().as_deref() == Some(path.as_path()) {
+                    path
+                } else {
+                    canonical(&path)
+                };
+                let name = args
+                    .get("name")
+                    .and_then(|n| n.as_str())
+                    .ok_or("name is missing")?;
+                if !path.is_file() {
+                    return Err(format!("file not found: {}", path.display()));
+                }
+                if crate::folder::MediaKind::of(&path).is_none() {
+                    return Err(format!(
+                        "not a video, a photo or a song: {}",
+                        path.display()
+                    ));
+                }
+                let new = self.rename_checked(&path, name)?;
+                self.sync();
+                return Ok(serde_json::json!({
+                    "ok": true,
+                    "path": new.to_string_lossy(),
+                    "play_page": self.play_page_status().map(|s| serde_json::to_value(s).unwrap_or_default()),
+                }));
+            }
             _ => return Err(format!("unknown operation {op}")),
         }
         self.sync();
@@ -2382,6 +2682,13 @@ pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
     st.on_name_chapter(move |name| {
         if let Ok(mut app) = a.try_borrow_mut() {
             app.play_name_chapter(&name);
+        }
+    });
+    st.on_start_rename(with(App::play_rename_started));
+    let a = app.clone();
+    st.on_rename(move |text| {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.play_rename(&text);
         }
     });
     let a = app.clone();
@@ -2473,4 +2780,74 @@ pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
             app.open_menu(crate::app::MenuKind::Photo, 0, 0, x, y);
         }
     });
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+
+    #[test]
+    fn the_play_page_refuses_empty_names_slashes_and_colons() {
+        for bad in ["", "   ", "a/b", "a:b", "12:30 Summit"] {
+            assert!(
+                matches!(play_name_problem(bad), Some(RenameError::Invalid)),
+                "{bad:?}"
+            );
+        }
+        for good in ["Summit", "旅行 1日目", "a.b", "Ep.1 Pilot"] {
+            assert!(play_name_problem(good).is_none(), "{good:?}");
+        }
+    }
+
+    #[test]
+    fn a_leading_dot_is_refused_and_an_untouched_name_is_no_rename() {
+        assert!(play_name_problem(".hidden").is_some());
+        assert!(play_name_problem("  .hidden").is_some());
+        assert!(play_name_problem("a.b").is_none());
+        // Opened and left as it was: nothing to rename, spaces at the ends included.
+        assert!(unchanged_name("Clip ", "Clip "));
+        assert!(!unchanged_name("Clip", "Clip "));
+        // Typed back with an input method (composed), the file's name kept decomposed.
+        assert!(unchanged_name("\u{304c}", "\u{304b}\u{3099}"));
+        assert!(!unchanged_name("clip", "Clip"));
+    }
+
+    #[test]
+    fn a_plain_file_is_not_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.mp4");
+        std::fs::write(&file, b"x").unwrap();
+        // No write permission is no lock: the Finder renames such a file too.
+        let mut perms = std::fs::metadata(&file).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&file, perms).unwrap();
+        assert!(!locked(&std::fs::metadata(&file).unwrap()));
+    }
+
+    #[test]
+    fn the_field_shows_the_name_and_the_extension_apart() {
+        let (stem, ext) = stem_and_ext(Path::new("/v/Ep.1 Pilot.mp4"));
+        assert_eq!((stem.as_str(), ext.as_str()), ("Ep.1 Pilot", ".mp4"));
+        let (stem, ext) = stem_and_ext(Path::new("/v/noext"));
+        assert_eq!((stem.as_str(), ext.as_str()), ("noext", ""));
+    }
+
+    #[test]
+    fn the_tag_of_the_typed_name_comes_first() {
+        let mut rows = vec![
+            ("Summer trip".to_owned(), 9),
+            ("trips".to_owned(), 4),
+            ("Trip".to_owned(), 2),
+        ];
+        assert!(exact_first("trip", &mut rows));
+        let names: Vec<&str> = rows.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["Trip", "Summer trip", "trips"]);
+        // Full-width letters fold as the library folds them.
+        let mut rows = vec![("ab".to_owned(), 1), ("ABC".to_owned(), 1)];
+        assert!(exact_first("ＡＢＣ", &mut rows));
+        assert_eq!(rows[0].0, "ABC");
+        let mut rows = vec![("trips".to_owned(), 4)];
+        assert!(!exact_first("trip", &mut rows));
+        assert!(!exact_first("", &mut rows));
+    }
 }

@@ -82,6 +82,7 @@ named_enum! {
         Fullscreen = "fullscreen",
         PipToggle = "pip-toggle",
         MiniPlayer = "mini-player",
+        Theater = "theater",
         CastToggle = "cast-toggle",
         ZoomIn = "zoom-in",
         ZoomOut = "zoom-out",
@@ -366,7 +367,7 @@ impl Action {
             | A::EditPreview
             | A::EditPlayOriginal => Scope::Edit,
             A::Fullscreen => Scope::Viewer,
-            A::MiniPlayer => Scope::Play,
+            A::MiniPlayer | A::Theater => Scope::Play,
             A::PhotoNext | A::PhotoPrev | A::PhotoFirst | A::PhotoLast => Scope::Sequence,
             A::PhotoZoomIn
             | A::PhotoZoomOut
@@ -462,6 +463,7 @@ impl Action {
             A::Fullscreen
             | A::PipToggle
             | A::MiniPlayer
+            | A::Theater
             | A::CastToggle
             | A::ZoomIn
             | A::ZoomOut
@@ -666,6 +668,7 @@ impl Action {
             A::Fullscreen => &["F"],
             A::PipToggle => &["Mod+Shift+P"],
             A::MiniPlayer => &["I"],
+            A::Theater => &["T"],
             A::ZoomIn => &["Mod+Plus", "Mod+Equal"],
             A::ZoomOut => &["Mod+Minus", "Mod+Underscore"],
             A::ZoomReset => &["Mod+0"],

@@ -10,6 +10,7 @@ import { Features } from "features.slint";
 import { TransportPill } from "transport.slint";
 import { PipState } from "pip.slint";
 import { CastState } from "cast.slint";
+import { Theater } from "theater.slint";
 import { TabStop, TabState } from "tabstop.slint";
 import { SpeechState } from "speech.slint";
 
@@ -146,7 +147,9 @@ export component ControlBar inherits Rectangle {
     property <length> gap: Theme.gap-m;
     property <bool> time-shown: !root.compact || root.width >= 300px;
     property <length> time-w: root.time-shown ? time-measure.preferred-width + 32px : 0px;
-    property <length> right-core: root.compact ? 0px : (root.audio ? 56px : 104px) + (root.slideshow-running ? 48px : 0px);
+    // The play page's theater mode (T): beside full screen, while the page has a column to put away.
+    property <bool> theater-shown: root.on-page && Theater.available && !root.fullscreen && !root.compact && !root.editing;
+    property <length> right-core: root.compact ? 0px : (root.audio ? 56px : 104px) + (root.slideshow-running ? 48px : 0px) + (root.theater-shown ? 48px : 0px);
     property <length> core: transport.preferred-width + 48px + root.time-w + root.right-core + (root.compact ? 2 : 4) * root.gap;
     // A video without subtitles still has the subtitles button where they can be made from
     // its speech: the button makes them (as the gear menu's "Make subtitles" does).
@@ -575,6 +578,17 @@ export component ControlBar inherits Rectangle {
                         key: KeyHints.pip;
                         clicked => {
                             PipState.toggle();
+                        }
+                    }
+                    if root.theater-shown: IconButton {
+                        button-height: root.plate-height;
+                        focusable: true;
+                        button-width: 48px;
+                        icon: Theater.on ? Icons.theater-exit : Icons.theater;
+                        label: Theater.on ? @tr("Default view") : @tr("Theater mode");
+                        key: KeyHints.theater;
+                        clicked => {
+                            Theater.toggle();
                         }
                     }
                     IconButton {

@@ -539,6 +539,9 @@ fn perform(app: &mut App, action: Action) {
         A::MiniPlayer => {
             app.toggle_mini_player();
         }
+        A::Theater => {
+            app.toggle_theater();
+        }
         A::CastToggle => app.toggle_cast(),
         A::SubtitlesToggle => app.toggle_subtitles_with_bezel(),
         A::BookmarkAdd => app.favorite_scene_with_bezel(),

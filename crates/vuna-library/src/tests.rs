@@ -443,6 +443,51 @@ fn folder_order_is_kept_per_folder_in_the_given_order() {
 }
 
 #[test]
+fn a_renamed_file_keeps_everything_attached_to_it() {
+    // The play page's rename: the place, the favorite, the memo, the tags and the playlists are
+    // the media's (its fingerprint); only the path rows move, and the new path finds them all.
+    let (_dir, lib) = open_temp();
+    let media = id(7);
+    let (old, new) = (Path::new("/v/ep1.mp4"), Path::new("/v/Summit.mp4"));
+    lib.record_open(&media, old, "ep1", Some(600.0)).unwrap();
+    lib.save_position(&media, 123.5, Some(600.0), false)
+        .unwrap();
+    lib.set_favorite(&media, true).unwrap();
+    lib.set_memo(StoredKind::Video, &media, old, "1:12 Summit")
+        .unwrap();
+    lib.add_tag(StoredKind::Video, &media, old, "trip").unwrap();
+    let list = lib.create_playlist("Mountains").unwrap();
+    lib.add_to_playlist(list, &media).unwrap();
+
+    lib.rename_path(old, new).unwrap();
+
+    assert_eq!(lib.media_at(new).unwrap(), Some(media.clone()));
+    assert_eq!(lib.media_at(old).unwrap(), None);
+    assert_eq!(lib.playback(&media).unwrap().unwrap().position, 123.5);
+    assert!(lib.is_favorite(&media).unwrap());
+    assert_eq!(lib.memo(&media).unwrap().unwrap().text, "1:12 Summit");
+    let tags: Vec<String> = lib
+        .tags_of(&media)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    assert_eq!(tags, ["trip"]);
+    let items = lib.playlist_items(list).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path, new);
+    // Watched on after the rename: the history is written under the new name (the player's
+    // `Tab::state_file`), which stays the one the library lists.
+    lib.record_open(&media, new, "ep1", Some(600.0)).unwrap();
+    assert_eq!(lib.playlist_items(list).unwrap()[0].path, new);
+    assert_eq!(lib.media_at(old).unwrap(), None);
+    let tag = lib.tag_named("trip").unwrap().unwrap();
+    let tagged = lib.files_with_tag(tag.id, StoredKinds::ALL, 10, 0).unwrap();
+    assert_eq!(tagged.len(), 1);
+    assert_eq!(tagged[0].known.path, new);
+}
+
+#[test]
 fn renaming_a_file_keeps_its_place_in_the_folder_order() {
     let (_dir, lib) = open_temp();
     let v = Path::new("/v");

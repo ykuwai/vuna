@@ -57,6 +57,7 @@ Settings, under AI assistant; ask them to turn it on.
 | The user's memo of a file (2+ lines starting `0:00 Title` become its chapters) | `get_memo`, `set_memo`, `list_chapters` |
 | Tags (`#travel`) | `list_file_tags`, `add_tags`, `remove_tags`, `list_tags`, `list_tagged_files` |
 | Show a tag's files, or the list of every tag | `open_tag_page` (`tag`), `open_tags_page` (optional `filter`, `sort`) |
+| Rename a file (its extension, playback and memo, tags, playlists stay) | `rename_file` (`path`, `name`) |
 | Make subtitles from what is said (on this computer) | `make_subtitles` (`engine`, `model`, `language`, `download`), then poll `subtitles_status` until `running.finished` |
 | Export a video's subtitles as a file | `export_subtitles` (`path`, `format`: `srt`/`vtt`/`txt`, `dest`, `overwrite`) |
 

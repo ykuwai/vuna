@@ -376,10 +376,7 @@ impl App {
         if tab.cast.local_is_playing() {
             tab.apply_local(PlayerCommand::Pause);
         }
-        let loaded = tab
-            .state_is_current()
-            .then(|| tab.state.media.as_ref().map(|m| m.path.clone()))
-            .flatten();
+        let loaded = tab.state_is_current().then(|| tab.state_file()).flatten();
         let busy = tab.opening.is_some() || tab.failure.is_some();
         let (Some(on_device), Some(loaded)) = (on_device, loaded) else {
             return;

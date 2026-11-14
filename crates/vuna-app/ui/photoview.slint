@@ -13,6 +13,7 @@ import { Icon, Icons } from "icons.slint";
 import { IconButton } from "controls.slint";
 import { RoundIconButton, PillButton, PillKind } from "buttons.slint";
 import { Tip, KeyHints } from "tip.slint";
+import { Theater } from "theater.slint";
 import { PhotoInfoPanel, PhotoInfoState } from "photoinfo.slint";
 import { SlideshowState, IntervalPlate, IntervalMenu } from "slideshow.slint";
 import { PhotoEditor, PhotoEditState } from "photoedit.slint";
@@ -1005,6 +1006,17 @@ export component PhotoView inherits Rectangle {
                         label: PhotoState.panel-open ? @tr("Close the list of photos in the folder") : @tr("Show the photos in the same folder");
                         clicked => {
                             PhotoState.toggle-panel();
+                        }
+                    }
+                    // The play page's theater mode (T), as on a video's bar.
+                    if root.on-page && Theater.available && !root.fullscreen: IconButton {
+                        focusable: true;
+                        button-width: 48px;
+                        icon: Theater.on ? Icons.theater-exit : Icons.theater;
+                        label: Theater.on ? @tr("Default view") : @tr("Theater mode");
+                        key: KeyHints.theater;
+                        clicked => {
+                            Theater.toggle();
                         }
                     }
                     IconButton {

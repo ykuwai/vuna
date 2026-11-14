@@ -94,8 +94,12 @@ pub struct Tab {
     pub open_paused: bool,
     /// Where a tab opened in the background waits, until mpv loads it (its resume point).
     pub waiting_at: Option<f64>,
-    /// The path last handed to mpv (differs from `path` after a rename that didn't reopen).
+    /// The path last handed to mpv (differs from `path` after a rename that didn't reopen). Set
+    /// it with [`Tab::set_mpv_path`].
     pub mpv_path: Option<PathBuf>,
+    /// The name in vuna of the file mpv has open, when it was renamed since mpv opened it: mpv
+    /// goes on with the file and keeps naming it as it opened it (see [`Tab::state_file`]).
+    pub mpv_renamed: Option<PathBuf>,
     /// The playlist this video was started from. While it is set, the side panel lists the
     /// playlist instead of the folder and autoplay goes on in the playlist (D-060).
     pub context: Option<PlaylistContext>,
@@ -309,6 +313,7 @@ impl Tab {
             open_paused: false,
             waiting_at: None,
             mpv_path: None,
+            mpv_renamed: None,
             context: None,
             detour: None,
             autoplay_pending: false,
@@ -725,6 +730,34 @@ impl Tab {
         })
     }
 
+    /// mpv was handed `path` (or let go of its file): a rename of the file before no longer
+    /// stands.
+    pub fn set_mpv_path(&mut self, path: Option<PathBuf>) {
+        self.mpv_path = path;
+        self.mpv_renamed = None;
+    }
+
+    /// The file mpv has open was renamed in vuna from `old` to `new`, and goes on playing: what
+    /// the player says of it is about `new` from now on.
+    pub fn mpv_file_renamed(&mut self, old: &std::path::Path, new: &std::path::Path) {
+        let now = self.mpv_renamed.as_deref().or(self.mpv_path.as_deref());
+        if now == Some(old) {
+            self.mpv_renamed = Some(new.to_path_buf());
+        }
+    }
+
+    /// The file the player's state describes, by the name it has now (what is written to the
+    /// library, cast, or read for frames): mpv's own name for it, unless the file was renamed in
+    /// vuna since mpv opened it.
+    pub fn state_file(&self) -> Option<PathBuf> {
+        let media = self.state.media.as_ref()?;
+        Some(named_now(
+            &media.path,
+            self.mpv_path.as_deref(),
+            self.mpv_renamed.as_deref(),
+        ))
+    }
+
     /// mpv's state is about the file this tab holds. Right after a new file is chosen in the
     /// same tab, the state still describes the previous one for a moment: nothing about the new
     /// media may be recorded from it then.
@@ -785,7 +818,7 @@ impl Tab {
     ) -> Vec<Option<Image>> {
         let none = || vec![None; wanted.len()];
         let mut slot = self.chapter_thumbs.borrow_mut();
-        let (Some(order), Some(media), Some(state_media)) =
+        let (Some(order), Some(media), Some(_)) =
             (order, self.media.as_ref(), self.state.media.as_ref())
         else {
             if let Some(t) = slot.as_ref() {
@@ -793,7 +826,10 @@ impl Tab {
             }
             return none();
         };
-        let path = &state_media.path;
+        let Some(path) = self.state_file() else {
+            return none();
+        };
+        let path = &path;
         if path.as_os_str().is_empty() || !self.state_is_current() || self.file_let_go(path) {
             return none();
         }
@@ -817,10 +853,12 @@ impl Tab {
 
     fn ensure_thumbnailer(&mut self, ui: &slint::Weak<AppWindow>) {
         let overlay = self.thumbs_to_overlay;
+        // The file by the name it has now (a file renamed while it plays keeps playing, its old
+        // name is gone).
         let Some(path) = (if overlay {
-            self.mpv_path.clone()
+            self.mpv_renamed.clone().or_else(|| self.mpv_path.clone())
         } else {
-            self.state.media.as_ref().map(|m| m.path.clone())
+            self.state_file()
         }) else {
             return;
         };
@@ -1035,6 +1073,38 @@ pub struct SceneScan {
     pub cuts: Vec<f64>,
     pub progress: f32,
     pub saved_cuts: usize,
+}
+
+/// The file mpv describes as `described`, by the name it has now: `renamed` when mpv opened it as
+/// `opened` and it was renamed since, else as mpv names it.
+fn named_now(
+    described: &std::path::Path,
+    opened: Option<&std::path::Path>,
+    renamed: Option<&std::path::Path>,
+) -> PathBuf {
+    match renamed {
+        Some(now) if opened == Some(described) => now.to_path_buf(),
+        _ => described.to_path_buf(),
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::named_now;
+    use std::path::Path;
+
+    #[test]
+    fn the_open_file_is_named_as_it_is_called_now() {
+        let (old, new) = (Path::new("/v/clip.mp4"), Path::new("/v/Summit.mp4"));
+        // Renamed while it plays: the library, cast and the frames get the new name.
+        assert_eq!(named_now(old, Some(old), Some(new)), new);
+        // Not renamed: mpv's name.
+        assert_eq!(named_now(old, Some(old), None), old);
+        // The state still describes the file before (another one was just handed): its own
+        // name, never the renamed file's.
+        let other = Path::new("/v/other.mp4");
+        assert_eq!(named_now(other, Some(old), Some(new)), other);
+    }
 }
 
 #[cfg(test)]
