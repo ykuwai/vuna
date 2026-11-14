@@ -218,14 +218,12 @@ export component RecentCard inherits Rectangle {
         }
         // The same file is in more than one place (D-069): a small badge in the top left, on
         // the same dark scrim as the length so it reads over any picture in both themes. It
-        // steps aside while the card previews.
+        // stays visible while the card previews.
         if root.item.copies >= 2: Badge {
             size: BadgeSize.large;
             x: check.opacity > 0 ? 40px : 8px;
             y: 8px;
             border-radius: Theme.radius-tiny;
-            opacity: root.previewing ? 0 : 1;
-            animate opacity { duration: Theme.hover; }
             text: @tr("In {} places", root.item.copies);
         }
         // A photo is marked with a small picture icon at the bottom left, where a video has

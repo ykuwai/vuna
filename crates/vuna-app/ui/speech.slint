@@ -393,6 +393,42 @@ export component SpeechChoices inherits VerticalLayout {
             }
         }
     }
+    VerticalLayout {
+        spacing: Theme.gap-m;
+        SectionTitle {
+            text: @tr("Language");
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: Theme.gap-m;
+            LanguageChip {
+                label: SpeechState.engine == 0 && SpeechState.apple-auto-language != "" ? @tr("Automatic ({})", SpeechState.apple-auto-language) : @tr("Automatic");
+                selected: SpeechState.language == 0 && !(SpeechState.engine == 1 && SpeechState.japanese-only);
+                enabled: !(SpeechState.engine == 1 && SpeechState.japanese-only);
+                picked => {
+                    SpeechState.pick-language(0);
+                }
+            }
+            LanguageChip {
+                label: @tr("Japanese");
+                selected: SpeechState.language == 1 || (SpeechState.engine == 1 && SpeechState.japanese-only);
+                picked => {
+                    SpeechState.pick-language(1);
+                }
+            }
+            LanguageChip {
+                label: @tr("English");
+                selected: SpeechState.language == 2 && !(SpeechState.engine == 1 && SpeechState.japanese-only);
+                enabled: !(SpeechState.engine == 1 && SpeechState.japanese-only);
+                picked => {
+                    SpeechState.pick-language(2);
+                }
+            }
+        }
+        if SpeechState.engine == 0: Note {
+            text: @tr("Apple's engine does not tell the language: Automatic uses the language of the video's sound track when the file names it, else the language of this computer");
+        }
+    }
     if SpeechState.engine == 1 && SpeechState.whisper-available: VerticalLayout {
         spacing: Theme.gap-m;
         SectionTitle {
@@ -430,42 +466,7 @@ export component SpeechChoices inherits VerticalLayout {
             text: @tr("Downloaded models take {} in vuna's data folder", SpeechState.downloaded-total);
         }
     }
-    VerticalLayout {
-        spacing: Theme.gap-m;
-        SectionTitle {
-            text: @tr("Language");
-        }
-        HorizontalLayout {
-            alignment: start;
-            spacing: Theme.gap-m;
-            LanguageChip {
-                label: SpeechState.engine == 0 && SpeechState.apple-auto-language != "" ? @tr("Automatic ({})", SpeechState.apple-auto-language) : @tr("Automatic");
-                selected: SpeechState.language == 0 && !(SpeechState.engine == 1 && SpeechState.japanese-only);
-                enabled: !(SpeechState.engine == 1 && SpeechState.japanese-only);
-                picked => {
-                    SpeechState.pick-language(0);
-                }
-            }
-            LanguageChip {
-                label: @tr("Japanese");
-                selected: SpeechState.language == 1 || (SpeechState.engine == 1 && SpeechState.japanese-only);
-                picked => {
-                    SpeechState.pick-language(1);
-                }
-            }
-            LanguageChip {
-                label: @tr("English");
-                selected: SpeechState.language == 2 && !(SpeechState.engine == 1 && SpeechState.japanese-only);
-                enabled: !(SpeechState.engine == 1 && SpeechState.japanese-only);
-                picked => {
-                    SpeechState.pick-language(2);
-                }
-            }
-        }
-        if SpeechState.engine == 0: Note {
-            text: @tr("Apple's engine does not tell the language: Automatic uses the language of the video's sound track when the file names it, else the language of this computer");
-        }
-    }
+
 }
 
 // The sheet the first time "Make subtitles" is pressed: what will happen, and the choices.

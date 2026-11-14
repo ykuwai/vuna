@@ -1352,6 +1352,8 @@ export component Preferences inherits ModalSheet {
                         // ---- Category: AI assistants ----
                         if root.shown == "assistant": VerticalLayout {
                             spacing: Theme.gap-xl;
+                            alignment: start;
+                            vertical-stretch: 0;
                             ToggleRow {
                                 heading: @tr("AI assistant (MCP)");
                                 note: root.mcp-enabled
