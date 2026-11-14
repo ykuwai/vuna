@@ -2,7 +2,9 @@
 //! artist, or nothing at all, so `/api/get` is never asked or never matches. The music player
 //! then searches LRCLIB (`/api/search`) once per song, by the tags' title and artist or by words
 //! from the file's name (`vuna_audio::names`), and lists what it found in the Lyrics tab for the
-//! user to pick ("歌詞の候補"). Nothing found this way is applied by itself.
+//! user to pick ("歌詞の候補"). A candidate of the search made by itself that is clearly the
+//! song, by its title and artist (`lrclib::auto_pick`), is applied without asking; the others
+//! wait for the user, who may still change it ("Change lyrics").
 //!
 //! To keep the requests few, the search goes out only when the Lyrics tab is shown or the song
 //! has played [`AUTO_AFTER`], never for spoken audio, a declined song or a name that is not a
@@ -48,6 +50,9 @@ pub struct Hunt {
     pub path: Option<PathBuf>,
     /// The search made by itself was sent (once per song).
     pub auto_sent: bool,
+    /// That search: only its answer may be applied without asking (not one the user sent and
+    /// then cancelled).
+    pub auto_search: Option<Search>,
     /// The Lyrics tab was shown for this song.
     pub seen: bool,
     /// The user opened the candidates: over lyrics already shown ("Change lyrics"), or to
@@ -330,6 +335,33 @@ mod tests {
         let s = t.auto_search().unwrap();
         assert!(matches!(s.by, vuna_audio::lrclib::SearchBy::Fields { .. }));
         assert_eq!(s.duration, Some(200));
+    }
+
+    #[test]
+    fn a_karaoke_file_is_matched_by_its_tags_else_its_name() {
+        use vuna_audio::lrclib::{Candidate, auto_pick};
+        let cand = |id: u64, track: &str, artist: &str, duration: f64| Candidate {
+            id,
+            track: track.to_owned(),
+            artist: artist.to_owned(),
+            album: String::new(),
+            duration: Some(duration),
+            lyrics: vuna_audio::lrc::parse("[00:01.00]Words"),
+        };
+        let found = vec![
+            cand(1, "Undead", "Hollywood Undead", 183.0),
+            cand(2, "アンデッド", "YOASOBI", 182.0),
+        ];
+        let mut named = track("YOASOBI - アンデッド (Off Vocal).m4a", None, None);
+        named.duration = Some(184.0);
+        let w = named.wanted().unwrap();
+        assert_eq!(w.artist.as_deref(), Some("YOASOBI"));
+        assert_eq!(auto_pick(&found, &w), Some(1));
+        let mut tagged = track("x.m4a", Some("アンデッド (Off Vocal)"), Some("YOASOBI"));
+        tagged.duration = Some(184.0);
+        assert_eq!(auto_pick(&found, &tagged.wanted().unwrap()), Some(1));
+        // A name that is no song's names nothing to match.
+        assert_eq!(track("IMG_1234.m4a", None, None).wanted(), None);
     }
 
     #[test]

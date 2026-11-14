@@ -32,6 +32,15 @@ slint::slint! {
             y: 495px;
         }
     }
+    // A narrow window: the column under the player, its songs two to a row.
+    export component NarrowHarness inherits Window {
+        width: 900px;
+        height: 800px;
+        PlayPage {
+            width: 900px;
+            height: 800px;
+        }
+    }
 }
 
 const MINI: (f32, f32) = (20.0, 495.0);
@@ -188,4 +197,185 @@ pub(crate) fn the_song_stage_keeps_its_bar_under_the_pointer() {
     assert!(!h.get_hovered(), "on the artwork");
     click(&h, x0 + w / 2.0, y0 + 120.0);
     assert_eq!(clicks.get(), 1, "a click on the stage");
+}
+
+/// A click as a hand makes it: the pointer comes, rests, presses, holds a moment and lets go.
+fn slow_click(w: &slint::Window, x: f32, y: f32) {
+    let position = LogicalPosition::new(x, y);
+    w.dispatch_event(WindowEvent::PointerMoved { position });
+    rest(100);
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    rest(100);
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
+    rest(100);
+}
+
+/// Fills the globals as the app does for a song with synced lyrics: the panel open on its
+/// lyrics, `n` songs listed, the third one playing, chip `chip` chosen.
+fn song_page_state(
+    st: &PlayState<'_>,
+    bar: &MusicBar<'_>,
+    np: &NowPlaying<'_>,
+    n: usize,
+    chip: i32,
+) {
+    np.set_active(true);
+    np.set_title("Carry the Light".into());
+    np.set_lyrics_kind(1);
+    let lines: Vec<SharedString> = (0..40).map(|i| format!("Line {i}").into()).collect();
+    np.set_lines(ModelRc::new(VecModel::from(lines)));
+    np.set_current(6);
+    st.set_page(2);
+    st.set_kind(1);
+    st.set_title("Carry the Light".into());
+    st.set_panel_closed(false);
+    st.set_chip(chip);
+    bar.set_loaded(true);
+    bar.set_playing(true);
+    bar.set_current_row(2);
+    let rows: Vec<MusicRow> = (0..n)
+        .map(|i| MusicRow {
+            title: SharedString::from(format!("Song {i}")),
+            artist: "Artist".into(),
+            length: "3:00".into(),
+            ..Default::default()
+        })
+        .collect();
+    bar.set_rows(ModelRc::new(VecModel::from(rows)));
+}
+
+/// The rows a sweep of clicks down the column at `x` reaches, in order, with where they were.
+fn sweep(
+    w: &slint::Window,
+    picks: &Rc<RefCell<Vec<i32>>>,
+    x: f32,
+    from: f32,
+    to: f32,
+) -> Vec<(i32, f32)> {
+    let mut seen: Vec<(i32, f32)> = Vec::new();
+    let mut y = from;
+    while y < to {
+        let before = picks.borrow().len();
+        slow_click(w, x, y);
+        let got = picks.borrow().get(before).copied();
+        if let Some(i) = got
+            && seen.last().is_none_or(|(last, _)| *last != i)
+        {
+            seen.push((i, y));
+        }
+        y += 19.0;
+    }
+    seen
+}
+
+/// Run from `lane_drag_tests`. With the lyrics open above them and a song playing, every song
+/// of the list answers a click with its own row, whichever chip made the list, in a wide and a
+/// narrow window, and also when the rows are made again while the button is down.
+pub(crate) fn every_song_row_answers_a_click() {
+    for chip in 0..3 {
+        let h = PageHarness::new().unwrap();
+        let (st, bar, np) = (
+            h.global::<PlayState>(),
+            h.global::<MusicBar>(),
+            h.global::<NowPlaying>(),
+        );
+        song_page_state(&st, &bar, &np, 30, chip);
+        let picks = Rc::new(RefCell::new(Vec::new()));
+        let p = picks.clone();
+        st.on_pick_row(move |i| p.borrow_mut().push(i));
+        h.show().unwrap();
+        rest(500);
+        let seen = sweep(h.window(), &picks, 1000.0, 60.0, 790.0);
+        eprintln!("wide, chip {chip}: {seen:?}");
+        assert!(
+            seen.len() >= 2,
+            "rows in sight answer (chip {chip}): {seen:?}"
+        );
+        for pair in seen.windows(2) {
+            assert_eq!(
+                pair[1].0,
+                pair[0].0 + 1,
+                "one row after the other: {seen:?}"
+            );
+        }
+        // The song plays on while the button is down: the line being sung, the time and the
+        // progress move.
+        let (i, y) = seen[seen.len() / 2];
+        let position = LogicalPosition::new(1000.0, y);
+        let w = h.window();
+        picks.borrow_mut().clear();
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        rest(100);
+        w.dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+        for k in 0..4 {
+            np.set_current(7 + k);
+            bar.set_progress(0.3 + k as f32 * 0.01);
+            bar.set_time_text(format!("1:1{k} / 3:41").into());
+            rest(50);
+        }
+        w.dispatch_event(WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        });
+        rest(100);
+        assert_eq!(
+            picks.borrow().as_slice(),
+            &[i],
+            "the song played on during the click"
+        );
+        // The list is made again while the button is down (the covers came in).
+        picks.borrow_mut().clear();
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        rest(100);
+        w.dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+        rest(50);
+        song_page_state(&st, &bar, &np, 30, chip);
+        rest(50);
+        w.dispatch_event(WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        });
+        rest(100);
+        assert_eq!(
+            picks.borrow().as_slice(),
+            &[i],
+            "rows made again during the click"
+        );
+    }
+    let h = NarrowHarness::new().unwrap();
+    let (st, bar, np) = (
+        h.global::<PlayState>(),
+        h.global::<MusicBar>(),
+        h.global::<NowPlaying>(),
+    );
+    song_page_state(&st, &bar, &np, 30, 1);
+    let picks = Rc::new(RefCell::new(Vec::new()));
+    let p = picks.clone();
+    st.on_pick_row(move |i| p.borrow_mut().push(i));
+    h.show().unwrap();
+    rest(500);
+    // The page scrolls down to the list under the player.
+    for _ in 0..6 {
+        h.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(450.0, 400.0),
+            delta_x: 0.0,
+            delta_y: -200.0,
+        });
+        rest(200);
+    }
+    let seen = sweep(h.window(), &picks, 150.0, 10.0, 790.0);
+    eprintln!("narrow: {seen:?}");
+    assert!(seen.len() >= 2, "narrow rows answer: {seen:?}");
 }

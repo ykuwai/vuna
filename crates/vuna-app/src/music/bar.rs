@@ -200,6 +200,9 @@ pub fn sync(app: &App) {
             .collect();
         bar.set_rows(ModelRc::new(VecModel::from(rows)));
         bar.set_list_name(q.name.as_str().into());
+        // Other songs under the pointer (one was taken out of the list, another list came):
+        // the row under it now is the one lit, with its remove button.
+        crate::view::replay_pointer(app);
     }
     let row = i32::try_from(q.position()).unwrap_or(0);
     if bar.get_current_row() != row {

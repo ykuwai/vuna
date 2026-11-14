@@ -13,6 +13,7 @@ import { TabStop } from "tabstop.slint";
 import { ClickArea, NavTouch, RoundIconButton } from "buttons.slint";
 import { Icon, Icons, ItemIcon } from "icons.slint";
 import { FolderTile, RecentItem } from "types.slint";
+import { FolderNote } from "folders.slint";
 import { PickCheck, Selection, TileFocus } from "selection.slint";
 import { CardEdit } from "preview.slint";
 import { RenameField } from "renamefield.slint";
@@ -647,11 +648,13 @@ component FolderRow inherits Rectangle {
     callback menu(length, length);
     height: 40px;
     border-radius: Theme.radius-small;
-    background: ta.has-hover || dots.hovered || root.focused ? Theme.hover-fill : transparent;
+    background: root.row-fill;
     border-width: root.focused ? 2px : 0px;
     border-color: Theme.accent-ink;
-    animate background { duration: Theme.hover; }
     clip: true;
+    // The row's own colour, for the note cut out of its folder icon too.
+    property <color> row-fill: ta.has-hover || dots.hovered || root.focused ? Theme.hover-fill : transparent;
+    animate row-fill { duration: Theme.hover; }
     ta := NavTouch {
         intent: true;
         activated => {
@@ -682,6 +685,15 @@ component FolderRow inherits Rectangle {
         size: 22px;
         colorize: ta.has-hover ? Theme.accent-ink.transparentize(30%) : Theme.glyph-faint;
         animate colorize { duration: Theme.hover; }
+    }
+    // Only songs or other audio inside: a note cut out of the folder's front.
+    if root.tile.audio-only: FolderNote {
+        x: FolderTools.x-pic + (root.pic-w - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        size: 22px;
+        // The page under the row, and the row's fill (lit under the pointer) over it.
+        ground: Theme.bg;
+        over: root.row-fill;
     }
     Text {
         x: FolderTools.x-pic + root.pic-w + 12px;

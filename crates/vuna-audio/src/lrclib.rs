@@ -4,8 +4,9 @@
 //! A lookup (`/api/get`) carries the song's title, artist, album and length and nothing else (no
 //! user, no machine, no file name). A search (`/api/search`, [`Search`]) carries a title and an
 //! artist, or free text: words taken from the file's name ([`crate::names`]) or typed by the
-//! user. Its answers are candidates ([`rank`]) the user picks from ([`Pick`]); none is applied
-//! by itself. The network itself is behind [`Fetch`], so the app plugs in its HTTP client and
+//! user. Its answers are candidates ([`rank`]) the user picks from ([`Pick`]); one that is
+//! clearly the song by its title and artist ([`auto_pick`]) may be applied by itself, and the
+//! user can still change it. The network itself is behind [`Fetch`], so the app plugs in its HTTP client and
 //! the tests a fake: nothing in this module opens a connection.
 //!
 //! The cache is one small JSON file per song, `<dir>/<key>.json`, the key a hash of the
@@ -322,7 +323,9 @@ impl Candidate {
     fn plain_title(&self) -> String {
         let title = crate::names::clean_title(&self.track);
         if let Some((left, right)) = title.split_once(" - ")
-            && crate::names::similarity(left, &self.artist) > 0.8
+            && crate::names::similarity(left, &self.artist)
+                .max(crate::names::similarity(left, &bare_artist(&self.artist)))
+                > 0.8
             && !right.trim().is_empty()
         {
             return right.trim().to_owned();
@@ -383,10 +386,10 @@ pub fn read_search(reply: &Reply) -> SearchRead {
     SearchRead::Found(found)
 }
 
-/// The best [`KEEP`] of `found` for `search`, best first: the length closest to the song's
-/// counts most, then how alike the names are, then synced lyrics over plain ones. Entries that
-/// are the same song again (the same cleaned title and artist, lengths within about 2 s) are
-/// kept once.
+/// The best [`KEEP`] of `found` for `search`, best first: how alike the names are counts most,
+/// then the length closest to the song's (a tie-breaker: a karaoke file of one song is as long
+/// as another song by another artist), then synced lyrics over plain ones. Entries that are the
+/// same song again (the same cleaned title and artist, lengths within about 2 s) are kept once.
 pub fn rank(found: Vec<Candidate>, search: &Search) -> Vec<Candidate> {
     let mut scored: Vec<(f64, Candidate)> = found
         .into_iter()
@@ -425,18 +428,196 @@ fn score(c: &Candidate, search: &Search) -> f64 {
         }
         _ => 0.0,
     };
-    let title = c.plain_title();
+    let title = bare_title(&c.plain_title());
     let names = match &search.by {
         SearchBy::Fields { track, artist } => {
-            2.0 * similarity(track, &title) + similarity(artist, &c.artist)
+            2.0 * similarity(&bare_title(track), &title)
+                + similarity(&bare_artist(artist), &bare_artist(&c.artist))
         }
         // "Artist Title" or "Title Artist": a file name may be either.
         SearchBy::Text(q) => {
-            3.0 * similarity(q, &format!("{} {title}", c.artist))
-                .max(similarity(q, &format!("{title} {}", c.artist)))
+            let q = bare_title(q);
+            3.0 * similarity(&q, &format!("{} {title}", c.artist))
+                .max(similarity(&q, &format!("{title} {}", c.artist)))
         }
     };
-    4.0 * length + names + if c.synced() { 0.6 } else { 0.0 }
+    3.0 * names + 1.5 * length + if c.synced() { 0.6 } else { 0.0 }
+}
+
+/// What the song is called by its file (its tags, else its file name) and how long it is: what
+/// a candidate must match to be applied without asking ([`auto_pick`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wanted {
+    pub title: String,
+    pub artist: Option<String>,
+    pub duration: Option<f64>,
+}
+
+/// How far a candidate's length may be from the song's, in seconds, and still be applied by
+/// itself when its title and artist match: the same recording, give or take silence at the
+/// ends (a TV size, a live take or an extended mix is further off).
+const SAME_LENGTH: f64 = 8.0;
+
+/// The same when the file names no artist: the title alone says less, the length must say more.
+const TITLE_ONLY_LENGTH: f64 = 3.0;
+
+/// Words of a version of a song without its singing, and of a version at all: a karaoke file
+/// ("アンデッド (Off Vocal)") is the same song, and wants the sung lyrics. Taken off titles before
+/// they are compared, whole words of a normalised name.
+const VERSION_WORDS: &[&str] = &[
+    "off vocal",
+    "off vocals",
+    "offvocal",
+    "vocal off",
+    "no vocal",
+    "no vocals",
+    "without vocals",
+    "instrumental",
+    "inst",
+    "karaoke",
+    "backing track",
+    "minus one",
+    "version",
+    "ver",
+];
+
+/// The same in Japanese, found anywhere in a name.
+const VERSION_TEXT: &[&str] = &[
+    "オフボーカル",
+    "オフヴォーカル",
+    "ボーカルなし",
+    "ボーカル無し",
+    "歌なし",
+    "歌無し",
+    "カラオケ",
+    "インストゥルメンタル",
+    "インスト",
+    "伴奏",
+];
+
+/// A title as titles are compared: cleaned of noise and "feat." ([`crate::names::clean_title`]),
+/// normalised (width, case, punctuation; [`crate::names::normalise`]) and without the words of
+/// a karaoke or instrumental version. A title that is nothing but such words stays as it is.
+pub fn bare_title(s: &str) -> String {
+    let n = crate::names::normalise(&crate::names::clean_title(s));
+    let mut out = format!(" {n} ");
+    for text in VERSION_TEXT {
+        out = out.replace(text, " ");
+    }
+    for word in VERSION_WORDS {
+        let word = format!(" {word} ");
+        while out.contains(&word) {
+            out = out.replace(&word, " ");
+        }
+    }
+    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if out.is_empty() { n } else { out }
+}
+
+/// The names an artist credit is made of, each normalised: "YOASOBI feat. Ayase", "米津玄師、菅田将暉",
+/// "Ado × Vaundy" and "A & B / C" are split at "feat." ("ft.", "featuring"), "x", ",", "、", "&",
+/// "×", "/" and ";". A word of these at the very start is the name's own ("FT Island").
+pub fn artist_names(s: &str) -> Vec<String> {
+    let folded = crate::names::fold_width(s).to_lowercase();
+    let mut marked = String::with_capacity(folded.len());
+    for c in folded.chars() {
+        if matches!(c, ',' | '、' | '&' | '×' | '/' | ';') {
+            marked.push_str(" \u{1} ");
+        } else {
+            marked.push(c);
+        }
+    }
+    let mut names: Vec<Vec<&str>> = vec![Vec::new()];
+    for word in marked.split_whitespace() {
+        let cut = word == "\u{1}"
+            || (matches!(
+                word.trim_end_matches('.'),
+                "feat" | "ft" | "featuring" | "x"
+            ) && names.last().is_some_and(|n| !n.is_empty()));
+        if cut {
+            names.push(Vec::new());
+        } else {
+            names.last_mut().expect("one name at least").push(word);
+        }
+    }
+    names
+        .iter()
+        .map(|words| crate::names::normalise(&words.join(" ")))
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+/// An artist as artists are compared: the first name of the credit, normalised
+/// ("YOASOBI feat. Ayase" is YOASOBI; [`artist_names`]).
+pub fn bare_artist(s: &str) -> String {
+    artist_names(s).into_iter().next().unwrap_or_default()
+}
+
+/// Whether two bare titles name the same song.
+fn same_title(a: &str, b: &str) -> bool {
+    !a.is_empty() && (a == b || crate::names::similarity(a, b) >= 0.9)
+}
+
+/// Whether two artist credits share an artist: a whole name of one is (nearly) a whole name
+/// of the other ("YOASOBI" and "YOASOBI, Ayase", "米津玄師" and "米津玄師、菅田将暉"; never
+/// "Queen" and "Queen Latifah").
+fn same_artist(a: &str, b: &str) -> bool {
+    let (a, b) = (artist_names(a), artist_names(b));
+    a.iter().any(|x| {
+        b.iter()
+            .any(|y| x == y || crate::names::similarity(x, y) >= 0.85)
+    })
+}
+
+/// The candidate of `found` that is clearly the song `wanted`, to apply without asking: its
+/// title and artist match the file's (once both are normalised and the words of a karaoke or
+/// instrumental version are taken off), and its length is not far from the song's. The length
+/// is only a sanity check and a tie-breaker: a karaoke file of YOASOBI's 「アンデッド」 (3:04) is
+/// YOASOBI's entry (3:02), never Hollywood Undead's that is a second closer. Among the matches,
+/// synced lyrics come before plain ones, then the closest length. A file that names no artist
+/// takes a candidate only when its length agrees closely and every match is by one artist.
+/// `None` when nothing is clearly the song: the user picks.
+pub fn auto_pick(found: &[Candidate], wanted: &Wanted) -> Option<usize> {
+    let title = bare_title(&wanted.title);
+    if title.is_empty() {
+        return None;
+    }
+    let artist = wanted
+        .artist
+        .as_deref()
+        .filter(|a| !artist_names(a).is_empty());
+    let off = |c: &Candidate| match (wanted.duration, c.duration) {
+        (Some(a), Some(b)) if a.is_finite() && a > 0.0 => Some((a - b).abs()),
+        _ => None,
+    };
+    let matching: Vec<usize> = found
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !c.lyrics.is_empty() && same_title(&title, &bare_title(&c.plain_title())))
+        .filter(|(_, c)| match &artist {
+            Some(a) => same_artist(a, &c.artist) && off(c).is_none_or(|o| o <= SAME_LENGTH),
+            None => off(c).is_some_and(|o| o <= TITLE_ONLY_LENGTH),
+        })
+        .map(|(i, _)| i)
+        .collect();
+    if artist.is_none() {
+        let mut artists = matching.iter().map(|&i| bare_artist(&found[i].artist));
+        let first = artists.next()?;
+        if artists.any(|a| a != first) {
+            return None;
+        }
+    }
+    matching.into_iter().min_by(|&a, &b| {
+        let (ca, cb) = (&found[a], &found[b]);
+        cb.synced()
+            .cmp(&ca.synced())
+            .then_with(|| {
+                off(ca)
+                    .unwrap_or(f64::MAX)
+                    .total_cmp(&off(cb).unwrap_or(f64::MAX))
+            })
+            .then(a.cmp(&b))
+    })
 }
 
 /// What the user chose for a file among the candidates.
@@ -1342,7 +1523,7 @@ mod tests {
     }
 
     #[test]
-    fn the_length_counts_most_then_the_names_then_synced_lyrics() {
+    fn the_names_count_most_then_the_length_then_synced_lyrics() {
         let search = by_text("Coldplay Yellow", Some(269.0));
         let ranked = rank(
             vec![
@@ -1360,8 +1541,9 @@ mod tests {
             &search,
         );
         let ids: Vec<u64> = ranked.iter().map(|c| c.id).collect();
-        // The right length and name with synced lyrics, then plain; a far length is last.
-        assert_eq!(ids, vec![4, 3, 2, 1]);
+        // The right name and length with synced lyrics, then plain, then the right name at a
+        // far length; another song of the right length is last.
+        assert_eq!(ids, vec![4, 3, 1, 2]);
         // Without the song's length, the names decide.
         let ranked = rank(
             vec![
@@ -1380,6 +1562,114 @@ mod tests {
             &by_text("Yellow Coldplay", Some(269.0)),
         );
         assert_eq!(ranked[0].id, 1);
+    }
+
+    fn wanted(title: &str, artist: Option<&str>, duration: f64) -> Wanted {
+        Wanted {
+            title: title.to_owned(),
+            artist: artist.map(str::to_owned),
+            duration: Some(duration),
+        }
+    }
+
+    #[test]
+    fn a_karaoke_file_takes_its_artists_lyrics_not_the_closest_length() {
+        // The owner's file: YOASOBI 「アンデッド」, off vocal, 3:04. Hollywood Undead's entry is a
+        // second closer in length; the artist decides.
+        let found = vec![
+            cand(1, "Undead", "Hollywood Undead", 183.0, true),
+            cand(2, "アンデッド", "YOASOBI", 182.0, true),
+        ];
+        let tagged = wanted("アンデッド (Off Vocal)", Some("YOASOBI"), 184.0);
+        assert_eq!(auto_pick(&found, &tagged), Some(1));
+        // Even were both entries named alike, and the other one closer.
+        let alike = vec![
+            cand(1, "アンデッド", "Hollywood Undead", 184.0, true),
+            cand(2, "アンデッド", "YOASOBI", 182.0, true),
+        ];
+        assert_eq!(auto_pick(&alike, &tagged), Some(1));
+        // No tags: the file's name says the same.
+        let named = match crate::names::from_file_name("YOASOBI - アンデッド (Off Vocal).m4a")
+        {
+            crate::names::Guess::Song { artist, title } => Wanted {
+                title,
+                artist,
+                duration: Some(184.0),
+            },
+            crate::names::Guess::NotSong => panic!("a song"),
+        };
+        assert_eq!(auto_pick(&found, &named), Some(1));
+        // Width, case, brackets and the words of a karaoke version do not count.
+        assert_eq!(bare_title("アンデッド(カラオケ)"), "アンデッド");
+        assert_eq!(bare_title("アンデッド -off vocal ver.-"), "アンデッド");
+        assert_eq!(bare_title("Yellow [Instrumental]"), "yellow");
+        assert_eq!(bare_title("Ｙｅｌｌｏｗ (Karaoke Version)"), "yellow");
+        assert_eq!(bare_artist("YOASOBI feat. Ayase"), "yoasobi");
+        // Credits split into whole names; a leading "FT" is a name's own.
+        assert_eq!(bare_artist("FT Island"), "ft island");
+        assert_eq!(
+            artist_names("米津玄師、菅田将暉 & Ado × Vaundy ft. X / Y"),
+            ["米津玄師", "菅田将暉", "ado", "vaundy", "x", "y"]
+        );
+        assert!(same_artist("YOASOBI", "YOASOBI, Ayase"));
+        assert!(same_artist("ＹＯＡＳＯＢＩ", "yoasobi"));
+        assert!(!same_artist("Queen", "Queen Latifah"));
+        assert!(!same_artist("Queen", "Hollywood Undead"));
+        // The ranking lists YOASOBI's first too.
+        let ranked = rank(found, &by_text("YOASOBI アンデッド", Some(184.0)));
+        assert_eq!(ranked[0].id, 2);
+    }
+
+    #[test]
+    fn synced_lyrics_win_among_matches_and_nothing_unclear_is_picked() {
+        let song = wanted("Yellow", Some("Coldplay"), 269.0);
+        let found = vec![
+            cand(1, "Yellow", "Coldplay", 269.0, false),
+            cand(
+                2,
+                "Coldplay - Yellow (Official Video)",
+                "Coldplay feat. X",
+                267.0,
+                true,
+            ),
+        ];
+        assert_eq!(auto_pick(&found, &song), Some(1));
+        // The same song plain only: it is the song all the same.
+        assert_eq!(auto_pick(&found[..1], &song), Some(0));
+        // Another artist, another title, or a length far off: not the song.
+        assert_eq!(
+            auto_pick(&[cand(1, "Yellow", "Katy Perry", 269.0, true)], &song),
+            None
+        );
+        assert_eq!(
+            auto_pick(&[cand(1, "Fix You", "Coldplay", 269.0, true)], &song),
+            None
+        );
+        assert_eq!(
+            auto_pick(&[cand(1, "Yellow", "Coldplay", 320.0, true)], &song),
+            None
+        );
+        assert_eq!(auto_pick(&[], &song), None);
+        // A file that names no artist: one artist among the matches, and a length that agrees.
+        let untagged = wanted("Yellow", None, 269.0);
+        assert_eq!(
+            auto_pick(&[cand(1, "Yellow", "Coldplay", 270.0, true)], &untagged),
+            Some(0)
+        );
+        assert_eq!(
+            auto_pick(&[cand(1, "Yellow", "Coldplay", 280.0, true)], &untagged),
+            None
+        );
+        assert_eq!(
+            auto_pick(
+                &[
+                    cand(1, "Yellow", "Coldplay", 270.0, true),
+                    cand(2, "Yellow", "Katy Perry", 268.0, true),
+                ],
+                &untagged
+            ),
+            None
+        );
     }
 
     #[test]

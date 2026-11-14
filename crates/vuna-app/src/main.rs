@@ -43,6 +43,8 @@ mod mediakeys;
 mod menubar;
 mod mixes;
 mod music;
+#[cfg(test)]
+mod music_list_tests;
 mod photo;
 mod pip;
 #[cfg(test)]

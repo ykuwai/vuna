@@ -1457,6 +1457,8 @@ export component PlayPage inherits Rectangle {
     property <int> first: max(0, floor((root.seen-top - root.list-top) / root.row-h)) * root.cols;
     property <int> end: min(root.total, max(0, ceil((root.seen-top + root.seen-h - root.list-top) / root.row-h)) * root.cols);
     property <length> col-w: (right.width - (root.cols - 1) * 12px) / root.cols;
+    // The song rows kept (see the list): enough to fill what is in sight, whatever the scroll.
+    property <int> song-slots: (ceil(root.seen-h / root.row-h) + 1) * root.cols;
     changed first => {
         PlayState.rows-moved(root.first, root.end);
     }
@@ -1630,9 +1632,14 @@ export component PlayPage inherits Rectangle {
                             item: item;
                         }
                     }
+                    // As many rows as the column can show, made once and moved along as it
+                    // scrolls: a count that followed the list (or anything above it) made
+                    // every row anew whenever it was read again, and a row made anew between
+                    // the press and the release of a click never heard the click.
                     if root.song: Rectangle {
-                        for n in max(0, root.end - root.first): SongRow {
+                        for n in root.song-slots: SongRow {
                             index: root.first + n;
+                            visible: self.index < root.end;
                             x: mod(self.index, root.cols) * (root.col-w + 12px);
                             y: floor(self.index / root.cols) * root.row-h;
                             width: root.col-w;

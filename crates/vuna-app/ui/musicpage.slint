@@ -313,8 +313,13 @@ export component SongList inherits VerticalLayout {
         property <length> above: root.view-top - self.absolute-position.y;
         property <int> first: clamp(floor(self.above / root.row-h) - 4, 0, root.items.length);
         property <int> end: clamp(ceil((self.above + root.view-height) / root.row-h) + 4, 0, root.items.length);
-        for n in max(0, self.end - self.first): SongRow {
+        // A fixed number of slots, moved along as the page scrolls (as the play page's list):
+        // a count that followed the scroll made every row anew whenever it was read again, and
+        // a row made anew between the press and the release of a click never heard the click.
+        property <int> slots: ceil(root.view-height / root.row-h) + 10;
+        for n in self.slots: SongRow {
             property <int> index: body.first + n;
+            visible: self.index < body.end;
             x: 0px;
             y: 4px + self.index * root.row-h;
             width: body.width;
@@ -491,8 +496,13 @@ export component AlbumGrid inherits Rectangle {
     init => {
         MusicState.albums-seen(root.list, root.first, root.end);
     }
-    for n in max(0, root.end - root.first): AlbumCard {
+    // A fixed number of slots, moved along as the page scrolls (as the play page's list): a
+    // count that followed the scroll made every row anew whenever it was read again, and a
+    // row made anew between the press and the release of a click never heard the click.
+    property <int> slots: (ceil(root.view-height / root.pitch) + 3) * root.columns;
+    for n in root.slots: AlbumCard {
         property <int> index: root.first + n;
+        visible: self.index < root.end;
         x: mod(self.index, root.columns) * (root.card-w + root.gap);
         y: floor(self.index / root.columns) * root.pitch;
         width: root.card-w;
@@ -615,8 +625,13 @@ export component ArtistGrid inherits Rectangle {
     property <int> first: clamp((floor(root.above / root.pitch) - 1) * root.columns, 0, root.items.length);
     property <int> end: clamp((ceil((root.above + root.view-height) / root.pitch) + 1) * root.columns, 0, root.items.length);
     height: max(0px, root.rows * root.pitch - root.row-gap);
-    for n in max(0, root.end - root.first): ArtistCard {
+    // A fixed number of slots, moved along as the page scrolls (as the play page's list): a
+    // count that followed the scroll made every row anew whenever it was read again, and a
+    // row made anew between the press and the release of a click never heard the click.
+    property <int> slots: (ceil(root.view-height / root.pitch) + 3) * root.columns;
+    for n in root.slots: ArtistCard {
         property <int> index: root.first + n;
+        visible: self.index < root.end;
         x: mod(self.index, root.columns) * (root.card-w + root.gap);
         y: floor(self.index / root.columns) * root.pitch;
         width: root.card-w;
@@ -755,8 +770,13 @@ export component SpokenList inherits Rectangle {
     property <int> first: clamp(floor(root.above / root.row-h) - 2, 0, root.items.length);
     property <int> end: clamp(ceil((root.above + root.view-height) / root.row-h) + 2, 0, root.items.length);
     height: root.items.length * root.row-h;
-    for n in max(0, root.end - root.first): SpokenRow {
+    // A fixed number of slots, moved along as the page scrolls (as the play page's list): a
+    // count that followed the scroll made every row anew whenever it was read again, and a
+    // row made anew between the press and the release of a click never heard the click.
+    property <int> slots: ceil(root.view-height / root.row-h) + 6;
+    for n in root.slots: SpokenRow {
         property <int> index: root.first + n;
+        visible: self.index < root.end;
         x: 0px;
         y: self.index * root.row-h;
         width: root.width;
