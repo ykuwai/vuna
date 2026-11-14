@@ -28,6 +28,8 @@ mod folder;
 mod framefile;
 mod home;
 #[cfg(test)]
+mod home_ui_tests;
+#[cfg(test)]
 mod ime_tests;
 mod instance;
 mod keymap;

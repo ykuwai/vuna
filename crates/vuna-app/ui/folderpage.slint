@@ -163,6 +163,7 @@ export component FolderPage inherits VerticalLayout {
             thumb-level: root.thumb-level;
             sort-index: root.folder-base-sort;
             header: root.page-videos.length - root.page-hidden == 0;
+            view-top: root.view-top;
             opacity: root.view-opacity;
             open(i) => {
                 root.open-subfolder(i);

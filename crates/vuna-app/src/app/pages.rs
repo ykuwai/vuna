@@ -901,6 +901,20 @@ fn carry_home_lists(new: &mut crate::home::HomeData, old: &crate::home::HomeData
         new.mixes_ready = old.mixes_ready;
         new.folders = old.folders.clone();
     }
+    // Home read again (its Home button pressed, a file played) keeps the suggestions it showed
+    // until the new ones are worked out, a moment after the rest. Without them their row went
+    // away for that moment, and the shelves under it jumped up and back: the folders' cards
+    // (a "From the start", a name with its `.mp4`) flashed where the suggestions had been.
+    // Only from Home itself: coming from another page Home is entered anew and picks another
+    // set (`mix_rotation`), and the mix list page holds all of them. What Home showed counts
+    // even before it was worked out again (two reloads in a row carry it on).
+    if new.page == crate::home::Page::Home
+        && old.page == crate::home::Page::Home
+        && !new.mixes_ready
+        && !old.mixes.is_empty()
+    {
+        new.mixes = old.mixes.clone();
+    }
     // A folder page read again shows the totals it had until the new ones are in.
     if new.page == old.page {
         for f in new.page_folders.iter_mut().filter(|f| f.totals.is_none()) {
@@ -1046,5 +1060,56 @@ mod carry_tests {
         let mut home = HomeData::default();
         carry_home_lists(&mut home, &old);
         assert!(home.recent.is_empty());
+    }
+
+    /// Regression: pressing Home on Home read it again, and its suggestions (worked out after
+    /// the rest) were empty meanwhile, so their row went away and came back: the shelves under
+    /// it flashed up into its place.
+    #[test]
+    fn home_read_again_keeps_its_suggestions_until_the_new_ones() {
+        let mix = crate::mixes::MixSuggestion {
+            key: "trip".into(),
+            label: "Trip".into(),
+            videos: vec!["/v/trip 1.mp4".into(), "/v/trip 2.mp4".into()],
+            known: vec![None, None],
+            samples: Vec::new(),
+        };
+        let old = HomeData {
+            mixes: vec![mix],
+            mixes_ready: true,
+            ..Default::default()
+        };
+        assert_eq!(old.page, Page::Home);
+        let mut again = HomeData::default();
+        carry_and_order(&mut again, &old, crate::home::FolderSort::Name);
+        assert_eq!(
+            again.mixes.len(),
+            1,
+            "the row stays while the new ones are worked out"
+        );
+        assert!(!again.mixes_ready, "they are still to be worked out");
+        // A second reload before they were worked out carries them on.
+        let mut third = HomeData::default();
+        carry_home_lists(&mut third, &again);
+        assert_eq!(third.mixes.len(), 1, "two reloads in a row keep the row");
+        // Nothing to keep: nothing carried.
+        let mut first = HomeData::default();
+        carry_home_lists(&mut first, &HomeData::default());
+        assert!(first.mixes.is_empty());
+        // Coming from another page (which may hold Home's suggestions, or the mix list page's
+        // whole list), Home picks its own set: nothing is carried.
+        for page in [
+            Page::Folder("/v".into()),
+            Page::Mixes,
+            Page::MixDetail("trip".into()),
+        ] {
+            let elsewhere = HomeData {
+                page,
+                ..old.clone()
+            };
+            let mut back = HomeData::default();
+            carry_home_lists(&mut back, &elsewhere);
+            assert!(back.mixes.is_empty(), "{:?}", elsewhere.page);
+        }
     }
 }

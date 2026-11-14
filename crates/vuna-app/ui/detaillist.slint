@@ -461,8 +461,136 @@ component DetailRow inherits Rectangle {
     }
 }
 
-// The rows `first` to `first + count` of `items`, under a line of headings.
-export component DetailList inherits VerticalLayout {
+// The line of headings over a list: the box that picks everything (over files), then a heading
+// per column that sorts by it and is resized from the edge after it. Over subfolders alone
+// (`folders`) the Date column says what each folder holds, and there is no Type. It has the
+// page's colour and takes the pointer, so the rows that scroll under it are hidden by it.
+export component ListHead inherits Rectangle {
+    in property <bool> folders;
+    // How many rows the box picks.
+    in property <int> total;
+    in property <length> pic-w;
+    in property <int> sort-index;
+    // The headings and the line under them.
+    height: 31px;
+    background: Theme.bg;
+    // A right click on its empty part asks for the page's menu ("New folder"), as on the page
+    // around it; other presses stop here, not on the row under it.
+    TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                FolderTools.page-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    if !root.folders: HeadCheck {
+        x: 11px;
+        y: (30px - self.height) / 2;
+        total: root.total;
+    }
+    Rectangle {
+        x: FolderTools.x-pic + root.pic-w + 12px;
+        y: 0px;
+        width: max(0px, parent.width - self.x);
+        height: 30px;
+        clip: true;
+        ColumnHead {
+            x: 0px;
+            width: FolderTools.col-name;
+            height: parent.height;
+            text: @tr("Name");
+            min-w: 120px;
+            sorted: root.sort-index == 0 ? 1 : root.sort-index == 7 ? 2 : 0;
+            sort => {
+                FolderTools.sort-by(0);
+            }
+            resized(w) => {
+                FolderTools.col-name = w;
+            }
+            ended => {
+                FolderTools.columns-changed();
+            }
+        }
+        ColumnHead {
+            x: FolderTools.col-name + FolderTools.col-gap;
+            width: FolderTools.col-date;
+            height: parent.height;
+            text: root.folders ? @tr("Contents") : @tr("Date modified");
+            min-w: root.folders ? 80px : 90px;
+            sortable: !root.folders;
+            sorted: root.folders ? 0 : root.sort-index == 4 ? 1 : root.sort-index == 1 ? 2 : 0;
+            sort => {
+                FolderTools.sort-by(1);
+            }
+            resized(w) => {
+                FolderTools.col-date = w;
+            }
+            ended => {
+                FolderTools.columns-changed();
+            }
+        }
+        ColumnHead {
+            x: FolderTools.col-name + FolderTools.col-date + 2 * FolderTools.col-gap;
+            width: FolderTools.col-size;
+            height: parent.height;
+            text: @tr("Size");
+            align-end: true;
+            min-w: 56px;
+            sorted: root.sort-index == 8 ? 1 : root.sort-index == 2 ? 2 : 0;
+            sort => {
+                FolderTools.sort-by(2);
+            }
+            resized(w) => {
+                FolderTools.col-size = w;
+            }
+            ended => {
+                FolderTools.columns-changed();
+            }
+        }
+        ColumnHead {
+            x: FolderTools.col-name + FolderTools.col-date + FolderTools.col-size + 3 * FolderTools.col-gap;
+            width: FolderTools.col-length;
+            height: parent.height;
+            text: @tr("Length");
+            align-end: true;
+            min-w: 56px;
+            sorted: root.sort-index == 9 ? 1 : root.sort-index == 3 ? 2 : 0;
+            sort => {
+                FolderTools.sort-by(3);
+            }
+            resized(w) => {
+                FolderTools.col-length = w;
+            }
+            ended => {
+                FolderTools.columns-changed();
+            }
+        }
+        if !root.folders: ColumnHead {
+            x: FolderTools.col-name + FolderTools.col-date + FolderTools.col-size + FolderTools.col-length + 4 * FolderTools.col-gap;
+            width: FolderTools.col-type;
+            height: parent.height;
+            text: @tr("Type");
+            align-end: true;
+            sortable: false;
+            min-w: 44px;
+            resized(w) => {
+                FolderTools.col-type = w;
+            }
+            ended => {
+                FolderTools.columns-changed();
+            }
+        }
+    }
+    Rectangle {
+        y: 30px;
+        height: 1px;
+        background: Theme.divider;
+    }
+}
+
+// The rows `first` to `first + count` of `items`, under a line of headings that stays in view
+// while they scroll.
+export component DetailList inherits Rectangle {
     in property <[RecentItem]> items;
     in property <int> first: 0;
     in property <int> count;
@@ -497,127 +625,46 @@ export component DetailList inherits VerticalLayout {
     property <length> pic-h: 36px + root.thumb-level * 8px;
     property <length> pic-w: root.pic-h * 16 / 9;
     property <length> row-h: root.pic-h + 12px;
-    spacing: 0px;
+    // The headings and the line under them (ListHead).
+    property <length> head-h: 31px;
+    min-height: col.min-height;
+    preferred-height: col.preferred-height;
+    max-height: col.max-height;
 
-    if root.header: Rectangle {
-        height: 30px;
-        HeadCheck {
-            x: 11px;
-            y: (parent.height - self.height) / 2;
-            total: root.count;
-        }
-        Rectangle {
-            x: FolderTools.x-pic + root.pic-w + 12px;
-            width: parent.width - self.x;
-            height: parent.height;
-            clip: true;
-            ColumnHead {
-                x: 0px;
-                width: FolderTools.col-name;
-                height: parent.height;
-                text: @tr("Name");
-                min-w: 120px;
-                sorted: root.sort-index == 0 ? 1 : root.sort-index == 7 ? 2 : 0;
-                sort => {
-                    FolderTools.sort-by(0);
-                }
-                resized(w) => {
-                    FolderTools.col-name = w;
-                }
-                ended => {
-                    FolderTools.columns-changed();
-                }
-            }
-            ColumnHead {
-                x: FolderTools.col-name + FolderTools.col-gap;
-                width: FolderTools.col-date;
-                height: parent.height;
-                text: @tr("Date modified");
-                min-w: 90px;
-                sorted: root.sort-index == 4 ? 1 : root.sort-index == 1 ? 2 : 0;
-                sort => {
-                    FolderTools.sort-by(1);
-                }
-                resized(w) => {
-                    FolderTools.col-date = w;
-                }
-                ended => {
-                    FolderTools.columns-changed();
-                }
-            }
-            ColumnHead {
-                x: FolderTools.col-name + FolderTools.col-date + 2 * FolderTools.col-gap;
-                width: FolderTools.col-size;
-                height: parent.height;
-                text: @tr("Size");
-                align-end: true;
-                min-w: 56px;
-                sorted: root.sort-index == 8 ? 1 : root.sort-index == 2 ? 2 : 0;
-                sort => {
-                    FolderTools.sort-by(2);
-                }
-                resized(w) => {
-                    FolderTools.col-size = w;
-                }
-                ended => {
-                    FolderTools.columns-changed();
-                }
-            }
-            ColumnHead {
-                x: FolderTools.col-name + FolderTools.col-date + FolderTools.col-size + 3 * FolderTools.col-gap;
-                width: FolderTools.col-length;
-                height: parent.height;
-                text: @tr("Length");
-                align-end: true;
-                min-w: 56px;
-                sorted: root.sort-index == 9 ? 1 : root.sort-index == 3 ? 2 : 0;
-                sort => {
-                    FolderTools.sort-by(3);
-                }
-                resized(w) => {
-                    FolderTools.col-length = w;
-                }
-                ended => {
-                    FolderTools.columns-changed();
-                }
-            }
-            ColumnHead {
-                x: FolderTools.col-name + FolderTools.col-date + FolderTools.col-size + FolderTools.col-length + 4 * FolderTools.col-gap;
-                width: FolderTools.col-type;
-                height: parent.height;
-                text: @tr("Type");
-                align-end: true;
-                sortable: false;
-                min-w: 44px;
-                resized(w) => {
-                    FolderTools.col-type = w;
-                }
-                ended => {
-                    FolderTools.columns-changed();
-                }
-            }
-        }
-    }
-    if root.header: Rectangle {
-        height: 1px;
-        background: Theme.divider;
-    }
-    rows := VerticalLayout {
+    col := VerticalLayout {
+        width: root.width;
+        height: root.height;
         spacing: 0px;
-        for n in root.count: DetailRow {
-            height: root.row-h;
-            item: root.items[root.first + n];
-            index: root.first + n;
-            section: root.section;
-            pic-w: root.pic-w;
-            pic-h: root.pic-h;
-            open => {
-                root.open(root.first + n);
-            }
-            menu(x, y) => {
-                root.menu(root.first + n, x, y);
+        // The headings' place; they are drawn over the rows (`head`), so they can stay in view.
+        if root.header: Rectangle {
+            height: root.head-h;
+        }
+        rows := VerticalLayout {
+            spacing: 0px;
+            for n in root.count: DetailRow {
+                height: root.row-h;
+                item: root.items[root.first + n];
+                index: root.first + n;
+                section: root.section;
+                pic-w: root.pic-w;
+                pic-h: root.pic-h;
+                open => {
+                    root.open(root.first + n);
+                }
+                menu(x, y) => {
+                    root.menu(root.first + n, x, y);
+                }
             }
         }
+    }
+    // The headings stay at the top of the page's view while the rows scroll under them, and go
+    // up with the last row once the list ends, as a sticky table head does.
+    if root.header: ListHead {
+        y: clamp(root.view-top - root.absolute-position.y, 0px, max(0px, root.height - self.height));
+        width: root.width;
+        total: root.count;
+        pic-w: root.pic-w;
+        sort-index: root.sort-index;
     }
 
     // Rust walks over the rows with the arrow keys as over a single column of cards.
@@ -632,7 +679,8 @@ export component DetailList inherits VerticalLayout {
     property <int> focus-serial: TileFocus.serial;
     changed focus-serial => {
         if TileFocus.cards && TileFocus.index >= root.first && TileFocus.index < root.first + root.count {
-            root.reveal(rows.absolute-position.y + (TileFocus.index - root.first) * root.row-h, root.row-h);
+            let head = root.header ? root.head-h : 0px;
+            root.reveal(rows.absolute-position.y + (TileFocus.index - root.first) * root.row-h - head, root.row-h + head);
         }
     }
 }
@@ -755,7 +803,7 @@ component FolderRow inherits Rectangle {
 }
 
 // The subfolders of a folder page as rows, in line with the rows of the files below them.
-export component FolderList inherits VerticalLayout {
+export component FolderList inherits Rectangle {
     in property <[FolderTile]> tiles;
     in property <int> thumb-level: 3;
     // Headings over the rows, for a page that has no files (their list has the headings
@@ -767,110 +815,51 @@ export component FolderList inherits VerticalLayout {
     callback menu(int, length, length);
     // The keyboard moved to a folder: where its row is on the page, for the page to scroll to it.
     callback reveal(length, length);
-    spacing: 0px;
     init => {
         TileFocus.folder-columns = 1;
     }
     property <int> focus-serial: TileFocus.folder-serial;
     changed focus-serial => {
         if TileFocus.folder >= 0 && TileFocus.folder < root.tiles.length {
-            root.reveal(self.absolute-position.y + (root.header ? 31px : 0px) + TileFocus.folder * 40px, 40px);
+            // With room above it for the headings, which stay in view over the rows.
+            root.reveal(self.absolute-position.y + TileFocus.folder * 40px, 40px + (root.header ? 31px : 0px));
         }
     }
-    if root.header: Rectangle {
-        height: 30px;
-        Rectangle {
-            x: FolderTools.x-pic + (36px + root.thumb-level * 8px) * 16 / 9 + 12px;
-            width: parent.width - self.x;
-            height: parent.height;
-            clip: true;
-            ColumnHead {
-                x: 0px;
-                width: FolderTools.col-name;
-                height: parent.height;
-                text: @tr("Name");
-                min-w: 120px;
-                sorted: root.sort-index == 0 ? 1 : root.sort-index == 7 ? 2 : 0;
-                sort => {
-                    FolderTools.sort-by(0);
-                }
-                resized(w) => {
-                    FolderTools.col-name = w;
-                }
-                ended => {
-                    FolderTools.columns-changed();
-                }
+    // The top of the page's view, in the window, where the headings stay.
+    in property <length> view-top;
+    min-height: col.min-height;
+    preferred-height: col.preferred-height;
+    max-height: col.max-height;
+    col := VerticalLayout {
+        width: root.width;
+        height: root.height;
+        spacing: 0px;
+        // The headings' place; they are drawn over the rows, so they can stay in view.
+        if root.header: Rectangle {
+            height: 31px;
+        }
+        for tile[i] in root.tiles: FolderRow {
+            tile: tile;
+            focused: TileFocus.folder == i;
+            pic-w: (36px + root.thumb-level * 8px) * 16 / 9;
+            open => {
+                root.open(i);
             }
-            // Over what each folder holds (the files' Date column when there are files).
-            ColumnHead {
-                x: FolderTools.col-name + FolderTools.col-gap;
-                width: FolderTools.col-date;
-                height: parent.height;
-                text: @tr("Contents");
-                min-w: 80px;
-                sortable: false;
-                resized(w) => {
-                    FolderTools.col-date = w;
-                }
-                ended => {
-                    FolderTools.columns-changed();
-                }
+            open-new => {
+                root.open-new(i);
             }
-            ColumnHead {
-                x: FolderTools.col-name + FolderTools.col-date + 2 * FolderTools.col-gap;
-                width: FolderTools.col-size;
-                height: parent.height;
-                text: @tr("Size");
-                align-end: true;
-                min-w: 56px;
-                sorted: root.sort-index == 8 ? 1 : root.sort-index == 2 ? 2 : 0;
-                sort => {
-                    FolderTools.sort-by(2);
-                }
-                resized(w) => {
-                    FolderTools.col-size = w;
-                }
-                ended => {
-                    FolderTools.columns-changed();
-                }
-            }
-            ColumnHead {
-                x: FolderTools.col-name + FolderTools.col-date + FolderTools.col-size + 3 * FolderTools.col-gap;
-                width: FolderTools.col-length;
-                height: parent.height;
-                text: @tr("Length");
-                align-end: true;
-                min-w: 56px;
-                sorted: root.sort-index == 9 ? 1 : root.sort-index == 3 ? 2 : 0;
-                sort => {
-                    FolderTools.sort-by(3);
-                }
-                resized(w) => {
-                    FolderTools.col-length = w;
-                }
-                ended => {
-                    FolderTools.columns-changed();
-                }
+            menu(x, y) => {
+                root.menu(i, x, y);
             }
         }
     }
-    if root.header: Rectangle {
-        height: 1px;
-        background: Theme.divider;
-    }
-    for tile[i] in root.tiles: FolderRow {
-        tile: tile;
-        focused: TileFocus.folder == i;
+    // As the files' list: the headings stay in view while the rows scroll under them.
+    if root.header: ListHead {
+        y: clamp(root.view-top - root.absolute-position.y, 0px, max(0px, root.height - self.height));
+        width: root.width;
+        folders: true;
         pic-w: (36px + root.thumb-level * 8px) * 16 / 9;
-        open => {
-            root.open(i);
-        }
-        open-new => {
-            root.open-new(i);
-        }
-        menu(x, y) => {
-            root.menu(i, x, y);
-        }
+        sort-index: root.sort-index;
     }
 }
 

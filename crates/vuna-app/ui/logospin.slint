@@ -1,0 +1,77 @@
+// The half turn of the name beside the logo (a click on it at the top of Home), on a damped
+// spring: it gathers speed, swings past the half turn, comes back past it, and settles, each
+// swing smaller than the one before (about 31° and 5°, then under a degree), with nothing left
+// to snap when it stops.
+//
+// The angle is worked out from the time itself (`animation-tick()`), so it is the same curve at
+// 60 Hz and at 120 Hz; the window is redrawn only while the spring runs (`settle`), and nothing
+// is computed at rest. A click while it still swings goes on from where it is and how fast it
+// moves, towards one more half turn.
+
+export component LogoSpin {
+    // Half turns asked for so far. The name reads the same upside down, so it never turns back.
+    out property <int> turns;
+    // Where the name is now.
+    out property <angle> angle: root.springing ? root.at(root.t) * 180deg : root.turns * 180deg;
+    // Seconds since the spring started, as the frame being drawn sees it.
+    property <float> t: root.springing ? root.elapsed() : 0.0;
+
+    // The spring, in half turns and seconds: damping ratio 0.49 at 13.9 rad/s. Each swing is
+    // e^(-π·0.49/√(1-0.49²)) ≈ 0.17 of the one before; the first peaks after π / 12.08 ≈ 0.26 s.
+    property <float> decay: 6.79;       // ζω
+    property <float> swing: 12.08;      // ω√(1-ζ²)
+    // By then what is left is under 0.05° (180° · 1.15 · e^(-6.79 · 1.25)).
+    property <duration> span: 1250ms;
+
+    property <bool> springing: settle.running;
+    property <duration> started;
+    // How far from `turns` it was when the spring started, and the sine part that matches the
+    // speed it had: x(t) = turns + e^(-decay·t) (offset·cos(swing·t) + push·sin(swing·t)).
+    property <float> offset;
+    property <float> push;
+    // Scratch of `spin`: the position (half turns) and speed (half turns a second) it had.
+    property <float> from;
+    property <float> moving;
+
+    pure function elapsed() -> float {
+        return (animation-tick() - root.started) / 1s;
+    }
+    pure function at(t: float) -> float {
+        return root.turns + exp(-root.decay * t) * (root.offset * cos(root.swing * t * 1rad) + root.push * sin(root.swing * t * 1rad));
+    }
+    // Half turns per second.
+    pure function speed(t: float) -> float {
+        return exp(-root.decay * t) * ((root.swing * root.push - root.decay * root.offset) * cos(root.swing * t * 1rad) - (root.decay * root.push + root.swing * root.offset) * sin(root.swing * t * 1rad));
+    }
+
+    // One more half turn.
+    public function spin() {
+        // The time of the angle on screen.
+        // Where it is and how fast it moves. (Worked out in steps: a `cond ? float : int`
+        // made the position an int.)
+        root.from = root.turns;
+        root.moving = 0;
+        if root.springing {
+            root.from = root.at(root.t);
+            root.moving = root.speed(root.t);
+            root.started += root.t * 1s;
+        } else {
+            root.started = animation-tick();
+        }
+        root.turns += 1;
+        root.offset = root.from - root.turns;
+        root.push = (root.moving + root.decay * root.offset) / root.swing;
+        // A full span from now. (Setting `running` false then true in one handler is no change
+        // to Slint, which would leave a running timer on the first click's span.)
+        settle.running = true;
+        settle.restart();
+    }
+
+    settle := Timer {
+        interval: root.span;
+        running: false;
+        triggered => {
+            self.running = false;
+        }
+    }
+}

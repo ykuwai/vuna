@@ -150,11 +150,8 @@ pub(crate) fn the_music_page_walks_its_songs() {
             break;
         }
     }
-    assert_eq!(
-        stops.first().map(String::as_str),
-        Some("open-file"),
-        "{stops:?}"
-    );
+    // ("Open a file" is in the toolbar, not in the page's head.)
+    assert!(!stops.iter().any(|s| s == "open-file"), "{stops:?}");
     assert_eq!(
         stops.last().map(String::as_str),
         Some("play 0 0"),
@@ -207,10 +204,15 @@ pub(crate) fn the_music_page_walks_its_songs() {
 pub(crate) fn tab_walks_the_page() {
     // ---- Home ----
     let home = Page::new(0);
+    // "Open a file" is in the toolbar: Home has no head, and its first stop is the shelf's
+    // See all.
+    assert_eq!(home.ui.get_head(), 0.0, "Home has no head");
     home.tab();
-    assert_eq!(home.enter(), "open-file", "the first stop is Open a file");
-    home.tab();
-    assert_eq!(home.enter(), "nav 1", "then the shelf's See all");
+    assert_eq!(
+        home.enter(),
+        "nav 1",
+        "the first stop is the shelf's See all"
+    );
 
     // The next Tab is the shelf's first card, not the next See all.
     home.tab();

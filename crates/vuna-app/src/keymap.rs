@@ -160,6 +160,7 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         );
         hints.set_search(label(Action::SearchFocus).into());
         hints.set_new_tab(label(Action::NewTab).into());
+        hints.set_open_file(label(Action::OpenFile).into());
         hints.set_history_back(label(Action::HistoryBack).into());
         hints.set_history_forward(label(Action::HistoryForward).into());
         hints.set_close_tab(label(Action::CloseTab).into());

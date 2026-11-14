@@ -1747,6 +1747,9 @@ export component AppWindow inherits Window {
         open-settings => {
             root.prefs-open = true;
         }
+        open-file => {
+            root.open-file();
+        }
         tab-activate(i) => {
             root.video-sidebar-open = false;
             root.tab-activate(i);
