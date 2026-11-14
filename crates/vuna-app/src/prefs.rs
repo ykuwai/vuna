@@ -141,6 +141,8 @@ pub struct Prefs {
     /// Photo cards show their file names under the picture. Off, a name appears over the bottom
     /// of a photo only while the pointer is on it.
     pub photo_names: bool,
+    /// File-name display only: 0 preserves existing views, 1 shows extensions, 2 hides them.
+    pub extension_display: i32,
     /// Folder pages list their files in rows (name, date, size, length) instead of tiles.
     pub folder_list_view: bool,
     /// The order of the "Video editing" page (a number of `EditSort`; 0, the newest work first,
@@ -714,6 +716,21 @@ mod tests {
         let odd = parse(r#"{"end_stop":"tomorrow","theme":"dark"}"#);
         assert_eq!(odd.end_stop.resolved(), EndStop::Standard);
         assert_eq!(odd.theme, vuna_core::Theme::Dark);
+    }
+
+    #[test]
+    fn extension_display_defaults_to_existing_views_and_round_trips() {
+        assert_eq!(Prefs::default().extension_display, 0);
+        for mode in [0, 1, 2] {
+            let prefs = Prefs {
+                extension_display: mode,
+                ..Prefs::default()
+            };
+            let saved = serde_json::to_string(&prefs).unwrap();
+            let restored: Prefs = serde_json::from_str(&saved).unwrap();
+            assert_eq!(restored.extension_display, mode);
+        }
+        assert_eq!(parse("{}").extension_display, 0);
     }
 
     #[test]

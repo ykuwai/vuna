@@ -1,5 +1,6 @@
 // Settings (the gear on the title bar): categories down the left, the details of one on the right.
 
+import { FileNames } from "filenames.slint";
 import { Tip, KeyHints, TipState } from "tip.slint";
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -916,6 +917,31 @@ export component Preferences inherits ModalSheet {
                                 text: @tr("Tabs run along the top of the window, or down the left edge, where they stay in reach over a video too.");
                             }
 
+                            Divider { }
+
+                            VerticalLayout {
+                                spacing: Theme.gap-m;
+                                Heading { text: @tr("Show file extensions"); }
+                                HorizontalLayout {
+                                    spacing: Theme.gap-m;
+                                    alignment: start;
+                                    ChipChoice {
+                                        label: @tr("Automatic");
+                                        selected: FileNames.mode == 0;
+                                        picked => { FileNames.choose(0); }
+                                    }
+                                    ChipChoice {
+                                        label: @tr("Show");
+                                        selected: FileNames.mode == 1;
+                                        picked => { FileNames.choose(1); }
+                                    }
+                                    ChipChoice {
+                                        label: @tr("Hide");
+                                        selected: FileNames.mode == 2;
+                                        picked => { FileNames.choose(2); }
+                                    }
+                                }
+                            }
                             Divider { }
 
                             HorizontalLayout {

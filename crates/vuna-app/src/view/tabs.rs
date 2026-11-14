@@ -26,6 +26,12 @@ pub(super) fn sync_tabs(app: &App) {
         .map(|e| TabItem {
             id: e.id as i32,
             title: e.title.into(),
+            path: e
+                .path
+                .as_deref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+                .into(),
             active: e.active,
             closing: false,
             kind: if e.photo {

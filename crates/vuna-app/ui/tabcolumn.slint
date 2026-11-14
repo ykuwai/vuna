@@ -1,3 +1,4 @@
+import { FileNames } from "filenames.slint";
 // The tab column (D-092): the tabs listed down the left edge of the window, an option next to the
 // strip in the title bar. Expanded it shows icon, name, speaker and close button of each tab;
 // collapsed it is a rail of icons. Rows are the same `TabItem`s as the strip's and are dragged
@@ -98,7 +99,7 @@ export component TabRow inherits Rectangle {
             height: root.inner-h;
             enabled: !root.item.closing;
             accessible-role: tab;
-            accessible-label: root.item.title;
+            accessible-label: FileNames.display(root.item.title, root.item.path);
             accessible-action-default => {
                 root.activate();
             }
@@ -141,7 +142,7 @@ export component TabRow inherits Rectangle {
         Tip {
             hover: ta.has-hover && root.item.active && !root.item.closing;
             pressed: ta.pressed;
-            text: root.item.title;
+            text: FileNames.display(root.item.title, root.item.path);
             side: 2;
         }
         // The line on the tab in front, at the row's left edge.
@@ -181,7 +182,7 @@ export component TabRow inherits Rectangle {
             x: 34px;
             width: max(0px, root.full - self.x - root.right-w);
             height: root.inner-h;
-            text: root.item.title;
+            text: FileNames.display(root.item.title, root.item.path);
             color: root.item.active ? Theme.text : Theme.text-muted;
             font-size: Theme.font-small;
             vertical-alignment: center;

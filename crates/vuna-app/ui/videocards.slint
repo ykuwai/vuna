@@ -1,3 +1,4 @@
+import { FileNames } from "filenames.slint";
 // The cards that list videos: the Home and History cards, the small related rows, the grid that
 // lays cards out, and the search result rows.
 
@@ -36,6 +37,8 @@ export component RecentCard inherits Rectangle {
     in property <bool> tab-stop;
     in property <bool> tab-follow;
     callback tab-arrow(int, int);
+    callback tab-extend(int, int);
+    callback tab-pointed();
     callback tab-gained;
     // The shape of the picture (width over height): the thumbnail of a portrait video is narrow.
     in property <float> thumb-aspect: 16 / 9;
@@ -109,6 +112,7 @@ export component RecentCard inherits Rectangle {
         picking: Selection.picking(root.section);
         pick(how) => {
             Selection.pick(root.section, root.index, how);
+            root.tab-pointed();
         }
         activated => {
             root.clicked();
@@ -264,7 +268,7 @@ export component RecentCard inherits Rectangle {
                 x: 10px;
                 y: parent.height - self.height - 10px;
                 width: parent.width - 20px - (root.item.duration == "" ? 0px : 64px);
-                text: root.item.title;
+                text: FileNames.display(root.item.title, root.item.path);
                 color: Theme.over-fg;
                 font-size: Theme.font-small;
                 font-weight: Theme.weight-title;
@@ -303,6 +307,7 @@ export component RecentCard inherits Rectangle {
             on: root.picked;
             file: root.item.path;
             shown: root.pickable && (root.hovered || Selection.picking(root.section));
+            picked => { root.tab-pointed(); }
         }
         // The preview's seek bar (see bar-inset).
         Rectangle {
@@ -486,7 +491,7 @@ export component RecentCard inherits Rectangle {
     }
     // The title, or a field in its place while it's renamed (right-click, Rename).
     if root.show-text && !root.renaming: Text {
-        text: root.item.title;
+        text: FileNames.display(root.item.title, root.item.path);
         color: Theme.text;
         font-size: Theme.font-body;
         font-weight: Theme.weight-title;
@@ -571,6 +576,8 @@ export component RecentCard inherits Rectangle {
         ring-radius: Theme.radius-card;
         reveal-margin: 72px;
         arrows: true;
+        range-arrows: root.pickable;
+        range-arrow(dx, dy) => { root.tab-extend(dx, dy); }
         follow: root.tab-follow;
         arrow(dx, dy) => {
             root.tab-arrow(dx, dy);
@@ -659,7 +666,7 @@ export component RelatedRow inherits Rectangle {
             alignment: center;
             spacing: Theme.gap-xs;
             if !root.renaming: Text {
-                text: root.item.title;
+                text: FileNames.display(root.item.title, root.item.path);
                 color: Theme.text;
                 font-size: Theme.font-body;
                 font-weight: Theme.weight-title;
@@ -941,6 +948,17 @@ export component CardGrid inherits Rectangle {
         tab-arrow(dx, dy) => {
             root.tab-move(i, dx, dy);
         }
+        tab-extend(dx, dy) => {
+            let to = TabState.step(i, dx, dy, root.first, root.first + root.shown - 1, root.columns);
+            Selection.span(root.section, i, to);
+            root.tab-move(i, dx, dy);
+        }
+        tab-pointed => {
+            if root.tab-stops {
+                root.stop = i;
+                root.moving = true;
+            }
+        }
         tab-gained => {
             root.stop = i;
             root.moving = false;
@@ -1083,7 +1101,7 @@ export component SearchRow inherits Rectangle {
                 font-size: Theme.font-title;
             }
             if !root.renaming: Text {
-                text: root.item.title;
+                text: FileNames.display(root.item.title, root.item.path);
                 color: Theme.text;
                 font-size: Theme.font-title;
                 font-weight: Theme.weight-medium;

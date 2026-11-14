@@ -1,3 +1,4 @@
+import { FileNames } from "filenames.slint";
 // The pieces of the music player's now-playing overlay (D-083, musicbar.slint): the song that
 // the app-wide music player plays, its square artwork (the song's cover, else a picture generated
 // from its mood, see musicvisual.slint), the title, artist and album, and the lyrics. Synced
@@ -30,6 +31,7 @@ export global NowPlaying {
     // rather than the song before's.
     in property <bool> loading;
     in property <string> title;
+    in property <string> file-path;
     // Empty when the tags do not say.
     in property <string> artist;
     in property <string> album;
@@ -427,7 +429,7 @@ export component Names inherits VerticalLayout {
     in property <length> title-size: 26px;
     spacing: Theme.gap-xs;
     Text {
-        text: NowPlaying.title;
+        text: FileNames.display(NowPlaying.title, NowPlaying.file-path);
         font-size: root.title-size;
         font-weight: Theme.weight-title;
         color: Theme.text;

@@ -1,3 +1,4 @@
+import { FileNames } from "filenames.slint";
 // The cards of a folder page: videos and photos in justified rows (D-112). Every card keeps the
 // shape of its picture, so a portrait video is narrow and a panorama is wide, and the pictures of
 // a row are all as high as each other. Which cards stand where is decided in Rust (photo/justified.rs,
@@ -89,7 +90,7 @@ component PhotoTile inherits Rectangle {
                 x: 10px;
                 y: parent.height - self.height - 8px;
                 width: parent.width - 20px;
-                text: root.item.title;
+                text: FileNames.display(root.item.title, root.item.path);
                 color: Theme.over-fg;
                 font-size: Theme.font-small;
                 font-weight: Theme.weight-medium;
@@ -134,7 +135,7 @@ component PhotoTile inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             vertical-alignment: top;
-            text: root.item.title;
+            text: FileNames.display(root.item.title, root.item.path);
             color: Theme.text-muted;
             font-size: Theme.font-small;
             overflow: elide;

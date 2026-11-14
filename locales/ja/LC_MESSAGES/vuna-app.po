@@ -8656,3 +8656,26 @@ msgstr "次に再生"
 msgctxt "FolderPage"
 msgid "No files with this tag"
 msgstr "このタグのファイルはありません"
+msgctxt "SelectableText"
+msgid "Add as tag"
+msgstr "タグとして追加"
+
+msgctxt "Preferences"
+msgid "Show file extensions"
+msgstr "拡張子を表示"
+
+msgctxt "Preferences"
+msgid "Automatic"
+msgstr "自動"
+
+msgctxt "Preferences"
+msgid "Show"
+msgstr "表示"
+
+msgctxt "Preferences"
+msgid "Hide"
+msgstr "非表示"
+
+msgctxt "SelectableText"
+msgid "Copy"
+msgstr "コピー"

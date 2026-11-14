@@ -4,6 +4,7 @@
 
 // A song as a row of a list.
 export struct MusicSong {
+    path: string,
     title: string,
     artist: string,
     album: string,
@@ -39,6 +40,7 @@ export struct MusicArtist {
 
 // A podcast episode or an audiobook, and how far it was heard.
 export struct MusicSpoken {
+    path: string,
     title: string,
     detail: string,       // the show or the author, and the album
     length: string,

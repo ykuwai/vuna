@@ -1293,6 +1293,13 @@ fn present(ui: &AppWindow, s: &Session, env: &Env, pictures: bool) {
         st.set_fail_detail(f.detail.as_str().into());
     }
     let name = s.path().map(file_name).unwrap_or_default();
+    let path = s
+        .path()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if st.get_file_path() != path.as_str() {
+        st.set_file_path(path.into());
+    }
     if st.get_file_name() != name.as_str() {
         st.set_file_name(name.into());
     }

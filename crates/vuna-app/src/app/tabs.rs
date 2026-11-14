@@ -18,6 +18,7 @@ use vuna_core::{BrowseKind, PlayerCommand, TabId};
 pub struct StripEntry {
     pub id: TabId,
     pub title: String,
+    pub path: Option<std::path::PathBuf>,
     pub active: bool,
     /// The page a browse tab shows; `None` for a video tab.
     pub page: Option<BrowseKind>,
@@ -599,6 +600,7 @@ impl App {
                     StripEntry {
                         id: t.id,
                         title: tab_title(self.browse_title(t.page(), t.kinds()), layer.clone()),
+                        path: t.layer().map(|l| l.path().to_path_buf()),
                         active: self.showing_home && i == self.active_browse,
                         page: layer.is_none().then(|| t.page().browse_kind()),
                         closable: true,
@@ -612,6 +614,7 @@ impl App {
                     StripEntry {
                         id: t.id,
                         title: t.label(),
+                        path: t.path.clone(),
                         active: i == self.active && !self.showing_home,
                         page: None,
                         closable: true,

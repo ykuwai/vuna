@@ -2396,6 +2396,14 @@ impl App {
         // The title's pencil: the file's own name. An edit of another file (the page moved on)
         // is given up.
         let item = self.play_item_path();
+        set_str(
+            st.get_file_path(),
+            &item
+                .as_deref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            |v| st.set_file_path(v),
+        );
         let (stem, ext) = item.as_deref().map(stem_and_ext).unwrap_or_default();
         set_str(st.get_file_stem(), &stem, |v| st.set_file_stem(v));
         set_str(st.get_file_ext(), &ext, |v| st.set_file_ext(v));
@@ -2522,6 +2530,9 @@ impl App {
         let next = list.get(index + 1).cloned();
         st.set_has_next_item(next.is_some());
         if let Some(next) = next {
+            set_str(st.get_next_path(), &next.to_string_lossy(), |v| {
+                st.set_next_path(v)
+            });
             set_str(
                 st.get_next_title(),
                 &crate::folder::stem_title(&next),
@@ -2640,6 +2651,9 @@ impl App {
         st.set_has_next_item(next.is_some());
         if let Some(next) = next {
             let row = self.music.row_of(&next);
+            set_str(st.get_next_path(), &next.to_string_lossy(), |v| {
+                st.set_next_path(v)
+            });
             set_str(st.get_next_title(), &row.title, |v| st.set_next_title(v));
             let meta = joined(&[Some(row.artist.to_string()), Some(row.length.to_string())]);
             set_str(st.get_next_meta(), &meta, |v| st.set_next_meta(v));
@@ -2698,6 +2712,9 @@ impl App {
                     .parent()
                     .map(crate::folder::file_name)
                     .unwrap_or_default();
+                set_str(st.get_mini_path(), &path.to_string_lossy(), |v| {
+                    st.set_mini_path(v)
+                });
                 set_str(st.get_mini_title(), &title, |v| st.set_mini_title(v));
                 set_str(st.get_mini_sub(), &sub, |v| st.set_mini_sub(v));
                 st.set_mini_playing(playing);
@@ -2707,6 +2724,14 @@ impl App {
                 st.set_mini_has_next(o.session.index + 1 < o.session.len());
             }
             Some(Mini::Song) => {
+                let path = self
+                    .music
+                    .tab
+                    .as_ref()
+                    .and_then(|t| t.path.as_deref())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                set_str(st.get_mini_path(), &path, |v| st.set_mini_path(v));
                 let ui = self.ui();
                 let bar = ui.global::<crate::MusicBar>();
                 let np = ui.global::<crate::NowPlaying>();
@@ -2919,6 +2944,19 @@ fn set_str(now: slint::SharedString, want: &str, set: impl FnOnce(slint::SharedS
     }
 }
 
+/// Selected UTF-8 text; an empty selection means the entire displayed label.
+fn selected_text(text: &str, anchor: i32, cursor: i32) -> &str {
+    if anchor == cursor {
+        return text;
+    }
+    let start = usize::try_from(anchor.min(cursor)).ok();
+    let end = usize::try_from(anchor.max(cursor)).ok();
+    start
+        .zip(end)
+        .and_then(|(a, b)| text.get(a..b))
+        .unwrap_or("")
+}
+
 /// The callbacks of the play page and the mini player.
 pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
     let st = ui.global::<PlayState>();
@@ -2966,6 +3004,14 @@ pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
         }
     });
     let a = app.clone();
+    st.on_add_text_tag({
+        let a = app.clone();
+        move |text, anchor, cursor| {
+            if let Ok(mut app) = a.try_borrow_mut() {
+                app.play_add_tag(selected_text(&text, anchor, cursor));
+            }
+        }
+    });
     st.on_add_tag(move |text| {
         if let Ok(mut app) = a.try_borrow_mut() {
             app.play_add_tag(&text);
@@ -3080,6 +3126,17 @@ pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
 
 #[cfg(test)]
 mod rename_tests {
+    #[test]
+    fn selected_tag_text_uses_utf8_offsets_in_either_direction() {
+        let text = "hello 日本語.mp4";
+        assert_eq!(selected_text(text, 6, 15), "日本語");
+        assert_eq!(selected_text(text, 15, 6), "日本語");
+        assert_eq!(selected_text(text, 6, 6), text);
+        for (a, c) in [(-1, 6), (7, 15), (0, 100)] {
+            assert_eq!(selected_text(text, a, c), "");
+        }
+    }
+
     use super::*;
 
     #[test]

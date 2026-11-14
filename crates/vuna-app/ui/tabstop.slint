@@ -92,6 +92,15 @@ export component TabStop inherits FocusScope {
     in property <bool> arrows;
     in property <bool> follow;
     callback arrow(int, int);
+    in property <bool> range-arrows;
+    callback range-arrow(int, int);
+    function move-arrow(dx: int, dy: int, extend: bool) {
+        if extend && root.range-arrows {
+            root.range-arrow(dx, dy);
+        } else {
+            root.arrow(dx, dy);
+        }
+    }
     callback gained();
     property <bool> take: root.available && root.follow;
     changed take => {
@@ -166,16 +175,16 @@ export component TabStop inherits FocusScope {
         }
         if root.arrows && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta {
             if e.text == Key.LeftArrow {
-                root.arrow(-1, 0);
+                root.move-arrow(-1, 0, e.modifiers.shift);
                 return accept;
             } else if e.text == Key.RightArrow {
-                root.arrow(1, 0);
+                root.move-arrow(1, 0, e.modifiers.shift);
                 return accept;
             } else if e.text == Key.UpArrow {
-                root.arrow(0, -1);
+                root.move-arrow(0, -1, e.modifiers.shift);
                 return accept;
             } else if e.text == Key.DownArrow {
-                root.arrow(0, 1);
+                root.move-arrow(0, 1, e.modifiers.shift);
                 return accept;
             }
         }

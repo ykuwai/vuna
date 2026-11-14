@@ -1,3 +1,4 @@
+import { FileNames } from "filenames.slint";
 // One tab of the tab strip: its slot, its shape, the close and mute marks, and the drag
 // that reorders or tears it off.
 
@@ -12,6 +13,7 @@ export struct TabItem {
     /// because a closed tab keeps its row while it shrinks away.
     id: int,
     title: string,
+    path: string,
     active: bool,
     /// Already closed in Rust: the row shrinks to nothing, then Rust removes it. Not clickable.
     closing: bool,
@@ -220,7 +222,7 @@ export component TabSlot inherits Rectangle {
         Tip {
             hover: ta.has-hover && root.item.active && !root.item.closing;
             pressed: ta.pressed;
-            text: root.item.title;
+            text: FileNames.display(root.item.title, root.item.path);
         }
         Icon {
             x: 10px;
@@ -233,7 +235,7 @@ export component TabSlot inherits Rectangle {
             x: 32px;
             width: max(0px, root.full - self.x - root.right-w);
             height: parent.height;
-            text: root.item.title;
+            text: FileNames.display(root.item.title, root.item.path);
             color: root.item.active ? Theme.text : Theme.text-muted;
             font-size: Theme.font-small;
             vertical-alignment: center;

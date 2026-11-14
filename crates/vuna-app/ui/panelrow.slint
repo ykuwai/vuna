@@ -1,3 +1,4 @@
+import { FileNames } from "filenames.slint";
 // One row of the side panel: a file, a chapter, a favorite scene or a queued video, with its
 // rename field and its little buttons.
 
@@ -275,7 +276,7 @@ export component PanelRow inherits Rectangle {
             Text {
                 visible: !root.editing;
                 width: parent.width;
-                text: root.item.title;
+                text: root.item.frame ? root.item.title : FileNames.display(root.item.title, root.item.id);
                 color: root.item.current ? Theme.accent-ink : Theme.text;
                 font-size: Theme.font-label;
                 font-weight: root.item.current ? 600 : 400;

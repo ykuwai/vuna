@@ -167,6 +167,18 @@ fn sync_window(app: &App, ui: &AppWindow) {
     } else {
         app.tab().label()
     };
+    let path = if app.showing_home {
+        app.overlay_video_path()
+    } else {
+        app.current_path()
+    };
+    let path = path
+        .as_deref()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if ui.get_media_path() != path.as_str() {
+        ui.set_media_path(path.into());
+    }
     let photo_state = ui.global::<crate::PhotoState>();
     if photo_state.get_video_title() != title.as_str() {
         photo_state.set_video_title(title.as_str().into());

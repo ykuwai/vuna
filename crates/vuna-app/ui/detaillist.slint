@@ -1,3 +1,4 @@
+import { FileNames } from "filenames.slint";
 import { TabStop } from "tabstop.slint";
 // The folder page as a list (the other way to see a folder besides the tiles): one row per file
 // with its picture, name, when it was changed, how big it is and how long, like a file manager.
@@ -344,7 +345,7 @@ component DetailRow inherits Rectangle {
             min-width: 24px;
         }
         if !root.renaming: Text {
-            text: root.item.name-ext;
+            text: FileNames.mode == 2 ? "" : root.item.name-ext;
             color: Theme.text-muted;
             font-size: Theme.font-body;
             vertical-alignment: center;
