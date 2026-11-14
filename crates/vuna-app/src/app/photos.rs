@@ -55,7 +55,7 @@ impl App {
     /// window's size: on a folder page that shows photos.
     pub fn thumb_keys_apply(&self) -> bool {
         self.showing_home
-            && matches!(self.page, Page::Folder(_))
+            && matches!(self.page, Page::Folder(_) | Page::Tag(_))
             && self.active_media_kinds().has_images()
     }
 
@@ -226,11 +226,12 @@ impl App {
         };
         // The chip lit already, and kept: nothing changes (the page is not read again).
         let lit = self.with_home(|home| self.media_kinds_with(home).chip_number());
-        if lit == kinds.bits() && (self.page.lists_favorites() || self.media_filter() == kinds) {
+        let local = self.page.lists_favorites() || matches!(self.page, Page::Tag(_));
+        if lit == kinds.bits() && (local || self.media_filter() == kinds) {
             return;
         }
         // The favorites page keeps its own choice, on its tab (D-157).
-        if self.page.lists_favorites() {
+        if local {
             if let Some(tab) = self.browse.get_mut(self.active_browse) {
                 tab.set_kinds(kinds);
             }

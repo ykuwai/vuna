@@ -3093,17 +3093,9 @@ msgctxt "PhotoView"
 msgid "Open in a new tab"
 msgstr "新しいタブで開く"
 
-msgctxt "FolderToolbar"
-msgid "Sort"
-msgstr "並べ替え"
-
 msgctxt "SortChip"
 msgid "Change the order"
 msgstr "並べ替え"
-
-msgctxt "FolderToolbar"
-msgid "Show the folder in a random order"
-msgstr "順番をランダムにする"
 
 msgctxt "ThumbSize"
 msgid "Smaller thumbnails"
@@ -8624,3 +8616,43 @@ msgstr "Enter か枠の外のクリックで名前を変更 · Esc で取り消�
 msgctxt "TitleRename"
 msgid "File name"
 msgstr "ファイル名"
+
+msgctxt "ItemRow"
+msgid "Previous item"
+msgstr "前の項目"
+
+msgctxt "ItemRow"
+msgid "Up next"
+msgstr "次に再生"
+
+msgctxt "OrderTools"
+msgid "Sort"
+msgstr "並べ替え"
+
+msgctxt "QueuePreviewRow"
+msgid "Now playing"
+msgstr "再生中"
+
+msgctxt "QueuePreviewRow"
+msgid "Previous item"
+msgstr "前の項目"
+
+msgctxt "QueuePreviewRow"
+msgid "Up next"
+msgstr "次に再生"
+
+msgctxt "SongRow"
+msgid "Now playing"
+msgstr "再生中"
+
+msgctxt "SongRow"
+msgid "Previous item"
+msgstr "前の項目"
+
+msgctxt "SongRow"
+msgid "Up next"
+msgstr "次に再生"
+
+msgctxt "FolderPage"
+msgid "No files with this tag"
+msgstr "このタグのファイルはありません"

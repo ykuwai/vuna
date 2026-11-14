@@ -14,6 +14,7 @@ import { KindNames } from "sorts.slint";
 import { Ease, Theme } from "theme.slint";
 
 export component FolderPage inherits VerticalLayout {
+    in property <bool> tagged;
     in property <[RecentItem]> page-videos;
     in property <[FolderTile]> page-folders;
     in property <bool> page-loading;
@@ -328,7 +329,7 @@ export component FolderPage inherits VerticalLayout {
             spacing: Theme.gap-l;
             padding-top: Theme.gap-xl;
             Text {
-                text: root.folder-kinds == 1 ? @tr("No videos in this folder") : root.folder-kinds == 2 ? @tr("No photos in this folder") : root.folder-kinds == 4 ? @tr("No audio in this folder") : @tr("No videos, photos or audio in this folder");
+                text: root.tagged ? @tr("No files with this tag") : root.folder-kinds == 1 ? @tr("No videos in this folder") : root.folder-kinds == 2 ? @tr("No photos in this folder") : root.folder-kinds == 4 ? @tr("No audio in this folder") : @tr("No videos, photos or audio in this folder");
                 wrap: word-wrap;
                 color: Theme.text-muted;
                 horizontal-alignment: center;

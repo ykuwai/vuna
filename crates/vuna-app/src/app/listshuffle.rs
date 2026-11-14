@@ -14,6 +14,7 @@ use std::path::PathBuf;
 pub struct ListShuffle {
     /// The page that is shuffled.
     on: RefCell<Option<Page>>,
+    pub(super) tag_sort: RefCell<crate::home::FolderSort>,
 }
 
 /// The key a page's order is kept under (see `shuffle::arrange`), for the pages that list
@@ -56,6 +57,14 @@ impl App {
     /// Whether the page in front is shuffled (the chip is lit).
     pub fn list_shuffled(&self) -> bool {
         self.list_shuffle.on.borrow().as_ref() == Some(&self.page)
+    }
+
+    pub(super) fn leave_list_shuffle(&self) {
+        if let Some(page) = self.list_shuffle.on.borrow_mut().take()
+            && let Some(key) = key_of(&page)
+        {
+            crate::shuffle::drop_list(&key);
+        }
     }
 
     /// The key to arrange the page's list by while it is shuffled. A shuffle of a page that is

@@ -92,7 +92,9 @@ impl App {
 
     /// Whether the page in front is a folder shown as a list.
     pub fn list_view_showing(&self) -> bool {
-        self.showing_home && matches!(self.page, Page::Folder(_)) && self.folder_list_view()
+        self.showing_home
+            && matches!(self.page, Page::Folder(_) | Page::Tag(_))
+            && self.folder_list_view()
     }
 
     /// Tiles or list. One choice for every folder and window, kept for the next start.
