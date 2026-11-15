@@ -607,7 +607,7 @@ impl Tab {
             if first {
                 self.video_fade_pending = false;
                 // Rendering must not change Slint properties. Publish after this frame instead.
-                let ui = ui.clone();
+                let ui = self.ui.clone();
                 slint::Timer::single_shot(std::time::Duration::ZERO, move || {
                     if let Some(ui) = ui.upgrade() {
                         ui.invoke_sync_tick();
