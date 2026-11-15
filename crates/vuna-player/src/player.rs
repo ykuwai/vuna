@@ -204,6 +204,23 @@ struct LoadState {
     asked: u64,
     started: u64,
     settled: u64,
+    /// Playback has restarted after the current file loaded.
+    frame_ready: bool,
+}
+
+impl LoadState {
+    /// A restart from an older file must not uncover the next file's texture.
+    fn frame_restarted(&mut self) -> bool {
+        if self.frame_ready
+            || self.asked == 0
+            || self.started != self.asked
+            || self.settled != self.asked
+        {
+            return false;
+        }
+        self.frame_ready = true;
+        true
+    }
 }
 
 /// A video stopped just before its end by a seek.
@@ -340,6 +357,11 @@ impl Player {
     /// Why the file last handed to the player could not be opened, until the next load starts.
     pub fn load_failure(&self) -> Option<LoadFailure> {
         self.shared.load().failure.clone()
+    }
+
+    /// mpv has restarted playback after loading the current file.
+    pub fn first_frame_ready(&self) -> bool {
+        self.shared.load().frame_ready
     }
 
     pub(crate) fn mpv(&self) -> &Arc<Mpv> {
@@ -886,6 +908,7 @@ impl Player {
     /// audio and subtitle tracks. Used to bring back a video whose player was closed.
     pub fn open_with(&self, path: &Path, options: OpenOptions) {
         let path = path.to_string_lossy().into_owned();
+        self.shared.load().frame_ready = false;
         // A video waits for the renderer (mpv's video output needs it), but music and spoken
         // audio in the app's own view draw nothing through mpv (`audio-display=no`): they start
         // at once, so a song opened in a tab whose window has not drawn yet (hidden, minimised,
@@ -902,7 +925,11 @@ impl Player {
 
     fn load(&self, path: &str, how: &OpenOptions) {
         lock(&self.shared.end_hold).take();
-        self.shared.load().asked += 1;
+        {
+            let mut load = self.shared.load();
+            load.asked += 1;
+            load.frame_ready = false;
+        }
         // A composite belongs to the file it was made for (`lavfi-complex` would outlive it).
         if let Some(c) = lock(&self.compositor).as_ref() {
             let _ = self.command_async(&["set", "lavfi-complex", ""]);
@@ -1250,7 +1277,7 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
             Ok(Event::PlaybackRestart) => {
                 deinterlace.frame_shown(client);
                 run_steps(client, &shared, StepQueue::restarted);
-                false
+                shared.load().frame_restarted()
             }
             Ok(Event::FileLoaded) => {
                 // The meter's filter failed and mpv went on without the sound: again without it.

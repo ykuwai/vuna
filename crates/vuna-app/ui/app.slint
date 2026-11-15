@@ -137,6 +137,7 @@ export component AppWindow inherits Window {
     property <bool> photo-mode: PhotoState.active;
     in property <bool> fbo-mode;
     in property <image> video-frame;
+    in property <bool> video-fade-wait;
     // Ambient mode (Settings): the glow in the letterbox bars, sampled from the picture (Rust).
     in-out property <bool> ambient-mode: true;
     callback toggle-ambient <=> prefs.toggle-ambient;
@@ -871,7 +872,7 @@ export component AppWindow inherits Window {
                 }
                 // The wheel zooms the picture (Settings, Playback, can turn that off).
                 scroll-event(e) => {
-                    if root.has-media && !root.pip && Math.abs(e.delta-y) > 0px {
+                    if root.has-media && !root.pip && !(self.mouse-y >= self.height - 75px && self.mouse-y <= self.height - 32px) && Math.abs(e.delta-y) > 0px {
                         VideoActions.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, self.width, self.height);
                         return accept;
                     }
@@ -915,6 +916,7 @@ export component AppWindow inherits Window {
         shown: root.has-media && !root.photo-mode;
         drawn: root.fbo-mode && root.has-media && !root.photo-mode;
         frame: root.video-frame;
+        fade-wait: root.video-fade-wait;
         clip-width: max(1, round(root.video-shown-width / 1phx));
         clip-height: max(1, round(root.height / 1phx) - round(root.top-inset / 1phx) - round(root.edit-inset / 1phx));
         // Ambient glow: over the black bars of the picture, under every control.
@@ -2085,7 +2087,7 @@ export component AppWindow inherits Window {
     // ---- subtitles are being made: how far, and the way to stop. Beside the play page's player
     // column, clear of the list at its right ----
     SpeechBadge {
-        visible: SpeechState.busy && !root.pip;
+        visible: SpeechState.busy && !root.pip && (!root.is-maximized || root.fullscreen);
         x: (root.notes-play && !root.fullscreen ? root.notes-x1 : root.width - 20px) - self.width;
         y: root.height - self.height - 16px - (CastState.active ? 36px : 0px) - (root.has-media && !root.photo-mode ? 64px : 0px);
     }

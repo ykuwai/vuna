@@ -559,20 +559,22 @@ export component SpeechBadge inherits Rectangle {
             max-width: 260px;
         }
         Rectangle {
-            width: 24px;
-            Icon {
-                source: Icons.close;
-                size: 14px;
-                x: (parent.width - 14px) / 2;
-                y: (parent.height - 14px) / 2;
-                colorize: Theme.over-text-soft;
+            width: 52px;
+            height: 24px;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.over-text-soft;
+            Text {
+                text: @tr("Cancel");
+                color: Theme.over-fg;
+                font-size: Theme.font-small;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
             ClickArea {
                 accessible-role: button;
                 accessible-label: @tr("Stop making subtitles");
-                clicked => {
-                    SpeechState.cancel();
-                }
+                clicked => { SpeechState.cancel(); }
             }
         }
     }

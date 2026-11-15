@@ -156,6 +156,12 @@ pub(crate) fn page_layer_up(ui: &AppWindow) -> bool {
 /// there and the window's title.
 fn sync_window(app: &App, ui: &AppWindow) {
     ui.set_has_media(app.has_media());
+    ui.set_video_fade_wait(
+        app.has_media()
+            && !app.tab().is_photo()
+            && !app.tab().is_audio()
+            && app.tab().video_fade_pending,
+    );
     ui.global::<crate::PhotoState>()
         .set_active(app.photo_mode());
     // Window title follows the visible tab (Home shows just "vuna").

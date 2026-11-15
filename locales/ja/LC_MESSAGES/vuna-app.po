@@ -2826,14 +2826,6 @@ msgid "Next photo"
 msgstr "次の写真"
 
 msgctxt "PhotoView"
-msgid "Show the whole photo"
-msgstr "写真全体を表示"
-
-msgctxt "PhotoView"
-msgid "Fill the window"
-msgstr "ウィンドウいっぱいに表示"
-
-msgctxt "PhotoView"
 msgid "Copy the photo"
 msgstr "写真をコピー"
 
@@ -7947,6 +7939,10 @@ msgstr "字幕を作る準備をしています"
 msgctxt "SpeechBadge"
 msgid "Making subtitles {}%"
 msgstr "字幕を作成中 {}%"
+
+msgctxt "SpeechBadge"
+msgid "Cancel"
+msgstr "中止"
 
 msgctxt "SpeechBadge"
 msgid "Stop making subtitles"

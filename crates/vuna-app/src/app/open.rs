@@ -262,9 +262,14 @@ impl App {
         tab.opening = Some(path.clone());
         tab.path = Some(path.clone());
         // The file's kind, decided here once (see `Tab::is_audio`).
-        tab.is_audio();
+        tab.video_fade_pending = !tab.is_audio();
         tab.open_paused = background;
         let tab_id = tab.id;
+        let fade_pending = tab.video_fade_pending;
+        if matches!(slot, Slot::Tab(i) if i == self.active) && fade_pending {
+            // Cover the old texture before the next window frame, even before the next sync.
+            self.ui().set_video_fade_wait(true);
+        }
         // A worker that cannot start would leave the tab "opening" for ever.
         let spawned = crate::spawn::named("vuna-open-prepare", move || {
             let mut ready = prepare_open(tab_id, path, library.as_deref(), mode);
@@ -277,6 +282,7 @@ impl App {
         });
         if !spawned && let Some(tab) = self.video_by_id_mut(tab_id) {
             tab.opening = None;
+            tab.video_fade_pending = false;
         }
     }
 
