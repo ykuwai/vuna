@@ -57,7 +57,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         a.apply(PlayerCommand::SetVolume(f64::from(volume)));
     });
     on!(app, v.on_toggle_subtitles, |a| a
-        .toggle_subtitles_with_bezel());
+        .toggle_subtitles_from_button());
     on!(app, v.on_toggle_loop, |a| if page(a) {
         a.overlay_video_toggle_loop()
     } else {

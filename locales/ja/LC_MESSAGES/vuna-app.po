@@ -8703,5 +8703,6 @@ msgctxt "SpeechChoices"
 msgid "Local model file path"
 msgstr "ローカルモデルのファイルパス"
 
+msgctxt "Strings"
 msgid "Some subtitle or lyrics files could not be renamed"
 msgstr "一部の字幕または歌詞ファイルの名前を変更できませんでした"
