@@ -707,10 +707,6 @@ impl App {
         }
     }
 
-    pub fn overlay_video_toggle_subtitles(&self) {
-        self.overlay_video_apply(PlayerCommand::ToggleSubtitle);
-    }
-
     /// The gear menu's loop switch: the video on screen repeats from its start, which also
     /// frees it from the hold at its end.
     pub fn overlay_video_toggle_loop(&mut self) {
