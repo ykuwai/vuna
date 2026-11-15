@@ -39,8 +39,11 @@ export global SpeechState {
     // The engine chosen: 0 Apple, 1 Whisper.
     in property <int> engine;
     in property <[SpeechModelRow]> models;
+    in-out property <string> model-path;
+    callback use-model-path(string);
     // The model chosen is downloaded (with Whisper, the run can start without a download).
     in property <bool> model-ready;
+    in property <bool> local-model;
     // The size of the chosen model, in words, when it is not downloaded yet.
     in property <string> model-size;
     // The chosen model writes Japanese only.
@@ -81,6 +84,7 @@ export global SpeechState {
     out property <string> no-ffmpeg-note: @tr("Making subtitles needs ffmpeg. Install it, or set its place in the video editor's settings");
     out property <string> not-allowed-note: @tr("Speech recognition is not allowed for vuna. Allow it in System Settings, Privacy & Security");
     out property <string> unsupported-note: @tr("Apple's speech recognition does not know this language. Choose another one or Whisper");
+    out property <string> local-model-missing-note: @tr("The local model file could not be found. Check its path in Automatic subtitles settings.");
     out property <string> download-failed-note: @tr("The model could not be downloaded");
     out property <string> cancelled-note: @tr("Making subtitles was cancelled");
     out property <string> busy-note: @tr("Subtitles are being made for another video. Wait until they are ready");
@@ -437,6 +441,39 @@ export component SpeechChoices inherits VerticalLayout {
         Note {
             text: @tr("Larger models are more accurate and slower. A model is downloaded once from Hugging Face and kept for every video");
         }
+        Note {
+            text: @tr("You can also use a local whisper.cpp ggml model file (.bin), including quantized models. Enter its full path and choose Use file; select a model below to switch back.");
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-m;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 36px;
+                border-width: 1px;
+                border-color: Theme.outline;
+                border-radius: Theme.radius-control;
+                TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height;
+                    text <=> SpeechState.model-path;
+                    color: Theme.text;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                    single-line: true;
+                    accessible-role: text-input;
+                    accessible-label: @tr("Local model file path");
+                    accepted => { SpeechState.use-model-path(self.text); }
+                }
+            }
+            PillButton {
+                text: @tr("Use file");
+                clicked => { SpeechState.use-model-path(SpeechState.model-path); }
+            }
+        }
+        if SpeechState.local-model && !SpeechState.model-ready: Note {
+            text: @tr("The local model file could not be found. Check its path.");
+        }
         if root.list-height > 0px: Rectangle {
             height: min(root.list-height, list.preferred-height);
             border-radius: Theme.radius-control;
@@ -525,7 +562,8 @@ export component SpeechSheet inherits ModalSheet {
             PillButton {
                 kind: PillKind.filled;
                 font-weight: 600;
-                text: SpeechState.engine == 1 && !SpeechState.model-ready ? @tr("Download {} and make subtitles", SpeechState.model-size) : @tr("Make subtitles");
+                text: SpeechState.engine == 1 && !SpeechState.local-model && !SpeechState.model-ready ? @tr("Download {} and make subtitles", SpeechState.model-size) : @tr("Make subtitles");
+                enabled: SpeechState.engine != 1 || !SpeechState.local-model || SpeechState.model-ready;
                 clicked => {
                     SpeechState.start();
                 }

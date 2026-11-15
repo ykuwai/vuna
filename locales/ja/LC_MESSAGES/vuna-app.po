@@ -8624,3 +8624,31 @@ msgstr "Enter か枠の外のクリックで名前を変更 · Esc で取り消�
 msgctxt "TitleRename"
 msgid "File name"
 msgstr "ファイル名"
+
+msgctxt "SpeechChoices"
+msgid "You can also use a local whisper.cpp ggml model file (.bin), including quantized models. Enter its full path and choose Use file; select a model below to switch back."
+msgstr "端末内の whisper.cpp 用 ggml モデルファイル（.bin、量子化モデルも可）も使えます。フルパスを入力して「ファイルを使う」を押してください。下のモデルを選ぶと元に戻せます。"
+
+msgctxt "SpeechChoices"
+msgid "Use file"
+msgstr "ファイルを使う"
+
+msgctxt "SettingsMenu"
+msgid "Downloading the model {}%"
+msgstr "モデルをダウンロード中 {}%"
+
+msgctxt "SettingsMenu"
+msgid "Stop"
+msgstr "停止"
+
+msgctxt "SpeechState"
+msgid "The local model file could not be found. Check its path in Automatic subtitles settings."
+msgstr "指定したモデルファイルが見つかりません。自動字幕の設定でパスを確認してください。"
+
+msgctxt "SpeechChoices"
+msgid "The local model file could not be found. Check its path."
+msgstr "指定したモデルファイルが見つかりません。パスを確認してください。"
+
+msgctxt "SpeechChoices"
+msgid "Local model file path"
+msgstr "ローカルモデルのファイルパス"

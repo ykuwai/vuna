@@ -2081,7 +2081,7 @@ export component AppWindow inherits Window {
     // ---- subtitles are being made: how far, and the way to stop. Beside the play page's player
     // column, clear of the list at its right ----
     SpeechBadge {
-        visible: SpeechState.busy && !root.pip;
+        visible: SpeechState.busy && SpeechState.busy-stage != 4 && !root.pip;
         x: (root.notes-play && !root.fullscreen ? root.notes-x1 : root.width - 20px) - self.width;
         y: root.height - self.height - 16px - (CastState.active ? 36px : 0px) - (root.has-media && !root.photo-mode ? 64px : 0px);
     }

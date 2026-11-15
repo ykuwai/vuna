@@ -1,7 +1,7 @@
 // The cards that list videos: the Home and History cards, the small related rows, the grid that
 // lays cards out, and the search result rows.
 
-import { Badge, BadgeSize, NavTouch, RoundIconButton } from "buttons.slint";
+import { Badge, BadgeSize, ClickArea, NavTouch, RoundIconButton } from "buttons.slint";
 import { CardEdit, PreviewGate, PreviewState, VideoDrag } from "preview.slint";
 import { RenameField } from "renamefield.slint";
 import { CardLayout, Ease, Theme, WindowResize } from "theme.slint";
@@ -13,6 +13,7 @@ import { FocusRing, PickCheck, PickRing, Selection, TileFocus } from "selection.
 import { VideoThumb } from "thumb.slint";
 import { ShuffleFade } from "shuffle.slint";
 import { TabStop, TabState } from "tabstop.slint";
+import { DupeState } from "duplicates.slint";
 
 // A YouTube-style card: thumbnail with watched bar and duration, title and a detail line.
 export component RecentCard inherits Rectangle {
@@ -60,7 +61,8 @@ export component RecentCard inherits Rectangle {
     // The pointer is on the folder or the resume link under the title (they are set by those).
     property <bool> folder-hot;
     property <bool> other-hot;
-    out property <bool> hovered: card-ta.has-hover || remove-btn.hovered || bar-ta.has-hover || mute-btn.hovered || cc-btn.hovered || check.hovered || root.folder-hot || root.other-hot;
+    property <bool> dupe-hot;
+    out property <bool> hovered: card-ta.has-hover || remove-btn.hovered || bar-ta.has-hover || mute-btn.hovered || cc-btn.hovered || check.hovered || root.folder-hot || root.other-hot || root.dupe-hot;
     // The pointer is on the preview's seek bar: it thickens and the mini window shows.
     property <bool> bar-hot: root.previewing && bar-ta.has-hover;
     // Like YouTube: while the preview just plays, a thin translucent line flush with the bottom
@@ -225,6 +227,13 @@ export component RecentCard inherits Rectangle {
             y: 8px;
             border-radius: Theme.radius-tiny;
             text: @tr("In {} places", root.item.copies);
+            ClickArea {
+                enabled: root.interactive;
+                changed has-hover => { root.dupe-hot = self.has-hover; }
+                accessible-role: button;
+                accessible-label: @tr("In {} places", root.item.copies);
+                clicked => { DupeState.show-page(); }
+            }
         }
         // A photo is marked with a small picture icon at the bottom left, where a video has
         // nothing, so a grid of both reads at a glance (D-112).

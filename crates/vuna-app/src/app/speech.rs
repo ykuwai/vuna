@@ -99,6 +99,8 @@ struct Download {
 pub(super) struct Speech {
     /// The list generation this window shows.
     published: u64,
+    /// Last saved path sent to the editor; do not overwrite a draft on progress updates.
+    published_model_path: Option<String>,
     /// The video the sheet is about: its player and file.
     sheet_for: Option<(TabId, PathBuf)>,
     /// The cached subtitles were added to these players' videos.
@@ -117,6 +119,7 @@ pub(super) struct Speech {
 enum Choice {
     Apple,
     Whisper(&'static str),
+    Local,
 }
 
 /// A subtitle track to export, owned (it goes to a worker).
@@ -539,7 +542,9 @@ impl App {
             Choice::Whisper(id) => {
                 p.speech_engine = "whisper".into();
                 p.speech_model = id.into();
+                p.speech_model_path.clear();
             }
+            Choice::Local => p.speech_engine = "whisper".into(),
         });
         changed();
         self.speech_publish(true);
@@ -590,7 +595,16 @@ impl App {
             }
             return;
         }
+        let local_path = self.prefs.borrow().speech_model_path.clone();
+        if self.speech_kind() == Kind::Whisper
+            && !local_path.is_empty()
+            && !Path::new(&local_path).is_file()
+        {
+            self.note_requested(state.get_local_model_missing_note());
+            return;
+        }
         let needs_download = self.speech_kind() == Kind::Whisper
+            && self.prefs.borrow().speech_model_path.is_empty()
             && models_dir().is_none_or(|d| !self.speech_model().is_downloaded(&d));
         if !self.prefs.borrow().speech_confirmed || needs_download {
             self.speech.sheet_for = Some((id, path.clone()));
@@ -669,11 +683,13 @@ impl App {
                     legacy: std::env::var_os("VUNA_SPEECH_LEGACY").is_some(),
                 })
             }
-            Kind::Whisper => Prepared::Whisper(self.speech_model()),
+            Kind::Whisper => {
+                prepared_whisper(self.speech_model(), &self.prefs.borrow().speech_model_path)
+            }
         };
         let model = match &engine {
             Prepared::Whisper(m) => Some(m.id),
-            Prepared::Apple(_) => None,
+            Prepared::Apple(_) | Prepared::Local(_) => None,
         };
         let live = Arc::new(Mutex::new(Live::default()));
         let cancel = CancelFlag::new();
@@ -727,7 +743,20 @@ impl App {
         if catalog::model(id).is_none() {
             return;
         }
-        crate::prefs::update(&self.prefs, |p| p.speech_model = id.into());
+        crate::prefs::update(&self.prefs, |p| {
+            p.speech_model = id.into();
+            p.speech_model_path.clear();
+        });
+        changed();
+        self.speech_publish(true);
+    }
+
+    pub fn speech_use_model_path(&mut self, path: &str) {
+        let path = path.trim();
+        crate::prefs::update(&self.prefs, |p| {
+            p.speech_model_path = path.into();
+            p.speech_engine = "whisper".into();
+        });
         changed();
         self.speech_publish(true);
     }
@@ -866,9 +895,19 @@ impl App {
             };
             s.set_apple_auto_language(auto.into());
             let model = self.speech_model();
-            s.set_japanese_only(model.japanese_only());
+            let local_path = self.prefs.borrow().speech_model_path.clone();
+            if self.speech.published_model_path.as_deref() != Some(local_path.as_str()) {
+                s.set_model_path(local_path.clone().into());
+                self.speech.published_model_path = Some(local_path.clone());
+            }
+            s.set_local_model(!local_path.is_empty());
+            s.set_japanese_only(local_path.is_empty() && model.japanese_only());
             let dir = models_dir();
-            s.set_model_ready(dir.as_deref().is_some_and(|d| model.is_downloaded(d)));
+            s.set_model_ready(if local_path.is_empty() {
+                dir.as_deref().is_some_and(|d| model.is_downloaded(d))
+            } else {
+                Path::new(&local_path).is_file()
+            });
             s.set_model_size(crate::dupes::text::format_size(model.size).into());
             let list: Vec<SpeechModelRow> = catalog::MODELS
                 .iter()
@@ -878,7 +917,7 @@ impl App {
                     quantised: m.quantised,
                     size: crate::dupes::text::format_size(m.size).into(),
                     downloaded: dir.as_deref().is_some_and(|d| m.is_downloaded(d)),
-                    selected: m.id == model.id,
+                    selected: local_path.is_empty() && m.id == model.id,
                     downloading: dl_model == Some(m.id),
                     progress: if dl_model == Some(m.id) {
                         dl_fraction as f32
@@ -932,7 +971,11 @@ impl App {
         if support().is_some() {
             choices.push(Choice::Apple);
         }
+        let local_path = self.prefs.borrow().speech_model_path.clone();
         if vuna_speech::WHISPER {
+            if !local_path.is_empty() {
+                choices.push(Choice::Local);
+            }
             for m in catalog::MODELS {
                 if m.id == model.id || dir.is_some_and(|d| m.is_downloaded(d)) {
                     choices.push(Choice::Whisper(m.id));
@@ -946,6 +989,10 @@ impl App {
                     label: s.get_apple_choice(),
                     selected: kind == Kind::Apple,
                 },
+                Choice::Local => SpeechChoice {
+                    label: format!("{} · {}", s.get_whisper_choice(), local_path).into(),
+                    selected: kind == Kind::Whisper,
+                },
                 Choice::Whisper(id) => {
                     let m = catalog::model(id).expect("listed from the catalogue");
                     let size = crate::dupes::text::format_size(m.size);
@@ -956,7 +1003,9 @@ impl App {
                             s.invoke_family_name(m.family.code())
                         )
                         .into(),
-                        selected: kind == Kind::Whisper && m.id == model.id,
+                        selected: kind == Kind::Whisper
+                            && local_path.is_empty()
+                            && m.id == model.id,
                     }
                 }
             })
@@ -1373,7 +1422,15 @@ impl App {
                     .filter(|p| p.is_file())
                     .ok_or("the video is not a file on this computer")?;
                 if self.speech_kind() == Kind::Whisper {
-                    let ready = models_dir().is_some_and(|d| self.speech_model().is_downloaded(&d));
+                    let path = self.prefs.borrow().speech_model_path.clone();
+                    let ready = if path.is_empty() {
+                        models_dir().is_some_and(|d| self.speech_model().is_downloaded(&d))
+                    } else {
+                        Path::new(&path).is_file()
+                    };
+                    if !path.is_empty() && !ready {
+                        return Err("the local Whisper model file does not exist".into());
+                    }
                     let allowed = args
                         .get("download")
                         .and_then(|v| v.as_bool())
@@ -1473,6 +1530,15 @@ fn lower_priority() {
 enum Prepared {
     Apple(Engine),
     Whisper(&'static Model),
+    Local(PathBuf),
+}
+
+fn prepared_whisper(model: &'static Model, path: &str) -> Prepared {
+    if path.is_empty() {
+        Prepared::Whisper(model)
+    } else {
+        Prepared::Local(PathBuf::from(path))
+    }
 }
 
 struct Job {
@@ -1503,6 +1569,10 @@ impl Job {
             .map_err(|_| Failure::NoFfmpeg)?;
         let engine = match self.engine {
             Prepared::Apple(engine) => engine,
+            Prepared::Local(model) => Engine::Whisper {
+                model,
+                japanese_only: false,
+            },
             Prepared::Whisper(model) => {
                 let dir = catalog::models_dir(&self.data);
                 if !model.is_downloaded(&dir) {
@@ -1561,6 +1631,20 @@ impl Job {
 mod tests {
     use super::*;
     use vuna_core::{Track, TrackKind};
+
+    #[test]
+    fn local_model_is_used_without_selecting_a_catalogue_download() {
+        let model = catalog::model(catalog::DEFAULT_MODEL).unwrap();
+        assert!(matches!(prepared_whisper(model, ""), Prepared::Whisper(m) if m.id == model.id));
+        assert!(
+            matches!(prepared_whisper(model, "/models/custom.bin"), Prepared::Local(path) if path == Path::new("/models/custom.bin"))
+        );
+        let prefs: crate::prefs::Prefs =
+            serde_json::from_str(r#"{"speech_model_path":"/models/custom.bin"}"#).unwrap();
+        let saved = serde_json::to_string(&prefs).unwrap();
+        let restored: crate::prefs::Prefs = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.speech_model_path, "/models/custom.bin");
+    }
 
     fn audio(language: Option<&str>, selected: bool) -> Track {
         Track {
