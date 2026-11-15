@@ -44,11 +44,11 @@ impl NavId {
         NavId::Photos,
         NavId::Music,
         NavId::Favorites,
-        NavId::Tags,
         NavId::VideoEditing,
         NavId::Mixes,
         NavId::History,
         NavId::Duplicates,
+        NavId::Tags,
     ];
 
     /// The number `sidebar.slint` knows the page by.
@@ -327,7 +327,7 @@ mod tests {
             l.main(),
             [Library, Mixes, Photos, Music, Favorites, VideoEditing]
         );
-        assert_eq!(l.more(), [Tags, History, Duplicates]);
+        assert_eq!(l.more(), [History, Duplicates, Tags]);
     }
 
     #[test]
@@ -335,7 +335,7 @@ mod tests {
         let mut l = Layout::default();
         assert!(l.move_to(Photos, true, 0));
         assert_eq!(l.main(), [Library, Music, Favorites, VideoEditing]);
-        assert_eq!(l.more(), [Photos, Tags, Mixes, History, Duplicates]);
+        assert_eq!(l.more(), [Photos, Mixes, History, Duplicates, Tags]);
         // Past the end is the end.
         assert!(l.move_to(Library, true, 99));
         assert_eq!(l.more().last(), Some(&Library));
@@ -365,7 +365,7 @@ mod tests {
         assert_eq!(l.main(), [Photos, Favorites, Library, VideoEditing]);
         // Inside More as well.
         assert!(l.move_to(Duplicates, true, 0));
-        assert_eq!(l.more(), [Duplicates, Tags, Mixes, History, Music]);
+        assert_eq!(l.more(), [Duplicates, Mixes, History, Tags, Music]);
     }
 
     #[test]
@@ -383,7 +383,7 @@ mod tests {
         l.move_to(Photos, true, 0);
         let slots = l.slots();
         let ids: Vec<i32> = slots.iter().map(|s| s.id).collect();
-        assert_eq!(ids, [0, 7, 2, 3, -1, 1, 8, 4, 5, 6]);
+        assert_eq!(ids, [0, 7, 2, 3, -1, 1, 4, 5, 6, 8]);
         let marker = slots[4];
         assert_eq!((marker.more, marker.pos), (false, 4));
         assert!(slots[5].more && slots[5].pos == 0);
