@@ -165,6 +165,24 @@ impl App {
         }
     }
 
+    /// The CC button reports its new state even when keyboard feedback is disabled.
+    pub fn toggle_subtitles_from_button(&mut self) {
+        let ui = self.ui();
+        let strings = ui.global::<Strings>();
+        let state = self.video_state();
+        if state.tracks_of(TrackKind::Subtitle).next().is_none() {
+            self.note_requested(strings.get_no_subtitles());
+            return;
+        }
+        let on = state.selected(TrackKind::Subtitle).is_some() && state.subtitle_visible;
+        self.video_apply(PlayerCommand::ToggleSubtitle);
+        self.note_requested(if on {
+            strings.get_subtitles_off()
+        } else {
+            strings.get_subtitles_on()
+        });
+    }
+
     /// Shift+C: the next subtitle track.
     pub fn cycle_subtitle_with_bezel(&mut self) {
         self.video_apply(PlayerCommand::CycleSubtitle);

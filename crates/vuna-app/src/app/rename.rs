@@ -42,7 +42,15 @@ impl App {
         if new == old {
             return Ok(new);
         }
-        self.move_file(old, &new)
+        let result = self.move_file(old, &new)?;
+        if rename_sidecars(old, &new) {
+            self.note_error(
+                self.ui()
+                    .global::<crate::Strings>()
+                    .get_sidecars_not_renamed(),
+            );
+        }
+        Ok(result)
     }
 
     /// Renames the folder `old` to `typed` (a name without a path), in the same place. Nothing is
@@ -50,7 +58,7 @@ impl App {
     /// system from renaming it, and the tab would lose its file). The library, the saved folders,
     /// the pages of the tabs and the lists follow.
     pub fn rename_folder(&mut self, old: &Path, typed: &str) -> Result<PathBuf, RenameError> {
-        let name = renamed_file_name(Path::new("name"), typed, cfg!(windows))?;
+        let name = folder_name(typed)?;
         let new = old.with_file_name(&name);
         if new == old {
             return Ok(new);
@@ -278,6 +286,78 @@ impl App {
     }
 }
 
+/// Folder names containing colons are rejected on every platform.
+fn folder_name(typed: &str) -> Result<String, RenameError> {
+    if typed.contains(':') {
+        return Err(RenameError::Invalid);
+    }
+    renamed_file_name(Path::new("name"), typed, cfg!(windows))
+}
+
+/// Move recognized external subtitles and lyrics without replacing existing files. A hard link
+/// reserves the destination atomically; only after that succeeds is the original removed.
+/// Returns true if any matching sidecar could not be moved.
+fn rename_sidecars(old: &Path, new: &Path) -> bool {
+    let (Some(old_stem), Some(new_stem), Some(dir)) = (
+        old.file_stem().and_then(|s| s.to_str()),
+        new.file_stem().and_then(|s| s.to_str()),
+        old.parent(),
+    ) else {
+        return false;
+    };
+    if old_stem == new_stem {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    let mut skipped = false;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            skipped = true;
+            continue;
+        };
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(suffix) = name
+            .strip_prefix(old_stem)
+            .and_then(|s| s.strip_prefix('.'))
+        else {
+            continue;
+        };
+        let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if ![
+            "srt", "vtt", "lrc", "ass", "ssa", "sub", "idx", "smi", "sami", "sup", "ttml", "dfxp",
+        ]
+        .iter()
+        .any(|e| ext.eq_ignore_ascii_case(e))
+            || !entry.file_type().is_ok_and(|t| t.is_file())
+        {
+            continue;
+        }
+        let dest = new.with_file_name(format!("{new_stem}.{suffix}"));
+        if name_taken(&path, &dest) {
+            skipped = true;
+            continue;
+        }
+        if is_same_file(&path, &dest) {
+            if std::fs::rename(&path, &dest).is_err() {
+                skipped = true;
+            }
+        } else if std::fs::hard_link(&path, &dest).is_err() {
+            skipped = true;
+        } else if std::fs::remove_file(&path).is_err() {
+            let _ = std::fs::remove_file(&dest);
+            skipped = true;
+        }
+    }
+    skipped
+}
+
 /// The longest file name the file systems of the three systems take: 255 bytes on Linux and
 /// macOS, 255 UTF-16 units on Windows.
 const NAME_LIMIT: usize = 255;
@@ -427,6 +507,36 @@ mod tests {
 
     fn win(old: &str, typed: &str) -> Result<String, RenameError> {
         renamed_file_name(Path::new(old), typed, true)
+    }
+
+    #[test]
+    fn folder_names_reject_colons() {
+        assert!(matches!(folder_name("a:b"), Err(RenameError::Invalid)));
+    }
+
+    #[test]
+    fn sidecars_follow_and_collisions_are_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("film.mp4");
+        let new = dir.path().join("new.mp4");
+        for name in [
+            "film.srt",
+            "film.ja.vtt",
+            "film.lrc",
+            "film-extra.srt",
+            "new.lrc",
+        ] {
+            std::fs::write(dir.path().join(name), name).unwrap();
+        }
+        assert!(rename_sidecars(&old, &new));
+        assert!(dir.path().join("new.srt").exists());
+        assert!(dir.path().join("new.ja.vtt").exists());
+        assert!(dir.path().join("film.lrc").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("new.lrc")).unwrap(),
+            "new.lrc"
+        );
+        assert!(dir.path().join("film-extra.srt").exists());
     }
 
     #[test]

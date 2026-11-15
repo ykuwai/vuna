@@ -198,8 +198,8 @@ component NavButton inherits Rectangle {
     }
 }
 
-// "Open a file", in the toolbar beside the settings: a calm tonal pill (the accent faded under
-// accent text), not a loud filled one. In a narrow window only its icon stays, and the tip names it.
+// "Open a file", in the toolbar beside the settings: a neutral tonal pill.
+// In a narrow window only its icon stays, and the tip names it.
 component OpenFileButton inherits Rectangle {
     in property <bool> icon-only;
     callback clicked;
@@ -207,7 +207,7 @@ component OpenFileButton inherits Rectangle {
     height: 32px;
     width: root.icon-only ? 40px : content.preferred-width + 30px;
     border-radius: self.height / 2;
-    background: ta.pressed ? Theme.accent-tonal-pressed : ta.has-hover ? Theme.accent-tonal-hover : Theme.accent-tonal;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.pressed : Theme.hover-strong;
     animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.label;
@@ -221,11 +221,11 @@ component OpenFileButton inherits Rectangle {
             source: Icons.open-folder;
             size: 18px;
             y: (parent.height - self.height) / 2;
-            colorize: Theme.accent-tonal-ink;
+            colorize: Theme.text;
         }
         if !root.icon-only: Text {
             text: root.label;
-            color: Theme.accent-tonal-ink;
+            color: Theme.text;
             font-size: Theme.font-label;
             font-weight: 600;
             vertical-alignment: center;
@@ -389,7 +389,7 @@ export component TitleBar inherits Rectangle {
     // Back and Forward: in the toolbar row's left end, or, with the tabs in the column, after the
     // logo (the one bar has the logo at its left).
     back-btn := NavButton {
-        visible: !root.compact;
+        visible: !root.compact && !(root.search-compact && search.active);
         x: root.vertical ? logo.x + logo.width + 4px : 10px;
         y: root.tool-y + (root.bar-h - self.height) / 2;
         icon: Icons.back;
@@ -398,7 +398,7 @@ export component TitleBar inherits Rectangle {
         key: KeyHints.history-back;
     }
     forward-btn := NavButton {
-        visible: !root.compact;
+        visible: back-btn.visible;
         x: back-btn.x + back-btn.width + 2px;
         y: back-btn.y;
         icon: Icons.page-forward;
@@ -408,7 +408,7 @@ export component TitleBar inherits Rectangle {
     }
     // Home: a way back to the start page that does not step through the history.
     home-btn := NavButton {
-        visible: !root.compact;
+        visible: back-btn.visible;
         x: forward-btn.x + forward-btn.width + 6px;
         y: back-btn.y;
         icon: Icons.home-outline;
