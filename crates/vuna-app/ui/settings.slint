@@ -282,8 +282,8 @@ export component SettingsMenu inherits Rectangle {
             // engine or model too) is in the choices that open beside the row on hover.
             if root.can-make: MainRow {
                 icon: Icons.cc-on;
-                label: SpeechState.made-here ? @tr("Automatic subtitles") : @tr("Make subtitles");
-                value: SpeechState.busy-here ? SpeechState.busy-percent + "%" : SpeechState.made-here ? @tr("Show") : "";
+                label: SpeechState.busy-here && SpeechState.busy-stage == 4 ? @tr("Downloading the model {}%", SpeechState.busy-percent) : SpeechState.made-here ? @tr("Automatic subtitles") : @tr("Make subtitles");
+                value: SpeechState.busy-here && SpeechState.busy-stage == 4 ? @tr("Stop") : SpeechState.busy-here ? SpeechState.busy-percent + "%" : SpeechState.made-here ? @tr("Show") : "";
                 chevron: SpeechState.made-here || SpeechState.choices.length > 1;
                 changed hovered => {
                     root.speech-hovered = self.hovered;
@@ -295,6 +295,10 @@ export component SettingsMenu inherits Rectangle {
                     self.keyed = true;
                 }
                 clicked => {
+                    if SpeechState.busy-here && SpeechState.busy-stage == 4 {
+                        SpeechState.cancel();
+                        return;
+                    }
                     // With the keyboard, the choices the pointer finds beside the row are a page.
                     if self.keyed && self.has-choices {
                         self.keyed = false;

@@ -60,6 +60,8 @@ mod player_popup_tests;
 mod png_cache;
 mod pointer;
 mod prefs;
+#[cfg(test)]
+mod prefs_ui_tests;
 mod preview;
 mod rail_peek;
 mod refocus;

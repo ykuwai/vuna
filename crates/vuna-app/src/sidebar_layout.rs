@@ -84,14 +84,16 @@ impl NavId {
     pub fn default_after(self) -> Option<NavId> {
         match self {
             NavId::Music => Some(NavId::Photos),
-            NavId::Tags => Some(NavId::Favorites),
             _ => None,
         }
     }
 
     /// Whether the page sits under "More" until the user moves it.
     pub fn default_more(self) -> bool {
-        matches!(self, NavId::Mixes | NavId::History | NavId::Duplicates)
+        matches!(
+            self,
+            NavId::Tags | NavId::Mixes | NavId::History | NavId::Duplicates
+        )
     }
 }
 
@@ -323,17 +325,17 @@ mod tests {
         assert!(l.move_to(Mixes, false, 1));
         assert_eq!(
             l.main(),
-            [Library, Mixes, Photos, Music, Favorites, Tags, VideoEditing]
+            [Library, Mixes, Photos, Music, Favorites, VideoEditing]
         );
-        assert_eq!(l.more(), [History, Duplicates]);
+        assert_eq!(l.more(), [Tags, History, Duplicates]);
     }
 
     #[test]
     fn a_page_moves_from_the_bar_into_more() {
         let mut l = Layout::default();
         assert!(l.move_to(Photos, true, 0));
-        assert_eq!(l.main(), [Library, Music, Favorites, Tags, VideoEditing]);
-        assert_eq!(l.more(), [Photos, Mixes, History, Duplicates]);
+        assert_eq!(l.main(), [Library, Music, Favorites, VideoEditing]);
+        assert_eq!(l.more(), [Photos, Tags, Mixes, History, Duplicates]);
         // Past the end is the end.
         assert!(l.move_to(Library, true, 99));
         assert_eq!(l.more().last(), Some(&Library));
@@ -349,21 +351,21 @@ mod tests {
     fn reordering_inside_a_list_counts_the_insertion_point_between_rows() {
         let mut l = Layout::default();
         assert!(l.move_to(Music, true, 99));
-        // Drop Library after Favorites: the point between Favorites and Tags is 3.
+        // Drop Library after Favorites.
         assert!(l.move_to(Library, false, 3));
-        assert_eq!(l.main(), [Photos, Favorites, Library, Tags, VideoEditing]);
+        assert_eq!(l.main(), [Photos, Favorites, Library, VideoEditing]);
         // Drop Video editing before Photos.
         assert!(l.move_to(VideoEditing, false, 0));
-        assert_eq!(l.main(), [VideoEditing, Photos, Favorites, Library, Tags]);
+        assert_eq!(l.main(), [VideoEditing, Photos, Favorites, Library]);
         // Dropping a page on its own place (before or after itself) changes nothing.
         assert!(!l.move_to(Photos, false, 1));
         assert!(!l.move_to(Photos, false, 2));
         // The end of the list.
         assert!(l.move_to(VideoEditing, false, 5));
-        assert_eq!(l.main(), [Photos, Favorites, Library, Tags, VideoEditing]);
+        assert_eq!(l.main(), [Photos, Favorites, Library, VideoEditing]);
         // Inside More as well.
         assert!(l.move_to(Duplicates, true, 0));
-        assert_eq!(l.more(), [Duplicates, Mixes, History, Music]);
+        assert_eq!(l.more(), [Duplicates, Tags, Mixes, History, Music]);
     }
 
     #[test]
@@ -381,11 +383,11 @@ mod tests {
         l.move_to(Photos, true, 0);
         let slots = l.slots();
         let ids: Vec<i32> = slots.iter().map(|s| s.id).collect();
-        assert_eq!(ids, [0, 7, 2, 8, 3, -1, 1, 4, 5, 6]);
-        let marker = slots[5];
-        assert_eq!((marker.more, marker.pos), (false, 5));
-        assert!(slots[6].more && slots[6].pos == 0);
-        assert!(slots[8].more && slots[8].pos == 2);
+        assert_eq!(ids, [0, 7, 2, 3, -1, 1, 8, 4, 5, 6]);
+        let marker = slots[4];
+        assert_eq!((marker.more, marker.pos), (false, 4));
+        assert!(slots[5].more && slots[5].pos == 0);
+        assert!(slots[7].more && slots[7].pos == 2);
     }
 
     #[test]
@@ -413,9 +415,9 @@ mod tests {
             more: s(&["mixes", "library", "photos"]),
         };
         let l = Layout::from_stored(&stored);
-        // Photos is in More here: Music goes to the end of the bar. Tags goes after Favorites.
-        assert_eq!(l.main(), [Favorites, Tags, Library, VideoEditing, Music]);
-        assert_eq!(l.more(), [Mixes, Photos, History, Duplicates]);
+        // Photos is in More here: Music goes to the end of the bar.
+        assert_eq!(l.main(), [Favorites, Library, VideoEditing, Music]);
+        assert_eq!(l.more(), [Mixes, Photos, History, Duplicates, Tags]);
         assert_eq!(l.main().len() + l.more().len(), NavId::ALL.len());
     }
 
@@ -427,12 +429,10 @@ mod tests {
             more: s(&["mixes", "history", "duplicates"]),
         };
         let l = Layout::from_stored(&stored);
-        assert_eq!(
-            l.main(),
-            [Favorites, Tags, Photos, Music, Library, VideoEditing]
-        );
+        assert_eq!(l.main(), [Favorites, Photos, Music, Library, VideoEditing]);
         assert_eq!(Layout::default().main()[2], Music);
-        assert_eq!(Layout::default().main()[4], Tags);
+        assert!(Layout::default().in_more(Tags));
+        assert!(l.in_more(Tags));
     }
 
     #[test]

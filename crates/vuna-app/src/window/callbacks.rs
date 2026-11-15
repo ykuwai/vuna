@@ -497,6 +497,8 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     // The duplicates page (D-069).
     {
         let state = ui.global::<crate::DupeState>();
+        on!(app, state.on_show_page, |a| a
+            .show_page(crate::home::Page::Duplicates));
         on!(app, state.on_set_sort, |a, i| a.dupe_set_sort(i));
         on!(
             app,

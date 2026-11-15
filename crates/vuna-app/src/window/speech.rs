@@ -19,6 +19,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         .speech_pick_engine(engine));
     on!(app, state.on_pick_model, |a, id| a
         .speech_pick_model(id.as_str()));
+    on!(app, state.on_use_model_path, |a, path| a
+        .speech_use_model_path(path.as_str()));
     on!(app, state.on_pick_language, |a, language| a
         .speech_pick_language(language));
     on!(app, state.on_download, |a, id| a

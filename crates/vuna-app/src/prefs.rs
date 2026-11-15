@@ -250,6 +250,8 @@ pub struct Prefs {
     pub speech_engine: String,
     /// The Whisper model, an id of `vuna_speech::catalog`. Empty or unknown: the default.
     pub speech_model: String,
+    /// A local whisper.cpp model, used instead of the catalogue when nonempty.
+    pub speech_model_path: String,
     /// The language of the subtitles, `ja` or `en`; empty for Automatic.
     pub speech_language: String,
     /// The sheet of the first "Make subtitles" was answered with yes: later ones start at once.

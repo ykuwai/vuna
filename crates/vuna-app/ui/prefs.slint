@@ -45,8 +45,9 @@ component CopyButton inherits PillButton {
     text: @tr("Copy");
 }
 
-component CodeBlock inherits Rectangle {
+export component CodeBlock inherits Rectangle {
     in property <string> text;
+    vertical-stretch: 0;
     border-radius: Theme.radius-control;
     background: Theme.code;
     border-width: 1px;
@@ -497,6 +498,7 @@ component Divider inherits Rectangle {
 
 // A setting that is a switch: its name and the switch, then a line saying what it does.
 component ToggleRow inherits VerticalLayout {
+    vertical-stretch: 0;
     in property <string> heading;
     in property <string> note;
     in property <bool> on;
@@ -1380,6 +1382,8 @@ export component Preferences inherits ModalSheet {
                         // ---- Category: AI assistants ----
                         if root.shown == "assistant": VerticalLayout {
                             spacing: Theme.gap-xl;
+                            alignment: start;
+                            vertical-stretch: 0;
                             ToggleRow {
                                 heading: @tr("AI assistant (MCP)");
                                 note: root.mcp-enabled
@@ -1402,6 +1406,7 @@ export component Preferences inherits ModalSheet {
                             }
                             HorizontalLayout {
                                 spacing: Theme.gap-l;
+                                vertical-stretch: 0;
                                 CodeBlock {
                                     horizontal-stretch: 1;
                                     text: root.claude-command;
@@ -1421,6 +1426,7 @@ export component Preferences inherits ModalSheet {
                             }
                             HorizontalLayout {
                                 spacing: Theme.gap-l;
+                                vertical-stretch: 0;
                                 CodeBlock {
                                     horizontal-stretch: 1;
                                     text: root.mcp-json;
