@@ -692,3 +692,19 @@ fn a_meter_broke_the_sound_only_when_the_file_has_some() {
     assert!(!meter_broke_audio("1", with_audio, true));
     assert!(!meter_broke_audio("auto", with_audio, true));
 }
+
+#[test]
+fn first_frame_waits_for_the_current_load_and_is_latched() {
+    let mut load = LoadState::default();
+    assert!(!load.frame_restarted());
+    load.asked = 2;
+    load.started = 1;
+    load.settled = 1;
+    assert!(!load.frame_restarted());
+    load.started = 2;
+    assert!(!load.frame_restarted());
+    load.settled = 2;
+    assert!(load.frame_restarted());
+    assert!(load.frame_ready);
+    assert!(!load.frame_restarted());
+}

@@ -143,6 +143,19 @@ export component VideoStage inherits Rectangle {
     // The picture is drawn (the window draws it underneath when it is not).
     in property <bool> drawn: true;
     in property <image> frame;
+    // A new tab video stays covered until mpv has rendered its first frame.
+    in property <bool> fade-wait;
+    // Page-layer video starts over its poster when its own first frame is available.
+    in property <bool> fade-on-show;
+    property <bool> fade-shown: false;
+    changed drawn => {
+        if !root.drawn { root.fade-shown = false; }
+    }
+    Timer {
+        interval: 1ms;
+        running: root.fade-on-show && root.drawn && !root.fade-shown;
+        triggered => { root.fade-shown = true; }
+    }
     // The part of the frame that is the picture, in device pixels: it may be larger than the
     // video (it is not made again on every step of a resize), mpv draws into its corner.
     in property <int> clip-width;
@@ -167,6 +180,8 @@ export component VideoStage inherits Rectangle {
         source-clip-width: min(root.frame.width, root.clip-width);
         source-clip-height: min(root.frame.height, root.clip-height);
         image-fit: fill;
+        opacity: !root.fade-on-show || root.fade-shown ? 1 : 0;
+        animate opacity { duration: 250ms; }
     }
     // Over the black bars of the picture, under every control.
     if root.ambient: AmbientGlow {
@@ -177,6 +192,14 @@ export component VideoStage inherits Rectangle {
         frame: root.ambient-frame;
         aspect: root.ambient-aspect;
         active: root.ambient-active;
+    }
+    // Cover stale texture contents immediately; reveal only after the first rendered frame.
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #000000;
+        opacity: root.fade-wait ? 1 : 0;
+        animate opacity { duration: root.fade-wait ? 0ms : 250ms; }
     }
     // The video plays on a device: the picture (the last frame, the PC's player is paused) is put
     // away behind a quiet card.

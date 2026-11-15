@@ -57,6 +57,8 @@ pub struct Tab {
     pub loaded: bool,
     /// The file being opened while its fingerprint is computed.
     pub opening: Option<PathBuf>,
+    /// Keep a new video covered until its first frame has been rendered.
+    pub video_fade_pending: bool,
     /// The file this tab shows (kept after opening, for labels before mpv reports a title).
     pub path: Option<PathBuf>,
     /// Set when the file was renamed in vuna while open (mpv still reports the old name).
@@ -293,6 +295,7 @@ impl Tab {
             chapter_thumbs: RefCell::new(None),
             loaded: false,
             opening: None,
+            video_fade_pending: false,
             path: None,
             title_override: None,
             scenes: None,
@@ -598,7 +601,19 @@ impl Tab {
             }
         }
         if let Some(r) = &self.renderer {
+            let first =
+                self.video_fade_pending && self.opening.is_none() && player.first_frame_ready();
             r.render_flipped(fbo, width, height, flip_y);
+            if first {
+                self.video_fade_pending = false;
+                // Rendering must not change Slint properties. Publish after this frame instead.
+                let ui = ui.clone();
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    if let Some(ui) = ui.upgrade() {
+                        ui.invoke_sync_tick();
+                    }
+                });
+            }
         }
     }
 
@@ -695,6 +710,7 @@ impl Tab {
         self.scenes_outcome = SceneOutcome::None;
         self.scenes_made = None;
         self.opening = None;
+        self.video_fade_pending = false;
         self.media = None;
         self.bookmarks.clear();
         self.favorite_scenes.clear();

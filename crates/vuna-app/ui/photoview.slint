@@ -595,6 +595,7 @@ export component PhotoView inherits Rectangle {
         height: parent.height;
         shown: PhotoState.video;
         drawn: PhotoState.video && VideoView.live && VideoView.has-frame;
+        fade-on-show: true;
         frame: VideoView.frame;
         clip-width: max(1, round(self.width / 1phx));
         clip-height: max(1, round(self.height / 1phx));

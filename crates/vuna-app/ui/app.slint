@@ -135,6 +135,7 @@ export component AppWindow inherits Window {
     property <bool> photo-mode: PhotoState.active;
     in property <bool> fbo-mode;
     in property <image> video-frame;
+    in property <bool> video-fade-wait;
     // Ambient mode (Settings): the glow in the letterbox bars, sampled from the picture (Rust).
     in-out property <bool> ambient-mode: true;
     callback toggle-ambient <=> prefs.toggle-ambient;
@@ -911,6 +912,7 @@ export component AppWindow inherits Window {
         shown: root.has-media && !root.photo-mode;
         drawn: root.fbo-mode && root.has-media && !root.photo-mode;
         frame: root.video-frame;
+        fade-wait: root.video-fade-wait;
         clip-width: max(1, round(root.video-shown-width / 1phx));
         clip-height: max(1, round(root.height / 1phx) - round(root.top-inset / 1phx) - round(root.edit-inset / 1phx));
         // Ambient glow: over the black bars of the picture, under every control.
