@@ -98,7 +98,6 @@ pub(super) fn wire(
                     resize::frame_begin();
                     let overlay_size = app.photo_viewport_size();
                     if let Some(ui) = weak.upgrade() {
-                        redraw.begin_frame();
                         let size = ui.window().size();
                         let scale = ui.window().scale_factor();
                         let width = ((ui.get_video_shown_width() * scale).round() as u32)
