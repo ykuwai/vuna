@@ -41,6 +41,10 @@ impl VideoRedraw {
         let redraw = self.clone();
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = redraw.ui.upgrade() {
+                // Before the frame: a cached layer holding the picture (the play page's
+                // rounded player) must be drawn again with mpv's new picture, not reused.
+                let view = ui.global::<crate::VideoView>();
+                view.set_frame_tick(view.get_frame_tick().wrapping_add(1));
                 ui.window().request_redraw();
                 redraw.arm_retry();
             }

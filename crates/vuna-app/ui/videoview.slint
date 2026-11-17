@@ -32,6 +32,12 @@ export global VideoView {
     in property <bool> has-frame;
     // The picture of the page layer's video. A tab's picture is the window's `video-frame`.
     in property <image> frame;
+    // Goes up each time mpv has a new picture for this window (`notify::VideoRedraw`). The
+    // texture behind `frame` keeps its id, so nothing else changes when mpv draws into it: a
+    // parent rendered as a cached layer (a clip with rounded corners, like the play page's
+    // player) would keep showing the old picture until something else in it changed (the
+    // controls moving, the pointer). The picture reads this to make such a layer draw again.
+    in property <int> frame-tick;
     in property <bool> paused: true;
     // The previous button would restart the video (it is past its first seconds).
     in property <bool> prev-restarts;
@@ -177,6 +183,9 @@ export component VideoStage inherits Rectangle {
         width: min(parent.width, min(root.frame.width, root.clip-width) * 1phx);
         height: min(parent.height, min(root.frame.height, root.clip-height) * 1phx);
         source: root.frame;
+        // Always 0: read so that each new picture invalidates the layers above (see
+        // `VideoView.frame-tick`).
+        source-clip-x: VideoView.frame-tick * 0;
         source-clip-width: min(root.frame.width, root.clip-width);
         source-clip-height: min(root.frame.height, root.clip-height);
         image-fit: fill;
