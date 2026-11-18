@@ -28,9 +28,14 @@ mpv's `--auto-features=disabled`): every feature vuna uses is named in the scrip
 Homebrew happens to have (X11, curl, rubberband, x264, ...) never slips in. Their source archives are
 pinned by SHA-256 and kept in `vendor/archives/`. `crates/vuna-player/build.rs` links this build
 when it is there, and Homebrew's GPL libmpv otherwise (fine for development; `dist` refuses it).
-The other libraries mpv loads come from Homebrew and are LGPL or more permissive (libass,
-libplacebo, little-cms2, uchardet, zimg, dav1d, ...). `dylibbundler` copies them all into
+The other libraries mpv loads come from Homebrew (the list is `BREW_DEPS` in the script) and
+are LGPL or more permissive. `dylibbundler` copies them, with what they load in turn, into
 `vuna.app/Contents/Frameworks`.
+
+libmpv refers to these Homebrew libraries by version (`libplacebo.387.dylib`, ...). **After a
+`brew upgrade` that changes one of them, run the script again**; tests and `dist` fail to load
+libmpv otherwise. The versions a build was made from are in `vendor/mpv-lgpl/BUILT-FROM.txt`,
+and CI keys its cached build on them.
 
 ## Linux
 
@@ -42,9 +47,13 @@ package that ships its own libraries (AppImage or similar) needs the same LGPL b
 The LGPL (2.1, section 6) asks for this with every binary release:
 
 - The licenses: LGPL 2.1 for FFmpeg and mpv, and the notices of the other bundled libraries.
-- The complete source of the LGPL libraries as shipped, or a written offer for it. These are
-  the archives in `vendor/archives/`. For Windows, they are the sources zhongfly/mpv-winbuild
-  built from: mpv and FFmpeg at the commits in the package name, and the dependencies its
-  workflow lists.
+- The complete source of every LGPL library as shipped, or a written offer for it:
+  - macOS: FFmpeg and mpv are the archives in `vendor/archives/`. The bundle also carries
+    other LGPL libraries from Homebrew: libplacebo, fribidi, glib, gettext's libintl and
+    graphite2. Their sources, at the versions in the bundle, come from
+    `brew fetch --build-from-source <formula>` (or the projects' own releases).
+  - Windows: the sources zhongfly/mpv-winbuild built from. mpv and FFmpeg are at the commits
+    in the package name. The other libraries are named by that repository's workflow at the
+    commit the release's tag points to (recorded in `xtask/src/libmpv.rs`).
 - No terms that forbid replacing the libraries or reverse engineering for debugging such
   changes. A shared library in the bundle can already be replaced.

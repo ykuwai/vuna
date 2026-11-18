@@ -58,7 +58,11 @@ jobs:
       # The LGPL libmpv that ships (docs/libmpv.md), cached until the script changes.
       - name: libmpv build tools (macOS)
         if: runner.os == 'macOS'
-        run: brew install meson ninja pkgconf nasm dav1d libass libplacebo little-cms2 uchardet zimg jpeg-turbo vulkan-loader
+        run: |
+          brew install meson ninja pkgconf nasm $(scripts/build-libmpv-lgpl.sh --deps)
+          # The cache below is only good for these versions (libmpv links them by version).
+          brew list --versions $(scripts/build-libmpv-lgpl.sh --deps) > "$RUNNER_TEMP/libmpv-deps.txt"
+          echo "LIBMPV_DEPS=$(shasum -a 256 "$RUNNER_TEMP/libmpv-deps.txt" | cut -c1-16)" >> "$GITHUB_ENV"
       - uses: actions/cache@v4
         if: runner.os == 'macOS'
         id: libmpv-cache
@@ -66,7 +70,7 @@ jobs:
           path: |
             vendor/mpv-lgpl
             vendor/archives
-          key: libmpv-lgpl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-libmpv-lgpl.sh') }}
+          key: libmpv-lgpl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-libmpv-lgpl.sh') }}-${{ env.LIBMPV_DEPS }}
       - name: libmpv (macOS)
         if: runner.os == 'macOS' && steps.libmpv-cache.outputs.cache-hit != 'true'
         run: scripts/build-libmpv-lgpl.sh

@@ -15,7 +15,9 @@ use sha2::{Digest, Sha256};
 
 use crate::util::{self, TargetOs};
 
-/// The zhongfly/mpv-winbuild release the Windows packages come from.
+/// The zhongfly/mpv-winbuild release the Windows packages come from. Its tag points at commit
+/// 04c304f7837065215ccf4c45a206da35062054e1 of that repository, whose workflow names the source
+/// of every library in the package (for the LGPL source offer).
 const WINDOWS_RELEASE: &str = "2026-11-17-f92afa75cd";
 
 /// One pinned Windows package.

@@ -9,8 +9,8 @@
 # from Homebrew and are LGPL or more permissive (libass, libplacebo, little-cms2, uchardet, zimg,
 # dav1d, ...); the check at the end lists every library libmpv loads.
 #
-# Needs: Xcode's command line tools, and `brew install meson ninja pkgconf nasm dav1d libass
-# libplacebo little-cms2 uchardet zimg jpeg-turbo vulkan-loader` (the same list as in ci.yml).
+# Needs: Xcode's command line tools, and `brew install meson ninja pkgconf nasm` plus the
+# libraries in BREW_DEPS below (`scripts/build-libmpv-lgpl.sh --deps` prints them).
 # Takes about ten minutes. Run it again after changing a version below; it starts from clean
 # sources each time.
 #
@@ -21,6 +21,16 @@ FFMPEG_VERSION=9.0.2
 FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
 MPV_VERSION=0.42.0
 MPV_SHA256=bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
+
+# Homebrew's libraries mpv and FFmpeg are built against. libmpv refers to them by version
+# (libplacebo.387.dylib, ...): after `brew upgrade` changes one of them, run this script again.
+# ci.yml installs the same list and keys its cache on their versions.
+BREW_DEPS="dav1d libass libplacebo little-cms2 uchardet zimg jpeg-turbo vulkan-loader"
+
+if [[ "${1:-}" == --deps ]]; then
+    echo "$BREW_DEPS"
+    exit 0
+fi
 
 if [[ "$(uname -s)" != Darwin ]]; then
     echo "build-libmpv-lgpl.sh builds for macOS only for now" >&2
@@ -136,4 +146,13 @@ grep -aq -- '-Dgpl=false' "$LIB" || { echo "libmpv was not configured with -Dgpl
 grep -aq 'LGPL version 2.1 or later' "$PREFIX"/lib/libavutil.*.dylib ||
     { echo "FFmpeg is not an LGPL build" >&2; exit 1; }
 otool -L "$LIB" | tail -n +2 | awk '{print "  " $1}'
+# What this build was made from, for the release's notices and source offer.
+{
+    echo "FFmpeg $FFMPEG_VERSION (sha256 $FFMPEG_SHA256)"
+    echo "mpv $MPV_VERSION (sha256 $MPV_SHA256)"
+    echo "Homebrew:"
+    # shellcheck disable=SC2086
+    brew list --versions $BREW_DEPS | sed 's/^/  /'
+} > "$PREFIX/BUILT-FROM.txt"
+cat "$PREFIX/BUILT-FROM.txt"
 echo "LGPL libmpv in vendor/mpv-lgpl (FFmpeg $FFMPEG_VERSION, mpv $MPV_VERSION)"
