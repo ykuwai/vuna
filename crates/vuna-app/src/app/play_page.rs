@@ -1129,10 +1129,38 @@ impl App {
         };
         *slot = Some(super::panel_order::sort_after_pick(*slot, picked));
         if picked == crate::home::FolderSort::Shuffle {
-            crate::shuffle::reshuffle(&chip_sort_key(song, chip));
+            // As the side panel does it: what plays stays at the top, the rest is shuffled, and
+            // the old order fades away over the new one.
+            let playing = match self.play_front() {
+                Front::Viewer => self
+                    .photo_overlay
+                    .as_ref()
+                    .and_then(|o| o.session.path().map(Path::to_path_buf)),
+                Front::Song(_) => self.music.queue.current().map(Path::to_path_buf),
+                Front::None => None,
+            };
+            crate::shuffle::reshuffle_keeping_first(&chip_sort_key(song, chip), playing.as_deref());
+            self.play_shuffle_ghost(song);
         }
         self.apply_play_sort();
         self.poke();
+    }
+
+    /// The list as it stands now, for the page to draw over the new order while it fades.
+    fn play_shuffle_ghost(&self, song: bool) {
+        let ui = self.ui();
+        let st = ui.global::<PlayState>();
+        if song {
+            let rows: Vec<crate::MusicRow> =
+                ui.global::<crate::MusicBar>().get_rows().iter().collect();
+            st.set_ghost_songs(slint::ModelRc::new(slint::VecModel::from(rows)));
+        } else {
+            let photo = ui.global::<crate::PhotoState>();
+            let rows: Vec<crate::PanelItem> = photo.get_panel_files().iter().collect();
+            st.set_ghost_offset(photo.get_panel_offset());
+            st.set_ghost_items(slint::ModelRc::new(slint::VecModel::from(rows)));
+        }
+        st.set_ghost_gen(st.get_ghost_gen().wrapping_add(1));
     }
 
     fn apply_play_sort(&mut self) {

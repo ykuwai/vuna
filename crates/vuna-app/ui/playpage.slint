@@ -238,6 +238,13 @@ export global PlayState {
     callback pick-chip(int);
     callback toggle-autoplay();
     callback toggle-shuffle();
+    // The list as it stood before a shuffle, drawn over the new order while it fades (the side
+    // panel's way): the viewer's rows from `ghost-offset`, or every song. `ghost-gen` starts the
+    // fade; the page empties the lists when it is over.
+    in-out property <[PanelItem]> ghost-items;
+    in-out property <[MusicRow]> ghost-songs;
+    in property <int> ghost-offset;
+    in property <int> ghost-gen;
     callback cycle-repeat();
     // The rows of the list in sight changed (the first, and the one after the last).
     callback rows-moved(int, int);
@@ -1619,6 +1626,38 @@ component UpNextCard inherits Rectangle {
 }
 
 // A row of the viewer's list: a video's or a photo's thumbnail, its name and what it is.
+// One row of the order before a shuffle (see `ghost-gen`): its words go first, then the cover
+// of the page's colour under them.
+component ShuffleGhost inherits Rectangle {
+    in property <bool> go;
+    in property <duration> turn;
+    in property <duration> fade-out;
+    in property <duration> fade-in;
+    property <float> words: root.go ? 0 : 1;
+    animate words {
+        duration: root.fade-out;
+        delay: root.turn;
+        easing: ease-in-out;
+    }
+    property <float> cover: root.go ? 0 : 1;
+    animate cover {
+        duration: root.fade-in;
+        delay: root.turn + root.fade-out;
+        easing: ease-in-out;
+    }
+    out property <bool> shown: root.cover > 0.01;
+    visible: root.shown;
+    Rectangle {
+        background: Theme.bg;
+        opacity: root.cover;
+    }
+    Rectangle {
+        opacity: root.words;
+        visible: root.words > 0.01;
+        @children
+    }
+}
+
 component ItemRow inherits Rectangle {
     in property <PanelItem> item;
     in property <int> index;
@@ -1838,6 +1877,42 @@ export component PlayPage inherits Rectangle {
     }
     changed end => {
         PlayState.rows-moved(root.first, root.end);
+    }
+    // A shuffle of the list: the old rows go one after another from the top, like dominoes,
+    // first an old row's words, then the cover under them, so the new row comes in only where
+    // the old one is gone (as the side panel does it).
+    property <duration> ghost-out: 130ms;
+    property <duration> ghost-in: 200ms;
+    property <duration> ghost-step: 20ms;
+    property <int> ghost-reach: 8;
+    property <bool> ghost-go;
+    // The first row in sight when the shuffle came.
+    property <int> ghost-first;
+    property <int> ghost-gen: PlayState.ghost-gen;
+    property <bool> ghosts: PlayState.ghost-items.length > 0 || PlayState.ghost-songs.length > 0;
+    changed ghost-gen => {
+        root.ghost-first = root.first;
+        root.ghost-go = false;
+        ghost-start.running = true;
+    }
+    ghost-start := Timer {
+        interval: 30ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.ghost-go = true;
+            ghost-end.running = true;
+        }
+    }
+    ghost-end := Timer {
+        interval: root.ghost-out + root.ghost-in + root.ghost-step * root.ghost-reach + 60ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            PlayState.ghost-items = [];
+            PlayState.ghost-songs = [];
+            root.ghost-go = false;
+        }
     }
     background: Theme.bg;
     clip: true;
@@ -2062,6 +2137,47 @@ export component PlayPage inherits Rectangle {
                                 reordered(from, to) => { PlayState.reorder-row(from, to); }
                             }
                         }
+                    }
+                    if root.ghosts: Rectangle {
+                        if !root.song: Rectangle {
+                            for old[i] in PlayState.ghost-items: ShuffleGhost {
+                                property <int> at: PlayState.ghost-offset + i;
+                                x: mod(self.at, root.cols) * (root.col-w + 12px);
+                                y: floor(self.at / root.cols) * root.row-h;
+                                width: root.col-w;
+                                height: root.row-h;
+                                go: root.ghost-go;
+                                fade-out: root.ghost-out;
+                                fade-in: root.ghost-in;
+                                turn: min(max(self.at - root.ghost-first, 0), root.ghost-reach) * root.ghost-step;
+                                ItemRow {
+                                    height: root.row-h - 4px;
+                                    item: old;
+                                    index: parent.at;
+                                }
+                            }
+                        }
+                        if root.song: Rectangle {
+                            for n in root.song-slots: ShuffleGhost {
+                                property <int> at: root.ghost-first + n;
+                                visible: self.at < PlayState.ghost-songs.length && self.shown;
+                                x: mod(self.at, root.cols) * (root.col-w + 12px);
+                                y: floor(self.at / root.cols) * root.row-h;
+                                width: root.col-w;
+                                height: root.row-h;
+                                go: root.ghost-go;
+                                fade-out: root.ghost-out;
+                                fade-in: root.ghost-in;
+                                turn: min(n, root.ghost-reach) * root.ghost-step;
+                                SongRow {
+                                    height: root.row-h - 4px;
+                                    item: PlayState.ghost-songs[parent.at];
+                                    index: parent.at;
+                                }
+                            }
+                        }
+                        // The old rows are only a picture: a click waits for the new ones.
+                        TouchArea { }
                     }
                 }
             }
