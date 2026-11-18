@@ -43,7 +43,7 @@ pub struct SearchState {
 fn suggested_videos(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths
         .iter()
-        .filter(|p| crate::viewer::is_video(p))
+        .filter(|p| crate::folder::is_video_file(p))
         .cloned()
         .collect()
 }
@@ -384,7 +384,7 @@ impl App {
         self.open_in_new_tab(&path);
         // A photo (the viewer) or a song (the music player), found by its memo or a tag, has no
         // tab whose list the suggestions could be.
-        if !crate::viewer::is_video(&path) {
+        if !crate::folder::is_video_file(&path) {
             return;
         }
         // The suggestions are what the user was looking at: next and the panel go through them.

@@ -74,15 +74,6 @@ pub enum MaskKind {
 }
 
 impl MaskKind {
-    /// The kind's strength, 0 for a solid colour.
-    pub fn strength(&self) -> f64 {
-        match *self {
-            MaskKind::Mosaic { block } => block,
-            MaskKind::Blur { sigma } => sigma,
-            MaskKind::Solid { .. } | MaskKind::Zoom => 0.0,
-        }
-    }
-
     /// The weakest a mosaic block or a blur is drawn: a small safety only (blocks of 2 pixels, a
     /// blur of half a pixel), so a fine mosaic stays a mosaic and a light blur a blur; how strong
     /// it is otherwise is the user's choice. The same in the export and the preview.

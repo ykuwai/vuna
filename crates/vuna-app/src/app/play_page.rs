@@ -364,22 +364,6 @@ fn memo_lines(memo: &str) -> Vec<crate::MemoLine> {
     lines
 }
 
-/// "3.4 GB", "120 MB" (powers of 1000, as the file managers count).
-fn size_text(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    match unit {
-        0 => format!("{bytes} B"),
-        _ if value >= 100.0 => format!("{value:.0} {}", UNITS[unit]),
-        _ => format!("{value:.1} {}", UNITS[unit]),
-    }
-}
-
 /// A file's day: "2026-08-14".
 fn day_text(t: SystemTime) -> String {
     let t: chrono::DateTime<chrono::Local> = t.into();
@@ -1107,19 +1091,6 @@ impl App {
         self.poke();
     }
 
-    /// The item after this one, as the Up next card shows it.
-    pub fn play_pick_next(&mut self) {
-        match self.play_front() {
-            Front::Song(_) => {
-                self.music_next();
-            }
-            Front::Viewer => {
-                self.overlay_video_advance(true);
-            }
-            Front::None => {}
-        }
-    }
-
     /// A row of the list: the viewer's item at that place of its list, or that song of Up next.
     pub fn play_pick_row(&mut self, row: usize) {
         match self.play_front() {
@@ -1400,7 +1371,7 @@ impl App {
             self.ui.clone(),
         );
         crate::spawn::named("vuna-play-list", move || {
-            let same_kind = |p: &PathBuf| crate::viewer::is_video(p) == video;
+            let same_kind = |p: &PathBuf| crate::folder::is_video_file(p) == video;
             let folder = || -> Vec<PathBuf> {
                 let (Some(dir), Some(sort)) = (current.parent(), sort) else {
                     return Vec::new();
@@ -2465,7 +2436,7 @@ impl App {
                 described.0,
                 described.1,
                 described.2,
-                bytes.map(size_text),
+                bytes.map(crate::dupes::format_size),
             ])
         } else {
             // A photo: when it was taken, the camera, the lens and the exposure, as the file says.
@@ -2476,7 +2447,7 @@ impl App {
                 exif.lens.clone(),
                 exif.exposure.clone(),
                 described.1,
-                bytes.map(size_text),
+                bytes.map(crate::dupes::format_size),
             ])
         };
         let notes = self.play_notes(&path, media.as_ref());
@@ -2489,7 +2460,7 @@ impl App {
             list.iter()
                 .filter(|p| p.parent() == dir.as_deref())
                 .fold((0, 0), |(v, p), f| {
-                    if crate::viewer::is_video(f) {
+                    if crate::folder::is_video_file(f) {
                         (v + 1, p)
                     } else {
                         (v, p + 1)
@@ -2527,36 +2498,6 @@ impl App {
         st.set_source_at(i32::try_from(index + 1).unwrap_or(0));
         st.set_source_count(i32::try_from(len).unwrap_or(0));
         self.publish_queue_preview(st);
-        let next = list.get(index + 1).cloned();
-        st.set_has_next_item(next.is_some());
-        if let Some(next) = next {
-            set_str(st.get_next_path(), &next.to_string_lossy(), |v| {
-                st.set_next_path(v)
-            });
-            set_str(
-                st.get_next_title(),
-                &crate::folder::stem_title(&next),
-                |v| st.set_next_title(v),
-            );
-            let ui = self.ui();
-            let row = ui
-                .global::<crate::PhotoState>()
-                .get_panel_files()
-                .iter()
-                .find(|r| r.id.as_str() == next.to_string_lossy());
-            let meta = row
-                .as_ref()
-                .map(|r| r.detail.to_string())
-                .unwrap_or_default();
-            set_str(st.get_next_meta(), &meta, |v| st.set_next_meta(v));
-            match row.filter(|r| r.has_thumb) {
-                Some(r) => {
-                    st.set_next_thumb(r.thumb);
-                    st.set_next_has_thumb(true);
-                }
-                None => st.set_next_has_thumb(false),
-            }
-        }
         st.set_autoplay(if video {
             self.autoplay_on()
         } else {
@@ -2603,7 +2544,7 @@ impl App {
             .and_then(|a| a.cover_pixels.as_ref())
             .map(|c| c.pixels.clone());
         let (bytes, _) = self.file_facts(&path);
-        let info = joined(&[length, format, bytes.map(size_text)]);
+        let info = joined(&[length, format, bytes.map(crate::dupes::format_size)]);
         let notes = self.play_notes(&path, media.as_ref());
         set_str(st.get_title(), &title, |v| st.set_title(v));
         set_str(st.get_subtitle(), &subtitle, |v| st.set_subtitle(v));
@@ -2647,24 +2588,6 @@ impl App {
         st.set_source_count(i32::try_from(q.len()).unwrap_or(0));
         st.set_owner_songs(i32::try_from(q.len()).unwrap_or(0));
         self.publish_queue_preview(st);
-        let next = q.rows().nth(q.position() + 1).map(Path::to_path_buf);
-        st.set_has_next_item(next.is_some());
-        if let Some(next) = next {
-            let row = self.music.row_of(&next);
-            set_str(st.get_next_path(), &next.to_string_lossy(), |v| {
-                st.set_next_path(v)
-            });
-            set_str(st.get_next_title(), &row.title, |v| st.set_next_title(v));
-            let meta = joined(&[Some(row.artist.to_string()), Some(row.length.to_string())]);
-            set_str(st.get_next_meta(), &meta, |v| st.set_next_meta(v));
-            match self.music.row_covers.borrow().get(&next) {
-                Some(cover) => {
-                    st.set_next_thumb(cover);
-                    st.set_next_has_thumb(true);
-                }
-                None => st.set_next_has_thumb(false),
-            }
-        }
         st.set_autoplay(self.autoplay_on());
         st.set_shuffle(q.shuffle());
         st.set_repeat(q.repeat.code());
@@ -2823,7 +2746,7 @@ impl App {
                 }
                 let start = args.get("start").and_then(serde_json::Value::as_f64);
                 let path = canonical(&path);
-                if is_audio_path(&path) {
+                if crate::folder::is_audio_file(&path) {
                     self.music_play_file(&path, start);
                 } else if crate::folder::MediaKind::of(&path).is_some() {
                     if !self.showing_home || self.browse.is_empty() {
@@ -2833,7 +2756,7 @@ impl App {
                     // becomes its list when it is in.
                     let alone = Arc::new(vec![path.clone()]);
                     self.open_video_layer(&path, alone.clone(), String::new(), start);
-                    let video = crate::viewer::is_video(&path);
+                    let video = crate::folder::is_video_file(&path);
                     self.list_on_worker(path.clone(), alone, video, Chip::Folder, None);
                 } else {
                     return Err(format!(
@@ -3038,7 +2961,6 @@ pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
     st.on_edit(with(App::play_edit));
     st.on_reveal(with(|a| a.play_reveal()));
     st.on_open_owner(with(App::play_open_owner));
-    st.on_pick_next(with(App::play_pick_next));
     st.on_toggle_autoplay(with(App::play_toggle_autoplay));
     st.on_toggle_shuffle(with(App::music_toggle_shuffle));
     st.on_cycle_repeat(with(App::music_cycle_repeat));

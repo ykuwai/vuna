@@ -279,7 +279,7 @@ impl Session {
     /// The item on screen is a video: it is shown as a poster, and nothing of the photo viewer
     /// (zoom, copy, edit, info, slideshow) applies to it.
     pub fn on_video(&self) -> bool {
-        self.path().is_some_and(super::is_video)
+        self.path().is_some_and(crate::folder::is_video_file)
     }
 
     /// Whether the window should look for the poster of the video on screen now: there is none
@@ -464,7 +464,7 @@ impl Session {
         let Some(path) = self.list.get(i) else {
             return Readiness::Unusable;
         };
-        if super::is_video(path) {
+        if crate::folder::is_video_file(path) {
             // Nothing is decoded ahead for a video: it is there, or its drive is out.
             return if Stamp::of(path).is_some() {
                 Readiness::Ready { animation: None }
@@ -721,7 +721,7 @@ impl Session {
     pub fn update(&mut self, env: &Env) -> Option<Duration> {
         self.idle = false;
         let path = self.path().map(Path::to_path_buf)?;
-        if super::is_video(&path) {
+        if crate::folder::is_video_file(&path) {
             return self.update_poster(env);
         }
         let Some(stamp) = self.stamp else {
@@ -729,7 +729,6 @@ impl Session {
             if self.failure.is_none() {
                 self.failure = Some(Failure {
                     kind: FailKind::Unreadable,
-                    detail: "the file cannot be read".into(),
                 });
             }
             self.plan_and_want(env, None);
@@ -860,7 +859,6 @@ impl Session {
         if self.failure.is_none() {
             self.failure = Some(Failure {
                 kind: FailKind::Unreadable,
-                detail: "the drive is not connected".into(),
             });
         }
         None
@@ -1330,7 +1328,7 @@ pub fn plan(
     {
         let path = &list[i];
         // A video is shown as a poster: nothing is decoded for it.
-        if super::is_video(path) {
+        if crate::folder::is_video_file(path) {
             continue;
         }
         let Some(stamp) = stamp_of(path) else {

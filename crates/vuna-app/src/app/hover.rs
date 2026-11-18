@@ -304,7 +304,7 @@ impl App {
             return;
         };
         // A song plays in the music player, the songs of the card's list after it (D-083).
-        if super::is_audio_path(&path) {
+        if crate::folder::is_audio_file(&path) {
             self.stop_preview();
             self.preview_left_at.clear();
             if self.background_click() {
@@ -317,7 +317,7 @@ impl App {
             };
             let songs: Vec<crate::music::player::SongInfo> = list
                 .iter()
-                .filter(|p| super::is_audio_path(p))
+                .filter(|p| crate::folder::is_audio_file(p))
                 .map(|p| crate::music::player::SongInfo::bare(p))
                 .collect();
             match songs.iter().position(|s| s.path == path) {

@@ -4367,10 +4367,6 @@ msgid "Favorite scene"
 msgstr ""
 
 msgctxt "Strings"
-msgid "Favorite scene removed"
-msgstr ""
-
-msgctxt "Strings"
 msgid "Favorite scenes"
 msgstr ""
 

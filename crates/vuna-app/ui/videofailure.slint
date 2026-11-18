@@ -7,17 +7,8 @@ import { Icon, Icons } from "icons.slint";
 import { PillButton, PillKind } from "buttons.slint";
 import { FileManager } from "filemanager.slint";
 
-// The video tab in front.
-export global VideoFailure {
-    // 0 nothing is wrong, 1 the file is missing, 2 it cannot be played, 3 it cannot be read.
-    in property <int> kind;
-    in property <string> file-name;
-    callback reveal();
-    callback close-tab();
-}
-
 export component VideoFailureCard inherits Rectangle {
-    // As `VideoFailure.kind`.
+    // 0 nothing is wrong, 1 the file is missing, 2 it cannot be played, 3 it cannot be read.
     in property <int> kind;
     in property <string> file-name;
     // The overlay has no tab to close.

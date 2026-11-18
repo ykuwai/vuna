@@ -675,7 +675,7 @@ impl App {
                 let (songs, videos): (Vec<PathBuf>, Vec<PathBuf>) = videos
                     .into_iter()
                     .filter(|p| current.as_ref() != Some(p))
-                    .partition(|p| super::is_audio_path(p));
+                    .partition(|p| crate::folder::is_audio_file(p));
                 if action == MenuAction::PlayNext {
                     self.music_play_next(&songs);
                 } else {

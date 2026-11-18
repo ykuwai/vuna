@@ -951,7 +951,6 @@ impl App {
             let live = r.live.locked();
             s.set_busy_stage(live.stage);
             s.set_busy_percent(live.percent);
-            s.set_busy_video(crate::folder::file_name(&r.video).into());
             s.set_busy_here(front.as_deref() == Some(r.video.as_path()));
         } else {
             s.set_busy_here(false);

@@ -137,7 +137,7 @@ impl App {
     /// moment, playing or paused as it was. `at`: its place in the strip (the end if `None`).
     pub fn adopt_video(&mut self, video: MovedVideo, at: Option<usize>) {
         // A photo tab comes over as a photo tab, with the list it was going through.
-        if super::photo_view::is_photo(&video.path) {
+        if crate::folder::is_photo_file(&video.path) {
             self.open_photo(&video.path, video.photos, super::photo_view::Target::New);
             if let Some(at) = at {
                 self.place_in_strip(TabRef::Video(self.active), at);

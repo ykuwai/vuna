@@ -638,7 +638,7 @@ impl App {
                 return Err(format!("file not found: {}", path.display()));
             }
             // A song, a podcast or an audiobook plays in the music player (D-083).
-            if crate::app::is_audio_path(&path) {
+            if crate::folder::is_audio_file(&path) {
                 self.music_play_file(&path, start);
                 return Ok(());
             }

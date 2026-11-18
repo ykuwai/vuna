@@ -582,9 +582,6 @@ fn apply(app: &App, ui: &AppWindow, mut a: Arranged) {
     ms.set_empty(c.is_empty());
     ms.set_view(st.view.get());
     ms.set_sort(a.query.sort.code());
-    ms.set_song_total(c.songs.len() as i32);
-    ms.set_album_total(c.albums.len() as i32);
-    ms.set_artist_total(c.artists.len() as i32);
     ms.set_spoken_total(c.spoken.len() as i32);
     if c.spoken.is_empty() && st.view.get() == 3 {
         st.view.set(0);

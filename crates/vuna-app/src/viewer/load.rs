@@ -110,7 +110,6 @@ pub enum FailKind {
 #[derive(Clone, Debug)]
 pub struct Failure {
     pub kind: FailKind,
-    pub detail: String,
 }
 
 pub enum Output {
@@ -176,10 +175,7 @@ fn failure(e: &Error) -> Failure {
         Error::TooLarge { .. } | Error::AnimationTooLarge { .. } => FailKind::TooLarge,
         Error::Unrecognized | Error::Malformed(_) | Error::Cancelled => FailKind::Damaged,
     };
-    Failure {
-        kind,
-        detail: e.to_string(),
-    }
+    Failure { kind }
 }
 
 fn hint(path: &Path, cancel: &CancelToken) -> Result<Output, Error> {

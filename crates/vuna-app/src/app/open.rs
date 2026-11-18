@@ -152,13 +152,13 @@ impl App {
         if self.refuse_unopenable(path) {
             return;
         }
-        if photo_view::is_photo(path) {
+        if crate::folder::is_photo_file(path) {
             self.open_photo(path, None, photo_view::Target::Tab(index));
             return;
         }
         // A song plays in the music player, never in a tab (D-083), unless it is opened to be
         // edited (its tab holds the editor).
-        if is_audio_path(path) && !self.audio_into_tab {
+        if crate::folder::is_audio_file(path) && !self.audio_into_tab {
             self.music_play_file(path, start);
             return;
         }
@@ -191,7 +191,7 @@ impl App {
         start: Option<f64>,
         background: bool,
     ) {
-        if photo_view::is_photo(path) {
+        if crate::folder::is_photo_file(path) {
             self.open_photo(path, None, photo_view::Target::Tab(index));
             return;
         }
@@ -293,12 +293,12 @@ impl App {
         if has_extension(path, SUBTITLE_EXTENSIONS) || self.refuse_unopenable(path) {
             return;
         }
-        if photo_view::is_photo(path) {
+        if crate::folder::is_photo_file(path) {
             self.open_photo(path, None, photo_view::Target::Background);
             return;
         }
         // A song asked for in the background joins the music's Up next.
-        if is_audio_path(path) {
+        if crate::folder::is_audio_file(path) {
             self.music_add(path);
             return;
         }

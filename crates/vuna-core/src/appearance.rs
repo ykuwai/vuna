@@ -223,27 +223,4 @@ mod tests {
             assert_eq!(a.ink_on_dark(), BLACK, "{a:?}");
         }
     }
-
-    /// The tonal button of the toolbar (`Theme.accent-tonal*` in the app's theme.slint): its
-    /// label on its faded fill keeps 4.5:1 with every accent, at rest, under the pointer and
-    /// pressed, in both themes.
-    #[test]
-    fn tonal_labels_are_legible() {
-        const TOOLBAR_DARK: Rgb = 0x202024;
-        const TOOLBAR_LIGHT: Rgb = 0xffffff;
-        for a in Accent::ALL {
-            let dark_ink = mix(a.on_dark(), WHITE, 0.65);
-            let light_ink = mix(a.on_light(), BLACK, 0.75);
-            for alpha in [0.16, 0.22, 0.28] {
-                let fill = mix(a.on_dark(), TOOLBAR_DARK, alpha);
-                let c = contrast_ratio(dark_ink, fill);
-                assert!(c >= 4.5, "{a:?} dark {alpha}: {c:.2}");
-            }
-            for alpha in [0.12, 0.18, 0.24] {
-                let fill = mix(a.on_light(), TOOLBAR_LIGHT, alpha);
-                let c = contrast_ratio(light_ink, fill);
-                assert!(c >= 4.5, "{a:?} light {alpha}: {c:.2}");
-            }
-        }
-    }
 }

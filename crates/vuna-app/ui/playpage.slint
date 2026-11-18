@@ -192,12 +192,6 @@ export global PlayState {
     callback reorder-row(int, int);
     callback pick-queue-row(int);
     callback pick-panel-row(int, int);
-    in property <bool> has-next-item;
-    in property <string> next-title;
-    in property <string> next-path;
-    in property <string> next-meta;
-    in property <image> next-thumb;
-    in property <bool> next-has-thumb;
     in property <bool> autoplay;
     in property <bool> shuffle;
     // 0 off, 1 the whole list, 2 the song (songs only).
@@ -242,7 +236,6 @@ export global PlayState {
     callback more(length, length);
     callback open-owner();
     callback pick-chip(int);
-    callback pick-next();
     callback toggle-autoplay();
     callback toggle-shuffle();
     callback cycle-repeat();

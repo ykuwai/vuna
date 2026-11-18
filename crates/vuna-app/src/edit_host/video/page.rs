@@ -442,7 +442,7 @@ impl App {
         // An edit opens at the start of the video, never at a saved position nor with the
         // "Continued from" cue (Settings, Playback: videos in the editor are not affected). A
         // song gets a tab of its own for it, out of the music player.
-        if crate::app::is_audio_path(path) {
+        if crate::folder::is_audio_file(path) {
             self.open_audio_for_edit(path);
         } else {
             self.open_in_new_tab_at(path, 0.0);

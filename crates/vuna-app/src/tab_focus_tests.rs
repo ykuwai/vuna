@@ -139,7 +139,6 @@ pub(crate) fn the_music_page_walks_its_songs() {
         })
         .collect();
     ms.set_songs(ModelRc::new(VecModel::from(songs)));
-    ms.set_song_total(2000);
     tick(320);
     let mut stops = Vec::new();
     for _ in 0..12 {

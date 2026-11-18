@@ -132,15 +132,10 @@ export global VideoEditState {
     // How the export is made, chosen by itself: 0 the picture copied as it is (nothing needs
     // making again, or this ffmpeg cannot: `cuts-move`), 1 only the moments around the cuts made
     // again, 2 everything made again (the advanced option, or a video that cannot be copied in
-    // pieces: `reencode-why`).
+    // pieces).
     in property <int> precision;
     // Copied although a cut needs making again (this ffmpeg cannot): the cuts move a little.
     in property <bool> cuts-move;
-    // Why the whole video is made again when it was not asked for: 0 it was asked for (or it is
-    // not), 1 its picture is not H.264 (`codec`), 2 interlaced, 3 Dolby Vision, 4 mirrored, 5 how
-    // its picture is stored, 6 this ffmpeg cannot copy it in pieces.
-    in property <int> reencode-why;
-    in property <string> codec;
     // The advanced option to make the whole video again is on.
     in property <bool> reencode-all;
     // The picture's quality (0 as it is, 1 high, 2 standard, 3 small), the height it is scaled
@@ -280,7 +275,6 @@ export global VideoEditState {
     callback head-saved(length);
     callback open-sheet();
     callback close-sheet();
-    callback set-reencode-all(bool);
     callback set-export-look(int, int);
     callback set-strip-location(bool);
     callback export();

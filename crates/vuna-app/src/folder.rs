@@ -12,7 +12,10 @@ pub mod kinds;
 pub mod media_tree;
 pub mod totals;
 
-pub use kinds::{MediaKind, MediaKinds, active_media_kinds, is_media_file, is_video_file};
+pub use kinds::{
+    MediaKind, MediaKinds, active_media_kinds, is_audio_file, is_media_file, is_photo_file,
+    is_video_file,
+};
 
 /// Video files in `dir`, in natural order ("ep2" before "ep10"). Unreadable folders give an
 /// empty list (no error dialogs for folders we may not read).

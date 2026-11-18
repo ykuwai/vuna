@@ -65,10 +65,7 @@ export global MusicState {
     // What the filter field holds; every word must be in the title, artist or album.
     in property <string> filter;
     callback set-filter(string);
-    // How many each view has in all, before the filter.
-    in property <int> song-total;
-    in property <int> album-total;
-    in property <int> artist-total;
+    // How many spoken items there are in all, before the filter.
     in property <int> spoken-total;
     in property <[MusicSong]> songs;
     in property <[MusicAlbum]> albums;

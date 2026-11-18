@@ -5252,10 +5252,6 @@ msgid "Play on a device"
 msgstr "デバイスで再生"
 
 msgctxt "Strings"
-msgid "Favorite scene removed"
-msgstr "お気に入りシーンから外しました"
-
-msgctxt "Strings"
 msgid "Recently watched"
 msgstr "最近見た動画"
 

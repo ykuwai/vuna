@@ -27,7 +27,7 @@ pub(crate) fn run(
                     .flatten()
             });
         if let Some(path) = song {
-            if !crate::app::is_audio_path(&path) {
+            if !crate::folder::is_audio_file(&path) {
                 return Err("`path` is not a song, podcast or audiobook; open a video with open, then call edit_open".into());
             }
             if !path.is_file() {

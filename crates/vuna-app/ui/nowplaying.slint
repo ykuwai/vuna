@@ -423,36 +423,6 @@ export component Artwork inherits Rectangle {
     }
 }
 
-// Title, artist and album, one line each.
-export component Names inherits VerticalLayout {
-    in property <TextHorizontalAlignment> align: center;
-    in property <length> title-size: 26px;
-    spacing: Theme.gap-xs;
-    Text {
-        text: FileNames.display(NowPlaying.title, NowPlaying.file-path);
-        font-size: root.title-size;
-        font-weight: Theme.weight-title;
-        color: Theme.text;
-        horizontal-alignment: root.align;
-        overflow: elide;
-    }
-    if NowPlaying.artist != "": Text {
-        text: NowPlaying.artist;
-        font-size: root.title-size >= 22px ? Theme.font-section : Theme.font-body;
-        font-weight: Theme.weight-medium;
-        color: Theme.text-muted;
-        horizontal-alignment: root.align;
-        overflow: elide;
-    }
-    if NowPlaying.album != "": Text {
-        text: NowPlaying.album;
-        font-size: root.title-size >= 22px ? Theme.font-body : Theme.font-label;
-        color: Theme.text-faint;
-        horizontal-alignment: root.align;
-        overflow: elide;
-    }
-}
-
 // The lyrics: synced lines that follow the song, plain text, or a quiet note that there are none.
 export component LyricsPanel inherits Rectangle {
     in property <length> font-size: 24px;

@@ -371,11 +371,6 @@ pub(crate) fn entitlements() -> Entitlements {
     state().read().unwrap().clone()
 }
 
-/// Whether any editing feature can be used. What the Slint `Features.edit-available` shows.
-pub fn any_edit_available() -> bool {
-    Feature::ALL.iter().any(|&f| edit_available(f))
-}
-
 /// Replaces the process wide entitlements (a licence was entered or removed). Windows already
 /// open keep the old value until [`sync_features`] runs for them.
 #[allow(dead_code)]
@@ -389,7 +384,6 @@ pub fn set_entitlements(entitlements: Entitlements) {
 /// again for every open window when [`set_entitlements`] changes something.
 pub fn sync_features(ui: &AppWindow) {
     let features = ui.global::<crate::Features>();
-    features.set_edit_available(any_edit_available());
     features.set_video_edit(video_edit_available());
     features.set_video_join(video_join_available());
     features.set_photo_edit(photo_edit_available());
@@ -457,14 +451,7 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         i_slint_backend_testing::init_no_event_loop();
         let ui = AppWindow::new().unwrap();
-        assert!(!ui.global::<crate::Features>().get_edit_available());
         sync_features(&ui);
-        assert_eq!(
-            ui.global::<crate::Features>().get_edit_available(),
-            any_edit_available()
-        );
-        #[cfg(all(feature = "edit", not(feature = "official-build")))]
-        assert!(ui.global::<crate::Features>().get_edit_available());
         // The video editor's button follows its own two features.
         assert_eq!(
             ui.global::<crate::Features>().get_video_edit(),
@@ -516,7 +503,7 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let before = entitlements();
         set_entitlements(Entitlements::locked());
-        assert!(!any_edit_available());
+        assert!(Feature::ALL.iter().all(|&f| !edit_available(f)));
         assert!(!edit_available(Feature::ImageCrop));
         set_entitlements(Entitlements::unlocked());
         assert!(edit_available(Feature::ImageCrop));

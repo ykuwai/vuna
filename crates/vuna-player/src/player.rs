@@ -806,14 +806,9 @@ impl Player {
         self.command_async(&["set", name, &value])
     }
 
-    /// Takes the frame now on screen at full source resolution (subtitles on it, no OSD) on a
-    /// background thread and hands it to `done` there. Never blocks the caller, and playback
-    /// carries on meanwhile.
-    pub fn grab_frame(&self, done: impl FnOnce(Result<crate::Frame, Error>) + Send + 'static) {
-        self.grab_frame_with(true, done);
-    }
-
-    /// As [`Player::grab_frame`], with the subtitles on the picture or left off it.
+    /// Takes the frame now on screen at full source resolution (no OSD; the subtitles on it
+    /// when `subtitles`) on a background thread and hands it to `done` there. Never blocks the
+    /// caller, and playback carries on meanwhile.
     pub fn grab_frame_with(
         &self,
         subtitles: bool,

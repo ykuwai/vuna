@@ -34,7 +34,6 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     bar.on_toggle_shuffle(with(App::music_toggle_shuffle));
     bar.on_toggle_mute(with(|app| app.music_apply(PlayerCommand::ToggleMute)));
     bar.on_trim(with(|app| app.music_trim()));
-    bar.set_can_trim(crate::edit_host::video_edit_available());
     let a = app.clone();
     bar.on_seek(move |fraction| {
         if let Ok(app) = a.try_borrow() {
@@ -96,14 +95,8 @@ pub fn sync(app: &App) {
     let ui = app.ui();
     let bar = ui.global::<MusicBar>();
     let Some(tab) = app.music_tab() else {
-        if bar.get_loaded() {
-            bar.set_loaded(false);
-        }
         return;
     };
-    if !bar.get_loaded() {
-        bar.set_loaded(true);
-    }
     let st = &tab.state;
     let current = tab.state_is_current() && tab.opening.is_none();
     let playing = app.music_playing();

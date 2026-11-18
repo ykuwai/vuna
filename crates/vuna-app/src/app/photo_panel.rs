@@ -147,8 +147,8 @@ impl PanelState {
         {
             return (*videos, *photos);
         }
-        let videos = list.iter().any(|p| crate::viewer::is_video(p));
-        let photos = list.iter().any(|p| !crate::viewer::is_video(p));
+        let videos = list.iter().any(|p| crate::folder::is_video_file(p));
+        let photos = list.iter().any(|p| !crate::folder::is_video_file(p));
         self.kinds = Some((list.clone(), videos, photos));
         (videos, photos)
     }
@@ -767,7 +767,7 @@ impl App {
                 if !crate::volumes::allowed_on_page(path, &opted, page_dir.as_deref()) {
                     continue;
                 }
-                if crate::viewer::is_video(path) {
+                if crate::folder::is_video_file(path) {
                     videos_wanted.push(path.clone());
                     continue;
                 }
@@ -815,7 +815,7 @@ impl App {
                 };
                 let current = place == Place::Context(index);
                 let queued = matches!(place, Place::Queued(_));
-                let video = crate::viewer::is_video(path);
+                let video = crate::folder::is_video_file(path);
                 let (thumb, detail, progress) = if video {
                     let info = infos.get(path);
                     let thumb = info

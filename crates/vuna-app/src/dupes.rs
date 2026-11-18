@@ -14,7 +14,7 @@
 
 pub(crate) mod text;
 
-use crate::folder::{MediaKinds, canonical, is_media_file, is_video_file, outermost};
+use crate::folder::{canonical, is_video_file, outermost};
 use crate::sync::MutexExt;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -462,7 +462,7 @@ impl Dupes {
             }
         };
         let probe = |path: &Path| {
-            if is_photo(path) {
+            if crate::folder::is_photo_file(path) {
                 return photo_info(path);
             }
             vuna_player::probe(path).map(|p| FileInfo {
@@ -475,7 +475,7 @@ impl Dupes {
         let paused = || self.is_paused();
         let photo_hash = |path: &Path| photo_sig(path);
         let photos = want.photos.then_some(PhotoScan {
-            is_photo: &is_photo,
+            is_photo: &crate::folder::is_photo_file,
             algo: vuna_image::PERCEPTUAL_ALGO,
             hash: &photo_hash,
             similarity: want.similarity,
@@ -694,14 +694,6 @@ fn lower_priority() {
 // ---------------------------------------------------------------------------------------------
 // Which files to look at.
 
-fn is_video(path: &Path) -> bool {
-    is_video_file(path)
-}
-
-fn is_photo(path: &Path) -> bool {
-    is_media_file(path, MediaKinds::IMAGE)
-}
-
 /// The perceptual hash of a photo, or `None` when it cannot be decoded.
 fn photo_sig(path: &Path) -> Option<PhotoSig> {
     let h = vuna_image::perceptual_hash(path, None).ok()?;
@@ -733,7 +725,7 @@ fn photos_in(dir: &Path) -> Vec<PathBuf> {
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.path())
-        .filter(|p| is_photo(p))
+        .filter(|p| crate::folder::is_photo_file(p))
         .collect()
 }
 
@@ -757,7 +749,10 @@ fn candidates(lib: &Library, cancel: &AtomicBool, photos: bool) -> (Vec<PathBuf>
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut out: Vec<PathBuf> = Vec::new();
     let mut add = |p: PathBuf, out: &mut Vec<PathBuf>| {
-        if allowed(&p) && (is_video(&p) || (photos && is_photo(&p))) && seen.insert(p.clone()) {
+        if allowed(&p)
+            && (is_video_file(&p) || (photos && crate::folder::is_photo_file(&p)))
+            && seen.insert(p.clone())
+        {
             out.push(p);
         }
     };
@@ -827,7 +822,8 @@ fn walk(root: &Path, cancel: &AtomicBool, photos: bool) -> Vec<PathBuf> {
                     queue.push_back((entry.path(), depth + 1));
                 }
             } else if (kind.is_file() || kind.is_symlink())
-                && (is_video(&entry.path()) || (photos && is_photo(&entry.path())))
+                && (is_video_file(&entry.path())
+                    || (photos && crate::folder::is_photo_file(&entry.path())))
             {
                 out.push(entry.path());
             }

@@ -112,7 +112,7 @@ impl App {
     fn section_videos(&self, section: Section) -> Vec<PathBuf> {
         self.section_media_list(section)
             .iter()
-            .filter(|p| !super::photo_view::is_photo(p))
+            .filter(|p| !crate::folder::is_photo_file(p))
             .cloned()
             .collect()
     }
@@ -167,7 +167,8 @@ impl App {
         match drop {
             upnext::Drop::Queue { from, to } => upnext::move_in_queue(&mut self.queue, from, to),
             upnext::Drop::Enqueue { file, at } => {
-                let Some(path) = files.get(file).filter(|p| !super::photo_view::is_photo(p)) else {
+                let Some(path) = files.get(file).filter(|p| !crate::folder::is_photo_file(p))
+                else {
                     return false;
                 };
                 self.ensure_thumb(path);

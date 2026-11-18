@@ -77,11 +77,6 @@ pub fn is_excluded(path: &Path, roots: &[PathBuf]) -> bool {
     })
 }
 
-/// Whether `path` is named like an audio file (a song, a podcast, an audiobook).
-fn is_audio(path: &Path) -> bool {
-    crate::folder::MediaKind::of(path) == Some(crate::folder::MediaKind::Audio)
-}
-
 /// Sorts one event. `is_media` says whether a file name is one the search index lists (by name
 /// only, no file access); `roots` are the watched folders (see [`is_excluded`]).
 pub fn classify(event: &Event, is_media: &dyn Fn(&Path) -> bool, roots: &[PathBuf]) -> Verdict {
@@ -116,7 +111,11 @@ pub fn classify(event: &Event, is_media: &dyn Fn(&Path) -> bool, roots: &[PathBu
         // writing, so the write itself is the only sign. It is looked at once the size check
         // says it is still.
         EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any) => {
-            for p in event.paths.iter().filter(|p| is_audio(p)) {
+            for p in event
+                .paths
+                .iter()
+                .filter(|p| crate::folder::is_audio_file(p))
+            {
                 take(p, Hint::Touched, true);
             }
         }

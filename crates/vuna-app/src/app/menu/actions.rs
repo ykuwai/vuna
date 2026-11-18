@@ -225,7 +225,7 @@ impl App {
             },
             // A photo is starred by its path and a fingerprint read on a worker.
             (MenuAction::Favorite | MenuAction::Unfavorite, _)
-                if path.as_deref().is_some_and(is_photo_path) =>
+                if path.as_deref().is_some_and(crate::folder::is_photo_file) =>
             {
                 if let Some(p) = path {
                     self.set_photos_favorite(vec![p], action == MenuAction::Favorite);
@@ -274,7 +274,7 @@ impl App {
             }
             (MenuAction::PlayNext | MenuAction::Queue, _) => {
                 // A song goes to the music player's Up next, never to the videos' queue (D-083).
-                if let Some(p) = path.as_ref().filter(|p| super::super::is_audio_path(p)) {
+                if let Some(p) = path.as_ref().filter(|p| crate::folder::is_audio_file(p)) {
                     if action == MenuAction::PlayNext {
                         self.music_play_next(std::slice::from_ref(p));
                     } else {
@@ -347,7 +347,7 @@ impl App {
                     }
                 }
             }
-            (MenuAction::PlayNewTab, Target::DupeCopy(p)) if is_photo_path(p) => {
+            (MenuAction::PlayNewTab, Target::DupeCopy(p)) if crate::folder::is_photo_file(p) => {
                 self.open_photo(p, None, super::super::photo_view::Target::New);
             }
             (MenuAction::PlayNewTab, Target::HomePhoto { path: p, .. }) => {
@@ -953,11 +953,6 @@ pub(in crate::app) fn remember_photo_path(
 ) -> vuna_library::Result<()> {
     let path = crate::folder::canonical(path);
     lib.remember_path_kind(vuna_library::StoredKind::Image, media, &path)
-}
-
-/// The path is a picture, not a video.
-fn is_photo_path(path: &std::path::Path) -> bool {
-    crate::folder::is_media_file(path, crate::folder::MediaKinds::IMAGE)
 }
 
 #[cfg(test)]

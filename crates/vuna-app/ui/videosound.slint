@@ -117,8 +117,6 @@ export global VideoSoundState {
     in-out property <string> rename-text;
     // The name shown when the editing began.
     property <string> rename-from;
-    // The sound differs from the original (the export makes it again).
-    in property <bool> sound-changed;
     // The volume popover: whose it is (-2 closed, -1 the original sound, -3 the track
     // `volume-track`, else a clip's id) and its volume in dB (the window says it in percent,
     // 100% being the sound as it is). The chosen clip's volume, and the original's, show on

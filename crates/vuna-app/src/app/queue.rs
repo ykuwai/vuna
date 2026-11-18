@@ -161,7 +161,7 @@ impl App {
         for p in paths {
             if super::has_extension(p, super::SUBTITLE_EXTENSIONS) {
                 self.open(p);
-            } else if super::is_audio_path(p) {
+            } else if crate::folder::is_audio_file(p) {
                 songs.push(p.clone());
             } else {
                 videos.push(p.clone());

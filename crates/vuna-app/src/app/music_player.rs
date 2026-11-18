@@ -110,12 +110,12 @@ impl App {
     /// playlist, a page's "Play all", files dropped together) as its Up next, and says so. A
     /// list of one song goes through its folder instead.
     pub(crate) fn music_play_list(&mut self, paths: &[PathBuf], first: &Path, name: &str) -> bool {
-        if !is_audio_path(first) {
+        if !crate::folder::is_audio_file(first) {
             return false;
         }
         let songs: Vec<SongInfo> = paths
             .iter()
-            .filter(|p| is_audio_path(p))
+            .filter(|p| crate::folder::is_audio_file(p))
             .map(|p| SongInfo::bare(p))
             .collect();
         match songs.iter().position(|s| s.path == first) {

@@ -299,6 +299,15 @@ pub fn is_video_file(path: &Path) -> bool {
     is_media_file(path, MediaKinds::VIDEO)
 }
 
+pub fn is_photo_file(path: &Path) -> bool {
+    is_media_file(path, MediaKinds::IMAGE)
+}
+
+/// Music or spoken audio: it plays in the music player, never in a tab (D-083).
+pub fn is_audio_file(path: &Path) -> bool {
+    is_media_file(path, MediaKinds::AUDIO)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

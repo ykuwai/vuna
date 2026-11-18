@@ -23,8 +23,6 @@ export struct MusicRow {
 }
 
 export global MusicBar {
-    // A song is loaded.
-    in property <bool> loaded;
     in property <bool> playing;
     // Where the song is, 0..1, and the times beside the buttons.
     in property <float> progress;
@@ -51,8 +49,6 @@ export global MusicBar {
     in property <string> list-name;
     // The speed list of spoken audio is open.
     in-out property <bool> speed-open;
-    // The song can be trimmed in the editor (the build has it and it is allowed).
-    in property <bool> can-trim;
     callback trim();
 
     callback toggle();

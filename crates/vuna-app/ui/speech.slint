@@ -64,7 +64,6 @@ export global SpeechState {
     // A run: going on, for which video, what it does (0 preparing, 1 macOS fetching its speech
     // model, 2 listening, 3 writing, 4 downloading the model) and how far, in percent.
     in property <bool> busy;
-    in property <string> busy-video;
     in property <int> busy-stage;
     in property <int> busy-percent;
     // The run is for the video in front of this window.

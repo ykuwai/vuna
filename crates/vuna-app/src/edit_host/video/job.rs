@@ -87,10 +87,6 @@ pub(super) struct Export {
     pub(super) height: u32,
     pub(super) smart_ok: bool,
     pub(super) exact_ok: bool,
-    /// Why the video cannot be made again in pieces (`VideoEditState.reencode-why`, 0 when it
-    /// can), and its picture's codec, for the sheet's plain words.
-    pub(super) smart_why: i32,
-    pub(super) codec: String,
     /// Plans for the estimates, made when the edit list or the index changes, and the
     /// editor's version they are of.
     pub(super) plans: [Option<Result<ExportPlan, PlanError>>; 3],
@@ -245,8 +241,6 @@ impl Default for Export {
             height: super::settings::Settings::load().export_height(),
             smart_ok: false,
             exact_ok: false,
-            smart_why: 0,
-            codec: String::new(),
             plans: [None, None, None],
             plans_for: u64::MAX,
             sheet_open: false,
@@ -281,18 +275,6 @@ pub(super) fn push_sheet(e: &mut Editor, st: &VideoEditState<'_>, detail: String
     st.set_precision(slot_of(precision) as i32);
     // Copied although a cut needs making again: this ffmpeg cannot (the cuts move a little).
     st.set_cuts_move(precision == Precision::Fast && e.edl.is_modified() && !e.copy_is_exact());
-    // Made again whole without being asked: why, in plain words.
-    st.set_reencode_why(if precision == Precision::Exact && !e.export.reencode_all {
-        if e.export.smart_why == 0 {
-            5
-        } else {
-            e.export.smart_why
-        }
-    } else {
-        0
-    });
-    st.set_codec(e.export.codec.clone().into());
-    st.set_exact_ok(e.export.exact_ok);
     st.set_reencode_all(e.export.reencode_all && e.export.exact_ok);
     st.set_strip_location(e.export.strip_location);
     st.set_quality(i32::from(e.export.quality));
@@ -393,27 +375,6 @@ pub(super) fn push_sheet(e: &mut Editor, st: &VideoEditState<'_>, detail: String
     st.set_job(job);
     st.set_job_error(job_error);
     st.set_detail(if job <= 1 { detail } else { job_detail }.into());
-}
-
-/// Why a video cannot be made again in pieces, as the export sheet says it
-/// (`VideoEditState.reencode-why`): 1 its picture is not H.264, 2 interlaced, 3 Dolby Vision,
-/// 4 mirrored, 5 how its picture is stored, 6 this ffmpeg cannot; 0 when it can (`smart` is the
-/// tools' answer).
-pub(super) fn reencode_reason(info: &vuna_videoedit::StreamInfo, smart: Option<&str>) -> i32 {
-    let Some(why) = smart else { return 0 };
-    if info.codec != "h264" {
-        1
-    } else if matches!(info.field_order.as_deref(), Some("tt" | "bb" | "tb" | "bt")) {
-        2
-    } else if info.dolby_vision {
-        3
-    } else if info.mirrored {
-        4
-    } else if why.contains("ffmpeg") {
-        6
-    } else {
-        5
-    }
 }
 
 pub(super) fn ledger_file() -> Option<PathBuf> {
@@ -1017,19 +978,6 @@ impl App {
     }
 
     /// The advanced choice of the export sheet: make the whole video again.
-    pub(super) fn video_edit_reencode_all(&mut self, on: bool) {
-        let Some(e) = self.front_editor_mut() else {
-            return;
-        };
-        if on != e.export.reencode_all && !e.exporting() {
-            e.export.reencode_all = on && e.export.exact_ok;
-            e.export.job = Job::Idle;
-            // The precision may be Exact already, so nothing else the window is given changes.
-            e.pushed.forget();
-        }
-        self.video_edit_sync();
-    }
-
     pub(super) fn video_edit_export(&mut self) {
         let weak = self.ui.clone();
         let Some(e) = self.front_editor_mut() else {
@@ -1707,27 +1655,6 @@ mod tests {
         // The advanced option: everything made again.
         e.export.reencode_all = true;
         assert_eq!(e.effective(), Precision::Exact);
-    }
-
-    #[test]
-    fn the_sheet_says_in_plain_words_why_a_video_is_made_again_whole() {
-        let info = |codec: &str| vuna_videoedit::StreamInfo {
-            codec: codec.into(),
-            ..Default::default()
-        };
-        assert_eq!(reencode_reason(&info("h264"), None), 0);
-        assert_eq!(reencode_reason(&info("hevc"), Some("the video is hevc")), 1);
-        let mut i = info("h264");
-        i.field_order = Some("tt".into());
-        assert_eq!(reencode_reason(&i, Some("interlaced")), 2);
-        let mut i = info("h264");
-        i.mirrored = true;
-        assert_eq!(reencode_reason(&i, Some("mirrored")), 4);
-        assert_eq!(
-            reencode_reason(&info("h264"), Some("this ffmpeg has no libx264 encoder")),
-            6
-        );
-        assert_eq!(reencode_reason(&info("h264"), Some("needs 8 bit 4:2:0")), 5);
     }
 
     #[test]

@@ -269,7 +269,6 @@ fn the_column_scrolls_on_its_own() {
             .collect::<Vec<_>>(),
     )));
     st.set_memo_open(true);
-    bar.set_loaded(true);
     let rows: Vec<MusicRow> = (0..300)
         .map(|i| MusicRow {
             title: SharedString::from(format!("Song {i}")),

@@ -35,13 +35,6 @@ export global Theme {
     out property <color> accent-wash: root.accent-ink.transparentize(90%);
     out property <color> accent-edge: root.accent-ink.transparentize(40%);
     out property <color> accent-edge-soft: root.accent-ink.transparentize(50%);
-    // A tonal button (calmer than a filled one): the accent faded on the bar, under the accent
-    // as text, a step lighter on dark and deeper on light so the label keeps 4.5:1 with every
-    // accent, also under the pointer (checked in appearance.rs, `tonal_labels_are_legible`).
-    out property <color> accent-tonal: root.dark ? root.accent.transparentize(84%) : root.accent-on-light.transparentize(88%);
-    out property <color> accent-tonal-hover: root.dark ? root.accent.transparentize(78%) : root.accent-on-light.transparentize(82%);
-    out property <color> accent-tonal-pressed: root.dark ? root.accent.transparentize(72%) : root.accent-on-light.transparentize(76%);
-    out property <color> accent-tonal-ink: root.dark ? root.accent.mix(#ffffff, 0.65) : root.accent-on-light.mix(#000000, 0.75);
 
     // ---- page: surfaces ----
     out property <color> bg: root.dark ? #0f0f10 : #ffffff;

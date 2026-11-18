@@ -93,7 +93,6 @@ pub(crate) fn the_song_page_and_the_mini_player_call_the_app() {
     // The lyrics panel is folded to its header: the list comes under it, the Up next card and
     // the chips.
     st.set_panel_closed(true);
-    bar.set_loaded(true);
     bar.set_playing(true);
     let rows: Vec<MusicRow> = (0..300)
         .map(|i| MusicRow {
@@ -177,7 +176,6 @@ pub(crate) fn the_song_stage_keeps_its_bar_under_the_pointer() {
     st.set_kind(1);
     st.set_panel_closed(true);
     st.set_mini(0);
-    bar.set_loaded(true);
     bar.set_playing(true);
     let t = "1:16 / 3:41";
     bar.set_time_text(t.into());
@@ -252,7 +250,6 @@ fn song_page_state(
     st.set_title("Carry the Light".into());
     st.set_panel_closed(false);
     st.set_chip(chip);
-    bar.set_loaded(true);
     bar.set_playing(true);
     bar.set_current_row(2);
     let rows: Vec<MusicRow> = (0..n)

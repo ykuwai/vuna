@@ -268,14 +268,8 @@ impl Editor {
             self.strip.view = (0.0, index.duration_secs);
         }
         if let Ok(tools) = find_tools() {
-            let smart = tools.supports(Precision::Smart, &index);
-            self.export.smart_ok = smart.is_ok();
+            self.export.smart_ok = tools.supports(Precision::Smart, &index).is_ok();
             self.export.exact_ok = tools.supports(Precision::Exact, &index).is_ok();
-            if let Some(v) = index.main_video() {
-                let info = &index.streams[v];
-                self.export.codec = info.codec.to_uppercase();
-                self.export.smart_why = reencode_reason(info, smart.err().as_deref());
-            }
         }
         let has_audio = index
             .streams

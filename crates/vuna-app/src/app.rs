@@ -1199,13 +1199,13 @@ impl App {
             return;
         }
         // A photo is shown by the viewer, in a tab of its own kind.
-        if photo_view::is_photo(path) {
+        if crate::folder::is_photo_file(path) {
             self.open_photo(path, None, photo_view::Target::Front);
             return;
         }
         // A song plays in the music player, with its folder after it (D-083); only one to edit
         // gets a tab.
-        if is_audio_path(path) && !self.audio_into_tab {
+        if crate::folder::is_audio_file(path) && !self.audio_into_tab {
             self.music_play_file(path, None);
             return;
         }
@@ -1306,11 +1306,6 @@ impl App {
         ui.window().request_redraw();
         self.poke();
     }
-}
-
-/// Music or spoken audio: it plays in the music player, never in a tab (D-083).
-pub fn is_audio_path(path: &Path) -> bool {
-    crate::folder::MediaKind::of(path) == Some(crate::folder::MediaKind::Audio)
 }
 
 pub fn has_extension(path: &Path, list: &[&str]) -> bool {

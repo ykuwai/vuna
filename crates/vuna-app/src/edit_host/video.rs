@@ -344,7 +344,7 @@ impl Editor {
         let edl = edl.unwrap_or_else(|| EditList::new(duration.max(0.001)));
         Editor {
             tab,
-            audio: crate::app::is_audio_path(&path),
+            audio: crate::folder::is_audio_file(&path),
             path,
             load,
             load_cancel,
@@ -1267,8 +1267,6 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_head_saved(|px| settings::Settings::change(|s| s.set_head_w(f64::from(px))));
     on!(app, st.on_set_export_look, |a, q, h| a
         .video_edit_export_look(q, h));
-    on!(app, st.on_set_reencode_all, |a, on| a
-        .video_edit_reencode_all(on));
     on!(app, st.on_set_strip_location, |a, on| a
         .video_edit_strip_location(on));
     on!(app, st.on_set_ffmpeg_path, |a, text| {

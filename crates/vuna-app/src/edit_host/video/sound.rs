@@ -644,7 +644,6 @@ pub(super) fn push(e: &mut Editor, ui: &AppWindow, models: bool) {
     set_clip_rows(&st, rows);
     let a = e.edl.audio();
     st.set_original_muted(a.original.muted);
-    st.set_sound_changed(a.changes_sound());
     st.set_has_original(e.index.as_ref().is_none_or(|i| {
         i.streams
             .iter()

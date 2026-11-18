@@ -90,7 +90,7 @@ impl App {
         let strings = ui.global::<Strings>();
         match clipboard::get() {
             Pasted::File(path) => {
-                if crate::app::photo_view::is_photo(&path) || crate::folder::is_video_file(&path) {
+                if crate::folder::is_photo_file(&path) || crate::folder::is_video_file(&path) {
                     self.open_in_new_tab(&path);
                 } else {
                     self.note_error(strings.get_paste_not_media());

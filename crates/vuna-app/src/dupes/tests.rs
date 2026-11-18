@@ -469,7 +469,7 @@ fn photo_scan_of<'a>(
     hash: &'a dyn Fn(&Path) -> Option<PhotoSig>,
 ) -> vuna_library::PhotoScan<'a> {
     vuna_library::PhotoScan {
-        is_photo: &is_photo,
+        is_photo: &crate::folder::is_photo_file,
         algo: vuna_image::PERCEPTUAL_ALGO,
         hash,
         similarity,

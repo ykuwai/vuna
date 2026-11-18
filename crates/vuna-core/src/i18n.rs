@@ -25,13 +25,6 @@ pub enum Script {
     Thai,
 }
 
-impl Script {
-    /// Whether the font that ships with the app has the letters of this script.
-    pub fn bundled_font_covers(self) -> bool {
-        matches!(self, Script::Latin | Script::Cyrillic)
-    }
-}
-
 /// One language of the interface.
 #[derive(Debug, Clone, Copy)]
 pub struct Language {

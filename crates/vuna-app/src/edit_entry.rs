@@ -10,7 +10,6 @@ use vuna_core::features::Feature;
 /// Starts an edit session for a `width` x `height` picture, or `None` when `feature` is not
 /// available (switched off by the licence, or built without the `edit` feature).
 #[cfg(feature = "edit")]
-#[allow(dead_code)]
 pub fn begin(feature: Feature, width: u32, height: u32) -> Option<EditSession> {
     edit_available(feature).then(|| EditSession::new(width, height))
 }

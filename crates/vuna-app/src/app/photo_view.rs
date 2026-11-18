@@ -11,7 +11,7 @@
 use super::*;
 use crate::PhotoState;
 use crate::codes::Section;
-use crate::folder::{MediaKind, file_name, natural_cmp};
+use crate::folder::{file_name, natural_cmp};
 use crate::home::Page;
 use crate::viewer::geometry::{Mode, STEP, Size};
 use crate::viewer::load::FailKind;
@@ -31,11 +31,6 @@ const PAN_KEY: f32 = 0.2;
 /// How long the zoom stays said over the picture.
 const FLASH: Duration = Duration::from_millis(1100);
 
-/// Whether `path` is shown by the photo viewer (by its name, like everything about kinds).
-pub fn is_photo(path: &Path) -> bool {
-    MediaKind::of(path) == Some(MediaKind::Image)
-}
-
 /// The photos of `dir` in natural name order.
 fn photos_in(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -45,7 +40,7 @@ fn photos_in(dir: &Path) -> Vec<PathBuf> {
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.path())
-        .filter(|p| is_photo(p))
+        .filter(|p| crate::folder::is_photo_file(p))
         .collect();
     files.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
     files
@@ -473,7 +468,7 @@ impl App {
                 .session
                 .list
                 .iter()
-                .filter(|p| is_photo(p))
+                .filter(|p| crate::folder::is_photo_file(p))
                 .cloned()
                 .collect();
             (p.to_path_buf(), Arc::new(photos))
@@ -1290,7 +1285,6 @@ fn present(ui: &AppWindow, s: &Session, env: &Env, pictures: bool) {
             FailKind::Unreadable => 2,
             FailKind::TooLarge => 3,
         });
-        st.set_fail_detail(f.detail.as_str().into());
     }
     let name = s.path().map(file_name).unwrap_or_default();
     let path = s
@@ -1323,13 +1317,13 @@ mod tests {
 
     #[test]
     fn photos_are_told_by_their_names() {
-        assert!(is_photo(Path::new("/a/b.jpg")));
-        assert!(is_photo(Path::new("/a/B.PNG")));
-        assert!(is_photo(Path::new("/a/anim.gif")));
-        assert!(!is_photo(Path::new("/a/clip.mp4")));
-        assert!(!is_photo(Path::new("/a/notes.txt")));
+        assert!(crate::folder::is_photo_file(Path::new("/a/b.jpg")));
+        assert!(crate::folder::is_photo_file(Path::new("/a/B.PNG")));
+        assert!(crate::folder::is_photo_file(Path::new("/a/anim.gif")));
+        assert!(!crate::folder::is_photo_file(Path::new("/a/clip.mp4")));
+        assert!(!crate::folder::is_photo_file(Path::new("/a/notes.txt")));
         // macOS's records beside files on exFAT are not photos.
-        assert!(!is_photo(Path::new("/a/._b.jpg")));
+        assert!(!crate::folder::is_photo_file(Path::new("/a/._b.jpg")));
     }
 
     #[test]

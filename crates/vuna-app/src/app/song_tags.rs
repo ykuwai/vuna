@@ -727,7 +727,7 @@ impl App {
             return Err(format!("file not found: {}", path.display()));
         }
         let path = canonical(&path);
-        if !is_audio_path(&path) {
+        if !crate::folder::is_audio_file(&path) {
             return Err(format!("not an audio file: {}", path.display()));
         }
         let text = |key: &str| args.get(key).and_then(|v| v.as_str()).map(str::to_owned);
