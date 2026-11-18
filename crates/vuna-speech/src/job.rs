@@ -19,12 +19,7 @@ const CUT_WINDOW_SECS: f64 = 20.0;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Engine {
     /// Apple's on-device recognition through the helper, for one locale (`ja-JP`).
-    Apple {
-        helper: PathBuf,
-        locale: String,
-        /// SFSpeechRecognizer even where SpeechAnalyzer is there (for testing).
-        legacy: bool,
-    },
+    Apple { helper: PathBuf, locale: String },
     /// whisper.cpp with this model file.
     Whisper {
         model: PathBuf,
@@ -271,13 +266,9 @@ fn start(
 ) -> Result<Box<dyn Recognizer>, Error> {
     match &request.engine {
         #[cfg(target_os = "macos")]
-        Engine::Apple {
-            helper,
-            locale,
-            legacy,
-        } => {
+        Engine::Apple { helper, locale } => {
             let p = progress.clone();
-            let apple = crate::apple::Apple::start(helper, locale, *legacy, cancel, &mut || {
+            let apple = crate::apple::Apple::start(helper, locale, cancel, &mut || {
                 p(Progress {
                     stage: Stage::Installing,
                     fraction: 0.0,

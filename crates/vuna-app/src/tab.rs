@@ -561,16 +561,6 @@ impl Tab {
     }
 
     /// Draws the current frame, creating the renderer on first use.
-    pub fn render(
-        &mut self,
-        gl: GetProcAddress<'_>,
-        redraw: &crate::app::notify::VideoRedraw,
-        width: u32,
-        height: u32,
-    ) {
-        self.render_into(gl, redraw, 0, width, height, true);
-    }
-
     /// Draws into framebuffer `fbo` (0 = window). See `VideoRenderer::render_flipped`.
     pub fn render_into(
         &mut self,

@@ -677,11 +677,7 @@ impl App {
                     .locale_for(&wanted)
                     .or_else(|| support.locale_for("en"))
                     .unwrap_or_else(|| "en-US".into());
-                Prepared::Apple(Engine::Apple {
-                    helper,
-                    locale,
-                    legacy: std::env::var_os("VUNA_SPEECH_LEGACY").is_some(),
-                })
+                Prepared::Apple(Engine::Apple { helper, locale })
             }
             Kind::Whisper => {
                 prepared_whisper(self.speech_model(), &self.prefs.borrow().speech_model_path)

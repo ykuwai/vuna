@@ -149,15 +149,11 @@ mod running {
         pub(crate) fn start(
             helper: &Path,
             locale: &str,
-            legacy: bool,
             cancel: &CancelFlag,
             installing: &mut dyn FnMut(),
         ) -> Result<Apple, Error> {
             let mut cmd = vuna_videoedit::ffmpeg::command(helper);
             cmd.arg("--locale").arg(locale);
-            if legacy {
-                cmd.arg("--legacy");
-            }
             let mut child = cmd
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())

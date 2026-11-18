@@ -135,7 +135,6 @@ export component AppWindow inherits Window {
     // The tab in front shows photos (D-119): has-media is true too, so the layout is the video's,
     // but nothing of the video is drawn or shown.
     property <bool> photo-mode: PhotoState.active;
-    in property <bool> fbo-mode;
     in property <image> video-frame;
     in property <bool> video-fade-wait;
     // Ambient mode (Settings): the glow in the letterbox bars, sampled from the picture (Rust).
@@ -903,8 +902,7 @@ export component AppWindow inherits Window {
     // ---- the video: its picture, and the card of one that could not be opened. Over the
     // video's place, under the controls ----
     //
-    // The video, when rendered offscreen (the default; VUNA_DIRECT=1 turns it off): an ordinary
-    // image in the layout, drawn 1:1 (mpv already scaled it to exactly this size). The texture
+    // The video, rendered offscreen: an ordinary image in the layout, drawn 1:1 (mpv already scaled it to exactly this size). The texture
     // can be larger than the video (it is not re-created on every step of a resize): mpv draws
     // into its top-left corner, this many device pixels, computed the same way as in Rust
     // (window.rs).
@@ -914,13 +912,13 @@ export component AppWindow inherits Window {
         width: root.video-shown-width;
         height: root.height - root.top-inset - root.edit-inset;
         shown: root.has-media && !root.photo-mode;
-        drawn: root.fbo-mode && root.has-media && !root.photo-mode;
+        drawn: root.has-media && !root.photo-mode;
         frame: root.video-frame;
         fade-wait: root.video-fade-wait;
         clip-width: max(1, round(root.video-shown-width / 1phx));
         clip-height: max(1, round(root.height / 1phx) - round(root.top-inset / 1phx) - round(root.edit-inset / 1phx));
         // Ambient glow: over the black bars of the picture, under every control.
-        ambient: root.fbo-mode && root.has-media && !root.photo-mode;
+        ambient: root.has-media && !root.photo-mode;
         ambient-frame: root.ambient-frame;
         ambient-aspect: root.ambient-aspect;
         ambient-active: root.ambient-mode && !root.fullscreen;

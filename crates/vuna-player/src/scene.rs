@@ -772,12 +772,6 @@ fn decode_stretches(
 /// How many stretches are decoded at once. Each decode uses a few threads of its own, and the
 /// scan runs at a lower priority, so a handful of workers keep the machine responsive.
 fn stretch_workers() -> usize {
-    if let Some(n) = std::env::var("VUNA_SCENE_WORKERS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-    {
-        return n;
-    }
     std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).clamp(1, 4))
 }
 

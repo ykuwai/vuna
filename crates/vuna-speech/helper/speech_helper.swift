@@ -7,7 +7,7 @@
 // Usage
 //   vuna-speech-helper --check
 //       One line: {"analyzer":bool,"legacy":bool,"locales":["ja-JP",...]} and exits.
-//   vuna-speech-helper --locale ja-JP [--legacy]
+//   vuna-speech-helper --locale ja-JP
 //       Prints {"ready":true,"locale":"ja-JP","engine":"analyzer"|"legacy"} once the model for the
 //       language is there (macOS may download it the first time), or {"error":"..."} and exits.
 //       Then reads one WAV path per line from stdin. For each it prints
@@ -17,7 +17,7 @@
 //       or {"error":"..."}. An empty line or end of input quits.
 //
 // macOS 26 and later use SpeechAnalyzer and SpeechTranscriber, which need no permission (they run
-// on the audio they are handed, not on the microphone). Older systems, or `--legacy`, use
+// on the audio they are handed, not on the microphone). Older systems use
 // SFSpeechRecognizer with `requiresOnDeviceRecognition`, which asks the user for permission once
 // (the text is vuna's NSSpeechRecognitionUsageDescription).
 
@@ -212,7 +212,7 @@ struct SpeechHelper {
             return
         }
         let wanted = argument("--locale") ?? "en-US"
-        let legacy = args.contains("--legacy") || !analyzerAvailable()
+        let legacy = !analyzerAvailable()
 
         if !legacy {
             #if compiler(>=6.2)

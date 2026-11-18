@@ -95,11 +95,7 @@ impl Registry {
             root: dir.clone(),
             depth: PAGE_DEPTH,
         }));
-        // A diagnostic switch (docs/ja/development-policy.md): no watcher at all, as before D-098.
-        if STOPPED.load(Ordering::Acquire)
-            || (wants.is_empty() && self.watcher.is_none())
-            || std::env::var_os("VUNA_NO_WATCH").is_some()
-        {
+        if STOPPED.load(Ordering::Acquire) || (wants.is_empty() && self.watcher.is_none()) {
             return None;
         }
         let watcher = self

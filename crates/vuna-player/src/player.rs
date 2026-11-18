@@ -272,10 +272,6 @@ impl Player {
             set_optional(&init, "hwdec", "auto-safe");
             set_optional(&init, "sub-auto", "fuzzy");
             set_optional(&init, "volume-max", 100);
-            // Debug switch: `VUNA_MPV_LOG=<file>` makes mpv write its log there.
-            if let Ok(path) = std::env::var("VUNA_MPV_LOG") {
-                set_optional(&init, "log-file", path.as_str());
-            }
             Ok(())
         })?;
         let mpv = Arc::new(mpv);

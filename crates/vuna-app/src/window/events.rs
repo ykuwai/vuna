@@ -92,7 +92,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
     let weak = ui.as_weak();
     let resize_done = slint::Timer::default();
     let cursor = drag_out_cursor(ui.as_weak());
-    let trace_flush = slint::Timer::default();
     let zoom_modifier = Cell::new(false);
     // The wheel turns that has not made a zoom step yet, and when the last step was made: a
     // mouse that sends many turns for one notch makes one step, not a jump to 300 %.
@@ -237,13 +236,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
         if let E::Resized(_) = event
             && let Some(ui) = weak.upgrade()
         {
-            if resize::trace_enabled() {
-                trace_flush.start(
-                    slint::TimerMode::SingleShot,
-                    resize::FLUSH_AFTER,
-                    resize::flush,
-                );
-            }
             ui.global::<WindowResize>().set_active(true);
             let weak = weak.clone();
             resize_done.start(slint::TimerMode::SingleShot, RESIZE_SETTLE, move || {

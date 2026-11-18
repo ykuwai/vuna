@@ -1,22 +1,10 @@
-//! Window resizing: frame pacing while the size changes, the X11 window manager sync, and an
-//! opt-in timing trace (`VUNA_RESIZE_TRACE=1`, see [`trace`]).
+//! Window resizing: frame pacing while the size changes, and the X11 window manager sync.
 //!
 //! Pacing: every new size is drawn right away, in the same turn of the event loop, instead of
 //! waiting for the next tick of Slint's 60 Hz redraw timer; and on X11, while a resize is going
 //! on, a redraw that would only repeat the frame just drawn at the same size is postponed (the
 //! next size usually draws first). Each size then costs one frame instead of two, and with
 //! the X11 sync protocol ([`crate::x11_sync`]) the window manager waits for exactly that frame.
-//!
-//! Trace: when a size arrives, when a frame starts, how long mpv and the UI took to draw, when
-//! the frame was handed to the window system (after the buffer swap), and the sync protocol's
-//! requests and answers, with a summary after each resize burst.
-
-mod trace;
-
-pub use trace::{FLUSH_AFTER, flush, frame_begin, presented, ui_done, video_done};
-// Until window.rs calls it by this name, only the alias below is used.
-#[allow(unused_imports)]
-pub use trace::trace_enabled;
 
 use crate::{AppWindow, WindowResize};
 use slint::ComponentHandle;
@@ -24,7 +12,6 @@ use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use trace::Answer;
 
 #[cfg(x11_backend)]
 use crate::x11_sync::WindowSync;
@@ -98,18 +85,13 @@ impl Pacer {
     ) -> EventResult {
         use winit::event::WindowEvent as E;
         if !self.attached.replace(true) {
-            // `VUNA_RESIZE_SYNC=0` leaves the protocol off (for comparing, or a misbehaving WM).
-            if std::env::var_os("VUNA_RESIZE_SYNC").is_none_or(|v| v != "0") {
-                window.with_winit_window(|w: &winit::window::Window| {
-                    *self.sync.borrow_mut() = WindowSync::attach(w);
-                });
-            }
-            trace::sync_state(self.sync.borrow().is_some());
+            window.with_winit_window(|w: &winit::window::Window| {
+                *self.sync.borrow_mut() = WindowSync::attach(w);
+            });
         }
         self.collect_request();
         match event {
-            E::Resized(size) => {
-                trace::on_size(size.width, size.height);
+            E::Resized(_) => {
                 if let Some((value, at)) = self.requested.take() {
                     self.armed.set(Some((value, at, false)));
                 }
@@ -118,13 +100,11 @@ impl Pacer {
                 window.with_winit_window(|w: &winit::window::Window| w.request_redraw());
             }
             E::RedrawRequested => {
-                trace::on_redraw_requested();
                 // The catch-up redraw below always draws.
                 if self.catching_up.take() {
                     return EventResult::Propagate;
                 }
                 if let Some(wait) = self.repeat_wait(window) {
-                    trace::dropped_repeat();
                     // Whatever changed still gets drawn: ask again once the wait is over,
                     // unless a frame comes first (the next size).
                     if !self.catch_up.running() {
@@ -186,10 +166,9 @@ impl Pacer {
         else {
             return;
         };
-        trace::sync_request(value, read);
         // One request is outstanding at a time; an older one still here was never drawn.
         if let Some((old, _, _)) = self.armed.take() {
-            self.answer(old, Answer::Superseded);
+            self.answer(old);
         }
         self.requested.set(Some((value, read)));
         let pacer = Rc::downgrade(self);
@@ -223,10 +202,10 @@ impl Pacer {
         slint::Timer::single_shot(Duration::ZERO, move || {
             if let Some(p) = pacer.upgrade() {
                 p.answer_queued.set(false);
-                if let Some((value, at, true)) = p.armed.get() {
+                if let Some((value, _, true)) = p.armed.get() {
                     p.armed.set(None);
                     p.fallback.stop();
-                    p.answer(value, Answer::Drawn(at.elapsed()));
+                    p.answer(value);
                 }
             }
         });
@@ -237,14 +216,13 @@ impl Pacer {
         let armed = self.armed.take().map(|(v, _, _)| v);
         let requested = self.requested.take().map(|(v, _)| v);
         if let Some(value) = armed.max(requested) {
-            self.answer(value, Answer::WithoutFrame);
+            self.answer(value);
         }
     }
 
-    fn answer(&self, value: u64, why: Answer) {
+    fn answer(&self, value: u64) {
         if let Some(sync) = self.sync.borrow().as_ref() {
             sync.answer(value);
-            trace::sync_answered(value, &why);
         }
     }
 }

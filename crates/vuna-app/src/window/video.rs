@@ -42,7 +42,6 @@ pub(super) fn sync_tick(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 
 /// Video: the visible tab's mpv draws right before Slint paints the controls, into an
 /// offscreen texture shown as an Image (the video then sits between the sidebars).
-/// VUNA_DIRECT=1 turns that off and draws straight into the window (a diagnostic).
 /// Frame pacing while the window is resized, and the X11 window manager's resize sync.
 pub(super) fn wire(
     ui: &AppWindow,
@@ -50,8 +49,6 @@ pub(super) fn wire(
     id: WindowId,
     pacer: &Rc<resize::Pacer>,
 ) -> Result<(), slint::PlatformError> {
-    let fbo_mode = std::env::var_os("VUNA_DIRECT").is_none();
-    ui.set_fbo_mode(fbo_mode);
     let pacer = pacer.clone();
     let app = app.clone();
     let weak = ui.as_weak();
@@ -72,18 +69,6 @@ pub(super) fn wire(
                 }
                 slint::RenderingState::AfterRendering => {
                     pacer.frame_end();
-                    if resize::trace_enabled() {
-                        resize::ui_done();
-                        // Runs once the frame has been swapped and control is back on
-                        // the event loop.
-                        let weak = weak.clone();
-                        slint::Timer::single_shot(Duration::ZERO, move || {
-                            if let Some(ui) = weak.upgrade() {
-                                let size = ui.window().size();
-                                resize::presented((size.width, size.height));
-                            }
-                        });
-                    }
                 }
                 _ => {}
             }
@@ -95,7 +80,6 @@ pub(super) fn wire(
                     slint::RenderingState::BeforeRendering,
                     slint::GraphicsAPI::NativeOpenGL { get_proc_address },
                 ) => {
-                    resize::frame_begin();
                     let overlay_size = app.photo_viewport_size();
                     if let Some(ui) = weak.upgrade() {
                         let size = ui.window().size();
@@ -103,15 +87,10 @@ pub(super) fn wire(
                         let width = ((ui.get_video_shown_width() * scale).round() as u32)
                             .clamp(1, size.width.max(1));
                         let top = (ui.get_top_inset() * scale).round() as u32;
-                        // The editor's band takes the bottom of the picture (offscreen path only;
-                        // the direct path draws under it).
-                        let bottom = if fbo_mode {
-                            (ui.get_edit_inset() * scale).round() as u32
-                        } else {
-                            0
-                        };
+                        // The editor's band takes the bottom of the picture.
+                        let bottom = (ui.get_edit_inset() * scale).round() as u32;
                         let height = size.height.saturating_sub(top + bottom).max(1);
-                        if fbo_mode {
+                        {
                             let mut slot = surface.borrow_mut();
                             let s = slot.get_or_insert_with(|| {
                                 surface::VideoSurface::new(*get_proc_address)
@@ -149,13 +128,9 @@ pub(super) fn wire(
                                     .frame(s, &ui, &weak, aspect, (width, height));
                                 s.restore_window_target(size.width, size.height);
                             }
-                        } else {
-                            // Below the title bar: the GL viewport starts at the bottom-left.
-                            app.tab_mut()
-                                .render(*get_proc_address, &redraw, width, height);
                         }
                         // A video playing in the photo overlay.
-                        if fbo_mode && let Some(tab) = app.overlay_video_tab_mut() {
+                        if let Some(tab) = app.overlay_video_tab_mut() {
                             let (vw, vh) = overlay_size;
                             let (w, h) = (
                                 ((vw * scale).round() as u32).max(1),
@@ -206,7 +181,6 @@ pub(super) fn wire(
                         app.retire_closed_tabs(false);
                         app.free_retired();
                     }
-                    resize::video_done();
                 }
                 (slint::RenderingState::RenderingTeardown, _) => {
                     tracing::info!("window {id}: GL teardown");

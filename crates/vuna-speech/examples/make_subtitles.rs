@@ -31,7 +31,6 @@ fn main() {
             Engine::Apple {
                 helper: vuna_speech::apple::find_helper().expect("the helper is built"),
                 locale: args[2].clone(),
-                legacy: args.get(3).is_some_and(|a| a == "legacy"),
             },
             None,
         ),
