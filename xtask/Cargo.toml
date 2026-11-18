@@ -6,7 +6,6 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-serde_json.workspace = true
 sha2 = "0.10"
 # Reads the catalogues the way Slint's build does (the same version is in the tree already).
 rspolib = "0.1"

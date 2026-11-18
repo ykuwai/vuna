@@ -1,21 +1,66 @@
-//! `cargo xtask fetch-libmpv`: on Windows, downloads the GPL libmpv
-//! development package (shinchiro/mpv-winbuild-cmake) into `vendor/libmpv/`.
-//! On macOS and Linux it only checks the system libmpv and prints how to
-//! install it.
+//! `cargo xtask fetch-libmpv`: on Windows, downloads an LGPL libmpv development package
+//! (zhongfly/mpv-winbuild, built with mpv's `-Dgpl=false` and an FFmpeg without
+//! `--enable-gpl`) into `vendor/libmpv/`. The package is pinned by name and SHA-256, and the
+//! archive is kept in `vendor/archives/`: the release is pruned upstream after a few weeks, and
+//! the LGPL source offer must match the exact binary that ships. On macOS and Linux it only
+//! checks the system libmpv and prints how to install it.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use anyhow::{Context, Result, bail};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::util::{self, TargetOs};
 
-const RELEASE_API: &str =
-    "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest";
+/// The zhongfly/mpv-winbuild release the Windows packages come from.
+const WINDOWS_RELEASE: &str = "2026-11-17-f92afa75cd";
+
+/// One pinned Windows package.
+struct Package {
+    arch: &'static str,
+    name: &'static str,
+    size: u64,
+    sha256: &'static str,
+}
+
+/// The LGPL `mpv-dev-lgpl-<arch>` packages of [`WINDOWS_RELEASE`]. To move to a newer build,
+/// take the names, sizes and digests from that release's assets (all three change together).
+const WINDOWS_PACKAGES: [Package; 2] = [
+    Package {
+        arch: "x86_64",
+        name: "mpv-dev-lgpl-x86_64-20261117-git-f92afa75cd.7z",
+        size: 29_307_811,
+        sha256: "6491cac9ac421ead7bb2ba72a218c9befd53a2a1166e0bab30be0a19947a5f53",
+    },
+    Package {
+        arch: "aarch64",
+        name: "mpv-dev-lgpl-aarch64-20261117-git-f92afa75cd.7z",
+        size: 24_523_595,
+        sha256: "6643cc27d1959cdd2393f1dc8ba45ee83fdba8f8fceb63e90d8f532b7a084c08",
+    },
+];
+
+fn windows_package(arch: &str) -> Result<&'static Package> {
+    WINDOWS_PACKAGES
+        .iter()
+        .find(|p| p.arch == arch)
+        .with_context(|| format!("no libmpv package for architecture `{arch}`"))
+}
+
+fn download_url(package: &Package) -> String {
+    format!(
+        "https://github.com/zhongfly/mpv-winbuild/releases/download/{WINDOWS_RELEASE}/{}",
+        package.name
+    )
+}
+
+/// Where downloaded packages are kept (and where a saved copy can be put back).
+fn archive_dir() -> PathBuf {
+    util::repo_root().join("vendor").join("archives")
+}
 
 /// Files that must exist in `vendor/libmpv/` for a complete Windows install.
 const WINDOWS_FILES: [&[&str]; 5] = [
@@ -112,105 +157,69 @@ fn windows_installed_version(dir: &Path) -> Option<String> {
 
 fn fetch_windows(force: bool) -> Result<()> {
     let dest = vendor_dir();
-    if !force && let Some(version) = windows_installed_version(&dest) {
+    let package = windows_package(std::env::consts::ARCH)?;
+    // An install of another package (e.g. the GPL build vuna used before) is replaced.
+    if !force && windows_installed_version(&dest).as_deref() == Some(package.name) {
         println!(
-            "libmpv is already in {} ({version}); use --force to re-download",
-            util::display_rel(&dest)
+            "libmpv is already in {} ({}); use --force to install it again",
+            util::display_rel(&dest),
+            package.name
         );
         return Ok(());
     }
-    if util::which("curl").is_none() {
-        bail!("curl was not found on PATH (it ships with Windows 10 and later)");
+    let archives = archive_dir();
+    fs::create_dir_all(&archives)?;
+    let archive = archives.join(package.name);
+    if verify(&archive, package).is_err() {
+        if util::which("curl").is_none() {
+            bail!("curl was not found on PATH (it ships with Windows 10 and later)");
+        }
+        let url = download_url(package);
+        println!("downloading {} ...", package.name);
+        let partial = archive.with_extension("7z.partial");
+        let downloaded = util::run(
+            Command::new("curl")
+                .args(["-fL", "--retry", "3", "--progress-bar", "-o"])
+                .arg(&partial)
+                .arg(&url),
+        )
+        .with_context(|| {
+            format!(
+                "download failed: {url}\nThe release may be gone upstream; put a saved copy of \
+                 {} in {}",
+                package.name,
+                util::display_rel(&archives)
+            )
+        });
+        let checked = downloaded.and_then(|()| verify(&partial, package));
+        if let Err(e) = checked {
+            let _ = fs::remove_file(&partial);
+            return Err(e);
+        }
+        fs::rename(&partial, &archive)?;
+    } else {
+        println!("using {}", util::display_rel(&archive));
     }
-
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "x86_64",
-        "aarch64" => "aarch64",
-        other => bail!("no libmpv package for architecture `{other}`"),
-    };
-
-    println!("looking up the latest release of shinchiro/mpv-winbuild-cmake ...");
-    let release = github_api(RELEASE_API)?;
-    let asset = release["assets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|a| a["name"].as_str().is_some_and(|n| is_dev_asset(n, arch)))
-        .with_context(|| format!("no mpv-dev-{arch} asset in the latest release"))?;
-    let name = asset["name"].as_str().unwrap_or_default().to_owned();
-    let url = asset["browser_download_url"]
-        .as_str()
-        .context("asset has no download URL")?;
-
-    let vendor = dest.parent().expect("vendor/libmpv has a parent");
-    fs::create_dir_all(vendor)?;
-    let archive = vendor.join(&name);
-    println!("downloading {name} ...");
-    let result = util::run(
-        Command::new("curl")
-            .args(["-fL", "--retry", "3", "--progress-bar", "-o"])
-            .arg(&archive)
-            .arg(url),
-    )
-    .context("download failed")
-    .and_then(|()| verify(&archive, asset))
-    .and_then(|()| install(&archive, &name, &dest));
-    let _ = fs::remove_file(&archive);
-    result?;
-    println!("libmpv installed in {} ({name})", util::display_rel(&dest));
+    install(&archive, package.name, &dest)?;
+    println!(
+        "libmpv installed in {} ({}); keep a copy of {} with the release",
+        util::display_rel(&dest),
+        package.name,
+        util::display_rel(&archive)
+    );
     Ok(())
 }
 
-/// `mpv-dev-<arch>-<date>-git-<hash>.7z`, excluding variants such as
-/// `mpv-dev-x86_64-v3-...`.
-fn is_dev_asset(name: &str, arch: &str) -> bool {
-    let prefix = format!("mpv-dev-{arch}-");
-    name.strip_prefix(&prefix)
-        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
-        && name.ends_with(".7z")
-}
-
-fn github_api(url: &str) -> Result<Value> {
-    let mut cmd = Command::new("curl");
-    cmd.args(["-fsSL", "--retry", "3"])
-        .args(["-H", "Accept: application/vnd.github+json"])
-        .args(["-H", "User-Agent: vuna-xtask"]);
-    // A token avoids the anonymous rate limit (e.g. on CI). It goes through
-    // stdin so it never shows up in the process list.
-    let token = std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty());
-    if token.is_some() {
-        cmd.args(["-H", "@-"]);
-    }
-    cmd.arg(url).stdin(Stdio::piped()).stdout(Stdio::piped());
-
-    let mut child = cmd.spawn().context("failed to start curl")?;
-    let mut stdin = child.stdin.take().expect("stdin is piped");
-    if let Some(token) = token {
-        writeln!(stdin, "Authorization: Bearer {token}")?;
-    }
-    drop(stdin);
-    let out = child.wait_with_output()?;
-    if !out.status.success() {
-        bail!("GitHub API request failed ({}): {url}", out.status);
-    }
-    serde_json::from_slice(&out.stdout).context("GitHub API returned invalid JSON")
-}
-
-/// Checks the download against the size and SHA-256 digest GitHub reports.
-fn verify(archive: &Path, asset: &Value) -> Result<()> {
+/// Checks a package against its pinned size and SHA-256 digest.
+fn verify(archive: &Path, package: &Package) -> Result<()> {
     let size = fs::metadata(archive)?.len();
-    if let Some(expected) = asset["size"].as_u64()
-        && size != expected
-    {
-        bail!("downloaded {size} bytes, expected {expected}");
+    if size != package.size {
+        bail!(
+            "{}: {size} bytes, expected {}",
+            archive.display(),
+            package.size
+        );
     }
-    let Some(expected) = asset["digest"]
-        .as_str()
-        .and_then(|d| d.strip_prefix("sha256:"))
-    else {
-        println!("warning: the release has no SHA-256 digest; checked size only");
-        return Ok(());
-    };
     let mut file = fs::File::open(archive)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
@@ -226,8 +235,11 @@ fn verify(archive: &Path, asset: &Value) -> Result<()> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    if !actual.eq_ignore_ascii_case(expected) {
-        bail!("SHA-256 mismatch: got {actual}, expected {expected}");
+    if actual != package.sha256 {
+        bail!(
+            "SHA-256 mismatch: got {actual}, expected {}",
+            package.sha256
+        );
     }
     println!("SHA-256 verified");
     Ok(())
@@ -353,41 +365,39 @@ fn reset_dir(dir: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_dev_asset;
+    use super::{WINDOWS_PACKAGES, WINDOWS_RELEASE, download_url, windows_package};
 
-    const NAMES: [&str; 4] = [
-        "mpv-dev-aarch64-20260928-git-e470f8986e.7z",
-        "mpv-dev-i686-20260928-git-e470f8986e.7z",
-        "mpv-dev-x86_64-20260928-git-e470f8986e.7z",
-        "mpv-dev-x86_64-v3-20260928-git-e470f8986e.7z",
-    ];
-
-    fn matches(arch: &str) -> Vec<&'static str> {
-        NAMES
-            .into_iter()
-            .filter(|n| is_dev_asset(n, arch))
-            .collect()
+    #[test]
+    fn every_windows_package_is_an_lgpl_build_of_the_pinned_release() {
+        let commit = WINDOWS_RELEASE.rsplit('-').next().unwrap();
+        for p in &WINDOWS_PACKAGES {
+            assert!(
+                p.name.starts_with(&format!("mpv-dev-lgpl-{}-", p.arch)),
+                "{}",
+                p.name
+            );
+            assert!(p.name.ends_with(&format!("-git-{commit}.7z")), "{}", p.name);
+            assert_eq!(p.sha256.len(), 64);
+            assert!(
+                p.sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            );
+        }
     }
 
     #[test]
-    fn picks_plain_x86_64_build() {
-        assert_eq!(matches("x86_64"), [NAMES[2]]);
+    fn both_windows_architectures_are_pinned() {
+        assert!(windows_package("x86_64").is_ok());
+        assert!(windows_package("aarch64").is_ok());
+        assert!(windows_package("i686").is_err());
     }
 
     #[test]
-    fn picks_aarch64_build() {
-        assert_eq!(matches("aarch64"), [NAMES[0]]);
-    }
-
-    #[test]
-    fn ignores_other_files() {
-        assert!(!is_dev_asset(
-            "mpv-x86_64-20260928-git-e470f8986e.7z",
-            "x86_64"
-        ));
-        assert!(!is_dev_asset(
-            "mpv-dev-x86_64-20260928-git-e470f8986e.zip",
-            "x86_64"
-        ));
+    fn the_download_comes_from_the_pinned_release() {
+        let url = download_url(&WINDOWS_PACKAGES[0]);
+        assert!(url.contains(&format!(
+            "/releases/download/{WINDOWS_RELEASE}/mpv-dev-lgpl-"
+        )));
     }
 }

@@ -14,6 +14,7 @@ mod edit;
 mod i18n;
 mod icons;
 mod libmpv;
+mod licensing;
 #[path = "testdata/photo_dupes.rs"]
 mod photo_dupes;
 #[path = "testdata/photo_folders.rs"]

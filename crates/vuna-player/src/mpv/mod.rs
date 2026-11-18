@@ -21,6 +21,17 @@ pub enum Error {
     Raw(c_int),
 }
 
+impl Error {
+    /// `MPV_ERROR_PROPERTY_NOT_FOUND`: this libmpv has no such option or property (e.g. `osc`
+    /// in a build without Lua).
+    pub const PROPERTY_NOT_FOUND: c_int = -8;
+
+    /// Whether the option or property does not exist in this libmpv.
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Error::Raw(Self::PROPERTY_NOT_FOUND))
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

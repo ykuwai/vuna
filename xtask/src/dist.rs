@@ -8,6 +8,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 
 use crate::libmpv;
+use crate::licensing;
 use crate::util::{self, repo_root};
 
 /// Where cargo puts the build: `CARGO_TARGET_DIR` when set (a relative one is relative to the
@@ -43,6 +44,12 @@ pub fn run() -> Result<()> {
             "{} not found; run `cargo xtask fetch-libmpv` first",
             util::display_rel(&files[1].0)
         );
+    }
+    if windows {
+        licensing::check_files(
+            &[&files[1].0],
+            "Run `cargo xtask fetch-libmpv` to install the pinned LGPL libmpv.",
+        )?;
     }
 
     // Cargo does nothing when the release build is up to date.
@@ -166,6 +173,11 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
         Ok(s) if s.success() => {}
         _ => bail!("dylibbundler failed or is missing (brew install dylibbundler)"),
     }
+    // vuna is not GPL: what ships must be the LGPL libmpv and FFmpeg.
+    licensing::check_dir(
+        &frameworks,
+        "Build the LGPL libmpv with scripts/build-libmpv-lgpl.sh, then run `cargo xtask dist` again.",
+    )?;
     // dylibbundler adds its rpath to a library once for every library it links, and dyld
     // refuses a library with the same LC_RPATH twice ("duplicate LC_RPATH"): keep one.
     dedupe_rpaths(&macos.join("vuna"))?;

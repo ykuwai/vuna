@@ -55,9 +55,21 @@ jobs:
       - name: libmpv (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libmpv-dev libasound2-dev ffmpeg
-      - name: libmpv (macOS)
+      # The LGPL libmpv that ships (docs/libmpv.md), cached until the script changes.
+      - name: libmpv build tools (macOS)
         if: runner.os == 'macOS'
-        run: brew install mpv
+        run: brew install meson ninja pkgconf nasm dav1d libass libplacebo little-cms2 uchardet zimg jpeg-turbo vulkan-loader
+      - uses: actions/cache@v4
+        if: runner.os == 'macOS'
+        id: libmpv-cache
+        with:
+          path: |
+            vendor/mpv-lgpl
+            vendor/archives
+          key: libmpv-lgpl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-libmpv-lgpl.sh') }}
+      - name: libmpv (macOS)
+        if: runner.os == 'macOS' && steps.libmpv-cache.outputs.cache-hit != 'true'
+        run: scripts/build-libmpv-lgpl.sh
       - name: libmpv (Windows)
         if: runner.os == 'Windows'
         run: cargo xtask fetch-libmpv

@@ -181,3 +181,10 @@ fn node_layout_matches_the_header() {
     assert_eq!(std::mem::size_of::<sys::mpv_opengl_fbo>(), 16);
     assert_eq!(std::mem::size_of::<sys::mpv_render_frame_info>(), 16);
 }
+
+#[test]
+fn only_a_missing_property_counts_as_not_found() {
+    assert!(Error::Raw(Error::PROPERTY_NOT_FOUND).is_not_found());
+    assert!(!Error::Raw(-7).is_not_found());
+    assert!(!Error::Null.is_not_found());
+}

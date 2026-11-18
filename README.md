@@ -112,4 +112,4 @@ English and Japanese. To add a language, start with `cargo xtask i18n add <code>
 
 ## 📄 License
 
-[GPL-3.0-or-later](LICENSE). vuna links against a GPL build of libmpv. It does not bundle libdvdcss or libaacs.
+[GPL-3.0-or-later](LICENSE). The macOS and Windows builds ship LGPL builds of libmpv and FFmpeg ([docs/libmpv.md](docs/libmpv.md)). It does not bundle libdvdcss or libaacs.

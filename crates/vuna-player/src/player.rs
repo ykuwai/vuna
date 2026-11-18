@@ -258,11 +258,13 @@ impl Player {
             init.set_property("vo", "libmpv")?;
             init.set_property("keep-open", "yes")?;
             init.set_property("input-default-bindings", "no")?;
-            init.set_property("osc", "no")?;
-            init.set_property("ytdl", "no")?;
             init.set_property("config", "no")?;
-            // No scripts of the user's mpv folder, whatever it holds.
+            // No scripts: none of the user's mpv folder, and not mpv's own on-screen controller
+            // or youtube-dl hook. A libmpv built without Lua (vuna's LGPL builds) has none of
+            // these options, and nothing to turn off.
             set_optional(&init, "load-scripts", "no");
+            set_optional(&init, "osc", "no");
+            set_optional(&init, "ytdl", "no");
             // Nice to have: a libmpv that rejects one of these still plays, so only warn.
             // `high-quality` is mpv 0.37's name for the deprecated `gpu-hq` alias.
             if let Err(e) = init.set_property("profile", "high-quality") {
@@ -1090,8 +1092,11 @@ fn set_optional<T: crate::mpv::SetData>(
     name: &str,
     value: T,
 ) {
-    if let Err(e) = init.set_property(name, value) {
-        tracing::warn!("mpv option {name} not applied: {e}");
+    match init.set_property(name, value) {
+        Ok(()) => {}
+        // Expected: this libmpv was built without it.
+        Err(e) if e.is_not_found() => tracing::debug!("mpv option {name}: not in this libmpv"),
+        Err(e) => tracing::warn!("mpv option {name} not applied: {e}"),
     }
 }
 
