@@ -158,7 +158,11 @@ pub(crate) fn text_drag_and_multiple_clicks_select_without_scrolling() {
         tick();
     };
     menu();
-    key(Key::UpArrow); // From no highlight, Up reaches the last item: Add as tag.
+    // From no highlight, Up reaches the last item (Search the web), then Search in vuna, then
+    // Add as tag.
+    key(Key::UpArrow);
+    key(Key::UpArrow);
+    key(Key::UpArrow);
     key(Key::Return);
     assert_eq!(tags.borrow().len(), before + 1);
     let tag = tags.borrow().last().unwrap().clone();

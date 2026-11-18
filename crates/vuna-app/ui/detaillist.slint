@@ -754,9 +754,11 @@ component FolderRow inherits Rectangle {
         font-weight: Theme.weight-title;
         vertical-alignment: center;
         // A long name takes a second line before it is cut (and the column can be pulled wide).
+        // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after every
+        // font run of the last line, wherever Japanese meets digits, Latin or symbols.
         wrap: word-wrap;
         max-lines: 2;
-        overflow: elide;
+        overflow: clip;
     }
     // How many it holds, in the column where the files have their date: the files, and the
     // folders under them on a line of their own (one line was cut off).

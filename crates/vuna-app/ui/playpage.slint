@@ -882,12 +882,15 @@ component Description inherits Rectangle {
         HorizontalLayout {
             spacing: 8px;
             // One text in one font, so the digits stand on the baseline with the words.
-            if PlayState.meta != "": Text {
+            if PlayState.meta != "": SelectableText {
                 text: PlayState.meta;
                 font-family: PlayState.meta-font;
                 font-size: Theme.font-label;
                 font-weight: Theme.weight-title;
                 color: Theme.text;
+                single-line: true;
+                wrap: no-wrap;
+                horizontal-stretch: 0;
                 vertical-alignment: center;
             }
             for t in PlayState.tags: Text {
@@ -1266,9 +1269,11 @@ component ChapterView inherits Rectangle {
                 color: Theme.text;
                 font-size: root.scene ? Theme.font-label : Theme.font-body;
                 font-weight: root.scene ? Theme.weight-medium : Theme.weight-title;
+                // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after every
+                // font run of the last line, wherever Japanese meets digits, Latin or symbols.
                 wrap: word-wrap;
                 max-lines: root.scene ? 1 : 2;
-                overflow: elide;
+                overflow: clip;
             }
             HorizontalLayout {
                 alignment: start;
@@ -1696,9 +1701,11 @@ component ItemRow inherits Rectangle {
                 color: Theme.text;
                 font-size: Theme.font-body;
                 font-weight: Theme.weight-title;
+                // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after every
+                // font run of the last line, wherever Japanese meets digits, Latin or symbols.
                 wrap: word-wrap;
                 max-lines: 2;
-                overflow: elide;
+                overflow: clip;
             }
             Text {
                 text: root.item.current ? @tr("Now playing") : root.index < PhotoState.panel-current ? @tr("Previous item") : root.index == PhotoState.panel-current + 1 ? @tr("Up next") : root.item.photo ? root.item.detail : "";
@@ -1888,10 +1895,23 @@ export component PlayPage inherits Rectangle {
     property <bool> ghost-go;
     // The first row in sight when the shuffle came.
     property <int> ghost-first;
+    // The new order shows from its top (what plays is there): a column scrolled below it goes
+    // back up at once, and the old rows stay where they stood on screen while they fade.
+    property <length> ghost-seen;
+    property <length> ghost-shift;
     property <int> ghost-gen: PlayState.ghost-gen;
     property <bool> ghosts: PlayState.ghost-items.length > 0 || PlayState.ghost-songs.length > 0;
     changed ghost-gen => {
         root.ghost-first = root.first;
+        root.ghost-seen = root.seen-top;
+        if root.seen-top > root.list-top - 8px {
+            if root.narrow {
+                flick.content-y = -(side.y + root.list-top - 8px);
+            } else {
+                side.content-y = -(root.list-top - 8px);
+            }
+        }
+        root.ghost-shift = root.seen-top - root.ghost-seen;
         root.ghost-go = false;
         ghost-start.running = true;
     }
@@ -1978,13 +1998,10 @@ export component PlayPage inherits Rectangle {
                     color: Theme.text-muted;
                 }
                 // (A photo's line can be long: the camera, the lens and the exposure.)
-                if PlayState.info != "": Text {
+                if PlayState.info != "": SelectableText {
                     text: PlayState.info;
                     font-size: Theme.font-label;
                     color: Theme.text-muted;
-                    wrap: word-wrap;
-                    max-lines: 2;
-                    overflow: elide;
                 }
             }
             // Spoken audio: back 10 s, the speed, forward 30 s.
@@ -2139,6 +2156,7 @@ export component PlayPage inherits Rectangle {
                         }
                     }
                     if root.ghosts: Rectangle {
+                        y: root.ghost-shift;
                         if !root.song: Rectangle {
                             for old[i] in PlayState.ghost-items: ShuffleGhost {
                                 property <int> at: PlayState.ghost-offset + i;

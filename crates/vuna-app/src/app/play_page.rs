@@ -2908,8 +2908,54 @@ fn selected_text(text: &str, anchor: i32, cursor: i32) -> &str {
         .unwrap_or("")
 }
 
+/// A search for `words` on the web, in the system's browser.
+fn web_search_url(words: &str) -> String {
+    let mut q = String::new();
+    for b in words.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                q.push(b as char)
+            }
+            b' ' => q.push('+'),
+            _ => q.push_str(&format!("%{b:02X}")),
+        }
+    }
+    format!("https://www.google.com/search?q={q}")
+}
+
+/// The menu of a selectable text: the words picked (all of them when none are), looked for in
+/// vuna or on the web.
+fn wire_text_search(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
+    let search = ui.global::<crate::TextSearch>();
+    let a = app.clone();
+    search.on_search(move |text, anchor, cursor| {
+        let words = selected_text(&text, anchor, cursor).trim().to_owned();
+        if words.is_empty() {
+            return;
+        }
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.ui().set_search_text(words.as_str().into());
+            app.search_show(&words);
+        }
+    });
+    search.on_search_web(|text, anchor, cursor| {
+        let words = selected_text(&text, anchor, cursor).trim();
+        if words.is_empty() {
+            return;
+        }
+        // The words leave vuna only on this click, for the browser the system opens.
+        let url = web_search_url(words);
+        crate::spawn::named("vuna-web-search", move || {
+            if let Err(e) = opener::open(&url) {
+                tracing::warn!("search the web: {e}");
+            }
+        });
+    });
+}
+
 /// The callbacks of the play page and the mini player.
 pub fn wire(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
+    wire_text_search(ui, app);
     let st = ui.global::<PlayState>();
     let with = |f: fn(&mut App)| {
         let a = app.clone();
@@ -3152,5 +3198,18 @@ mod rename_tests {
         let mut rows = vec![("trips".to_owned(), 4)];
         assert!(!exact_first("trip", &mut rows));
         assert!(!exact_first("", &mut rows));
+    }
+
+    #[test]
+    fn a_web_search_carries_the_words_encoded() {
+        assert_eq!(
+            web_search_url("Lo-fi 2026"),
+            "https://www.google.com/search?q=Lo-fi+2026"
+        );
+        // Japanese, brackets and = are sent as UTF-8 bytes.
+        assert_eq!(
+            web_search_url("【a=b】"),
+            "https://www.google.com/search?q=%E3%80%90a%3Db%E3%80%91"
+        );
     }
 }

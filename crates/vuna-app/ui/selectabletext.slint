@@ -2,8 +2,17 @@
 // so a mouse drag belongs to this input; touch and wheel scrolling can stay enabled.
 import { Theme } from "theme.slint";
 
+// What the menu of every selectable text does with the words picked (all of them when none
+// are): Rust looks for them in vuna (the title bar's search) or on the web in the browser.
+export global TextSearch {
+    callback search(string, int, int);
+    callback search-web(string, int, int);
+}
+
 export component SelectableText inherits TextInput {
     read-only: true;
+    // Text to select, not to edit: a click puts no blinking caret in it.
+    text-cursor-width: 0px;
     single-line: false;
     wrap: word-wrap;
     color: Theme.text;
@@ -23,6 +32,18 @@ export component SelectableText inherits TextInput {
             if root.tag-enabled: MenuItem {
                 title: @tr("Add as tag");
                 activated => { root.request-tag(); }
+            }
+            MenuItem {
+                title: @tr("Search in vuna");
+                activated => {
+                    TextSearch.search(root.text, root.anchor-position-byte-offset, root.cursor-position-byte-offset);
+                }
+            }
+            MenuItem {
+                title: @tr("Search the web");
+                activated => {
+                    TextSearch.search-web(root.text, root.anchor-position-byte-offset, root.cursor-position-byte-offset);
+                }
             }
         }
     }

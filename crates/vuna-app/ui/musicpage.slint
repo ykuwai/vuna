@@ -987,9 +987,11 @@ component AlbumHeader inherits HorizontalLayout {
             color: Theme.text;
             font-size: root.wide ? 32px : 24px;
             font-weight: 700;
+            // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after every
+            // font run of the last line, wherever Japanese meets digits, Latin or symbols.
             wrap: word-wrap;
             max-lines: 2;
-            overflow: elide;
+            overflow: clip;
         }
         Text {
             text: MusicState.album.artist == "" ? @tr("Unknown artist") : MusicState.album.artist;

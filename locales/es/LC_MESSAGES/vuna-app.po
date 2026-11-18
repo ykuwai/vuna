@@ -5166,6 +5166,14 @@ msgctxt "SelectableText"
 msgid "Add as tag"
 msgstr "Añadir como etiqueta"
 
+msgctxt "SelectableText"
+msgid "Search in vuna"
+msgstr "Buscar en vuna"
+
+msgctxt "SelectableText"
+msgid "Search the web"
+msgstr "Buscar en la web"
+
 msgctxt "Preferences"
 msgid "Show file extensions"
 msgstr "Mostrar extensiones de archivo"

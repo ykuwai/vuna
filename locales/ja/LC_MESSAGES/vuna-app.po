@@ -8652,6 +8652,14 @@ msgctxt "SelectableText"
 msgid "Add as tag"
 msgstr "タグとして追加"
 
+msgctxt "SelectableText"
+msgid "Search in vuna"
+msgstr "vuna で検索"
+
+msgctxt "SelectableText"
+msgid "Search the web"
+msgstr "ウェブで検索"
+
 msgctxt "Preferences"
 msgid "Show file extensions"
 msgstr "拡張子を表示"
