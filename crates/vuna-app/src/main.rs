@@ -261,6 +261,7 @@ fn main() -> Result<(), slint::PlatformError> {
             attributes
         })
         .select()?;
+    menubar::accept_opened_files();
 
     // What every window shares (D-062): one library, one copy of the settings, one tab id
     // counter, one MCP server.

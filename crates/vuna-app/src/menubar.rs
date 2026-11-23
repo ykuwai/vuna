@@ -36,6 +36,14 @@ pub fn prepare() {
     i_slint_backend_winit::set_default_menu_bar_suppressed(true);
 }
 
+/// macOS: files opened from Finder ("Open With", a double click) and dropped on the Dock icon
+/// come to vuna. After the backend is selected (it makes the app delegate), before the event
+/// loop runs (a file that launches vuna is asked for as the loop starts).
+pub fn accept_opened_files() {
+    #[cfg(target_os = "macos")]
+    macos::accept_opened_files();
+}
+
 /// Makes the menu bar, once the first window exists (its texts come through that window).
 pub fn install() {
     #[cfg(target_os = "macos")]

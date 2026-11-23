@@ -18,7 +18,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability, sel};
 use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSEventType};
-use objc2_foundation::{MainThreadMarker, NSAppleEventManager, NSObject, NSObjectProtocol};
+use objc2_foundation::{
+    MainThreadMarker, NSAppleEventManager, NSArray, NSObject, NSObjectProtocol, NSURL,
+};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -502,6 +504,64 @@ fn register_app_events() {
         ];
     }
     EVENTS.with(|e| *e.borrow_mut() = Some(handler));
+}
+
+/// `application:openURLs:` on the app delegate: how AppKit hands over the files of Finder's
+/// "Open With", a double click, or a drop on the Dock icon, at launch and later. winit 0.30's
+/// delegate (`WinitApplicationDelegate`) has no such method, so AppKit falls back to its document
+/// machinery, which knows no vuna document and says it "cannot open files in the ... format".
+/// The method is added to that delegate's class.
+pub fn accept_opened_files() {
+    use objc2::ffi;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    // SAFETY: reading the delegate the backend set; it lives as long as the app.
+    let Some(delegate) = (unsafe { app.delegate() }) else {
+        tracing::warn!("no app delegate: files opened from Finder will not reach vuna");
+        return;
+    };
+    // SAFETY: a protocol object is an Objective-C object.
+    let delegate_object: &AnyObject = unsafe { &*Retained::as_ptr(&delegate).cast::<AnyObject>() };
+    let class: *const objc2::runtime::AnyClass = delegate_object.class();
+    let open: unsafe extern "C" fn(&AnyObject, Sel, &AnyObject, &NSArray<NSURL>) = open_urls;
+    // SAFETY: the function has the C signature of `-(void)application:(NSApplication *)app
+    // openURLs:(NSArray<NSURL *> *)urls` ("v@:@@"). `class_addMethod` adds it only when the
+    // class has no method of that name, and never replaces one.
+    let added = unsafe {
+        ffi::class_addMethod(
+            class.cast_mut().cast(),
+            sel!(application:openURLs:).as_ptr(),
+            std::mem::transmute::<
+                unsafe extern "C" fn(&AnyObject, Sel, &AnyObject, &NSArray<NSURL>),
+                ffi::IMP,
+            >(open),
+            c"v@:@@".as_ptr(),
+        )
+    };
+    if !added {
+        tracing::warn!("the app delegate already answers application:openURLs:");
+    }
+    // AppKit notes which methods a delegate has when it is set: set it again so the new one
+    // counts.
+    app.setDelegate(Some(&delegate));
+}
+
+unsafe extern "C" fn open_urls(
+    _this: &AnyObject,
+    _cmd: Sel,
+    _app: &AnyObject,
+    urls: &NSArray<NSURL>,
+) {
+    let paths: Vec<std::path::PathBuf> = urls
+        .iter()
+        .filter(|url| unsafe { url.isFileURL() })
+        .filter_map(|url| unsafe { url.path() })
+        .map(|path| std::path::PathBuf::from(path.to_string()))
+        .collect();
+    tracing::info!("opened from the system: {} file(s)", paths.len());
+    windows::open_from_system(paths);
 }
 
 #[cfg(test)]

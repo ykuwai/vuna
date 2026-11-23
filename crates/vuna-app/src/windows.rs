@@ -782,6 +782,16 @@ pub fn drain_mcp() {
     }
 }
 
+/// Files the system asks vuna to open (macOS: Finder's "Open With", a double click, a drop on
+/// the Dock icon): the same as files from a later launch. From the UI thread.
+pub fn open_from_system(paths: Vec<PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    shared().handoff.locked().push((paths, false));
+    let _ = slint::invoke_from_event_loop(handoff);
+}
+
 /// Files from a later launch (`vuna file.mp4`): they open in the window used last, or in a new
 /// window with `--new-window`, which comes to the front.
 pub fn handoff() {
