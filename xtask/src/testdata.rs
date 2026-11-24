@@ -950,9 +950,16 @@ impl Generator {
         })?;
         let stream = root.join("card/PRIVATE/AVCHD/BDMV/STREAM");
         make_dir(&stream)?;
-        // The camcorder's transport streams keep the extension only; the content is a clip.
+        // The camcorder's transport streams: real ones, since vuna reads the first bytes of a
+        // `.MTS` (TypeScript has the name too).
         for name in ["00001.MTS", "00002.MTS"] {
-            self.copy_step(&clip, &stream.join(name))?;
+            self.step(&stream.join(name), |g, out| {
+                g.lavfi_clip(
+                    "testsrc2=s=640x360:r=25:d=4",
+                    &["-b:v", "300k", "-f", "mpegts"],
+                    out,
+                )
+            })?;
         }
         self.copy_step(&clip, &root.join("card/DCIM/100MSDCF/clip-b.mp4"))?;
         for (folder, file) in [

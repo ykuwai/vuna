@@ -17,7 +17,8 @@ pub struct KindFacts {
 }
 
 /// Every extension vuna treats as a video. Call sites on disk go through `MediaKind::of`, which
-/// also sniffs `mod` (a tracker-music format as well as a camcorder one).
+/// also sniffs `mod` (a tracker-music format as well as a camcorder one) and `ts` and `mts`
+/// (TypeScript as well as transport streams).
 pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "ts", "m2ts", "mts", "mpg", "mpeg",
     "vob", "ogv", "3gp", "divx", "rmvb",

@@ -43,6 +43,12 @@ impl MediaKind {
         if kind == MediaKind::Video && ext.eq_ignore_ascii_case("mod") && !starts_like_mpeg(path) {
             return None;
         }
+        if kind == MediaKind::Video
+            && (ext.eq_ignore_ascii_case("ts") || ext.eq_ignore_ascii_case("mts"))
+            && !could_be_transport_stream(path)
+        {
+            return None;
+        }
         Some(kind)
     }
 
@@ -99,6 +105,26 @@ fn starts_like_mpeg(path: &Path) -> bool {
         .is_ok()
         && head[..3] == [0, 0, 1]
         && head[3] >= 0xB0
+}
+
+/// `ts` and `mts` are TypeScript as well as MPEG transport streams (broadcast recordings,
+/// AVCHD), so a file of those names that can be read must start like a stream: the sync byte
+/// 0x47 every 188 bytes, or every 192 after a 4-byte time code (the Blu-ray and AVCHD form).
+/// TypeScript is text and starts otherwise. A file that cannot be read (on a drive that is not
+/// there now) keeps what its name says, so a video known from before is not lost.
+fn could_be_transport_stream(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(path) else {
+        return true;
+    };
+    let mut head = Vec::with_capacity(197);
+    if file.take(197).read_to_end(&mut head).is_err() {
+        return true;
+    }
+    let synced = |first: usize, step: usize| {
+        head.get(first) == Some(&0x47) && head.get(first + step).is_none_or(|b| *b == 0x47)
+    };
+    synced(0, 188) || synced(4, 192)
 }
 
 /// A set of media kinds: what a view asks for (all media, videos only, ...) and what a folder
@@ -475,8 +501,48 @@ mod tests {
         assert!(!is_video_file(&tiny));
         assert!(!is_video_file(&dir.path().join("missing.mod")));
         // Other extensions are decided by the name alone, in any case.
-        assert!(is_video_file(&dir.path().join("00001.MTS")));
+        assert!(is_video_file(&dir.path().join("00001.M2TS")));
         assert!(!is_video_file(&dir.path().join("notes.txt")));
+    }
+
+    #[test]
+    fn ts_and_mts_files_are_videos_only_when_they_start_like_a_transport_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        let packets = |lead: usize, size: usize| {
+            let mut b = vec![0u8; lead + 2 * size];
+            b[lead] = 0x47;
+            b[lead + size] = 0x47;
+            b
+        };
+        let broadcast = write("show.ts", &packets(0, 188));
+        let avchd = write("00001.MTS", &packets(4, 192));
+        let short = write("clip.ts", &[0x47, 0x40, 0x00, 0x10]);
+        assert!(is_video_file(&broadcast));
+        assert!(is_video_file(&avchd));
+        assert!(is_video_file(&short));
+        // TypeScript, an ES module of it, a source that happens to start with a G, and an
+        // empty file are not videos.
+        let code = write(
+            "index.ts",
+            b"import { a } from './a';\nexport const b = a;\n",
+        );
+        let module = write("vite.config.mts", b"export default {};\n");
+        let mut g = b"// G".to_vec();
+        g.resize(400, b' ');
+        g[0] = b'G';
+        let g_source = write("Graph.ts", &g);
+        let empty = write("empty.ts", b"");
+        for p in [&code, &module, &g_source, &empty] {
+            assert!(!is_video_file(p), "{p:?}");
+            assert_eq!(MediaKind::of(p), None, "{p:?}");
+        }
+        // A file that cannot be read now keeps what its name says.
+        assert!(is_video_file(&dir.path().join("gone/recording.ts")));
     }
 
     #[test]
