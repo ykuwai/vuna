@@ -753,15 +753,17 @@ impl HomeData {
             Page::Folder(dir) => {
                 let (videos, photos, audio) = crate::photo::scan::census(dir);
                 let direct = MediaKinds::from_census(videos, photos, audio);
-                // A folder with both kinds of its own needs no look below; any other may hold
-                // the rest deeper (a root with an "input" and an "output" folder).
-                let (below, complete) = if direct.visual() == MediaKinds::ALL_VISUAL {
+                // A folder with every kind of its own needs no look below; any other may hold
+                // the rest deeper (a root with an "input" and an "output" folder, or one with
+                // the videos here and the albums in folders of their own).
+                let (below, complete) = if direct == MediaKinds::EVERYTHING {
                     (direct, true)
                 } else {
                     media_tree::shared().kinds_below(dir, page_deadline)
                 };
-                // The songs listed are the folder's own: songs found deeper show as its tiles.
-                let present = direct.union(below.visual());
+                // Songs found deeper earn the Audio chip as photos found deeper earn the Photos
+                // one; picking it leaves the folders that hold songs as the page's tiles.
+                let present = direct.union(below);
                 let shown = kinds.effective(present, complete);
                 // Every folder with media is a tile (songs too), unless one of the kinds the
                 // folder holds was picked: then only the folders that hold it, and a note
@@ -2887,6 +2889,57 @@ mod tests {
         assert_eq!(data.page_folders[0].path, pics);
         let all = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::ALL_VISUAL);
         assert_eq!(names(&all), ["own.mp4"]);
+    }
+
+    #[test]
+    fn songs_in_the_folders_below_earn_the_audio_chip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        // Videos and photos of the folder's own, an album two levels down, and a folder of
+        // photos beside it.
+        let top = root.join("Media");
+        let album = top.join("Music/Album");
+        std::fs::create_dir_all(&album).unwrap();
+        for name in ["v.mp4", "p.jpg"] {
+            std::fs::write(top.join(name), b"x").unwrap();
+        }
+        for name in ["01 one.mp3", "02 two.flac"] {
+            std::fs::write(album.join(name), b"x").unwrap();
+        }
+        let pics = photo_folder(&top, 2, 0);
+        let page = Page::Folder(top.clone());
+        let all = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::ALL_VISUAL);
+        assert_eq!(all.present, MediaKinds::EVERYTHING);
+        assert!(all.present_complete);
+        assert_eq!(names(&all), ["p.jpg", "v.mp4"]);
+        assert_eq!(all.page_folders.len(), 2);
+        // Audio: none of the folder's own files, the album as the one tile, and the folder of
+        // photos counted in the note, not an empty page.
+        let audio = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::AUDIO);
+        assert_eq!(
+            MediaKinds::AUDIO.effective(audio.present, audio.present_complete),
+            MediaKinds::AUDIO
+        );
+        assert!(names(&audio).is_empty());
+        assert_eq!(tile_names(&audio), ["Music/Album"]);
+        assert_eq!(audio.hidden_tiles, 1);
+        assert!(audio.page_folders.iter().all(|t| t.path != pics));
+
+        // A folder of videos with the songs below it holds two kinds: the chips are offered.
+        let videos = root.join("Clips");
+        std::fs::create_dir_all(videos.join("Soundtrack")).unwrap();
+        std::fs::write(videos.join("a.mp4"), b"x").unwrap();
+        std::fs::write(videos.join("Soundtrack/s.mp3"), b"x").unwrap();
+        let data = HomeData::load(
+            &lib,
+            &Page::Folder(videos.clone()),
+            FolderSort::Name,
+            true,
+            MediaKinds::ALL_VISUAL,
+        );
+        assert_eq!(data.present, MediaKinds::VIDEO.union(MediaKinds::AUDIO));
+        assert_eq!(data.present.kind_count(), 2);
     }
 
     /// `input` of photos beside `output` of videos, files either directly in them or one level

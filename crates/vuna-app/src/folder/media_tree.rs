@@ -458,8 +458,9 @@ impl Scanner {
     }
 
     /// Which kinds lie in `dir` or below it, for a page that only needs to know which chips to
-    /// offer: the search stops as soon as videos and photos are found, and says so as complete
-    /// (nothing more can be learned about the chips; audio may then be missing from the answer). Otherwise the answer is that of [`Scanner::census_below`].
+    /// offer: the search stops as soon as videos, photos and audio are all found, and says so as
+    /// complete (nothing more can be learned about the chips). Otherwise the answer is that of
+    /// [`Scanner::census_below`].
     pub fn kinds_below(&self, dir: &Path, deadline: Instant) -> (MediaKinds, bool) {
         if !scan_allowed(dir) {
             return (MediaKinds::NONE, false);
@@ -474,7 +475,7 @@ impl Scanner {
         let seen = self.search(dir, MediaKinds::NONE, deadline, true);
         let answer = (
             seen.found,
-            seen.complete || seen.found.visual() == MediaKinds::ALL_VISUAL,
+            seen.complete || seen.found == MediaKinds::EVERYTHING,
         );
         self.remember(dir, modified, seen);
         answer
@@ -487,7 +488,7 @@ impl Scanner {
         if c.modified != modified || c.at.elapsed() >= self.limits.ttl {
             return None;
         }
-        (c.complete || c.found.visual() == MediaKinds::ALL_VISUAL).then_some((c.found, true))
+        (c.complete || c.found == MediaKinds::EVERYTHING).then_some((c.found, true))
     }
 
     fn cached_census(&self, dir: &Path, modified: SystemTime) -> Option<Below> {
@@ -583,7 +584,7 @@ impl Scanner {
                             MediaKind::Probe => {}
                         }
                         if kinds.overlaps(seen.found)
-                            || (early && seen.found.visual() == MediaKinds::ALL_VISUAL)
+                            || (early && seen.found == MediaKinds::EVERYTHING)
                         {
                             return Seen {
                                 answer: Media::Yes,
@@ -1242,14 +1243,26 @@ mod tests {
             Scanner::new(Limits::default()).media_below(&w.join("music/talk"), every, far()),
             Media::Yes
         );
-        // Both visual kinds next to a song still end the search early.
+        // All three kinds end the search early, and the answer is complete.
         let tmp = tempfile::tempdir().unwrap();
         touch(&tmp.path().join("a.jpg"));
         touch(&tmp.path().join("b.mp4"));
         touch(&tmp.path().join("c.mp3"));
         let scanner = Scanner::new(Limits::default());
         let (kinds, complete) = scanner.kinds_below(tmp.path(), far());
-        assert_eq!((kinds.visual(), complete), (MediaKinds::ALL_VISUAL, true));
+        assert_eq!((kinds, complete), (MediaKinds::EVERYTHING, true));
+        // Videos and photos alone do not: songs a level down are still found.
+        let tmp = tempfile::tempdir().unwrap();
+        touch(&tmp.path().join("a.jpg"));
+        touch(&tmp.path().join("b.mp4"));
+        touch(&tmp.path().join("album/c.mp3"));
+        let scanner = Scanner::new(Limits::default());
+        let (kinds, complete) = scanner.kinds_below(tmp.path(), far());
+        assert_eq!((kinds, complete), (MediaKinds::EVERYTHING, true));
+        assert_eq!(
+            scanner.kinds_below(tmp.path(), far()),
+            (MediaKinds::EVERYTHING, true)
+        );
     }
 
     #[test]
