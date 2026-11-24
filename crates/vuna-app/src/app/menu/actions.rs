@@ -420,6 +420,10 @@ impl App {
             (MenuAction::PlayNewTab, Target::Video { overlay: true, .. }) => {
                 self.viewer_play_video();
             }
+            // And back: the video of a tab goes to the play page, from where it is.
+            (MenuAction::WatchOnPage, _) => {
+                self.tab_to_page();
+            }
             // "Play" on a card is the same as a click on it.
             (
                 MenuAction::Play,

@@ -577,10 +577,12 @@ impl VunaServer {
                 "photo_fit" => "photo_fit",
                 "photo_fill" => "photo_fill",
                 "theater" => "theater",
+                "tab" => "to_tab",
+                "page" => "to_page",
                 other => {
                     return Err(format!(
-                        "action must be picture_in_picture, fullscreen, photo_fit, photo_fill or \
-                         theater, got {other:?}"
+                        "action must be picture_in_picture, fullscreen, photo_fit, photo_fill, \
+                         theater, tab or page, got {other:?}"
                     ));
                 }
             };

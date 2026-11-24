@@ -17,7 +17,8 @@ slint::slint! {
     import { Preferences } from "ui/prefs.slint";
     import { PhotoState } from "ui/photoview.slint";
     import { VideoView, VideoActions } from "ui/videoview.slint";
-    export { PlayState, MusicBar, MusicRow, NowPlaying, MemoLine, PhotoState, VideoView, VideoActions }
+    import { Theater } from "ui/theater.slint";
+    export { PlayState, MusicBar, MusicRow, NowPlaying, MemoLine, PhotoState, VideoView, VideoActions, Theater }
     export component SettingsHarness inherits Window {
         width: 1000px;
         height: 500px;
@@ -34,6 +35,7 @@ slint::slint! {
         height: 800px;
         out property <bool> hovered: page.hovered;
         out property <length> scroll-y: page.scroll-y;
+        out property <length> player-width: page.player-width;
         callback stage-clicked();
         page := PlayPage {
             width: 1280px;
@@ -396,6 +398,44 @@ pub(crate) fn every_song_row_answers_a_click() {
     let seen = sweep(h.window(), &picks, 150.0, 10.0, 790.0);
     eprintln!("narrow: {seen:?}");
     assert!(seen.len() >= 2, "narrow rows answer: {seen:?}");
+}
+
+/// Run from `lane_drag_tests`. Theater mode gives the player the page's width and keeps the
+/// list: beside the description, under the player, its rows still answer a click.
+pub(crate) fn theater_keeps_the_list_beside_the_description() {
+    let h = PageHarness::new().unwrap();
+    let (st, bar, np) = (
+        h.global::<PlayState>(),
+        h.global::<MusicBar>(),
+        h.global::<NowPlaying>(),
+    );
+    song_page_state(&st, &bar, &np, 30, 1);
+    let picks = Rc::new(RefCell::new(Vec::new()));
+    let p = picks.clone();
+    st.on_pick_row(move |i| p.borrow_mut().push(i));
+    h.show().unwrap();
+    rest(300);
+    let beside = h.get_player_width();
+    assert!(
+        (beside - (1280.0 - 3.0 * 24.0 - 384.0)).abs() < 1.0,
+        "{beside}"
+    );
+    h.global::<Theater>().set_on(true);
+    rest(300);
+    let wide = h.get_player_width();
+    assert!((wide - (1280.0 - 2.0 * 24.0)).abs() < 1.0, "{wide}");
+    for _ in 0..6 {
+        h.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(640.0, 400.0),
+            delta_x: 0.0,
+            delta_y: -200.0,
+        });
+        rest(200);
+    }
+    // The column is at the right, as beside a player.
+    let seen = sweep(h.window(), &picks, 1280.0 - 24.0 - 192.0, 10.0, 790.0);
+    assert!(seen.len() >= 2, "theater rows answer: {seen:?}");
+    h.global::<Theater>().set_on(false);
 }
 
 /// Real pointer events over the video and its page: a gesture retains its meaning until idle.

@@ -233,6 +233,9 @@ pub struct App {
     pending_autoplay: Arc<Mutex<Vec<autoplay::Next>>>,
     /// Start position to force for a tab's pending open (Ctrl+Shift+T).
     pub(crate) pending_start: Option<(TabId, f64)>,
+    /// Video tabs that came from the play page, with the list and its name the page went
+    /// through: going back to the page (`tab_to_page`) takes them up again.
+    pub(crate) page_origin: std::collections::HashMap<TabId, (Arc<Vec<PathBuf>>, String)>,
     /// A menu row's "Continue from" / "Play from the beginning" while its open is being made.
     resume_override: Option<(PathBuf, f64)>,
     /// A song is opened in a tab of the strip, not in the music player: its editor is wanted
@@ -475,6 +478,7 @@ impl App {
             pending_opens: Arc::default(),
             pending_lyrics: Arc::default(),
             pending_start: None,
+            page_origin: Default::default(),
             resume_override: None,
             audio_into_tab: false,
             edit_after_open: None,

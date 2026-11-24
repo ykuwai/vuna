@@ -102,8 +102,11 @@ pub(super) struct ViewArgs {
         description = "`picture_in_picture` (Ctrl+Shift+P: on a play page the video goes into \
         the mini player, as with the I key; a video in full screen or in a tab of its own turns \
         the window small, or back), `fullscreen` (F), `photo_fit` (the whole photo) or \
-        `photo_fill` (the photo fills the viewer), or `theater` (T: the play page in front puts \
-        its column away and the player takes the page's width, or back; kept in the settings)."
+        `photo_fill` (the photo fills the viewer), `theater` (T: the player on the play page in \
+        front takes the page's width, its column beside the description under it, or back; \
+        kept in the settings), `tab` (the video on the play page moves into a tab of its own, \
+        from where it is, as Enter) or `page` (the video of the tab in front goes back to the \
+        play page, from where it is, and the tab closes; not while the editor is open)."
     )]
     pub(super) action: String,
 }

@@ -8710,3 +8710,64 @@ msgstr "ローカルモデルのファイルパス"
 msgctxt "Strings"
 msgid "Some subtitle or lyrics files could not be renamed"
 msgstr "一部の字幕または歌詞ファイルの名前を変更できませんでした"
+
+msgctxt "AppWindow"
+msgid "Watch on the play page"
+msgstr "再生ページで見る"
+
+msgctxt "ContextMenu"
+msgid "Watch on the play page"
+msgstr "再生ページで見る"
+
+msgctxt "MyStyles"
+msgid "Export…"
+msgstr "書き出す…"
+
+msgctxt "MyStyles"
+msgid "Import…"
+msgstr "読み込む…"
+
+msgctxt "MyStyles"
+msgid "Keep this look to put on other texts"
+msgstr "この見た目をほかの文字にも使えるように残します"
+
+msgctxt "MyStyles"
+msgid "Put this style on the text"
+msgstr "このスタイルを文字に使います"
+
+msgctxt "MyStyles"
+msgid "Remove this style"
+msgstr "このスタイルを消します"
+
+msgctxt "MyStyles"
+msgid "Save as style"
+msgstr "スタイルとして保存"
+
+msgctxt "MyStyles"
+msgid "Text styles from a CSS file or the styles of an ASS subtitle file"
+msgstr "CSS ファイルの文字スタイルや、ASS 字幕ファイルのスタイルを読み込みます"
+
+msgctxt "MyStyles"
+msgid "Your text styles as a CSS file"
+msgstr "保存した文字スタイルを CSS ファイルに書き出します"
+
+msgctxt "Strings"
+msgid "No text style was found in that file"
+msgstr "そのファイルに文字スタイルが見つかりませんでした"
+
+msgctxt "Strings"
+msgid "Saved {} as a text style"
+msgstr "「{}」を文字スタイルとして保存しました"
+
+msgctxt "Strings"
+msgid "The text styles could not be saved"
+msgstr "文字スタイルを保存できませんでした"
+
+msgctxt "Strings"
+msgid "There are no saved text styles yet"
+msgstr "保存した文字スタイルはまだありません"
+
+msgctxt "Strings"
+msgid "Added {} text style"
+msgid_plural "Added {} text styles"
+msgstr[0] "文字スタイルを {} 個追加しました"

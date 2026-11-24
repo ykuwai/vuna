@@ -217,6 +217,7 @@ fn drags_on_the_boxes_and_bars() {
     crate::play_page_tests::the_song_page_and_the_mini_player_call_the_app();
     crate::play_page_tests::the_song_stage_keeps_its_bar_under_the_pointer();
     crate::play_page_tests::every_song_row_answers_a_click();
+    crate::play_page_tests::theater_keeps_the_list_beside_the_description();
     crate::play_page_tests::video_wheel_keeps_page_scroll_until_idle();
     crate::play_page_tests::settings_mouse_drag_does_not_scroll();
     crate::lyrics_tests::a_scrolled_view_goes_back_to_the_line_being_sung();

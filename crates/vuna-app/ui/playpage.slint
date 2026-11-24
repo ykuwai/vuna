@@ -1843,27 +1843,36 @@ export component PlayPage inherits Rectangle {
     callback menu(length, length);
     property <bool> song: PlayState.page == 2;
     property <bool> narrow: root.width < 1000px;
-    // Theater mode (T): the column is put away and the player takes the page's width. A narrow
-    // page has its column under the player already, and stays as it is.
+    // Theater mode (T): the player takes the page's width, and under it the title and the
+    // description keep their place on the left with the column beside them on the right, so Up
+    // next is still there. A narrow page has its column under the player already, and stays as
+    // it is.
     property <bool> theater: Theater.on && !root.narrow;
+    // The column is under everything (a narrow page).
+    property <bool> under: root.narrow;
+    // The column scrolls with the page rather than by itself: under everything, or beside the
+    // description under a theater player.
+    property <bool> with-page: root.narrow || root.theater;
     changed narrow => {
         Theater.available = !root.narrow;
     }
     property <length> pad: 24px;
     property <length> rw: 384px;
-    property <length> lw: root.narrow || root.theater ? root.width - 2 * root.pad : root.width - 3 * root.pad - root.rw;
+    property <length> lw: root.narrow ? root.width - 2 * root.pad : root.width - 3 * root.pad - root.rw;
+    // The player's width on the page: the left part's, or the whole page's in theater mode.
+    property <length> page-stage-w: root.theater ? root.width - 2 * root.pad : root.lw;
     // Room under the last part of the page, so it does not stop at the window's edge.
     property <length> tail: max(root.pad, root.height / 3);
     // The player is 16:9, and never taller than the window leaves room for (the title shows).
-    property <length> stage-h: max(160px, min(root.lw * 9 / 16, root.height - 150px));
+    property <length> stage-h: max(160px, min(root.page-stage-w * 9 / 16, root.height - 150px));
     // The list: the viewer's rows (built in a window around what is in sight) or the songs.
-    property <int> cols: root.narrow ? 2 : 1;
+    property <int> cols: root.under ? 2 : 1;
     property <length> row-h: root.song ? 76px : 102px;
     property <int> total: root.song ? MusicBar.rows.length : PhotoState.panel-total;
     // What of the column is in sight, in the column's own coordinates: the column scrolls by
     // itself beside the player, and with the page under it in a narrow window.
-    property <length> seen-top: root.narrow ? -flick.content-y - side.y : -side.content-y;
-    property <length> seen-h: root.narrow ? flick.height : side.height;
+    property <length> seen-top: root.with-page ? -flick.content-y - side.y : -side.content-y;
+    property <length> seen-h: root.with-page ? flick.height : side.height;
     property <length> list-top: right.y + list.y;
     property <int> first: max(0, floor((root.seen-top - root.list-top) / root.row-h)) * root.cols;
     property <int> end: min(root.total, max(0, ceil((root.seen-top + root.seen-h - root.list-top) / root.row-h)) * root.cols);
@@ -1905,7 +1914,7 @@ export component PlayPage inherits Rectangle {
         root.ghost-first = root.first;
         root.ghost-seen = root.seen-top;
         if root.seen-top > root.list-top - 8px {
-            if root.narrow {
+            if root.with-page {
                 flick.content-y = -(side.y + root.list-top - 8px);
             } else {
                 side.content-y = -(root.list-top - 8px);
@@ -1966,7 +1975,7 @@ export component PlayPage inherits Rectangle {
         visible: !root.fullscreen;
         width: root.width;
         height: root.height;
-        content-height: max(root.height, (root.narrow ? side.y + side.height : left.y + left.height) + root.tail);
+        content-height: max(root.height, max(left.y + left.height, root.with-page ? side.y + side.height : 0px) + root.tail);
         left := VerticalLayout {
             x: root.pad;
             y: 16px;
@@ -2065,20 +2074,19 @@ export component PlayPage inherits Rectangle {
         // it holds, so it has nothing to scroll and the wheel goes on to the page.
         side := Flickable {
             mouse-drag-pan-enabled: false;
-            visible: !root.theater;
-            x: root.narrow ? root.pad : 2 * root.pad + root.lw;
-            y: root.narrow ? left.y + left.height + 24px : -flick.content-y;
-            width: root.narrow ? root.lw : root.rw + root.pad;
-            height: root.narrow ? right.height : root.height;
-            content-height: root.narrow ? right.height : max(self.height, right.y + right.height + root.pad);
+            x: root.under ? root.pad : 2 * root.pad + root.lw;
+            y: root.under ? left.y + left.height + 24px : root.theater ? left.y + root.stage-h + 12px : -flick.content-y;
+            width: root.under ? root.lw : root.rw + root.pad;
+            height: root.with-page ? right.height : root.height;
+            content-height: root.with-page ? right.height : max(self.height, right.y + right.height + root.pad);
             right := VerticalLayout {
                 x: 0;
-                y: root.narrow ? 0px : 16px;
-                width: root.narrow ? root.lw : root.rw;
+                y: root.with-page ? 0px : 16px;
+                width: root.under ? root.lw : root.rw;
                 height: self.preferred-height;
                 spacing: 12px;
                 if root.song || (PlayState.kind == 0 && (PlayState.chapter-count > 0 || PlayState.scene-count > 0)): InfoPanel {
-                    lyrics-height: root.narrow ? 280px : max(200px, min(380px, root.height - 360px));
+                    lyrics-height: root.under ? 280px : max(200px, min(380px, root.height - 360px));
                 }
                 UpNextCard { }
                 if PlayState.chips.length > 1: Rectangle {
@@ -2211,7 +2219,7 @@ export component PlayPage inherits Rectangle {
     // The player, over its place in the page (or over the whole window in full screen).
     property <length> stage-x: root.fullscreen ? 0px : left.x + flick.content-x;
     property <length> stage-y: root.fullscreen ? 0px : left.y + place.y + flick.content-y;
-    property <length> stage-w: root.fullscreen ? root.width : root.lw;
+    property <length> stage-w: root.fullscreen ? root.width : root.page-stage-w;
     property <length> stage-hh: root.fullscreen ? root.height : root.stage-h;
     // Where the player is in the page, for the notes about its video (the resume note, the
     // bezel) that the window draws over it.

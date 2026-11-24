@@ -1377,6 +1377,11 @@ impl App {
         self.list_on_worker(current, base, kind == 0, chip, Some(index));
     }
 
+    /// A video put on the page alone (from a tab): its folder becomes its list once it is read.
+    pub(super) fn folder_list_on_worker(&self, video: PathBuf, alone: Arc<Vec<PathBuf>>) {
+        self.list_on_worker(video, alone, true, Chip::Folder, None);
+    }
+
     /// Makes the list a chip asks for on a worker (it reads the folder and the files' times);
     /// it is taken in by the next sync while the same item is on show.
     fn list_on_worker(
@@ -1938,7 +1943,8 @@ impl App {
             .map_err(|e| self.rename_error_text(&e))
     }
 
-    /// The play page's theater mode (T): the column put away, the player across the page. Kept
+    /// The play page's theater mode (T): the player across the page, the column beside the
+    /// description under it. Kept
     /// in the settings for every window. False (nothing done) without a play page in front.
     pub fn toggle_theater(&mut self) -> bool {
         // A narrow page has its column under the player already: the mode would change nothing.
@@ -2824,6 +2830,22 @@ impl App {
                 self.mini_close();
             }
             "pip" | "fullscreen" | "photo_fit" | "photo_fill" => return self.mcp_view(op),
+            "to_tab" => {
+                if !self.viewer_play_video() {
+                    return Err("no video is on a play page in front".into());
+                }
+                self.sync();
+                return Ok(serde_json::json!({ "ok": true }));
+            }
+            "to_page" => {
+                if !self.tab_to_page() {
+                    return Err(
+                        "no video tab is in front, or its editor is open (close it first)".into(),
+                    );
+                }
+                self.sync();
+                return Ok(serde_json::json!({ "ok": true }));
+            }
             "theater" => {
                 if !self.play_page_shown() {
                     return Err("no play page is in front".into());

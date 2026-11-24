@@ -703,6 +703,7 @@ impl App {
             .then(|| self.previous_tab_id(crate::browse::TabRef::Video(index)))
             .flatten();
         let closed_path = self.tabs[index].path.clone();
+        self.page_origin.remove(&self.tabs[index].id);
         self.active = index;
         self.save_position(true);
         if let Some(path) = self.tabs[index].path.clone() {

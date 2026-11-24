@@ -159,6 +159,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     ui.on_tab_activate(move |id| a.borrow_mut().activate_by_id(id as TabId));
     on!(app, ui.on_tab_close, |a, id| a.close_by_id(id as TabId));
     on!(app, ui.on_tab_mute, |a, id| a.toggle_tab_mute(id as TabId));
+    on!(app, ui.on_watch_on_page, |a| {
+        a.tab_to_page();
+    });
     // A tab dragged out of the strip and let go: a new window where it was let go (D-062).
     let a = app.clone();
     let weak = ui.as_weak();

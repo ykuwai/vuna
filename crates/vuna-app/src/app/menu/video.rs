@@ -46,9 +46,12 @@ pub(super) fn video_menu_items(ctx: &VideoMenuCtx) -> Vec<ContextItem> {
         },
         item(MenuAction::Playlists),
     ];
-    if ctx.overlay {
-        items.push(item(MenuAction::PlayNewTab));
-    }
+    // The pair that moves the video between the play page and a tab of its own.
+    items.push(item(if ctx.overlay {
+        MenuAction::PlayNewTab
+    } else {
+        MenuAction::WatchOnPage
+    }));
     items.push(item(ctx.not_interested));
     items.push(after_line(MenuAction::RenameFile));
     items.push(hinted(MenuAction::CopyPath, key(Action::CopyPath)));
@@ -103,9 +106,10 @@ mod tests {
                 for gone in ["copy-time", "edit-video", "copy-name"] {
                     assert!(!all.contains(&gone.to_owned()), "{gone} is gone");
                 }
-                let expected = 13 + usize::from(overlay) + usize::from(copies >= 2);
+                let expected = 14 + usize::from(copies >= 2);
                 assert_eq!(items.len(), expected);
                 assert_eq!(all.contains(&"play-new-tab".to_owned()), overlay);
+                assert_eq!(all.contains(&"watch-on-page".to_owned()), !overlay);
                 assert_eq!(all.contains(&"locations".to_owned()), copies >= 2);
             }
         }

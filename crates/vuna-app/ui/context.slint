@@ -157,6 +157,7 @@ export component ContextMenu inherits Rectangle {
         if action == "play" { return @tr("Play"); }
         if action == "play-from-start" { return @tr("Play from the beginning"); }
         if action == "play-new-tab" { return @tr("Open in a new tab"); }
+        if action == "watch-on-page" { return @tr("Watch on the play page"); }
         if action == "copy-image" { return @tr("Copy the photo as an image"); }
         if action == "copy-name" { return @tr("Copy the file name"); }
         if action == "edit-photo" { return @tr("Edit"); }
@@ -269,6 +270,7 @@ export component ContextMenu inherits Rectangle {
     pure function icon(action: string) -> image {
         if action == "play" || action == "jump" || action == "continue-from" || action == "play-from-start" { return Icons.play; }
         if action == "open-folder" { return Icons.open-folder; }
+        if action == "watch-on-page" { return Icons.library-outline; }
         if action == "play-new-tab" || action == "new-tab" || action == "open-folder-new-tab" || action == "open-playlist-new-tab" { return Icons.add; }
         if action == "play-next" { return Icons.queue; }
         if action == "queue" || action == "unqueue" { return Icons.add-queue; }

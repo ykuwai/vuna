@@ -890,17 +890,84 @@ impl App {
             return true;
         }
         let at = self.overlay_video_position();
+        // The list the page went through, for the way back (`tab_to_page`).
+        let origin = self
+            .live_overlay()
+            .filter(|o| o.layered)
+            .map(|o| (o.session.list.clone(), o.list_name.clone()));
         if self.photo_overlay.is_some() && !self.begin_close_overlay() {
             return true;
         }
         self.overlay_video_stop();
         self.stop_preview();
         self.open_in_new_tab(&path);
-        if let Some(at) = at
-            && let Some(tab) = self.tabs.get(self.active)
-            && tab.opening.as_deref() == Some(path.as_path())
+        if let Some(tab) = self.tabs.get(self.active)
+            && (tab.opening.as_deref() == Some(path.as_path())
+                || tab.path.as_deref() == Some(path.as_path()))
         {
-            self.pending_start = Some((tab.id, at));
+            let id = tab.id;
+            if let Some(at) = at
+                && tab.opening.as_deref() == Some(path.as_path())
+            {
+                self.pending_start = Some((id, at));
+            }
+            match origin {
+                Some(origin) => {
+                    self.page_origin.insert(id, origin);
+                }
+                None => {
+                    self.page_origin.remove(&id);
+                }
+            }
+        }
+        true
+    }
+
+    /// The way back from [`App::viewer_play_video`]: the video of the tab in front goes to the
+    /// play page of the browse tab, from where it was, with the list the page went through when
+    /// the tab came from it (else its folder, read on a worker), and the tab closes. A tab is the
+    /// video's own workspace (the editor, the side panel); the page is watching it in the
+    /// library. Not while the editor is open over it, so no edit is left behind. False when
+    /// nothing moved.
+    pub fn tab_to_page(&mut self) -> bool {
+        if self.showing_home || self.video_editing() {
+            return false;
+        }
+        let index = self.active;
+        let Some(tab) = self.tabs.get(index) else {
+            return false;
+        };
+        let Some(path) = tab.path.clone().filter(|p| crate::folder::is_video_file(p)) else {
+            return false;
+        };
+        if self.refuse_unopenable(&path) {
+            return true;
+        }
+        let st = &tab.state;
+        let d = st.duration();
+        let at = (tab.state_is_current()
+            && d > 0.0
+            && st.position > KEEP_SECS
+            && st.position < d - KEEP_SECS)
+            .then_some(st.position);
+        let origin = self.page_origin.remove(&tab.id);
+        let id = tab.id;
+        self.go_home();
+        if !self.showing_home || self.browse.get(self.active_browse).is_none() {
+            return false;
+        }
+        // The tab goes first, so its sound stops before the page's starts; it is still reopened
+        // with Ctrl+Shift+T like any closed tab.
+        if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+            self.close_tab_at(i);
+        }
+        let (list, name, known) = match origin {
+            Some((list, name)) if list.iter().any(|p| p == &path) => (list, name, true),
+            _ => (Arc::new(vec![path.clone()]), String::new(), false),
+        };
+        self.open_video_layer(&path, list.clone(), name, at);
+        if !known {
+            self.folder_list_on_worker(path, list);
         }
         true
     }

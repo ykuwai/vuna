@@ -72,6 +72,7 @@ named_enum! {
         ContinueFrom = "continue-from",
         PlayFromStart = "play-from-start",
         PlayNewTab = "play-new-tab",
+        WatchOnPage = "watch-on-page",
         OpenPhoto = "open-photo",
         CopyImage = "copy-image",
         CopyName = "copy-name",

@@ -186,6 +186,10 @@ impl App {
             name: name.clone(),
         });
         self.viewer_page_opened(&list);
+        // Set before the open: the overlay may hand the file to its player within it.
+        if let Some(at) = start {
+            self.play_start_next(path, at);
+        }
         self.open_overlay(path, Some(list), None, true);
         if let Some(o) = self.photo_overlay.as_mut() {
             o.list_name = name;
