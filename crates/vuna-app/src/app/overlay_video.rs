@@ -906,10 +906,16 @@ impl App {
                 || tab.path.as_deref() == Some(path.as_path()))
         {
             let id = tab.id;
-            if let Some(at) = at
-                && tab.opening.as_deref() == Some(path.as_path())
-            {
-                self.pending_start = Some((id, at));
+            let opening = tab.opening.as_deref() == Some(path.as_path());
+            tracing::debug!("page to tab: at {at:?}, opening {opening}");
+            if let Some(at) = at {
+                if opening {
+                    self.pending_start = Some((id, at));
+                } else {
+                    // The tab had the file already (it was handed over within the open): it
+                    // goes there now.
+                    self.apply(PlayerCommand::Seek(SeekTarget::Absolute(at)));
+                }
             }
             match origin {
                 Some(origin) => {
@@ -963,7 +969,8 @@ impl App {
         }
         // A tab whose video is being exported stays (the user is asked first): its video is not
         // put on the page as well, and the tab comes back to the front.
-        if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+        // (The window's last tab is kept, emptied: that one did close.)
+        if let Some(i) = self.tabs.iter().position(|t| t.id == id && t.loaded) {
             self.activate_tab(i);
             return true;
         }
