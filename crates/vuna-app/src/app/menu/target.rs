@@ -746,6 +746,7 @@ impl App {
             not_interested: self.not_interested_action(&path),
             copies: crate::dupes::copies_of(&path),
             time,
+            editing: self.video_editing(),
         })
     }
 

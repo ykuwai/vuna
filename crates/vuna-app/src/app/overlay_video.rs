@@ -961,6 +961,12 @@ impl App {
         if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
             self.close_tab_at(i);
         }
+        // A tab whose video is being exported stays (the user is asked first): its video is not
+        // put on the page as well, and the tab comes back to the front.
+        if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+            self.activate_tab(i);
+            return true;
+        }
         let (list, name, known) = match origin {
             Some((list, name)) if list.iter().any(|p| p == &path) => (list, name, true),
             _ => (Arc::new(vec![path.clone()]), String::new(), false),

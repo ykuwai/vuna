@@ -21,6 +21,8 @@ pub(super) struct VideoMenuCtx {
     pub copies: usize,
     /// The playhead at the click, for the chapter and favorite scene rows.
     pub time: f64,
+    /// The editor is open over the tab's video: it does not go to the play page.
+    pub editing: bool,
 }
 
 /// The menu of a playing video: inside the video, this scene, this video, the file.
@@ -46,12 +48,13 @@ pub(super) fn video_menu_items(ctx: &VideoMenuCtx) -> Vec<ContextItem> {
         },
         item(MenuAction::Playlists),
     ];
-    // The pair that moves the video between the play page and a tab of its own.
-    items.push(item(if ctx.overlay {
-        MenuAction::PlayNewTab
-    } else {
-        MenuAction::WatchOnPage
-    }));
+    // The pair that moves the video between the play page and a tab of its own (not while
+    // the editor is open over the tab's video).
+    if ctx.overlay {
+        items.push(item(MenuAction::PlayNewTab));
+    } else if !ctx.editing {
+        items.push(item(MenuAction::WatchOnPage));
+    }
     items.push(item(ctx.not_interested));
     items.push(after_line(MenuAction::RenameFile));
     items.push(hinted(MenuAction::CopyPath, key(Action::CopyPath)));
@@ -74,6 +77,7 @@ mod tests {
             not_interested: MenuAction::NotInterested,
             copies,
             time: 83.0,
+            editing: false,
         }
     }
 
@@ -110,6 +114,12 @@ mod tests {
                 assert_eq!(items.len(), expected);
                 assert_eq!(all.contains(&"play-new-tab".to_owned()), overlay);
                 assert_eq!(all.contains(&"watch-on-page".to_owned()), !overlay);
+                let editing = video_menu_items(&VideoMenuCtx {
+                    editing: true,
+                    ..ctx(overlay, copies)
+                });
+                let offered = editing.iter().any(|i| i.action == "watch-on-page");
+                assert!(!offered, "not while editing");
                 assert_eq!(all.contains(&"locations".to_owned()), copies >= 2);
             }
         }
