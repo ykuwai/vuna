@@ -8,6 +8,7 @@ import { Tip } from "tip.slint";
 import { Choice, Choices, ChoiceRow, ChoiceDivider, PanelSlider } from "videolanes.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { EditMenu } from "editmenu.slint";
+import { RoundIconButton } from "buttons.slint";
 
 export global StillState {
     // The words of the chosen text. `text` is what the field shows: typing sets it first, and
@@ -68,6 +69,16 @@ export global StillState {
     callback set-plate-opacity(float);
     // A look to start from: 0 a title, 1 a subtitle, 2 a label on a plate.
     callback apply-look(int);
+    // The user's own styles (kept in text-styles.css): their names, one put on the chosen text,
+    // the chosen text's look saved as one, one taken out, styles from a file and to a file.
+    in property <[string]> styles;
+    callback apply-style(int);
+    callback save-style();
+    callback remove-style(int);
+    callback import-styles();
+    callback export-styles();
+    // A file chosen for an import was read (on a worker).
+    callback styles-arrived();
     // Where it sits: 0 top, 1 middle, 2 bottom, centred.
     callback place(int);
 }
@@ -381,6 +392,57 @@ component FontPicker inherits VerticalLayout {
     }
 }
 
+// The user's own styles: one row each (a click puts it on the text, the cross takes it out of
+// the list), and under them saving the text's look as a style and the file's way in and out.
+component MyStyles inherits VerticalLayout {
+    spacing: 4px;
+    for name[i] in StillState.styles: HorizontalLayout {
+        spacing: 4px;
+        Pill {
+            horizontal-stretch: 1;
+            text: name;
+            tip: @tr("Put this style on the text");
+            clicked => {
+                StillState.apply-style(i);
+            }
+        }
+        RoundIconButton {
+            size: 28px;
+            icon-size: 16px;
+            icon: Icons.close;
+            tip: @tr("Remove this style");
+            clicked => {
+                StillState.remove-style(i);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        Pill {
+            text: @tr("Save as style");
+            tip: @tr("Keep this look to put on other texts");
+            clicked => {
+                StillState.save-style();
+            }
+        }
+        Pill {
+            text: @tr("Import…");
+            tip: @tr("Text styles from a CSS file or the styles of an ASS subtitle file");
+            clicked => {
+                StillState.import-styles();
+            }
+        }
+        if StillState.styles.length > 0: Pill {
+            text: @tr("Export…");
+            tip: @tr("Your text styles as a CSS file");
+            clicked => {
+                StillState.export-styles();
+            }
+        }
+    }
+}
+
 // What a chosen text's panel holds apart from what every overlay has: the words, their look,
 // where the text sits.
 export component TextRows inherits VerticalLayout {
@@ -411,6 +473,7 @@ export component TextRows inherits VerticalLayout {
             }
         }
     }
+    MyStyles { }
     FontPicker { }
     PanelSlider {
         icon: Icons.text-fields;

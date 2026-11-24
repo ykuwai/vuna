@@ -64,6 +64,16 @@ export global Strings {
     out property <string> cast-unreachable: @tr("Could not reach the device");
     out property <string> cast-lost: @tr("The connection to the device was lost");
     out property <string> cast-failed: @tr("Could not play on the device");
+    // The video editor's text styles.
+    public pure function text-style-saved(name: string) -> string {
+        return @tr("Saved {} as a text style", name);
+    }
+    public pure function text-styles-imported(n: int) -> string {
+        return @tr("Added {} text style" | "Added {} text styles" % n, n);
+    }
+    out property <string> text-styles-none: @tr("No text style was found in that file");
+    out property <string> text-styles-none-saved: @tr("There are no saved text styles yet");
+    out property <string> text-styles-not-saved: @tr("The text styles could not be saved");
     public pure function cast-playing(name: string) -> string {
         return @tr("Playing on {}", name);
     }

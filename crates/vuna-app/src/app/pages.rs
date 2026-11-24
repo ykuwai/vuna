@@ -602,7 +602,7 @@ impl App {
     /// Shows `dialog` (made by `ask`, e.g. `pick_file`) parented to the window and raised when
     /// it shows (see `dialog`), and waits for the answer on a worker thread. `deliver` stores
     /// the choice, then `wake` runs on the UI thread to tell the window.
-    pub(super) fn pick<T, F>(
+    pub(crate) fn pick<T, F>(
         &self,
         dialog: rfd::AsyncFileDialog,
         ask: impl FnOnce(rfd::AsyncFileDialog) -> F,

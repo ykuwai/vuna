@@ -107,6 +107,8 @@ mod renamed;
 /// `video-edit.json`.
 mod settings;
 mod stills;
+/// The user's own text styles (`text-styles.css`).
+mod text_styles;
 /// The view of the strip: zoom, scroll, frames, waveform.
 mod view;
 use index::*;
@@ -1229,6 +1231,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     masks::wire(ui, app);
     overlays::wire(ui, app);
     stills::wire(ui, app);
+    text_styles::wire(ui, app);
     tail::wire(ui, app);
     transition::wire(ui, app);
     speed::wire(ui, app);

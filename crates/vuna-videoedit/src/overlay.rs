@@ -37,6 +37,7 @@
 //! without tone mapping: they look flat, which this version accepts.
 
 mod filter;
+pub mod style;
 mod text;
 
 pub use text::{Align, MAX_CHARS, MAX_SIZE, MIN_SIZE, Outline, Plate, Shadow, TextSpec};

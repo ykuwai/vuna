@@ -399,7 +399,7 @@ impl Editor {
     }
 
     /// The chosen text, if one is chosen.
-    fn chosen_text(&self) -> Option<(u64, &TextSpec)> {
+    pub(super) fn chosen_text(&self) -> Option<(u64, &TextSpec)> {
         let id = self.chosen(Kind::Overlay)?;
         let o = lane::get(self.edl.overlays(), id)?;
         o.text
@@ -431,7 +431,7 @@ impl App {
 
     /// Changes the chosen text as one undo step (its words are typed through
     /// [`App::text_typed`]); the picture is drawn again and the look kept for the next text.
-    fn text_change(&mut self, f: impl FnOnce(&mut TextSpec) -> bool) {
+    pub(super) fn text_change(&mut self, f: impl FnOnce(&mut TextSpec) -> bool) {
         let Some(e) = self.picture_editor() else {
             return;
         };
