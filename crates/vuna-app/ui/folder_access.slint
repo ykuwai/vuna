@@ -1,0 +1,98 @@
+// The App Sandbox (the Mac App Store's vuna): a file opened on its own is all vuna may touch,
+// not the folder it is in. This note offers to open the folder too, so the subtitles beside the
+// video, the other videos of the folder and the edits vuna keeps beside a file work. Rust sets
+// it when such a file opens (access.rs, App::offer_folder_access); it stays until answered.
+
+import { Ease, Theme } from "theme.slint";
+
+export global FolderAccess {
+    // Whether the note is up.
+    in-out property <bool> open;
+    // The folder's name, shown in the note.
+    in-out property <string> folder;
+    // "Allow...": the folder dialog, on that folder.
+    callback allow();
+    // "Not now": no more asking about this folder until vuna starts again.
+    callback dismiss();
+    // The folder dialog was answered (Rust's own: the answer waits on a worker).
+    callback picked();
+}
+
+component NoteButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    callback clicked;
+    width: label.preferred-width + 24px;
+    height: 32px;
+    border-radius: self.height / 2;
+    background: root.primary ? (ta.has-hover ? Theme.accent-fill.darker(8%) : Theme.accent-fill) : (ta.has-hover ? Theme.hover-fill : transparent);
+    animate background { duration: Theme.quick; }
+    label := Text {
+        text: root.text;
+        color: root.primary ? Theme.on-accent : Theme.text;
+        font-size: Theme.font-label;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+}
+
+export component FolderAccessNote inherits Rectangle {
+    height: 48px;
+    width: row.preferred-width;
+    border-radius: self.height / 2;
+    background: Theme.menu;
+    border-width: 1px;
+    border-color: Theme.menu-border;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.shadow-soft;
+    opacity: FolderAccess.open ? 1 : 0;
+    animate opacity { duration: Theme.quick; easing: Ease.decelerate; }
+    visible: self.opacity > 0;
+    // The note takes the pointer only where it is, never the video around it.
+    TouchArea { }
+    row := HorizontalLayout {
+        padding-left: Theme.gap-xl;
+        padding-right: Theme.gap-m;
+        spacing: Theme.gap-m;
+        alignment: center;
+        Text {
+            text: @tr("To use subtitles and other files in “{}”, allow vuna to open this folder.", FolderAccess.folder);
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            NoteButton {
+                text: @tr("Not now");
+                clicked => {
+                    FolderAccess.dismiss();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            NoteButton {
+                text: @tr("Allow…");
+                primary: true;
+                clicked => {
+                    FolderAccess.allow();
+                }
+            }
+        }
+    }
+}

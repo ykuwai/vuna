@@ -217,6 +217,8 @@ impl App {
         background: bool,
     ) {
         let path = canonical(path);
+        // The App Sandbox: a file given alone, without its folder, offers the folder too.
+        self.offer_folder_access(&path);
         // A menu's "Continue from" / "Play from the beginning" beats the saved position and
         // the setting alike; so does any start the caller gave.
         let start = self.start_override_for(&path).or(start);

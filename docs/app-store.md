@@ -11,6 +11,11 @@ the store. The plain `cargo xtask dist` is unchanged (no sandbox, zip and disk i
   security-scoped bookmarks in `folder-access.json` in the profile's data folder and opened again
   at every start (`crates/vuna-app/src/access.rs`). Other folders (the Desktop, Documents,
   external disks) need the user to pick or drop them once.
+- **A file opened on its own.** Its folder stays closed: the subtitles beside it, the other
+  videos of the folder and what vuna writes beside a file do not work. A note at the top of the
+  video offers the folder ("Allow…" opens the folder dialog on it, "Not now" stops asking until
+  the next start); once picked, the side list and the player's subtitles look again
+  (`crates/vuna-app/src/app/folder_access.rs`, `ui/folder_access.slint`).
 - **Programs.** Only the ones inside vuna.app run: the bundled LGPL ffmpeg and ffprobe and the
   speech helper. An ffmpeg from Homebrew or a path set in the editor's settings is not used, so
   smart cuts and joins use Apple's encoder and 10-bit HEVC exact export is not there.

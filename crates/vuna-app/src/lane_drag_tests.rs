@@ -229,6 +229,7 @@ fn drags_on_the_boxes_and_bars() {
     crate::home_ui_tests::the_list_headings_stay_in_view();
     crate::home_ui_tests::the_folder_list_headings_stay_in_view();
     crate::player_popup_tests::the_gear_menu_goes_on_a_press_outside_it();
+    crate::folder_access_tests::the_folder_note_answers_its_buttons();
     crate::player_popup_tests::the_play_pages_gear_menu_goes_with_a_press_and_with_the_mini_player(
     );
 }

@@ -32,6 +32,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         }
     });
     app::selection::wire(ui, app);
+    app::folder_access::wire(ui, app);
     app::folder_tools::wire(ui, app);
     // A tip sits below its button: with a big mouse pointer it needs more room to be read.
     // The pointer hangs about 24 px (a button's half height and the gap) below its hot spot

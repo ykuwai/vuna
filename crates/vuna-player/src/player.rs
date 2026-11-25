@@ -832,6 +832,14 @@ impl Player {
         send_async(&self.commands, args)
     }
 
+    /// Looks again for the subtitle and audio files beside the current video (`sub-auto`): the
+    /// folder could not be read when it opened (the App Sandbox, before the user opened it).
+    pub fn rescan_external_files(&self) {
+        if let Err(e) = self.command_async(&["rescan-external-files", "keep-selection"]) {
+            tracing::warn!("rescan-external-files failed: {e}");
+        }
+    }
+
     /// Loads an external subtitle file for the current video and shows it.
     pub fn add_subtitle(&self, path: &Path) {
         let path = path.to_string_lossy();

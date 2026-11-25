@@ -64,6 +64,7 @@ import "../../../assets/fonts/Inter-Bold.ttf";
 export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFocus, TabCard, Theme, KeyFocus, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarSlot, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, MarkEdit, CommitRules, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState }
 import { Features } from "features.slint";
 export { Features } from "features.slint";
+export { FolderAccess } from "folder_access.slint";
 export { TextSearch } from "selectabletext.slint";
 export { VideoView, VideoActions } from "videoview.slint";
 export { NowPlaying, LyricsCandidate } from "nowplaying.slint";
@@ -73,6 +74,7 @@ import { SongTagsSheet } from "songtags.slint";
 export { PlayState, MemoLine, TagSuggest, QueuePreview } from "playpage.slint";
 export { Theater } from "theater.slint";
 import { SavedFrame, SavedFrameNote } from "framesaved.slint";
+import { FolderAccess, FolderAccessNote } from "folder_access.slint";
 import { BlockArea } from "blocker.slint";
 export { SavedFrame, FrameOptions } from "framesaved.slint";
 import { ResumeNoteView } from "resumenote.slint";
@@ -2160,6 +2162,15 @@ export component AppWindow inherits Window {
         area-width: root.width;
         area-height: root.notes-player ? root.notes-y1 : root.height;
         bottom-inset: root.notes-mini ? 12px : 132px;
+    }
+
+    // ---- the App Sandbox: a file opened on its own, and an offer to open its folder too ----
+    // At the top of the video (the play page's player, the mini player's picture too).
+    FolderAccessNote {
+        property <length> left: root.notes-player ? root.notes-x0 : root.left-shown;
+        property <length> right: root.notes-player ? root.notes-x1 : root.width - root.panel-shown;
+        x: max(8px, self.left + (self.right - self.left - self.width) / 2);
+        y: (root.notes-player ? root.notes-y0 : root.top-inset) + 16px;
     }
 
     // ---- "Continued from 12:34 - Start over" / "Playing from the beginning - Continue from 12:34" ----

@@ -8771,3 +8771,19 @@ msgctxt "Strings"
 msgid "Added {} text style"
 msgid_plural "Added {} text styles"
 msgstr[0] "文字スタイルを {} 個追加しました"
+
+msgctxt "FolderAccessNote"
+msgid "Allow…"
+msgstr "許可…"
+
+msgctxt "FolderAccessNote"
+msgid "Not now"
+msgstr "今はしない"
+
+msgctxt "FolderAccessNote"
+msgid "To use subtitles and other files in “{}”, allow vuna to open this folder."
+msgstr "「{}」の字幕などのファイルも使うには、このフォルダを開くことを許可してください。"
+
+msgctxt "Strings"
+msgid "Choose the folder vuna may open"
+msgstr "vuna が開いてよいフォルダを選んでください"

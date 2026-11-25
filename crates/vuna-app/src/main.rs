@@ -26,6 +26,8 @@ mod favorites;
 mod feedback;
 mod file_manager;
 mod folder;
+#[cfg(test)]
+mod folder_access_tests;
 mod framefile;
 mod home;
 #[cfg(test)]
