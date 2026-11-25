@@ -130,9 +130,10 @@ pub(super) fn locate_with(
         candidates.push((dir.join(FFMPEG), dir.join(FFPROBE)));
     }
 
-    // vuna.app's own ffmpeg (Helpers) is an LGPL build without libx264, so smart cuts and joins
-    // that make the picture again cannot use it: one with libx264 found anywhere else is taken
-    // before it, and it is the one used only when there is no such one.
+    // vuna.app's own ffmpeg (Helpers) is an LGPL build without libx264: it makes pictures again
+    // with Apple's encoder, which aims at a bit rate rather than a quality and cannot make 10 bit
+    // HEVC. One with libx264 found anywhere else is taken before it; it is the one used only
+    // when there is no such one.
     let mut first_problem: Option<ExportError> = None;
     let mut without_x264: Option<Ffmpeg> = None;
     for (i, (ffmpeg, ffprobe)) in candidates.into_iter().enumerate() {

@@ -385,7 +385,7 @@ pub(super) fn exact_video_encoder(
 
 /// The bit rate for an encoder that cannot aim at a quality: half again the source's video
 /// rate, at least 2 Mbit/s.
-fn target_bit_rate(index: &MediaIndex, video: usize) -> u64 {
+pub(super) fn target_bit_rate(index: &MediaIndex, video: usize) -> u64 {
     let bytes: u64 = index.packets[video].iter().map(|p| u64::from(p.size)).sum();
     let rate = bytes as f64 * 8.0 / index.duration_secs.max(0.1);
     (rate * 1.5).max(2e6) as u64

@@ -413,6 +413,39 @@ fn canvas(looks: &[Look]) -> (u32, u32) {
 /// The frame rate of a join that is made again: the highest among the videos, in thousandths,
 /// from 24 to 60. One slow-motion video must not make the whole join 240 frames a second, and a
 /// video that does not say counts for nothing.
+/// Apple's encoder for the pieces of a join (vuna.app's own ffmpeg has no libx264): the same
+/// settings for every piece, so their parameter sets come out the same and they can be copied one
+/// after the other. A bit rate for the size and frame rate (Apple's encoder aims at one, not at a
+/// quality), always made by the hardware encoder (a software one writes other parameter sets),
+/// and told that frames come before and after each piece.
+fn videotoolbox_piece_args(size: (u32, u32), rate_milli: i64) -> Vec<String> {
+    let fps = if rate_milli > 0 {
+        rate_milli as f64 / 1000.0
+    } else {
+        30.0
+    };
+    // About 0.12 bits a pixel: 7.5 Mbit/s for 1080p at 30 frames a second.
+    let bits = (f64::from(size.0) * f64::from(size.1) * fps * 0.12).max(1e6);
+    [
+        "-c:v",
+        "h264_videotoolbox",
+        "-b:v",
+        &(bits as u64).to_string(),
+        "-profile:v",
+        "high",
+        "-bf",
+        "0",
+        "-frames_before",
+        "1",
+        "-frames_after",
+        "1",
+        "-pix_fmt",
+        "yuv420p",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
 fn target_rate(looks: &[Look]) -> i64 {
     let highest = looks
         .iter()
@@ -582,7 +615,7 @@ impl Ffmpeg {
         } else {
             naming::container_for(&first.with_extension("mp4"), "mp4")
         };
-        if !copy && !(self.caps.libx264 && self.caps.aac) {
+        if !copy && !((self.caps.libx264 || self.caps.h264_videotoolbox) && self.caps.aac) {
             return Err(ExportError::Unsupported(
                 "this ffmpeg has no libx264 or aac encoder to join videos that differ".into(),
             ));
@@ -782,18 +815,22 @@ impl Ffmpeg {
                 // The picture decides: sound that goes on after it stops with it.
                 cmd.args(["-map", "[a]", "-shortest", "-c:a", "pcm_s16le"]);
             }
-            cmd.args([
-                "-c:v",
-                "libx264",
-                "-crf",
-                "18",
-                "-preset",
-                "medium",
-                "-pix_fmt",
-                "yuv420p",
-                "-x264-params",
-                "stitchable=1",
-            ]);
+            if self.caps.libx264 {
+                cmd.args([
+                    "-c:v",
+                    "libx264",
+                    "-crf",
+                    "18",
+                    "-preset",
+                    "medium",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-x264-params",
+                    "stitchable=1",
+                ]);
+            } else {
+                cmd.args(videotoolbox_piece_args(size, rate));
+            }
             cmd.args([
                 "-colorspace",
                 "bt709",

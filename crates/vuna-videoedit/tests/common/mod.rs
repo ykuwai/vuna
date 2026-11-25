@@ -82,6 +82,12 @@ pub fn tools_with(needs: &[&str]) -> Option<Ffmpeg> {
             return None;
         }
     }
+    // The export as vuna.app's own ffmpeg makes it (no libx264: Apple's encoder): the sources
+    // are still made with libx264, only the export does without it.
+    let mut ff = ff;
+    if std::env::var_os("VUNA_TEST_WITHOUT_X264").is_some_and(|v| v == "1") {
+        ff.caps.libx264 = false;
+    }
     Some(ff)
 }
 

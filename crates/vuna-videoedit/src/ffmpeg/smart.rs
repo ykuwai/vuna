@@ -3,7 +3,10 @@
 //! The main video is written piece by piece as hidden MPEG-TS files next to the destination
 //! (parameter sets travel in band, so a piece may carry its own): copied pieces use the fast mode
 //! bitstream filters plus `h264_mp4toannexb`, re-encoded pieces use libx264 with a second
-//! sequence parameter set id so they do not clash with the source's. The pieces are then joined
+//! sequence parameter set id so they do not clash with the source's. Without libx264 (vuna.app's
+//! own LGPL ffmpeg) they are made by Apple's encoder, told that other frames come before and after
+//! them; its parameter sets take id 0 like the source's, which H.264 allows from a keyframe that
+//! starts afresh (IDR), as every piece does. The pieces are then joined
 //! by the concat demuxer (each with its exact duration) while audio, subtitles, chapters and
 //! metadata come from the source in the same run.
 //!
@@ -43,8 +46,8 @@ const ENCODE_WEIGHT: f64 = 12.0;
 const PIECES_END: f64 = 0.85;
 
 pub(super) fn supports(caps: &Caps, video: &StreamInfo) -> Result<(), String> {
-    if !caps.libx264 {
-        return Err("this ffmpeg has no libx264 encoder".into());
+    if !caps.libx264 && !caps.h264_videotoolbox {
+        return Err("this ffmpeg has no libx264 or h264_videotoolbox encoder".into());
     }
     if let Some(why) = crate::plan::smart_blocker(video) {
         return Err(why);
@@ -62,6 +65,17 @@ pub(super) fn supports(caps: &Caps, video: &StreamInfo) -> Result<(), String> {
 fn profile_option(video: &StreamInfo) -> Option<&'static str> {
     match video.profile.as_deref()?.to_ascii_lowercase().as_str() {
         "baseline" | "constrained baseline" => Some("baseline"),
+        "main" => Some("main"),
+        "high" => Some("high"),
+        _ => None,
+    }
+}
+
+/// Apple's encoder's name for the source's profile.
+fn videotoolbox_profile(video: &StreamInfo) -> Option<&'static str> {
+    match video.profile.as_deref()?.to_ascii_lowercase().as_str() {
+        "baseline" => Some("baseline"),
+        "constrained baseline" => Some("constrained_baseline"),
         "main" => Some("main"),
         "high" => Some("high"),
         _ => None,
@@ -358,7 +372,9 @@ fn tail_filters(frames: usize, black: bool, masks: Option<&str>, window: &Window
 }
 
 /// The arguments that re-encode one piece into an MPEG-TS file.
+#[allow(clippy::too_many_arguments)]
 fn encode_args(
+    caps: &Caps,
     index: &MediaIndex,
     v: usize,
     source: &Path,
@@ -388,32 +404,100 @@ fn encode_args(
     }
     push(&mut a, &["-an", "-sn", "-dn"]);
     push(&mut a, &["-frames:v", &frames.to_string()]);
-    push(
-        &mut a,
-        &["-c:v", "libx264", "-preset", "medium", "-crf", "16"],
-    );
-    // Keep the source's own parameter set (id 0) apart from this one.
-    let mut x264 = String::from("sps-id=1");
-    match info.has_b_frames {
-        0 => push(&mut a, &["-bf", "0"]),
-        1 => {
-            push(&mut a, &["-bf", "1", "-b_strategy", "0"]);
-            x264.push_str(":b-pyramid=none");
-        }
-        _ => push(&mut a, &["-bf", "2"]),
-    }
-    push(&mut a, &["-x264-params", &x264]);
-    if let Some(p) = profile_option(info) {
-        push(&mut a, &["-profile:v", p]);
-    }
-    if let Some(l) = info.level.and_then(level_option) {
-        push(&mut a, &["-level", &l]);
+    if caps.libx264 {
+        x264_args(&mut a, info);
+    } else {
+        videotoolbox_args(&mut a, index, v);
     }
     push(&mut a, &["-pix_fmt", "yuv420p"]);
     command::color_args(&mut a, info);
     push(&mut a, &["-fps_mode", "passthrough", "-f", "mpegts", "-y"]);
     a.push(out.into());
     a
+}
+
+/// libx264 made to match the source: its profile, level and B frame delay, at a quality the
+/// copied pieces around it do not outshine.
+fn x264_args(a: &mut Vec<OsString>, info: &StreamInfo) {
+    push(a, &["-c:v", "libx264", "-preset", "medium", "-crf", "16"]);
+    // Keep the source's own parameter set (id 0) apart from this one.
+    let mut x264 = String::from("sps-id=1");
+    match info.has_b_frames {
+        0 => push(a, &["-bf", "0"]),
+        1 => {
+            push(a, &["-bf", "1", "-b_strategy", "0"]);
+            x264.push_str(":b-pyramid=none");
+        }
+        _ => push(a, &["-bf", "2"]),
+    }
+    push(a, &["-x264-params", &x264]);
+    if let Some(p) = profile_option(info) {
+        push(a, &["-profile:v", p]);
+    }
+    if let Some(l) = info.level.and_then(level_option) {
+        push(a, &["-level", &l]);
+    }
+}
+
+/// Apple's encoder made to match the source as far as it can be told: its profile, level and
+/// whether frames are reordered. It aims at a bit rate (twice the source's: a re-encoded piece is
+/// short and must not look worse than the copied ones around it), and is told the piece goes
+/// between other frames so its start and end join smoothly.
+fn videotoolbox_args(a: &mut Vec<OsString>, index: &MediaIndex, v: usize) {
+    let info = &index.streams[v];
+    let rate = command::target_bit_rate(index, v) as f64 / 1.5 * 2.0;
+    push(
+        a,
+        &[
+            "-c:v",
+            "h264_videotoolbox",
+            "-b:v",
+            &(rate.max(2e6) as u64).to_string(),
+            "-allow_sw",
+            "1",
+            "-frames_before",
+            "1",
+            "-frames_after",
+            "1",
+        ],
+    );
+    // B frames only where the source has them: the pieces' frame delays must agree.
+    push(a, &["-bf", if info.has_b_frames == 0 { "0" } else { "2" }]);
+    let profile = videotoolbox_profile(info);
+    if let Some(p) = profile {
+        push(a, &["-profile:v", p]);
+    }
+    // Apple's encoder writes no frame rate into its parameter set (x264 does): without one, the
+    // last frame of a piece at the end of the video loses its length in the join. H.264 counts
+    // fields, so the tick rate is twice the frame rate.
+    if let Some((num, den)) = info.avg_frame_rate.filter(|(n, d)| *n > 0 && *d > 0) {
+        push(
+            a,
+            &[
+                "-bsf:v",
+                &format!("h264_metadata=tick_rate={}/{den}", num * 2),
+            ],
+        );
+    }
+    let baseline = profile.is_some_and(|p| p.ends_with("baseline"));
+    if let Some(l) = info.level.and_then(|l| videotoolbox_level(l, baseline)) {
+        push(a, &["-level", &l.to_string()]);
+    }
+}
+
+/// The level Apple's encoder is given for the source's: the same, or the nearest above it the
+/// encoder knows (it refuses the others: 1.3 is for baseline only); `None` leaves the choice to
+/// it.
+fn videotoolbox_level(level: i64, baseline: bool) -> Option<i64> {
+    const KNOWN: [i64; 10] = [13, 30, 31, 32, 40, 41, 42, 50, 51, 52];
+    (level >= 10)
+        .then(|| {
+            KNOWN
+                .into_iter()
+                .filter(|k| baseline || *k >= 30)
+                .find(|k| *k >= level)
+        })
+        .flatten()
 }
 
 /// The arguments that copy one range of the video into an MPEG-TS file with in band parameter
@@ -598,7 +682,16 @@ pub(super) fn run(
                     piece: encoded,
                     of: encodes,
                 };
-                let args = encode_args(index, v, &request.source, &path, window, *frames, filters);
+                let args = encode_args(
+                    &ff.caps,
+                    index,
+                    v,
+                    &request.source,
+                    &path,
+                    window,
+                    *frames,
+                    filters,
+                );
                 (stage, args)
             }
             Piece::Copy {
@@ -644,4 +737,27 @@ pub(super) fn run(
             fraction: PIECES_END + (COPY_END - PIECES_END) * inside,
         });
     })
+}
+
+#[cfg(test)]
+mod videotoolbox_tests {
+    use super::*;
+
+    #[test]
+    fn apples_encoder_gets_a_level_it_knows() {
+        assert_eq!(videotoolbox_level(41, false), Some(41));
+        assert_eq!(videotoolbox_level(21, true), Some(30));
+        assert_eq!(videotoolbox_level(12, true), Some(13));
+        assert_eq!(
+            videotoolbox_level(12, false),
+            Some(30),
+            "1.3 is baseline's only"
+        );
+        assert_eq!(
+            videotoolbox_level(62, false),
+            None,
+            "past 5.2: its own choice"
+        );
+        assert_eq!(videotoolbox_level(0, false), None);
+    }
 }
