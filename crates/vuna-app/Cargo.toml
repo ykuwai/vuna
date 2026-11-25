@@ -114,7 +114,7 @@ windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphic
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.19", default-features = false }
 objc2 = "0.5"
-objc2-foundation = { version = "0.2", features = ["NSAppleEventManager", "NSArray", "NSData", "NSEnumerator", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.2", features = ["NSAppleEventManager", "NSArray", "NSData", "NSEnumerator", "NSError", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "NSURL"] }
 objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSImage", "NSPasteboard", "NSResponder", "NSScreen", "NSView", "NSWorkspace"] }
 
 [build-dependencies]

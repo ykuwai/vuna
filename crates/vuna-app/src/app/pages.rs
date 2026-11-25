@@ -602,6 +602,7 @@ impl App {
     /// Shows `dialog` (made by `ask`, e.g. `pick_file`) parented to the window and raised when
     /// it shows (see `dialog`), and waits for the answer on a worker thread. `deliver` stores
     /// the choice, then `wake` runs on the UI thread to tell the window.
+    /// In the App Sandbox the choice is kept for later launches (`access`).
     pub(crate) fn pick<T, F>(
         &self,
         dialog: rfd::AsyncFileDialog,
@@ -609,7 +610,7 @@ impl App {
         deliver: impl FnOnce(T) + Send + 'static,
         wake: fn(&AppWindow),
     ) where
-        T: Send + 'static,
+        T: crate::dialog::Picked + Send + 'static,
         F: std::future::Future<Output = Option<T>> + Send + 'static,
     {
         let (dialog, parent) = crate::dialog::parented(&self.ui(), dialog);
@@ -618,6 +619,7 @@ impl App {
         let weak = self.ui.clone();
         crate::spawn::named("vuna-file-dialog", move || {
             if let Some(choice) = pollster::block_on(future) {
+                crate::access::keep_all(choice.paths());
                 deliver(choice);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {

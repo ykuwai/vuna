@@ -82,6 +82,12 @@ pub(super) fn locate(configured: Option<&Path>) -> Result<Ffmpeg, ExportError> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
+    // In the App Sandbox only the programs inside vuna.app may run (the system refuses any
+    // other, and the App Store refuses an app that tries): its own ffmpeg, in Helpers.
+    // (`APP_SANDBOX_CONTAINER_ID` is what the system sets there; see vuna_core::sandbox.)
+    if std::env::var_os("APP_SANDBOX_CONTAINER_ID").is_some_and(|v| !v.is_empty()) {
+        return locate_with(None, exe_dir.as_deref(), None, &[]);
+    }
     locate_with(
         configured,
         exe_dir.as_deref(),

@@ -11,6 +11,23 @@ use crate::AppWindow;
 use slint::ComponentHandle as _;
 use slint::winit_030::{WinitWindowAccessor, winit};
 
+/// What a dialog answers with: one file or folder, or several.
+pub trait Picked {
+    fn paths(&self) -> Vec<&std::path::Path>;
+}
+
+impl Picked for rfd::FileHandle {
+    fn paths(&self) -> Vec<&std::path::Path> {
+        vec![self.path()]
+    }
+}
+
+impl Picked for Vec<rfd::FileHandle> {
+    fn paths(&self) -> Vec<&std::path::Path> {
+        self.iter().map(rfd::FileHandle::path).collect()
+    }
+}
+
 /// Gives `dialog` the vuna window as its parent. The second value is the window's X11 id when
 /// running on X11, to be handed to [`raise_when_shown`].
 pub fn parented(

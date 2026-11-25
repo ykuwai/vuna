@@ -420,6 +420,7 @@ impl App {
         let ui = self.ui.clone();
         crate::spawn::named("vuna-join-folder", move || {
             if let Some(dir) = pollster::block_on(future) {
+                crate::access::keep(dir.path());
                 *slot.locked() = Some((what, dir.path().to_path_buf()));
                 tell(&ui);
             }

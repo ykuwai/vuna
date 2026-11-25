@@ -1591,21 +1591,30 @@ pub fn breadcrumb(dir: &Path, saved: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// The user's standard folders that exist (only checked for existence, not listed).
+///
+/// In the App Sandbox they are named by their real paths (not the container's links to them),
+/// and the Desktop, which the sandbox keeps closed until the user opens it once, is left out.
 fn suggested_folders() -> Vec<(PathBuf, String)> {
     let Some(dirs) = directories::UserDirs::new() else {
         return Vec::new();
     };
     let home = dirs.home_dir().to_path_buf();
+    let sandboxed = vuna_core::sandbox::sandboxed();
     let mut out: Vec<(PathBuf, String)> = Vec::new();
     for dir in [dirs.download_dir(), dirs.desktop_dir(), dirs.video_dir()]
         .into_iter()
         .flatten()
     {
         // XDG falls back to the home folder when a folder isn't set up.
-        if *dir == home || !dir.is_dir() || out.iter().any(|(p, _)| p == dir) {
+        if *dir == home || !dir.is_dir() {
             continue;
         }
-        out.push((dir.to_path_buf(), file_name(dir)));
+        let dir = vuna_core::sandbox::real_path(dir);
+        if out.iter().any(|(p, _)| *p == dir) || (sandboxed && std::fs::read_dir(&dir).is_err()) {
+            continue;
+        }
+        let name = file_name(&dir);
+        out.push((dir, name));
     }
     out
 }

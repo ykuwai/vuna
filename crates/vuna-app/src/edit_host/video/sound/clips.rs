@@ -289,6 +289,8 @@ impl App {
         let read = e.sound_reader(weak);
         crate::spawn::named("vuna-edit-add-sound", move || {
             if let Some(file) = pollster::block_on(future) {
+                // The edit names the sound file: the next export reads it again.
+                crate::access::keep(file.path());
                 read(file.path().to_path_buf(), at);
             }
         });

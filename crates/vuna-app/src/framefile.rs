@@ -19,10 +19,11 @@ const TRIES: u32 = 1000;
 /// `~/Pictures`, the XDG one), else `Pictures` in the home folder.
 pub fn pictures_dir() -> Option<PathBuf> {
     let dirs = directories::UserDirs::new()?;
-    Some(
-        dirs.picture_dir()
-            .map_or_else(|| dirs.home_dir().join("Pictures"), Path::to_path_buf),
-    )
+    let dir = dirs
+        .picture_dir()
+        .map_or_else(|| dirs.home_dir().join("Pictures"), Path::to_path_buf);
+    // In the App Sandbox: ~/Pictures itself, not the container's link to it.
+    Some(vuna_core::sandbox::real_path(&dir))
 }
 
 /// Where the frames go inside `pictures`.

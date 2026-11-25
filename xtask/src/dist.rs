@@ -33,9 +33,12 @@ fn payload(root: &Path, windows: bool) -> Vec<(PathBuf, &'static str)> {
     }
 }
 
-pub fn run() -> Result<()> {
+pub fn run(app_store: bool) -> Result<()> {
     let root = repo_root();
     let windows = cfg!(windows);
+    if app_store && !cfg!(target_os = "macos") {
+        bail!("--app-store makes the Mac App Store's vuna.app: run it on macOS");
+    }
     let files = payload(&root, windows);
 
     // Fail early, before a long build, when the Windows runtime library is missing.
@@ -74,7 +77,7 @@ pub fn run() -> Result<()> {
     }
 
     if cfg!(target_os = "macos") {
-        bundle_macos(&root, &dist)?;
+        bundle_macos(&root, &dist, app_store)?;
     }
 
     println!("{}", dist.display());
@@ -95,7 +98,11 @@ const LGPL_DIR: &str = "vendor/mpv-lgpl";
 /// it needs copied inside (`dylibbundler`, from Homebrew), and an ad hoc signature (Apple silicon
 /// refuses to run what is not signed at all). It is not signed with a Developer ID or notarized,
 /// so the first start asks for a right click and Open. The binary beside it stays in `dist/`.
-fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
+///
+/// With `app_store` the app runs in the App Sandbox, as the Mac App Store requires: it is signed
+/// with [`APP_ENTITLEMENTS`] and its helpers with [`HELPER_ENTITLEMENTS`], and no zip or disk
+/// image is made (the store takes an installer package, made with the owner's own certificates).
+fn bundle_macos(root: &Path, dist: &Path, app_store: bool) -> Result<()> {
     let app = dist.join("vuna.app");
     let contents = app.join("Contents");
     let (macos, frameworks, resources) = (
@@ -116,11 +123,6 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
     if helper.is_file() {
         fs::create_dir_all(&helpers)?;
         fs::copy(&helper, helpers.join(SPEECH_HELPER)).context("copying the speech helper")?;
-        util::run(
-            Command::new("codesign")
-                .args(["--force", "-s", "-"])
-                .arg(helpers.join(SPEECH_HELPER)),
-        )?;
     } else {
         println!(
             "  (no speech helper: swiftc did not build it; Apple's speech recognition is left out)"
@@ -218,29 +220,35 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
     for entry in fs::read_dir(&frameworks)? {
         dedupe_rpaths(&entry?.path())?;
     }
-    // Everything inside is signed, then the bundle. Ad hoc and without the hardened runtime: if
-    // `--options runtime` is ever added, the microphone (vuna-record) also needs the
-    // `com.apple.security.device.audio-input` entitlement.
-    for (_, name) in &tools {
-        util::run(
-            Command::new("codesign")
-                .args(["--force", "-s", "-"])
-                .arg(helpers.join(name)),
-        )?;
-    }
+    // Signed from the inside out, each part once: the libraries, the helpers, then the bundle.
+    // `--deep` on the bundle would sign the helpers again without their entitlements. Ad hoc
+    // and without the hardened runtime: if `--options runtime` is ever added, the microphone
+    // (vuna-record) also needs `com.apple.security.device.audio-input` outside the sandbox.
+    let plists = dist.join("entitlements");
+    let (app_plist, helper_plist) = if app_store {
+        fs::create_dir_all(&plists)?;
+        let (app, helper) = (plists.join("vuna.plist"), plists.join("helper.plist"));
+        fs::write(&app, APP_ENTITLEMENTS)?;
+        fs::write(&helper, HELPER_ENTITLEMENTS)?;
+        (Some(app), Some(helper))
+    } else {
+        (None, None)
+    };
     for entry in fs::read_dir(&frameworks)? {
-        let path = entry?.path();
-        util::run(
-            Command::new("codesign")
-                .args(["--force", "-s", "-"])
-                .arg(&path),
-        )?;
+        sign(&entry?.path(), None)?;
     }
-    util::run(
-        Command::new("codesign")
-            .args(["--force", "--deep", "-s", "-"])
-            .arg(&app),
-    )?;
+    if let Ok(entries) = fs::read_dir(&helpers) {
+        for entry in entries {
+            sign(&entry?.path(), helper_plist.as_deref())?;
+        }
+    }
+    sign(&app, app_plist.as_deref())?;
+    let _ = fs::remove_dir_all(&plists);
+    if app_store {
+        check_entitlements(&app, &helpers)?;
+        println!("  vuna.app (App Sandbox, signed ad hoc: for testing, not for the store as is)");
+        return Ok(());
+    }
     // A zip that keeps what a browser download would lose (links, modes).
     let zip = dist.join("vuna-macOS.zip");
     util::run(
@@ -278,6 +286,88 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
     let _ = fs::remove_dir_all(&staging);
     println!("  vuna.app, vuna-macOS.zip, vuna-macOS.dmg");
     Ok(())
+}
+
+/// What the sandboxed vuna.app may do (`dist --app-store`). Files: the ones the user picks,
+/// opens or drops, kept for later launches with app-scoped bookmarks, and the Movies, Music,
+/// Pictures and Downloads folders, where videos, songs, photos and saved frames usually are.
+/// Network: lyrics and speech models (client), the MCP and single-instance ports on 127.0.0.1
+/// and the server a Chromecast or TV plays from (server). The microphone re-records voice.
+const APP_ENTITLEMENTS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.app-sandbox</key><true/>
+  <key>com.apple.security.files.user-selected.read-write</key><true/>
+  <key>com.apple.security.files.bookmarks.app-scope</key><true/>
+  <key>com.apple.security.assets.movies.read-write</key><true/>
+  <key>com.apple.security.assets.music.read-write</key><true/>
+  <key>com.apple.security.assets.pictures.read-write</key><true/>
+  <key>com.apple.security.files.downloads.read-write</key><true/>
+  <key>com.apple.security.network.client</key><true/>
+  <key>com.apple.security.network.server</key><true/>
+  <key>com.apple.security.device.audio-input</key><true/>
+</dict>
+</plist>
+"#;
+
+/// The helpers (ffmpeg, ffprobe, the speech helper) run in vuna's own sandbox and may do only
+/// what it may: App Review refuses a helper with entitlements of its own.
+const HELPER_ENTITLEMENTS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.app-sandbox</key><true/>
+  <key>com.apple.security.inherit</key><true/>
+</dict>
+</plist>
+"#;
+
+/// Signs one file or bundle ad hoc, with `entitlements` when given.
+fn sign(path: &Path, entitlements: Option<&Path>) -> Result<()> {
+    let mut cmd = Command::new("codesign");
+    cmd.args(["--force", "-s", "-"]);
+    if let Some(plist) = entitlements {
+        cmd.arg("--entitlements").arg(plist);
+    }
+    util::run(cmd.arg(path))
+}
+
+/// Reads back what the app and each helper were signed with: exactly the entitlements meant
+/// for them, so a later change to the signing can not quietly drop the sandbox.
+fn check_entitlements(app: &Path, helpers: &Path) -> Result<()> {
+    let mut parts = vec![(app.to_path_buf(), APP_ENTITLEMENTS)];
+    if let Ok(entries) = fs::read_dir(helpers) {
+        for entry in entries {
+            parts.push((entry?.path(), HELPER_ENTITLEMENTS));
+        }
+    }
+    for (path, meant) in parts {
+        let out = Command::new("codesign")
+            .args(["-d", "--entitlements", "-", "--xml"])
+            .arg(&path)
+            .output()?;
+        let got = entitlement_keys(&String::from_utf8_lossy(&out.stdout));
+        let want = entitlement_keys(meant);
+        if got != want {
+            bail!(
+                "{} is signed with {got:?}, not {want:?}",
+                util::display_rel(&path)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The keys of an entitlements plist, sorted.
+fn entitlement_keys(plist: &str) -> Vec<String> {
+    let mut keys: Vec<String> = plist
+        .split("<key>")
+        .skip(1)
+        .filter_map(|rest| rest.split_once("</key>").map(|(k, _)| k.trim().to_owned()))
+        .collect();
+    keys.sort();
+    keys
 }
 
 /// The LGPL FFmpeg's `ffmpeg` and `ffprobe` (scripts/build-libmpv-lgpl.sh), as (source, name);
@@ -669,6 +759,23 @@ mod tests {
         assert_eq!(ffmpeg_version(built), Some("9.0.2"));
         assert_eq!(ffmpeg_version("mpv 0.42.0\n"), None);
         assert!(ffmpeg_readme(built).contains("FFmpeg 9.0.2"));
+    }
+
+    #[test]
+    fn the_helpers_only_inherit_the_apps_sandbox() {
+        assert_eq!(
+            entitlement_keys(HELPER_ENTITLEMENTS),
+            [
+                "com.apple.security.app-sandbox",
+                "com.apple.security.inherit"
+            ]
+        );
+        let app = entitlement_keys(APP_ENTITLEMENTS);
+        assert!(app.contains(&"com.apple.security.app-sandbox".to_owned()));
+        assert!(app.contains(&"com.apple.security.files.bookmarks.app-scope".to_owned()));
+        assert!(!app.contains(&"com.apple.security.inherit".to_owned()));
+        // Every key is switched on: a `<false/>` would read as granted in this list.
+        assert_eq!(APP_ENTITLEMENTS.matches("<true/>").count(), app.len());
     }
 
     #[test]

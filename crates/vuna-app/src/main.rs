@@ -1,6 +1,7 @@
 // No console window on Windows release builds.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod access;
 mod ambient;
 mod app;
 mod appearance;
@@ -225,6 +226,10 @@ fn main() -> Result<(), slint::PlatformError> {
     if instance::forward_to_running(&initial_paths, new_window, &token) {
         return Ok(());
     }
+
+    // The App Sandbox: the folders and files the user gave vuna in earlier runs, open again
+    // before anything reads the library's paths.
+    access::restore();
 
     // macOS: the menu bar is ours (`menubar`), not the backend's default one.
     menubar::prepare();

@@ -62,8 +62,11 @@ pub fn path_in_text(text: &str) -> Option<std::path::PathBuf> {
         return Some(std::path::PathBuf::from(decoded));
     }
     if let Some(rest) = line.strip_prefix("~/")
-        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+        && let Some(home) = vuna_core::sandbox::real_home()
+            .map(std::path::PathBuf::into_os_string)
+            .or_else(|| std::env::var_os("USERPROFILE"))
     {
+        // (In the App Sandbox `$HOME` is vuna's container: the user means their own.)
         return Some(std::path::PathBuf::from(home).join(rest));
     }
     Some(std::path::PathBuf::from(line))

@@ -387,9 +387,10 @@ pub struct App {
     pub(crate) photo_edit: crate::edit_host::PhotoEditSlot,
 }
 
-/// The user's home folder.
+/// The user's home folder (the real one in the App Sandbox, not the container).
 pub(crate) fn home_dir() -> Option<PathBuf> {
-    directories::UserDirs::new().map(|d| d.home_dir().to_path_buf())
+    vuna_core::sandbox::real_home()
+        .or_else(|| directories::UserDirs::new().map(|d| d.home_dir().to_path_buf()))
 }
 
 /// Set once the mismatched paths were pruned (see `refresh_history`).

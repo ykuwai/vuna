@@ -561,6 +561,8 @@ unsafe extern "C" fn open_urls(
         .map(|path| std::path::PathBuf::from(path.to_string()))
         .collect();
     tracing::info!("opened from the system: {} file(s)", paths.len());
+    // In the App Sandbox the Finder's open is a grant of these files until vuna quits.
+    crate::access::keep_all(paths.iter().map(std::path::PathBuf::as_path));
     windows::open_from_system(paths);
 }
 

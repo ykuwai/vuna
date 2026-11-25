@@ -66,8 +66,10 @@ Tasks:
                            Render the app icons in assets/logo/app/ from their SVG masters
                            (PNGs, icon.ico, macos/); --sheet also writes a preview of them
   install-desktop          Linux: add vuna (release build) to the app menu and dock with its icon
-  dist                     Build the release binary and gather what runs it into dist/
-                           (vuna, plus libmpv-2.dll on Windows); dist/ is emptied first
+  dist [--app-store]       Build the release binary and gather what runs it into dist/
+                           (vuna, plus libmpv-2.dll on Windows); dist/ is emptied first.
+                           macOS --app-store: vuna.app runs in the App Sandbox (the Mac App
+                           Store's), signed ad hoc with its entitlements; no zip or disk image
   help                     Show this message
 
 Options:
@@ -122,7 +124,7 @@ fn run() -> Result<()> {
         }
         "dist" => {
             opts.reject_force(&task)?;
-            dist::run()
+            dist::run(opts.app_store)
         }
         "doctor" => {
             opts.reject_force(&task)?;
@@ -142,6 +144,8 @@ fn run() -> Result<()> {
 struct Options {
     force: bool,
     target_os: TargetOs,
+    /// `dist --app-store`: the sandboxed vuna.app of the Mac App Store.
+    app_store: bool,
 }
 
 impl Options {
@@ -149,10 +153,12 @@ impl Options {
         let mut opts = Options {
             force: false,
             target_os: TargetOs::host(),
+            app_store: false,
         };
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--force" | "-f" => opts.force = true,
+                "--app-store" => opts.app_store = true,
                 // Hidden: pretend to run on another OS, so the Windows download
                 // path can be exercised from Linux or macOS.
                 "--target-os" => {

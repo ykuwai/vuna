@@ -93,6 +93,8 @@ impl App {
                     self.drop.showed_folder = false;
                 }
                 self.drop.last = Some(now);
+                // In the App Sandbox a drop opens the file or folder to vuna until it quits.
+                crate::access::keep(&path);
                 if self.drop_over_sidebar(&path) {
                     return;
                 }

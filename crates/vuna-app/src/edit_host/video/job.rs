@@ -764,6 +764,7 @@ impl App {
         let weak = self.ui.clone();
         crate::spawn::named("vuna-folder-dialog", move || {
             if let Some(dir) = pollster::block_on(future) {
+                crate::access::keep(dir.path());
                 *slot.locked() = Some((what, dir.path().to_path_buf()));
                 crate::app::notify::tick(&weak);
             }

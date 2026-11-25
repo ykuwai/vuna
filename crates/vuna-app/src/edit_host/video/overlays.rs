@@ -289,7 +289,11 @@ impl App {
         let read = e.overlay_reader(weak);
         crate::spawn::named("vuna-edit-add-overlay", move || {
             match pollster::block_on(future) {
-                Some(file) => read(file.path().to_path_buf(), position),
+                Some(file) => {
+                    // The edit names the file: the next export reads it again.
+                    crate::access::keep(file.path());
+                    read(file.path().to_path_buf(), position)
+                }
                 // Cancelled: nothing arrives, the count goes back down on the next pick-up.
                 None => read(PathBuf::new(), position),
             }
@@ -321,7 +325,11 @@ impl App {
         let read = e.overlay_reader(weak);
         crate::spawn::named("vuna-edit-add-image", move || {
             match pollster::block_on(future) {
-                Some(file) => read(file.path().to_path_buf(), position),
+                Some(file) => {
+                    // The edit names the file: the next export reads it again.
+                    crate::access::keep(file.path());
+                    read(file.path().to_path_buf(), position)
+                }
                 None => read(PathBuf::new(), position),
             }
         });
