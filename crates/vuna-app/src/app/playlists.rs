@@ -76,6 +76,10 @@ impl App {
             return;
         }
         self.queue.clear();
+        // From its page, like a click on its first video: on the play page (D-193).
+        if self.open_on_play_page(first, paths.clone(), &name) {
+            return;
+        }
         self.open_in_new_tab(first);
         self.attach_playlist(id);
     }

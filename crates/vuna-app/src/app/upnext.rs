@@ -123,7 +123,9 @@ impl App {
         let Some(first) = videos.first() else {
             return;
         };
-        if self.music_play_list(videos, first, name) {
+        if self.music_play_list(videos, first, name)
+            || self.open_on_play_page(first, videos.to_vec(), name)
+        {
             return;
         }
         self.open_in_new_tab(first);

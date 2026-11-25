@@ -178,6 +178,9 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
         &frameworks,
         "Build the LGPL libmpv with scripts/build-libmpv-lgpl.sh, then run `cargo xtask dist` again.",
     )?;
+    // The App Store refuses an app that links functions Apple does not publish (winit's blur
+    // did, see third_party/winit/VUNA_PATCH.md): none may come back with an update.
+    check_no_private_symbols(&[&macos, &helpers, &frameworks])?;
     // dylibbundler adds its rpath to a library once for every library it links, and dyld
     // refuses a library with the same LC_RPATH twice ("duplicate LC_RPATH"): keep one.
     dedupe_rpaths(&macos.join("vuna"))?;
@@ -237,6 +240,46 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
     let _ = fs::remove_dir_all(&staging);
     println!("  vuna.app, vuna-macOS.zip, vuna-macOS.dmg");
     Ok(())
+}
+
+/// Fails when a file in `dirs` links a private macOS function (`nm -u`).
+fn check_no_private_symbols(dirs: &[&Path]) -> Result<()> {
+    let mut found = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry?.path();
+            let out = Command::new("nm").arg("-u").arg(&path).output()?;
+            for name in private_symbols(&String::from_utf8_lossy(&out.stdout)) {
+                found.push(format!("{}: {name}", path.display()));
+            }
+        }
+    }
+    if !found.is_empty() {
+        bail!(
+            "private macOS functions are linked (the App Store refuses them):\n  {}",
+            found.join("\n  ")
+        );
+    }
+    Ok(())
+}
+
+/// The private CoreGraphics / SkyLight functions in `nm -u` output: `CGS…` and `SLS…`, which
+/// Apple does not publish (`CGShieldingWindowLevel` and the rest of `CG…` are public).
+fn private_symbols(nm: &str) -> Vec<&str> {
+    nm.lines()
+        .map(str::trim)
+        .filter(|l| {
+            // `_CGShieldingWindowLevel` starts the same way: a private name goes on in capitals.
+            ["_CGS", "_SLS"].iter().any(|p| {
+                l.strip_prefix(p)
+                    .and_then(|rest| rest.chars().next())
+                    .is_some_and(|c| c.is_ascii_uppercase())
+            })
+        })
+        .collect()
 }
 
 /// The LC_RPATH entries of a Mach-O file, in order (`otool -l`).
@@ -303,7 +346,7 @@ fn info_plist(version: &str) -> String {
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>{version}</string>
   <key>CFBundleVersion</key><string>{version}</string>
-  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
   <key>NSLocalNetworkUsageDescription</key>
@@ -419,6 +462,8 @@ mod tests {
         let v = workspace_version(&root).unwrap();
         assert!(info_plist(&v).contains(&format!("<string>{v}</string>")));
         assert!(info_plist(&v).contains("_googlecast._tcp"));
+        // The libraries copied in are built for macOS 26: the app says so.
+        assert!(info_plist(&v).contains("<key>LSMinimumSystemVersion</key><string>26.0</string>"));
         // Without it macOS ends the app the moment vuna-record opens the microphone.
         assert!(info_plist(&v).contains("<key>NSMicrophoneUsageDescription</key>"));
     }
@@ -513,6 +558,16 @@ mod tests {
         assert_eq!(target_dir(root, Some("".into())), Path::new("/r/target"));
         assert_eq!(target_dir(root, Some("out".into())), Path::new("/r/out"));
         assert_eq!(target_dir(root, Some("/abs".into())), Path::new("/abs"));
+    }
+
+    #[test]
+    fn only_the_unpublished_window_server_functions_count_as_private() {
+        let nm =
+            "_CGShieldingWindowLevel\n_CGSMainConnectionID\n_SLSSetWindowAlpha\n_objc_msgSend\n";
+        assert_eq!(
+            private_symbols(nm),
+            ["_CGSMainConnectionID", "_SLSSetWindowAlpha"]
+        );
     }
 
     #[test]

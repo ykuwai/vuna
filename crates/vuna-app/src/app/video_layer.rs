@@ -58,6 +58,38 @@ impl App {
         )
     }
 
+    /// A video started from the page in front by something other than its card ("Play all", the
+    /// palette, a suggestion under the search box) opens where a plain click on a card would: on
+    /// the play page when the setting says so. `list` is what it goes through; a video alone gets
+    /// its folder as its list once that is read. False when it is for a tab to open instead
+    /// (the setting asks for tabs, a video tab is in front, or it is not a video).
+    pub(super) fn open_on_play_page(
+        &mut self,
+        path: &Path,
+        list: Vec<PathBuf>,
+        name: &str,
+    ) -> bool {
+        if !crate::folder::is_video_file(path) || self.video_click_place() != Place::Overlay {
+            return false;
+        }
+        // A file that is gone is told about once, here, not again by a tab.
+        if self.refuse_unopenable(path) {
+            return true;
+        }
+        self.stop_preview();
+        self.preview_left_at.clear();
+        let alone = !list.iter().any(|p| p != path);
+        let list = Arc::new(list);
+        self.open_video_layer(path, list.clone(), name.to_owned(), None);
+        if !self.video_layer_open() {
+            return false;
+        }
+        if alone {
+            self.folder_list_on_worker(path.to_path_buf(), list);
+        }
+        true
+    }
+
     /// A layer of the tab's history is on screen and takes input.
     pub fn video_layer_open(&self) -> bool {
         self.showing_home && self.live_overlay().is_some_and(|o| o.layered && !o.mini)

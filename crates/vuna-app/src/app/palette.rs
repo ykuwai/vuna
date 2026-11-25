@@ -362,7 +362,11 @@ impl App {
             Action::Playlist(id) => self.show_page(Page::Playlist(id)),
             Action::Folder(dir) => self.show_page(Page::Folder(dir)),
             Action::Device(id) => self.open_device(id.as_str()),
-            Action::Video(path) => self.open_in_new_tab(&path),
+            Action::Video(path) => {
+                if !self.open_on_play_page(&path, vec![path.clone()], "") {
+                    self.open_in_new_tab(&path);
+                }
+            }
         }
     }
 

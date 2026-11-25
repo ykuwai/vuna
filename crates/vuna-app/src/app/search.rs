@@ -381,6 +381,10 @@ impl App {
         self.remember_search(&typed);
         let suggested = suggested_videos(&self.search.suggest_paths.locked());
         self.leave_search();
+        // A video goes where a click on its card would: the suggestions are its list there too.
+        if self.open_on_play_page(&path, suggested.clone(), typed.trim()) {
+            return;
+        }
         self.open_in_new_tab(&path);
         // A photo (the viewer) or a song (the music player), found by its memo or a tag, has no
         // tab whose list the suggestions could be.
