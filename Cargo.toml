@@ -51,6 +51,8 @@ dbg_macro = "warn"
 # dragged (D-113). See third_party/i-slint-backend-winit/VUNA_PATCH.md.
 [patch.crates-io]
 i-slint-backend-winit = { path = "third_party/i-slint-backend-winit" }
+# winit without the private macOS functions of its window blur (App Store review): see its VUNA_PATCH.md.
+winit = { path = "third_party/winit" }
 
 # The debug build was 55 GB in target/: most of it is debug info (and the incremental cache that
 # grows with it). Line tables keep backtraces readable; the dependencies get none.
