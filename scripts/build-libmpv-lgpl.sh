@@ -2,7 +2,9 @@
 # Builds an LGPL libmpv for macOS into vendor/mpv-lgpl/: FFmpeg without --enable-gpl and
 # --enable-nonfree, then mpv with -Dgpl=false and its GPL-only parts turned off. vuna links it
 # instead of Homebrew's GPL build (crates/vuna-player/build.rs), and `cargo xtask dist` copies it
-# into vuna.app and refuses a GPL build.
+# into vuna.app and refuses a GPL build. The same FFmpeg's `ffmpeg` and `ffprobe` programs go
+# into vuna.app's Helpers too: the editor runs them, so it works on a Mac without Homebrew (and
+# in the App Store's sandbox, which runs nothing from outside the app).
 #
 # The source archives are pinned by SHA-256 and kept in vendor/archives/: they are the source
 # that must be offered with a release (LGPL 2.1, section 6). The other libraries mpv uses come
@@ -85,7 +87,7 @@ echo "== FFmpeg $FFMPEG_VERSION (LGPL)"
     ./configure \
         --prefix="$PREFIX" \
         --enable-shared --disable-static \
-        --disable-programs --disable-doc \
+        --disable-ffplay --disable-doc \
         --disable-autodetect \
         --enable-videotoolbox --enable-audiotoolbox \
         --enable-zlib --enable-bzlib \
@@ -145,6 +147,11 @@ fi
 grep -aq -- '-Dgpl=false' "$LIB" || { echo "libmpv was not configured with -Dgpl=false" >&2; exit 1; }
 grep -aq 'LGPL version 2.1 or later' "$PREFIX"/lib/libavutil.*.dylib ||
     { echo "FFmpeg is not an LGPL build" >&2; exit 1; }
+# The programs the editor runs: built, and LGPL like the libraries.
+for program in ffmpeg ffprobe; do
+    "$PREFIX/bin/$program" -hide_banner -L | grep -q 'GNU Lesser General Public' ||
+        { echo "$program is missing or not an LGPL build" >&2; exit 1; }
+done
 otool -L "$LIB" | tail -n +2 | awk '{print "  " $1}'
 # What this build was made from, for the release's notices and source offer.
 {

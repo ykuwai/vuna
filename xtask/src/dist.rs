@@ -88,6 +88,8 @@ pub fn run() -> Result<()> {
 
 /// The Swift helper of Apple's speech recognition (crates/vuna-speech/build.rs).
 const SPEECH_HELPER: &str = "vuna-speech-helper";
+/// Where scripts/build-libmpv-lgpl.sh puts the LGPL libmpv and FFmpeg.
+const LGPL_DIR: &str = "vendor/mpv-lgpl";
 
 /// macOS: wraps the binary in `dist/vuna.app`: an Info.plist, the icon, libmpv and the libraries
 /// it needs copied inside (`dylibbundler`, from Homebrew), and an ad hoc signature (Apple silicon
@@ -123,6 +125,28 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
         println!(
             "  (no speech helper: swiftc did not build it; Apple's speech recognition is left out)"
         );
+    }
+    // The editor's ffmpeg and ffprobe: the LGPL FFmpeg's own programs, so editing works on a Mac
+    // without Homebrew and inside the App Store's sandbox. The editor looks in Helpers before
+    // anywhere else (vuna-videoedit's ffmpeg/locate.rs).
+    let tools = ffmpeg_tools(&root.join(LGPL_DIR));
+    if tools.is_empty() {
+        println!(
+            "  (no ffmpeg in vuna.app: run scripts/build-libmpv-lgpl.sh again to build it; the \
+             editor will look for one installed on the Mac)"
+        );
+    } else {
+        fs::create_dir_all(&helpers)?;
+        for (source, name) in &tools {
+            fs::copy(source, helpers.join(name))
+                .with_context(|| format!("copying {}", source.display()))?;
+        }
+        let copied: Vec<PathBuf> = tools.iter().map(|(_, n)| helpers.join(n)).collect();
+        licensing::check_files(
+            &copied.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+            "Build them with scripts/build-libmpv-lgpl.sh, then run `cargo xtask dist` again.",
+        )?;
+        write_ffmpeg_notice(root, &resources)?;
     }
     fs::write(
         contents.join("Info.plist"),
@@ -162,9 +186,13 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
     let _ = fs::remove_dir_all(&iconset);
 
     // libmpv and what it links, copied into Frameworks and pointed at from the binary.
-    let bundled = Command::new("dylibbundler")
-        .args(["-od", "-b", "-x"])
-        .arg(macos.join("vuna"))
+    let mut bundler = Command::new("dylibbundler");
+    bundler.args(["-od", "-b", "-x"]).arg(macos.join("vuna"));
+    // The programs in Helpers load the same FFmpeg libraries, from Frameworks too.
+    for (_, name) in &tools {
+        bundler.arg("-x").arg(helpers.join(name));
+    }
+    let bundled = bundler
         .arg("-d")
         .arg(&frameworks)
         .args(["-p", "@executable_path/../Frameworks/"])
@@ -184,12 +212,22 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
     // dylibbundler adds its rpath to a library once for every library it links, and dyld
     // refuses a library with the same LC_RPATH twice ("duplicate LC_RPATH"): keep one.
     dedupe_rpaths(&macos.join("vuna"))?;
+    for (_, name) in &tools {
+        dedupe_rpaths(&helpers.join(name))?;
+    }
     for entry in fs::read_dir(&frameworks)? {
         dedupe_rpaths(&entry?.path())?;
     }
     // Everything inside is signed, then the bundle. Ad hoc and without the hardened runtime: if
     // `--options runtime` is ever added, the microphone (vuna-record) also needs the
     // `com.apple.security.device.audio-input` entitlement.
+    for (_, name) in &tools {
+        util::run(
+            Command::new("codesign")
+                .args(["--force", "-s", "-"])
+                .arg(helpers.join(name)),
+        )?;
+    }
     for entry in fs::read_dir(&frameworks)? {
         let path = entry?.path();
         util::run(
@@ -240,6 +278,71 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
     let _ = fs::remove_dir_all(&staging);
     println!("  vuna.app, vuna-macOS.zip, vuna-macOS.dmg");
     Ok(())
+}
+
+/// The LGPL FFmpeg's `ffmpeg` and `ffprobe` (scripts/build-libmpv-lgpl.sh), as (source, name);
+/// none unless both are there.
+fn ffmpeg_tools(lgpl: &Path) -> Vec<(PathBuf, &'static str)> {
+    let tools: Vec<(PathBuf, &'static str)> = ["ffmpeg", "ffprobe"]
+        .into_iter()
+        .map(|name| (lgpl.join("bin").join(name), name))
+        .collect();
+    if tools.iter().all(|(p, _)| p.is_file()) {
+        tools
+    } else {
+        Vec::new()
+    }
+}
+
+/// What the LGPL asks of a copy of FFmpeg given away (section 6): its licence, what it was built
+/// from, and where its source is. Written into Resources/FFmpeg.
+fn write_ffmpeg_notice(root: &Path, resources: &Path) -> Result<()> {
+    let built_from =
+        fs::read_to_string(root.join(LGPL_DIR).join("BUILT-FROM.txt")).unwrap_or_default();
+    let dir = resources.join("FFmpeg");
+    fs::create_dir_all(&dir)?;
+    // The licence text, from the very archive FFmpeg was built from.
+    if let Some(version) = ffmpeg_version(&built_from) {
+        let archive = root
+            .join("vendor/archives")
+            .join(format!("ffmpeg-{version}.tar.xz"));
+        let text = Command::new("tar")
+            .arg("-xOf")
+            .arg(&archive)
+            .arg(format!("ffmpeg-{version}/COPYING.LGPLv2.1"))
+            .output()
+            .with_context(|| format!("reading the licence from {}", archive.display()))?;
+        if !text.status.success() || text.stdout.is_empty() {
+            bail!("no COPYING.LGPLv2.1 in {}", archive.display());
+        }
+        fs::write(dir.join("COPYING.LGPLv2.1"), text.stdout)?;
+    } else {
+        bail!("vendor/mpv-lgpl/BUILT-FROM.txt does not say which FFmpeg was built");
+    }
+    fs::write(dir.join("README.txt"), ffmpeg_readme(&built_from))?;
+    Ok(())
+}
+
+/// The FFmpeg version in BUILT-FROM.txt's `FFmpeg 9.0.2 (sha256 ...)` line.
+fn ffmpeg_version(built_from: &str) -> Option<&str> {
+    built_from
+        .lines()
+        .find_map(|l| l.strip_prefix("FFmpeg "))
+        .and_then(|rest| rest.split_whitespace().next())
+}
+
+fn ffmpeg_readme(built_from: &str) -> String {
+    format!(
+        "vuna comes with FFmpeg (https://ffmpeg.org): the libraries in Contents/Frameworks and the \
+         ffmpeg and ffprobe programs in Contents/Helpers.\n\
+         \n\
+         This FFmpeg is licensed under the GNU Lesser General Public License, version 2.1 or later \
+         (COPYING.LGPLv2.1 beside this file). It was configured without --enable-gpl and \
+         --enable-nonfree. The source it was built from is the unchanged release archive from \
+         ffmpeg.org named below; a copy is available from the makers of vuna on request.\n\
+         \n\
+         {built_from}"
+    )
 }
 
 /// Fails when a file in `dirs` links a private macOS function (`nm -u`).
@@ -558,6 +661,27 @@ mod tests {
         assert_eq!(target_dir(root, Some("".into())), Path::new("/r/target"));
         assert_eq!(target_dir(root, Some("out".into())), Path::new("/r/out"));
         assert_eq!(target_dir(root, Some("/abs".into())), Path::new("/abs"));
+    }
+
+    #[test]
+    fn the_ffmpeg_version_is_read_from_what_the_build_was_made_from() {
+        let built = "FFmpeg 9.0.2 (sha256 8c38)\nmpv 0.42.0 (sha256 bcfe)\n";
+        assert_eq!(ffmpeg_version(built), Some("9.0.2"));
+        assert_eq!(ffmpeg_version("mpv 0.42.0\n"), None);
+        assert!(ffmpeg_readme(built).contains("FFmpeg 9.0.2"));
+    }
+
+    #[test]
+    fn ffmpeg_tools_come_only_as_a_pair() {
+        let dir = scratch("tools");
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("ffmpeg"), b"").unwrap();
+        assert!(ffmpeg_tools(&dir).is_empty(), "ffprobe is missing");
+        fs::write(bin.join("ffprobe"), b"").unwrap();
+        let names: Vec<_> = ffmpeg_tools(&dir).into_iter().map(|(_, n)| n).collect();
+        assert_eq!(names, ["ffmpeg", "ffprobe"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

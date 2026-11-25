@@ -1328,3 +1328,57 @@ fn a_typed_name_in_another_folder_is_numbered_when_taken() {
         .collect();
     assert!(beside.is_empty(), "{beside:?}");
 }
+
+/// vuna.app's own ffmpeg is an LGPL build without libx264: an exact export is made with
+/// Apple's encoder there, from a source that encoder made too.
+#[cfg(target_os = "macos")]
+#[test]
+fn exact_without_libx264_uses_apples_encoder() {
+    let Some(mut ff) = tools_with(&["aac"]) else {
+        return;
+    };
+    if !ff.caps.h264_videotoolbox {
+        vuna_core::tools_missing("no h264_videotoolbox encoder");
+        return;
+    }
+    ff.caps.libx264 = false;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("vt.mp4");
+    ffmpeg(
+        &ff,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=640x360:r=30:d=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=440:d=10",
+            "-c:v",
+            "h264_videotoolbox",
+            "-b:v",
+            "2M",
+            "-g",
+            "60",
+            "-c:a",
+            "aac",
+            "-shortest",
+            s(&src),
+        ],
+    );
+    let out = tempfile::tempdir().unwrap();
+    let case = export_with(
+        &ff,
+        &src,
+        out.path(),
+        &[(1.0, 3.0), (5.0, 7.0)],
+        Precision::Exact,
+        &[],
+        |_| {},
+    );
+    let v = video_of(&case.index);
+    assert_eq!(case.index.streams[v].codec, "h264");
+    let got = span(&case.index, v);
+    assert!((got - 4.0).abs() < 0.1, "{got} s instead of about 4");
+}

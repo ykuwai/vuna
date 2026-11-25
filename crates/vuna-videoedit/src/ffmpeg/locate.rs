@@ -106,6 +106,8 @@ pub(super) fn locate_with(
             candidates.push((conf.to_path_buf(), dir.join(FFPROBE)));
         }
     }
+    // The one the user chose is taken as it is, whatever it can do.
+    let chosen = candidates.len();
     if let Some(dir) = exe_dir {
         candidates.push((dir.join(FFMPEG), dir.join(FFPROBE)));
         if cfg!(target_os = "macos") {
@@ -128,18 +130,26 @@ pub(super) fn locate_with(
         candidates.push((dir.join(FFMPEG), dir.join(FFPROBE)));
     }
 
+    // vuna.app's own ffmpeg (Helpers) is an LGPL build without libx264, so smart cuts and joins
+    // that make the picture again cannot use it: one with libx264 found anywhere else is taken
+    // before it, and it is the one used only when there is no such one.
     let mut first_problem: Option<ExportError> = None;
-    for (ffmpeg, ffprobe) in candidates {
+    let mut without_x264: Option<Ffmpeg> = None;
+    for (i, (ffmpeg, ffprobe)) in candidates.into_iter().enumerate() {
         if !ffmpeg.is_file() || !ffprobe.is_file() {
             continue;
         }
         match check(&ffmpeg, &ffprobe) {
             Ok(caps) => {
-                return Ok(Ffmpeg {
+                let found = Ffmpeg {
                     ffmpeg,
                     ffprobe,
                     caps,
-                });
+                };
+                if i < chosen || found.caps.libx264 {
+                    return Ok(found);
+                }
+                without_x264.get_or_insert(found);
             }
             Err(missing) => {
                 first_problem.get_or_insert(ExportError::ToolTooOld {
@@ -148,6 +158,9 @@ pub(super) fn locate_with(
                 });
             }
         }
+    }
+    if let Some(found) = without_x264 {
+        return Ok(found);
     }
     Err(first_problem.unwrap_or(ExportError::ToolMissing))
 }
@@ -333,6 +346,57 @@ mod tests {
         let old = "noise AVOptions:\n  -amount <string>\n  -dropamount <int>\n";
         assert!(lists_option(new, "-drop"));
         assert!(!lists_option(old, "-drop"));
+    }
+
+    /// A folder with a stand-in ffmpeg and ffprobe that answer the checks, with libx264 or not.
+    #[cfg(unix)]
+    fn fake_tools(dir: &Path, x264: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir).unwrap();
+        let encoders = if x264 {
+            " V....D libx264  H.264\n A....D aac  AAC"
+        } else {
+            " V....D h264_videotoolbox  H.264\n A....D aac  AAC"
+        };
+        let ffmpeg = format!(
+            "#!/bin/sh\ncase \"$*\" in\n\
+             *bsf=noise*) printf '  -drop <string>\\n' ;;\n\
+             *bsf=setts*) printf 'setts\\n' ;;\n\
+             *-encoders*) printf '{encoders}\\n' ;;\n\
+             *filter=amix*) printf '   normalize <boolean>\\n' ;;\n\
+             *filter=adelay*) printf '   all <boolean>\\n' ;;\n\
+             *) printf 'ffmpeg version 9.0.2\\n' ;;\n\
+             esac\n"
+        );
+        for (name, body) in [
+            (FFMPEG, ffmpeg.as_str()),
+            (FFPROBE, "#!/bin/sh\necho ffprobe\n"),
+        ] {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ffmpeg_with_libx264_is_taken_before_the_apps_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let own = tmp.path().join("own");
+        let installed = tmp.path().join("installed");
+        fake_tools(&own, false);
+        fake_tools(&installed, true);
+        // The app's own comes first in the order looked in, but has no libx264.
+        let found = locate_with(None, Some(&own), Some(installed.as_os_str()), &[]).unwrap();
+        assert_eq!(found.ffmpeg, installed.join(FFMPEG));
+        assert!(found.caps.libx264);
+        // Without another, the app's own is used.
+        let found = locate_with(None, Some(&own), None, &[]).unwrap();
+        assert_eq!(found.ffmpeg, own.join(FFMPEG));
+        assert!(found.caps.h264_videotoolbox && !found.caps.libx264);
+        // The one the user chose in the settings is used as it is.
+        let found = locate_with(Some(&own), None, Some(installed.as_os_str()), &[]).unwrap();
+        assert_eq!(found.ffmpeg, own.join(FFMPEG));
     }
 
     #[test]
