@@ -16,10 +16,8 @@ path = "src/main.rs"
 default = ["edit", "speech-whisper"]
 # Photo and video editing (D-110). Without it the editing crates are not built and the app's
 # entry points to them are stubs that do nothing; the editors' windows (Slint) are still part of
-# the interface. The `cfg`s on it live mostly in `edit_host.rs` and `edit_entry.rs`.
+# the interface. The `cfg`s on it live mostly in `edit_host.rs`.
 edit = ["dep:vuna-edit", "dep:vuna-videoedit", "dep:vuna-record", "dep:vuna-text"]
-# The official download build: editing starts locked and opens with a signed licence key.
-official-build = ["vuna-core/official-build"]
 # Development and tests only: with `VUNA_CAST_FAKE` set, the device list shows one pretend Cast
 # device on loopback and nothing is asked of the network. Not in any release build.
 cast-fake = ["vuna-cast/fake"]

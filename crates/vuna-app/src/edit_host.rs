@@ -1,16 +1,9 @@
 //! The seam between the viewer and the editing code (D-110). Everything the app knows about
-//! `vuna-edit` and about which features are switched on goes through here; the viewer never
-//! imports `vuna-edit`.
-//!
-//! The process has one [`Entitlements`]. A source build starts with everything on. The official
-//! download build (cargo feature `official-build`) starts locked and opens through
-//! [`apply_license`] once there is a licence screen. Without the cargo feature `edit` nothing
-//! here is available, whatever the entitlements say.
+//! `vuna-edit` goes through here; the viewer never imports `vuna-edit`. Every editor is there
+//! when the cargo feature `edit` is on (the default), and none is without it.
 
 use crate::AppWindow;
 use slint::ComponentHandle;
-use std::sync::{OnceLock, RwLock};
-use vuna_core::features::{Entitlements, Feature};
 
 #[cfg(feature = "edit")]
 pub use vuna_edit::EditSession;
@@ -144,14 +137,17 @@ impl crate::app::App {
     }
 }
 
-/// Whether the photo editor can be opened: its crop tools and saving a copy are allowed.
+/// Whether the editing code is built in (the cargo feature `edit`).
+pub const EDIT_BUILT: bool = cfg!(feature = "edit");
+
+/// Whether the photo editor can be opened.
 pub fn photo_edit_available() -> bool {
-    edit_available(Feature::ImageCrop) && edit_available(Feature::ImageSaveCopy)
+    EDIT_BUILT
 }
 
 /// Whether a photo can be saved at another size or in another format.
 pub fn photo_export_available() -> bool {
-    edit_available(Feature::ImageExport)
+    EDIT_BUILT
 }
 
 /// What the editor's keys and buttons ask for (the same in a build without the editor, where they
@@ -340,173 +336,51 @@ impl crate::app::App {
     }
 }
 
-fn state() -> &'static RwLock<Entitlements> {
-    static STATE: OnceLock<RwLock<Entitlements>> = OnceLock::new();
-    STATE.get_or_init(|| RwLock::new(initial_entitlements()))
-}
-
-#[cfg(not(feature = "official-build"))]
-fn initial_entitlements() -> Entitlements {
-    Entitlements::unlocked()
-}
-
-// TODO(owner): load the saved licence key at startup once the licence screen exists.
-#[cfg(feature = "official-build")]
-fn initial_entitlements() -> Entitlements {
-    Entitlements::locked()
-}
-
-/// Whether `feature` can be used now: the editing code is built in and the entitlements allow
-/// it.
-pub fn edit_available(feature: Feature) -> bool {
-    cfg!(feature = "edit")
-        && state()
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_enabled(feature)
-}
-
-#[cfg(all(test, feature = "edit"))]
-pub(crate) fn entitlements() -> Entitlements {
-    state().read().unwrap().clone()
-}
-
-/// Replaces the process wide entitlements (a licence was entered or removed). Windows already
-/// open keep the old value until [`sync_features`] runs for them.
-#[allow(dead_code)]
-pub fn set_entitlements(entitlements: Entitlements) {
-    *state()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = entitlements;
-}
-
-/// Hands the current state to a window's `Features` global. Called when a window is built, and
-/// again for every open window when [`set_entitlements`] changes something.
+/// Hands what this build has to a window's `Features` global. Called when a window is built.
 pub fn sync_features(ui: &AppWindow) {
     let features = ui.global::<crate::Features>();
     features.set_video_edit(video_edit_available());
     features.set_video_join(video_join_available());
     features.set_photo_edit(photo_edit_available());
-    features.set_photo_adjust(photo_edit_available() && edit_available(Feature::ImageAdjust));
-    features
-        .set_photo_replace(photo_edit_available() && edit_available(Feature::ImageReplaceOriginal));
+    features.set_photo_adjust(photo_edit_available());
+    features.set_photo_replace(photo_edit_available());
     features.set_photo_export(photo_export_available());
 }
 
-/// Whether the video editor can be opened: cutting and exporting are both allowed.
+/// Whether the video editor can be opened.
 pub fn video_edit_available() -> bool {
-    edit_available(Feature::VideoTrim) && edit_available(Feature::VideoExport)
+    EDIT_BUILT
 }
 
 /// Whether the videos picked on a page can be joined into one.
 pub fn video_join_available() -> bool {
-    edit_available(Feature::VideoJoin)
-}
-
-/// Checks a licence key against the official public key and, if it is valid for this build's
-/// date, opens what it lists. The build date comes from `VUNA_BUILD_DATE` (`YYYY-MM-DD`) set by
-/// the release script; without it the licence cannot be matched to a build and nothing opens.
-#[cfg(feature = "official-build")]
-#[allow(dead_code)]
-pub fn apply_license(token: &[u8]) -> Result<(), vuna_core::features::LicenseError> {
-    use vuna_core::features::{Date, OFFICIAL_PUBLIC_KEY, verify};
-    let license = verify(token, &OFFICIAL_PUBLIC_KEY)?;
-    let entitlements = match option_env!("VUNA_BUILD_DATE").map(str::parse::<Date>) {
-        Some(Ok(date)) => Entitlements::from_license(&license, date),
-        _ => Entitlements::locked(),
-    };
-    set_entitlements(entitlements);
-    Ok(())
-}
-
-#[cfg(test)]
-pub(crate) mod test_lock {
-    /// The entitlements are process wide, so the tests that read or change them take turns.
-    pub static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    EDIT_BUILT
 }
 
 #[cfg(test)]
 mod tests {
-    use super::test_lock::LOCK;
     use super::*;
 
     #[test]
-    fn a_source_build_has_everything() {
-        let _turn = LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // The default policy: the one place that must stay "all on" outside the official build.
-        #[cfg(not(feature = "official-build"))]
-        assert!(
-            Feature::ALL
-                .iter()
-                .all(|&f| edit_available(f) == cfg!(feature = "edit"))
-        );
+    fn every_editor_follows_the_build() {
+        assert_eq!(video_edit_available(), cfg!(feature = "edit"));
+        assert_eq!(video_join_available(), cfg!(feature = "edit"));
+        assert_eq!(photo_edit_available(), cfg!(feature = "edit"));
+        assert_eq!(photo_export_available(), cfg!(feature = "edit"));
     }
 
     #[test]
-    fn the_slint_global_follows_the_gate() {
-        let _turn = LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fn the_slint_global_follows_the_build() {
         i_slint_backend_testing::init_no_event_loop();
         let ui = AppWindow::new().unwrap();
         sync_features(&ui);
-        // The video editor's button follows its own two features.
-        assert_eq!(
-            ui.global::<crate::Features>().get_video_edit(),
-            video_edit_available()
-        );
-        // The photo editor's entries follow theirs.
         let f = ui.global::<crate::Features>();
-        assert_eq!(f.get_photo_edit(), photo_edit_available());
-        assert_eq!(f.get_photo_export(), photo_export_available());
-        assert_eq!(
-            f.get_photo_adjust(),
-            photo_edit_available() && edit_available(Feature::ImageAdjust)
-        );
-    }
-
-    #[test]
-    #[cfg(feature = "edit")]
-    fn the_video_editor_needs_cutting_and_exporting() {
-        let _turn = LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let before = entitlements();
-        set_entitlements(Entitlements::unlocked());
-        assert!(video_edit_available());
-        set_entitlements(Entitlements::locked());
-        assert!(!video_edit_available());
-        set_entitlements(before);
-    }
-
-    #[test]
-    #[cfg(feature = "edit")]
-    fn the_photo_editor_needs_cropping_and_saving_a_copy() {
-        let _turn = LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let before = entitlements();
-        set_entitlements(Entitlements::unlocked());
-        assert!(photo_edit_available() && photo_export_available());
-        set_entitlements(Entitlements::locked());
-        assert!(!photo_edit_available() && !photo_export_available());
-        set_entitlements(before);
-    }
-
-    #[test]
-    #[cfg(feature = "edit")]
-    fn the_gate_closes_and_opens() {
-        let _turn = LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let before = entitlements();
-        set_entitlements(Entitlements::locked());
-        assert!(Feature::ALL.iter().all(|&f| !edit_available(f)));
-        assert!(!edit_available(Feature::ImageCrop));
-        set_entitlements(Entitlements::unlocked());
-        assert!(edit_available(Feature::ImageCrop));
-        set_entitlements(before);
+        let built = cfg!(feature = "edit");
+        assert_eq!(f.get_video_edit(), built);
+        assert_eq!(f.get_video_join(), built);
+        assert_eq!(f.get_photo_edit(), built);
+        assert_eq!(f.get_photo_adjust(), built);
+        assert_eq!(f.get_photo_replace(), built);
+        assert_eq!(f.get_photo_export(), built);
     }
 }

@@ -1,6 +1,6 @@
-// Which optional features this build and licence allow (D-110). Rust sets it when a window is
-// built and again when the licence changes. Components that need to show or hide an editing
-// entry read this property and nothing else.
+// Which optional features this build has (D-110): all of them with the cargo feature `edit`,
+// none without it. Rust sets it when a window is built. Components that need to show or hide an
+// editing entry read this property and nothing else.
 
 export global Features {
     // Whether the video editor (cut and export, phase E4) can be used.

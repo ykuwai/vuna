@@ -53,8 +53,7 @@ product code is the Rust crate `crates/vuna-videoedit`, whose tests repeat the i
   whole video made again (or the whole video when the user asks for it).
 - **Owner decisions** (section 8): whether to bundle FFmpeg in the downloads and which build
   (an LGPL remux only build is enough for fast mode), whether the precise modes rely on
-  libx264 (GPL, patent licensed codec) or on the OS encoders, and whether video editing sits in
-  the paid tier.
+  libx264 (GPL, patent licensed codec) or on the OS encoders.
 
 ## 1. What vuna has today
 
@@ -260,8 +259,6 @@ Verified here [V]: everything marked so above, on synthetic clips. Needs real fi
    user supplied full FFmpeg for the precise modes.
 2. Encoders for the precise modes: libx264 (GPL, patent pool licensing to review) versus the OS
    encoders (VideoToolbox, Media Foundation; quality varies, licensing with the OS vendor).
-3. Video editing in the paid tier: the gate exists (`video.trim`, `video.export`), and a source
-   build has everything, as for photos.
 
 ## 9. After implementing (2026-10-03)
 

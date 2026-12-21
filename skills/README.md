@@ -10,7 +10,7 @@ description, as [skills.sh](https://skills.sh) and Claude Code read them).
 Install with the skills CLI (this repository):
 
 ```bash
-npx skills add <owner>/vuna --skill vuna
+npx skills add ykuwai/vuna --skill vuna
 ```
 
 or copy `skills/vuna` into `~/.claude/skills/`.
