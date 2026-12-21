@@ -159,7 +159,7 @@ jobs:
   # TEMPORARY: why audio_tracks hangs with the ffmpeg of ubuntu-26.04. Removed once found.
   ffmpeg-hang:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
@@ -172,7 +172,7 @@ jobs:
         run: |
           set +e
           cargo test -p vuna-videoedit --test audio_tracks -- a_mono_take_is_at_its_own_level_on_both_sides --nocapture --test-threads 1 > test.log 2>&1 &
-          for i in $(seq 1 18); do sleep 10; pgrep -f audio_tracks- >/dev/null || break; done
+          for i in $(seq 1 9); do sleep 10; pgrep -f audio_tracks- >/dev/null || break; done
           cat test.log
           echo "=== processes"
           ps -eo pid,ppid,etime,stat,wchan:32,args | grep -E "ffmpeg|audio_tracks" | grep -v grep
@@ -192,21 +192,29 @@ jobs:
           kill -9 $p
           ls -l /tmp/keep
           ffprobe -v error -show_entries stream=index,codec_type,r_frame_rate,nb_frames -of compact /tmp/keep/clip.mp4
-          run() {
-            local extra=("$@") out=() skip=0
-            for a in "${args[@]:1}"; do
-              case "$a" in
-                /tmp/.tmp*/clip.mp4) out+=(/tmp/keep/clip.mp4) ;;
-                /tmp/.tmp*/take.wav) out+=(/tmp/keep/take.wav) ;;
-                *vuna-tmp*) out+=(/tmp/keep/out.mp4) ;;
-                -f) out+=("${extra[@]}" -f) ;;
-                *) out+=("$a") ;;
-              esac
-            done
-            timeout 60 ffmpeg "${out[@]}" > /dev/null; echo "exit $? with: ${extra[*]}"
+          K=/tmp/keep
+          O0='[0:1]asplit=2[os0][os1];[os0]atrim=start=0:end=2,asetpts=PTS-0/TB,aresample=async=1:min_hard_comp=0.001:first_pts=0,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_len=96000,atrim=end_sample=96000[op0];[os1]atrim=start=4:end=6,asetpts=PTS-4/TB,aresample=async=1:min_hard_comp=0.001:first_pts=0,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_len=96000,atrim=end_sample=96000,adelay=delays=192000S:all=1[op1];'
+          C0='[1:a:0]asetpts=PTS-STARTPTS,atrim=start=0:end=2,asetpts=PTS-STARTPTS,pan=stereo|c0=c0|c1=c0,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_len=96000,atrim=end_sample=96000,adelay=delays=96000S:all=1[c0p0];'
+          B='anullsrc=r=48000:cl=stereo,atrim=end_sample=288000,aformat=sample_fmts=fltp[mixbase];'
+          M='[mixbase][op0][op1][c0p0]amix=inputs=4:duration=first:dropout_transition=0:normalize=0[mix];[mix]atrim=start_sample=0:end_sample=288000,asetpts=PTS-STARTPTS[aout]'
+          try() {
+            local name=$1; shift
+            timeout 60 ffmpeg -hide_banner -nostdin -loglevel error -nostats "$@" -f mp4 -y $K/out.mp4 > /dev/null
+            echo "RESULT $name exit $?"
           }
-          run -loglevel error
-          run -max_muxing_queue_size 100000
-          run -max_muxing_queue_size 100000 -muxing_queue_data_threshold 1000000000
+          V=(-map 0:0 -c:0 copy -map '[aout]' -c:1 aac)
+          try base -copyts -i $K/clip.mp4 -i $K/take.wav -filter_complex "$O0$C0$B$M" "${V[@]}"
+          try no-copyts -i $K/clip.mp4 -i $K/take.wav -filter_complex "$O0$C0$B$M" "${V[@]}"
+          try no-video -copyts -i $K/clip.mp4 -i $K/take.wav -filter_complex "$O0$C0$B$M" -map '[aout]' -c:a aac
+          try video-reencode -copyts -i $K/clip.mp4 -i $K/take.wav -filter_complex "$O0$C0$B$M" -map 0:0 -c:0 libx264 -map '[aout]' -c:1 aac
+          try one-thread -filter_complex_threads 1 -copyts -i $K/clip.mp4 -i $K/take.wav -filter_complex "$O0$C0$B$M" "${V[@]}"
+          # The second piece of the original from a second opening of the same file.
+          O2='[0:1]atrim=start=0:end=2,asetpts=PTS-0/TB,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_len=96000,atrim=end_sample=96000[op0];[2:1]atrim=start=4:end=6,asetpts=PTS-4/TB,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_len=96000,atrim=end_sample=96000,adelay=delays=192000S:all=1[op1];'
+          try second-input -copyts -i $K/clip.mp4 -i $K/take.wav -i $K/clip.mp4 -filter_complex "$O2$C0$B$M" "${V[@]}"
+          # The pieces of the original one after the other (concat) instead of delayed and mixed.
+          O3='[0:1]asplit=2[os0][os1];[os0]atrim=start=0:end=2,asetpts=PTS-0/TB,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_len=96000,atrim=end_sample=96000[p0];anullsrc=r=48000:cl=stereo,atrim=end_sample=96000,aformat=sample_fmts=fltp[gap];[os1]atrim=start=4:end=6,asetpts=PTS-4/TB,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_len=96000,atrim=end_sample=96000[p1];[p0][gap][p1]concat=n=3:v=0:a=1[orig];'
+          M3='[mixbase][orig][c0p0]amix=inputs=3:duration=first:dropout_transition=0:normalize=0[mix];[mix]atrim=start_sample=0:end_sample=288000,asetpts=PTS-STARTPTS[aout]'
+          try concat -copyts -i $K/clip.mp4 -i $K/take.wav -filter_complex "$O3$C0$B$M3" "${V[@]}"
+          try only-orig-split -copyts -i $K/clip.mp4 -filter_complex "${O0}anullsrc=r=48000:cl=stereo,atrim=end_sample=288000,aformat=sample_fmts=fltp[mixbase];[mixbase][op0][op1]amix=inputs=3:duration=first:dropout_transition=0:normalize=0[aout]" "${V[@]}"
           pkill -9 -f audio_tracks-; pkill -x ffmpeg
           exit 0
