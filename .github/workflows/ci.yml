@@ -155,3 +155,34 @@ jobs:
           retention-days: 1
           path: dist/vuna-macOS.zip
           archive: false
+
+  # TEMPORARY: why audio_tracks hangs with the ffmpeg of ubuntu-26.04. Removed once found.
+  ffmpeg-hang:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg && ffmpeg -version | head -3
+      - run: cargo test -p vuna-videoedit --test audio_tracks --no-run
+      - name: Run and look at what hangs
+        run: |
+          set +e
+          cargo test -p vuna-videoedit --test audio_tracks -- a_mono_take_is_at_its_own_level_on_both_sides --nocapture --test-threads 1 > test.log 2>&1 &
+          for i in $(seq 1 18); do sleep 10; pgrep -f audio_tracks- >/dev/null || break; done
+          cat test.log
+          echo "=== processes"
+          ps -eo pid,ppid,etime,stat,wchan:32,args | grep -E "ffmpeg|audio_tracks" | grep -v grep
+          for p in $(pgrep -x ffmpeg); do
+            echo "=== ffmpeg $p"
+            tr '\0' ' ' < /proc/$p/cmdline; echo
+            ls -l /proc/$p/fd
+            cat /proc/$p/wchan; echo
+            sudo cat /proc/$p/stack
+            for t in /proc/$p/task/*; do echo "$t $(cat $t/comm) $(cat $t/wchan) $(cat $t/stat | cut -d' ' -f3)"; done
+          done
+          pkill -f audio_tracks-; pkill -x ffmpeg
+          exit 0
