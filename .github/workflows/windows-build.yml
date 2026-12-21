@@ -13,6 +13,9 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    # A hung step (a test whose ffmpeg never ends) stops here instead of at GitHub's six hours.
+    # The slowest job, Windows, takes about 80 minutes.
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
