@@ -1,5 +1,8 @@
 <h1 align="center">
-  <img src="assets/logo/vuna-logo.svg" alt="vuna" width="360">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/vuna-logo-dark.png">
+    <img src="assets/logo/vuna-logo-light.png" alt="vuna" width="360">
+  </picture>
 </h1>
 
 <p align="center">
