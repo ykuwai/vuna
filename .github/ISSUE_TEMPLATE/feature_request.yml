@@ -1,0 +1,16 @@
+name: Feature idea
+description: Suggest something vuna could do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: situation
+    attributes:
+      label: The situation
+      description: What you were trying to do, and what got in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How vuna could help. Screenshots of other apps are welcome.

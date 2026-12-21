@@ -1,0 +1,35 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a folder with ...
+        2. Press ...
+  - type: input
+    id: os
+    attributes:
+      label: OS and version
+      placeholder: Windows 11 24H2, macOS 26.1, Ubuntu 24.04 ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: vuna version or commit
+  - type: textarea
+    id: media
+    attributes:
+      label: The file, if it is about playback or editing
+      description: Its format, or the output of `ffprobe <file>`. Please do not attach private videos or photos.
+      render: text

@@ -15,7 +15,7 @@
 
 ## 💡 Why vuna
 
-Most desktop players still hide things in menus and toolbars. Video sites got the small things right: hover previews, chapters, resume, a next-video list. vuna brings them to the files on your own disk, plays almost any format, and adds a simple video editor. It runs on Windows, macOS and Linux.
+Most desktop players still hide things in menus and toolbars. Video sites got the small things right, such as hover previews, chapters, resume and a next-video list. vuna brings them to the files on your own disk, plays almost any format, and adds a simple video editor. It runs on Windows, macOS and Linux.
 
 There is no AI inside the app. An AI assistant such as Claude Code can drive it from the outside over MCP.
 
@@ -24,11 +24,11 @@ There is no AI inside the app. An AI assistant such as Claude Code can drive it 
 ### Watch
 
 - YouTube's keys and layout, with a frame preview on the seek bar.
-- A click on a video, a song or a photo opens its play page: the player, what the file is, your memo and tags, its chapters or lyrics, and what plays next. Back returns to the grid and pauses it; coming back plays on.
+- A click on a video, a song or a photo opens its play page with the player, what the file is, your memo and tags, its chapters or lyrics, and what plays next. Back returns to the grid and pauses it; coming back plays on.
 - `I` keeps it playing in a small player in the corner while you browse.
 - Chapters from the file, your own, or found from scene changes. Favorite scenes get a bookmark.
 - Subtitles, audio tracks, speed, frame stepping, and repeat between two points.
-- "Make subtitles" writes subtitles from what is said in a video, on your computer: Apple's on-device speech recognition on macOS, or [whisper.cpp](https://github.com/ggml-org/whisper.cpp) with a model you choose to download (kept in vuna's data folder, `speech-models`). The sound is never sent anywhere. Needs ffmpeg.
+- "Make subtitles" writes subtitles from what is said in a video, on your computer, with Apple's on-device speech recognition on macOS or [whisper.cpp](https://github.com/ggml-org/whisper.cpp) with a model you choose to download (kept in vuna's data folder, `speech-models`). The sound is never sent anywhere. Needs ffmpeg.
 - Resume where you stopped, and autoplay through the folder or playlist.
 - Picture in picture, and the media keys and system media controls.
 
@@ -52,7 +52,7 @@ There is no AI inside the app. An AI assistant such as Claude Code can drive it 
 - Adjust the volume, add music, record your voice, and clean up noise and loud peaks.
 - Export always writes a new file. A simple cut keeps the original quality and is quick.
 - Join several videos into one.
-- Photos: crop, rotate, straighten, and adjust light and colour.
+- Crop, rotate and straighten photos, and adjust their light and colour.
 
 Editing videos needs [ffmpeg](https://ffmpeg.org/) 5.1 or later; vuna shows how to install it.
 
@@ -61,7 +61,7 @@ Editing videos needs [ffmpeg](https://ffmpeg.org/) 5.1 or later; vuna shows how 
 - Favorites, chapters and resume positions survive moving or renaming a file.
 - A memo per file (lines that start with a time become chapters) and tags, with a page for each tag.
 - Find duplicate videos and photos, with a suggestion of which copy to keep.
-- Nothing is deleted for good: removed files go to the trash, with undo.
+- Nothing is deleted for good. Removed files go to the trash, with undo.
 - Every shortcut can be changed. Light and dark themes, accent colours, English and Japanese.
 
 <p align="center">
@@ -98,7 +98,7 @@ The player uses YouTube's keys. On macOS, `Ctrl` is `Cmd`.
 
 vuna has a built-in MCP server. It listens only on `127.0.0.1`, needs a token, and can be turned off in Settings. No tool deletes or moves a file.
 
-An assistant can control playback, search the library and the music, open the play page, keep memos and tags, add bookmarks, make subtitles from speech and edit videos. For example: "play from 12:34", "open the newest video in my travel folder", "make Japanese subtitles for this video", or "cut 3:10 to 3:40 out of this video and export it".
+An assistant can control playback, search the library and the music, open the play page, keep memos and tags, add bookmarks, make subtitles from speech and edit videos. For example "play from 12:34", "open the newest video in my travel folder", "make Japanese subtitles for this video", or "cut 3:10 to 3:40 out of this video and export it".
 
 ```bash
 claude mcp add vuna -- /path/to/vuna mcp
@@ -106,9 +106,32 @@ claude mcp add vuna -- /path/to/vuna mcp
 
 For other clients, use the command `/path/to/vuna` with the argument `mcp`. Settings shows both with your real path. The [`skills/vuna`](skills/vuna/SKILL.md) skill teaches an assistant to use the tools well.
 
+## 📦 Install
+
+There are no ready-made downloads yet. Until the first release, build vuna from source.
+
+You need the Rust toolchain from [rustup](https://rustup.rs) (the version in `rust-toolchain.toml` is installed for you) and libmpv.
+
+- **Windows** `cargo xtask fetch-libmpv` downloads libmpv into `vendor/`.
+- **macOS** `brew install mpv` is enough to run it. `cargo xtask dist` needs the LGPL libmpv that `scripts/build-libmpv-lgpl.sh` builds ([docs/libmpv.md](docs/libmpv.md)).
+- **Linux** Install `libmpv-dev` and `libasound2-dev` (Debian and Ubuntu), or the same libraries from your distribution.
+
+Then build and run it.
+
+```bash
+cargo xtask doctor   # checks what is missing
+cargo xtask dist     # builds a release into dist/
+```
+
+On Linux, `cargo xtask install-desktop` adds vuna to the app menu. Building the UI takes a lot of memory, about 10 GB.
+
 ## 🌐 Languages
 
 English and Japanese. To add a language, start with `cargo xtask i18n add <code>` and see [docs/translating.md](docs/translating.md).
+
+## 🤝 Contributing
+
+Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems privately, as [SECURITY.md](SECURITY.md) explains.
 
 ## 📄 License
 
