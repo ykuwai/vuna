@@ -184,5 +184,29 @@ jobs:
             sudo cat /proc/$p/stack
             for t in /proc/$p/task/*; do echo "$t $(cat $t/comm) $(cat $t/wchan) $(cat $t/stat | cut -d' ' -f3)"; done
           done
-          pkill -f audio_tracks-; pkill -x ffmpeg
+          p=$(pgrep -x ffmpeg | head -1)
+          mapfile -d '' args < /proc/$p/cmdline
+          pkill -STOP -f audio_tracks-
+          mkdir -p /tmp/keep
+          for a in "${args[@]}"; do case "$a" in /tmp/.tmp*/*.mp4|/tmp/.tmp*/*.wav) [ -f "$a" ] && cp "$a" /tmp/keep/ ;; esac; done
+          kill -9 $p
+          ls -l /tmp/keep
+          ffprobe -v error -show_entries stream=index,codec_type,r_frame_rate,nb_frames -of compact /tmp/keep/clip.mp4
+          run() {
+            local extra=("$@") out=() skip=0
+            for a in "${args[@]:1}"; do
+              case "$a" in
+                /tmp/.tmp*/clip.mp4) out+=(/tmp/keep/clip.mp4) ;;
+                /tmp/.tmp*/take.wav) out+=(/tmp/keep/take.wav) ;;
+                *vuna-tmp*) out+=(/tmp/keep/out.mp4) ;;
+                -f) out+=("${extra[@]}" -f) ;;
+                *) out+=("$a") ;;
+              esac
+            done
+            timeout 60 ffmpeg "${out[@]}" > /dev/null; echo "exit $? with: ${extra[*]}"
+          }
+          run -loglevel error
+          run -max_muxing_queue_size 100000
+          run -max_muxing_queue_size 100000 -muxing_queue_data_threshold 1000000000
+          pkill -9 -f audio_tracks-; pkill -x ffmpeg
           exit 0
