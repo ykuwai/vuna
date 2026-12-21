@@ -16,9 +16,9 @@ use sha2::{Digest, Sha256};
 use crate::util::{self, TargetOs};
 
 /// The zhongfly/mpv-winbuild release the Windows packages come from. Its tag points at commit
-/// e8cb0989ed499533d21af1c27806460499648438 of that repository, whose workflow names the source
+/// 59f99c04441b1fc458a7ef37ecd8982abf02716c of that repository, whose workflow names the source
 /// of every library in the package (for the LGPL source offer).
-const WINDOWS_RELEASE: &str = "2026-12-21-af4a2cd749";
+const WINDOWS_RELEASE: &str = "2026-12-20-ec87451370";
 
 /// One pinned Windows package.
 struct Package {
@@ -30,20 +30,20 @@ struct Package {
 
 /// The LGPL `mpv-dev-lgpl-<arch>` packages of [`WINDOWS_RELEASE`]. To move to a newer build,
 /// take the names, sizes and digests from that release's assets (all three change together).
-/// Upstream sometimes rebuilds a release and replaces its assets under the same names, so a
-/// size or digest mismatch on a fresh download means the pin needs the new values.
+/// Upstream sometimes rebuilds the day's release and replaces its assets under the same names,
+/// so pin a release at least a day old.
 const WINDOWS_PACKAGES: [Package; 2] = [
     Package {
         arch: "x86_64",
-        name: "mpv-dev-lgpl-x86_64-20261221-git-af4a2cd749.7z",
-        size: 29_803_505,
-        sha256: "32f644986efc0fe61088b572259d8897933c437a3825d08a1530687bd497e58a",
+        name: "mpv-dev-lgpl-x86_64-20261220-git-ec87451370.7z",
+        size: 29_750_106,
+        sha256: "6b21e1873a82c0957cb10b94226cf5854122330ade171d3bffc82da6ec5688f8",
     },
     Package {
         arch: "aarch64",
-        name: "mpv-dev-lgpl-aarch64-20261221-git-af4a2cd749.7z",
-        size: 25_116_666,
-        sha256: "4bc22ae56ce7b2ac934a0d9323649c0b359a90480d173707194e5d8fde687c98",
+        name: "mpv-dev-lgpl-aarch64-20261220-git-ec87451370.7z",
+        size: 25_069_304,
+        sha256: "f1939e1d76bda55d5eb1b66166f2f022c7fd8a9fc6af590ca187dd4215b1150e",
     },
 ];
 
