@@ -1,11 +1,17 @@
 name: ci
 
-# Run by hand (Actions → ci → Run workflow). Day-to-day development and checks happen locally
-# on Linux; this builds the Windows/macOS/Linux packages when they are needed.
+# Runs on every pull request and every push to main, and by hand (Actions → ci → Run workflow).
+# The repository is public, so the standard runners of all three systems cost nothing. Changes
+# that touch only Markdown or docs/ do not start it.
 on:
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
-# A newer push to the same branch cancels the older run (macOS minutes are expensive).
+# A newer push to the same branch or pull request cancels the older run.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
