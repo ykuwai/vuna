@@ -80,6 +80,13 @@ jobs:
       - name: libmpv (macOS)
         if: runner.os == 'macOS' && steps.libmpv-cache.outputs.cache-hit != 'true'
         run: scripts/build-libmpv-lgpl.sh
+      # zhongfly/mpv-winbuild publishes a build a day and prunes the old ones, so the pinned
+      # packages are kept here once downloaded (their size and SHA-256 are still checked).
+      - uses: actions/cache@v4
+        if: runner.os == 'Windows'
+        with:
+          path: vendor/archives
+          key: libmpv-windows-${{ runner.arch }}-${{ hashFiles('xtask/src/libmpv.rs') }}
       - name: libmpv (Windows)
         if: runner.os == 'Windows'
         run: cargo xtask fetch-libmpv

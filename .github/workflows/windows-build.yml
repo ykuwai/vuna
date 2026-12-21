@@ -32,6 +32,12 @@ jobs:
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup toolchain install && rustc --version
       - uses: Swatinem/rust-cache@v2
+      # zhongfly/mpv-winbuild publishes a build a day and prunes the old ones, so the pinned
+      # packages are kept here once downloaded (their size and SHA-256 are still checked).
+      - uses: actions/cache@v4
+        with:
+          path: vendor/archives
+          key: libmpv-windows-${{ runner.arch }}-${{ hashFiles('xtask/src/libmpv.rs') }}
       - name: libmpv
         run: cargo xtask fetch-libmpv
       - name: Package (cargo xtask dist)

@@ -16,9 +16,9 @@ use sha2::{Digest, Sha256};
 use crate::util::{self, TargetOs};
 
 /// The zhongfly/mpv-winbuild release the Windows packages come from. Its tag points at commit
-/// 04c304f7837065215ccf4c45a206da35062054e1 of that repository, whose workflow names the source
+/// e8cb0989ed499533d21af1c27806460499648438 of that repository, whose workflow names the source
 /// of every library in the package (for the LGPL source offer).
-const WINDOWS_RELEASE: &str = "2026-11-17-f92afa75cd";
+const WINDOWS_RELEASE: &str = "2026-12-21-af4a2cd749";
 
 /// One pinned Windows package.
 struct Package {
@@ -33,15 +33,15 @@ struct Package {
 const WINDOWS_PACKAGES: [Package; 2] = [
     Package {
         arch: "x86_64",
-        name: "mpv-dev-lgpl-x86_64-20261117-git-f92afa75cd.7z",
-        size: 29_307_811,
-        sha256: "6491cac9ac421ead7bb2ba72a218c9befd53a2a1166e0bab30be0a19947a5f53",
+        name: "mpv-dev-lgpl-x86_64-20261221-git-af4a2cd749.7z",
+        size: 29_776_923,
+        sha256: "49fd21e4abf58b61a0616e2a5b00ee894f380a694bdbcf25c087d6e4ebb04e3d",
     },
     Package {
         arch: "aarch64",
-        name: "mpv-dev-lgpl-aarch64-20261117-git-f92afa75cd.7z",
-        size: 24_523_595,
-        sha256: "6643cc27d1959cdd2393f1dc8ba45ee83fdba8f8fceb63e90d8f532b7a084c08",
+        name: "mpv-dev-lgpl-aarch64-20261221-git-af4a2cd749.7z",
+        size: 25_100_272,
+        sha256: "332616d16e5b6dd7945891ad2cc2faa5f6ce23e323ea3957b80b4b32015a41e9",
     },
 ];
 
