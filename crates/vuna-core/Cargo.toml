@@ -7,18 +7,10 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
-[features]
-# The official download build: the capability gate starts locked and opens with a signed licence
-# key (D-110). Off by default; source builds have every feature.
-official-build = []
-
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-# Ed25519 for offline licence keys (MIT, pure Rust, no dependencies without `random`).
-ed25519-compact = { version = "2", default-features = false, features = ["std"] }
-base64 = "0.23"
 
 [lints]
 workspace = true

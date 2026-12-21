@@ -19,7 +19,6 @@ mod crashlog;
 mod dialog;
 mod dragout;
 mod dupes;
-mod edit_entry;
 mod edit_host;
 mod failure;
 mod favorites;

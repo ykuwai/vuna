@@ -45,6 +45,3 @@ These need the owner's Apple account and are not done by the build:
    and put the profile in `Contents/embedded.provisionprofile`.
 4. `productbuild --component vuna.app /Applications --sign "3rd Party Mac Developer Installer: …"
    vuna.pkg`, then upload with Transporter.
-
-The licence key unlock has to become In-App Purchase before review: the store does not take
-apps that unlock features with a key bought elsewhere.

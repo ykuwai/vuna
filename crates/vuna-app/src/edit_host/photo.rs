@@ -19,7 +19,6 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
-use vuna_core::features::Feature;
 use vuna_edit::adjust::{auto_levels, luma_histogram, sharpen_rows};
 use vuna_edit::geometry::{drag_frame, lock_ratio, preset_frame, render_rows};
 use vuna_edit::{
@@ -440,9 +439,7 @@ impl App {
         let Some((path, size)) = self.editable_photo() else {
             return;
         };
-        let Some(session) = crate::edit_entry::begin(Feature::ImageCrop, size.0, size.1) else {
-            return;
-        };
+        let session = super::EditSession::new(size.0, size.1);
         if self.slideshow_on() {
             self.slideshow_stop();
         }
@@ -452,8 +449,7 @@ impl App {
             .unwrap_or(OutputFormat::Jpeg);
         let becomes_jpeg = format == OutputFormat::Jpeg
             && !matches!(source_format, Some(vuna_image::Format::Jpeg));
-        let can_replace = super::edit_available(Feature::ImageReplaceOriginal)
-            && vuna_edit::can_replace(&path, format)
+        let can_replace = vuna_edit::can_replace(&path, format)
             && !crate::volumes::is_removable_path(&path);
         let worker = Arc::new(Worker {
             state: Mutex::new(WorkState::default()),
