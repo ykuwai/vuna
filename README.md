@@ -136,3 +136,5 @@ Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBU
 ## 📄 License
 
 [GPL-3.0-or-later](LICENSE). The macOS and Windows builds ship LGPL builds of libmpv and FFmpeg ([docs/libmpv.md](docs/libmpv.md)). It does not bundle libdvdcss or libaacs.
+
+The name vuna and its logo are not covered by the licence. Forks are welcome, under a name and logo of their own.

@@ -31,3 +31,5 @@ To add or improve a language, start with [docs/translating.md](docs/translating.
 ## Licence of contributions
 
 vuna is licensed under [GPL-3.0-or-later](LICENSE). By sending a pull request you agree that your contribution is licensed under the same terms, and you confirm that you have the right to contribute it.
+
+The terms of some app stores, such as the Mac App Store and the Microsoft Store, do not fit the GPL. So that vuna itself can still be offered there for free, you also give the vuna maintainer (GitHub user `ykuwai`) a permanent, worldwide, non-exclusive, royalty-free permission to distribute your contribution as part of vuna through such stores. Everywhere else your contribution stays under the GPL only.
