@@ -449,8 +449,8 @@ impl App {
             .unwrap_or(OutputFormat::Jpeg);
         let becomes_jpeg = format == OutputFormat::Jpeg
             && !matches!(source_format, Some(vuna_image::Format::Jpeg));
-        let can_replace = vuna_edit::can_replace(&path, format)
-            && !crate::volumes::is_removable_path(&path);
+        let can_replace =
+            vuna_edit::can_replace(&path, format) && !crate::volumes::is_removable_path(&path);
         let worker = Arc::new(Worker {
             state: Mutex::new(WorkState::default()),
             wake: Condvar::new(),
