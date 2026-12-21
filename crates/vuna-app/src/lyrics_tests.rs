@@ -9,21 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-slint::slint! {
-    import { LyricsPanel, NowPlaying } from "../vuna-ui/ui/nowplaying.slint";
-    export { NowPlaying }
-    export component Harness inherits Window {
-        width: 400px;
-        height: 300px;
-        out property <length> scroll: panel.scroll;
-        out property <bool> held: panel.held;
-        panel := LyricsPanel {
-            width: 400px;
-            height: 300px;
-            font-size: 24px;
-        }
-    }
-}
+use vuna_ui_harness::lyrics::*;
 
 /// Lets the scroll animation run to its end.
 fn settle() {

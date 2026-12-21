@@ -1,0 +1,17 @@
+[package]
+name = "vuna-ui-harness"
+description = "Test windows for vuna-app's interface tests, compiled once (development only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Only harnesses; the tests that drive them are in vuna-app.
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+slint = { version = "1.18", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "accessibility", "compat-1-2", "unstable-winit-030"] }

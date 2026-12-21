@@ -8,35 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-slint::slint! {
-    import { PictureBoxes, LaneBars, LaneState, PictureBox, LaneBar } from "../vuna-ui/ui/videolanes.slint";
-    import { SnapState } from "../vuna-ui/ui/snap.slint";
-    export { LaneState, SnapState }
-    export component Harness inherits Window {
-        width: 800px;
-        height: 450px;
-        in property <[PictureBox]> boxes;
-        in property <[LaneBar]> bars;
-        PictureBoxes {
-            width: 800px;
-            height: 450px;
-            kind: 0;
-            boxes: root.boxes;
-            aspect: 1.7778;
-        }
-        LaneBars {
-            y: 300px;
-            width: 800px;
-            height: 40px;
-            lane-h: 20px;
-            lanes: 2;
-            kind: 0;
-            view-start: 0;
-            view-end: 40;
-            bars: root.bars;
-        }
-    }
-}
+use vuna_ui_harness::lane_drag::*;
 
 fn box_at(x: f32, y: f32, w: f32, h: f32) -> PictureBox {
     PictureBox {

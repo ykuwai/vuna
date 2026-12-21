@@ -7,60 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-slint::slint! {
-    import { SelectableText } from "../vuna-ui/ui/selectabletext.slint";
-    import { CardGrid } from "../vuna-ui/ui/videocards.slint";
-    import { Selection } from "../vuna-ui/ui/selection.slint";
-    import { RecentItem } from "../vuna-ui/ui/types.slint";
-    export { Selection, RecentItem }
-    export component TextHarness inherits Window {
-        width: 360px;
-        height: 100px;
-        out property <int> anchor: input.anchor-position-byte-offset;
-        out property <int> cursor: input.cursor-position-byte-offset;
-        out property <length> scroll: flick.content-y;
-        out property <string> text: input.text;
-        callback tag(string, int, int);
-        public function request-tag() { input.request-tag(); }
-        out property <string> clipboard-copy: pasted.text;
-        public function paste-copy() { pasted.paste(); }
-        pasted := TextInput { visible: false; }
-        flick := Flickable {
-            width: root.width;
-            height: root.height;
-            mouse-drag-pan-enabled: false;
-            content-height: 600px;
-            input := SelectableText {
-                x: 0px;
-                y: 0px;
-                width: 350px;
-                height: 80px;
-                font-size: 20px;
-                font-family: "FixedTestFont";
-                text: "hello world 日本語";
-                tag-enabled: true;
-                add-tag(text, anchor, cursor) => { root.tag(text, anchor, cursor); }
-            }
-        }
-    }
-    export component GridHarness inherits Window {
-        width: 900px;
-        height: 900px;
-        in property <length> grid-width: 900px;
-        in property <[RecentItem]> items;
-        out property <int> columns: grid.columns;
-        public function enter() { grid.enter(); }
-        grid := CardGrid {
-            x: 0px;
-            y: 0px;
-            width: root.grid-width;
-            items: root.items;
-            section: -1;
-            tab-stops: true;
-            removable: false;
-        }
-    }
-}
+use vuna_ui_harness::selectable::*;
 
 fn pointer(w: &slint::Window, x: f32, y: f32, down: bool) {
     let position = LogicalPosition::new(x, y);

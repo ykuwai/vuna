@@ -6,41 +6,7 @@ use slint::platform::{PointerEventButton, WindowEvent, update_timers_and_animati
 use std::cell::Cell;
 use std::rc::Rc;
 
-slint::slint! {
-    import { CodeBlock } from "../vuna-ui/ui/prefs.slint";
-    import { RecentCard } from "../vuna-ui/ui/videocards.slint";
-    import { RecentItem } from "../vuna-ui/ui/types.slint";
-    import { DupeState } from "../vuna-ui/ui/duplicates.slint";
-    export { DupeState, RecentItem }
-    export component DuplicateBadgeHarness inherits Window {
-        width: 320px;
-        height: 240px;
-        in property <RecentItem> item;
-        callback opened;
-        RecentCard {
-            width: 300px;
-            item: root.item;
-            clicked => { root.opened(); }
-        }
-    }
-    export component AssistantLayoutHarness inherits Window {
-        width: 480px;
-        height: 900px;
-        in property <length> available-height: 300px;
-        out property <length> block-height: code.height;
-        out property <length> next-y: next.y;
-        VerticalLayout {
-            width: 360px;
-            height: root.available-height;
-            alignment: start;
-            spacing: 12px;
-            code := CodeBlock {
-                text: "{ \"mcpServers\": { \"vuna\": { \"command\": \"/a/long/path/to/vuna\", \"args\": [\"mcp\"] } } }";
-            }
-            next := Text { text: "Next"; }
-        }
-    }
-}
+use vuna_ui_harness::prefs_ui::*;
 
 #[test]
 fn command_block_does_not_stretch_with_available_height() {

@@ -7342,6 +7342,7 @@ dependencies = [
  "vuna-speech",
  "vuna-text",
  "vuna-ui",
+ "vuna-ui-harness",
  "vuna-videoedit",
  "vuna-volumes",
  "windows-sys 0.60.2",
@@ -7521,6 +7522,13 @@ version = "0.1.0"
 dependencies = [
  "slint",
  "slint-build",
+]
+
+[[package]]
+name = "vuna-ui-harness"
+version = "0.1.0"
+dependencies = [
+ "slint",
 ]
 
 [[package]]

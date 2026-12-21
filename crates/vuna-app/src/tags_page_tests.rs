@@ -9,24 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-slint::slint! {
-    import { TagsPage, TagsState, TagRow, TagDeleteConfirm } from "../vuna-ui/ui/tagspage.slint";
-    export { TagsState, TagRow }
-    export component TagsHarness inherits Window {
-        width: 800px;
-        height: 600px;
-        // As the page column lays it out: its own height, from the top.
-        TagsPage {
-            y: 0;
-            width: 800px;
-            height: self.preferred-height;
-        }
-        if TagsState.confirm-id >= 0: TagDeleteConfirm {
-            width: 800px;
-            height: 600px;
-        }
-    }
-}
+use vuna_ui_harness::tags_page::*;
 
 fn settle() {
     for _ in 0..4 {
