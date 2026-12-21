@@ -9,13 +9,15 @@
 
 <h3 align="center">Watch, browse and edit your own videos and photos, the way you watch YouTube.</h3>
 
-<p align="center">
-  <img src="docs/images/player-chapters-dark.png" alt="A video playing in vuna with the seek bar preview, favorite scene bookmarks, chapter markers and the chapter panel" width="800">
-</p>
+https://github.com/user-attachments/assets/f8be9823-b5b2-476d-bb11-f6e8354c303e
 
 ## 💡 About
 
 Most desktop players still hide things in menus and toolbars. Video sites got the small things right, such as hover previews, chapters, resume and a next-video list. vuna brings them to the files on your own disk, plays almost any format, and adds a simple video editor. It runs on Windows, macOS and Linux.
+
+<p align="center">
+  <img src="docs/images/player-chapters-dark.png" alt="A video playing in vuna with the seek bar preview, favorite scene bookmarks, chapter markers and the chapter panel" width="800">
+</p>
 
 There is no AI inside the app. An AI assistant such as Claude Code can drive it from the outside over MCP.
 
