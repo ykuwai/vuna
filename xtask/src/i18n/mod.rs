@@ -1,6 +1,6 @@
 //! `cargo xtask i18n`: the tools for translating the interface.
 //!
-//! The texts are `@tr(...)` calls in `crates/vuna-app/ui/*.slint`, translated by the catalogues
+//! The texts are `@tr(...)` calls in `crates/vuna-ui/ui/*.slint`, translated by the catalogues
 //! `locales/<code>/LC_MESSAGES/vuna-app.po` that Slint bundles. The table of languages is
 //! `vuna_core::i18n::LANGUAGES`. `docs/translating.md` is the guide for translators.
 
@@ -58,7 +58,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
 
 /// Where the sources of the texts are.
 pub fn ui_dir(root: &Path) -> PathBuf {
-    root.join("crates").join("vuna-app").join("ui")
+    root.join("crates").join("vuna-ui").join("ui")
 }
 
 pub fn template(root: &Path) -> slint_tr::Template {

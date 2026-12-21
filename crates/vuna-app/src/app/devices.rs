@@ -1062,7 +1062,7 @@ mod tests {
     fn the_notes_have_both_languages_and_no_colons_or_dashes() {
         // Every wording is a `Strings` entry with a Japanese line in the .po.
         let po = include_str!("../../../../locales/ja/LC_MESSAGES/vuna-app.po");
-        let ui = include_str!("../../ui/strings.slint");
+        let ui = include_str!("../../../vuna-ui/ui/strings.slint");
         let from = ui.find("device-connected").expect("device texts");
         let to = ui.find("videos-unit").expect("videos-unit");
         let mut ids = 0;

@@ -28,6 +28,8 @@ speech-whisper = ["vuna-speech/whisper"]
 [dependencies]
 dunce = "1"
 vuna-core.workspace = true
+# The interface: the generated code of the .slint files.
+vuna-ui.workspace = true
 vuna-player.workspace = true
 vuna-library.workspace = true
 vuna-mcp.workspace = true
@@ -116,7 +118,6 @@ objc2-foundation = { version = "0.2", features = ["NSAppleEventManager", "NSArra
 objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSImage", "NSPasteboard", "NSResponder", "NSScreen", "NSView", "NSWorkspace"] }
 
 [build-dependencies]
-slint-build = "1.18"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

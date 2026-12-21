@@ -8,10 +8,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 slint::slint! {
-    import { SelectableText } from "ui/selectabletext.slint";
-    import { CardGrid } from "ui/videocards.slint";
-    import { Selection } from "ui/selection.slint";
-    import { RecentItem } from "ui/types.slint";
+    import { SelectableText } from "../vuna-ui/ui/selectabletext.slint";
+    import { CardGrid } from "../vuna-ui/ui/videocards.slint";
+    import { Selection } from "../vuna-ui/ui/selection.slint";
+    import { RecentItem } from "../vuna-ui/ui/types.slint";
     export { Selection, RecentItem }
     export component TextHarness inherits Window {
         width: 360px;

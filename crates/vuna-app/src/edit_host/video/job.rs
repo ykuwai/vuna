@@ -1551,7 +1551,7 @@ mod tests {
     fn every_finding_has_a_sentence_in_the_sheet() {
         // The sheet's `problem-text` asks for kinds 0 to 8 by number (9 is its last word),
         // whatever the layout of the file around it.
-        let sheet = include_str!("../../../ui/videoedit.slint");
+        let sheet = include_str!("../../../../vuna-ui/ui/videoedit.slint");
         let start = sheet.find("function problem-text").expect("problem-text");
         let body = &sheet[start..];
         // Its body: from its first brace to the one that closes it (the braces of "{0}" in the

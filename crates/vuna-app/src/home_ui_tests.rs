@@ -10,10 +10,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 slint::slint! {
-    import { LogoSpin } from "ui/logospin.slint";
-    import { DetailList, FolderList, FolderTools } from "ui/detaillist.slint";
-    import { TileFocus } from "ui/selection.slint";
-    import { FolderTile, RecentItem } from "ui/types.slint";
+    import { LogoSpin } from "../vuna-ui/ui/logospin.slint";
+    import { DetailList, FolderList, FolderTools } from "../vuna-ui/ui/detaillist.slint";
+    import { TileFocus } from "../vuna-ui/ui/selection.slint";
+    import { FolderTile, RecentItem } from "../vuna-ui/ui/types.slint";
     export { FolderTools, FolderTile, RecentItem, TileFocus }
     export component HomeHarness inherits Window {
         width: 900px;

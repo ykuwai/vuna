@@ -11,10 +11,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 slint::slint! {
-    import { PlayPage, PlayState, MemoEditor, TagEditor, MemoLine } from "ui/playpage.slint";
-    import { MarkEdit } from "ui/markedit.slint";
-    import { MusicBar, MusicRow } from "ui/musicbar.slint";
-    import { NowPlaying } from "ui/nowplaying.slint";
+    import { PlayPage, PlayState, MemoEditor, TagEditor, MemoLine } from "../vuna-ui/ui/playpage.slint";
+    import { MarkEdit } from "../vuna-ui/ui/markedit.slint";
+    import { MusicBar, MusicRow } from "../vuna-ui/ui/musicbar.slint";
+    import { NowPlaying } from "../vuna-ui/ui/nowplaying.slint";
     export { PlayState, MarkEdit, MusicBar, MusicRow, NowPlaying, MemoLine }
     // The real page.
     export component PageHarness inherits Window {

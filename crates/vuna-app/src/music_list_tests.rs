@@ -11,8 +11,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 slint::slint! {
-    import { SongList, AlbumGrid, ArtistGrid, SpokenList } from "ui/musicpage.slint";
-    import { MusicState, MusicSong, MusicAlbum, MusicArtist, MusicSpoken } from "ui/musicstate.slint";
+    import { SongList, AlbumGrid, ArtistGrid, SpokenList } from "../vuna-ui/ui/musicpage.slint";
+    import { MusicState, MusicSong, MusicAlbum, MusicArtist, MusicSpoken } from "../vuna-ui/ui/musicstate.slint";
     export { MusicState, MusicSong, MusicAlbum, MusicArtist, MusicSpoken }
     export component ListsHarness inherits Window {
         width: 800px;

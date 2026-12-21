@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 slint::slint! {
-    import { TagsPage, TagsState, TagRow, TagDeleteConfirm } from "ui/tagspage.slint";
+    import { TagsPage, TagsState, TagRow, TagDeleteConfirm } from "../vuna-ui/ui/tagspage.slint";
     export { TagsState, TagRow }
     export component TagsHarness inherits Window {
         width: 800px;

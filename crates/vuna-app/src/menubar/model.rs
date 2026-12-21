@@ -1356,7 +1356,7 @@ mod tests {
     /// and every text of that file is in the Japanese catalogue under the context `MenuBar`.
     #[test]
     fn the_texts_are_in_the_catalogue() {
-        let slint = include_str!("../../ui/menustrings.slint");
+        let slint = include_str!("../../../vuna-ui/ui/menustrings.slint");
         let po = include_str!("../../../../locales/ja/LC_MESSAGES/vuna-app.po");
         let mut asked: Vec<&str> = label_keys();
         asked.sort_unstable();

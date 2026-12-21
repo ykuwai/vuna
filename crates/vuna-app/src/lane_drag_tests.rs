@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 slint::slint! {
-    import { PictureBoxes, LaneBars, LaneState, PictureBox, LaneBar } from "ui/videolanes.slint";
-    import { SnapState } from "ui/snap.slint";
+    import { PictureBoxes, LaneBars, LaneState, PictureBox, LaneBar } from "../vuna-ui/ui/videolanes.slint";
+    import { SnapState } from "../vuna-ui/ui/snap.slint";
     export { LaneState, SnapState }
     export component Harness inherits Window {
         width: 800px;

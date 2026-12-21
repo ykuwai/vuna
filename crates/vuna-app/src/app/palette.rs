@@ -857,7 +857,7 @@ mod tests {
 
     #[test]
     fn every_id_of_the_catalogue_is_a_command() {
-        let catalogue = include_str!("../../ui/palette.slint");
+        let catalogue = include_str!("../../../vuna-ui/ui/palette.slint");
         let mut seen = 0;
         for line in catalogue.lines() {
             let Some(rest) = line.trim_start().strip_prefix("{ id: \"") else {

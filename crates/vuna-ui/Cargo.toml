@@ -1,0 +1,19 @@
+[package]
+name = "vuna-ui"
+description = "vuna's interface: the .slint files, compiled to Rust once for vuna-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+# The generated code has no tests of its own; the interface is tested from vuna-app.
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+slint = { version = "1.18", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "accessibility", "compat-1-2", "unstable-winit-030"] }
+
+[build-dependencies]
+slint-build = "1.18"
