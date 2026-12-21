@@ -30,18 +30,20 @@ struct Package {
 
 /// The LGPL `mpv-dev-lgpl-<arch>` packages of [`WINDOWS_RELEASE`]. To move to a newer build,
 /// take the names, sizes and digests from that release's assets (all three change together).
+/// Upstream sometimes rebuilds a release and replaces its assets under the same names, so a
+/// size or digest mismatch on a fresh download means the pin needs the new values.
 const WINDOWS_PACKAGES: [Package; 2] = [
     Package {
         arch: "x86_64",
         name: "mpv-dev-lgpl-x86_64-20261221-git-af4a2cd749.7z",
-        size: 29_776_923,
-        sha256: "49fd21e4abf58b61a0616e2a5b00ee894f380a694bdbcf25c087d6e4ebb04e3d",
+        size: 29_803_505,
+        sha256: "32f644986efc0fe61088b572259d8897933c437a3825d08a1530687bd497e58a",
     },
     Package {
         arch: "aarch64",
         name: "mpv-dev-lgpl-aarch64-20261221-git-af4a2cd749.7z",
-        size: 25_100_272,
-        sha256: "332616d16e5b6dd7945891ad2cc2faa5f6ce23e323ea3957b80b4b32015a41e9",
+        size: 25_116_666,
+        sha256: "4bc22ae56ce7b2ac934a0d9323649c0b359a90480d173707194e5d8fde687c98",
     },
 ];
 
