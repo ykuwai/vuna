@@ -203,16 +203,12 @@ jobs:
             echo "RESULT $name exit $?"
           }
           V=(-map 0:0 -c:0 copy -map '[aout]' -c:1 aac)
-          I=(-copyts -i $K/clip.mp4)
-          F='aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo'
-          try plain "${I[@]}" -filter_complex "[0:1]anull[aout]" "${V[@]}"
-          try base-trim "${I[@]}" -filter_complex "anullsrc=r=48000:cl=stereo,atrim=end_sample=288000,aformat=sample_fmts=fltp[b];[0:1]aresample=48000,$F[o];[b][o]amix=inputs=2:duration=first[aout]" "${V[@]}"
-          try base-d "${I[@]}" -filter_complex "anullsrc=r=48000:cl=stereo:d=6,aformat=sample_fmts=fltp[b];[0:1]aresample=48000,$F[o];[b][o]amix=inputs=2:duration=first[aout]" "${V[@]}"
-          try orig-first "${I[@]}" -filter_complex "anullsrc=r=48000:cl=stereo,atrim=end_sample=288000,aformat=sample_fmts=fltp[b];[0:1]aresample=48000,$F,apad=whole_len=288000[o];[o][b]amix=inputs=2:duration=first[aout]" "${V[@]}"
-          try base-only "${I[@]}" -filter_complex "anullsrc=r=48000:cl=stereo,atrim=end_sample=288000[aout]" "${V[@]}"
-          try pad-no-base "${I[@]}" -filter_complex "[0:1]aresample=48000,$F,apad=whole_len=288000,atrim=end_sample=288000[aout]" "${V[@]}"
-          try delay-no-base "${I[@]}" -filter_complex "[0:1]atrim=start=4:end=6,asetpts=PTS-4/TB,aresample=48000,$F,adelay=delays=192000S:all=1[aout]" "${V[@]}"
-          try trim-late "${I[@]}" -filter_complex "[0:1]atrim=start=4:end=6,asetpts=PTS-4/TB[aout]" "${V[@]}"
-          try amix-longest "${I[@]}" -filter_complex "anullsrc=r=48000:cl=stereo,atrim=end_sample=288000,aformat=sample_fmts=fltp[b];[0:1]aresample=48000,$F[o];[b][o]amix=inputs=2:duration=longest[aout]" "${V[@]}"
+          O0b="${O0//\[0:1\]/[2:1]}"
+          try own-input -copyts -i $K/clip.mp4 -i $K/take.wav -i $K/clip.mp4 -filter_complex "$O0b$C0$B$M" "${V[@]}"
+          try own-input-vn -copyts -i $K/clip.mp4 -i $K/take.wav -vn -i $K/clip.mp4 -filter_complex "$O0b$C0$B$M" "${V[@]}"
+          try own-input-nocopyts -i $K/clip.mp4 -i $K/take.wav -i $K/clip.mp4 -filter_complex "$O0b$C0$B$M" "${V[@]}"
+          # Two passes: the mix alone, then the picture copied with it.
+          timeout 60 ffmpeg -hide_banner -nostdin -loglevel error -copyts -i $K/clip.mp4 -i $K/take.wav -filter_complex "$O0$C0$B$M" -map '[aout]' -c:a aac -f mp4 -y $K/a.m4a; echo "RESULT pass1 exit $?"
+          try pass2 -copyts -i $K/clip.mp4 -i $K/a.m4a -map 0:0 -c:0 copy -map 1:0 -c:1 copy
           pkill -9 -f audio_tracks-; pkill -x ffmpeg
           exit 0
