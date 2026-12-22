@@ -5,14 +5,20 @@ name: release
 # what an installed vuna downloads to update itself (crates/vuna-update), so the release is only
 # published once all three are up; until then it stays a draft, which installed copies ignore.
 #
-# Run by hand on a branch (Actions, release, Run workflow) it is a rehearsal: it builds, packs and
-# tests the three packages and keeps them as artifacts of the run, and publishes nothing.
+# On a pull request that prepares a release (or changes this file), and when run by hand, it is a
+# rehearsal: it builds, packs and starts the three packages and keeps them as artifacts of the
+# run, and publishes nothing.
 #
 # Not signed yet: Windows signing comes from SignPath Foundation after the first release, and the
 # Mac's Developer ID signing and notarization need their secrets first (docs/release.md).
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - docs/releases/**
+      - assets/macos/release.entitlements
   workflow_dispatch:
 
 permissions:
@@ -20,7 +26,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The vpk this workflow was written for; Velopack's client crate is the same release line.

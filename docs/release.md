@@ -3,9 +3,9 @@
 A release is one tag. Everything else is done by `.github/workflows/release.yml`.
 
 1. Raise `version` in the root `Cargo.toml` and write the text of the release in
-   `docs/releases/<version>.md`, in a pull request of its own. Rehearse it: run the `release`
-   workflow by hand on the branch (Actions, release, Run workflow). It builds, packs and starts
-   the three packages, keeps them as artifacts for a week and publishes nothing. Then merge.
+   `docs/releases/<version>.md`, in a pull request of its own. The `release` workflow then
+   rehearses on it: it builds, packs and starts the three packages, keeps them as artifacts for a
+   week and publishes nothing. Merge when it passes.
 2. On the Mac, tag the merge and push the tag (`git tag v0.1.0 && git push origin v0.1.0`). The
    workflow refuses a tag that differs from `Cargo.toml`.
 3. The workflow builds vuna on Windows, macOS and Linux, packs each with
