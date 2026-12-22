@@ -783,7 +783,9 @@ pub fn drain_mcp() {
 }
 
 /// Files the system asks vuna to open (macOS: Finder's "Open With", a double click, a drop on
-/// the Dock icon): the same as files from a later launch. From the UI thread.
+/// the Dock icon): the same as files from a later launch. From the UI thread. Only the macOS
+/// menu bar calls it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn open_from_system(paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;

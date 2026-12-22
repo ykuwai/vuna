@@ -13,6 +13,9 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    # A hung step (a test whose ffmpeg never ends) stops here instead of at GitHub's six hours.
+    # The slowest job, Windows, takes about 80 minutes.
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -32,6 +35,12 @@ jobs:
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup toolchain install && rustc --version
       - uses: Swatinem/rust-cache@v2
+      # zhongfly/mpv-winbuild publishes a build a day and prunes the old ones, so the pinned
+      # packages are kept here once downloaded (their size and SHA-256 are still checked).
+      - uses: actions/cache@v4
+        with:
+          path: vendor/archives
+          key: libmpv-windows-${{ runner.arch }}-${{ hashFiles('xtask/src/libmpv.rs') }}
       - name: libmpv
         run: cargo xtask fetch-libmpv
       - name: Package (cargo xtask dist)

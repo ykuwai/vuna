@@ -323,8 +323,27 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {
             let (mut s, _) = l.accept().unwrap();
+            // The whole request is read before the answer: a socket closed with bytes still
+            // unread is reset on Windows, and the client would see that instead of the answer.
+            let mut got = Vec::new();
             let mut buf = [0u8; 4096];
-            let _ = s.read(&mut buf);
+            loop {
+                if let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+                    let body = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if got.len() >= end + 4 + body {
+                        break;
+                    }
+                }
+                match s.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got.extend_from_slice(&buf[..n]),
+                }
+            }
             let _ = s.write_all(reply);
         });
         HttpUrl::parse(&format!("http://127.0.0.1:{port}/x")).unwrap()

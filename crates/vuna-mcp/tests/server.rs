@@ -1022,8 +1022,13 @@ async fn memo_tags_and_chapters_over_mcp() {
     assert_eq!(out["chapters"][1]["time_text"], "12:34");
     assert_eq!(out["chapters"][1]["title"], "Middle");
 
-    // A file that is not open: only the memo is known.
-    let other = "/videos/other.mp4";
+    // A file that is not open: only the memo is known. Its path is absolute on the platform the
+    // tests run on.
+    let other = if cfg!(windows) {
+        r"C:\videos\other.mp4"
+    } else {
+        "/videos/other.mp4"
+    };
     let out = ok_json(&call(&client, "list_chapters", json!({ "path": other })).await);
     assert_eq!(
         (&out["source"], &out["count"], &out["embedded_known"]),
