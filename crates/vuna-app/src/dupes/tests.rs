@@ -1,6 +1,17 @@
 use super::*;
 use vuna_library::{DuplicateKind, FileCopy};
 
+/// `path` below `root`, with `/` between the parts on every OS so one expected list fits all.
+fn rel(path: &Path, root: &Path) -> String {
+    let parts: Vec<_> = path
+        .strip_prefix(root)
+        .unwrap()
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    parts.join("/")
+}
+
 fn copy(path: &str, size: u64) -> FileCopy {
     FileCopy {
         path: PathBuf::from(path),
@@ -221,7 +232,7 @@ fn walk_lists_videos_below_a_folder_and_skips_hidden_and_linked_folders() {
     std::os::unix::fs::symlink(root.join("elsewhere/four.mp4"), root.join("a/link.mp4")).unwrap();
     let mut found: Vec<String> = walk(&root.join("a"), &AtomicBool::new(false), false)
         .iter()
-        .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
+        .map(|p| rel(p, &root))
         .collect();
     found.sort();
     assert_eq!(found, ["a/deep/two.mkv", "a/link.mp4", "a/one.mp4"]);
@@ -257,10 +268,7 @@ fn candidates_are_the_library_paths_the_sidebar_folders_and_the_folders_videos_w
 
     let (mut files, roots) = candidates(&lib, &AtomicBool::new(false), false);
     files.sort();
-    let names: Vec<String> = files
-        .iter()
-        .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
-        .collect();
+    let names: Vec<String> = files.iter().map(|p| rel(p, &root)).collect();
     // Nothing from a folder the app was never told about.
     assert_eq!(
         names,
@@ -331,10 +339,7 @@ fn candidates_leave_out_removable_volumes_except_their_saved_folders() {
 
     let (mut files, roots) = candidates(&lib, &AtomicBool::new(false), false);
     files.sort();
-    let names: Vec<String> = files
-        .iter()
-        .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
-        .collect();
+    let names: Vec<String> = files.iter().map(|p| rel(p, &root)).collect();
     // Only the ordinary disk, and the folder saved on the stick.
     assert_eq!(names, ["home/d.mp4", "stick/saved/b.mp4"]);
     assert_eq!(roots, [stick.join("saved")]);
@@ -438,7 +443,7 @@ fn walk_lists_camcorder_clips_in_a_deep_tree() {
     let root = dunce::canonicalize(root).unwrap();
     let mut found: Vec<String> = walk(&root, &AtomicBool::new(false), false)
         .iter()
-        .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
+        .map(|p| rel(p, &root))
         .collect();
     found.sort();
     assert_eq!(
@@ -688,10 +693,7 @@ fn photos_are_listed_only_when_asked_and_only_where_videos_are() {
     let names = |photos: bool| -> Vec<String> {
         let (mut files, _) = candidates(&lib, &AtomicBool::new(false), photos);
         files.sort();
-        files
-            .iter()
-            .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
-            .collect()
+        files.iter().map(|p| rel(p, &root)).collect()
     };
     // The start-up scan and the scan after a cleanup: videos only, as before.
     assert_eq!(names(false), ["opened/c.mp4", "side/a.mp4"]);
@@ -742,10 +744,7 @@ fn photos_on_removable_volumes_follow_the_same_gate_as_videos() {
     crate::volumes::install_for_test(&source);
     let (mut files, _) = candidates(&lib, &AtomicBool::new(false), true);
     files.sort();
-    let names: Vec<String> = files
-        .iter()
-        .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
-        .collect();
+    let names: Vec<String> = files.iter().map(|p| rel(p, &root)).collect();
     assert_eq!(names, ["home/d.jpg", "stick/saved/b.jpg"]);
 }
 

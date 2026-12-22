@@ -121,6 +121,25 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// Sets a folder's modified time. Windows opens a folder only with backup semantics, and
+    /// changing its times needs the right to write its attributes.
+    fn set_dir_modified(dir: &Path, t: SystemTime) {
+        #[cfg(windows)]
+        let f = {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            std::fs::OpenOptions::new()
+                .access_mode(FILE_WRITE_ATTRIBUTES)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(dir)
+                .unwrap()
+        };
+        #[cfg(not(windows))]
+        let f = std::fs::File::open(dir).unwrap();
+        f.set_modified(t).unwrap();
+    }
+
     fn touch(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"").unwrap();
@@ -176,10 +195,7 @@ mod tests {
         // may land in the same clock tick).
         touch(&root.join("c.mp4"));
         let later = SystemTime::now() + Duration::from_secs(5);
-        std::fs::File::open(root)
-            .unwrap()
-            .set_modified(later)
-            .unwrap();
+        set_dir_modified(root, later);
         assert_eq!(videos(&roots, |d| d != off, far()).len(), 2);
     }
 

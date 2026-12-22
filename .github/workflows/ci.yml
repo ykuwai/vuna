@@ -114,10 +114,9 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo xtask testdata
       - name: Test
-        # The tests of vuna-app need about 10 GB to compile (the Slint code is 40 MB of Rust): only
-        # the Mac runner, whose compiler holds less of it, builds them; the rest is run locally on
-        # Linux before a push.
-        run: cargo test --locked --no-fail-fast --jobs 1 --workspace ${{ runner.os != 'macOS' && '--exclude vuna-app' || '' }}
+        # Since the Slint code has its own crate (vuna-ui), vuna-app's tests fit in the memory of the
+        # Mac and Windows runners. Linux still leaves them out: its runner has the least memory.
+        run: cargo test --locked --no-fail-fast --jobs 1 --workspace ${{ runner.os == 'Linux' && '--exclude vuna-app' || '' }}
 
       - name: dylibbundler (macOS)
         if: runner.os == 'macOS'
