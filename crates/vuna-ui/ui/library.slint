@@ -199,7 +199,7 @@ export component PlaylistCard inherits Rectangle {
                 icon: Icons.more;
                 label: @tr("More actions");
                 tip: root.more-tip;
-                opacity: root.hovered && !root.lifted ? 1 : 0;
+                alpha: root.hovered && !root.lifted ? 1 : 0;
                 clicked => {
                     root.menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                 }
