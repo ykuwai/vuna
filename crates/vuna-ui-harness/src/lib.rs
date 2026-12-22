@@ -1,12 +1,40 @@
 //! The test windows of vuna-app's interface tests: each module is the `slint!` harness of one
 //! test file of vuna-app (named after it), compiled here once instead of in every build of
 //! vuna-app's tests. The test bodies stay in vuna-app, beside the code they check.
-
-/// The harness of `crates/vuna-app/src/folder_access_tests.rs`.
-pub mod folder_access {
+//
+// All the windows are compiled in one `slint!`, so the components they share (the play page, the
+// browse pages, the buttons) are generated once and not once per test file. Each module re-exports
+// its file's windows under the names that test file uses.
+pub mod all {
     slint::slint! {
         import { FolderAccess, FolderAccessNote } from "../vuna-ui/ui/folder_access.slint";
-        export { FolderAccess }
+        import { LogoSpin } from "../vuna-ui/ui/logospin.slint";
+        import { DetailList, FolderList, FolderTools } from "../vuna-ui/ui/detaillist.slint";
+        import { TileFocus, Selection } from "../vuna-ui/ui/selection.slint";
+        import { FolderTile, RecentItem, FolderSection } from "../vuna-ui/ui/types.slint";
+        import { PictureBoxes, LaneBars, LaneState, PictureBox, LaneBar } from "../vuna-ui/ui/videolanes.slint";
+        import { SnapState } from "../vuna-ui/ui/snap.slint";
+        import { LyricsPanel, NowPlaying } from "../vuna-ui/ui/nowplaying.slint";
+        import { SongList, AlbumGrid, ArtistGrid, SpokenList } from "../vuna-ui/ui/musicpage.slint";
+        import { MusicState, MusicSong, MusicAlbum, MusicArtist, MusicSpoken } from "../vuna-ui/ui/musicstate.slint";
+        import { PlayPage, PlayState, MemoEditor, TagEditor, MemoLine, TagSuggest, MiniPlayer, QueuePreviewRow, QueuePreview } from "../vuna-ui/ui/playpage.slint";
+        import { MarkEdit } from "../vuna-ui/ui/markedit.slint";
+        import { MusicBar, MusicRow } from "../vuna-ui/ui/musicbar.slint";
+        import { Theater } from "../vuna-ui/ui/theater.slint";
+        import { Preferences, CodeBlock } from "../vuna-ui/ui/prefs.slint";
+        import { PhotoState } from "../vuna-ui/ui/photoview.slint";
+        import { VideoView, VideoActions } from "../vuna-ui/ui/videoview.slint";
+        import { RecentCard, CardGrid } from "../vuna-ui/ui/videocards.slint";
+        import { DupeState } from "../vuna-ui/ui/duplicates.slint";
+        import { RowDrag } from "../vuna-ui/ui/rowdrag.slint";
+        import { OrderTools, FolderToolbar, FolderSortOverlay } from "../vuna-ui/ui/listtoolbar.slint";
+        import { FilterState } from "../vuna-ui/ui/filterstate.slint";
+        import { SelectableText } from "../vuna-ui/ui/selectabletext.slint";
+        import { StartScreen } from "../vuna-ui/ui/start.slint";
+        import { TabState } from "../vuna-ui/ui/tabstop.slint";
+        import { TagsPage, TagsState, TagRow, TagDeleteConfirm } from "../vuna-ui/ui/tagspage.slint";
+        export { PictureBox, LaneBar, FolderAccess, FolderTools, FolderTile, RecentItem, TileFocus, LaneState, SnapState, NowPlaying, MusicState, MusicSong, MusicAlbum, MusicArtist, MusicSpoken, PlayState, MarkEdit, MusicBar, MusicRow, MemoLine, TagSuggest, Theater, PhotoState, VideoView, VideoActions, DupeState, QueuePreview, FilterState, Selection, TabState, FolderSection, TagsState, TagRow }
+        // The harness of `crates/vuna-app/src/folder_access_tests.rs`.
         export component NoteHarness inherits Window {
             width: 1100px;
             height: 120px;
@@ -16,17 +44,7 @@ pub mod folder_access {
                 y: 0px;
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/home_ui_tests.rs`.
-pub mod home_ui {
-    slint::slint! {
-        import { LogoSpin } from "../vuna-ui/ui/logospin.slint";
-        import { DetailList, FolderList, FolderTools } from "../vuna-ui/ui/detaillist.slint";
-        import { TileFocus } from "../vuna-ui/ui/selection.slint";
-        import { FolderTile, RecentItem } from "../vuna-ui/ui/types.slint";
-        export { FolderTools, FolderTile, RecentItem, TileFocus }
+        // The harness of `crates/vuna-app/src/home_ui_tests.rs`.
         export component HomeHarness inherits Window {
             width: 900px;
             height: 400px;
@@ -87,12 +105,7 @@ pub mod home_ui {
                 }
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/ime_tests.rs`.
-pub mod ime {
-    slint::slint! {
+        // The harness of `crates/vuna-app/src/ime_tests.rs`.
         export component ImeHarness inherits Window {
             width: 300px;
             height: 40px;
@@ -123,16 +136,8 @@ pub mod ime {
                 }
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/lane_drag_tests.rs`.
-pub mod lane_drag {
-    slint::slint! {
-        import { PictureBoxes, LaneBars, LaneState, PictureBox, LaneBar } from "../vuna-ui/ui/videolanes.slint";
-        import { SnapState } from "../vuna-ui/ui/snap.slint";
-        export { LaneState, SnapState }
-        export component Harness inherits Window {
+        // The harness of `crates/vuna-app/src/lane_drag_tests.rs`.
+        export component LaneDragHarness inherits Window {
             width: 800px;
             height: 450px;
             in property <[PictureBox]> boxes;
@@ -156,15 +161,8 @@ pub mod lane_drag {
                 bars: root.bars;
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/lyrics_tests.rs`.
-pub mod lyrics {
-    slint::slint! {
-        import { LyricsPanel, NowPlaying } from "../vuna-ui/ui/nowplaying.slint";
-        export { NowPlaying }
-        export component Harness inherits Window {
+        // The harness of `crates/vuna-app/src/lyrics_tests.rs`.
+        export component LyricsHarness inherits Window {
             width: 400px;
             height: 300px;
             out property <length> scroll: panel.scroll;
@@ -175,15 +173,7 @@ pub mod lyrics {
                 font-size: 24px;
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/music_list_tests.rs`.
-pub mod music_list {
-    slint::slint! {
-        import { SongList, AlbumGrid, ArtistGrid, SpokenList } from "../vuna-ui/ui/musicpage.slint";
-        import { MusicState, MusicSong, MusicAlbum, MusicArtist, MusicSpoken } from "../vuna-ui/ui/musicstate.slint";
-        export { MusicState, MusicSong, MusicAlbum, MusicArtist, MusicSpoken }
+        // The harness of `crates/vuna-app/src/music_list_tests.rs`.
         export component ListsHarness inherits Window {
             width: 800px;
             height: 600px;
@@ -218,19 +208,9 @@ pub mod music_list {
                 view-height: 600px;
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/play_edit_tests.rs`.
-pub mod play_edit {
-    slint::slint! {
-        import { PlayPage, PlayState, MemoEditor, TagEditor, MemoLine } from "../vuna-ui/ui/playpage.slint";
-        import { MarkEdit } from "../vuna-ui/ui/markedit.slint";
-        import { MusicBar, MusicRow } from "../vuna-ui/ui/musicbar.slint";
-        import { NowPlaying } from "../vuna-ui/ui/nowplaying.slint";
-        export { PlayState, MarkEdit, MusicBar, MusicRow, NowPlaying, MemoLine }
+        // The harness of `crates/vuna-app/src/play_edit_tests.rs`.
         // The real page.
-        export component PageHarness inherits Window {
+        export component PlayEditPageHarness inherits Window {
             width: 1280px;
             height: 800px;
             PlayPage {
@@ -259,16 +239,7 @@ pub mod play_edit {
                 pill-h: 24px;
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/play_feedback_tests.rs`.
-pub mod play_feedback {
-    slint::slint! {
-        import { PlayPage, PlayState, TagEditor, TagSuggest } from "../vuna-ui/ui/playpage.slint";
-        import { MarkEdit } from "../vuna-ui/ui/markedit.slint";
-        import { Theater } from "../vuna-ui/ui/theater.slint";
-        export { PlayState, MarkEdit, TagSuggest, Theater }
+        // The harness of `crates/vuna-app/src/play_feedback_tests.rs`.
         export component FeedbackPage inherits Window {
             width: 1280px;
             height: 800px;
@@ -292,20 +263,7 @@ pub mod play_feedback {
                 pill-h: 0px;
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/play_page_tests.rs`.
-pub mod play_page {
-    slint::slint! {
-        import { PlayPage, MiniPlayer, PlayState, MemoLine } from "../vuna-ui/ui/playpage.slint";
-        import { MusicBar, MusicRow } from "../vuna-ui/ui/musicbar.slint";
-        import { NowPlaying } from "../vuna-ui/ui/nowplaying.slint";
-        import { Preferences } from "../vuna-ui/ui/prefs.slint";
-        import { PhotoState } from "../vuna-ui/ui/photoview.slint";
-        import { VideoView, VideoActions } from "../vuna-ui/ui/videoview.slint";
-        import { Theater } from "../vuna-ui/ui/theater.slint";
-        export { PlayState, MusicBar, MusicRow, NowPlaying, MemoLine, PhotoState, VideoView, VideoActions, Theater }
+        // The harness of `crates/vuna-app/src/play_page_tests.rs`.
         export component SettingsHarness inherits Window {
             width: 1000px;
             height: 500px;
@@ -317,7 +275,7 @@ pub mod play_page {
                 category: "playback";
             }
         }
-        export component PageHarness inherits Window {
+        export component PlayPagePageHarness inherits Window {
             width: 1280px;
             height: 800px;
             out property <bool> hovered: page.hovered;
@@ -346,17 +304,7 @@ pub mod play_page {
                 height: 800px;
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/player_popup_tests.rs`.
-pub mod player_popup {
-    slint::slint! {
-        import { PlayPage, PlayState } from "../vuna-ui/ui/playpage.slint";
-        import { PhotoState } from "../vuna-ui/ui/photoview.slint";
-        import { VideoView } from "../vuna-ui/ui/videoview.slint";
-        import { MarkEdit } from "../vuna-ui/ui/markedit.slint";
-        export { PlayState, PhotoState, VideoView, MarkEdit }
+        // The harness of `crates/vuna-app/src/player_popup_tests.rs`.
         export component PopupHarness inherits Window {
             width: 1280px;
             height: 800px;
@@ -365,17 +313,7 @@ pub mod player_popup {
                 height: 800px;
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/prefs_ui_tests.rs`.
-pub mod prefs_ui {
-    slint::slint! {
-        import { CodeBlock } from "../vuna-ui/ui/prefs.slint";
-        import { RecentCard } from "../vuna-ui/ui/videocards.slint";
-        import { RecentItem } from "../vuna-ui/ui/types.slint";
-        import { DupeState } from "../vuna-ui/ui/duplicates.slint";
-        export { DupeState, RecentItem }
+        // The harness of `crates/vuna-app/src/prefs_ui_tests.rs`.
         export component DuplicateBadgeHarness inherits Window {
             width: 320px;
             height: 240px;
@@ -404,18 +342,7 @@ pub mod prefs_ui {
                 next := Text { text: "Next"; }
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/rightcol_tests.rs`.
-pub mod rightcol {
-    slint::slint! {
-        import { RowDrag } from "../vuna-ui/ui/rowdrag.slint";
-        import { QueuePreviewRow, QueuePreview, PlayState } from "../vuna-ui/ui/playpage.slint";
-        import { OrderTools, FolderToolbar, FolderSortOverlay } from "../vuna-ui/ui/listtoolbar.slint";
-        import { FilterState } from "../vuna-ui/ui/filterstate.slint";
-        import { FolderTools } from "../vuna-ui/ui/detaillist.slint";
-        export { PlayState, QueuePreview, FilterState, FolderTools }
+        // The harness of `crates/vuna-app/src/rightcol_tests.rs`.
         export component QueueHarness inherits Window {
             width: 360px;
             height: 300px;
@@ -471,17 +398,7 @@ pub mod rightcol {
                 toggle-shuffle => { root.shuffled(); }
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/selectable_tests.rs`.
-pub mod selectable {
-    slint::slint! {
-        import { SelectableText } from "../vuna-ui/ui/selectabletext.slint";
-        import { CardGrid } from "../vuna-ui/ui/videocards.slint";
-        import { Selection } from "../vuna-ui/ui/selection.slint";
-        import { RecentItem } from "../vuna-ui/ui/types.slint";
-        export { Selection, RecentItem }
+        // The harness of `crates/vuna-app/src/selectable_tests.rs`.
         export component TextHarness inherits Window {
             width: 360px;
             height: 100px;
@@ -529,18 +446,8 @@ pub mod selectable {
                 removable: false;
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/tab_focus_tests.rs`.
-pub mod tab_focus {
-    slint::slint! {
-        import { StartScreen } from "../vuna-ui/ui/start.slint";
-        import { TabState } from "../vuna-ui/ui/tabstop.slint";
-        import { RecentItem, FolderSection } from "../vuna-ui/ui/types.slint";
-        import { MusicState, MusicSong } from "../vuna-ui/ui/musicstate.slint";
-        export { TabState, RecentItem, FolderSection, MusicState, MusicSong }
-        export component Harness inherits Window {
+        // The harness of `crates/vuna-app/src/tab_focus_tests.rs`.
+        export component TabFocusHarness inherits Window {
             width: 1000px;
             height: 500px;
             in property <int> page;
@@ -566,14 +473,7 @@ pub mod tab_focus {
                 set-kinds(k) => { root.did("kinds " + k); }
             }
         }
-    }
-}
-
-/// The harness of `crates/vuna-app/src/tags_page_tests.rs`.
-pub mod tags_page {
-    slint::slint! {
-        import { TagsPage, TagsState, TagRow, TagDeleteConfirm } from "../vuna-ui/ui/tagspage.slint";
-        export { TagsState, TagRow }
+        // The harness of `crates/vuna-app/src/tags_page_tests.rs`.
         export component TagsHarness inherits Window {
             width: 800px;
             height: 600px;
@@ -589,4 +489,93 @@ pub mod tags_page {
             }
         }
     }
+}
+
+/// The harness of `crates/vuna-app/src/folder_access_tests.rs`.
+pub mod folder_access {
+    pub use super::all::{FolderAccess, NoteHarness};
+}
+
+/// The harness of `crates/vuna-app/src/home_ui_tests.rs`.
+pub mod home_ui {
+    pub use super::all::{FolderTile, FolderTools, HomeHarness, RecentItem, TileFocus};
+}
+
+/// The harness of `crates/vuna-app/src/ime_tests.rs`.
+pub mod ime {
+    pub use super::all::ImeHarness;
+}
+
+/// The harness of `crates/vuna-app/src/lane_drag_tests.rs`.
+pub mod lane_drag {
+    pub use super::all::{LaneBar, LaneDragHarness as Harness, LaneState, PictureBox, SnapState};
+}
+
+/// The harness of `crates/vuna-app/src/lyrics_tests.rs`.
+pub mod lyrics {
+    pub use super::all::{LyricsHarness as Harness, NowPlaying};
+}
+
+/// The harness of `crates/vuna-app/src/music_list_tests.rs`.
+pub mod music_list {
+    pub use super::all::{
+        ListsHarness, MusicAlbum, MusicArtist, MusicSong, MusicSpoken, MusicState,
+    };
+}
+
+/// The harness of `crates/vuna-app/src/play_edit_tests.rs`.
+pub mod play_edit {
+    pub use super::all::{
+        EditorHarness, MarkEdit, MemoLine, MusicBar, MusicRow, NowPlaying,
+        PlayEditPageHarness as PageHarness, PlayState,
+    };
+}
+
+/// The harness of `crates/vuna-app/src/play_feedback_tests.rs`.
+pub mod play_feedback {
+    pub use super::all::{FeedbackPage, MarkEdit, PlayState, TagHarness, TagSuggest, Theater};
+}
+
+/// The harness of `crates/vuna-app/src/play_page_tests.rs`.
+pub mod play_page {
+    pub use super::all::{
+        MemoLine, MusicBar, MusicRow, NarrowHarness, NowPlaying, PhotoState,
+        PlayPagePageHarness as PageHarness, PlayState, SettingsHarness, Theater, VideoActions,
+        VideoView,
+    };
+}
+
+/// The harness of `crates/vuna-app/src/player_popup_tests.rs`.
+pub mod player_popup {
+    pub use super::all::{MarkEdit, PhotoState, PlayState, PopupHarness, VideoView};
+}
+
+/// The harness of `crates/vuna-app/src/prefs_ui_tests.rs`.
+pub mod prefs_ui {
+    pub use super::all::{AssistantLayoutHarness, DupeState, DuplicateBadgeHarness, RecentItem};
+}
+
+/// The harness of `crates/vuna-app/src/rightcol_tests.rs`.
+pub mod rightcol {
+    pub use super::all::{
+        FilterState, FolderTools, PlayState, QueueHarness, QueuePreview, TaggedFilesHarness,
+        ToolsHarness, TwoColumnDragHarness,
+    };
+}
+
+/// The harness of `crates/vuna-app/src/selectable_tests.rs`.
+pub mod selectable {
+    pub use super::all::{GridHarness, RecentItem, Selection, TextHarness};
+}
+
+/// The harness of `crates/vuna-app/src/tab_focus_tests.rs`.
+pub mod tab_focus {
+    pub use super::all::{
+        FolderSection, MusicSong, MusicState, RecentItem, TabFocusHarness as Harness, TabState,
+    };
+}
+
+/// The harness of `crates/vuna-app/src/tags_page_tests.rs`.
+pub mod tags_page {
+    pub use super::all::{TagRow, TagsHarness, TagsState};
 }

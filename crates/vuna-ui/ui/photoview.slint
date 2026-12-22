@@ -774,7 +774,7 @@ export component PhotoView inherits Rectangle {
     }
 
     close-button := RoundIconButton {
-        visible: root.overlay-mode && !PipState.active && (root.chrome || self.opacity > 0);
+        visible: root.overlay-mode && !PipState.active && (root.chrome || self.shown-alpha > 0);
         x: 16px;
         y: 16px;
         size: 44px;
@@ -783,14 +783,15 @@ export component PhotoView inherits Rectangle {
         icon: Icons.close;
         tip: @tr("Close");
         key: "Esc";
-        opacity: root.chrome ? 1 : 0;
-        animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
+        alpha: root.chrome ? 1 : 0;
+        fade-time: root.chrome ? Theme.show : Theme.hide;
+        fade-easing: root.chrome ? Ease.decelerate : Ease.accelerate;
         clicked => {
             PhotoState.close-overlay();
         }
     }
     tab-button := RoundIconButton {
-        visible: root.overlay-mode && !PipState.active && (root.chrome || self.opacity > 0);
+        visible: root.overlay-mode && !PipState.active && (root.chrome || self.shown-alpha > 0);
         x: max(parent.width - self.width - 16px, close-button.x + close-button.width + 8px);
         y: 16px;
         size: 44px;
@@ -798,8 +799,9 @@ export component PhotoView inherits Rectangle {
         over: true;
         icon: Icons.open-in-new;
         tip: @tr("Open in a new tab");
-        opacity: root.chrome ? 1 : 0;
-        animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
+        alpha: root.chrome ? 1 : 0;
+        fade-time: root.chrome ? Theme.show : Theme.hide;
+        fade-easing: root.chrome ? Ease.decelerate : Ease.accelerate;
         clicked => {
             PhotoState.open-in-tab();
         }

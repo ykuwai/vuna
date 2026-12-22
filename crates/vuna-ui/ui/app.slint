@@ -1363,7 +1363,7 @@ export component AppWindow inherits Window {
     // The play page has "Open in a new tab" at its top right; a tab has the way back at the
     // same corner, so a video goes between watching in the library and its own workspace.
     page-button := RoundIconButton {
-        visible: root.has-media && !root.photo-mode && !root.pip && !VideoEditState.open && (root.controls-visible || self.opacity > 0);
+        visible: root.has-media && !root.photo-mode && !root.pip && !VideoEditState.open && (root.controls-visible || self.shown-alpha > 0);
         x: (corner-pill.visible ? corner-pill.x - 8px : root.width - root.panel-shown - 12px) - self.width;
         y: root.top-inset + 12px;
         size: 44px;
@@ -1371,8 +1371,9 @@ export component AppWindow inherits Window {
         over: true;
         icon: Icons.library-outline;
         tip: @tr("Watch on the play page");
-        opacity: root.controls-visible ? 1 : 0;
-        animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
+        alpha: root.controls-visible ? 1 : 0;
+        fade-time: root.controls-visible ? Theme.show : Theme.hide;
+        fade-easing: root.controls-visible ? Ease.decelerate : Ease.accelerate;
         clicked => {
             root.watch-on-page();
             keys.focus();

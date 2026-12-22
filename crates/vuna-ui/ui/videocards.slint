@@ -74,529 +74,538 @@ export component RecentCard inherits Rectangle {
     property <length> bar-inset: root.bar-hot ? 10px : 0px;
     animate bar-inset { duration: Theme.hover; easing: Ease.seek; }
     property <float> bar-at: clamp((bar-ta.mouse-x - root.bar-inset) / max(1px, thumb.width - 2 * root.bar-inset), 0, 1);
-    gate := PreviewGate {
-        hovered: root.hovered;
-        blocked: root.leaving || card-ta.pressed || root.renaming;
-        delay: Theme.preview-delay;
-        ask => {
-            // A photo has nothing to play (D-112).
-            if root.item.kind == 0 {
-                PreviewState.start(root.section, root.index, thumb.width, thumb.height);
-            }
-        }
-        release => {
-            PreviewState.end();
-        }
-    }
     // Fades and shrinks away before the card is really removed (see `gone`).
     property <bool> leaving;
-    opacity: self.leaving ? 0 : 1;
+    // How opaque the card is; a grid sets it (a dimmed card, a Shuffle's fade), which takes the
+    // place of the fade out on removal, as setting `opacity` did. The fade is on the card's body,
+    // not its root: a root that binds its opacity is copied by the Slint compiler into every place
+    // the card is used, which made the generated code about 7 MB bigger.
+    in property <float> alpha: self.leaving ? 0 : 1;
+    property <float> shown-alpha: root.alpha;
     // The cards of a Shuffle, old and new, are faded by the clock of the fade itself (see
     // ShuffleFade).
-    animate opacity { duration: root.interactive && !ShuffleFade.active ? Theme.hover : 0ms; easing: Ease.accelerate; }
-    gone := Timer {
-        interval: 200ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            root.remove();
-        }
-    }
-
-    // The whole card (thumbnail and text) opens the video. Ctrl (⌘) held at the press, or a middle
-    // click, opens it in a background tab (D-058).
-    card-ta := NavTouch {
-        enabled: root.interactive && !root.renaming;
-        intent: true;
-        swallow: root.dragging || root.carrying || root.dropped;
-        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
-        pickable: root.pickable;
-        picking: Selection.picking(root.section);
-        pick(how) => {
-            Selection.pick(root.section, root.index, how);
-            root.tab-pointed();
-        }
-        activated => {
-            root.clicked();
-        }
-        open-new => {
-            root.clicked();
-        }
-        menu(x, y) => {
-            root.menu(x, y);
-        }
-        moved => {
-            if root.reorderable && self.pressed {
-                if root.dragging || abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px {
-                    if !root.dragging && gate.asked {
-                        gate.asked = false;
-                        PreviewState.end();
-                    }
-                    root.dragging = true;
-                    root.drag(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+    animate shown-alpha { duration: root.interactive && !ShuffleFade.active ? Theme.hover : 0ms; easing: Ease.accelerate; }
+    body := Rectangle {
+        opacity: root.shown-alpha;
+        gate := PreviewGate {
+            hovered: root.hovered;
+            blocked: root.leaving || card-ta.pressed || root.renaming;
+            delay: Theme.preview-delay;
+            ask => {
+                // A photo has nothing to play (D-112).
+                if root.item.kind == 0 {
+                    PreviewState.start(root.section, root.index, thumb.width, thumb.height);
                 }
-            } else if self.pressed && root.interactive && root.item.kind == 0 {
-                if root.carrying || abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px {
-                    if !root.carrying {
-                        if gate.asked {
+            }
+            release => {
+                PreviewState.end();
+            }
+        }
+        gone := Timer {
+            interval: 200ms;
+            running: false;
+            triggered => {
+                self.running = false;
+                root.remove();
+            }
+        }
+
+        // The whole card (thumbnail and text) opens the video. Ctrl (⌘) held at the press, or a middle
+        // click, opens it in a background tab (D-058).
+        card-ta := NavTouch {
+            enabled: root.interactive && !root.renaming;
+            intent: true;
+            swallow: root.dragging || root.carrying || root.dropped;
+            mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+            pickable: root.pickable;
+            picking: Selection.picking(root.section);
+            pick(how) => {
+                Selection.pick(root.section, root.index, how);
+                root.tab-pointed();
+            }
+            activated => {
+                root.clicked();
+            }
+            open-new => {
+                root.clicked();
+            }
+            menu(x, y) => {
+                root.menu(x, y);
+            }
+            moved => {
+                if root.reorderable && self.pressed {
+                    if root.dragging || abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px {
+                        if !root.dragging && gate.asked {
                             gate.asked = false;
                             PreviewState.end();
                         }
-                        root.carrying = true;
-                        VideoDrag.begin(root.section, root.index, root.item.thumb, root.item.has-thumb);
+                        root.dragging = true;
+                        root.drag(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
                     }
-                    VideoDrag.x = self.at-x;
-                    VideoDrag.y = self.at-y;
+                } else if self.pressed && root.interactive && root.item.kind == 0 {
+                    if root.carrying || abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px {
+                        if !root.carrying {
+                            if gate.asked {
+                                gate.asked = false;
+                                PreviewState.end();
+                            }
+                            root.carrying = true;
+                            VideoDrag.begin(root.section, root.index, root.item.thumb, root.item.has-thumb);
+                        }
+                        VideoDrag.x = self.at-x;
+                        VideoDrag.y = self.at-y;
+                    }
+                }
+            }
+            // Whichever of the release and the click comes first ends a drag; the click that follows
+            // must not also open the video.
+            pointer(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    root.dropped = false;
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.carrying {
+                    // Carried towards a playlist: letting go never plays it, wherever it lands.
+                    root.carrying = false;
+                    root.dropped = true;
+                    VideoDrag.finish();
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.dragging {
+                    root.dragging = false;
+                    root.dropped = true;
+                    root.drop();
                 }
             }
         }
-        // Whichever of the release and the click comes first ends a drag; the click that follows
-        // must not also open the video.
-        pointer(e) => {
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                root.dropped = false;
-            }
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.carrying {
-                // Carried towards a playlist: letting go never plays it, wherever it lands.
-                root.carrying = false;
-                root.dropped = true;
-                VideoDrag.finish();
-            }
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.dragging {
-                root.dragging = false;
-                root.dropped = true;
-                root.drop();
-            }
-        }
-    }
 
-    // The keyboard focus (see TileFocus): a ring a little outside the picture.
-    FocusRing {
-        on: root.interactive && !root.lifted && (TileFocus.is(root.item.path, root.section) || card-stop.has-focus);
-        radius: Theme.radius-card;
-        pic-w: root.width;
-        pic-h: root.width / root.thumb-aspect;
-    }
+        // The keyboard focus (see TileFocus): a ring a little outside the picture.
+        FocusRing {
+            on: root.interactive && !root.lifted && (TileFocus.is(root.item.path, root.section) || card-stop.has-focus);
+            radius: Theme.radius-card;
+            pic-w: root.width;
+            pic-h: root.width / root.thumb-aspect;
+        }
 
-    VerticalLayout {
-    spacing: Theme.gap-m;
-    // The texts sit right under the picture, whatever room the card was given (a title of one
-    // line did not pull the folder up to it).
-    alignment: start;
+        VerticalLayout {
+        spacing: Theme.gap-m;
+        // The texts sit right under the picture, whatever room the card was given (a title of one
+        // line did not pull the folder up to it).
+        alignment: start;
 
-    thumb := VideoThumb {
-        height: self.width / root.thumb-aspect;
-        border-radius: Theme.radius-card;
-        lifted: root.lifted;
-        picture: root.item.thumb;
-        has-picture: root.item.has-thumb;
-        whole: true;
-        placeholder-icon: ItemIcon.of(root.item.kind, root.item.spoken);
-        placeholder-text: root.item.kind == 1 ? root.item.ext : "";
-        // Length, or the time left while previewing (YouTube counts down). It steps up out of
-        // the seek bar's way, and hides while the mini window is up. A photo says its format
-        // where that is worth saying (GIF, HEIC).
-        badge-text: root.item.kind == 1 ? root.item.badge : root.item.duration == "" ? "" : root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
-        badge-bottom: root.previewing ? 18px : 10px;
-        badge-opacity: root.bar-hot ? 0 : 1;
-        // Watched progress, like the bar under YouTube thumbnails (the preview's own bar takes
-        // its place).
-        progress: root.item.progress;
-        bar-opacity: root.previewing ? 0 : 1;
-        // The preview, fading in over the thumbnail.
-        Image {
-            // A sub-pixel nudge per frame (see PreviewState.tick).
-            x: root.previewing ? mod(PreviewState.tick, 2) * 0.01px : 0;
-            width: parent.width;
-            height: parent.height;
-            source: root.previewing ? PreviewState.frame : @image-url("");
-            image-fit: fill;
-            opacity: root.previewing ? 1 : 0;
-            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-        }
-        // A soft shade behind the seek bar, so it reads over bright video.
-        Rectangle {
-            y: parent.height - self.height;
-            height: 48px;
-            background: @linear-gradient(180deg, transparent 0%, Theme.over-shade-soft 100%);
-            opacity: root.previewing ? 1 : 0;
-            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-        }
-        // The same file is in more than one place (D-069): a small badge in the top left, on
-        // the same dark scrim as the length so it reads over any picture in both themes. It
-        // stays visible while the card previews.
-        if root.item.copies >= 2: Badge {
-            size: BadgeSize.large;
-            x: check.opacity > 0 ? 40px : 8px;
-            y: 8px;
-            border-radius: Theme.radius-tiny;
-            text: @tr("In {} places", root.item.copies);
-            ClickArea {
-                enabled: root.interactive;
-                changed has-hover => { root.dupe-hot = self.has-hover; }
-                accessible-role: button;
-                accessible-label: @tr("In {} places", root.item.copies);
-                clicked => { DupeState.show-page(); }
-            }
-        }
-        // A photo is marked with a small picture icon at the bottom left, where a video has
-        // nothing, so a grid of both reads at a glance (D-112).
-        if root.item.kind == 1: Badge {
-            size: BadgeSize.medium;
-            icon: Icons.image;
-            x: 8px;
-            y: parent.height - self.height - 10px;
-        }
-        // A favorite: a quiet star in the top right corner (the history's remove button takes
-        // the place while it shows).
-        if root.item.favorite && !(root.removable && root.hovered): FavoriteMark {
-            x: parent.width - self.width - 8px;
-            y: 8px;
-            opacity: root.previewing ? 0 : 1;
-            animate opacity { duration: Theme.hover; }
-        }
-        // A video with favorite scenes: the bookmark and how many, left of the favorite's star.
-        if root.item.scenes > 0 && !(root.removable && root.hovered): SceneMark {
-            count: root.item.scenes;
-            x: parent.width - self.width - 8px - (root.item.favorite ? 26px : 0px);
-            y: 8px;
-            opacity: root.previewing ? 0 : 1;
-            animate opacity { duration: Theme.hover; }
-        }
-        // The title over the foot of the picture, leaving room for the length at the right. A
-        // title being changed has its field here instead.
-        if !root.show-text && !root.renaming: Rectangle {
-            y: parent.height - self.height;
-            height: 48px;
-            background: @linear-gradient(180deg, transparent 0%, Theme.over-shade 100%);
-            opacity: root.hovered && !root.previewing ? 1 : 0;
-            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-            Text {
-                x: 10px;
-                y: parent.height - self.height - 10px;
-                width: parent.width - 20px - (root.item.duration == "" ? 0px : 64px);
-                text: FileNames.display(root.item.title, root.item.path);
-                color: Theme.over-fg;
-                font-size: Theme.font-small;
-                font-weight: Theme.weight-title;
-                overflow: elide;
-            }
-        }
-        if !root.show-text && root.renaming: Rectangle {
-            y: parent.height - self.height;
-            height: 72px;
-            background: @linear-gradient(180deg, transparent 0%, Theme.over-shade 100%);
-            Text {
-                x: 10px;
-                y: parent.height - 32px - 12px - self.height - 2px;
-                width: parent.width - 20px;
-                text: CardEdit.error;
-                color: Theme.over-fg;
-                font-size: Theme.font-caption;
-                overflow: elide;
-            }
-            RenameField {
-                x: 8px;
-                y: parent.height - self.height - 8px;
-                width: parent.width - 16px;
-                path: root.item.path;
-            }
-        }
-        PickRing {
+        thumb := VideoThumb {
+            height: self.width / root.thumb-aspect;
             border-radius: Theme.radius-card;
-            on: root.picked;
-        }
-        check := PickCheck {
-            x: 8px;
-            y: 8px;
-            list: root.section;
-            index: root.index;
-            on: root.picked;
-            file: root.item.path;
-            shown: root.pickable && (root.hovered || Selection.picking(root.section));
-            picked => { root.tab-pointed(); }
-        }
-        // The preview's seek bar (see bar-inset).
-        Rectangle {
-            property <length> line: root.bar-hot ? 5px : 3px;
-            animate line { duration: Theme.hover; easing: Ease.seek; }
-            property <length> mid: root.bar-hot ? self.height - 10px : self.height - self.line / 2;
-            animate mid { duration: Theme.hover; easing: Ease.seek; }
-            property <length> track: self.width - 2 * root.bar-inset;
-            opacity: root.previewing ? 1 : 0;
-            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+            lifted: root.lifted;
+            picture: root.item.thumb;
+            has-picture: root.item.has-thumb;
+            whole: true;
+            placeholder-icon: ItemIcon.of(root.item.kind, root.item.spoken);
+            placeholder-text: root.item.kind == 1 ? root.item.ext : "";
+            // Length, or the time left while previewing (YouTube counts down). It steps up out of
+            // the seek bar's way, and hides while the mini window is up. A photo says its format
+            // where that is worth saying (GIF, HEIC).
+            badge-text: root.item.kind == 1 ? root.item.badge : root.item.duration == "" ? "" : root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
+            badge-bottom: root.previewing ? 18px : 10px;
+            badge-opacity: root.bar-hot ? 0 : 1;
+            // Watched progress, like the bar under YouTube thumbnails (the preview's own bar takes
+            // its place).
+            progress: root.item.progress;
+            bar-opacity: root.previewing ? 0 : 1;
+            // The preview, fading in over the thumbnail.
+            Image {
+                // A sub-pixel nudge per frame (see PreviewState.tick).
+                x: root.previewing ? mod(PreviewState.tick, 2) * 0.01px : 0;
+                width: parent.width;
+                height: parent.height;
+                source: root.previewing ? PreviewState.frame : @image-url("");
+                image-fit: fill;
+                opacity: root.previewing ? 1 : 0;
+                animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+            }
+            // A soft shade behind the seek bar, so it reads over bright video.
             Rectangle {
-                x: root.bar-inset;
-                width: parent.track;
-                y: parent.mid - parent.line / 2;
-                height: parent.line;
-                border-radius: root.bar-hot ? parent.line / 2 : 0px;
-                background: root.bar-hot ? Theme.over-track-soft : Theme.over-track-faint;
-                animate background { duration: Theme.hover; }
-                // Up to the pointer, a little lighter (as on the player's bar).
-                Rectangle {
-                    x: 0;
-                    width: root.bar-hot ? parent.width * root.bar-at : 0;
-                    border-radius: parent.border-radius;
-                    background: Theme.over-track-lit;
-                }
-                Rectangle {
-                    x: 0;
-                    width: parent.width * PreviewState.progress;
-                    border-radius: parent.border-radius;
-                    background: root.bar-hot ? Theme.accent : Theme.over-bar;
-                    animate background { duration: Theme.hover; }
-                }
+                y: parent.height - self.height;
+                height: 48px;
+                background: @linear-gradient(180deg, transparent 0%, Theme.over-shade-soft 100%);
+                opacity: root.previewing ? 1 : 0;
+                animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
             }
-            // The favorite scenes: a small bookmark above the bar at their moment. The one the pointer
-            // is near is a little larger, and the preview plays from it.
-            for mark[i] in PreviewState.marks: Icon {
-                property <bool> near: root.previewing && PreviewState.near-mark == i;
-                size: self.near ? 14px : 11px;
-                animate size { duration: Theme.hover; easing: Ease.seek; }
-                source: Icons.scene;
-                colorize: Theme.star;
-                x: root.bar-inset + parent.track * mark - self.width / 2;
-                y: parent.mid - self.height - (root.bar-hot ? 5px : 3px);
-            }
-            Rectangle {
-                property <length> d: root.previewing && root.bar-hot ? 13px : 0px;
-                animate d { duration: Theme.hover; easing: Ease.seek; }
-                x: root.bar-inset + parent.track * PreviewState.progress - self.d / 2;
-                y: parent.mid - self.d / 2;
-                width: self.d;
-                height: self.d;
-                border-radius: self.d / 2;
-                background: Theme.accent;
-                drop-shadow-blur: 3px;
-                drop-shadow-color: Theme.over-shade-mid;
-            }
-        }
-        // Hovering the bar shows that moment; a click moves the preview there (the video
-        // itself opens from the picture or the title).
-        bar-ta := TouchArea {
-            y: parent.height - self.height;
-            height: 28px;
-            enabled: root.previewing;
-            mouse-cursor: MouseCursor.pointer;
-            changed mouse-x => {
-                if self.has-hover && root.previewing {
-                    PreviewState.hover(root.bar-at);
+            // The same file is in more than one place (D-069): a small badge in the top left, on
+            // the same dark scrim as the length so it reads over any picture in both themes. It
+            // stays visible while the card previews.
+            if root.item.copies >= 2: Badge {
+                size: BadgeSize.large;
+                x: check.opacity > 0 ? 40px : 8px;
+                y: 8px;
+                border-radius: Theme.radius-tiny;
+                text: @tr("In {} places", root.item.copies);
+                ClickArea {
+                    enabled: root.interactive;
+                    changed has-hover => { root.dupe-hot = self.has-hover; }
+                    accessible-role: button;
+                    accessible-label: @tr("In {} places", root.item.copies);
+                    clicked => { DupeState.show-page(); }
                 }
             }
-            // Off the bar, the preview is no longer tied to a scene (-1).
-            changed has-hover => {
-                if !self.has-hover && root.previewing {
-                    PreviewState.hover(-1);
-                }
+            // A photo is marked with a small picture icon at the bottom left, where a video has
+            // nothing, so a grid of both reads at a glance (D-112).
+            if root.item.kind == 1: Badge {
+                size: BadgeSize.medium;
+                icon: Icons.image;
+                x: 8px;
+                y: parent.height - self.height - 10px;
             }
-            clicked => {
-                PreviewState.seek(root.bar-at);
+            // A favorite: a quiet star in the top right corner (the history's remove button takes
+            // the place while it shows).
+            if root.item.favorite && !(root.removable && root.hovered): FavoriteMark {
+                x: parent.width - self.width - 8px;
+                y: 8px;
+                opacity: root.previewing ? 0 : 1;
+                animate opacity { duration: Theme.hover; }
             }
-        }
-        // The mini window: a frame of the hovered moment with its time under it.
-        Rectangle {
-            property <length> wide-w: clamp(parent.width * 0.4, 96px, 168px);
-            // A tall (portrait) frame must still fit above the bar inside the card.
-            property <length> mh: min(self.wide-w / PreviewState.thumb-aspect, max(parent.height - 50px, 40px));
-            property <length> mw: self.mh * PreviewState.thumb-aspect;
-            width: self.mw;
-            height: self.mh + 26px;
-            x: clamp(root.bar-inset + root.bar-at * (parent.width - 2 * root.bar-inset) - self.mw / 2, 6px, max(6px, parent.width - self.mw - 6px));
-            y: parent.height - 16px - self.height;
-            opacity: root.bar-hot ? 1 : 0;
-            animate opacity { duration: root.bar-hot ? Theme.quick : Theme.hide; easing: Ease.seek; }
-            visible: self.opacity > 0;
-            Rectangle {
-                y: 0;
-                height: parent.mh;
-                border-radius: Theme.radius-small;
-                clip: true;
-                background: Theme.video;
-                drop-shadow-blur: 10px;
-                drop-shadow-color: Theme.over-shadow;
-                Image {
-                    width: parent.width;
-                    height: parent.height;
-                    source: PreviewState.thumb;
-                    image-fit: cover;
-                    opacity: PreviewState.thumb-ready ? 1 : 0;
-                    animate opacity { duration: Theme.quick; }
-                }
-                // White frame over the picture, like YouTube's.
-                Rectangle {
-                    border-radius: Theme.radius-small;
-                    border-width: 2px;
-                    border-color: Theme.over-fg;
-                }
+            // A video with favorite scenes: the bookmark and how many, left of the favorite's star.
+            if root.item.scenes > 0 && !(root.removable && root.hovered): SceneMark {
+                count: root.item.scenes;
+                x: parent.width - self.width - 8px - (root.item.favorite ? 26px : 0px);
+                y: 8px;
+                opacity: root.previewing ? 0 : 1;
+                animate opacity { duration: Theme.hover; }
             }
-            Rectangle {
-                y: parent.mh + 4px;
-                x: (parent.width - self.width) / 2;
-                width: at.preferred-width + 12px;
-                height: 20px;
-                border-radius: self.height / 2;
-                background: Theme.pill;
-                at := Text {
-                    text: PreviewState.hover-time;
+            // The title over the foot of the picture, leaving room for the length at the right. A
+            // title being changed has its field here instead.
+            if !root.show-text && !root.renaming: Rectangle {
+                y: parent.height - self.height;
+                height: 48px;
+                background: @linear-gradient(180deg, transparent 0%, Theme.over-shade 100%);
+                opacity: root.hovered && !root.previewing ? 1 : 0;
+                animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+                Text {
+                    x: 10px;
+                    y: parent.height - self.height - 10px;
+                    width: parent.width - 20px - (root.item.duration == "" ? 0px : 64px);
+                    text: FileNames.display(root.item.title, root.item.path);
                     color: Theme.over-fg;
                     font-size: Theme.font-small;
-                    font-weight: 600;
-                    vertical-alignment: center;
+                    font-weight: Theme.weight-title;
+                    overflow: elide;
+                }
+            }
+            if !root.show-text && root.renaming: Rectangle {
+                y: parent.height - self.height;
+                height: 72px;
+                background: @linear-gradient(180deg, transparent 0%, Theme.over-shade 100%);
+                Text {
+                    x: 10px;
+                    y: parent.height - 32px - 12px - self.height - 2px;
+                    width: parent.width - 20px;
+                    text: CardEdit.error;
+                    color: Theme.over-fg;
+                    font-size: Theme.font-caption;
+                    overflow: elide;
+                }
+                RenameField {
+                    x: 8px;
+                    y: parent.height - self.height - 8px;
+                    width: parent.width - 16px;
+                    path: root.item.path;
+                }
+            }
+            PickRing {
+                border-radius: Theme.radius-card;
+                on: root.picked;
+            }
+            check := PickCheck {
+                x: 8px;
+                y: 8px;
+                list: root.section;
+                index: root.index;
+                on: root.picked;
+                file: root.item.path;
+                shown: root.pickable && (root.hovered || Selection.picking(root.section));
+                picked => { root.tab-pointed(); }
+            }
+            // The preview's seek bar (see bar-inset).
+            Rectangle {
+                property <length> line: root.bar-hot ? 5px : 3px;
+                animate line { duration: Theme.hover; easing: Ease.seek; }
+                property <length> mid: root.bar-hot ? self.height - 10px : self.height - self.line / 2;
+                animate mid { duration: Theme.hover; easing: Ease.seek; }
+                property <length> track: self.width - 2 * root.bar-inset;
+                opacity: root.previewing ? 1 : 0;
+                animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+                Rectangle {
+                    x: root.bar-inset;
+                    width: parent.track;
+                    y: parent.mid - parent.line / 2;
+                    height: parent.line;
+                    border-radius: root.bar-hot ? parent.line / 2 : 0px;
+                    background: root.bar-hot ? Theme.over-track-soft : Theme.over-track-faint;
+                    animate background { duration: Theme.hover; }
+                    // Up to the pointer, a little lighter (as on the player's bar).
+                    Rectangle {
+                        x: 0;
+                        width: root.bar-hot ? parent.width * root.bar-at : 0;
+                        border-radius: parent.border-radius;
+                        background: Theme.over-track-lit;
+                    }
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * PreviewState.progress;
+                        border-radius: parent.border-radius;
+                        background: root.bar-hot ? Theme.accent : Theme.over-bar;
+                        animate background { duration: Theme.hover; }
+                    }
+                }
+                // The favorite scenes: a small bookmark above the bar at their moment. The one the pointer
+                // is near is a little larger, and the preview plays from it.
+                for mark[i] in PreviewState.marks: Icon {
+                    property <bool> near: root.previewing && PreviewState.near-mark == i;
+                    size: self.near ? 14px : 11px;
+                    animate size { duration: Theme.hover; easing: Ease.seek; }
+                    source: Icons.scene;
+                    colorize: Theme.star;
+                    x: root.bar-inset + parent.track * mark - self.width / 2;
+                    y: parent.mid - self.height - (root.bar-hot ? 5px : 3px);
+                }
+                Rectangle {
+                    property <length> d: root.previewing && root.bar-hot ? 13px : 0px;
+                    animate d { duration: Theme.hover; easing: Ease.seek; }
+                    x: root.bar-inset + parent.track * PreviewState.progress - self.d / 2;
+                    y: parent.mid - self.d / 2;
+                    width: self.d;
+                    height: self.d;
+                    border-radius: self.d / 2;
+                    background: Theme.accent;
+                    drop-shadow-blur: 3px;
+                    drop-shadow-color: Theme.over-shade-mid;
+                }
+            }
+            // Hovering the bar shows that moment; a click moves the preview there (the video
+            // itself opens from the picture or the title).
+            bar-ta := TouchArea {
+                y: parent.height - self.height;
+                height: 28px;
+                enabled: root.previewing;
+                mouse-cursor: MouseCursor.pointer;
+                changed mouse-x => {
+                    if self.has-hover && root.previewing {
+                        PreviewState.hover(root.bar-at);
+                    }
+                }
+                // Off the bar, the preview is no longer tied to a scene (-1).
+                changed has-hover => {
+                    if !self.has-hover && root.previewing {
+                        PreviewState.hover(-1);
+                    }
+                }
+                clicked => {
+                    PreviewState.seek(root.bar-at);
+                }
+            }
+            // The mini window: a frame of the hovered moment with its time under it.
+            Rectangle {
+                property <length> wide-w: clamp(parent.width * 0.4, 96px, 168px);
+                // A tall (portrait) frame must still fit above the bar inside the card.
+                property <length> mh: min(self.wide-w / PreviewState.thumb-aspect, max(parent.height - 50px, 40px));
+                property <length> mw: self.mh * PreviewState.thumb-aspect;
+                width: self.mw;
+                height: self.mh + 26px;
+                x: clamp(root.bar-inset + root.bar-at * (parent.width - 2 * root.bar-inset) - self.mw / 2, 6px, max(6px, parent.width - self.mw - 6px));
+                y: parent.height - 16px - self.height;
+                opacity: root.bar-hot ? 1 : 0;
+                animate opacity { duration: root.bar-hot ? Theme.quick : Theme.hide; easing: Ease.seek; }
+                visible: self.opacity > 0;
+                Rectangle {
+                    y: 0;
+                    height: parent.mh;
+                    border-radius: Theme.radius-small;
+                    clip: true;
+                    background: Theme.video;
+                    drop-shadow-blur: 10px;
+                    drop-shadow-color: Theme.over-shadow;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: PreviewState.thumb;
+                        image-fit: cover;
+                        opacity: PreviewState.thumb-ready ? 1 : 0;
+                        animate opacity { duration: Theme.quick; }
+                    }
+                    // White frame over the picture, like YouTube's.
+                    Rectangle {
+                        border-radius: Theme.radius-small;
+                        border-width: 2px;
+                        border-color: Theme.over-fg;
+                    }
+                }
+                Rectangle {
+                    y: parent.mh + 4px;
+                    x: (parent.width - self.width) / 2;
+                    width: at.preferred-width + 12px;
+                    height: 20px;
+                    border-radius: self.height / 2;
+                    background: Theme.pill;
+                    at := Text {
+                        text: PreviewState.hover-time;
+                        color: Theme.over-fg;
+                        font-size: Theme.font-small;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            // Corner buttons. The × (history only) keeps its place; sound and subtitles come in to
+            // its left once the preview plays, so a click aimed at the × never lands on them.
+            // Corner buttons, kept small against the thumbnail. The × (history only) keeps its
+            // place; sound and subtitles come in to its left once the preview plays, so a click
+            // aimed at the × never lands on them. Resting on one names it just below.
+            property <length> corner: root.removable ? self.width - 6px - 26px - 4px : self.width - 6px;
+            cc-btn := RoundIconButton {
+                over: true;
+                size: 26px;
+                icon-size: 16px;
+                y: 6px;
+                visible: PreviewState.has-subtitles;
+                x: parent.corner - self.width;
+                alpha: root.previewing ? 1 : 0;
+                enabled: root.previewing;
+                icon: PreviewState.captions ? Icons.cc-on : Icons.cc-off;
+                tip: PreviewState.captions ? @tr("Turn subtitles off") : @tr("Turn subtitles on");
+                clicked => {
+                    PreviewState.toggle-captions();
+                }
+            }
+            mute-btn := RoundIconButton {
+                over: true;
+                size: 26px;
+                icon-size: 16px;
+                y: 6px;
+                x: parent.corner - (PreviewState.has-subtitles ? 26px + 4px : 0) - self.width;
+                alpha: root.previewing ? 1 : 0;
+                enabled: root.previewing;
+                icon: PreviewState.muted ? Icons.volume-off : Icons.volume-up;
+                tip: PreviewState.muted ? @tr("Unmute") : @tr("Mute");
+                clicked => {
+                    PreviewState.toggle-mute();
+                }
+            }
+            remove-btn := RoundIconButton {
+                over: true;
+                size: 26px;
+                icon-size: 16px;
+                y: 6px;
+                visible: root.removable && root.hovered;
+                x: parent.width - self.width - 6px;
+                icon: Icons.close;
+                tip: @tr("Remove from history");
+                clicked => {
+                    root.leaving = true;
+                    gone.running = true;
                 }
             }
         }
-        // Corner buttons. The × (history only) keeps its place; sound and subtitles come in to
-        // its left once the preview plays, so a click aimed at the × never lands on them.
-        // Corner buttons, kept small against the thumbnail. The × (history only) keeps its
-        // place; sound and subtitles come in to its left once the preview plays, so a click
-        // aimed at the × never lands on them. Resting on one names it just below.
-        property <length> corner: root.removable ? self.width - 6px - 26px - 4px : self.width - 6px;
-        cc-btn := RoundIconButton {
-            over: true;
-            size: 26px;
-            icon-size: 16px;
-            y: 6px;
-            visible: PreviewState.has-subtitles;
-            x: parent.corner - self.width;
-            opacity: root.previewing ? 1 : 0;
-            enabled: root.previewing;
-            icon: PreviewState.captions ? Icons.cc-on : Icons.cc-off;
-            tip: PreviewState.captions ? @tr("Turn subtitles off") : @tr("Turn subtitles on");
-            clicked => {
-                PreviewState.toggle-captions();
-            }
+        // The title, or a field in its place while it's renamed (right-click, Rename).
+        if root.show-text && !root.renaming: Text {
+            text: FileNames.display(root.item.title, root.item.path);
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: Theme.weight-title;
+            // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
+            // every font run of the last line, wherever Japanese meets Latin.
+            wrap: word-wrap;
+            max-lines: 2;
+            overflow: clip;
         }
-        mute-btn := RoundIconButton {
-            over: true;
-            size: 26px;
-            icon-size: 16px;
-            y: 6px;
-            x: parent.corner - (PreviewState.has-subtitles ? 26px + 4px : 0) - self.width;
-            opacity: root.previewing ? 1 : 0;
-            enabled: root.previewing;
-            icon: PreviewState.muted ? Icons.volume-off : Icons.volume-up;
-            tip: PreviewState.muted ? @tr("Unmute") : @tr("Mute");
-            clicked => {
-                PreviewState.toggle-mute();
-            }
+        if root.show-text && root.renaming: RenameField {
+            path: root.item.path;
         }
-        remove-btn := RoundIconButton {
-            over: true;
-            size: 26px;
-            icon-size: 16px;
-            y: 6px;
-            visible: root.removable && root.hovered;
-            x: parent.width - self.width - 6px;
-            icon: Icons.close;
-            tip: @tr("Remove from history");
-            clicked => {
-                root.leaving = true;
-                gone.running = true;
+        // Under the title, flush left: where it is (a click goes to that folder), and, for a video
+        // left part-way, the other way to start than a click on the card takes (text only).
+        if root.show-text: Rectangle {
+            height: detail-text.preferred-height;
+            detail-text := Text {
+                x: 0px;
+                width: parent.width;
+                text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
+                color: root.renaming && CardEdit.error != "" ? Theme.danger-text : folder-ta.has-hover && folder-ta.enabled ? Theme.accent-ink : Theme.text-muted;
+                font-size: Theme.font-small;
+                horizontal-alignment: left;
+                overflow: elide;
             }
-        }
-    }
-    // The title, or a field in its place while it's renamed (right-click, Rename).
-    if root.show-text && !root.renaming: Text {
-        text: FileNames.display(root.item.title, root.item.path);
-        color: Theme.text;
-        font-size: Theme.font-body;
-        font-weight: Theme.weight-title;
-        // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
-        // every font run of the last line, wherever Japanese meets Latin.
-        wrap: word-wrap;
-        max-lines: 2;
-        overflow: clip;
-    }
-    if root.show-text && root.renaming: RenameField {
-        path: root.item.path;
-    }
-    // Under the title, flush left: where it is (a click goes to that folder), and, for a video
-    // left part-way, the other way to start than a click on the card takes (text only).
-    if root.show-text: Rectangle {
-        height: detail-text.preferred-height;
-        detail-text := Text {
-            x: 0px;
-            width: parent.width;
-            text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
-            color: root.renaming && CardEdit.error != "" ? Theme.danger-text : folder-ta.has-hover && folder-ta.enabled ? Theme.accent-ink : Theme.text-muted;
-            font-size: Theme.font-small;
-            horizontal-alignment: left;
-            overflow: elide;
-        }
-        folder-ta := TouchArea {
-            x: 0px;
-            width: min(detail-text.preferred-width, parent.width);
-            changed has-hover => {
-                root.folder-hot = self.has-hover;
-            }
-            enabled: root.item.detail != "" && !root.renaming && root.interactive && !Selection.picking(root.section);
-            mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
-            pointer-event(e) => {
-                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
-                    root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            folder-ta := TouchArea {
+                x: 0px;
+                width: min(detail-text.preferred-width, parent.width);
+                changed has-hover => {
+                    root.folder-hot = self.has-hover;
                 }
-            }
-            clicked => {
-                ResumeNote.open-folder(root.section, root.index);
-            }
-        }
-    }
-    if root.show-text && root.item.has-resume && !root.renaming && root.interactive: Rectangle {
-        height: other-label.preferred-height;
-        other-label := Text {
-            x: 0px;
-            width: parent.width;
-            text: ResumeNote.mode-beginning ? root.item.resume-label : @tr("From the start");
-            color: other-ta.has-hover ? Theme.accent-ink : Theme.text-muted;
-            font-size: Theme.font-small;
-            font-weight: 600;
-            horizontal-alignment: left;
-            overflow: elide;
-        }
-        other-ta := TouchArea {
-            x: 0px;
-            width: min(other-label.preferred-width, parent.width);
-            changed has-hover => {
-                root.other-hot = self.has-hover;
-            }
-            enabled: !Selection.picking(root.section);
-            mouse-cursor: MouseCursor.pointer;
-            pointer-event(e) => {
-                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
-                    root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                enabled: root.item.detail != "" && !root.renaming && root.interactive && !Selection.picking(root.section);
+                mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                        root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
                 }
-            }
-            clicked => {
-                if ResumeNote.mode-beginning {
-                    ResumeNote.resume-card(root.section, root.index);
-                } else {
-                    ResumeNote.start-card(root.section, root.index);
+                clicked => {
+                    ResumeNote.open-folder(root.section, root.index);
                 }
             }
         }
-    }
-    }
-    card-stop := TabStop {
-        available: root.tab-stop && root.interactive && !root.lifted;
-        no-ring: true;
-        ring-radius: Theme.radius-card;
-        reveal-margin: 72px;
-        arrows: true;
-        range-arrows: root.pickable;
-        range-arrow(dx, dy) => { root.tab-extend(dx, dy); }
-        follow: root.tab-follow;
-        arrow(dx, dy) => {
-            root.tab-arrow(dx, dy);
+        if root.show-text && root.item.has-resume && !root.renaming && root.interactive: Rectangle {
+            height: other-label.preferred-height;
+            other-label := Text {
+                x: 0px;
+                width: parent.width;
+                text: ResumeNote.mode-beginning ? root.item.resume-label : @tr("From the start");
+                color: other-ta.has-hover ? Theme.accent-ink : Theme.text-muted;
+                font-size: Theme.font-small;
+                font-weight: 600;
+                horizontal-alignment: left;
+                overflow: elide;
+            }
+            other-ta := TouchArea {
+                x: 0px;
+                width: min(other-label.preferred-width, parent.width);
+                changed has-hover => {
+                    root.other-hot = self.has-hover;
+                }
+                enabled: !Selection.picking(root.section);
+                mouse-cursor: MouseCursor.pointer;
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                        root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+                clicked => {
+                    if ResumeNote.mode-beginning {
+                        ResumeNote.resume-card(root.section, root.index);
+                    } else {
+                        ResumeNote.start-card(root.section, root.index);
+                    }
+                }
+            }
         }
-        gained => {
-            root.tab-gained();
         }
-        activated => {
-            root.clicked();
+        card-stop := TabStop {
+            available: root.tab-stop && root.interactive && !root.lifted;
+            no-ring: true;
+            ring-radius: Theme.radius-card;
+            reveal-margin: 72px;
+            arrows: true;
+            range-arrows: root.pickable;
+            range-arrow(dx, dy) => { root.tab-extend(dx, dy); }
+            follow: root.tab-follow;
+            arrow(dx, dy) => {
+                root.tab-arrow(dx, dy);
+            }
+            gained => {
+                root.tab-gained();
+            }
+            activated => {
+                root.clicked();
+            }
         }
     }
 }
+
 
 // YouTube's "related videos" row: small thumbnail on the left, text on the right.
 export component RelatedRow inherits Rectangle {
@@ -921,7 +930,7 @@ export component CardGrid inherits Rectangle {
         width: root.card-width;
         height: root.card-height;
         visible: i >= root.first && i < root.first + root.shown;
-        opacity: root.ghost ? ShuffleFade.alpha(i - root.first) * (item.dimmed ? 0.45 : 1) : i == root.drag-from ? 0 : (root.arriving ? ShuffleFade.arrive(i - root.first) : 1) * (item.dimmed && !self.hovered ? 0.45 : 1);
+        alpha: root.ghost ? ShuffleFade.alpha(i - root.first) * (item.dimmed ? 0.45 : 1) : i == root.drag-from ? 0 : (root.arriving ? ShuffleFade.arrive(i - root.first) : 1) * (item.dimmed && !self.hovered ? 0.45 : 1);
         interactive: !root.ghost;
         item: item;
         removable: root.removable;

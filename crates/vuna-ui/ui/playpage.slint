@@ -345,8 +345,9 @@ component MusicStage inherits Rectangle {
         x: parent.width - self.width - 12px;
         y: 12px;
         visible: NowPlaying.lyrics-kind != 0 && !NowPlaying.loading;
-        opacity: root.chrome || self.hovered ? 1 : 0;
-        animate opacity { duration: Theme.show; }
+        alpha: root.chrome || self.hovered ? 1 : 0;
+        fade-time: Theme.show;
+        fade-easing: linear;
         size: 40px;
         icon-size: 22px;
         over: true;
@@ -1195,7 +1196,7 @@ component PlayTitle inherits Rectangle {
                 icon-size: 18px;
                 tint: Theme.text-muted;
                 tip: @tr("Rename the file");
-                opacity: self.hovered ? 1 : over.has-hover ? 0.7 : 0.35;
+                alpha: self.hovered ? 1 : over.has-hover ? 0.7 : 0.35;
                 clicked => {
                     PlayState.rename-text = PlayState.file-stem;
                     PlayState.rename-error = "";
@@ -1784,7 +1785,7 @@ component SongRow inherits Rectangle {
             alignment: center;
             rm := RoundIconButton {
                 visible: !root.now;
-                opacity: root.over ? 1 : 0;
+                alpha: root.over ? 1 : 0;
                 enabled: root.over;
                 size: 32px;
                 icon-size: 18px;
