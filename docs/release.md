@@ -33,11 +33,14 @@ and swaps it in after vuna exits. A button in the toolbar offers to restart at o
 show opens again where it was. Settings, Updates offers Automatically (the default), Ask first and
 Never. A check reads the list of releases and sends nothing else.
 
-## Signing (not yet)
+## Signing
 
-- Windows: apply to [SignPath Foundation](https://signpath.org/) after the first release, then add
-  its signing step to the Windows job. Until then SmartScreen warns on the first start.
-- macOS: the Developer ID certificate and an App Store Connect API key go into the repository's
-  secrets, and `vpk pack` gets `--signAppIdentity`, `--signInstallIdentity` and `--notaryProfile`.
-  Until then the app is signed ad hoc and the first open of
-  the installer has to be allowed in System Settings, Privacy & Security.
+- macOS: `vuna.app` and the installer are signed with Developer ID certificates and notarized.
+  The repository's secrets hold what that needs. A release stops without them.
+  - `MAC_CERTIFICATES_P12` the Developer ID Application and Developer ID Installer certificates
+    with their keys, exported together from Keychain Access as a `.p12`, in base64
+  - `MAC_CERTIFICATES_PASSWORD` the password of that export
+  - `MAC_NOTARY_KEY_P8`, `MAC_NOTARY_KEY_ID` and `MAC_NOTARY_ISSUER_ID` a team API key from App
+    Store Connect (Users and Access, Integrations) with the Developer role
+- Windows, not yet: apply to [SignPath Foundation](https://signpath.org/) after the first release,
+  then add its signing step to the Windows job. Until then SmartScreen warns on the first start.

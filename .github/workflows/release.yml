@@ -9,8 +9,10 @@ name: release
 # rehearsal: it builds, packs and starts the three packages and keeps them as artifacts of the
 # run, and publishes nothing.
 #
-# Not signed yet: Windows signing comes from SignPath Foundation after the first release, and the
-# Mac's Developer ID signing and notarization need their secrets first (docs/release.md).
+# The Mac's packages are signed with the Developer ID certificates and notarized when the
+# repository's secrets hold them (docs/release.md): always for a tag, and for rehearsals on this
+# repository's own branches. A pull request from a fork gets no secrets and signs ad hoc. Windows
+# is not signed yet: that comes from SignPath Foundation after the first release.
 on:
   push:
     tags: ["v*"]
@@ -128,6 +130,52 @@ jobs:
             Linux)
               mkdir -p pack && cp dist/vuna pack/ && cp LICENSE pack/LICENSE.txt ;;
           esac
+      - name: The Mac's certificates
+        if: runner.os == 'macOS'
+        env:
+          CERTIFICATES: ${{ secrets.MAC_CERTIFICATES_P12 }}
+          CERTIFICATES_PASSWORD: ${{ secrets.MAC_CERTIFICATES_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.MAC_NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MAC_NOTARY_ISSUER_ID }}
+        run: |
+          if [ -z "$CERTIFICATES" ]; then
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              echo "A release needs the MAC_* secrets (docs/release.md)" >&2
+              exit 1
+            fi
+            echo "No certificates here: signing ad hoc"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(openssl rand -hex 24)
+          umask 077
+          printf %s "$CERTIFICATES" | base64 --decode > "$RUNNER_TEMP/certificates.p12"
+          printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificates.p12" -k "$keychain" -P "$CERTIFICATES_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/productsign -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          xcrun notarytool store-credentials vuna-notary --keychain "$keychain" \
+            --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
+          rm "$RUNNER_TEMP/certificates.p12" "$RUNNER_TEMP/notary.p8"
+          identity() {
+            security find-identity -v "$keychain" | sed -n "s/.*\"\($1: .*\)\"/\1/p" | head -1
+          }
+          app=$(identity "Developer ID Application")
+          installer=$(identity "Developer ID Installer")
+          if [ -z "$app" ] || [ -z "$installer" ]; then
+            echo "MAC_CERTIFICATES_P12 must hold a Developer ID Application and a Developer ID Installer certificate" >&2
+            exit 1
+          fi
+          {
+            echo "MAC_KEYCHAIN=$keychain"
+            echo "MAC_APP_IDENTITY=$app"
+            echo "MAC_INSTALLER_IDENTITY=$installer"
+          } >> "$GITHUB_ENV"
       - name: Pack
         run: |
           common=(--packId vuna --packVersion "$VERSION" --packTitle vuna --packAuthors ykuwai --channel ${{ matrix.channel }} --outputDir Releases)
@@ -135,10 +183,20 @@ jobs:
             Windows)
               vpk pack "${common[@]}" --packDir dist --mainExe vuna.exe --icon assets/logo/vuna.ico ;;
             macOS)
-              # Ad hoc ("-"), but signed: vpk adds its updater to vuna.app, which breaks the
-              # signature `cargo xtask dist` made. The libraries and helpers keep theirs.
-              vpk pack "${common[@]}" --packDir dist/vuna.app --mainExe vuna \
-                --signAppIdentity - --signDisableDeep --signEntitlements assets/macos/release.entitlements ;;
+              # vpk adds its updater to vuna.app and signs that and the app. The libraries and
+              # helpers inside are signed first, here (ad hoc, by `cargo xtask dist`, without
+              # certificates).
+              sign=(--signDisableDeep --signEntitlements assets/macos/release.entitlements)
+              if [ -n "${MAC_APP_IDENTITY:-}" ]; then
+                for part in dist/vuna.app/Contents/Frameworks/* dist/vuna.app/Contents/Helpers/*; do
+                  codesign --force --timestamp --options runtime --keychain "$MAC_KEYCHAIN" -s "$MAC_APP_IDENTITY" "$part"
+                done
+                sign+=(--signAppIdentity "$MAC_APP_IDENTITY" --signInstallIdentity "$MAC_INSTALLER_IDENTITY"
+                  --notaryProfile vuna-notary --keychain "$MAC_KEYCHAIN")
+              else
+                sign+=(--signAppIdentity -)
+              fi
+              vpk pack "${common[@]}" --packDir dist/vuna.app --mainExe vuna "${sign[@]}" ;;
             Linux)
               vpk pack "${common[@]}" --packDir pack --mainExe vuna --icon assets/logo/vuna-256.png --categories "AudioVideo;Video;Player" ;;
           esac
@@ -165,12 +223,21 @@ jobs:
             macOS)
               ditto -x -k ../Releases/*Portable.zip .
               codesign --verify --deep --strict --verbose=2 vuna.app
+              if [ -n "${MAC_APP_IDENTITY:-}" ]; then
+                # What Gatekeeper will say on the computer of somebody who downloads it.
+                spctl --assess --type execute --verbose=2 vuna.app
+                spctl --assess --type install --verbose=2 ../Releases/*Setup.pkg
+                xcrun stapler validate ../Releases/*Setup.pkg
+              fi
               hello ./vuna.app/Contents/MacOS/vuna ;;
             Linux)
               cp ../Releases/*.AppImage vuna.AppImage && chmod +x vuna.AppImage
               ./vuna.AppImage --appimage-extract > /dev/null
               hello ./squashfs-root/AppRun ;;
           esac
+      - name: Forget the certificates
+        if: always() && runner.os == 'macOS'
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2> /dev/null || true
       - uses: actions/upload-artifact@v7
         with:
           name: vuna-${{ matrix.channel }}
