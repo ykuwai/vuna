@@ -67,7 +67,8 @@ pub enum Status {
     Available { version: String },
     /// Downloading the newer version, `percent` from 0 to 100.
     Downloading { version: String, percent: u8 },
-    /// Downloaded: it goes in when vuna closes, or now with [`Updater::restart_to_update`].
+    /// Downloaded: it goes in when vuna closes, and starts again after
+    /// [`Updater::request_restart`].
     Ready { version: String },
 }
 
@@ -86,9 +87,17 @@ pub(crate) trait Backend: Send + Sync + 'static {
 
 /// Velopack's hooks for install, update and uninstall. Call first thing in `main`: when the
 /// installer or the updater starts vuna for one of them, this does it and exits.
+///
+/// A downloaded version is not put in at start: that is the worker's to decide, under the
+/// user's setting. Velopack reads the arguments as UTF-8 and panics on others; its own are
+/// plain words, so a launch with a path that is not UTF-8 (Unix) is no hook and skips this.
 pub fn run_install_hooks() {
     #[cfg(feature = "velopack")]
-    velopack::VelopackApp::build().run();
+    if std::env::args_os().all(|a| a.to_str().is_some()) {
+        velopack::VelopackApp::build()
+            .set_auto_apply_on_startup(false)
+            .run();
+    }
 }
 
 /// The backend of this copy of vuna, or `None` when Velopack did not install it.

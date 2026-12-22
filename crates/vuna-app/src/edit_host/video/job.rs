@@ -1154,7 +1154,9 @@ impl App {
             // Not from inside this window's callback (see `windows::quit`). The other windows
             // still ask about their own exports and edits: this answer was about this one's.
             Closing::Quit => {
-                let _ = slint::invoke_from_event_loop(crate::windows::quit);
+                let _ = slint::invoke_from_event_loop(|| {
+                    crate::windows::quit();
+                });
             }
         }
     }

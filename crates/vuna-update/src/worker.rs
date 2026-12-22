@@ -22,6 +22,8 @@ struct State {
     check_now: bool,
     /// The apply was already arranged, at exit or for a restart.
     applied: bool,
+    /// "Restart to update" was pressed: start again with these arguments after the update.
+    restart: Option<Vec<OsString>>,
     quit: bool,
 }
 
@@ -64,6 +66,7 @@ impl Updater {
                 download_asked: false,
                 check_now: true,
                 applied: false,
+                restart: None,
                 quit: false,
             }),
             wake: Condvar::new(),
@@ -102,20 +105,31 @@ impl Updater {
         self.shared.wake.notify_all();
     }
 
-    /// For "Restart to update": arranges for the new version to go in once vuna has exited and
-    /// to start again with `args` (the files to open again). The caller then quits as usual.
-    /// Only when the status is [`Status::Ready`].
-    pub fn restart_to_update(&self, args: Vec<OsString>) -> Result<(), String> {
-        self.apply(Some(args))
+    /// For "Restart to update": once vuna has exited ([`Updater::on_exit`]), the new version
+    /// goes in and starts again with `args` (the files to open again). Nothing is arranged yet,
+    /// so a quit that the user calls off changes nothing ([`Updater::cancel_restart`]).
+    pub fn request_restart(&self, args: Vec<OsString>) {
+        self.shared.lock().restart = Some(args);
     }
 
-    /// Call as vuna quits: a downloaded version goes in after the process has exited, unless
-    /// the user turned updates off. Nothing to do otherwise.
+    /// The quit that "Restart to update" started was called off.
+    pub fn cancel_restart(&self) {
+        self.shared.lock().restart = None;
+    }
+
+    /// Call as vuna quits: a downloaded version goes in after the process has exited, and
+    /// starts again if the user asked for a restart. Without that ask, nothing goes in while
+    /// updates are turned off.
     pub fn on_exit(&self) {
-        if self.shared.lock().policy == Policy::Off {
-            return;
-        }
-        if let Err(e) = self.apply(None) {
+        let restart = {
+            let mut st = self.shared.lock();
+            let restart = st.restart.take();
+            if restart.is_none() && st.policy == Policy::Off {
+                return;
+            }
+            restart
+        };
+        if let Err(e) = self.apply(restart) {
             tracing::warn!("update: could not arrange the update for after exit: {e}");
         }
     }
@@ -335,7 +349,11 @@ mod tests {
     fn restart_to_update_passes_the_files_to_open_again() {
         let (u, fake, rx) = start(newer("0.2.0"), Policy::Auto);
         until(&rx, &ready("0.2.0"));
-        u.restart_to_update(vec!["a.mp4".into()]).unwrap();
+        u.request_restart(vec!["b.mp4".into()]);
+        u.cancel_restart();
+        u.request_restart(vec!["a.mp4".into()]);
+        u.set_policy(Policy::Off);
+        u.on_exit();
         u.on_exit();
         assert_eq!(
             *fake.applied.lock().unwrap(),

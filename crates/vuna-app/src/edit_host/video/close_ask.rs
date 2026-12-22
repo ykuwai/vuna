@@ -217,7 +217,9 @@ impl App {
             // the usual way: another window that exports or has an edit to keep asks too.
             Closing::Quit => {
                 self.video_edit_stop();
-                let _ = slint::invoke_from_event_loop(crate::windows::quit);
+                let _ = slint::invoke_from_event_loop(|| {
+                    crate::windows::quit();
+                });
             }
         }
     }

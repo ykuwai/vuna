@@ -50,13 +50,14 @@ pub fn wire(ui: &AppWindow, prefs: &std::rc::Rc<RefCell<prefs::Prefs>>) {
             .and_then(|e| e.app.try_borrow().ok().and_then(|a| a.current_path()))
             .map(|p| vec![p.into_os_string()])
             .unwrap_or_default();
-        match updater.restart_to_update(args) {
-            Ok(()) => {
-                // Out of the button's callback: closing the windows drops it.
-                slint::Timer::single_shot(std::time::Duration::ZERO, windows::quit);
+        updater.request_restart(args);
+        // Out of the button's callback: closing the windows drops it. A window that is
+        // exporting asks first; if the quit does not go ahead, nothing restarts later.
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if !windows::quit() {
+                updater.cancel_restart();
             }
-            Err(e) => tracing::warn!("update: could not restart into the new version: {e}"),
-        }
+        });
     });
 }
 

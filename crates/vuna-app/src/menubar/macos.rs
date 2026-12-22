@@ -465,7 +465,9 @@ declare_class!(
         fn handle_quit(&self, _event: &NSObject, _reply: &NSObject) {
             // The usual way out, so the windows close properly first: the system's own would
             // end the process at once.
-            let _ = slint::invoke_from_event_loop(windows::quit);
+            let _ = slint::invoke_from_event_loop(|| {
+                windows::quit();
+            });
         }
     }
 );
