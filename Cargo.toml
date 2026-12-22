@@ -17,6 +17,8 @@ vuna-player = { path = "crates/vuna-player" }
 vuna-library = { path = "crates/vuna-library" }
 vuna-mcp = { path = "crates/vuna-mcp" }
 vuna-volumes = { path = "crates/vuna-volumes" }
+# Self update of the copies downloaded from GitHub (Velopack, MIT; its HTTPS is rustls with ring).
+vuna-update = { path = "crates/vuna-update", default-features = false }
 vuna-image = { path = "crates/vuna-image" }
 vuna-edit = { path = "crates/vuna-edit" }
 vuna-videoedit = { path = "crates/vuna-videoedit" }

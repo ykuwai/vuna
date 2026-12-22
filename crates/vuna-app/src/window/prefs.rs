@@ -39,6 +39,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     ui.set_native_frame(cfg!(target_os = "macos"));
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     crate::keymap::publish_hints(ui);
+    crate::self_update::wire(ui, &prefs);
     let p = prefs.clone();
     ui.on_dismiss_intro(move || {
         prefs::update(&p, |p| p.intro_dismissed = true);

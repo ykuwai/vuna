@@ -8787,3 +8787,63 @@ msgstr "「{}」の字幕などのファイルも使うには、このフォル�
 msgctxt "Strings"
 msgid "Choose the folder vuna may open"
 msgstr "vuna が開いてよいフォルダを選んでください"
+
+msgctxt "Preferences"
+msgid "Ask first"
+msgstr "確認してから"
+
+msgctxt "Preferences"
+msgid "Automatically"
+msgstr "自動で"
+
+msgctxt "Preferences"
+msgid "Looking for a version only reads the list of releases on GitHub. Nothing about you or what you watch is sent."
+msgstr "新しい版を探すときは GitHub のリリース一覧を読むだけです。あなたのことや見ている動画の情報は送りません。"
+
+msgctxt "Preferences"
+msgid "Never"
+msgstr "しない"
+
+msgctxt "Preferences"
+msgid "This copy of vuna is updated by where it came from: the store, your Linux distribution, or the source you built it from."
+msgstr "この vuna は入手元 (ストア、Linux ディストリビューション、または自分でビルドしたソース) から更新されます。"
+
+msgctxt "Preferences"
+msgid "Update vuna"
+msgstr "vuna の更新"
+
+msgctxt "Preferences"
+msgid "Updates"
+msgstr "アップデート"
+
+msgctxt "Preferences"
+msgid "vuna does not look for new versions. Download them from GitHub yourself."
+msgstr "vuna は新しい版を探しません。GitHub からご自分でダウンロードしてください。"
+
+msgctxt "Preferences"
+msgid "vuna looks for a new version and shows a button at the top when one is out. Nothing is downloaded until you press it."
+msgstr "vuna は新しい版を探し、出ていれば上にボタンを出します。押すまでは何もダウンロードしません。"
+
+msgctxt "Preferences"
+msgid "vuna looks for a new version when it starts and every few hours, downloads it in the background and puts it in when vuna closes. A button at the top offers to restart now. The video you were watching comes back where you stopped."
+msgstr "vuna は起動時と数時間ごとに新しい版を探し、裏でダウンロードして、閉じたときに入れ替えます。上のボタンからすぐに再起動することもできます。見ていた動画は止めたところから戻ります。"
+
+msgctxt "UpdateButton"
+msgid "Downloading {}%"
+msgstr "ダウンロード中 {}%"
+
+msgctxt "UpdateButton"
+msgid "Restart to update"
+msgstr "再起動して更新"
+
+msgctxt "UpdateButton"
+msgid "Update"
+msgstr "更新"
+
+msgctxt "UpdateButton"
+msgid "vuna {} is out. Download it?"
+msgstr "vuna {} が出ています。ダウンロードしますか？"
+
+msgctxt "UpdateButton"
+msgid "vuna {} is ready. Restart now, or it goes in when vuna closes."
+msgstr "vuna {} の準備ができました。今すぐ再起動するか、閉じたときに入れ替わります。"
