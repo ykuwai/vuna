@@ -8,39 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-slint::slint! {
-    import { StartScreen } from "../vuna-ui/ui/start.slint";
-    import { TabState } from "../vuna-ui/ui/tabstop.slint";
-    import { RecentItem, FolderSection } from "../vuna-ui/ui/types.slint";
-    import { MusicState, MusicSong } from "../vuna-ui/ui/musicstate.slint";
-    export { TabState, RecentItem, FolderSection, MusicState, MusicSong }
-    export component Harness inherits Window {
-        width: 1000px;
-        height: 500px;
-        in property <int> page;
-        in property <[RecentItem]> recent;
-        in property <[FolderSection]> folders;
-        in property <[RecentItem]> page-videos;
-        out property <length> scroll: screen.scroll-y;
-        out property <length> head: screen.head-height;
-        callback did(string);
-        screen := StartScreen {
-            width: 1000px;
-            height: 500px;
-            page: root.page;
-            folder-present: 3;
-            recent: root.recent;
-            folders: root.folders;
-            page-videos: root.page-videos;
-            open-file => { root.did("open-file"); }
-            nav(p) => { root.did("nav " + p); }
-            open-recent(i) => { root.did("recent " + i); }
-            more-folder(s) => { root.did("more " + s); }
-            open-folder-video(s, i) => { root.did("row " + s + " " + i); }
-            set-kinds(k) => { root.did("kinds " + k); }
-        }
-    }
-}
+use vuna_ui_harness::tab_focus::*;
 
 fn tick(ms: u64) {
     for _ in 0..(ms / 16).max(1) {

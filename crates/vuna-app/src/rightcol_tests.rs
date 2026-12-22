@@ -6,69 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-slint::slint! {
-    import { RowDrag } from "../vuna-ui/ui/rowdrag.slint";
-    import { QueuePreviewRow, QueuePreview, PlayState } from "../vuna-ui/ui/playpage.slint";
-    import { OrderTools, FolderToolbar, FolderSortOverlay } from "../vuna-ui/ui/listtoolbar.slint";
-    import { FilterState } from "../vuna-ui/ui/filterstate.slint";
-    import { FolderTools } from "../vuna-ui/ui/detaillist.slint";
-    export { PlayState, QueuePreview, FilterState, FolderTools }
-    export component QueueHarness inherits Window {
-        width: 360px;
-        height: 300px;
-        in property <[QueuePreview]> entries;
-        out property <string> previous-label: previous.status;
-        out property <string> current-label: current.status;
-        out property <string> next-label: next.status;
-        previous := QueuePreviewRow { y: 0px; width: 360px; entry: root.entries[0]; }
-        current := QueuePreviewRow { y: 70px; width: 360px; entry: root.entries[1]; }
-        next := QueuePreviewRow { y: 140px; width: 360px; entry: root.entries[2]; }
-    }
-    export component TwoColumnDragHarness inherits Window {
-        width: 700px; height: 200px;
-        callback moved-row(int, int);
-        in-out property <int> revision;
-        RowDrag {
-            revision: root.revision;
-            x: 0px; y: 0px;
-            width: 24px; height: 60px;
-            index: 0; count: 6; columns: 2;
-            step: 70px; column-step: 300px;
-            reordered(from, to) => { root.moved-row(from, to); }
-        }
-    }
-    export component ToolsHarness inherits Window {
-        width: 800px;
-        height: 400px;
-        callback shuffled;
-        callback sorted(int);
-        OrderTools {
-            x: 10px; y: 10px;
-            width: self.preferred-width;
-            height: 32px;
-            sort: 0; base-sort: 0;
-            shuffle => { root.shuffled(); }
-        }
-        if FilterState.folder-sort-open: FolderSortOverlay {
-            width: root.width; height: root.height;
-            options: [0, 1, 2, 3]; current: 0;
-            picked(i) => { root.sorted(i); }
-        }
-    }
-    export component TaggedFilesHarness inherits Window {
-        width: 900px;
-        height: 400px;
-        in-out property <int> kinds: 3;
-        callback shuffled;
-        FolderToolbar {
-            x: 10px; y: 10px; width: 880px;
-            kinds: root.kinds; present: 7; count: 10;
-            sort: 0; base-sort: 0;
-            set-kinds(k) => { root.kinds = k; }
-            toggle-shuffle => { root.shuffled(); }
-        }
-    }
-}
+use vuna_ui_harness::rightcol::*;
 
 fn settle() {
     mock_elapsed_time(Duration::from_millis(32));

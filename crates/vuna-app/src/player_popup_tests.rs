@@ -10,21 +10,7 @@ use std::time::Duration;
 
 /// The play page alone, with its own globals.
 mod page {
-    slint::slint! {
-        import { PlayPage, PlayState } from "../vuna-ui/ui/playpage.slint";
-        import { PhotoState } from "../vuna-ui/ui/photoview.slint";
-        import { VideoView } from "../vuna-ui/ui/videoview.slint";
-        import { MarkEdit } from "../vuna-ui/ui/markedit.slint";
-        export { PlayState, PhotoState, VideoView, MarkEdit }
-        export component PopupHarness inherits Window {
-            width: 1280px;
-            height: 800px;
-            PlayPage {
-                width: 1280px;
-                height: 800px;
-            }
-        }
-    }
+    pub use vuna_ui_harness::player_popup::*;
 }
 
 const W: f32 = 1400.0;

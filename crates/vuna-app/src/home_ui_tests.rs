@@ -9,73 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-slint::slint! {
-    import { LogoSpin } from "../vuna-ui/ui/logospin.slint";
-    import { DetailList, FolderList, FolderTools } from "../vuna-ui/ui/detaillist.slint";
-    import { TileFocus } from "../vuna-ui/ui/selection.slint";
-    import { FolderTile, RecentItem } from "../vuna-ui/ui/types.slint";
-    export { FolderTools, FolderTile, RecentItem, TileFocus }
-    export component HomeHarness inherits Window {
-        width: 900px;
-        height: 400px;
-        spring := LogoSpin { }
-        out property <float> angle: spring.angle / 1deg;
-        out property <int> turns: spring.turns;
-        public function spin() {
-            spring.spin();
-        }
-        // The files' list, or (with `folders-only`) a folder's subfolders with their own
-        // headings, as a folder page without files has them.
-        in property <bool> folders-only;
-        in property <[RecentItem]> items;
-        in property <[FolderTile]> tiles;
-        in-out property <length> scroll;
-        callback opened(int);
-        callback folder-opened(int);
-        // Where the list asked the page to scroll to (window coordinates).
-        callback revealed(length, length);
-        // The page's view, 100 px below the window's top; the list starts 60 px into the page.
-        flick := Flickable {
-            y: 100px;
-            width: 900px;
-            height: 300px;
-            interactive: false;
-            content-y <=> root.scroll;
-            content-height: 4000px;
-            if !root.folders-only: DetailList {
-                y: 60px;
-                width: 900px;
-                height: self.preferred-height;
-                items: root.items;
-                count: root.items.length;
-                thumb-level: 0;
-                view-top: flick.absolute-position.y;
-                view-height: flick.height;
-                open(i) => {
-                    root.opened(i);
-                }
-                reveal(y, h) => {
-                    root.revealed(y, h);
-                }
-            }
-            if root.folders-only: FolderList {
-                y: 60px;
-                width: 900px;
-                height: self.preferred-height;
-                tiles: root.tiles;
-                header: true;
-                thumb-level: 0;
-                view-top: flick.absolute-position.y;
-                open(i) => {
-                    root.folder-opened(i);
-                }
-                reveal(y, h) => {
-                    root.revealed(y, h);
-                }
-            }
-        }
-    }
-}
+use vuna_ui_harness::home_ui::*;
 
 fn frame(ms: f64) {
     mock_elapsed_time(Duration::from_secs_f64(ms / 1000.0));

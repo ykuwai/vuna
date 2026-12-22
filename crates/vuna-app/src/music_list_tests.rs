@@ -10,45 +10,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-slint::slint! {
-    import { SongList, AlbumGrid, ArtistGrid, SpokenList } from "../vuna-ui/ui/musicpage.slint";
-    import { MusicState, MusicSong, MusicAlbum, MusicArtist, MusicSpoken } from "../vuna-ui/ui/musicstate.slint";
-    export { MusicState, MusicSong, MusicAlbum, MusicArtist, MusicSpoken }
-    export component ListsHarness inherits Window {
-        width: 800px;
-        height: 600px;
-        // Which list is shown: 0 songs, 1 albums, 2 artists, 3 podcasts and audiobooks.
-        in property <int> view;
-        // Where the page's view starts, as the page gives it.
-        in property <length> view-top;
-        if root.view == 0: SongList {
-            width: 800px;
-            items: MusicState.songs;
-            list: 0;
-            view-top: root.view-top;
-            view-height: 600px;
-        }
-        if root.view == 1: AlbumGrid {
-            width: 800px;
-            items: MusicState.albums;
-            list: 0;
-            view-top: root.view-top;
-            view-height: 600px;
-        }
-        if root.view == 2: ArtistGrid {
-            width: 800px;
-            items: MusicState.artists;
-            view-top: root.view-top;
-            view-height: 600px;
-        }
-        if root.view == 3: SpokenList {
-            width: 800px;
-            items: MusicState.spoken;
-            view-top: root.view-top;
-            view-height: 600px;
-        }
-    }
-}
+use vuna_ui_harness::music_list::*;
 
 fn tick(ms: u64) {
     for _ in 0..(ms / 16).max(1) {

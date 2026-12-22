@@ -9,35 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-slint::slint! {
-    import { PlayPage, PlayState, TagEditor, TagSuggest } from "../vuna-ui/ui/playpage.slint";
-    import { MarkEdit } from "../vuna-ui/ui/markedit.slint";
-    import { Theater } from "../vuna-ui/ui/theater.slint";
-    export { PlayState, MarkEdit, TagSuggest, Theater }
-    export component FeedbackPage inherits Window {
-        width: 1280px;
-        height: 800px;
-        out property <length> player-width: page.player-width;
-        out property <length> player-height: page.player-height;
-        page := PlayPage {
-            width: 1280px;
-            height: 800px;
-        }
-    }
-    export component TagHarness inherits Window {
-        width: 600px;
-        height: 400px;
-        if PlayState.tag-open: TagEditor {
-            x: 20px;
-            y: 20px;
-            width: 400px;
-            pill-x: 0px;
-            pill-y: 0px;
-            pill-w: 0px;
-            pill-h: 0px;
-        }
-    }
-}
+use vuna_ui_harness::play_feedback::*;
 
 fn tick(ms: u64) {
     for _ in 0..(ms / 16).max(1) {

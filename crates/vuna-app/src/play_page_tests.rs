@@ -10,56 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-slint::slint! {
-    import { PlayPage, MiniPlayer, PlayState, MemoLine } from "../vuna-ui/ui/playpage.slint";
-    import { MusicBar, MusicRow } from "../vuna-ui/ui/musicbar.slint";
-    import { NowPlaying } from "../vuna-ui/ui/nowplaying.slint";
-    import { Preferences } from "../vuna-ui/ui/prefs.slint";
-    import { PhotoState } from "../vuna-ui/ui/photoview.slint";
-    import { VideoView, VideoActions } from "../vuna-ui/ui/videoview.slint";
-    import { Theater } from "../vuna-ui/ui/theater.slint";
-    export { PlayState, MusicBar, MusicRow, NowPlaying, MemoLine, PhotoState, VideoView, VideoActions, Theater }
-    export component SettingsHarness inherits Window {
-        width: 1000px;
-        height: 500px;
-        out property <length> scroll-y: prefs.pane-y;
-        prefs := Preferences {
-            width: parent.width;
-            height: parent.height;
-            open: true;
-            category: "playback";
-        }
-    }
-    export component PageHarness inherits Window {
-        width: 1280px;
-        height: 800px;
-        out property <bool> hovered: page.hovered;
-        out property <length> scroll-y: page.scroll-y;
-        out property <length> player-width: page.player-width;
-        callback stage-clicked();
-        page := PlayPage {
-            width: 1280px;
-            height: 800px;
-            video-clicked => {
-                root.stage-clicked();
-            }
-        }
-        // Over the player's side, away from the column's list.
-        MiniPlayer {
-            x: 20px;
-            y: 495px;
-        }
-    }
-    // A narrow window: the column under the player, its songs two to a row.
-    export component NarrowHarness inherits Window {
-        width: 900px;
-        height: 800px;
-        PlayPage {
-            width: 900px;
-            height: 800px;
-        }
-    }
-}
+use vuna_ui_harness::play_page::*;
 
 const MINI: (f32, f32) = (20.0, 495.0);
 

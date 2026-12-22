@@ -6,38 +6,7 @@ use i_slint_backend_winit::{dispatch_ime_commit, dispatch_ime_preedit};
 use slint::ComponentHandle;
 use slint::platform::{Key, WindowEvent};
 
-slint::slint! {
-    export component ImeHarness inherits Window {
-        width: 300px;
-        height: 40px;
-        in-out property <string> text <=> input.text;
-        in property <bool> read-only;
-        in property <bool> number;
-        out property <int> cursor: input.cursor-position-byte-offset;
-        out property <int> anchor: input.anchor-position-byte-offset;
-        out property <string> preedit: input.preedit-text;
-        out property <bool> scope-focused: scope.has-focus;
-        out property <int> edits;
-        public function select(anchor: int, focus: int) {
-            input.focus();
-            input.set-selection-offsets(anchor, focus);
-        }
-        // The keyboard on a FocusScope while the TextInput keeps a selection.
-        public function select-unfocused(anchor: int, focus: int) {
-            scope.focus();
-            input.set-selection-offsets(anchor, focus);
-        }
-        scope := FocusScope {}
-        input := TextInput {
-            single-line: true;
-            read-only: root.read-only;
-            input-type: root.number ? InputType.number : InputType.text;
-            edited => {
-                root.edits += 1;
-            }
-        }
-    }
-}
+use vuna_ui_harness::ime::*;
 
 fn preedit(ui: &ImeHarness, text: &str) {
     let caret = text.len();

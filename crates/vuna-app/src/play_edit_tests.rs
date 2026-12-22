@@ -10,43 +10,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-slint::slint! {
-    import { PlayPage, PlayState, MemoEditor, TagEditor, MemoLine } from "../vuna-ui/ui/playpage.slint";
-    import { MarkEdit } from "../vuna-ui/ui/markedit.slint";
-    import { MusicBar, MusicRow } from "../vuna-ui/ui/musicbar.slint";
-    import { NowPlaying } from "../vuna-ui/ui/nowplaying.slint";
-    export { PlayState, MarkEdit, MusicBar, MusicRow, NowPlaying, MemoLine }
-    // The real page.
-    export component PageHarness inherits Window {
-        width: 1280px;
-        height: 800px;
-        PlayPage {
-            width: 1280px;
-            height: 800px;
-        }
-    }
-    // The editors where their buttons can be found: the memo's at (20, 20), 400 wide; the tag
-    // editor at (20, 220), 400 wide, with its pill at (20, 300).
-    export component EditorHarness inherits Window {
-        width: 600px;
-        height: 400px;
-        TouchArea { }
-        if PlayState.memo-editing: MemoEditor {
-            x: 20px;
-            y: 20px;
-            width: 400px;
-        }
-        if PlayState.tag-open: TagEditor {
-            x: 20px;
-            y: 220px;
-            width: 400px;
-            pill-x: 20px;
-            pill-y: 300px;
-            pill-w: 60px;
-            pill-h: 24px;
-        }
-    }
-}
+use vuna_ui_harness::play_edit::*;
 
 fn tick(ms: u64) {
     for _ in 0..(ms / 16).max(1) {
