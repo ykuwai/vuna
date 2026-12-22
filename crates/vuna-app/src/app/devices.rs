@@ -792,7 +792,7 @@ fn tick_all_windows() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::volumes::{install_for_test, test_volume, wait_generation};
+    use crate::volumes::{install_for_test, test_volume, tp, wait_generation};
     use std::sync::mpsc;
     use vuna_volumes::FakeSource;
 
@@ -828,15 +828,12 @@ mod tests {
         r.apply(&[VolumeEvent::Removed(cam().id)]);
         assert_eq!(removed(&r), [("CAM".to_owned(), false)]);
         let g = r
-            .gone_for(Path::new("/run/media/u/CAM/DCIM/a.mp4"), false)
+            .gone_for(tp("/run/media/u/CAM/DCIM/a.mp4"), false)
             .unwrap();
         assert_eq!(g.id, cam().id);
         // Nothing is gone for a path elsewhere, or while a volume is connected at the place.
-        assert!(r.gone_for(Path::new("/home/u/a.mp4"), false).is_none());
-        assert!(
-            r.gone_for(Path::new("/run/media/u/CAM/a.mp4"), true)
-                .is_none()
-        );
+        assert!(r.gone_for(tp("/home/u/a.mp4"), false).is_none());
+        assert!(r.gone_for(tp("/run/media/u/CAM/a.mp4"), true).is_none());
     }
 
     #[test]
@@ -845,7 +842,7 @@ mod tests {
         r.apply(&[VolumeEvent::Added(cam())]);
         r.apply(&[VolumeEvent::Removed(cam().id)]);
         let mut elsewhere = cam();
-        elsewhere.mount_path = "/run/media/u/CAM1".into();
+        elsewhere.mount_path = tp("/run/media/u/CAM1").to_path_buf();
         r.apply(&[VolumeEvent::Added(elsewhere)]);
         assert!(matches!(
             r.log.last().map(|e| &e.change),
@@ -855,10 +852,7 @@ mod tests {
             })
         ));
         // v1: the old place stays gone.
-        assert!(
-            r.gone_for(Path::new("/run/media/u/CAM/a.mp4"), false)
-                .is_some()
-        );
+        assert!(r.gone_for(tp("/run/media/u/CAM/a.mp4"), false).is_some());
         let mut r = Registry::default();
         r.apply(&[VolumeEvent::Added(cam())]);
         r.apply(&[VolumeEvent::Removed(cam().id)]);
@@ -905,8 +899,8 @@ mod tests {
         r.apply(&[VolumeEvent::Added(first.clone())]);
         // The first is being ejected: nothing may read it.
         assert!(r.begin_eject(&first.id));
-        volumes::hold_released(Path::new(mount));
-        assert!(volumes::is_released(Path::new("/run/media/u/REUSE/a.mp4")));
+        volumes::hold_released(tp(mount));
+        assert!(volumes::is_released(tp("/run/media/u/REUSE/a.mp4")));
         // It goes away, and the holds are let go with it.
         let before = r.log.len();
         r.apply(&[VolumeEvent::Removed(first.id.clone())]);
@@ -914,11 +908,11 @@ mod tests {
         unhold_after(&changes);
         // Another volume comes up at the same place.
         r.apply(&[VolumeEvent::Added(second.clone())]);
-        let file = Path::new("/run/media/u/REUSE/a.mp4");
+        let file = tp("/run/media/u/REUSE/a.mp4");
         assert!(!volumes::is_released(file));
         // It is an ordinary removable volume: read only for saved folders.
         assert!(!volumes::auto_scan_allowed(file, &[]));
-        assert!(volumes::auto_scan_allowed(file, &[PathBuf::from(mount)]));
+        assert!(volumes::auto_scan_allowed(file, &[tp(mount).to_path_buf()]));
         // And the first one's place is not reported gone while the second is there.
         assert!(r.gone_for(file, true).is_none());
     }
@@ -959,13 +953,13 @@ mod tests {
 
     #[test]
     fn tabs_under_a_mount_are_found_lexically() {
-        let m = Path::new("/run/media/u/CAM");
+        let m = tp("/run/media/u/CAM");
         let paths = [
-            Some(Path::new("/run/media/u/CAM/DCIM/a.mp4")),
+            Some(tp("/run/media/u/CAM/DCIM/a.mp4")),
             None,
-            Some(Path::new("/run/media/u/CAM2/a.mp4")),
-            Some(Path::new("/home/u/a.mp4")),
-            Some(Path::new("/run/media/u/CAM/DCIM/../b.mp4")),
+            Some(tp("/run/media/u/CAM2/a.mp4")),
+            Some(tp("/home/u/a.mp4")),
+            Some(tp("/run/media/u/CAM/DCIM/../b.mp4")),
         ];
         assert_eq!(tabs_under(m, &paths), [0, 4]);
     }
@@ -974,12 +968,12 @@ mod tests {
     fn only_flagged_tabs_under_the_returning_mount_are_freed() {
         let id = VolumeId::new("uuid:CAM");
         let other = VolumeId::new("uuid:OTHER");
-        let m = Path::new("/run/media/u/CAM");
+        let m = tp("/run/media/u/CAM");
         let tabs = [
-            (Some(Path::new("/run/media/u/CAM/a.mp4")), Some(&id)),
-            (Some(Path::new("/run/media/u/CAM/b.mp4")), None),
-            (Some(Path::new("/run/media/u/CAM/c.mp4")), Some(&other)),
-            (Some(Path::new("/run/media/u/OLD/d.mp4")), Some(&id)),
+            (Some(tp("/run/media/u/CAM/a.mp4")), Some(&id)),
+            (Some(tp("/run/media/u/CAM/b.mp4")), None),
+            (Some(tp("/run/media/u/CAM/c.mp4")), Some(&other)),
+            (Some(tp("/run/media/u/OLD/d.mp4")), Some(&id)),
             (None, Some(&id)),
         ];
         assert_eq!(tabs_to_clear(&tabs, &id, m), [0]);
@@ -1049,7 +1043,7 @@ mod tests {
         let id = cam().id;
         assert_eq!(eject_through_monitor(&src, &id), EjectOutcome::Done);
         wait_generation(2);
-        assert!(volumes::volume_of(Path::new("/run/media/u/CAM/a.mp4")).is_none());
+        assert!(volumes::volume_of(tp("/run/media/u/CAM/a.mp4")).is_none());
         let events = volumes::take_events();
         let mut r = Registry::default();
         r.apply(&events);

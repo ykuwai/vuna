@@ -673,12 +673,13 @@ mod tests {
         let a = cache_name(Path::new("/p/a.jpg"), 10, t);
         assert_eq!(a, cache_name(Path::new("/p/a.jpg"), 10, t));
         assert!(a.ends_with("-480.jpg"), "{a}");
-        // A change of path, size or time is another picture.
+        // A change of path, size or time is another picture (a microsecond, since Windows keeps
+        // times in steps of 100 ns).
         assert_ne!(a, cache_name(Path::new("/p/b.jpg"), 10, t));
         assert_ne!(a, cache_name(Path::new("/p/a.jpg"), 11, t));
         assert_ne!(
             a,
-            cache_name(Path::new("/p/a.jpg"), 10, t + Duration::from_nanos(1))
+            cache_name(Path::new("/p/a.jpg"), 10, t + Duration::from_micros(1))
         );
     }
 
