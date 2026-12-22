@@ -400,7 +400,7 @@ impl Engine {
     /// frame is logged and skipped.
     fn thumbnail(&mut self, requested: f64, exact: bool) -> Result<Option<Thumbnail>, Exit> {
         let started = Instant::now();
-        let target = requested.clamp(0.0, self.duration.unwrap_or(f64::MAX));
+        let target = requested.clamp(0.0, self.last_time());
         let bucket = Cache::bucket(target);
         let cached = if exact { None } else { self.cache.get(bucket) };
         let frame = match cached {
@@ -429,6 +429,20 @@ impl Engine {
             height,
             rgba: frame.rgba.clone(),
         }))
+    }
+
+    /// The latest time a picture is taken from: the end of the file, or with the deinterlacer on,
+    /// a tenth of a second before it (two frames or more at the rates of interlaced video). mpv
+    /// shows the last frame of a file as it was decoded, both fields woven, since the
+    /// deinterlacer has no field after it to work with (D-080). A fixed time, because the frame
+    /// rate is not to be had here: a DV file's container says 60000 and the filter's output is
+    /// twice the source.
+    fn last_time(&self) -> f64 {
+        match self.duration {
+            Some(duration) if self.deinterlace.is_on() => (duration - 0.1).max(0.0),
+            Some(duration) => duration,
+            None => f64::MAX,
+        }
     }
 
     /// Seeks to the keyframe near `target` and renders it, or to `target` itself when `exact` or

@@ -46,6 +46,11 @@ impl AutoDeinterlace {
             .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "no" | "0" | "off"))
     }
 
+    /// Whether the deinterlacer is on for the current file.
+    pub(crate) fn is_on(&self) -> bool {
+        self.on
+    }
+
     /// A new file starts: back to the plain path. Returns true if the option changed.
     pub(crate) fn file_started(&mut self, mpv: &crate::mpv::Mpv) -> bool {
         self.set(mpv, false)
