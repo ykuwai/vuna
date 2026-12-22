@@ -352,36 +352,49 @@ export component RoundIconButton inherits Rectangle {
     width: root.size;
     height: root.size;
     border-radius: self.height / 2;
-    border-width: root.outlined ? 1px : 0px;
-    border-color: Theme.outline;
-    background: root.over ? (ta.has-hover ? Theme.over-button-hover : Theme.over-button)
-        : root.enabled && ta.has-hover ? Theme.hover-strong : transparent;
-    animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-    Icon {
-        source: root.icon;
-        size: root.icon-size;
-        colorize: root.over ? Theme.over-fg : !root.enabled ? Theme.text-muted.transparentize(60%) : ta.has-hover ? Theme.text : root.tint;
-    }
-    ta := ClickArea {
-        enabled: root.enabled;
-        accessible-role: button;
-        accessible-label: root.label != "" ? root.label : root.tip;
-    }
-    if root.focusable: TabStop {
-        available: root.enabled;
-        ring-radius: root.height / 2;
-        ring-gap: 1px;
-        activated => {
-            ta.clicked();
+    // How opaque the button is, and how it eases there (a caller fades it in and out with the
+    // controls). The fade is on the inner rectangle, not on the root: a root that animates its
+    // opacity is copied by the Slint compiler into every place the button is used (68 places).
+    in property <float> alpha: 1;
+    in property <duration> fade-time: Theme.hover;
+    in property <easing> fade-easing: Ease.decelerate;
+    // The opacity as it is drawn, eased (a caller hides the button once it has faded out).
+    out property <float> shown-alpha: root.alpha;
+    animate shown-alpha { duration: root.fade-time; easing: root.fade-easing; }
+    face := Rectangle {
+        border-radius: self.height / 2;
+        border-width: root.outlined ? 1px : 0px;
+        border-color: Theme.outline;
+        background: root.over ? (ta.has-hover ? Theme.over-button-hover : Theme.over-button)
+            : root.enabled && ta.has-hover ? Theme.hover-strong : transparent;
+        opacity: root.shown-alpha;
+        Icon {
+            source: root.icon;
+            size: root.icon-size;
+            colorize: root.over ? Theme.over-fg : !root.enabled ? Theme.text-muted.transparentize(60%) : ta.has-hover ? Theme.text : root.tint;
+        }
+        ta := ClickArea {
+            enabled: root.enabled;
+            accessible-role: button;
+            accessible-label: root.label != "" ? root.label : root.tip;
+        }
+        if root.focusable: TabStop {
+            available: root.enabled;
+            ring-radius: root.height / 2;
+            ring-gap: 1px;
+            activated => {
+                ta.clicked();
+            }
+        }
+        Tip {
+            hover: ta.has-hover;
+            pressed: ta.pressed;
+            text: root.tip;
+            key: root.key;
         }
     }
-    Tip {
-        hover: ta.has-hover;
-        pressed: ta.pressed;
-        text: root.tip;
-        key: root.key;
-    }
 }
+
 
 export enum BadgeSize { small, medium, large }
 
