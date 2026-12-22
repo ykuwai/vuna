@@ -289,13 +289,26 @@ pub(crate) fn wait_generation(at_least: u64) {
     }
 }
 
+/// A test path written Unix style, made absolute for the OS the tests run on: on Windows
+/// `/run/media/u/CAM` becomes `C:\run\media\u\CAM`, since a path without a drive is not
+/// absolute there and would sit on no volume.
+#[cfg(test)]
+pub(crate) fn tp(unix: &str) -> &'static Path {
+    let path = if cfg!(windows) {
+        PathBuf::from(format!("C:{}", unix.replace('/', "\\")))
+    } else {
+        PathBuf::from(unix)
+    };
+    Box::leak(path.into_boxed_path())
+}
+
 #[cfg(test)]
 pub(crate) fn test_volume(id: &str, label: &str, mount: &str) -> VolumeInfo {
     VolumeInfo {
         id: VolumeId::new(id),
         label: label.to_owned(),
         capacity: Some(8 << 30),
-        mount_path: PathBuf::from(mount),
+        mount_path: tp(mount).to_path_buf(),
         fs: Some("exfat".into()),
         kind: DeviceKind::Usb,
         ejectable: true,
@@ -314,49 +327,45 @@ mod tests {
 
     #[test]
     fn a_path_off_every_volume_is_always_fine() {
-        assert!(allowed_in(&usb(), Path::new("/home/u/videos/a.mp4"), &[]));
+        assert!(allowed_in(&usb(), tp("/home/u/videos/a.mp4"), &[]));
         // A sibling that only shares a name prefix is not on the volume.
-        assert!(allowed_in(
-            &usb(),
-            Path::new("/run/media/u/CAM2/a.mp4"),
-            &[]
-        ));
+        assert!(allowed_in(&usb(), tp("/run/media/u/CAM2/a.mp4"), &[]));
     }
 
     #[test]
     fn a_removable_path_needs_a_saved_folder_above_it() {
-        let file = Path::new("/run/media/u/CAM/DCIM/a.mp4");
+        let file = tp("/run/media/u/CAM/DCIM/a.mp4");
         assert!(!allowed_in(&usb(), file, &[]));
         // Opening a page on it is not registering it: unrelated roots change nothing.
         assert!(!allowed_in(
             &usb(),
             file,
-            &[PathBuf::from("/home/u/videos")]
+            &[tp("/home/u/videos").to_path_buf()]
         ));
         assert!(allowed_in(
             &usb(),
             file,
-            &[PathBuf::from("/run/media/u/CAM/DCIM")]
+            &[tp("/run/media/u/CAM/DCIM").to_path_buf()]
         ));
         assert!(allowed_in(
             &usb(),
             file,
-            &[PathBuf::from("/run/media/u/CAM")]
+            &[tp("/run/media/u/CAM").to_path_buf()]
         ));
         // The folder beside the saved one is still refused.
         assert!(!allowed_in(
             &usb(),
-            Path::new("/run/media/u/CAM/PRIVATE/b.mp4"),
-            &[PathBuf::from("/run/media/u/CAM/DCIM")]
+            tp("/run/media/u/CAM/PRIVATE/b.mp4"),
+            &[tp("/run/media/u/CAM/DCIM").to_path_buf()]
         ));
     }
 
     #[test]
     fn dot_dot_cannot_climb_out_of_a_saved_folder() {
-        let roots = [PathBuf::from("/run/media/u/CAM/DCIM")];
+        let roots = [tp("/run/media/u/CAM/DCIM").to_path_buf()];
         assert!(!allowed_in(
             &usb(),
-            Path::new("/run/media/u/CAM/DCIM/../PRIVATE/b.mp4"),
+            tp("/run/media/u/CAM/DCIM/../PRIVATE/b.mp4"),
             &roots
         ));
     }
@@ -365,18 +374,18 @@ mod tests {
     fn the_installed_monitor_decides_for_the_global_gate() {
         let src = FakeSource::with_volumes(usb());
         install_for_test(&src);
-        let file = Path::new("/run/media/u/CAM/a.mp4");
+        let file = tp("/run/media/u/CAM/a.mp4");
         assert!(is_removable_path(file));
         assert!(!auto_scan_allowed(file, &[]));
         assert!(auto_scan_allowed(
             file,
-            &[PathBuf::from("/run/media/u/CAM")]
+            &[tp("/run/media/u/CAM").to_path_buf()]
         ));
-        assert!(auto_scan_allowed(Path::new("/home/u/a.mp4"), &[]));
+        assert!(auto_scan_allowed(tp("/home/u/a.mp4"), &[]));
         // The page a user opened lets its own cards be read, and nothing else on the volume.
-        let page = Path::new("/run/media/u/CAM/DCIM");
+        let page = tp("/run/media/u/CAM/DCIM");
         assert!(allowed_on_page(
-            Path::new("/run/media/u/CAM/DCIM/a.mp4"),
+            tp("/run/media/u/CAM/DCIM/a.mp4"),
             &[],
             Some(page)
         ));
@@ -388,8 +397,8 @@ mod tests {
     fn nothing_is_read_while_the_volume_is_being_ejected() {
         let src = FakeSource::with_volumes(vec![test_volume("uuid:E", "EJ", "/run/media/u/EJ")]);
         install_for_test(&src);
-        let mount = Path::new("/run/media/u/EJ");
-        let file = Path::new("/run/media/u/EJ/a.mp4");
+        let mount = tp("/run/media/u/EJ");
+        let file = tp("/run/media/u/EJ/a.mp4");
         let saved = [mount.to_path_buf()];
         assert!(auto_scan_allowed(file, &saved));
         hold_released(mount);
@@ -411,12 +420,12 @@ mod tests {
         // machine, so only assert the safe direction when it is still 0.
         if s.monitor.generation() == 0 {
             TEST_STATE.with(|t| *t.borrow_mut() = Some(s.clone()));
-            let file = Path::new("/run/media/u/CAM/a.mp4");
+            let file = tp("/run/media/u/CAM/a.mp4");
             assert!(!auto_scan_allowed(file, &[]));
-            assert!(!auto_scan_allowed(Path::new("/home/u/a.mp4"), &[]));
+            assert!(!auto_scan_allowed(tp("/home/u/a.mp4"), &[]));
             assert!(auto_scan_allowed(
                 file,
-                &[PathBuf::from("/run/media/u/CAM")]
+                &[tp("/run/media/u/CAM").to_path_buf()]
             ));
         }
     }
@@ -425,10 +434,10 @@ mod tests {
     fn reads_are_counted_until_they_end() {
         let src = FakeSource::with_volumes(vec![test_volume("uuid:R", "RD", "/run/media/u/RD")]);
         install_for_test(&src);
-        let mount = Path::new("/run/media/u/RD");
-        let other = Path::new("/home/u/a.mp4");
+        let mount = tp("/run/media/u/RD");
+        let other = tp("/home/u/a.mp4");
         assert_eq!(reads_under(mount), 0);
-        let guard = read_guard(Path::new("/run/media/u/RD/a.mp4"));
+        let guard = read_guard(tp("/run/media/u/RD/a.mp4"));
         let _ordinary = read_guard(other);
         assert_eq!(reads_under(mount), 1);
         drop(guard);
