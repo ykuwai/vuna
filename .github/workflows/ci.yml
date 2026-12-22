@@ -22,16 +22,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Which systems check what:
-        # - main and runs started by hand: all three.
+        # Which systems check what (each change is built once on each system):
         # - a pull request from this repository (the maintainer's own): the Mac only, on the
         #   maintainer's Mac mini (a self-hosted runner, label vuna-mac), which keeps its build
-        #   between runs and answers in minutes. Linux and Windows check it once it is on main.
+        #   between runs and answers in minutes.
+        # - main: Linux and Windows. The Mac checked the change as a pull request, and the one
+        #   Mac mini is left to the next pull request.
+        # - a run started by hand: all three.
         # - a pull request from a fork: Linux and Windows on GitHub's runners. It never runs on
         #   the Mac mini.
         # Set the repository variable MAC_RUNNER to macos-latest to use GitHub's Mac instead of
         # the Mac mini.
-        os: ${{ github.event_name != 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest", "macos"]') || github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["macos"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest", "windows-latest", "macos"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["macos"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os != 'macos' && matrix.os || vars.MAC_RUNNER == 'macos-latest' && 'macos-latest' || fromJSON('["self-hosted", "vuna-mac"]') }}
     # A hung step (a test whose ffmpeg never ends) stops here instead of at GitHub's six hours.
     # The slowest job, Windows on main with its package, has taken about 80 minutes.
