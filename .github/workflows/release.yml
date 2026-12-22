@@ -143,25 +143,33 @@ jobs:
               vpk pack "${common[@]}" --packDir pack --mainExe vuna --icon assets/logo/vuna-256.png --categories "AudioVideo;Video;Player" ;;
           esac
           ls -l Releases
-      # `vuna mcp` with nothing to read loads every library and ends: it fails when one is
-      # missing or refused, without needing a screen.
+      # `vuna mcp` needs no screen, and answers only when every library was found and accepted:
+      # say hello as an MCP client does, look for the answer, and hang up.
       - name: Does the packed program start?
         timeout-minutes: 5
         run: |
           mkdir smoke && cd smoke
+          hello() {
+            {
+              echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"release-check","version":"1"}}}'
+              echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+              sleep 3
+            } | "$@" mcp | tee answer.txt
+            grep -q '"serverInfo"' answer.txt
+          }
           case "$RUNNER_OS" in
             Windows)
               7z x -y ../Releases/*Portable.zip > /dev/null
               ls -l . current
-              ./current/vuna.exe mcp < /dev/null ;;
+              hello ./current/vuna.exe ;;
             macOS)
               ditto -x -k ../Releases/*Portable.zip .
               codesign --verify --deep --strict --verbose=2 vuna.app
-              ./vuna.app/Contents/MacOS/vuna mcp < /dev/null ;;
+              hello ./vuna.app/Contents/MacOS/vuna ;;
             Linux)
               cp ../Releases/*.AppImage vuna.AppImage && chmod +x vuna.AppImage
               ./vuna.AppImage --appimage-extract > /dev/null
-              ./squashfs-root/AppRun mcp < /dev/null ;;
+              hello ./squashfs-root/AppRun ;;
           esac
       - uses: actions/upload-artifact@v7
         with:
