@@ -1,0 +1,21 @@
+[package]
+name = "vuna-update"
+description = "vuna's self update for the copies downloaded from GitHub: checks the releases, downloads in the background, swaps the app in when it closes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["velopack"]
+# The updater itself (Velopack, MIT). Without it `Updater::start` finds nothing to update, for
+# builds that a store or a distribution updates instead.
+velopack = ["dep:velopack"]
+
+[dependencies]
+tracing.workspace = true
+velopack = { version = "1.2.161", optional = true }
+
+[lints]
+workspace = true

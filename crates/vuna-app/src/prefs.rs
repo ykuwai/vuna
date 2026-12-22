@@ -126,6 +126,8 @@ pub struct Prefs {
     /// Autoplay switched off (it is on by default): when a video ends, the next one in the
     /// playlist or folder does not start by itself (D-060).
     pub autoplay_off: bool,
+    /// Settings, Updates: "auto" (or empty, the default), "notify" or "off" (`vuna_update`).
+    pub update_policy: String,
     /// Settings → "Hide folders without videos and combine deep folders" switched off (it is
     /// on by default): every folder is listed, each on its own (D-081).
     pub tidy_folders_off: bool,

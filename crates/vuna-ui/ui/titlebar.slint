@@ -7,6 +7,7 @@ import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { SearchBox } from "searchbox.slint";
+import { UpdateButton, Updates } from "update.slint";
 import { TabDrag, TabItem, TabSlot } from "tabslot.slint";
 
 // Window caption button. Every platform gets a flat rectangle as tall as the strip and as wide
@@ -607,6 +608,10 @@ export component TitleBar inherits Rectangle {
         width: self.preferred-width;
         height: root.bar-h;
         spacing: Theme.gap-s;
+        // A new version is ready (or out, when the user wants to be asked first).
+        if Updates.ready != "" || Updates.available != "": UpdateButton {
+            y: (parent.height - self.height) / 2;
+        }
         open-btn := OpenFileButton {
             y: (parent.height - self.height) / 2;
             // Its words go first when the window narrows, before the search box has to.

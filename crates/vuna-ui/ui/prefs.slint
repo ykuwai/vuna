@@ -15,6 +15,7 @@ import { EditButton } from "videopill.slint";
 import { PlayState } from "playpage.slint";
 import { CastState } from "cast.slint";
 import { Features } from "features.slint";
+import { Updates } from "update.slint";
 import { EditMenu } from "editmenu.slint";
 import { SpeechChoices, SpeechState } from "speech.slint";
 
@@ -635,9 +636,10 @@ export component Preferences inherits ModalSheet {
         { id: "subtitles", label: @tr("Automatic subtitles"), icon: Icons.cc-on },
         { id: "shortcuts", label: @tr("Keyboard shortcuts"), icon: Icons.keyboard },
         { id: "assistant", label: @tr("AI assistants"), icon: Icons.assistant },
+        { id: "updates", label: @tr("Updates"), icon: Icons.refresh },
     ];
     // What shows: the stored id, or the first category when it is one this version doesn't know.
-    property <int> shown-index: root.category == "playback" ? 1 : root.category == "photos" ? 2 : root.category == "subtitles" ? 3 : root.category == "shortcuts" ? 4 : root.category == "assistant" ? 5 : 0;
+    property <int> shown-index: root.category == "playback" ? 1 : root.category == "photos" ? 2 : root.category == "subtitles" ? 3 : root.category == "shortcuts" ? 4 : root.category == "assistant" ? 5 : root.category == "updates" ? 6 : 0;
     property <string> shown: root.categories[root.shown-index].id;
     property <length> nav-w: root.rail ? 64px : 248px;
     // Whether the column shrinks to its icons: below this width of the card. Set when the width
@@ -1440,6 +1442,54 @@ export component Preferences inherits ModalSheet {
                             }
                             Note {
                                 text: @tr("The assistant starts vuna if it isn't running.");
+                            }
+                        }
+                        // ---- Category: Updates ----
+                        if root.shown == "updates": VerticalLayout {
+                            spacing: Theme.gap-xl;
+                            alignment: start;
+                            vertical-stretch: 0;
+                            if !Updates.installed: Note {
+                                text: @tr("This copy of vuna is updated by where it came from: the store, your Linux distribution, or the source you built it from.");
+                            }
+                            if Updates.installed: Heading {
+                                text: @tr("Update vuna");
+                                wrap: word-wrap;
+                            }
+                            if Updates.installed: HorizontalLayout {
+                                spacing: Theme.gap-m;
+                                alignment: start;
+                                ChipChoice {
+                                    label: @tr("Automatically");
+                                    selected: Updates.policy == 0;
+                                    picked => {
+                                        Updates.set-policy(0);
+                                    }
+                                }
+                                ChipChoice {
+                                    label: @tr("Ask first");
+                                    selected: Updates.policy == 1;
+                                    picked => {
+                                        Updates.set-policy(1);
+                                    }
+                                }
+                                ChipChoice {
+                                    label: @tr("Never");
+                                    selected: Updates.policy == 2;
+                                    picked => {
+                                        Updates.set-policy(2);
+                                    }
+                                }
+                            }
+                            if Updates.installed: Note {
+                                text: Updates.policy == 0
+                                    ? @tr("vuna looks for a new version when it starts and every few hours, downloads it in the background and puts it in when vuna closes. A button at the top offers to restart now. The video you were watching comes back where you stopped.")
+                                    : Updates.policy == 1
+                                    ? @tr("vuna looks for a new version and shows a button at the top when one is out. Nothing is downloaded until you press it.")
+                                    : @tr("vuna does not look for new versions. Download them from GitHub yourself.");
+                            }
+                            if Updates.installed: Note {
+                                text: @tr("Looking for a version only reads the list of releases on GitHub. Nothing about you or what you watch is sent.");
                             }
                         }
                         end-marker := Rectangle {

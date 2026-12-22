@@ -13,7 +13,7 @@ name = "vuna"
 path = "src/main.rs"
 
 [features]
-default = ["edit", "speech-whisper"]
+default = ["edit", "speech-whisper", "self-update"]
 # Photo and video editing (D-110). Without it the editing crates are not built and the app's
 # entry points to them are stubs that do nothing; the editors' windows (Slint) are still part of
 # the interface. The `cfg`s on it live mostly in `edit_host.rs`.
@@ -24,6 +24,9 @@ cast-fake = ["vuna-cast/fake"]
 # whisper.cpp for "Make subtitles": built from source, which needs cmake and a C++ compiler.
 # Without it only Apple's on-device recognition is offered (macOS).
 speech-whisper = ["vuna-speech/whisper"]
+# The self update of the copies installed from GitHub (vuna-update). A build that a store or a
+# distribution updates can leave it out; the installed check finds nothing to update either way.
+self-update = ["vuna-update/velopack"]
 
 [dependencies]
 dunce = "1"
@@ -36,6 +39,7 @@ vuna-mcp.workspace = true
 # Play on another device (D-205): the sender, the HTTP server for the device and the discovery.
 vuna-cast.workspace = true
 vuna-volumes.workspace = true
+vuna-update.workspace = true
 # "Make subtitles": speech recognition on this computer (Apple's, or whisper.cpp).
 vuna-speech.workspace = true
 # Photos: their size, date and thumbnails (D-112).

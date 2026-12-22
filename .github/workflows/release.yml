@@ -1,0 +1,124 @@
+name: release
+
+# A v* tag (made on the Mac, as for the other projects) builds vuna on the three systems, packs
+# each with Velopack (vpk) and puts the result on one GitHub release. Velopack's packages are
+# what an installed vuna downloads to update itself (crates/vuna-update), so the release is only
+# published once all three are up; until then it stays a draft, which installed copies ignore.
+#
+# Not signed yet: Windows signing comes from SignPath Foundation after the first release, and the
+# Mac's Developer ID signing and notarization need their secrets first (docs/release.md).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The vpk this workflow was written for; Velopack's client crate is the same release line.
+  VPK_VERSION: "1.2.161"
+
+jobs:
+  pack:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            channel: win
+          - os: macos-latest
+            channel: osx
+          - os: ubuntu-latest
+            channel: linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version from the tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$version" != "$cargo_version" ]; then
+            echo "The tag says $version, Cargo.toml says $cargo_version" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Swap (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo swapoff -a
+          sudo rm -f /swapfile
+          sudo fallocate -l 9G /mnt/vuna-swap
+          sudo chmod 600 /mnt/vuna-swap
+          sudo mkswap /mnt/vuna-swap
+          sudo swapon /mnt/vuna-swap
+      - name: Page file (Windows)
+        if: runner.os == 'Windows'
+        uses: al-cheb/configure-pagefile-action@v1.4
+        with:
+          minimum-size: 20GB
+          maximum-size: 24GB
+          disk-root: "D:"
+      - name: Install Rust (from rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+
+      - name: libmpv (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libmpv-dev libasound2-dev
+      - name: libmpv (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install meson ninja pkgconf nasm dylibbundler $(scripts/build-libmpv-lgpl.sh --deps)
+          scripts/build-libmpv-lgpl.sh
+      - name: libmpv (Windows)
+        if: runner.os == 'Windows'
+        run: cargo xtask fetch-libmpv
+
+      - name: Build (cargo xtask dist)
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: cargo xtask dist
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "8.0.x"
+      - name: vpk
+        run: dotnet tool install -g vpk --version "$VPK_VERSION"
+      - name: The previous release (for the delta packages)
+        run: vpk download github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel ${{ matrix.channel }} --token "$GITHUB_TOKEN" || true
+      - name: Pack
+        run: |
+          common=(--packId vuna --packVersion "$VERSION" --packTitle vuna --packAuthors ykuwai --channel ${{ matrix.channel }})
+          case "$RUNNER_OS" in
+            Windows)
+              vpk pack "${common[@]}" --packDir dist --mainExe vuna.exe --icon assets/logo/vuna.ico ;;
+            macOS)
+              vpk pack "${common[@]}" --packDir dist/vuna.app --mainExe vuna ;;
+            Linux)
+              mkdir -p pack && cp dist/vuna pack/
+              vpk pack "${common[@]}" --packDir pack --mainExe vuna --icon assets/logo/vuna-256.png --categories "AudioVideo;Video;Player" ;;
+          esac
+      - name: Upload to the draft release
+        run: |
+          vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GITHUB_TOKEN" \
+            --channel ${{ matrix.channel }} --merge --releaseName "vuna $VERSION" --tag "$GITHUB_REF_NAME"
+
+  publish:
+    needs: pack
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Publish the release
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id" | head -1)
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false

@@ -1,0 +1,49 @@
+// The self update of the copies downloaded from GitHub (vuna-update): the button in the toolbar
+// that appears once a new version is ready, and the state the settings row reads.
+
+import { PillButton, PillKind } from "buttons.slint";
+import { Icons } from "icons.slint";
+import { Theme } from "theme.slint";
+
+export global Updates {
+    // Velopack installed this copy, so it can update itself (not a store's copy, not a build
+    // from source). Without it the settings row and the button stay hidden.
+    in property <bool> installed;
+    // 0: download and install by itself (the default), 1: only say a new version is out, 2: off.
+    in property <int> policy;
+    // A newer version that waits for "Update" (policy 1), else empty.
+    in property <string> available;
+    // The version downloaded and waiting to go in, else empty.
+    in property <string> ready;
+    // While downloading after "Update", 0 to 100; else -1.
+    in property <int> percent: -1;
+    callback set-policy(int);
+    callback download();
+    callback restart();
+}
+
+// "Restart to update" in the toolbar, filled with the accent so it is found without asking for
+// attention. Before the download (policy 1) it offers the download instead.
+export component UpdateButton inherits PillButton {
+    kind: PillKind.filled;
+    pill-height: 32px;
+    pad: 24px;
+    icon-size: 16px;
+    gap: 6px;
+    font-size: Theme.font-label;
+    font-weight: 600;
+    icon: Icons.refresh;
+    enabled: Updates.percent < 0;
+    text: Updates.ready != "" ? @tr("Restart to update")
+        : Updates.percent >= 0 ? @tr("Downloading {}%", Updates.percent)
+        : @tr("Update");
+    tip: Updates.ready != "" ? @tr("vuna {} is ready. Restart now, or it goes in when vuna closes.", Updates.ready)
+        : @tr("vuna {} is out. Download it?", Updates.available);
+    clicked => {
+        if Updates.ready != "" {
+            Updates.restart();
+        } else if Updates.percent < 0 {
+            Updates.download();
+        }
+    }
+}

@@ -11,20 +11,30 @@ on:
     paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
-# A newer push to the same branch or pull request cancels the older run.
+# A newer push to a pull request cancels its older run. Runs on main are never cancelled: each
+# one is the check of a merge, and only a finished run saves the cache.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        # Which systems check what:
+        # - main and runs started by hand: all three.
+        # - a pull request from this repository (the maintainer's own): the Mac only, on the
+        #   maintainer's Mac mini (a self-hosted runner, label vuna-mac), which keeps its build
+        #   between runs and answers in minutes. Linux and Windows check it once it is on main.
+        # - a pull request from a fork: Linux and Windows on GitHub's runners. It never runs on
+        #   the Mac mini.
+        # Set the repository variable MAC_RUNNER to macos-latest to use GitHub's Mac instead of
+        # the Mac mini.
+        os: ${{ github.event_name != 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest", "macos"]') || github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["macos"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
+    runs-on: ${{ matrix.os != 'macos' && matrix.os || vars.MAC_RUNNER == 'macos-latest' && 'macos-latest' || fromJSON('["self-hosted", "vuna-mac"]') }}
     # A hung step (a test whose ffmpeg never ends) stops here instead of at GitHub's six hours.
-    # The slowest job, Windows, takes about 80 minutes.
+    # The slowest job, Windows on main with its package, has taken about 80 minutes.
     timeout-minutes: 120
     defaults:
       run:
@@ -37,10 +47,14 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v7
+        with:
+          # On the self-hosted Mac, keep what git ignores (target/, vendor/) from the last run.
+          clean: ${{ runner.environment != 'self-hosted' }}
       - name: Swap (Linux)
         if: runner.os == 'Linux'
         run: |
-          # The runner has 7 GB and a 3 GB swap file; compiling the UI wants about 10 GB.
+          # The runner has 16 GB and a 3 GB swap file; two compilers on the UI's generated code
+          # (vuna-ui and vuna-ui-harness at once) want more.
           df -h / /mnt
           sudo swapoff -a
           sudo rm -f /swapfile
@@ -60,6 +74,15 @@ jobs:
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup toolchain install && rustc --version
       - uses: Swatinem/rust-cache@v2
+        # The self-hosted Mac keeps its own target/.
+        if: runner.environment != 'self-hosted'
+        with:
+          # vuna's own crates too: vuna-ui (the 86 MB of generated Rust) and vuna-ui-harness then
+          # come from the cache unless ui/ changed, and most runs compile only what a change touched.
+          cache-workspace-crates: "true"
+          # Saved from main only, so the pull requests (which read main's cache) do not push it out
+          # of the repository's 10 GB.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: libmpv (Linux)
         if: runner.os == 'Linux'
@@ -98,30 +121,24 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
       - name: Clippy
-        # One job at a time on Linux: two copies of the compiler on this UI's code do not fit in
-        # the memory of a small runner. Like the tests below, the test target of vuna-app is
-        # checked on the Mac runner only: on Linux and Windows it takes the runner down (it ran out
-        # of memory and lost its connection). The app itself is still checked everywhere.
-        run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            cargo clippy --locked --jobs 3 --workspace --all-targets -- -D warnings
-          else
-            jobs=${{ runner.os == 'Linux' && 1 || 3 }}
-            cargo clippy --locked --jobs $jobs --workspace --exclude vuna-app --all-targets -- -D warnings
-            cargo clippy --locked --jobs $jobs -p vuna-app --bins -- -D warnings
-          fi
+        # .cargo/config.toml keeps local builds to two jobs; the runners take more. GitHub's Linux
+        # and Windows runners have 4 cores and 16 GB (plus the swap and page file above); the Mac
+        # mini is shared with its owner's work, so it keeps a little room.
+        run: cargo clippy --locked --jobs ${{ runner.os == 'macOS' && 3 || 4 }} --workspace --all-targets -- -D warnings
       - name: Test media (Linux)
         if: runner.os == 'Linux'
         run: cargo xtask testdata
       - name: Test
-        # Since the Slint code has its own crate (vuna-ui), vuna-app's tests fit in the memory of the
-        # Mac and Windows runners. Linux still leaves them out: its runner has the least memory.
-        run: cargo test --locked --no-fail-fast --jobs 1 --workspace ${{ runner.os == 'Linux' && '--exclude vuna-app' || '' }}
+        # Every crate on every system, with as many jobs as clippy.
+        run: cargo test --locked --no-fail-fast --jobs ${{ runner.os == 'macOS' && 3 || 4 }} --workspace
 
+      # The packages (a release build) are made for main and for runs started by hand: a pull
+      # request is checked by the steps above, and building them took most of its time.
       - name: dylibbundler (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         run: brew install dylibbundler
       - name: Package (cargo xtask dist)
+        if: github.event_name != 'pull_request'
         # Thin LTO and one job: a test build for trying the app, within the memory of the runner.
         # The release itself is built with fat LTO, where there is room for it.
         env:
@@ -130,26 +147,26 @@ jobs:
           CARGO_BUILD_JOBS: "1"
         run: cargo xtask dist
       - name: Show what is inside (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         run: |
           otool -L dist/vuna.app/Contents/MacOS/vuna
           ls -la dist/vuna.app/Contents/Frameworks | head -40
           codesign -dv dist/vuna.app 2>&1 | head -5
       - uses: actions/upload-artifact@v7
-        if: runner.os != 'macOS'
+        if: runner.os != 'macOS' && github.event_name != 'pull_request'
         with:
           retention-days: 1
           name: vuna-${{ runner.os }}
           path: dist
       # Uploaded as they are (no zip around the zip), so that a download is the file itself.
       - uses: actions/upload-artifact@v7
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         with:
           retention-days: 1
           path: dist/vuna-macOS.dmg
           archive: false
       - uses: actions/upload-artifact@v7
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         with:
           retention-days: 1
           path: dist/vuna-macOS.zip
