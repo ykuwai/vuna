@@ -21,11 +21,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # GitHub's free Mac runners are often busy for longer than a pull request should wait, so
-        # the Mac builds main (and runs started by hand) only; pull requests are checked on Linux
-        # and Windows.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+        # The Mac job runs on the maintainer's Mac mini (a self-hosted runner, label vuna-mac),
+        # where the build stays between runs, and only for code from this repository: a pull
+        # request from a fork never runs on it. Such a pull request is checked on Linux and
+        # Windows only (GitHub's free Mac runners were often not given at all). Set the repository
+        # variable MAC_RUNNER to macos-latest to use GitHub's Mac instead of the Mac mini.
+        os: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["ubuntu-latest", "windows-latest", "macos"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
+    runs-on: ${{ matrix.os != 'macos' && matrix.os || vars.MAC_RUNNER == 'macos-latest' && 'macos-latest' || fromJSON('["self-hosted", "vuna-mac"]') }}
     # A hung step (a test whose ffmpeg never ends) stops here instead of at GitHub's six hours.
     # The slowest job, Windows on main with its package, has taken about 80 minutes.
     timeout-minutes: 120
@@ -40,6 +42,9 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v7
+        with:
+          # On the self-hosted Mac, keep what git ignores (target/, vendor/) from the last run.
+          clean: ${{ runner.environment != 'self-hosted' }}
       - name: Swap (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -63,6 +68,8 @@ jobs:
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup toolchain install && rustc --version
       - uses: Swatinem/rust-cache@v2
+        # The self-hosted Mac keeps its own target/.
+        if: runner.environment != 'self-hosted'
         with:
           # vuna's own crates too: vuna-ui (the 86 MB of generated Rust) and vuna-ui-harness then
           # come from the cache unless ui/ changed, and most runs compile only what a change touched.
