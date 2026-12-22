@@ -49,7 +49,8 @@ jobs:
           - os: ubuntu-24.04
             channel: linux
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    # The Mac takes about 100 minutes, and Apple may take its time over the notarization.
+    timeout-minutes: 240
     defaults:
       run:
         shell: bash
@@ -88,48 +89,7 @@ jobs:
           minimum-size: 20GB
           maximum-size: 24GB
           disk-root: "D:"
-      - name: Install Rust (from rust-toolchain.toml)
-        run: rustup toolchain install && rustc --version
-
-      - name: libmpv (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libmpv-dev libasound2-dev
-      - name: libmpv (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install meson ninja pkgconf nasm dylibbundler $(scripts/build-libmpv-lgpl.sh --deps)
-          scripts/build-libmpv-lgpl.sh
-      - name: libmpv (Windows)
-        if: runner.os == 'Windows'
-        run: cargo xtask fetch-libmpv
-
-      - name: Build (cargo xtask dist)
-        env:
-          CARGO_BUILD_JOBS: "2"
-        run: cargo xtask dist
-
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: "8.0.x"
-      - name: vpk
-        run: dotnet tool install -g vpk --version "$VPK_VERSION"
-      - name: The previous release (for the delta packages)
-        run: vpk download github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel ${{ matrix.channel }} --token "$GITHUB_TOKEN" || true
-      - name: What goes beside the program
-        run: |
-          case "$RUNNER_OS" in
-            Windows)
-              cp LICENSE dist/LICENSE.txt
-              # The Visual C++ runtime, beside vuna.exe: a fresh Windows does not have it, and
-              # its own installer would ask for an administrator.
-              vs=$("$(cygpath "$PROGRAMFILES (x86)")/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)
-              crt=$(ls -d "$(cygpath "$vs")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)
-              cp "$crt"/{msvcp140,vcruntime140,vcruntime140_1}.dll dist/ ;;
-            macOS)
-              cp LICENSE dist/vuna.app/Contents/Resources/LICENSE.txt ;;
-            Linux)
-              mkdir -p pack && cp dist/vuna pack/ && cp LICENSE pack/LICENSE.txt ;;
-          esac
+      # Before the long build, so that a missing or expired certificate shows at once.
       - name: The Mac's certificates
         if: runner.os == 'macOS'
         env:
@@ -176,6 +136,48 @@ jobs:
             echo "MAC_APP_IDENTITY=$app"
             echo "MAC_INSTALLER_IDENTITY=$installer"
           } >> "$GITHUB_ENV"
+      - name: Install Rust (from rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+
+      - name: libmpv (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libmpv-dev libasound2-dev
+      - name: libmpv (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install meson ninja pkgconf nasm dylibbundler $(scripts/build-libmpv-lgpl.sh --deps)
+          scripts/build-libmpv-lgpl.sh
+      - name: libmpv (Windows)
+        if: runner.os == 'Windows'
+        run: cargo xtask fetch-libmpv
+
+      - name: Build (cargo xtask dist)
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: cargo xtask dist
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "8.0.x"
+      - name: vpk
+        run: dotnet tool install -g vpk --version "$VPK_VERSION"
+      - name: The previous release (for the delta packages)
+        run: vpk download github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel ${{ matrix.channel }} --token "$GITHUB_TOKEN" || true
+      - name: What goes beside the program
+        run: |
+          case "$RUNNER_OS" in
+            Windows)
+              cp LICENSE dist/LICENSE.txt
+              # The Visual C++ runtime, beside vuna.exe: a fresh Windows does not have it, and
+              # its own installer would ask for an administrator.
+              vs=$("$(cygpath "$PROGRAMFILES (x86)")/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)
+              crt=$(ls -d "$(cygpath "$vs")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)
+              cp "$crt"/{msvcp140,vcruntime140,vcruntime140_1}.dll dist/ ;;
+            macOS)
+              cp LICENSE dist/vuna.app/Contents/Resources/LICENSE.txt ;;
+            Linux)
+              mkdir -p pack && cp dist/vuna pack/ && cp LICENSE pack/LICENSE.txt ;;
+          esac
       - name: Pack
         run: |
           common=(--packId vuna --packVersion "$VERSION" --packTitle vuna --packAuthors ykuwai --channel ${{ matrix.channel }} --outputDir Releases)
