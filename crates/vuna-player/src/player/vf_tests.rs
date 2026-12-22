@@ -191,8 +191,12 @@ fn every_style_on_every_shape_is_drawn_and_switching_styles_works() {
                             .zip(rgba)
                             .all(|(got, want)| (got - f64::from(want)).abs() < 12.0)
                     }
-                    MaskKind::Mosaic { .. } => d < 6.0 && eq > 0.8 && sd > 8.0,
-                    MaskKind::Blur { .. } => d < 6.0 && eq < 0.8 && sd > 8.0,
+                    // Equal neighbours: a mosaic has about 0.8 (0.81 on macOS, 0.78 with
+                    // Ubuntu's mpv 0.41: the 4:2:0 colour within a block is not quite flat), a
+                    // blur under 0.1. The line between them is wide, so a mosaic still on screen
+                    // after the switch to a blur is never taken for the blur.
+                    MaskKind::Mosaic { .. } => d < 6.0 && eq > 0.6 && sd > 8.0,
+                    MaskKind::Blur { .. } => d < 6.0 && eq < 0.4 && sd > 8.0,
                     MaskKind::Zoom => unreachable!("not among the kinds tried here"),
                 }
             });
