@@ -899,7 +899,7 @@ mod tests {
         r.apply(&[VolumeEvent::Added(first.clone())]);
         // The first is being ejected: nothing may read it.
         assert!(r.begin_eject(&first.id));
-        volumes::hold_released(Path::new(mount));
+        volumes::hold_released(tp(mount));
         assert!(volumes::is_released(tp("/run/media/u/REUSE/a.mp4")));
         // It goes away, and the holds are let go with it.
         let before = r.log.len();

@@ -291,10 +291,11 @@ pub(crate) fn wait_generation(at_least: u64) {
 
 /// A test path written Unix style, made absolute for the OS the tests run on: on Windows
 /// `/run/media/u/CAM` becomes `C:\run\media\u\CAM`, since a path without a drive is not
-/// absolute there and would sit on no volume.
+/// absolute there and would sit on no volume. A path that is already the OS's own (a temporary
+/// folder) is kept as it is.
 #[cfg(test)]
 pub(crate) fn tp(unix: &str) -> &'static Path {
-    let path = if cfg!(windows) {
+    let path = if cfg!(windows) && unix.starts_with('/') {
         PathBuf::from(format!("C:{}", unix.replace('/', "\\")))
     } else {
         PathBuf::from(unix)
