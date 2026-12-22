@@ -10,7 +10,7 @@ and a native speaker has read it, so a half finished file is fine to send as a d
 ## How it fits together
 
 - The texts of the interface are written in English inside the `.slint` files under
-  `crates/vuna-app/ui/`, as `@tr("Some text")`. English is the source language, so it needs no
+  `crates/vuna-ui/ui/`, as `@tr("Some text")`. English is the source language, so it needs no
   file of its own.
 - Each other language has one catalogue, a `.po` file at
   `locales/<code>/LC_MESSAGES/vuna-app.po`. The build bundles every catalogue into the program.

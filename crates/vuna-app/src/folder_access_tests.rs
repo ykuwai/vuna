@@ -11,7 +11,7 @@ use std::time::Duration;
 
 mod note {
     slint::slint! {
-        import { FolderAccess, FolderAccessNote } from "ui/folder_access.slint";
+        import { FolderAccess, FolderAccessNote } from "../vuna-ui/ui/folder_access.slint";
         export { FolderAccess }
         export component NoteHarness inherits Window {
             width: 1100px;

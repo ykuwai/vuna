@@ -60,20 +60,20 @@ pub(super) fn video_index() -> vuna_videoedit::MediaIndex {
 fn every_text_of_the_editor_has_japanese_under_its_component() {
     let po = include_str!("../../../../../locales/ja/LC_MESSAGES/vuna-app.po");
     let files = [
-        include_str!("../../../ui/videoedit.slint"),
-        include_str!("../../../ui/videosound.slint"),
-        include_str!("../../../ui/videotracks.slint"),
-        include_str!("../../../ui/videotail.slint"),
-        include_str!("../../../ui/masks.slint"),
-        include_str!("../../../ui/overlays.slint"),
-        include_str!("../../../ui/stills.slint"),
-        include_str!("../../../ui/videolanes.slint"),
-        include_str!("../../../ui/videoedits.slint"),
-        include_str!("../../../ui/videoeditkeep.slint"),
+        include_str!("../../../../vuna-ui/ui/videoedit.slint"),
+        include_str!("../../../../vuna-ui/ui/videosound.slint"),
+        include_str!("../../../../vuna-ui/ui/videotracks.slint"),
+        include_str!("../../../../vuna-ui/ui/videotail.slint"),
+        include_str!("../../../../vuna-ui/ui/masks.slint"),
+        include_str!("../../../../vuna-ui/ui/overlays.slint"),
+        include_str!("../../../../vuna-ui/ui/stills.slint"),
+        include_str!("../../../../vuna-ui/ui/videolanes.slint"),
+        include_str!("../../../../vuna-ui/ui/videoedits.slint"),
+        include_str!("../../../../vuna-ui/ui/videoeditkeep.slint"),
         // Shared with the editor's pages since the toolbars and the confirm sheet became one.
-        include_str!("../../../ui/listtoolbar.slint"),
-        include_str!("../../../ui/modal.slint"),
-        include_str!("../../../ui/duplicates.slint"),
+        include_str!("../../../../vuna-ui/ui/listtoolbar.slint"),
+        include_str!("../../../../vuna-ui/ui/modal.slint"),
+        include_str!("../../../../vuna-ui/ui/duplicates.slint"),
     ];
     let mut seen = 0;
     for text in files {

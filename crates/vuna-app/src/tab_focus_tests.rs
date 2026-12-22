@@ -9,10 +9,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 slint::slint! {
-    import { StartScreen } from "ui/start.slint";
-    import { TabState } from "ui/tabstop.slint";
-    import { RecentItem, FolderSection } from "ui/types.slint";
-    import { MusicState, MusicSong } from "ui/musicstate.slint";
+    import { StartScreen } from "../vuna-ui/ui/start.slint";
+    import { TabState } from "../vuna-ui/ui/tabstop.slint";
+    import { RecentItem, FolderSection } from "../vuna-ui/ui/types.slint";
+    import { MusicState, MusicSong } from "../vuna-ui/ui/musicstate.slint";
     export { TabState, RecentItem, FolderSection, MusicState, MusicSong }
     export component Harness inherits Window {
         width: 1000px;

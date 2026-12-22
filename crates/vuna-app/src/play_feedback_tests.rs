@@ -10,9 +10,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 slint::slint! {
-    import { PlayPage, PlayState, TagEditor, TagSuggest } from "ui/playpage.slint";
-    import { MarkEdit } from "ui/markedit.slint";
-    import { Theater } from "ui/theater.slint";
+    import { PlayPage, PlayState, TagEditor, TagSuggest } from "../vuna-ui/ui/playpage.slint";
+    import { MarkEdit } from "../vuna-ui/ui/markedit.slint";
+    import { Theater } from "../vuna-ui/ui/theater.slint";
     export { PlayState, MarkEdit, TagSuggest, Theater }
     export component FeedbackPage inherits Window {
         width: 1280px;

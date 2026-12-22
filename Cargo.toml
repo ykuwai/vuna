@@ -12,6 +12,7 @@ rust-version = "1.92"
 
 [workspace.dependencies]
 vuna-core = { path = "crates/vuna-core" }
+vuna-ui = { path = "crates/vuna-ui" }
 vuna-player = { path = "crates/vuna-player" }
 vuna-library = { path = "crates/vuna-library" }
 vuna-mcp = { path = "crates/vuna-mcp" }
@@ -75,5 +76,10 @@ strip = "debuginfo"
 # the app crate also holds the big-folder layout and sorting, so it keeps level 2 for speed). A package override does not
 # inherit `strip`, so it is repeated here (the binary is vuna-app's).
 [profile.release.package.vuna-app]
+opt-level = 2
+strip = "debuginfo"
+
+# The Slint generated code itself, in its own crate since vuna-ui: the same level as the app glue.
+[profile.release.package.vuna-ui]
 opt-level = 2
 strip = "debuginfo"

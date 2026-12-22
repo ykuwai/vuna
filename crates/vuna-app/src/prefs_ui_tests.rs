@@ -7,10 +7,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 slint::slint! {
-    import { CodeBlock } from "ui/prefs.slint";
-    import { RecentCard } from "ui/videocards.slint";
-    import { RecentItem } from "ui/types.slint";
-    import { DupeState } from "ui/duplicates.slint";
+    import { CodeBlock } from "../vuna-ui/ui/prefs.slint";
+    import { RecentCard } from "../vuna-ui/ui/videocards.slint";
+    import { RecentItem } from "../vuna-ui/ui/types.slint";
+    import { DupeState } from "../vuna-ui/ui/duplicates.slint";
     export { DupeState, RecentItem }
     export component DuplicateBadgeHarness inherits Window {
         width: 320px;

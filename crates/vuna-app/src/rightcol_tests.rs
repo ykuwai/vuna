@@ -7,11 +7,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 slint::slint! {
-    import { RowDrag } from "ui/rowdrag.slint";
-    import { QueuePreviewRow, QueuePreview, PlayState } from "ui/playpage.slint";
-    import { OrderTools, FolderToolbar, FolderSortOverlay } from "ui/listtoolbar.slint";
-    import { FilterState } from "ui/filterstate.slint";
-    import { FolderTools } from "ui/detaillist.slint";
+    import { RowDrag } from "../vuna-ui/ui/rowdrag.slint";
+    import { QueuePreviewRow, QueuePreview, PlayState } from "../vuna-ui/ui/playpage.slint";
+    import { OrderTools, FolderToolbar, FolderSortOverlay } from "../vuna-ui/ui/listtoolbar.slint";
+    import { FilterState } from "../vuna-ui/ui/filterstate.slint";
+    import { FolderTools } from "../vuna-ui/ui/detaillist.slint";
     export { PlayState, QueuePreview, FilterState, FolderTools }
     export component QueueHarness inherits Window {
         width: 360px;

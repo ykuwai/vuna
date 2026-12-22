@@ -110,7 +110,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use vuna_library::Library;
 
-slint::include_modules!();
+// The interface, compiled once in its own crate (see vuna-ui).
+pub use vuna_ui::*;
 
 /// `vuna mcp`: a standard stdio MCP server for AI assistants (Claude Code etc.). It relays to
 /// the running vuna window, starting vuna if needed. Nothing may be printed to stdout here: it

@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 slint::slint! {
-    import { LyricsPanel, NowPlaying } from "ui/nowplaying.slint";
+    import { LyricsPanel, NowPlaying } from "../vuna-ui/ui/nowplaying.slint";
     export { NowPlaying }
     export component Harness inherits Window {
         width: 400px;

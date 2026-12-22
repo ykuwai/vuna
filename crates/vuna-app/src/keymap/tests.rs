@@ -809,7 +809,7 @@ fn the_shortcuts_doc_lists_every_action_with_its_default_keys() {
 /// catalogue holds no other (a new action must get its name).
 #[test]
 fn the_catalogue_names_every_row_of_the_sheet() {
-    let slint = include_str!("../../ui/shortcuts.slint");
+    let slint = include_str!("../../../vuna-ui/ui/shortcuts.slint");
     let mut ids: Vec<String> = Vec::new();
     for line in slint.lines() {
         if let Some(rest) = line.trim().strip_prefix("{ id: \"")
