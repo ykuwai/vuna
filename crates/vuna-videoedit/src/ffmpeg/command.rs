@@ -185,6 +185,29 @@ pub(super) fn mix_filter(
     Some((mix::finish(graph), g.files))
 }
 
+/// [`mix_filter`] for an export that copies the picture: the mix reads the source from an input
+/// of its own, opened again after the clips (with the same seek), and these are the arguments
+/// that open it. With the picture copied from the input the mix also read, ffmpeg 8 never
+/// finished when the mix needed the sound of a later moment than the one being written: the
+/// copied picture held that input back while the mix waited for it.
+pub(super) fn copied_with_mix(
+    plan: &ExportPlan,
+    source: &Path,
+    first_clip: usize,
+) -> (Option<(String, Vec<PathBuf>)>, Vec<OsString>) {
+    let Some((_, clips)) = mix_filter(plan, 0, first_clip) else {
+        return (None, Vec::new());
+    };
+    let mixed = mix_filter(plan, first_clip + clips.len(), first_clip);
+    let mut open = Vec::new();
+    if let Some(ss) = plan.seek_to {
+        push(&mut open, &["-ss", &format!("{ss:.3}")]);
+    }
+    open.push("-i".into());
+    open.push(source.into());
+    (mixed, open)
+}
+
 /// The encoder and bit rate of a sound made again for `container`: Opus in WebM, AAC otherwise.
 fn sound_codec(container: &Container) -> (&'static str, &'static str) {
     if container.muxer == "webm" {
@@ -322,10 +345,10 @@ pub fn fast_args(
 ) -> Vec<OsString> {
     let mut args = Vec::new();
     let first_clip = 1 + usize::from(chapters.is_some());
-    let mixed = mix_filter(plan, 0, first_clip);
+    let (mixed, sound) = copied_with_mix(plan, source, first_clip);
     let clips = mixed.as_ref().map_or(&[][..], |m| m.1.as_slice());
     push(&mut args, &["-copyts"]);
-    inputs(&mut args, 0, source, plan.seek_to, chapters, clips, &[]);
+    inputs(&mut args, 0, source, plan.seek_to, chapters, clips, &sound);
     if let Some((graph, _)) = &mixed {
         push(&mut args, &["-filter_complex", graph]);
     }
