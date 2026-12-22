@@ -504,6 +504,9 @@ fn description(behavior: &DmrBehavior, udn: &str) -> String {
 }
 
 fn serve(mut tcp: TcpStream, inner: Arc<Inner>) {
+    // On macOS an accepted socket inherits the listener's non-blocking mode: a read before the
+    // request has arrived would fail at once, and the device would hang up without answering.
+    tcp.set_nonblocking(false).ok();
     let Some(req) = read_request(&mut tcp) else {
         return;
     };

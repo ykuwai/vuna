@@ -11,22 +11,27 @@ on:
     paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
-# A newer push to the same branch or pull request cancels the older run.
+# A newer push to a pull request cancels its older run. Runs on main are never cancelled: each
+# one is the check of a merge, and only a finished run saves the cache.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        # The Mac job runs on the maintainer's Mac mini (a self-hosted runner, label vuna-mac),
-        # where the build stays between runs, and only for code from this repository: a pull
-        # request from a fork never runs on it. Such a pull request is checked on Linux and
-        # Windows only (GitHub's free Mac runners were often not given at all). Set the repository
-        # variable MAC_RUNNER to macos-latest to use GitHub's Mac instead of the Mac mini.
-        os: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["ubuntu-latest", "windows-latest", "macos"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
+        # Which systems check what:
+        # - main and runs started by hand: all three.
+        # - a pull request from this repository (the maintainer's own): the Mac only, on the
+        #   maintainer's Mac mini (a self-hosted runner, label vuna-mac), which keeps its build
+        #   between runs and answers in minutes. Linux and Windows check it once it is on main.
+        # - a pull request from a fork: Linux and Windows on GitHub's runners. It never runs on
+        #   the Mac mini.
+        # Set the repository variable MAC_RUNNER to macos-latest to use GitHub's Mac instead of
+        # the Mac mini.
+        os: ${{ github.event_name != 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest", "macos"]') || github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["macos"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os != 'macos' && matrix.os || vars.MAC_RUNNER == 'macos-latest' && 'macos-latest' || fromJSON('["self-hosted", "vuna-mac"]') }}
     # A hung step (a test whose ffmpeg never ends) stops here instead of at GitHub's six hours.
     # The slowest job, Windows on main with its package, has taken about 80 minutes.
@@ -48,7 +53,8 @@ jobs:
       - name: Swap (Linux)
         if: runner.os == 'Linux'
         run: |
-          # The runner has 7 GB and a 3 GB swap file; compiling the UI wants about 10 GB.
+          # The runner has 16 GB and a 3 GB swap file; two compilers on the UI's generated code
+          # (vuna-ui and vuna-ui-harness at once) want more.
           df -h / /mnt
           sudo swapoff -a
           sudo rm -f /swapfile
@@ -115,18 +121,16 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
       - name: Clippy
-        # One job at a time on Linux: two copies of the compiler on the UI's generated code do not
-        # fit in the memory of a small runner. Since that code is compiled once in vuna-ui (and the
-        # test windows once in vuna-ui-harness), the test target of vuna-app is light enough to be
-        # checked everywhere.
-        run: cargo clippy --locked --jobs ${{ runner.os == 'Linux' && 1 || 3 }} --workspace --all-targets -- -D warnings
+        # .cargo/config.toml keeps local builds to two jobs; the runners take more. GitHub's Linux
+        # and Windows runners have 4 cores and 16 GB (plus the swap and page file above); the Mac
+        # mini is shared with its owner's work, so it keeps a little room.
+        run: cargo clippy --locked --jobs ${{ runner.os == 'macOS' && 3 || 4 }} --workspace --all-targets -- -D warnings
       - name: Test media (Linux)
         if: runner.os == 'Linux'
         run: cargo xtask testdata
       - name: Test
-        # Every crate on every system: since the Slint code has its own crate (vuna-ui), vuna-app's
-        # tests fit in the memory of every runner (on Linux, the smallest, one job at a time).
-        run: cargo test --locked --no-fail-fast --jobs ${{ runner.os == 'Linux' && 1 || 3 }} --workspace
+        # Every crate on every system, with as many jobs as clippy.
+        run: cargo test --locked --no-fail-fast --jobs ${{ runner.os == 'macOS' && 3 || 4 }} --workspace
 
       # The packages (a release build) are made for main and for runs started by hand: a pull
       # request is checked by the steps above, and building them took most of its time.
