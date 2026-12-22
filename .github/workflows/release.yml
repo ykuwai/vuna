@@ -5,18 +5,30 @@ name: release
 # what an installed vuna downloads to update itself (crates/vuna-update), so the release is only
 # published once all three are up; until then it stays a draft, which installed copies ignore.
 #
-# Not signed yet: Windows signing comes from SignPath Foundation after the first release, and the
-# Mac's Developer ID signing and notarization need their secrets first (docs/release.md).
+# On a pull request that prepares a release (or changes this file), and when run by hand, it is a
+# rehearsal: it builds, packs and starts the three packages and keeps them as artifacts of the
+# run, and publishes nothing.
+#
+# The Mac's packages are signed with the Developer ID certificates and notarized when the
+# repository's secrets hold them (docs/release.md): always for a tag, and for rehearsals on this
+# repository's own branches. A pull request from a fork gets no secrets and signs ad hoc. Windows
+# is not signed yet: that comes from SignPath Foundation after the first release.
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - docs/releases/**
+      - assets/macos/release.entitlements
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The vpk this workflow was written for; Velopack's client crate is the same release line.
@@ -32,23 +44,32 @@ jobs:
             channel: win
           - os: macos-latest
             channel: osx
-          - os: ubuntu-latest
+          # Not the newest Ubuntu: a program needs at least the glibc it was built with, and
+          # 22.04 still has the older libmpv.so.1.
+          - os: ubuntu-24.04
             channel: linux
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    # The Mac takes about 100 minutes, and Apple may take its time over the notarization.
+    timeout-minutes: 240
     defaults:
       run:
         shell: bash
     env:
       GITHUB_TOKEN: ${{ github.token }}
+      # whisper.cpp otherwise builds for the processor of the machine that compiles it, and
+      # stops with an illegal instruction on an older one.
+      GGML_NATIVE: "OFF"
     steps:
       - uses: actions/checkout@v7
-      - name: Version from the tag
+      - name: Version
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          if [ "$version" != "$cargo_version" ]; then
-            echo "The tag says $version, Cargo.toml says $cargo_version" >&2
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag says $GITHUB_REF_NAME, Cargo.toml says $version" >&2
+            exit 1
+          fi
+          if [ ! -f "docs/releases/$version.md" ]; then
+            echo "docs/releases/$version.md (the text of the release) is missing" >&2
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -68,6 +89,53 @@ jobs:
           minimum-size: 20GB
           maximum-size: 24GB
           disk-root: "D:"
+      # Before the long build, so that a missing or expired certificate shows at once.
+      - name: The Mac's certificates
+        if: runner.os == 'macOS'
+        env:
+          CERTIFICATES: ${{ secrets.MAC_CERTIFICATES_P12 }}
+          CERTIFICATES_PASSWORD: ${{ secrets.MAC_CERTIFICATES_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.MAC_NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MAC_NOTARY_ISSUER_ID }}
+        run: |
+          if [ -z "$CERTIFICATES" ]; then
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              echo "A release needs the MAC_* secrets (docs/release.md)" >&2
+              exit 1
+            fi
+            echo "No certificates here: signing ad hoc"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(openssl rand -hex 24)
+          umask 077
+          printf %s "$CERTIFICATES" | base64 --decode > "$RUNNER_TEMP/certificates.p12"
+          printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificates.p12" -k "$keychain" -P "$CERTIFICATES_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/productsign -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          xcrun notarytool store-credentials vuna-notary --keychain "$keychain" \
+            --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
+          rm "$RUNNER_TEMP/certificates.p12" "$RUNNER_TEMP/notary.p8"
+          identity() {
+            security find-identity -v "$keychain" | sed -n "s/.*\"\($1: .*\)\"/\1/p" | head -1
+          }
+          app=$(identity "Developer ID Application")
+          installer=$(identity "Developer ID Installer")
+          if [ -z "$app" ] || [ -z "$installer" ]; then
+            echo "MAC_CERTIFICATES_P12 must hold a Developer ID Application and a Developer ID Installer certificate" >&2
+            exit 1
+          fi
+          {
+            echo "MAC_KEYCHAIN=$keychain"
+            echo "MAC_APP_IDENTITY=$app"
+            echo "MAC_INSTALLER_IDENTITY=$installer"
+          } >> "$GITHUB_ENV"
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup toolchain install && rustc --version
 
@@ -95,30 +163,118 @@ jobs:
         run: dotnet tool install -g vpk --version "$VPK_VERSION"
       - name: The previous release (for the delta packages)
         run: vpk download github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel ${{ matrix.channel }} --token "$GITHUB_TOKEN" || true
+      - name: What goes beside the program
+        run: |
+          case "$RUNNER_OS" in
+            Windows)
+              cp LICENSE dist/LICENSE.txt
+              # The Visual C++ runtime, beside vuna.exe: a fresh Windows does not have it, and
+              # its own installer would ask for an administrator.
+              vs=$("$(cygpath "$PROGRAMFILES (x86)")/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)
+              crt=$(ls -d "$(cygpath "$vs")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)
+              cp "$crt"/{msvcp140,vcruntime140,vcruntime140_1}.dll dist/ ;;
+            macOS)
+              cp LICENSE dist/vuna.app/Contents/Resources/LICENSE.txt ;;
+            Linux)
+              mkdir -p pack && cp dist/vuna pack/ && cp LICENSE pack/LICENSE.txt ;;
+          esac
       - name: Pack
         run: |
-          common=(--packId vuna --packVersion "$VERSION" --packTitle vuna --packAuthors ykuwai --channel ${{ matrix.channel }})
+          common=(--packId vuna --packVersion "$VERSION" --packTitle vuna --packAuthors ykuwai --channel ${{ matrix.channel }} --outputDir Releases)
           case "$RUNNER_OS" in
             Windows)
               vpk pack "${common[@]}" --packDir dist --mainExe vuna.exe --icon assets/logo/vuna.ico ;;
             macOS)
-              vpk pack "${common[@]}" --packDir dist/vuna.app --mainExe vuna ;;
+              # vpk adds its updater to vuna.app and signs that and the app. The libraries and
+              # helpers inside are signed first, here (ad hoc, by `cargo xtask dist`, without
+              # certificates).
+              sign=(--signDisableDeep --signEntitlements assets/macos/release.entitlements)
+              if [ -n "${MAC_APP_IDENTITY:-}" ]; then
+                for part in dist/vuna.app/Contents/Frameworks/* dist/vuna.app/Contents/Helpers/*; do
+                  codesign --force --timestamp --options runtime --keychain "$MAC_KEYCHAIN" -s "$MAC_APP_IDENTITY" "$part"
+                done
+                sign+=(--signAppIdentity "$MAC_APP_IDENTITY" --signInstallIdentity "$MAC_INSTALLER_IDENTITY"
+                  --notaryProfile vuna-notary --keychain "$MAC_KEYCHAIN")
+              else
+                sign+=(--signAppIdentity -)
+              fi
+              vpk pack "${common[@]}" --packDir dist/vuna.app --mainExe vuna "${sign[@]}" ;;
             Linux)
-              mkdir -p pack && cp dist/vuna pack/
               vpk pack "${common[@]}" --packDir pack --mainExe vuna --icon assets/logo/vuna-256.png --categories "AudioVideo;Video;Player" ;;
           esac
-      - name: Upload to the draft release
+          ls -l Releases
+      # `vuna mcp` needs no screen, and answers only when every library was found and accepted:
+      # say hello as an MCP client does, look for the answer, and hang up.
+      - name: Does the packed program start?
+        timeout-minutes: 5
         run: |
-          vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GITHUB_TOKEN" \
-            --channel ${{ matrix.channel }} --merge --releaseName "vuna $VERSION" --tag "$GITHUB_REF_NAME"
+          mkdir smoke && cd smoke
+          hello() {
+            {
+              echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"release-check","version":"1"}}}'
+              echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+              sleep 3
+            } | "$@" mcp | tee answer.txt
+            grep -q '"serverInfo"' answer.txt
+          }
+          case "$RUNNER_OS" in
+            Windows)
+              7z x -y ../Releases/*Portable.zip > /dev/null
+              ls -l . current
+              hello ./current/vuna.exe ;;
+            macOS)
+              ditto -x -k ../Releases/*Portable.zip .
+              codesign --verify --deep --strict --verbose=2 vuna.app
+              if [ -n "${MAC_APP_IDENTITY:-}" ]; then
+                # What Gatekeeper will say on the computer of somebody who downloads it.
+                spctl --assess --type execute --verbose=2 vuna.app
+                spctl --assess --type install --verbose=2 ../Releases/*Setup.pkg
+                xcrun stapler validate ../Releases/*Setup.pkg
+              fi
+              hello ./vuna.app/Contents/MacOS/vuna ;;
+            Linux)
+              cp ../Releases/*.AppImage vuna.AppImage && chmod +x vuna.AppImage
+              ./vuna.AppImage --appimage-extract > /dev/null
+              hello ./squashfs-root/AppRun ;;
+          esac
+      - name: Forget the certificates
+        if: always() && runner.os == 'macOS'
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2> /dev/null || true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vuna-${{ matrix.channel }}
+          path: Releases
+          retention-days: 7
+          if-no-files-found: error
 
   publish:
     needs: pack
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: packed
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "8.0.x"
+      - name: vpk
+        run: dotnet tool install -g vpk --version "$VPK_VERSION"
+      # One after the other, so that they find the same draft.
+      - name: Upload to a draft release
+        run: |
+          for channel in win osx linux; do
+            vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" \
+              --outputDir "packed/vuna-$channel" --channel "$channel" --merge \
+              --releaseName "vuna ${GITHUB_REF_NAME#v}" --tag "$GITHUB_REF_NAME"
+          done
       - name: Publish the release
         run: |
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id" | head -1)
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false \
+            -F "body=@docs/releases/${GITHUB_REF_NAME#v}.md"

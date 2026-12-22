@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- For the vuna.app of the GitHub releases, which vpk signs with the hardened runtime
+     (.github/workflows/release.yml). The App Store's copy has its own (xtask/src/dist.rs). -->
+<plist version="1.0">
+<dict>
+  <!-- Re-recording a voice in the video editor. -->
+  <key>com.apple.security.device.audio-input</key><true/>
+  <!-- An ad hoc signature has no team, so libmpv beside vuna would be refused without this. -->
+  <key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict>
+</plist>

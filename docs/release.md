@@ -2,12 +2,15 @@
 
 A release is one tag. Everything else is done by `.github/workflows/release.yml`.
 
-1. Raise `version` in the root `Cargo.toml` in a pull request of its own and merge it.
+1. Raise `version` in the root `Cargo.toml` and write the text of the release in
+   `docs/releases/<version>.md`, in a pull request of its own. The `release` workflow then
+   rehearses on it: it builds, packs and starts the three packages, keeps them as artifacts for a
+   week and publishes nothing. Merge when it passes.
 2. On the Mac, tag the merge and push the tag (`git tag v0.1.0 && git push origin v0.1.0`). The
    workflow refuses a tag that differs from `Cargo.toml`.
 3. The workflow builds vuna on Windows, macOS and Linux, packs each with
-   [Velopack](https://github.com/velopack/velopack) and uploads them to a draft release. When all
-   three are up it publishes the release. A draft is invisible to installed copies, so nobody is
+   [Velopack](https://github.com/velopack/velopack) and checks that each starts. When all three
+   are packed it uploads them to a draft release and publishes it. A draft is invisible to installed copies, so nobody is
    offered a release that is missing a system.
 
 ## What people get
@@ -15,8 +18,8 @@ A release is one tag. Everything else is done by `.github/workflows/release.yml`
 | System | Download | Updates |
 | --- | --- | --- |
 | Windows | a `Setup.exe` that installs for the user alone (no administrator) | vuna itself |
-| macOS | a `Setup.pkg` | vuna itself |
-| Linux | an AppImage (needs the system's libmpv, as the build from source does) | vuna itself |
+| macOS 26 or later, Apple silicon | a `Setup.pkg` | vuna itself |
+| Linux | an AppImage (needs the system's libmpv 2, `libmpv2` on Ubuntu 24.04 and later) | vuna itself |
 
 The Mac App Store and the Microsoft Store build from the same sources and update through the
 store. Their copies have no Velopack updater, so the update settings say so and nothing is
@@ -30,10 +33,16 @@ and swaps it in after vuna exits. A button in the toolbar offers to restart at o
 show opens again where it was. Settings, Updates offers Automatically (the default), Ask first and
 Never. A check reads the list of releases and sends nothing else.
 
-## Signing (not yet)
+## Signing
 
-- Windows: apply to [SignPath Foundation](https://signpath.org/) after the first release, then add
-  its signing step to the Windows job. Until then SmartScreen warns on the first start.
-- macOS: the Developer ID certificate and an App Store Connect API key go into the repository's
-  secrets, and `vpk pack` gets `--signAppIdentity`, `--signInstallIdentity` and `--notaryProfile`.
-  Until then the app is signed ad hoc and the first start needs a right click and Open.
+- macOS: `vuna.app` and the installer are signed with Developer ID certificates and notarized.
+  The repository's secrets hold what that needs. A release stops without them.
+  - `MAC_CERTIFICATES_P12` the Developer ID Application and Developer ID Installer certificates
+    with their keys, exported together from Keychain Access as a `.p12`, in base64
+  - `MAC_CERTIFICATES_PASSWORD` the password of that export
+  - `MAC_NOTARY_KEY_P8`, `MAC_NOTARY_KEY_ID` and `MAC_NOTARY_ISSUER_ID` a team API key from App
+    Store Connect (Users and Access, Integrations) with the Developer role
+  - The certificates run out on 21 January 2028. Make new ones as the team's Account Holder and
+    replace the first two secrets before then. Releases already out keep working.
+- Windows, not yet: apply to [SignPath Foundation](https://signpath.org/) after the first release,
+  then add its signing step to the Windows job. Until then SmartScreen warns on the first start.
