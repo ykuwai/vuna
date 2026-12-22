@@ -373,7 +373,9 @@ fn serve_connection(tcp: TcpStream, config: Arc<ServerConfig>, inner: Arc<Inner>
                     return;
                 }
             };
-            if mute {
+            // Read again: the read above can outlast a change to the behaviour, and a message
+            // that arrives after the device went silent must get no answer.
+            if inner.device.lock().unwrap().behavior.mute {
                 continue;
             }
             for reply in handle(&inner, &msg) {

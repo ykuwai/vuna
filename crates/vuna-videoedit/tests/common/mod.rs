@@ -514,16 +514,47 @@ pub fn assert_in_step(case: &Case) {
 
 /// What ffmpeg says when it decodes the whole file (nothing, for a clean file). Newer ffmpeg
 /// versions make the null muxer complain about dts that step back by a frame in a file with B
-/// frames: that is about the muxer, not the file's pictures.
+/// frames: that is about the muxer, not the file's pictures. A complaint that this ffmpeg also
+/// makes about an Opus file it has just encoded itself is about its decoder, not the file
+/// ([`opus_decoder_noise`]).
 pub fn decode_errors(ff: &Ffmpeg, path: &Path) -> String {
     let (_, _, err) = run(ff, &["-i", s(path), "-f", "null", "-"]);
+    let noise = opus_decoder_noise(ff);
     String::from_utf8_lossy(&err)
         .lines()
         .filter(|l| !l.contains("non monotonically increasing dts"))
+        .filter(|l| !noise.iter().any(|n| l.ends_with(n.as_str())))
         .collect::<Vec<_>>()
         .join("\n")
         .trim()
         .to_string()
+}
+
+/// What this ffmpeg prints, past the `[opus @ 0x…]` prefix, when it decodes an Opus file it
+/// has just made with libopus. ffmpeg 8.0 (Ubuntu 26.04) says "Error parsing Opus packet
+/// header." at the end of every such file.
+fn opus_decoder_noise(ff: &Ffmpeg) -> &'static [String] {
+    static NOISE: OnceLock<Vec<String>> = OnceLock::new();
+    NOISE.get_or_init(|| {
+        if !ff.caps.libopus {
+            return Vec::new();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("reference.webm");
+        let (made, _, _) = run(
+            ff,
+            &["-f", "lavfi", "-i", "sine=d=2", "-c:a", "libopus", s(&file)],
+        );
+        if !made {
+            return Vec::new();
+        }
+        let (_, _, err) = run(ff, &["-i", s(&file), "-f", "null", "-"]);
+        String::from_utf8_lossy(&err)
+            .lines()
+            .filter_map(|l| l.strip_prefix("[opus @ "))
+            .filter_map(|l| l.split_once("] ").map(|(_, msg)| format!("] {msg}")))
+            .collect()
+    })
 }
 
 /// `framemd5` lines of the main video, without the comments.
