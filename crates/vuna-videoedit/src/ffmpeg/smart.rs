@@ -571,10 +571,10 @@ fn join_args(
     // Everything but the picture from the source (input 1), the sound made again from it and
     // the clips after the chapters.
     let first_clip = 2 + usize::from(job.chapters.is_some());
-    let mixed = command::mix_filter(plan, 1, first_clip);
-    let clips = mixed.as_ref().map_or(&[][..], |m| m.1.as_slice());
     let source = &job.request.source;
-    command::inputs(&mut a, 1, source, plan.seek_to, job.chapters, clips, &[]);
+    let (mixed, sound) = command::copied_with_mix(plan, source, first_clip);
+    let clips = mixed.as_ref().map_or(&[][..], |m| m.1.as_slice());
+    command::inputs(&mut a, 1, source, plan.seek_to, job.chapters, clips, &sound);
     push(&mut a, &["-map", "0:v:0", "-c:0", "copy"]);
     if let Some((graph, _)) = &mixed {
         push(&mut a, &["-filter_complex", graph]);
