@@ -105,7 +105,8 @@ pub fn run(id: Id, pressed: Option<KeyChord>) {
     let command = model::command(id);
     // Before any window is taken in hand: closing them needs that nothing else holds one.
     if command == Command::Quit {
-        return windows::quit();
+        windows::quit();
+        return;
     }
     if windows::count() == 0 {
         // Only what brings a window back works; the rest is dimmed in the menu.

@@ -76,6 +76,7 @@ mod search_history;
 #[cfg(test)]
 mod selectable_tests;
 mod selection;
+mod self_update;
 mod shuffle;
 mod sidebar_layout;
 mod sidebar_width;
@@ -210,6 +211,9 @@ fn adopt_desktop_cursor() {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Velopack's install, update and uninstall steps run vuna with flags of their own, and
+    // end the process here when it is one of them.
+    vuna_update::run_install_hooks();
     // A panic of any mode, the MCP bridge's too, goes to the crash log.
     crashlog::install();
     // Before anything else (logging to stdout, single-instance forwarding): `vuna mcp`.
@@ -291,6 +295,7 @@ fn main() -> Result<(), slint::PlatformError> {
     appearance::init(shared.prefs.borrow().theme);
     zoom::init(shared.prefs.borrow().zoom);
     volumes::init();
+    self_update::init(&shared.prefs.borrow().update_policy);
 
     // MCP server: lets Claude Code and other assistants control playback.
     let mcp = {
@@ -378,6 +383,8 @@ fn main() -> Result<(), slint::PlatformError> {
     watch::shutdown();
     windows::shutdown();
     drop(mcp);
+    // Last: a version downloaded in the background goes in once this process has exited.
+    self_update::on_exit();
     Ok(())
 }
 

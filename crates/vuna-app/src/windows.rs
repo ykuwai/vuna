@@ -686,9 +686,9 @@ fn close_window(id: WindowId, ask: bool) {
 
 /// Quits the app from its menu (Cmd+Q): every window closes the usual way, so positions are
 /// saved and players stop, then the event loop ends. Not from inside a window's callback.
-/// A window exporting a video asks first, and quitting waits for the answer.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn quit() {
+/// A window exporting a video asks first, and quitting waits for the answer: then this returns
+/// false, and the answer quits or not later.
+pub fn quit() -> bool {
     let asking = entries().into_iter().find(|e| {
         e.app
             .try_borrow_mut()
@@ -696,9 +696,10 @@ pub fn quit() {
     });
     if let Some(e) = asking {
         raise(&e.ui);
-        return;
+        return false;
     }
     quit_now();
+    true
 }
 
 /// Quits without asking: every export stops as its window closes. Not from inside a window's
