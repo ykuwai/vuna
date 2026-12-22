@@ -42,5 +42,7 @@ Never. A check reads the list of releases and sends nothing else.
   - `MAC_CERTIFICATES_PASSWORD` the password of that export
   - `MAC_NOTARY_KEY_P8`, `MAC_NOTARY_KEY_ID` and `MAC_NOTARY_ISSUER_ID` a team API key from App
     Store Connect (Users and Access, Integrations) with the Developer role
+  - The certificates run out on 21 January 2028. Make new ones as the team's Account Holder and
+    replace the first two secrets before then. Releases already out keep working.
 - Windows, not yet: apply to [SignPath Foundation](https://signpath.org/) after the first release,
   then add its signing step to the Windows job. Until then SmartScreen warns on the first start.
