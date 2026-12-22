@@ -119,7 +119,7 @@ jobs:
       - name: Test
         # vuna-app's tests no longer compile the UI, so Linux runs them too. On Windows 18 of them
         # still assume Unix paths (/run/media/..., /p/a.jpg): they are left out there until they
-        # are made to fit (issue to follow), as before.
+        # are made to fit (#35), as before.
         run: cargo test --locked --no-fail-fast --jobs ${{ runner.os == 'Linux' && 1 || 3 }} --workspace ${{ runner.os == 'Windows' && '--exclude vuna-app' || '' }}
 
       # The packages (a release build) are made for main and for runs started by hand: a pull
