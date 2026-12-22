@@ -5,14 +5,18 @@ name: release
 # what an installed vuna downloads to update itself (crates/vuna-update), so the release is only
 # published once all three are up; until then it stays a draft, which installed copies ignore.
 #
+# Run by hand on a branch (Actions, release, Run workflow) it is a rehearsal: it builds, packs and
+# tests the three packages and keeps them as artifacts of the run, and publishes nothing.
+#
 # Not signed yet: Windows signing comes from SignPath Foundation after the first release, and the
 # Mac's Developer ID signing and notarization need their secrets first (docs/release.md).
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -32,7 +36,9 @@ jobs:
             channel: win
           - os: macos-latest
             channel: osx
-          - os: ubuntu-latest
+          # Not the newest Ubuntu: a program needs at least the glibc it was built with, and
+          # 22.04 still has the older libmpv.so.1.
+          - os: ubuntu-24.04
             channel: linux
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
@@ -41,14 +47,20 @@ jobs:
         shell: bash
     env:
       GITHUB_TOKEN: ${{ github.token }}
+      # whisper.cpp otherwise builds for the processor of the machine that compiles it, and
+      # stops with an illegal instruction on an older one.
+      GGML_NATIVE: "OFF"
     steps:
       - uses: actions/checkout@v7
-      - name: Version from the tag
+      - name: Version
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          if [ "$version" != "$cargo_version" ]; then
-            echo "The tag says $version, Cargo.toml says $cargo_version" >&2
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag says $GITHUB_REF_NAME, Cargo.toml says $version" >&2
+            exit 1
+          fi
+          if [ ! -f "docs/releases/$version.md" ]; then
+            echo "docs/releases/$version.md (the text of the release) is missing" >&2
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -95,30 +107,91 @@ jobs:
         run: dotnet tool install -g vpk --version "$VPK_VERSION"
       - name: The previous release (for the delta packages)
         run: vpk download github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel ${{ matrix.channel }} --token "$GITHUB_TOKEN" || true
+      - name: What goes beside the program
+        run: |
+          case "$RUNNER_OS" in
+            Windows)
+              cp LICENSE dist/LICENSE.txt
+              # The Visual C++ runtime, beside vuna.exe: a fresh Windows does not have it, and
+              # its own installer would ask for an administrator.
+              vs=$("$(cygpath "$PROGRAMFILES (x86)")/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)
+              crt=$(ls -d "$(cygpath "$vs")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)
+              cp "$crt"/{msvcp140,vcruntime140,vcruntime140_1}.dll dist/ ;;
+            macOS)
+              cp LICENSE dist/vuna.app/Contents/Resources/LICENSE.txt ;;
+            Linux)
+              mkdir -p pack && cp dist/vuna pack/ && cp LICENSE pack/LICENSE.txt ;;
+          esac
       - name: Pack
         run: |
-          common=(--packId vuna --packVersion "$VERSION" --packTitle vuna --packAuthors ykuwai --channel ${{ matrix.channel }})
+          common=(--packId vuna --packVersion "$VERSION" --packTitle vuna --packAuthors ykuwai --channel ${{ matrix.channel }} --outputDir Releases)
           case "$RUNNER_OS" in
             Windows)
               vpk pack "${common[@]}" --packDir dist --mainExe vuna.exe --icon assets/logo/vuna.ico ;;
             macOS)
-              vpk pack "${common[@]}" --packDir dist/vuna.app --mainExe vuna ;;
+              # Ad hoc ("-"), but signed: vpk adds its updater to vuna.app, which breaks the
+              # signature `cargo xtask dist` made. The libraries and helpers keep theirs.
+              vpk pack "${common[@]}" --packDir dist/vuna.app --mainExe vuna \
+                --signAppIdentity - --signDisableDeep --signEntitlements assets/macos/release.entitlements ;;
             Linux)
-              mkdir -p pack && cp dist/vuna pack/
               vpk pack "${common[@]}" --packDir pack --mainExe vuna --icon assets/logo/vuna-256.png --categories "AudioVideo;Video;Player" ;;
           esac
-      - name: Upload to the draft release
+          ls -l Releases
+      # `vuna mcp` with nothing to read loads every library and ends: it fails when one is
+      # missing or refused, without needing a screen.
+      - name: Does the packed program start?
+        timeout-minutes: 5
         run: |
-          vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GITHUB_TOKEN" \
-            --channel ${{ matrix.channel }} --merge --releaseName "vuna $VERSION" --tag "$GITHUB_REF_NAME"
+          mkdir smoke && cd smoke
+          case "$RUNNER_OS" in
+            Windows)
+              7z x -y ../Releases/*Portable.zip > /dev/null
+              ls -l . current
+              ./current/vuna.exe mcp < /dev/null ;;
+            macOS)
+              ditto -x -k ../Releases/*Portable.zip .
+              codesign --verify --deep --strict --verbose=2 vuna.app
+              ./vuna.app/Contents/MacOS/vuna mcp < /dev/null ;;
+            Linux)
+              cp ../Releases/*.AppImage vuna.AppImage && chmod +x vuna.AppImage
+              ./vuna.AppImage --appimage-extract > /dev/null
+              ./squashfs-root/AppRun mcp < /dev/null ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vuna-${{ matrix.channel }}
+          path: Releases
+          retention-days: 7
+          if-no-files-found: error
 
   publish:
     needs: pack
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: packed
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "8.0.x"
+      - name: vpk
+        run: dotnet tool install -g vpk --version "$VPK_VERSION"
+      # One after the other, so that they find the same draft.
+      - name: Upload to a draft release
+        run: |
+          for channel in win osx linux; do
+            vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" \
+              --outputDir "packed/vuna-$channel" --channel "$channel" --merge \
+              --releaseName "vuna ${GITHUB_REF_NAME#v}" --tag "$GITHUB_REF_NAME"
+          done
       - name: Publish the release
         run: |
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id" | head -1)
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false \
+            -F "body=@docs/releases/${GITHUB_REF_NAME#v}.md"
