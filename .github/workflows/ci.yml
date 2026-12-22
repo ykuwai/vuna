@@ -21,10 +21,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # GitHub's free Mac runners are often busy for longer than a pull request should wait, so
+        # the Mac builds main (and runs started by hand) only; pull requests are checked on Linux
+        # and Windows.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     # A hung step (a test whose ffmpeg never ends) stops here instead of at GitHub's six hours.
-    # The slowest job, Windows, takes about 80 minutes.
+    # The slowest job, Windows on main with its package, has taken about 80 minutes.
     timeout-minutes: 120
     defaults:
       run:
@@ -60,6 +63,13 @@ jobs:
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup toolchain install && rustc --version
       - uses: Swatinem/rust-cache@v2
+        with:
+          # vuna's own crates too: vuna-ui (the 86 MB of generated Rust) and vuna-ui-harness then
+          # come from the cache unless ui/ changed, and most runs compile only what a change touched.
+          cache-workspace-crates: "true"
+          # Saved from main only, so the pull requests (which read main's cache) do not push it out
+          # of the repository's 10 GB.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: libmpv (Linux)
         if: runner.os == 'Linux'
@@ -98,31 +108,25 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
       - name: Clippy
-        # One job at a time on Linux: two copies of the compiler on this UI's code do not fit in
-        # the memory of a small runner. Like the tests below, the test target of vuna-app is
-        # checked on the Mac runner only: on Linux and Windows it takes the runner down (it ran out
-        # of memory and lost its connection). The app itself is still checked everywhere.
-        run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            cargo clippy --locked --jobs 3 --workspace --all-targets -- -D warnings
-          else
-            jobs=${{ runner.os == 'Linux' && 1 || 3 }}
-            cargo clippy --locked --jobs $jobs --workspace --exclude vuna-app --all-targets -- -D warnings
-            cargo clippy --locked --jobs $jobs -p vuna-app --bins -- -D warnings
-          fi
+        # One job at a time on Linux: two copies of the compiler on the UI's generated code do not
+        # fit in the memory of a small runner. Since that code is compiled once in vuna-ui (and the
+        # test windows once in vuna-ui-harness), the test target of vuna-app is light enough to be
+        # checked everywhere.
+        run: cargo clippy --locked --jobs ${{ runner.os == 'Linux' && 1 || 3 }} --workspace --all-targets -- -D warnings
       - name: Test media (Linux)
         if: runner.os == 'Linux'
         run: cargo xtask testdata
       - name: Test
-        # The tests of vuna-app need about 10 GB to compile (the Slint code is 40 MB of Rust): only
-        # the Mac runner, whose compiler holds less of it, builds them; the rest is run locally on
-        # Linux before a push.
-        run: cargo test --locked --no-fail-fast --jobs 1 --workspace ${{ runner.os != 'macOS' && '--exclude vuna-app' || '' }}
+        # Every crate on every system, vuna-app included: its tests no longer compile the UI.
+        run: cargo test --locked --no-fail-fast --jobs ${{ runner.os == 'Linux' && 1 || 3 }} --workspace
 
+      # The packages (a release build) are made for main and for runs started by hand: a pull
+      # request is checked by the steps above, and building them took most of its time.
       - name: dylibbundler (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         run: brew install dylibbundler
       - name: Package (cargo xtask dist)
+        if: github.event_name != 'pull_request'
         # Thin LTO and one job: a test build for trying the app, within the memory of the runner.
         # The release itself is built with fat LTO, where there is room for it.
         env:
@@ -131,26 +135,26 @@ jobs:
           CARGO_BUILD_JOBS: "1"
         run: cargo xtask dist
       - name: Show what is inside (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         run: |
           otool -L dist/vuna.app/Contents/MacOS/vuna
           ls -la dist/vuna.app/Contents/Frameworks | head -40
           codesign -dv dist/vuna.app 2>&1 | head -5
       - uses: actions/upload-artifact@v7
-        if: runner.os != 'macOS'
+        if: runner.os != 'macOS' && github.event_name != 'pull_request'
         with:
           retention-days: 1
           name: vuna-${{ runner.os }}
           path: dist
       # Uploaded as they are (no zip around the zip), so that a download is the file itself.
       - uses: actions/upload-artifact@v7
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         with:
           retention-days: 1
           path: dist/vuna-macOS.dmg
           archive: false
       - uses: actions/upload-artifact@v7
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         with:
           retention-days: 1
           path: dist/vuna-macOS.zip
