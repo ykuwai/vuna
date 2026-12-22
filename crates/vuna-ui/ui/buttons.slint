@@ -111,10 +111,14 @@ export component Chip inherits Rectangle {
     width: row.preferred-width;
     height: root.chip-height;
     border-radius: Theme.radius-control;
-    background: root.selected ? Theme.chip-selected : ta.pressed ? Theme.chip-pressed : ta.has-hover ? Theme.chip-hover : Theme.chip;
+    // The colour eases on a property of its own: a root that animates its background is copied by
+    // the Slint compiler into every place the component is used (62 places), which made the
+    // generated code about 8 MB bigger.
+    property <brush> fill: root.selected ? Theme.chip-selected : ta.pressed ? Theme.chip-pressed : ta.has-hover ? Theme.chip-hover : Theme.chip;
+    animate fill { duration: Theme.quick; }
+    background: root.fill;
     border-width: root.focused ? 2px : 0px;
     border-color: Theme.accent-ink;
-    animate background { duration: Theme.quick; }
     row := HorizontalLayout {
         padding-left: Theme.pad-control;
         padding-right: Theme.pad-control;
@@ -250,74 +254,81 @@ export component PillButton inherits Rectangle {
     width: row.preferred-width + root.pad;
     height: root.pill-height;
     border-radius: self.height / 2;
-    border-width: root.kind == PillKind.outline || root.kind == PillKind.over ? (root.focused ? 2px : 1px) : 0px;
-    border-color: root.focused ? Theme.accent-ink : root.kind == PillKind.over ? Theme.over-track-lit : root.strong-outline ? Theme.outline-strong : Theme.outline;
-    background: root.kind == PillKind.filled
-        ? (ta.pressed ? Theme.accent-fill-pressed : ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill)
-        : root.kind == PillKind.over ? (ta.has-hover ? Theme.over-hover : transparent)
-        : root.enabled && ta.has-hover ? (root.strong-hover ? Theme.hover-strong : Theme.hover-fill) : transparent;
-    opacity: root.enabled || !root.dim-disabled ? 1 : 0.45;
-    animate background { duration: root.animated ? Theme.quick : 0ms; }
-    // A filled pill has no outline to thicken: the keyboard's ring goes round it, a little out.
-    if root.kind == PillKind.filled && root.focused: Rectangle {
-        x: -3px;
-        y: -3px;
-        width: parent.width + 6px;
-        height: parent.height + 6px;
+    // The look is on an inner rectangle, not on the root: a root that binds its opacity or animates
+    // its background is copied by the Slint compiler into every place the component is used
+    // (79 places), which made the generated code about 7 MB bigger.
+    face := Rectangle {
         border-radius: self.height / 2;
-        border-width: 2px;
-        border-color: Theme.accent-ink;
-    }
-    row := HorizontalLayout {
-        alignment: root.icon.width > 0 || root.trailing-icon.width > 0 ? LayoutAlignment.center : LayoutAlignment.stretch;
-        spacing: root.gap;
-        if root.icon.width > 0: Icon {
-            source: root.icon;
-            size: root.icon-size;
-            y: (parent.height - root.icon-size) / 2;
-            colorize: root.content;
+        border-width: root.kind == PillKind.outline || root.kind == PillKind.over ? (root.focused ? 2px : 1px) : 0px;
+        border-color: root.focused ? Theme.accent-ink : root.kind == PillKind.over ? Theme.over-track-lit : root.strong-outline ? Theme.outline-strong : Theme.outline;
+        background: root.kind == PillKind.filled
+            ? (ta.pressed ? Theme.accent-fill-pressed : ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill)
+            : root.kind == PillKind.over ? (ta.has-hover ? Theme.over-hover : transparent)
+            : root.enabled && ta.has-hover ? (root.strong-hover ? Theme.hover-strong : Theme.hover-fill) : transparent;
+        opacity: root.enabled || !root.dim-disabled ? 1 : 0.45;
+        animate background { duration: root.animated ? Theme.quick : 0ms; }
+        // A filled pill has no outline to thicken: the keyboard's ring goes round it, a little out.
+        if root.kind == PillKind.filled && root.focused: Rectangle {
+            x: -3px;
+            y: -3px;
+            width: parent.width + 6px;
+            height: parent.height + 6px;
+            border-radius: self.height / 2;
+            border-width: 2px;
+            border-color: Theme.accent-ink;
         }
-        Text {
-            text: root.text;
-            color: root.content;
-            font-size: root.font-size;
-            font-weight: root.font-weight;
-            horizontal-alignment: root.icon.width > 0 || root.trailing-icon.width > 0 ? TextHorizontalAlignment.left : TextHorizontalAlignment.center;
-            vertical-alignment: center;
-        }
-        if root.trailing-icon.width > 0: Icon {
-            source: root.trailing-icon;
-            size: root.icon-size;
-            y: (parent.height - root.icon-size) / 2;
-            colorize: root.content;
-        }
-    }
-    ta := ClickArea {
-        enabled: root.enabled;
-        accessible-role: button;
-        accessible-label: root.text;
-    }
-    if root.focusable: TabStop {
-        available: root.enabled;
-        ring-radius: root.height / 2;
-        ring-gap: 1px;
-        arrows: root.down-key;
-        arrow(dx, dy) => {
-            if dy > 0 {
-                root.down-pressed();
+        row := HorizontalLayout {
+            alignment: root.icon.width > 0 || root.trailing-icon.width > 0 ? LayoutAlignment.center : LayoutAlignment.stretch;
+            spacing: root.gap;
+            if root.icon.width > 0: Icon {
+                source: root.icon;
+                size: root.icon-size;
+                y: (parent.height - root.icon-size) / 2;
+                colorize: root.content;
+            }
+            Text {
+                text: root.text;
+                color: root.content;
+                font-size: root.font-size;
+                font-weight: root.font-weight;
+                horizontal-alignment: root.icon.width > 0 || root.trailing-icon.width > 0 ? TextHorizontalAlignment.left : TextHorizontalAlignment.center;
+                vertical-alignment: center;
+            }
+            if root.trailing-icon.width > 0: Icon {
+                source: root.trailing-icon;
+                size: root.icon-size;
+                y: (parent.height - root.icon-size) / 2;
+                colorize: root.content;
             }
         }
-        activated => {
-            ta.clicked();
+        ta := ClickArea {
+            enabled: root.enabled;
+            accessible-role: button;
+            accessible-label: root.text;
+        }
+        if root.focusable: TabStop {
+            available: root.enabled;
+            ring-radius: root.height / 2;
+            ring-gap: 1px;
+            arrows: root.down-key;
+            arrow(dx, dy) => {
+                if dy > 0 {
+                    root.down-pressed();
+                }
+            }
+            activated => {
+                ta.clicked();
+            }
+        }
+        Tip {
+            hover: ta.has-hover;
+            pressed: ta.pressed;
+            text: root.tip;
+            key: root.tip-key;
         }
     }
-    Tip {
-        hover: ta.has-hover;
-        pressed: ta.pressed;
-        text: root.tip;
-        key: root.tip-key;
-    }
 }
+
 
 // A round button with an icon: the × that closes a sheet, the − and + of a stepper (`outlined`), the
 // little buttons of a row or a card (`size`, `icon-size`), or, with `over`, the dark translucent

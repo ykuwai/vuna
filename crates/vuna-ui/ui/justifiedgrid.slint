@@ -308,7 +308,7 @@ export component JustifiedGrid inherits Rectangle {
                 show-text: slot.below > 0;
                 removable: false;
                 interactive: !slot.ghost;
-                opacity: self.item.dimmed && !self.hovered ? 0.45 : 1;
+                alpha: self.item.dimmed && !self.hovered ? 0.45 : 1;
                 clicked => {
                     if !slot.ghost {
                         ListFocus.on = false;
