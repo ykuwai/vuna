@@ -13,6 +13,10 @@ A release is one tag. Everything else is done by `.github/workflows/release.yml`
    are packed it uploads them to a draft release and publishes it. A draft is invisible to installed copies, so nobody is
    offered a release that is missing a system.
 
+GitHub's Macs are often all taken, and a Mac job that gets none within 15 minutes is cancelled.
+`.github/workflows/retry-queued-mac.yml` runs it again until it gets one, so leave such a run
+alone. If that gives up too (20 attempts or six hours), use `gh run rerun <run id> --failed`.
+
 ## What people get
 
 | System | Download | Updates |
