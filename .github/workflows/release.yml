@@ -198,7 +198,14 @@ jobs:
               else
                 sign+=(--signAppIdentity -)
               fi
-              vpk pack "${common[@]}" --packDir dist/vuna.app --mainExe vuna "${sign[@]}" ;;
+              # The notarization waits on Apple over the network, and one lost connection ends it
+              # (it did on the way to 0.1.0): try again rather than lose an hour's build.
+              for try in 1 2 3; do
+                if vpk pack "${common[@]}" --packDir dist/vuna.app --mainExe vuna "${sign[@]}"; then break; fi
+                if [ "$try" = 3 ]; then exit 1; fi
+                echo "Packing failed, trying again in a minute"
+                sleep 60
+              done ;;
             Linux)
               vpk pack "${common[@]}" --packDir pack --mainExe vuna --icon assets/logo/vuna-256.png --categories "AudioVideo;Video;Player" ;;
           esac
