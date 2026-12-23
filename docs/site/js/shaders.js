@@ -1,4 +1,4 @@
-// All GLSL of the film.
+// All GLSL of the living landscapes.
 export const VERT = `varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0., 1.); }`;
 
 const NOISE = `
@@ -9,10 +9,10 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
 
 // A plate is a picture and its depth: r nearness (0 sky, 1 nearest; water carries the
 // nearness of what it mirrors), g water, b sky.
-export const PLATE_GLSL = `
+const PLATE_GLSL = `
 precision highp float;
 varying vec2 v;
-uniform float uTime, uLamp; uniform vec2 uShift; uniform vec4 uRings[5];
+uniform float uTime; uniform vec2 uShift; uniform vec4 uRings[5];
 ${NOISE}
 vec3 plate(sampler2D tx, sampler2D dp, vec2 uv, vec4 P, out vec3 D){
   vec2 c = vec2(.5, P.x), s = uv;
@@ -43,7 +43,6 @@ vec3 plate(sampler2D tx, sampler2D dp, vec2 uv, vec4 P, out vec3 D){
   // Clouds drift: two copies that slide and take turns.
   float move = max(D.b, D.g * (1. - smoothstep(.0, .08, D.r)));
   vec2 dir = vec2(.016, .001 * (D.g > .5 ? -1. : 1.));
-  if (P.z > .5) { float l = dot(col, vec3(.33)); float m = (1. - D.b) * smoothstep(.42, .62, l); move = max(D.b, m); if (D.b < .5) dir = vec2(.02, -.006) * (.4 + 2.5 * below); }
   if (move > .02) {
     float f = fract(uTime * .035), g = fract(f + .5);
     vec2 qa = q + dir * (f - .5) * move, qb = q + dir * (g - .5) * move;
@@ -59,45 +58,22 @@ vec3 plate(sampler2D tx, sampler2D dp, vec2 uv, vec4 P, out vec3 D){
     float x = q.x + .01 * sin(uTime * .3 + q.x * 20.);
     float n = vn(vec2(x * 22. + uTime * .25, uTime * .22)) * .6 + vn(vec2(x * 70. - uTime * .4, uTime * .5)) * .4;
     col *= mix(1., .55 + 1.35 * n, g * move); col += col * g * move * .3;
-  } else if (P.w > .1) {
-    float st = smoothstep(.25, .6, dot(col, vec3(.33)));
-    col *= 1. + .22 * move * (vn(q * vec2(1100., 620.) + uTime * .7) - .4) * (1. + st);
-    col = pow(col, vec3(.88)) * 1.12;
-    // One lit window by the water.
-    if (uLamp > .001) {
-      vec2 L = vec2(.692, P.x + .0125), d = (s - L) * vec2(1.778, 1.); float fl = .92 + .08 * sin(uTime * 3.1) * sin(uTime * 1.7);
-      vec2 a = abs(d - vec2(0., .004)); float wall = step(a.x, .017) * step(a.y, .011), roof = step(abs(d.x) * .72 + (d.y - .015), .0155) * step(.0135, d.y);
-      col = mix(col, vec3(.052, .040, .036) * (1. + 1.2 * smoothstep(.02, .0, length(d - vec2(.004, .004)))), max(wall, roof * .8));
-      vec2 b = abs(d - vec2(.0045, .005)); float win = step(b.x, .0052) * step(b.y, .0045) * (1. - step(b.x, .0006)) * (1. - step(b.y, .0005));
-      vec3 warm = vec3(1., .66, .28);
-      col += uLamp * fl * (win * warm * 2.2 + warm * (.0000 + .00022 / (dot(d, d) + .0004)) * .34 + warm * .10 * exp(-dot(d, d) * 90.));
-      float dy = P.x - s.y; float wob = (vn(vec2(s.y * 260. , uTime * 1.6)) - .5) * .02 * smoothstep(0., .2, dy);
-      col += uLamp * fl * warm * D.g * exp(-pow(abs((s.x + wob - L.x)) * 190., 1.3)) * exp(-dy * 13.) * .95;
-    }
   }
   return col + glint * D.g * (col * 1.6 + .1);
 }
 `;
 
-export const COMPOSITE = `
-uniform sampler2D tA, dA, tB, dB, t3D, tRefl; uniform vec4 pA, pB, cA, cB; uniform float uMix, uRefl; uniform vec3 uLeak; uniform vec2 uPx;
+export const COMPOSITE = PLATE_GLSL + `
+uniform sampler2D tA, dA, t3D, tRefl; uniform vec4 pA, cA; uniform float uRefl;
 vec3 show(vec3 c){ c = c / (1. + max(vec3(0.), c - .8) * .55); return pow(max(c, 0.), vec3(1. / 2.2)); }
 void main(){
-  vec3 D, E; vec2 uv = (v - .5) * cA.xy + cA.zw;
-  vec3 col = plate(tA, dA, uv, pA, D); float water = D.g; float hy = pA.x; vec2 pu = uv;
-  if (uMix > .001) {
-    vec2 ub = (v - .5) * cB.xy + cB.zw; vec3 cb = plate(tB, dB, ub, pB, E);
-    float n = vn(v * vec2(7., 4.)) * .16;
-    float w = smoothstep(0., .34, uMix * 1.52 - .62 * (1. - D.r) - n);
-    vec3 flash = uLeak * (.5 * exp(-pow((v.x - 1.25 + uMix * 1.5) * 2.2, 2.)) + .22) * sin(uMix * 3.1416);
-    col = mix(col, cb, w); col = 1. - (1. - clamp(col, 0., 1.)) * (1. - flash * .55);
-    water = mix(D.g, E.g, w); if (w > .5) { hy = pB.x; pu = ub; }
-  }
-  if (uRefl > .5 && water > .01) {
-    float below = max(hy - pu.y, .001); vec2 w = vec2((pu.x - .5) / below, 1. / below);
+  vec3 D; vec2 uv = (v - .5) * cA.xy + cA.zw;
+  vec3 col = plate(tA, dA, uv, pA, D);
+  if (uRefl > .5 && D.g > .01) {
+    float below = max(pA.x - uv.y, .001); vec2 w = vec2((uv.x - .5) / below, 1. / below);
     float a = vn(w * vec2(5., 2.6) + vec2(uTime * .35, uTime * .8)) - .5, b = vn(w * vec2(9., 9.) - vec2(uTime * .5, uTime * 1.1)) - .5;
     vec4 r = texture2D(tRefl, v + vec2(a + b * .6, a * .8) * .022);
-    col = mix(col, show(r.rgb / max(r.a, .001)) * vec3(.72, .8, .84), clamp(r.a, 0., 1.) * .72 * water);
+    col = mix(col, show(r.rgb / max(r.a, .001)) * vec3(.72, .8, .84), clamp(r.a, 0., 1.) * .72 * D.g);
   }
   vec4 o = texture2D(t3D, v); if (o.a > .001) col = mix(col, show(o.rgb / o.a), clamp(o.a, 0., 1.));
   gl_FragColor = vec4(col, 1.);
@@ -110,25 +86,14 @@ export const BLUR = `precision highp float; varying vec2 v; uniform sampler2D t;
 void main(){ vec3 c = texture2D(t, v).rgb * .2; vec4 o = vec4(1.4, 3.3, 5.2, 7.1), k = vec4(.17, .12, .07, .04);
   for (int i = 0; i < 4; i++) { c += (texture2D(t, v + uDir * o[i]).rgb + texture2D(t, v - uDir * o[i]).rgb) * k[i]; } gl_FragColor = vec4(c, 1.); }`;
 
-export const FINAL = `precision highp float; varying vec2 v; uniform sampler2D t, tB1, tB2; uniform float uTime, uMode, uWarm, uFade, uBloom; uniform vec2 uRes; uniform vec4 uMask, uScrim;
+// Glow, a little grain, and the top edge fading into the page.
+export const FINAL = `precision highp float; varying vec2 v; uniform sampler2D t, tB1, tB2; uniform float uTime, uBloom, uFade; uniform vec2 uRes;
 ${NOISE}
 void main(){
-  vec2 uv = v; vec2 m = abs(v - uMask.xy) / max(uMask.zw, 1e-4); bool inside = max(m.x, m.y) < 1.;
-  vec3 c;
-  if (uMode > .5 && uMode < 1.5 && inside) { vec2 cell = uMask.zw * 2. / vec2(8., 8.), o = uMask.xy - uMask.zw; uv = o + (floor((v - o) / cell) + .5) * cell;
-    c = vec3(0.); for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) c += texture2D(t, uv + vec2(i, j) * cell * .3).rgb; c /= 9.; }
-  else if (uMode > 1.5 && inside) { c = vec3(0.); float n = 0.; for (int i = -4; i <= 4; i++) for (int j = -4; j <= 4; j++) { float w = exp(-float(i*i + j*j) * .1); c += texture2D(t, v + vec2(i, j) * uMask.zw * .13).rgb * w; n += w; } c /= n; }
-  else c = texture2D(t, v).rgb;
-  c += (texture2D(tB1, v).rgb * .45 + texture2D(tB2, v).rgb * .8) * uBloom;
-  // Warmth of the edit chapter's slider.
-  c = mix(c, c * vec3(1.16, 1.0, .74) + vec3(.03, .005, -.02), max(uWarm, 0.)); c = mix(c, c * vec3(.8, .98, 1.18), max(-uWarm, 0.));
-  // Shade behind the words.
-  float s = uScrim.x * (1. - smoothstep(.12, .66, v.x)) + uScrim.y * (1. - smoothstep(.1, .62, abs(v.y - mix(.3, .76, uScrim.w)) * 1.1));
-  c *= 1. - .62 * clamp(s, 0., 1.); c *= 1. - uScrim.z;
-  c *= 1. - .5 * smoothstep(.26, .0, v.y) * .8; c *= 1. - .3 * smoothstep(.86, 1., v.y);
-  vec2 q = v - .5; c *= 1. - dot(q, q) * .42;
+  vec3 c = texture2D(t, v).rgb + (texture2D(tB1, v).rgb * .45 + texture2D(tB2, v).rgb * .8) * uBloom;
   c += (h21(v * uRes + fract(uTime) * 91.) - .5) * .014;
-  gl_FragColor = vec4(c * (1. - uFade), 1.);
+  float a = uFade > 0. ? 1. - smoothstep(1. - uFade, 1., v.y) : 1.;
+  gl_FragColor = vec4(clamp(c, 0., 1.) * a, a);
 }`;
 
 const LEAF_SHAPE = `
@@ -164,29 +129,3 @@ void main(){
 export const LEAF_FRAG = `precision highp float; varying vec2 vP; varying float vLit, vSeed, vFar; uniform float uAmount, uAutumn, uLight; ${LEAF_SHAPE}
 void main(){ float d = tri(vP), blur = vFar < 4. ? .06 : .012; float a = smoothstep(blur, -blur, d) * step(fract(vSeed * 7.77), uAmount); if (a < .01) discard;
   a *= smoothstep(2.4, 3.2, vFar) * .96; vec3 c = leafColor(vP, uAutumn * step(.12, vSeed), fract(vSeed * 3.3)) * vLit * uLight; gl_FragColor = vec4(c * a, a); }`;
-
-// A card starts as a leaf and opens into a video.
-export const CARD_VERT = `
-attribute vec4 aPos, aSt; attribute float aId; varying vec2 vP; varying float vM, vHi, vA, vId, vLit;
-void main(){
-  vM = aSt.x; vHi = aSt.y; vA = aSt.w; vId = aId; vP = position.xy;
-  float an = aSt.z, open = vM; vec3 p = position * vec3(1., mix(1., .5625, open), 1.);
-  p.z += p.x * p.x * .35 * (1. - open) + sin(open * 3.1416) * .25 * sin(p.x * 5. + p.y * 3.);
-  float cx = cos(an * .7 * (1. - open)), sx = sin(an * .7 * (1. - open)), cy = cos(an), sy = sin(an);
-  p.yz = mat2(cx, sx, -sx, cx) * p.yz; vec3 r = vec3(cy * p.x + sy * p.z, p.y, -sy * p.x + cy * p.z);
-  vLit = mix(.6 + .5 * abs(cy * cx), 1., open);
-  gl_Position = projectionMatrix * vec4(r * aPos.w * mix(1., 1.06, vHi) + aPos.xyz, 1.);
-}`;
-export const CARD_FRAG = `precision highp float; varying vec2 vP; varying float vM, vHi, vA, vId, vLit; uniform sampler2D tAtlas; uniform float uTime; ${LEAF_SHAPE}
-void main(){
-  float asp = mix(1., 1.7778, vM); vec2 p = vP * vec2(asp, 1.); vec2 b = abs(p) - vec2(asp * .5, .5) + .075;
-  float rect = length(max(b, 0.)) + min(max(b.x, b.y), 0.) - .07, d = mix(tri(vP), rect, smoothstep(0., .75, vM));
-  float aa = fwidth(d) + .002, a = smoothstep(aa, -aa, d) * vA; if (a < .01) discard;
-  float id = floor(vId + .5); vec2 cell = vec2(mod(id, 5.), floor(id / 5. + .01)), uv = (vP - 0.) * mix(1.0, .93, vHi) + .5 + vec2(sin(uTime * .1 + vId) * .012, 0.);
-  uv = clamp(uv, .006, .994); vec3 im = texture2D(tAtlas, vec2((cell.x + uv.x) / 5., 1. - (cell.y + 1. - uv.y) / 4.)).rgb; im = pow(im, vec3(2.2)) * (1. + vHi * .12);
-  // the green line of what was watched
-  float w = .25 + .6 * fract(vId * .618), bar = step(vP.y, -.462) * vM; im = mix(im, vP.x + .5 < w ? vec3(.13, .68, .27) : im * .4 + .03, bar);
-  vec3 c = mix(leafColor(vP, 0., .5) * vLit, im, smoothstep(.35, .85, vM));
-  c += vec3(.12, .6, .25) * smoothstep(.02, 0., abs(d + .012)) * vHi * .9;
-  gl_FragColor = vec4(c * a, a);
-}`;
