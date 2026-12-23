@@ -355,6 +355,7 @@ mod tests {
                     other_tabs: true,
                     slideshow: true,
                     panel: true,
+                    play_page: false,
                 };
                 // The slideshow stops first, then the panel closes.
                 assert_eq!(escape(open), Escape::StopSlideshow);
