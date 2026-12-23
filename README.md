@@ -113,7 +113,13 @@ For other clients, use the command `/path/to/vuna` with the argument `mcp`. Sett
 
 ## 📦 Install
 
-There are no ready-made downloads yet. Until the first release, build vuna from source.
+Download vuna from the [latest release](https://github.com/ykuwai/vuna/releases/latest). It keeps itself up to date from then on, and the settings can turn that off.
+
+- **Windows** (64-bit) Run `vuna-win-Setup.exe`. It is not signed yet, so SmartScreen warns once. Choose "More info", then "Run anyway".
+- **macOS** 26 or later, on Apple silicon. Open `vuna-osx-Setup.pkg`.
+- **Linux** (64-bit) Install libmpv 2 (`sudo apt install libmpv2` on Ubuntu 24.04 or later), then make `vuna.AppImage` executable and run it.
+
+### Building from source
 
 You need the Rust toolchain from [rustup](https://rustup.rs) (the version in `rust-toolchain.toml` is installed for you) and libmpv.
 
