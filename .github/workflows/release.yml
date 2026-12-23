@@ -162,7 +162,14 @@ jobs:
       - name: vpk
         run: dotnet tool install -g vpk --version "$VPK_VERSION"
       - name: The previous release (for the delta packages)
-        run: vpk download github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel ${{ matrix.channel }} --token "$GITHUB_TOKEN" || true
+        run: |
+          vpk download github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel ${{ matrix.channel }} --token "$GITHUB_TOKEN" --outputDir Releases || true
+          # A rehearsal of a change to this file packs the version that is already out, and vpk
+          # refuses to pack a version beside itself. There is no delta to make then.
+          if compgen -G "Releases/vuna-$VERSION-*" > /dev/null; then
+            echo "$VERSION is out already: packing it without the previous release"
+            rm -rf Releases
+          fi
       - name: What goes beside the program
         run: |
           case "$RUNNER_OS" in
