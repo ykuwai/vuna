@@ -161,6 +161,8 @@ pub enum Escape {
     LeaveFullscreen,
     CloseOverlay,
     CloseTab,
+    /// The play page in its window: the page stays; only a menu open on it closes.
+    StayOnPage,
     /// Not the viewer's business: the rest of the layers go on.
     Pass,
 }
@@ -178,15 +180,25 @@ pub struct Front {
     pub slideshow: bool,
     /// The viewer in front shows its info panel or its folder list.
     pub panel: bool,
+    /// The viewer is the player of a play page. Its list is a column of the page, always open
+    /// (and unseen in full screen), so it is no panel to close.
+    pub play_page: bool,
 }
 
 /// Esc stops a slideshow first; then closes the info panel or the folder list; then leaves full
 /// screen; then closes the overlay; then, in a photo tab that is not the window's last tab,
-/// closes the tab. It never closes a video tab or a page.
+/// closes the tab. It never closes a video tab or a page. On a play page it leaves full screen
+/// and otherwise stays.
 pub fn escape(front: Front) -> Escape {
     let viewer = front.overlay || front.photo_tab;
     if front.slideshow && viewer {
         Escape::StopSlideshow
+    } else if front.play_page && front.overlay {
+        if front.fullscreen {
+            Escape::LeaveFullscreen
+        } else {
+            Escape::StayOnPage
+        }
     } else if front.panel && viewer {
         Escape::ClosePanel
     } else if front.overlay && front.fullscreen {
@@ -246,6 +258,34 @@ mod tests {
     }
 
     #[test]
+    fn esc_on_a_play_page_leaves_full_screen_at_once() {
+        // The page keeps its list open all the time: it must not take the Esc.
+        let page = Front {
+            overlay: true,
+            panel: true,
+            play_page: true,
+            ..Front::default()
+        };
+        assert_eq!(
+            escape(Front {
+                fullscreen: true,
+                ..page
+            }),
+            Escape::LeaveFullscreen
+        );
+        assert_eq!(escape(page), Escape::StayOnPage);
+        // The list beside a viewer that is no page still closes first.
+        assert_eq!(
+            escape(Front {
+                fullscreen: true,
+                play_page: false,
+                ..page
+            }),
+            Escape::ClosePanel
+        );
+    }
+
+    #[test]
     fn esc_closes_a_photo_tab_but_not_the_last_one_of_the_window() {
         let tab = Front {
             photo_tab: true,
@@ -280,6 +320,7 @@ mod tests {
                     other_tabs: true,
                     slideshow: true,
                     panel: false,
+                    play_page: false,
                 };
                 assert_eq!(escape(showing), Escape::StopSlideshow);
                 // The next Esc follows the usual order.

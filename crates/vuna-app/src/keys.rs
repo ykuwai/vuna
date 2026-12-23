@@ -845,6 +845,7 @@ fn escape(app: &mut App) -> bool {
                 app.close_overlay();
             }
             Escape::CloseTab => app.close_front_tab(),
+            Escape::StayOnPage => ui.global::<FilterState>().invoke_close_all(),
             Escape::Pass => unreachable!("viewer_escape filters Pass"),
         }
     } else if app.music_page_open() && !over_video {
@@ -858,10 +859,13 @@ fn escape(app: &mut App) -> bool {
         ui.global::<crate::VideoView>().set_settings_open(false);
     } else if over_video && app.video_edit_escape() {
         // The video editor: its export sheet, then the editor itself.
-    } else if ui.get_video_sidebar_open() && over_video {
+    } else if ui.get_video_sidebar_open() && over_video && !crate::app::chrome_fullscreen(&ui) {
         ui.set_video_sidebar_open(false);
     } else if ui.get_panel_open() && over_video {
         ui.set_panel_open(false);
+    } else if over_video && crate::app::chrome_fullscreen(&ui) {
+        // Before what is under the video, out of sight (picked cards, the focus on a card).
+        app.toggle_fullscreen();
     } else if ui.global::<FilterState>().get_folder_sort_open() {
         // The folder page's order menu closes before the page does.
         ui.global::<FilterState>().invoke_close_all();

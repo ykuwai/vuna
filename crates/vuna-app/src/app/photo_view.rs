@@ -136,6 +136,7 @@ impl App {
                 ),
             slideshow: self.slideshow_on(),
             panel: self.photo_side_open(),
+            play_page: self.video_layer_open(),
         };
         match opening::escape(front) {
             opening::Escape::Pass => None,
