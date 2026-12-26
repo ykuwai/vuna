@@ -1,0 +1,92 @@
+name: update check
+
+# Does an installed vuna update itself? Installs the release before the latest one as people do,
+# starts it, quits it once it has downloaded the latest, and looks at which version is there then.
+# It runs once a release is out, on a change to this file, and by hand.
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  pull_request:
+    paths: [.github/workflows/update-check.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    # Not after a rehearsal: only a tag's run publishes a release.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Install the release before
+        run: |
+          tags=$(gh api 'repos/{owner}/{repo}/releases?per_page=50' \
+            --jq '.[] | select((.draft or .prerelease | not) and (.tag_name | test("^v[0-9.]+$"))) | .tag_name' | sort -Vr)
+          new=$(sed -n 1p <<< "$tags") old=$(sed -n 2p <<< "$tags")
+          echo "From $old to $new"
+          { echo "NEW=${new#v}"; echo "OLD=${old#v}"; } >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = macOS ]; then
+            gh release download "$old" --pattern vuna-osx-Setup.pkg
+            sudo installer -pkg vuna-osx-Setup.pkg -target /
+            ls -ld /Applications /Applications/vuna.app
+          else
+            sudo apt-get update
+            sudo apt-get install -y libmpv2 libasound2t64 libxkbcommon-x11-0 libegl1 libgl1-mesa-dri xvfb openbox wmctrl
+            gh release download "$old" --pattern vuna.AppImage
+            chmod +x vuna.AppImage
+          fi
+      - name: Let it update
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            cache=$HOME/Library/Caches/velopack
+            version() { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/vuna.app/Contents/Info.plist; }
+            start() { open --env VUNA_LOG=warn,vuna_update=debug,velopack=debug --stdout "$PWD/log" --stderr "$PWD/log" /Applications/vuna.app; }
+            stop() { osascript -e 'tell application "/Applications/vuna.app" to quit'; }
+          else
+            cache=/var/tmp/velopack
+            export DISPLAY=:7 LIBGL_ALWAYS_SOFTWARE=1
+            Xvfb :7 -screen 0 1280x800x24 > /dev/null 2>&1 &
+            sleep 2
+            openbox > /dev/null 2>&1 &
+            # What an MCP client is told: the program itself, not the name of the file.
+            version() {
+              { echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"update-check","version":"1"}}}'
+                echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+                sleep 2
+              } | ./vuna.AppImage mcp 2> /dev/null | sed -n 's/.*"serverInfo":{"name":"vuna","version":"\([^"]*\)".*/\1/p'
+            }
+            start() { VUNA_LOG=warn,vuna_update=debug,velopack=debug dbus-run-session ./vuna.AppImage > log 2>&1 & }
+            stop() { wmctrl -c vuna; }
+          fi
+          trap 'cat log; find "$cache" "$HOME/Library/Logs" -name "*velopack*.log" -exec tail -40 {} + 2> /dev/null || true' EXIT
+          test "$(version)" = "$OLD"
+          start
+          for _ in $(seq 60); do
+            sleep 5
+            if [ -n "$(find "$cache" -name "vuna-$NEW-*full.nupkg" 2> /dev/null)" ]; then break; fi
+          done
+          find "$cache" -name '*.nupkg'
+          sleep 15
+          stop
+          for _ in $(seq 24); do
+            sleep 5
+            now=$(version || true)
+            if [ "$now" = "$NEW" ]; then echo "vuna $OLD is $NEW now"; break; fi
+          done
+          test "$now" = "$NEW"
+          if [ "$RUNNER_OS" = macOS ]; then codesign --verify --deep --strict /Applications/vuna.app; fi
