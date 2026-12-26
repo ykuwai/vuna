@@ -114,12 +114,51 @@ use vuna_library::Library;
 // The interface, compiled once in its own crate (see vuna-ui).
 pub use vuna_ui::*;
 
+/// The file to start vuna again with, now or later. An AppImage runs from a folder that is there
+/// only while it runs, so for one it is the AppImage itself.
+fn program() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(appimage_of(
+        &exe,
+        std::env::var_os("APPDIR").map(PathBuf::from),
+        std::env::var_os("APPIMAGE").map(PathBuf::from),
+    )
+    .unwrap_or(exe))
+}
+
+/// The AppImage that `exe` runs from. A program started by another AppImage inherits that one's
+/// variables, so they count only if `exe` is in that folder.
+fn appimage_of(
+    exe: &std::path::Path,
+    appdir: Option<PathBuf>,
+    appimage: Option<PathBuf>,
+) -> Option<PathBuf> {
+    exe.starts_with(appdir?).then_some(appimage?)
+}
+
+#[cfg(test)]
+mod program_tests {
+    use super::appimage_of;
+    use std::path::Path;
+
+    #[test]
+    fn only_the_appimage_vuna_runs_from_counts() {
+        let dir = Some("/tmp/.mount_vunaX".into());
+        let image = Some("/home/a/vuna.AppImage".into());
+        let inside = Path::new("/tmp/.mount_vunaX/usr/bin/vuna");
+        assert_eq!(appimage_of(inside, dir.clone(), image.clone()), image);
+        let outside = Path::new("/usr/bin/vuna");
+        assert_eq!(appimage_of(outside, dir, image), None);
+        assert_eq!(appimage_of(outside, None, None), None);
+    }
+}
+
 /// `vuna mcp`: a standard stdio MCP server for AI assistants (Claude Code etc.). It relays to
 /// the running vuna window, starting vuna if needed. Nothing may be printed to stdout here: it
 /// carries the protocol.
 fn run_mcp_bridge() -> Result<(), slint::PlatformError> {
     init_logging(true);
-    let exe = std::env::current_exe().map_err(|e| slint::PlatformError::Other(e.to_string()))?;
+    let exe = program().map_err(|e| slint::PlatformError::Other(e.to_string()))?;
     let launch: vuna_mcp::LaunchApp = Box::new(move || {
         let mut cmd = std::process::Command::new(&exe);
         cmd.stdin(std::process::Stdio::null())
