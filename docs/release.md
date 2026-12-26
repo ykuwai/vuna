@@ -44,6 +44,13 @@ and swaps it in after vuna exits. A button in the toolbar offers to restart at o
 show opens again where it was. Settings, Updates offers Automatically (the default), Ask first and
 Never. A check reads the list of releases and sends nothing else.
 
+On a Mac the updater can replace only an app that belongs to the user, and an installer package
+leaves its files to root. `scripts/mac-pkg-owner.sh` changes vpk's package so that it hands the app
+over. For an app that belongs to somebody else, "Restart to update" asks for a password.
+
+`.github/workflows/update-check.yml` installs the previous release on Ubuntu and macOS after each
+release and checks that it updates itself.
+
 The Debian package (`cargo xtask deb`, `xtask/src/deb.rs`) holds the same AppImage. Its
 `/usr/bin/vuna` starts a copy in `~/.local/share/vuna-app/`, made on the first start, because the
 updater can replace a file of the user's without a password but not one of root's. Removing the

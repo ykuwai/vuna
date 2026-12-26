@@ -213,7 +213,8 @@ jobs:
                 if [ "$try" = 3 ]; then exit 1; fi
                 echo "Packing failed, trying again in a minute"
                 sleep 60
-              done ;;
+              done
+              scripts/mac-pkg-owner.sh Releases/vuna-osx-Setup.pkg ;;
             Linux)
               vpk pack "${common[@]}" --packDir pack --mainExe vuna --icon assets/logo/vuna-256.png --categories "AudioVideo;Video;Player"
               cargo xtask deb Releases/vuna.AppImage ;;
@@ -247,7 +248,12 @@ jobs:
                 spctl --assess --type install --verbose=2 ../Releases/*Setup.pkg
                 xcrun stapler validate ../Releases/*Setup.pkg
               fi
-              hello ./vuna.app/Contents/MacOS/vuna ;;
+              hello ./vuna.app/Contents/MacOS/vuna
+              # And as people get it. The app has to be the user's, or it cannot update itself.
+              sudo installer -pkg ../Releases/vuna-osx-Setup.pkg -target /
+              test "$(stat -f %Su /Applications/vuna.app)" = "$(id -un)"
+              test "$(stat -f %Su /Applications/vuna.app/Contents/MacOS/vuna)" = "$(id -un)"
+              hello /Applications/vuna.app/Contents/MacOS/vuna ;;
             Linux)
               cp ../Releases/*.AppImage vuna.AppImage && chmod +x vuna.AppImage
               ./vuna.AppImage --appimage-extract > /dev/null
