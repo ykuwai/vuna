@@ -10,8 +10,13 @@ A release is one tag. Everything else is done by `.github/workflows/release.yml`
    workflow refuses a tag that differs from `Cargo.toml`.
 3. The workflow builds vuna on Windows, macOS and Linux, packs each with
    [Velopack](https://github.com/velopack/velopack) and checks that each starts. When all three
-   are packed it uploads them to a draft release and publishes it. A draft is invisible to installed copies, so nobody is
-   offered a release that is missing a system.
+   are packed, `scripts/publish-release.sh` uploads them to drafts and publishes those. A draft is
+   invisible to installed copies, so nobody is offered a release that is missing a system.
+
+There are two releases for a version. `v<version>` is the one people see and has only the
+installers. `updates-v<version>` has the files that installed copies update from, is never the
+latest release, and replaces the one of the version before. Do not delete it or make it a
+prerelease: installed copies would stop finding updates.
 
 GitHub's Macs are often all taken, and a Mac job that gets none within 15 minutes is cancelled.
 `.github/workflows/retry-queued-mac.yml` runs it again until it gets one, so leave such a run
@@ -23,7 +28,8 @@ alone. If that gives up too (20 attempts or six hours), use `gh run rerun <run i
 | --- | --- | --- |
 | Windows | a `Setup.exe` that installs for the user alone (no administrator) | vuna itself |
 | macOS 26 or later, Apple silicon | a `Setup.pkg` | vuna itself |
-| Linux | an AppImage (needs the system's libmpv 2, `libmpv2` on Ubuntu 24.04 and later) | vuna itself |
+| Linux, Ubuntu 24.04 or later and relatives | `vuna-linux-Setup.deb`, installed with a double-click together with libmpv 2 | vuna itself |
+| Linux, others | an AppImage (needs the system's libmpv 2) | vuna itself |
 
 The Mac App Store and the Microsoft Store build from the same sources and update through the
 store. Their copies have no Velopack updater, so the update settings say so and nothing is
@@ -36,6 +42,11 @@ downloads the new version in the background (only the difference when a delta pa
 and swaps it in after vuna exits. A button in the toolbar offers to restart at once; the video on
 show opens again where it was. Settings, Updates offers Automatically (the default), Ask first and
 Never. A check reads the list of releases and sends nothing else.
+
+The Debian package (`cargo xtask deb`, `xtask/src/deb.rs`) holds the same AppImage. Its
+`/usr/bin/vuna` starts a copy in `~/.local/share/vuna-app/`, made on the first start, because the
+updater can replace a file of the user's without a password but not one of root's. Removing the
+package leaves that copy behind.
 
 ## Signing
 
