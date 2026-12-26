@@ -1,9 +1,10 @@
 name: release
 
 # A v* tag (made on the Mac, as for the other projects) builds vuna on the three systems, packs
-# each with Velopack (vpk) and puts the result on one GitHub release. Velopack's packages are
-# what an installed vuna downloads to update itself (crates/vuna-update), so the release is only
-# published once all three are up; until then it stays a draft, which installed copies ignore.
+# each with Velopack (vpk) and publishes the installers as one GitHub release and the packages an
+# installed vuna downloads to update itself (crates/vuna-update) as another
+# (scripts/publish-release.sh). Both stay drafts, which installed copies ignore, until all three
+# systems are up.
 #
 # On a pull request that prepares a release (or changes this file), and when run by hand, it is a
 # rehearsal: it builds, packs and starts the three packages and keeps them as artifacts of the
@@ -273,29 +274,11 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           path: packed
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: "8.0.x"
-      - name: vpk
-        run: dotnet tool install -g vpk --version "$VPK_VERSION"
-      # One after the other, so that they find the same draft.
-      - name: Upload to a draft release
-        run: |
-          for channel in win osx linux; do
-            vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" \
-              --outputDir "packed/vuna-$channel" --channel "$channel" --merge \
-              --releaseName "vuna ${GITHUB_REF_NAME#v}" --tag "$GITHUB_REF_NAME"
-          done
-      # vpk uploads only the files it made itself.
-      - name: Add the Debian package
-        run: gh release upload "$GITHUB_REF_NAME" packed/vuna-linux/vuna-linux-Setup.deb --clobber
       - name: Publish the release
-        run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id" | head -1)
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false \
-            -F "body=@docs/releases/${GITHUB_REF_NAME#v}.md"
+        run: scripts/publish-release.sh "${GITHUB_REF_NAME#v}" "$GITHUB_SHA" packed

@@ -18,8 +18,9 @@ use crate::util::repo_root;
 /// Where the package puts the AppImage.
 const APPIMAGE: &str = "opt/vuna/vuna.AppImage";
 
-/// `/usr/bin/vuna`. The user's copy is made on the first start, and again when a package newer
-/// than it was installed. The times tell: a copy keeps the package's, and an update gets its own.
+/// `/usr/bin/vuna`. The user's copy is made on the first start, and again when a package
+/// was installed since. The times tell: a copy keeps the packaged file's, an update gets its own, and
+/// [`POSTINST`] gives the packaged file the time of the installation.
 const LAUNCHER: &str = r#"#!/bin/sh
 packaged=/opt/vuna/vuna.AppImage
 dir="${XDG_DATA_HOME:-$HOME/.local/share}/vuna-app"
@@ -32,6 +33,10 @@ fi
 [ -x "$own" ] || own=$packaged
 exec "$own" "$@"
 "#;
+
+/// Without it, the packaged file would have the time it was built, and a package installed over an
+/// older vuna that updated itself after that build would change nothing.
+const POSTINST: &str = "#!/bin/sh\nset -e\ntouch /opt/vuna/vuna.AppImage\n";
 
 /// - libc6: what the release is built with (Ubuntu 24.04, `release.yml`).
 /// - fuse3: the AppImage mounts itself with its `fusermount3`.
@@ -73,10 +78,14 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let kib = std::fs::metadata(appimage)?.len().div_ceil(1024);
     write(&tree.join("DEBIAN/control"), &control(&version, kib))?;
 
+    let postinst = tree.join("DEBIAN/postinst");
+    write(&postinst, POSTINST)?;
+
     // Whatever the umask here, everybody can read the files, and run the program.
     chmod("u=rwX,go=rX", &tree, true)?;
     chmod("755", &tree.join(APPIMAGE), false)?;
     chmod("755", &launcher, false)?;
+    chmod("755", &postinst, false)?;
     // The AppImage is compressed already, so the package is only stored.
     let status = Command::new("dpkg-deb")
         .args(["--root-owner-group", "-Znone", "--build"])

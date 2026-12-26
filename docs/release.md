@@ -10,8 +10,13 @@ A release is one tag. Everything else is done by `.github/workflows/release.yml`
    workflow refuses a tag that differs from `Cargo.toml`.
 3. The workflow builds vuna on Windows, macOS and Linux, packs each with
    [Velopack](https://github.com/velopack/velopack) and checks that each starts. When all three
-   are packed it uploads them to a draft release and publishes it. A draft is invisible to installed copies, so nobody is
-   offered a release that is missing a system.
+   are packed, `scripts/publish-release.sh` uploads them to drafts and publishes those. A draft is
+   invisible to installed copies, so nobody is offered a release that is missing a system.
+
+There are two releases for a version. `v<version>` is the one people see and has only the
+installers. `updates-v<version>` has the files that installed copies update from, is never the
+latest release, and replaces the one of the version before. Do not delete it or make it a
+prerelease: installed copies would stop finding updates.
 
 GitHub's Macs are often all taken, and a Mac job that gets none within 15 minutes is cancelled.
 `.github/workflows/retry-queued-mac.yml` runs it again until it gets one, so leave such a run
