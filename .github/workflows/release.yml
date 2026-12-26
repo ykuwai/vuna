@@ -214,7 +214,8 @@ jobs:
                 sleep 60
               done ;;
             Linux)
-              vpk pack "${common[@]}" --packDir pack --mainExe vuna --icon assets/logo/vuna-256.png --categories "AudioVideo;Video;Player" ;;
+              vpk pack "${common[@]}" --packDir pack --mainExe vuna --icon assets/logo/vuna-256.png --categories "AudioVideo;Video;Player"
+              cargo xtask deb Releases/vuna.AppImage ;;
           esac
           ls -l Releases
       # `vuna mcp` needs no screen, and answers only when every library was found and accepted:
@@ -249,7 +250,10 @@ jobs:
             Linux)
               cp ../Releases/*.AppImage vuna.AppImage && chmod +x vuna.AppImage
               ./vuna.AppImage --appimage-extract > /dev/null
-              hello ./squashfs-root/AppRun ;;
+              hello ./squashfs-root/AppRun
+              # And as people get it: installed from the package, started by its name.
+              sudo apt-get install -y ../Releases/vuna-linux-Setup.deb
+              hello vuna ;;
           esac
       - name: Forget the certificates
         if: always() && runner.os == 'macOS'
@@ -287,6 +291,9 @@ jobs:
               --outputDir "packed/vuna-$channel" --channel "$channel" --merge \
               --releaseName "vuna ${GITHUB_REF_NAME#v}" --tag "$GITHUB_REF_NAME"
           done
+      # vpk uploads only the files it made itself.
+      - name: Add the Debian package
+        run: gh release upload "$GITHUB_REF_NAME" packed/vuna-linux/vuna-linux-Setup.deb --clobber
       - name: Publish the release
         run: |
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id" | head -1)

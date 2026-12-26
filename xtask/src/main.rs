@@ -5,6 +5,7 @@
 
 #[path = "testdata/audio.rs"]
 mod audio_data;
+mod deb;
 mod demo_media;
 mod desktop;
 mod dist;
@@ -70,6 +71,8 @@ Tasks:
                            (vuna, plus libmpv-2.dll on Windows); dist/ is emptied first.
                            macOS --app-store: vuna.app runs in the App Sandbox (the Mac App
                            Store's), signed ad hoc with its entitlements; no zip or disk image
+  deb <vuna.AppImage>      Linux: wrap a packed AppImage in vuna-linux-Setup.deb beside it, which
+                           Ubuntu and Debian install with a double-click (needs dpkg-deb)
   help                     Show this message
 
 Options:
@@ -103,6 +106,9 @@ fn run() -> Result<()> {
     }
     if task == "icons" {
         return icons::run(args.collect());
+    }
+    if task == "deb" {
+        return deb::run(args.collect());
     }
     if task == "demo-media" {
         return demo_media::run(args.collect());

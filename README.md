@@ -117,7 +117,7 @@ Download vuna from the [latest release](https://github.com/ykuwai/vuna/releases/
 
 - **Windows** (64-bit) Run `vuna-win-Setup.exe`. It is not signed yet, so SmartScreen warns once. Choose "More info", then "Run anyway".
 - **macOS** 26 or later, on Apple silicon. Open `vuna-osx-Setup.pkg`.
-- **Linux** (64-bit) Install libmpv 2 (`sudo apt install libmpv2` on Ubuntu 24.04 or later), then make `vuna.AppImage` executable and run it.
+- **Linux** (64-bit) On Ubuntu 24.04 or later, open `vuna-linux-Setup.deb` and choose Install. What vuna needs is installed with it, and vuna appears in the app menu. On other distributions, install libmpv 2, then make `vuna.AppImage` executable and run it.
 
 ### Building from source
 
