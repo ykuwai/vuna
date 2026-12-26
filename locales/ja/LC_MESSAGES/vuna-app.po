@@ -8817,10 +8817,6 @@ msgid "Updates"
 msgstr "アップデート"
 
 msgctxt "Preferences"
-msgid "vuna does not look for new versions. Download them from GitHub yourself."
-msgstr "vuna は新しい版を探しません。GitHub からご自分でダウンロードしてください。"
-
-msgctxt "Preferences"
 msgid "vuna looks for a new version and shows a button at the top when one is out. Nothing is downloaded until you press it."
 msgstr "vuna は新しい版を探し、出ていれば上にボタンを出します。押すまでは何もダウンロードしません。"
 
@@ -8847,3 +8843,55 @@ msgstr "vuna {} が出ています。ダウンロードしますか？"
 msgctxt "UpdateButton"
 msgid "vuna {} is ready. Restart now, or it goes in when vuna closes."
 msgstr "vuna {} の準備ができました。今すぐ再起動するか、閉じたときに入れ替わります。"
+
+msgctxt "CategoryRow"
+msgid "A new version is waiting"
+msgstr "新しい版があります"
+
+msgctxt "Preferences"
+msgid "vuna looks for new versions only when you press the button above."
+msgstr "上のボタンを押したときだけ、新しい版を探します。"
+
+msgctxt "UpdateStatus"
+msgid "Check for updates"
+msgstr "アップデートを確認"
+
+msgctxt "UpdateStatus"
+msgid "Checking for updates…"
+msgstr "アップデートを確認しています…"
+
+msgctxt "UpdateStatus"
+msgid "Could not get the update. Check your internet connection and try again."
+msgstr "アップデートを取得できませんでした。インターネット接続を確かめて、もう一度お試しください。"
+
+msgctxt "UpdateStatus"
+msgid "Download the update"
+msgstr "アップデートをダウンロード"
+
+msgctxt "UpdateStatus"
+msgid "Downloading the new version. {}%"
+msgstr "新しい版をダウンロードしています。{}%"
+
+msgctxt "UpdateStatus"
+msgid "Restart now and update"
+msgstr "今すぐ再起動してアップデート"
+
+msgctxt "UpdateStatus"
+msgid "See whether a new version is out."
+msgstr "新しい版が出ているか確認できます。"
+
+msgctxt "UpdateStatus"
+msgid "This is the newest version."
+msgstr "最新の版です。"
+
+msgctxt "UpdateStatus"
+msgid "Version {}"
+msgstr "バージョン {}"
+
+msgctxt "UpdateStatus"
+msgid "vuna {} is out."
+msgstr "vuna {} が出ています。"
+
+msgctxt "UpdateStatus"
+msgid "vuna {} is ready to go in."
+msgstr "vuna {} の準備ができました。"

@@ -5,6 +5,9 @@ import { PillButton, PillKind } from "buttons.slint";
 import { Icons } from "icons.slint";
 import { Theme } from "theme.slint";
 
+// Where the update is, as Settings, Updates says it.
+export enum UpdateStage { idle, checking, up-to-date, failed, available, downloading, ready }
+
 export global Updates {
     // Velopack installed this copy, so it can update itself (not a store's copy, not a build
     // from source). Without it the settings row and the button stay hidden.
@@ -17,9 +20,73 @@ export global Updates {
     in property <string> ready;
     // While downloading after "Update", 0 to 100; else -1.
     in property <int> percent: -1;
+    in property <UpdateStage> stage;
+    // How far a download is, 0 to 100, also one in the background.
+    in property <int> progress;
+    // The version that is running.
+    in property <string> current;
+    // A new version waits for the user: the dot on Updates in Settings.
+    out property <bool> waiting: root.available != "" || root.ready != "";
     callback set-policy(int);
+    callback check();
     callback download();
     callback restart();
+}
+
+// The top of Settings, Updates: which version runs, how the update stands, and the one button that
+// goes with it.
+export component UpdateStatus inherits HorizontalLayout {
+    property <bool> busy: Updates.stage == UpdateStage.checking || Updates.stage == UpdateStage.downloading;
+    spacing: Theme.gap-xl;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: Theme.gap-xs;
+        Text {
+            text: @tr("Version {}", Updates.current);
+            color: Theme.text;
+            font-size: Theme.font-lead;
+            font-weight: 600;
+        }
+        Text {
+            text: Updates.stage == UpdateStage.checking ? @tr("Checking for updates…")
+                : Updates.stage == UpdateStage.up-to-date ? @tr("This is the newest version.")
+                : Updates.stage == UpdateStage.failed ? @tr("Could not get the update. Check your internet connection and try again.")
+                : Updates.stage == UpdateStage.available ? @tr("vuna {} is out.", Updates.available)
+                : Updates.stage == UpdateStage.downloading ? @tr("Downloading the new version. {}%", Updates.progress)
+                : Updates.stage == UpdateStage.ready ? @tr("vuna {} is ready to go in.", Updates.ready)
+                : @tr("See whether a new version is out.");
+            color: Updates.waiting ? Theme.accent-ink : Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        PillButton {
+            kind: Updates.waiting ? PillKind.filled : PillKind.outline;
+            pill-height: 36px;
+            pad: 28px;
+            icon-size: 18px;
+            gap: 6px;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            icon: Icons.refresh;
+            enabled: !root.busy;
+            text: Updates.stage == UpdateStage.ready ? @tr("Restart now and update")
+                : Updates.stage == UpdateStage.available ? @tr("Download the update")
+                : @tr("Check for updates");
+            clicked => {
+                if Updates.stage == UpdateStage.ready {
+                    Updates.restart();
+                } else if Updates.stage == UpdateStage.available {
+                    Updates.download();
+                } else {
+                    Updates.check();
+                }
+            }
+        }
+    }
 }
 
 // "Restart to update" in the toolbar, filled with the accent so it is found without asking for

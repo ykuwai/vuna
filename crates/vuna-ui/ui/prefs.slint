@@ -15,7 +15,7 @@ import { EditButton } from "videopill.slint";
 import { PlayState } from "playpage.slint";
 import { CastState } from "cast.slint";
 import { Features } from "features.slint";
-import { Updates } from "update.slint";
+import { Updates, UpdateStatus } from "update.slint";
 import { EditMenu } from "editmenu.slint";
 import { SpeechChoices, SpeechState } from "speech.slint";
 
@@ -531,6 +531,8 @@ component CategoryRow inherits Rectangle {
     in property <PrefsCategory> item;
     in property <bool> selected;
     in property <bool> rail;
+    // A dot: something in this category waits for the user.
+    in property <bool> dot;
     callback picked;
     height: root.rail ? 36px : 40px;
     border-radius: Theme.radius-control;
@@ -557,10 +559,20 @@ component CategoryRow inherits Rectangle {
             overflow: elide;
         }
     }
+    if root.dot: Rectangle {
+        // At the right end of the row, or on the icon's corner when there is only the icon.
+        x: root.rail ? parent.width / 2 + 6px : parent.width - Theme.pad-control - self.width;
+        y: root.rail ? parent.height / 2 - 12px : (parent.height - self.height) / 2;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.accent-ink;
+    }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         accessible-role: button;
         accessible-label: root.item.label;
+        accessible-description: root.dot ? @tr("A new version is waiting") : "";
         clicked => {
             root.picked();
         }
@@ -712,6 +724,7 @@ export component Preferences inherits ModalSheet {
                         item: c;
                         rail: root.rail;
                         selected: c.id == root.shown;
+                        dot: c.id == "updates" && Updates.waiting;
                         picked => {
                             root.category = c.id;
                             root.category-picked(c.id);
@@ -1452,6 +1465,8 @@ export component Preferences inherits ModalSheet {
                             if !Updates.installed: Note {
                                 text: @tr("This copy of vuna is updated by where it came from: the store, your Linux distribution, or the source you built it from.");
                             }
+                            if Updates.installed: UpdateStatus { }
+                            if Updates.installed: Divider { }
                             if Updates.installed: Heading {
                                 text: @tr("Update vuna");
                                 wrap: word-wrap;
@@ -1486,7 +1501,7 @@ export component Preferences inherits ModalSheet {
                                     ? @tr("vuna looks for a new version when it starts and every few hours, downloads it in the background and puts it in when vuna closes. A button at the top offers to restart now. The video you were watching comes back where you stopped.")
                                     : Updates.policy == 1
                                     ? @tr("vuna looks for a new version and shows a button at the top when one is out. Nothing is downloaded until you press it.")
-                                    : @tr("vuna does not look for new versions. Download them from GitHub yourself.");
+                                    : @tr("vuna looks for new versions only when you press the button above.");
                             }
                             if Updates.installed: Note {
                                 text: @tr("Looking for a version only reads the list of releases on GitHub. Nothing about you or what you watch is sent.");
