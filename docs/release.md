@@ -29,6 +29,7 @@ alone. If that gives up too (20 attempts or six hours), use `gh run rerun <run i
 | Windows | a `Setup.exe` that installs for the user alone (no administrator) | vuna itself |
 | macOS 26 or later, Apple silicon | a `Setup.pkg` | vuna itself |
 | Linux, Ubuntu 24.04 or later and relatives | `vuna-linux-Setup.deb`, installed with a double-click together with libmpv 2 | vuna itself |
+| The same, from a terminal | `sudo apt install vuna`, from the apt repository below | vuna itself, and `apt upgrade` |
 | Linux, others | an AppImage (needs the system's libmpv 2) | vuna itself |
 
 The Mac App Store and the Microsoft Store build from the same sources and update through the
@@ -47,6 +48,23 @@ The Debian package (`cargo xtask deb`, `xtask/src/deb.rs`) holds the same AppIma
 `/usr/bin/vuna` starts a copy in `~/.local/share/vuna-app/`, made on the first start, because the
 updater can replace a file of the user's without a password but not one of root's. Removing the
 package leaves that copy behind.
+
+## The apt repository
+
+`https://ykuwai.github.io/vuna/apt/` is an apt repository on GitHub Pages with the Debian package
+of the latest release. `.github/workflows/apt.yml` makes it again after each release
+(`scripts/apt-repo.sh`), installs vuna from it with apt, and publishes it only if that worked. If
+it failed, run it again by hand (`gh workflow run apt.yml`): it always takes the latest release.
+
+People add it with one file, `vuna.sources`, which holds the address and the public key. So the key
+must stay the same: with another one, apt refuses the updates of everybody who added the
+repository, until they download the file again.
+
+- The secret `APT_SIGNING_KEY` holds the private key (`gpg --armor --export-secret-keys`), which has
+  no password and does not run out. The maintainer keeps a copy outside GitHub.
+- Under Settings, Pages, the source has to be "GitHub Actions".
+- GitHub Pages replaces the whole site each time. Anything else that is to be on it, such as a
+  website, has to be published by the same workflow.
 
 ## Signing
 

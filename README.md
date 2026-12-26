@@ -119,6 +119,14 @@ Download vuna from the [latest release](https://github.com/ykuwai/vuna/releases/
 - **macOS** 26 or later, on Apple silicon. Open `vuna-osx-Setup.pkg`.
 - **Linux** (64-bit) On Ubuntu 24.04 or later, open `vuna-linux-Setup.deb` and choose Install. What vuna needs is installed with it, and vuna appears in the app menu. On other distributions, install libmpv 2, then make `vuna.AppImage` executable and run it.
 
+On Ubuntu 24.04 or later, vuna can also come from its own apt repository. `apt upgrade` then updates it together with everything else.
+
+```bash
+sudo wget -O /etc/apt/sources.list.d/vuna.sources https://ykuwai.github.io/vuna/apt/vuna.sources
+sudo apt update
+sudo apt install vuna
+```
+
 ### Building from source
 
 You need the Rust toolchain from [rustup](https://rustup.rs) (the version in `rust-toolchain.toml` is installed for you) and libmpv.

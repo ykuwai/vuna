@@ -63,7 +63,13 @@ impl Policy {
 pub enum Status {
     /// Nothing to show: not checked yet, up to date, or the last check failed.
     Idle,
-    /// A newer version is out and waits for the user to ask for it (under [`Policy::Notify`]).
+    /// Looking, because the user asked ([`Updater::check_now`]).
+    Checking,
+    /// The check the user asked for found nothing newer.
+    UpToDate,
+    /// The check the user asked for, or the download after it, failed (offline, most often).
+    CheckFailed,
+    /// A newer version is out and waits for the user to ask for it (not under [`Policy::Auto`]).
     Available { version: String },
     /// Downloading the newer version, `percent` from 0 to 100.
     Downloading { version: String, percent: u8 },
