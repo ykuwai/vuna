@@ -36,7 +36,6 @@ export global Updates {
 // The top of Settings, Updates: which version runs, how the update stands, and the one button that
 // goes with it.
 export component UpdateStatus inherits HorizontalLayout {
-    property <bool> busy: Updates.stage == UpdateStage.checking || Updates.stage == UpdateStage.downloading;
     spacing: Theme.gap-xl;
     VerticalLayout {
         horizontal-stretch: 1;
@@ -61,7 +60,8 @@ export component UpdateStatus inherits HorizontalLayout {
             wrap: word-wrap;
         }
     }
-    VerticalLayout {
+    // During a download there is nothing to press.
+    if Updates.stage != UpdateStage.downloading: VerticalLayout {
         alignment: center;
         PillButton {
             kind: Updates.waiting ? PillKind.filled : PillKind.outline;
@@ -72,7 +72,7 @@ export component UpdateStatus inherits HorizontalLayout {
             font-size: Theme.font-label;
             font-weight: 600;
             icon: Icons.refresh;
-            enabled: !root.busy;
+            enabled: Updates.stage != UpdateStage.checking;
             text: Updates.stage == UpdateStage.ready ? @tr("Restart now and update")
                 : Updates.stage == UpdateStage.available ? @tr("Download the update")
                 : @tr("Check for updates");
