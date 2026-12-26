@@ -18,10 +18,11 @@ trap 'rm -rf "$tmp"' EXIT
 pkgutil --expand "$pkg" "$tmp/open"
 script=$(find "$tmp/open" -path '*/Scripts/postinstall')
 [ -f "$script" ] || { echo "No postinstall in $pkg: vpk builds it differently now" >&2; exit 1; }
-# Before vpk's own lines, which start vuna. $2 is the folder vuna.app went into.
+# Before vpk's own lines, which start vuna. $2 is the folder vuna.app went into. The person is the
+# one at the screen: $USER is root when the installer was started with sudo.
 {
     head -1 "$script"
-    echo "chown -R \"\$USER\" \"\$2/vuna.app\""
+    echo 'chown -R "$(stat -f %Su /dev/console)" "$2/vuna.app"'
     tail -n +2 "$script"
 } > "$tmp/postinstall"
 cat "$tmp/postinstall" > "$script"

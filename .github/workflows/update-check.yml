@@ -8,7 +8,7 @@ on:
     workflows: [release]
     types: [completed]
   pull_request:
-    paths: [.github/workflows/update-check.yml]
+    paths: [.github/workflows/update-check.yml, scripts/mac-pkg-owner.sh]
   workflow_dispatch:
 
 permissions:
@@ -34,6 +34,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v7
       - name: Install the release before
         run: |
           tags=$(gh api 'repos/{owner}/{repo}/releases?per_page=50' \
@@ -43,13 +44,12 @@ jobs:
           { echo "NEW=${new#v}"; echo "OLD=${old#v}"; } >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = macOS ]; then
             gh release download "$old" --pattern vuna-osx-Setup.pkg
-            sudo installer -pkg vuna-osx-Setup.pkg -target /
             case "$old" in
-              v0.1.0 | v0.1.1)
-                # Their installers left the app to root, and they cannot update themselves
-                # (scripts/mac-pkg-owner.sh). What can be checked is the rest.
-                sudo chown -R "$USER" /Applications/vuna.app ;;
+              # Their installers left the app to root, and they cannot update themselves. With
+              # the installer changed as those of today are, they can.
+              v0.1.0 | v0.1.1) scripts/mac-pkg-owner.sh vuna-osx-Setup.pkg ;;
             esac
+            sudo installer -pkg vuna-osx-Setup.pkg -target /
             ls -ld /Applications /Applications/vuna.app
             # The installer starts vuna, without the log wanted below.
             sleep 10
