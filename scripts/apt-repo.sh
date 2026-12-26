@@ -3,7 +3,7 @@
 # and vuna.sources, the one file a computer needs to know the repository and trust its key.
 #
 # Usage: scripts/apt-repo.sh <vuna-linux-Setup.deb> <output folder> <URL the folder is served at>
-# Needs dpkg-deb, apt-ftparchive (apt-utils) and gpg, with the signing key in gpg's keyring.
+# Needs curl, dpkg-deb, apt-ftparchive (apt-utils) and gpg, with the signing key in gpg's keyring.
 set -euo pipefail
 
 deb=$1 out=$2 url=${3%/}
@@ -25,6 +25,18 @@ for index in Packages Packages.gz; do
     cp "$index" "by-hash/SHA256/$(sha256sum "$index" | cut -d' ' -f1)"
     cp "$index" "by-hash/SHA512/$(sha512sum "$index" | cut -d' ' -f1)"
 done
+# For the same minutes, a computer may still be sent the signature of the release before: keep the
+# index and the package it leads to. (On the first run there is none.)
+if curl -fsSL "$url/Packages" -o before && curl -fsSL "$url/Packages.gz" -o before.gz; then
+    for index in before before.gz; do
+        cp "$index" "by-hash/SHA256/$(sha256sum "$index" | cut -d' ' -f1)"
+        cp "$index" "by-hash/SHA512/$(sha512sum "$index" | cut -d' ' -f1)"
+    done
+    sed -n 's|^Filename: \(\./\)\{0,1\}||p' before | while read -r old; do
+        [ -e "$old" ] || curl -fsSL "$url/$old" -o "$old"
+    done
+fi
+rm -f before before.gz
 release=$(mktemp)
 apt-ftparchive \
     -o APT::FTPArchive::Release::Origin=vuna \
