@@ -25,7 +25,8 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Up to an hour of it may be the wait for GitHub's limit, below.
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -86,6 +87,14 @@ jobs:
           fi
           trap 'cat log; find "$cache" "$HOME/Library/Logs" -name "*velopack*.log" -exec tail -40 {} + 2> /dev/null || true' EXIT
           test "$(version)" = "$OLD"
+          # vuna asks GitHub without an account, which allows 60 questions an hour from one
+          # address, and the runners share theirs with many others.
+          for _ in $(seq 65); do
+            left=$(curl -s https://api.github.com/rate_limit | jq .resources.core.remaining || echo 0)
+            if [ "${left:-0}" -ge 5 ]; then break; fi
+            echo "GitHub answers nobody at this address for now, waiting"
+            sleep 60
+          done
           start
           for _ in $(seq 60); do
             sleep 5
