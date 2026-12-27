@@ -24,12 +24,13 @@ package again.
 ## Once, by the owner
 
 1. Register as an individual developer, free, from <https://storedeveloper.microsoft.com>.
-2. In Partner Center, make a new app (MSIX) and reserve the name.
-3. Copy the three values under Product identity into the repository's variables (Settings, Secrets
+2. In Partner Center, make a new app (MSIX) and reserve the name. "vuna" alone is taken there.
+3. Put the values under Product identity, and the name, into the repository's variables (Settings, Secrets
    and variables, Actions, Variables). They are not secret.
    - `STORE_IDENTITY_NAME` Package/Identity/Name
    - `STORE_PUBLISHER` Package/Identity/Publisher, starting with `CN=`
    - `STORE_PUBLISHER_NAME` Package/Properties/PublisherDisplayName
+   - `STORE_APP_NAME` the reserved name
 4. Run the workflow `microsoft-store` and upload `vuna-win-Store.msix` in a submission.
 
 The submission asks why the app needs `runFullTrust`: vuna is an ordinary desktop program (Win32)

@@ -28,31 +28,43 @@ struct Identity {
     publisher: String,
     /// Package/Properties/PublisherDisplayName
     publisher_name: String,
+    /// Package/Properties/DisplayName, a name reserved for the app
+    app_name: String,
 }
 
 impl Identity {
     fn from_env() -> Result<Self> {
         let get = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
-        match (
-            get("STORE_IDENTITY_NAME"),
-            get("STORE_PUBLISHER"),
-            get("STORE_PUBLISHER_NAME"),
-        ) {
-            (Some(name), Some(publisher), Some(publisher_name)) => Ok(Identity {
+        let given = [
+            "STORE_IDENTITY_NAME",
+            "STORE_PUBLISHER",
+            "STORE_PUBLISHER_NAME",
+            "STORE_APP_NAME",
+        ]
+        .map(get);
+        match given {
+            [
+                Some(name),
+                Some(publisher),
+                Some(publisher_name),
+                Some(app_name),
+            ] => Ok(Identity {
                 name,
                 publisher,
                 publisher_name,
+                app_name,
             }),
-            (None, None, None) => {
+            [None, None, None, None] => {
                 println!("no STORE_* names: a package for trying it, not for the Store");
                 Ok(Identity {
                     name: "vuna.test".into(),
                     publisher: "CN=vuna test".into(),
                     publisher_name: "vuna test".into(),
+                    app_name: "vuna".into(),
                 })
             }
             _ => bail!(
-                "STORE_IDENTITY_NAME, STORE_PUBLISHER and STORE_PUBLISHER_NAME go together: set all or none"
+                "STORE_IDENTITY_NAME, STORE_PUBLISHER, STORE_PUBLISHER_NAME and STORE_APP_NAME go together: set all or none"
             ),
         }
     }
@@ -191,14 +203,14 @@ fn manifest(identity: &Identity, version: &str) -> String {
 "#
         )
     };
-    let associations = [
-        types("video", vuna_core::kinds::VIDEO_EXTENSIONS),
-        types("photo", vuna_core::kinds::IMAGE_EXTENSIONS),
-        types("audio", vuna_core::kinds::AUDIO_EXTENSIONS),
-    ]
-    .concat();
+    // The kinds vuna registers for on Linux too.
+    let associations: String = vuna_core::kinds::REGISTERED
+        .iter()
+        .map(|k| types(k.name, k.extensions))
+        .collect();
     let name = xml(&identity.name);
     let publisher = xml(&identity.publisher);
+    let app_name = xml(&identity.app_name);
     let publisher_name = xml(&identity.publisher_name);
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
@@ -211,7 +223,7 @@ fn manifest(identity: &Identity, version: &str) -> String {
   IgnorableNamespaces="uap uap3 desktop rescap">
   <Identity Name="{name}" Publisher="{publisher}" Version="{version}" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>vuna</DisplayName>
+    <DisplayName>{app_name}</DisplayName>
     <PublisherDisplayName>{publisher_name}</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -224,7 +236,7 @@ fn manifest(identity: &Identity, version: &str) -> String {
   </Resources>
   <Applications>
     <Application Id="vuna" Executable="vuna.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="vuna" Description="Watch, browse and edit your own videos and photos" BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
+      <uap:VisualElements DisplayName="{app_name}" Description="Watch, browse and edit your own videos and photos" BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
       <Extensions>
         <uap3:Extension Category="windows.appExecutionAlias" Executable="vuna.exe" EntryPoint="Windows.FullTrustApplication">
           <uap3:AppExecutionAlias>
@@ -286,14 +298,16 @@ mod tests {
             name: "1234.vuna".into(),
             publisher: "CN=ABCD".into(),
             publisher_name: "A & B".into(),
+            app_name: "vuna player".into(),
         };
         let text = manifest(&identity, "1.1.2.0");
         assert!(
             text.contains(r#"Name="1234.vuna" Publisher="CN=ABCD" Version="1.1.2.0""#),
             "{text}"
         );
+        assert!(text.contains("<DisplayName>vuna player</DisplayName>"));
         assert!(text.contains("<PublisherDisplayName>A &amp; B</PublisherDisplayName>"));
-        for ext in ["mp4", "jpg", "mp3"] {
+        for ext in ["mp4", "jpg"] {
             assert!(text.contains(&format!("<uap:FileType>.{ext}</uap:FileType>")));
         }
     }
