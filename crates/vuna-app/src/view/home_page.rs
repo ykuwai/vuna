@@ -264,6 +264,7 @@ pub(super) fn sync_history(app: &App) {
     photo_grid::set_items(app, &ui, items);
     // The reading of the tree below the folder, for the page that lists it (D-132).
     let flat_info = home.flat.filter(|_| on_folder);
+    let (home_stopped, home_looking) = (home.stopped, home.looking);
     let home_partial = home
         .partial
         .filter(|_| on_folder)
@@ -397,6 +398,8 @@ pub(super) fn sync_history(app: &App) {
     }
     let partial = home_partial.filter(|_| flat_info.is_none());
     let (flat_state, flat_count, flat_limit) = match flat_info {
+        _ if on_folder && home_stopped => (6, 0, 0),
+        None if on_folder && home_looking => (5, 0, 0),
         None => match partial {
             Some(shown) => (4, shown as i32, 0),
             None => (0, 0, 0),
@@ -562,9 +565,9 @@ fn list_mode(app: &App) -> bool {
 }
 
 /// What the list view adds to a card: the name and extension apart, the size and date as the
-/// disk has them now, and the type.
+/// page's worker read them, and the type. Nothing is read here: this runs in the window for
+/// every row of the page, and a slow disk would hold the window up.
 fn list_facts(item: &mut RecentItem, e: &VideoEntry) {
-    let meta = std::fs::metadata(&e.path).ok();
     let ext = e
         .path
         .extension()
@@ -577,13 +580,14 @@ fn list_facts(item: &mut RecentItem, e: &VideoEntry) {
         format!(".{ext}").into()
     };
     item.ftype = ext.to_uppercase().into();
-    item.size = meta
-        .as_ref()
-        .map(|m| crate::dupes::format_size(m.len()))
+    item.size = e
+        .disk
+        .map(|d| crate::dupes::format_size(d.size))
         .unwrap_or_default()
         .into();
-    item.modified = meta
-        .and_then(|m| m.modified().ok())
+    item.modified = e
+        .disk
+        .map(|d| d.modified())
         .and_then(crate::viewer::info::local_time)
         .unwrap_or_default()
         .into();

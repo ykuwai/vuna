@@ -772,6 +772,10 @@ msgctxt "Hero"
 msgid "Folder suggestions"
 msgstr "フォルダの候補"
 
+msgctxt "FolderSuggestions"
+msgid "Folder suggestions"
+msgstr "フォルダの候補"
+
 msgctxt "RecentCard"
 msgid "More actions"
 msgstr "その他の操作"
@@ -2132,6 +2136,22 @@ msgstr "つなぐと自動で読み込みます。"
 msgctxt "FolderPage"
 msgid "Reload"
 msgstr "再読み込み"
+
+msgctxt "FolderPage"
+msgid "Looking into the subfolders"
+msgstr "フォルダの中を調べています"
+
+msgctxt "FolderPage"
+msgid "Reading was stopped, so some of this folder may be missing"
+msgstr "読み込みを中止しました。表示されていないものがあるかもしれません"
+
+msgctxt "FolderPage"
+msgid "Read again"
+msgstr "もう一度読み込む"
+
+msgctxt "FolderPage"
+msgid "Stop"
+msgstr "中止"
 
 msgctxt "FolderPage"
 msgid "This is taking a while to read."
@@ -8939,3 +8959,7 @@ msgctxt "Strings"
 msgid "{} year ago"
 msgid_plural "{} years ago"
 msgstr[0] "{} 年前"
+
+msgctxt "Strings"
+msgid "vuna is installed. Next time, open it from the Start menu."
+msgstr "vuna をインストールしました。次からはスタートメニューから開けます。"

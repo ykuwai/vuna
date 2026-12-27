@@ -448,7 +448,8 @@ pub fn scan_roots(
                     continue;
                 }
                 wait_while_playing();
-                if !allowed(&file.path) {
+                // A song still in the cloud is read by the pass after it was downloaded.
+                if !allowed(&file.path) || vuna_core::cloud::is_placeholder(&file.path) {
                     continue;
                 }
                 if let Some(entry) = read_file(&file, covers, opts.read_tags) {
@@ -514,7 +515,10 @@ pub fn scan_files(
     };
     for (path, rereads) in files {
         wait_while_playing();
-        if crate::volumes::is_released(path) || !allowed(path) {
+        if crate::volumes::is_released(path)
+            || !allowed(path)
+            || vuna_core::cloud::is_placeholder(path)
+        {
             continue;
         }
         let Some((size, mtime_ns)) = look(path) else {

@@ -359,7 +359,11 @@ fn photo_entry(
     let stat = std::fs::metadata(&k.path).ok().filter(|m| m.is_file())?;
     let (size, mtime_ns) = (stat.len(), vuna_library::mtime_ns(&stat));
     let mut scanned = lib.image_scan(&k.path, size, mtime_ns).ok().flatten();
-    if scanned.is_none() && *budget > 0 && allowed(&k.path) {
+    if scanned.is_none()
+        && *budget > 0
+        && allowed(&k.path)
+        && !vuna_core::cloud::is_placeholder(&k.path)
+    {
         *budget -= 1;
         let meta = vuna_image::read_info(&k.path)
             .map(|info| crate::photo::scan::meta_of(&info))
@@ -438,7 +442,7 @@ pub fn relink_in_folder(lib: &Library, photos: &[PhotoFile]) -> usize {
     }
     let mut found: HashSet<MediaId> = HashSet::new();
     for (path, id) in relink_candidates(&lost, photos) {
-        if found.contains(&id) {
+        if found.contains(&id) || vuna_core::cloud::is_placeholder(&path) {
             continue;
         }
         let _reading = crate::volumes::read_guard(&path);

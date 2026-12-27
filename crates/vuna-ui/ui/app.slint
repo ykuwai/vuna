@@ -330,6 +330,7 @@ export component AppWindow inherits Window {
     in property <bool> page-gone;
     in property <string> page-gone-name;
     callback reload-page;
+    callback stop-reading;
     // A folder page's videos marked "not interested": the last this many of page-videos, in a
     // row of their own at the bottom, opened by clicking it (D-034). Rust closes it again when
     // another page is shown.
@@ -999,6 +1000,9 @@ export component AppWindow inherits Window {
         page-gone-name: root.page-gone-name;
         reload-page => {
             root.reload-page();
+        }
+        stop-reading => {
+            root.stop-reading();
         }
         page-hidden: root.page-hidden;
         page-hidden-open <=> root.page-hidden-open;

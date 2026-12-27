@@ -451,6 +451,41 @@ pub(crate) fn video_wheel_keeps_page_scroll_until_idle() {
     h.hide().unwrap();
 }
 
+/// A touchpad's pinch as Windows reports it (`crate::pinch`) reaches the video under it, and
+/// nothing beside it.
+pub(crate) fn a_pinch_goes_to_the_video_under_it() {
+    let h = PageHarness::new().unwrap();
+    let photo = h.global::<PhotoState>();
+    h.global::<PlayState>().set_page(1);
+    photo.set_video(true);
+    photo.set_overlay(true);
+    photo.set_overlay_layer(true);
+    h.global::<VideoView>().set_live(true);
+    let ratios = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let got = ratios.clone();
+    h.global::<VideoActions>()
+        .on_pinch(move |ratio, _, _, _, _| {
+            crate::pinch::taken();
+            got.borrow_mut().push(ratio);
+        });
+    h.show().unwrap();
+    rest(500);
+    let pinch =
+        |x, y, turns| crate::pinch::over_picture(h.window(), LogicalPosition::new(x, y), turns);
+    // Each turn is a gesture of its own: the second does not count the first again.
+    assert!(pinch(500.0, 200.0, 1.0));
+    assert!(pinch(500.0, 200.0, 1.0));
+    assert!(pinch(500.0, 200.0, -1.0));
+    let r = ratios.borrow().clone();
+    assert_eq!(r.len(), 3);
+    assert!(r[0] > 1.0 && (r[0] - r[1]).abs() < 1e-4, "{r:?}");
+    assert!((r[0] * r[2] - 1.0).abs() < 1e-4, "{r:?}");
+    // On the description under the video.
+    assert!(!pinch(400.0, 720.0, 1.0));
+    assert_eq!(ratios.borrow().len(), 3);
+    h.hide().unwrap();
+}
+
 /// A drag over setting labels stays a text/field gesture; the wheel still scrolls the pane.
 pub(crate) fn settings_mouse_drag_does_not_scroll() {
     let h = SettingsHarness::new().unwrap();

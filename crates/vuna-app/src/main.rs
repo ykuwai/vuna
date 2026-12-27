@@ -14,7 +14,6 @@ mod cast;
 mod chapter_thumbs;
 mod clipboard;
 mod cliptext;
-mod cloud;
 mod codes;
 mod crashlog;
 mod dialog;
@@ -51,6 +50,7 @@ mod music;
 #[cfg(test)]
 mod music_list_tests;
 mod photo;
+mod pinch;
 mod pip;
 #[cfg(test)]
 mod play_edit_tests;
@@ -285,7 +285,7 @@ fn adopt_desktop_cursor() {
 fn main() -> Result<(), slint::PlatformError> {
     // Velopack's install, update and uninstall steps run vuna with flags of their own, and
     // end the process here when it is one of them.
-    vuna_update::run_install_hooks();
+    let just_installed = vuna_update::run_install_hooks();
     // A panic of any mode, the MCP bridge's too, goes to the crash log.
     crashlog::install();
     // Before anything else (logging to stdout, single-instance forwarding): `vuna mcp`.
@@ -413,6 +413,9 @@ fn main() -> Result<(), slint::PlatformError> {
     // the folder given there.
     let start = windows::Launch::from_paths(initial_paths).start(false);
     windows::open(start, windows::Placement::Default)?;
+    if just_installed {
+        self_update::say_installed();
+    }
     // macOS: the menu bar, which outlives the windows (a no-op elsewhere).
     menubar::install();
 

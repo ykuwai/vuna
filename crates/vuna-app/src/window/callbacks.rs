@@ -572,6 +572,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         }
     );
     on!(app, ui.on_reload_page, |a| a.reload_page());
+    on!(app, ui.on_stop_reading, |a| a.stop_reading_page());
     on!(app, ui.on_open_crumb, |a, i| a.open_crumb(i as usize));
     on!(app, ui.on_open_subfolder, |a, i| a
         .open_subfolder(i as usize));
