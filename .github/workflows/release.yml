@@ -191,7 +191,13 @@ jobs:
           common=(--packId vuna --packVersion "$VERSION" --packTitle vuna --packAuthors ykuwai --channel ${{ matrix.channel }} --outputDir Releases)
           case "$RUNNER_OS" in
             Windows)
-              vpk pack "${common[@]}" --packDir dist --mainExe vuna.exe --icon assets/logo/vuna.ico ;;
+              vpk pack "${common[@]}" --packDir dist --mainExe vuna.exe --icon assets/logo/vuna.ico
+              # Velopack's Setup.exe goes inside vuna's own, which shows the window
+              # (crates/vuna-setup). With the C runtime in it: a fresh Windows has none.
+              mkdir setup && mv Releases/vuna-win-Setup.exe setup/
+              VUNA_SETUP_PAYLOAD="$(cygpath -m "$PWD/setup/vuna-win-Setup.exe")" RUSTFLAGS="-C target-feature=+crt-static" \
+                cargo build --locked --release -p vuna-setup --target-dir target/setup
+              cp target/setup/release/vuna-setup.exe Releases/vuna-win-Setup.exe ;;
             macOS)
               # vpk adds its updater to vuna.app and signs that and the app. The libraries and
               # helpers inside are signed first, here (ad hoc, by `cargo xtask dist`, without
@@ -301,6 +307,23 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           VUNA_PROFILE_DIR: ${{ runner.temp }}/window-profile
         run: scripts/check-window.ps1 "$PWD\try\current\vuna.exe"
+      - name: Does the installer install?
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $null = New-Item -ItemType Directory mesa
+          Copy-Item try/current/opengl32.dll, try/current/libgallium_wgl.dll mesa
+          scripts/check-setup.ps1 "$PWD\packed\vuna-win-Setup.exe" $version "$PWD\pictures" "$PWD\mesa"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: installer-pictures
+          path: pictures
+          retention-days: 7
+          if-no-files-found: warn
 
   publish:
     needs: [pack, window]
