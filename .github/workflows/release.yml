@@ -262,14 +262,6 @@ jobs:
               sudo apt-get install -y ../Releases/vuna-linux-Setup.deb
               hello vuna ;;
           esac
-      # `vuna mcp` ends before the first window is made, which is where 0.1.2 crashed on Windows.
-      - name: Does its window come up? (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        timeout-minutes: 5
-        env:
-          VUNA_PROFILE_DIR: ${{ runner.temp }}/window-profile
-        run: scripts/check-window.ps1 "$PWD/smoke/current/vuna.exe"
       - name: Forget the certificates
         if: always() && runner.os == 'macOS'
         run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2> /dev/null || true
@@ -280,8 +272,38 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  publish:
+  # `vuna mcp` ends before the first window is made, which is where 0.1.2 crashed on Windows: here
+  # the window has to come up. Mesa, a third party's program, stands in for the graphics card and
+  # runs only in this job: nothing from it goes to anybody, and it holds no secrets.
+  window:
     needs: pack
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: vuna-win
+          path: packed
+      - name: Software OpenGL
+        shell: bash
+        run: |
+          7z x -y packed/*Portable.zip -otry > /dev/null
+          scripts/software-opengl.sh try/current
+      - name: Does the window come up?
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          GALLIUM_DRIVER: llvmpipe
+          VUNA_PROFILE_DIR: ${{ runner.temp }}/window-profile
+        run: scripts/check-window.ps1 "$PWD\try\current\vuna.exe"
+
+  publish:
+    needs: [pack, window]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
