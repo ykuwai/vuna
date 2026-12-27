@@ -32,16 +32,61 @@ Copy `dist/vuna.app` somewhere, give the copy another bundle id (`PlistBuddy -c 
 same entitlements, and start it. It gets a container of its own. Denials show with
 `log show --last 10m --predicate 'eventMessage BEGINSWITH "Sandbox:"'`.
 
-## What the owner does to send it to the store
+## What this build leaves out
 
-These need the owner's Apple account and are not done by the build:
+Review guideline 2.4.5 lets only the store update an app, and lets no app download something that
+adds a feature. So this build has neither the Velopack updater nor whisper.cpp with its models.
+"Make subtitles" uses Apple's speech recognition, which is there on every Mac vuna runs on.
 
-1. In App Store Connect, register the bundle id `dev.vuna.player` and create the app.
-2. Make a Mac App Store provisioning profile for it, and a **Mac Installer Distribution**
-   certificate (the Apple Distribution certificate signs the app; the installer certificate
-   signs the package).
-3. Sign with the Apple Distribution identity instead of `-`, with the entitlements above plus
-   `com.apple.application-identifier` and `com.apple.developer.team-identifier` from the profile,
-   and put the profile in `Contents/embedded.provisionprofile`.
-4. `productbuild --component vuna.app /Applications --sign "3rd Party Mac Developer Installer: …"
-   vuna.pkg`, then upload with Transporter.
+## What goes into every vuna.app
+
+- `Resources/Licenses.txt`, the licences of the crates, the libraries, the font and the icons
+  (`xtask/src/notices.rs`). About vuna opens it.
+- `Resources/PrivacyInfo.xcprivacy`, Apple's privacy manifest.
+- The texts of the permission questions in English and Japanese (`InfoPlist.strings`).
+
+About vuna links to [the privacy policy](privacy.md) (guideline 5.1.1). In the sandbox it also
+shows Slint's badge, which the royalty-free license asks for, and does not say that the copy is
+under the GPL, because the store's terms do not fit the GPL. The maintainer may offer vuna there
+under other terms ([CONTRIBUTING.md](../CONTRIBUTING.md)).
+
+## Setting up, once
+
+These need the Apple account of the team's Account Holder.
+
+1. Register the App ID `dev.vuna.player` (macOS, no extra capabilities) at
+   [Identifiers](https://developer.apple.com/account/resources/identifiers/list).
+2. Make a **Mac Installer Distribution** certificate at
+   [Certificates](https://developer.apple.com/account/resources/certificates/list). It signs the
+   package. The app itself is signed with the team's Apple Distribution certificate.
+3. Make a **Mac App Store Connect** profile for that App ID and certificate at
+   [Profiles](https://developer.apple.com/account/resources/profiles/list) and download it.
+4. In [App Store Connect](https://appstoreconnect.apple.com/apps), add a new macOS app with that
+   bundle id.
+
+## Sending a version
+
+```bash
+scripts/build-libmpv-lgpl.sh            # only after a change of its versions or brew upgrade
+cargo xtask dist --app-store
+scripts/mac-store-pkg.sh <profile.provisionprofile> <build number>
+xcrun altool --validate-app -f dist/vuna-app-store.pkg -t macos --apiKey <id> --apiIssuer <issuer>
+xcrun altool --upload-app -f dist/vuna-app-store.pkg -t macos --apiKey <id> --apiIssuer <issuer>
+```
+
+The Transporter app uploads it too. Try the build from TestFlight before sending it to review.
+The texts for the store page and for the reviewer are in [app-store-listing.md](app-store-listing.md).
+
+## Questions App Store Connect asks
+
+- **Privacy.** "Data Not Collected". Nothing reaches the makers of vuna. The lyrics lookup sends a
+  song's name to LRCLIB only to answer that one request, which Apple does not count as collecting.
+- **Encryption.** vuna uses standard encryption (TLS) from its own library (rustls), not only what
+  macOS brings. Apple then wants a
+  [French declaration](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)
+  if the app is offered in France, and nothing otherwise. The question comes with each upload: the
+  Info.plist does not answer it.
+- **Countries.** Everywhere but France, for the declaration above, and mainland China, where
+  App Store Connect asks for a security assessment and an AI services declaration.
+- **EU.** The [trader status](https://developer.apple.com/support/upcoming-requirements/) of the
+  developer has to be set for the app to be offered in the EU.

@@ -1,5 +1,5 @@
-//! The search for devices, alive only while the device list is open (design 4.1): nothing asks
-//! the network before the button is pressed, and closing the list drops the search.
+//! The search for devices. It runs only when play on a device is on in the settings (off by
+//! default): for a few seconds at the start, and while the device list is open.
 //!
 //! Development and tests have a way out of the network. A build with the `cast-fake` feature
 //! never starts the real search: with `VUNA_CAST_FAKE` set it lists pretend devices on loopback
