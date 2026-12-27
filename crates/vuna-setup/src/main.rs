@@ -7,12 +7,14 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))] // Only its tests are there to use it.
 mod state;
 #[cfg(windows)]
 mod system;
 #[cfg(windows)]
 mod window;
 #[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))] // Only its tests are there to use it.
 mod words;
 
 #[cfg(windows)]
