@@ -9,7 +9,7 @@ name, the subtitle and the keywords (guidelines 2.3.7 and 5.2.1).
 | Subtitle | 30 | Play, browse and edit videos | 動画と写真を見て、探して、編集 |
 | Category | | Photo & Video, then Entertainment | the same |
 | Price | | Free | Free |
-| Keywords | 100 | player,movie,mkv,subtitle,chapters,photo,viewer,music,lyrics,trim,cut,join,library,duplicate | プレーヤー,再生,字幕,チャプター,ビューア,音楽,歌詞,カット,結合,切り抜き,倍速,重複,整理,mkv |
+| Keywords | 100 bytes | player,movie,mkv,subtitle,chapters,photo,viewer,music,lyrics,trim,cut,join,library,duplicate | 再生,字幕,プレーヤー,ビューア,音楽,歌詞,カット,結合,倍速,重複,mkv |
 | Support URL | | https://github.com/ykuwai/vuna/issues | the same |
 | Marketing URL | | https://github.com/ykuwai/vuna | the same |
 | Privacy policy | | https://github.com/ykuwai/vuna/blob/main/docs/privacy.md | the same |
