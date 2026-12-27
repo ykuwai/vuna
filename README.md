@@ -115,7 +115,7 @@ For other clients, use the command `/path/to/vuna` with the argument `mcp`. Sett
 
 Download vuna from the [latest release](https://github.com/ykuwai/vuna/releases/latest). It keeps itself up to date from then on, and the settings can turn that off.
 
-- **Windows** (64-bit) Run `vuna-win-Setup.exe`. It is not signed yet, so SmartScreen warns once. Choose "More info", then "Run anyway". If it says that vuna is already installed, choose "Update" or "Repair": both install this version over the old one, and your library and settings stay.
+- **Windows** (64-bit) Run `vuna-win-Setup.exe`. It is not signed yet, so SmartScreen warns once. Choose "More info", then "Run anyway". If it says that vuna is already installed, choose "Update" or "Repair": both install this version over the old one, and your library and settings stay. See the [Code signing policy](docs/code-signing-policy.md).
 - **macOS** 26 or later, on Apple silicon. Open `vuna-osx-Setup.pkg`.
 - **Linux** (64-bit) On Ubuntu 24.04 or later, open `vuna-linux-Setup.deb` and choose Install. What vuna needs is installed with it, and vuna appears in the app menu. On other distributions, install libmpv 2, then make `vuna.AppImage` executable and run it.
 
