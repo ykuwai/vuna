@@ -7,6 +7,9 @@ use i_slint_core::timers::{Timer, TimerMode};
 
 #[cfg(target_vendor = "apple")]
 mod apple_display_link;
+// vuna patch
+#[cfg(target_os = "windows")]
+mod windows_dwm;
 
 use crate::winitwindowadapter::WinitWindowAdapter;
 
@@ -22,6 +25,11 @@ pub fn create_frame_throttle(
         if let Some(throttle) =
             apple_display_link::try_create(window_adapter.clone(), _winit_window)
         {
+            return throttle;
+        }
+        // vuna patch
+        #[cfg(target_os = "windows")]
+        if let Some(throttle) = windows_dwm::try_create(window_adapter.clone()) {
             return throttle;
         }
         TimerBasedFrameThrottle::create(window_adapter)
@@ -56,10 +64,6 @@ impl FrameThrottle for TimerBasedFrameThrottle {
         let timer = Rc::downgrade(&self.timer);
         let interval =
             std::time::Duration::from_millis((1000 * 1000) / refresh_interval_millihertz);
-        // vuna patch: on Windows the swap already waits for the display. A whole refresh of waiting
-        // here, then the drawing, then the swap came to more than a refresh, so an animation
-        // missed one every few frames. Half a refresh leaves the rest of it for the drawing.
-        let interval = if cfg!(windows) { interval / 2 } else { interval };
         self.timer.start(TimerMode::Repeated, interval, move || {
             redraw_now(&window_adapter);
 
