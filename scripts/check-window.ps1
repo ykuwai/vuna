@@ -5,7 +5,8 @@
 param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference = 'Stop'
 
-$vuna = Start-Process -FilePath $Exe -PassThru
+$said = Join-Path ([IO.Path]::GetTempPath()) "vuna-window-$PID"
+$vuna = Start-Process -FilePath $Exe -PassThru -RedirectStandardOutput "$said.out" -RedirectStandardError "$said.err"
 $null = $vuna.Handle # Without it, PowerShell forgets the exit code.
 $seen = 0
 foreach ($second in 1..60) {
@@ -13,6 +14,7 @@ foreach ($second in 1..60) {
     $vuna.Refresh()
     if ($vuna.HasExited) {
         Write-Host ('vuna ended after {0} s with exit code 0x{1:x8}' -f $second, $vuna.ExitCode)
+        Get-Content "$said.out", "$said.err" -ErrorAction SilentlyContinue | Write-Host
         Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error' } -MaxEvents 1 -ErrorAction SilentlyContinue |
             Format-List TimeCreated, Message
         exit 1
