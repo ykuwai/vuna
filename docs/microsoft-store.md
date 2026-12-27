@@ -21,17 +21,15 @@ package again.
   when the app is uninstalled. Videos and photos are not touched.
 - ffmpeg, for editing, is not in it, as in the other Windows download.
 
-## Once, by the owner
+## The app in Partner Center
 
-1. Register as an individual developer, free, from <https://storedeveloper.microsoft.com>.
-2. In Partner Center, make a new app (MSIX) and reserve the name. "vuna" alone is taken there.
-3. Put the values under Product identity, and the name, into the repository's variables (Settings, Secrets
-   and variables, Actions, Variables). They are not secret.
-   - `STORE_IDENTITY_NAME` Package/Identity/Name
-   - `STORE_PUBLISHER` Package/Identity/Publisher, starting with `CN=`
-   - `STORE_PUBLISHER_NAME` Package/Properties/PublisherDisplayName
-   - `STORE_APP_NAME` the reserved name
-4. Run the workflow `microsoft-store` and upload `vuna-win-Store.msix` in a submission.
+It is "[vuna player](https://partner.microsoft.com/dashboard/products/9PCRJXBGGZ6Q/overview)"
+("vuna" alone is taken there), Store ID `9PCRJXBGGZ6Q`. The values under Product identity are in
+the workflow. A package with others is refused. The name lapses if nothing is submitted by
+late March 2027.
+
+To send it to the Store, run the workflow `microsoft-store` and upload `vuna-win-Store.msix` in a
+submission.
 
 The submission asks why the app needs `runFullTrust`: vuna is an ordinary desktop program (Win32)
 that plays and edits the files the user chooses, wherever they are on the computer.
