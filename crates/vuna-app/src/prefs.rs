@@ -234,8 +234,11 @@ pub struct Prefs {
     /// this build cannot read is left out (the default layout).
     #[serde(deserialize_with = "tolerant")]
     pub sidebar_layout: Option<crate::sidebar_layout::Stored>,
-    /// Settings, Playback, "Play on a device" switched off (it is on by default): no button and
-    /// no menu rows for it, and nothing looks for devices.
+    /// Settings, Playback, "Play on a device", once it was switched there. Read it through
+    /// [`Prefs::plays_on_devices`]: it is off until switched on, because looking for devices
+    /// makes the system ask for access to the local network.
+    pub cast_on: Option<bool>,
+    /// The same setting as 0.1.2 and older kept it, when it was on by default. Only read.
     pub cast_off: bool,
     /// The question before the first send to a device was answered with yes (D-205). Asked once.
     pub cast_consented: bool,
@@ -538,6 +541,14 @@ impl Prefs {
     }
 
     /// Missing or unreadable settings fall back to the defaults (see `load_from`).
+    /// Whether play on a device is on: no button, and nothing looks for devices, without it.
+    /// Settings of an older version, where it was on by default, keep it on only if a video
+    /// was sent to a device with it.
+    pub fn plays_on_devices(&self) -> bool {
+        self.cast_on
+            .unwrap_or(self.cast_consented && !self.cast_off)
+    }
+
     pub fn load() -> Self {
         let mut prefs = path().map(|p| Prefs::load_from(&p)).unwrap_or_default();
         crate::search_history::tidy(&mut prefs.search_history);
@@ -812,16 +823,23 @@ mod tests {
     }
 
     #[test]
-    fn play_on_a_device_is_on_and_unasked_until_the_settings_say_otherwise() {
-        let p = Prefs::default();
-        assert!(!p.cast_off && !p.cast_consented);
-        assert!(!parse(r#"{"theme":"dark"}"#).cast_off);
-        let kept = parse(r#"{"cast_consented":true,"cast_off":true}"#);
-        assert!(kept.cast_consented && kept.cast_off);
-        // What was written comes back, and an older file without the fields reads as the default.
-        let text = serde_json::to_string(&kept).unwrap();
-        let back = parse(&text);
-        assert!(back.cast_consented && back.cast_off);
+    fn play_on_a_device_is_off_until_it_is_switched_on() {
+        assert!(!Prefs::default().plays_on_devices());
+        for (text, on) in [
+            (r#"{"theme":"dark"}"#, false),
+            (r#"{"cast_on":true}"#, true),
+            // Settings of a version that had it on by default: on only where it was used.
+            (r#"{"cast_consented":true}"#, true),
+            (r#"{"cast_consented":true,"cast_off":true}"#, false),
+            // What is chosen now wins over what the older version wrote.
+            (r#"{"cast_consented":true,"cast_on":false}"#, false),
+            (r#"{"cast_off":true,"cast_on":true}"#, true),
+        ] {
+            let prefs = parse(text);
+            assert_eq!(prefs.plays_on_devices(), on, "{text}");
+            let back = parse(&serde_json::to_string(&prefs).unwrap());
+            assert_eq!(back.plays_on_devices(), on, "{text} written and read back");
+        }
     }
 
     #[test]

@@ -4,12 +4,19 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { RoundIconButton } from "buttons.slint";
+import { PillButton, RoundIconButton } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
 import { TipState } from "tip.slint";
+import { AboutSlint } from "std-widgets.slint";
 
 export component AboutSheet inherits ModalSheet {
     in property <string> version;
+    // The App Store's copy: it comes under the store's terms, not under the GPL.
+    in property <bool> from-store;
+    // The licenses of what vuna is built with are in this copy.
+    in property <bool> has-licenses;
+    callback open-privacy;
+    callback open-licenses;
     changed open => {
         if self.open {
             keys.focus();
@@ -60,6 +67,23 @@ export component AboutSheet inherits ModalSheet {
                 wrap: word-wrap;
                 horizontal-alignment: center;
             }
+            // Above the long texts: a low window cuts the sheet off at the bottom.
+            HorizontalLayout {
+                alignment: center;
+                spacing: Theme.gap-m;
+                PillButton {
+                    text: @tr("Privacy policy");
+                    clicked => {
+                        root.open-privacy();
+                    }
+                }
+                if root.has-licenses: PillButton {
+                    text: @tr("Licenses");
+                    clicked => {
+                        root.open-licenses();
+                    }
+                }
+            }
             Rectangle {
                 height: Theme.gap-s;
             }
@@ -70,7 +94,9 @@ export component AboutSheet inherits ModalSheet {
                 font-weight: 700;
             }
             Text {
-                text: @tr("vuna is free software, licensed under the GNU General Public License, version 3 or later (GPL-3.0-or-later).");
+                text: root.from-store
+                    ? @tr("The source code of vuna is open, under the GNU General Public License, version 3 or later, at github.com/ykuwai/vuna.")
+                    : @tr("vuna is free software, licensed under the GNU General Public License, version 3 or later (GPL-3.0-or-later).");
                 color: Theme.text-soft;
                 font-size: Theme.font-label;
                 wrap: word-wrap;
@@ -89,6 +115,18 @@ export component AboutSheet inherits ModalSheet {
                 color: Theme.text-soft;
                 font-size: Theme.font-label;
                 wrap: word-wrap;
+            }
+            // Slint's royalty-free license, which the App Store's copy uses, asks for this badge.
+            // Its light lettering needs the dark plate in both themes.
+            if root.from-store: HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 220px;
+                    height: 112px;
+                    border-radius: Theme.radius-popup;
+                    background: #1b1b1f;
+                    AboutSlint { }
+                }
             }
         }
         RoundIconButton {
