@@ -1691,7 +1691,9 @@ pub fn breadcrumb(dir: &Path, saved: &[PathBuf]) -> Vec<PathBuf> {
     crumbs
 }
 
-/// The user's standard folders that exist (only checked for existence, not listed).
+/// The user's standard folders that exist. They are only checked for existence, never opened:
+/// macOS asks for access to Downloads and the Desktop when an app opens them, and the question
+/// belongs to the moment the user picks one, not to the first start.
 ///
 /// In the App Sandbox they are named by their real paths (not the container's links to them),
 /// and the Desktop, which the sandbox keeps closed until the user opens it once, is left out.
@@ -1706,7 +1708,7 @@ fn suggested_folders() -> Vec<(PathBuf, String)> {
         dirs.video_dir(),
         dirs.picture_dir(),
         dirs.download_dir(),
-        dirs.desktop_dir(),
+        dirs.desktop_dir().filter(|_| !sandboxed),
     ]
     .into_iter()
     .flatten()
@@ -1716,7 +1718,7 @@ fn suggested_folders() -> Vec<(PathBuf, String)> {
             continue;
         }
         let dir = vuna_core::sandbox::real_path(dir);
-        if out.iter().any(|(p, _)| *p == dir) || (sandboxed && std::fs::read_dir(&dir).is_err()) {
+        if out.iter().any(|(p, _)| *p == dir) {
             continue;
         }
         let name = file_name(&dir);
