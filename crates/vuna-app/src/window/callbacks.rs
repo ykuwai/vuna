@@ -24,6 +24,7 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(80);
 
 /// UI callbacks.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    crate::tint::wire(ui);
     // A click on a control anywhere gives the keyboard back to the player.
     let weak = ui.as_weak();
     ui.global::<crate::KeyFocus>().on_focus(move || {

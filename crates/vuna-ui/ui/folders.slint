@@ -4,6 +4,7 @@
 import { Badge, BadgeSize, NavTouch } from "buttons.slint";
 import { CardLayout, Ease, Theme } from "theme.slint";
 import { Crumb, FolderTile } from "types.slint";
+import { HoverPlate } from "hoverplate.slint";
 import { TileFocus } from "selection.slint";
 import { Icon, Icons } from "icons.slint";
 
@@ -44,10 +45,18 @@ export component FolderCard inherits Rectangle {
     callback menu <=> ta.menu;
     property <bool> hovered: ta.has-hover;
 
+    plate := HoverPlate {
+        on: root.hovered;
+        picture: root.tile.thumb;
+        has-picture: root.tile.has-thumb;
+        box-width: root.width;
+        box-height: content.preferred-height;
+    }
     ta := NavTouch { }
 
-    VerticalLayout {
+    content := VerticalLayout {
         spacing: Theme.gap-m;
+        alignment: start;
         Rectangle {
             height: (self.width * 9 / 16) + 12px;
             // The keyboard's ring, round the cover.
@@ -133,7 +142,7 @@ export component FolderCard inherits Rectangle {
         Text {
             // "3 folders", then how long and how big the videos inside are, once known.
             text: root.tile.detail + (root.tile.detail != "" && root.tile.length + root.tile.size != "" ? " · " : "") + root.tile.length + (root.tile.length != "" && root.tile.size != "" ? " · " : "") + root.tile.size;
-            color: Theme.text-muted;
+            color: plate.on ? plate.ink : Theme.text-muted;
             font-size: Theme.font-small;
             overflow: elide;
         }

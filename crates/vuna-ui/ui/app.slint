@@ -67,6 +67,8 @@ export { Features } from "features.slint";
 export { FolderAccess } from "folder_access.slint";
 export { TextSearch } from "selectabletext.slint";
 export { VideoView, VideoActions } from "videoview.slint";
+export { Tint } from "hoverplate.slint";
+export { PageGlow } from "pageglow.slint";
 export { NowPlaying, LyricsCandidate } from "nowplaying.slint";
 export { MusicBar, MusicRow } from "musicbar.slint";
 export { SongTags } from "songtags.slint";
@@ -1389,6 +1391,7 @@ export component AppWindow inherits Window {
     // (Before the sidebar: the sidebar opened over it as a drawer is drawn on top.)
     play-page := PlayPage {
         visible: root.play-shown;
+        ambient: root.ambient-mode;
         // Its player grows out of the mini player's corner (see `mini-morph`).
         grow-scale: root.growing && self.player-width > 0px ? root.morph-w0 / self.player-width + (1 - root.morph-w0 / self.player-width) * root.morph-e : 1;
         grow-dx: root.growing ? (1 - root.morph-e) * (root.morph-x0 - self.x - self.player-x) : 0px;

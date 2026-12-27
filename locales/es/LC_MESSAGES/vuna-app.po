@@ -3195,6 +3195,10 @@ msgid "{} words you chose not to have suggested are left out of the mix lists on
 msgstr ""
 
 msgctxt "RecentCard"
+msgid "More actions"
+msgstr ""
+
+msgctxt "RecentCard"
 msgid "In {} places"
 msgstr ""
 

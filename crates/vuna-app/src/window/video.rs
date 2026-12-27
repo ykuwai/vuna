@@ -56,6 +56,7 @@ pub(super) fn wire(
     let pacer = pacer.clone();
     let surface: Rc<RefCell<Option<surface::VideoSurface>>> = Rc::default();
     let ambient: Rc<RefCell<ambient::Ambient>> = Rc::default();
+    let page_glow: Rc<RefCell<ambient::Ambient>> = Rc::default();
     // The overlay's own video, drawn into a texture of its own (see `app/overlay_video.rs`).
     let overlay_surface: Rc<RefCell<Option<surface::VideoSurface>>> = Rc::default();
     ui.window()
@@ -151,6 +152,14 @@ pub(super) fn wire(
                                 });
                             }
                             tab.render_into(*get_proc_address, &redraw, s.fbo_id(), w, h, false);
+                            let aspect = tab
+                                .state
+                                .media
+                                .as_ref()
+                                .and_then(|m| Some(m.width? as f32 / m.height?.max(1) as f32));
+                            page_glow
+                                .borrow_mut()
+                                .page_frame(s, &ui, &weak, aspect, (w, h));
                             s.restore_window_target(size.width, size.height);
                         }
                         // Hover preview on a Home card.
