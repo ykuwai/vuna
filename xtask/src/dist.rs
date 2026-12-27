@@ -162,7 +162,8 @@ fn bundle_macos(root: &Path, dist: &Path, app_store: bool, features: &[&str]) ->
         info_plist(&workspace_version(root)?),
     )?;
     fs::write(resources.join("PrivacyInfo.xcprivacy"), PRIVACY_MANIFEST)?;
-    for (language, texts) in [("en", ""), ("ja", JAPANESE_INFO)] {
+    let english = "/* The English texts are in Info.plist. */\n";
+    for (language, texts) in [("en", english), ("ja", JAPANESE_INFO)] {
         let dir = resources.join(format!("{language}.lproj"));
         fs::create_dir_all(&dir)?;
         fs::write(dir.join("InfoPlist.strings"), texts)?;

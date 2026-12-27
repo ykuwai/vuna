@@ -67,6 +67,23 @@ export component AboutSheet inherits ModalSheet {
                 wrap: word-wrap;
                 horizontal-alignment: center;
             }
+            // Above the long texts: a low window cuts the sheet off at the bottom.
+            HorizontalLayout {
+                alignment: center;
+                spacing: Theme.gap-m;
+                PillButton {
+                    text: @tr("Privacy policy");
+                    clicked => {
+                        root.open-privacy();
+                    }
+                }
+                if root.has-licenses: PillButton {
+                    text: @tr("Licenses");
+                    clicked => {
+                        root.open-licenses();
+                    }
+                }
+            }
             Rectangle {
                 height: Theme.gap-s;
             }
@@ -105,26 +122,10 @@ export component AboutSheet inherits ModalSheet {
                 alignment: center;
                 Rectangle {
                     width: 220px;
-                    height: 84px;
+                    height: 112px;
                     border-radius: Theme.radius-popup;
                     background: #1b1b1f;
                     AboutSlint { }
-                }
-            }
-            HorizontalLayout {
-                alignment: center;
-                spacing: Theme.gap-m;
-                PillButton {
-                    text: @tr("Privacy policy");
-                    clicked => {
-                        root.open-privacy();
-                    }
-                }
-                if root.has-licenses: PillButton {
-                    text: @tr("Licenses");
-                    clicked => {
-                        root.open-licenses();
-                    }
                 }
             }
         }

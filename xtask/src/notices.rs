@@ -188,13 +188,24 @@ fn libraries(root: &Path, frameworks: &Path) -> Result<Vec<Part>> {
     for keg in kegs {
         let version = file_name(&keg);
         let name = keg.parent().map(file_name).unwrap_or_default();
-        let texts = texts_in(&keg);
-        if texts.is_empty() {
+        // Only gettext's libintl is in the app, which is LGPL (its text comes with FFmpeg's); the
+        // formula's own file is the GPL of the programs.
+        let intl = name == "gettext";
+        let texts = if intl { Vec::new() } else { texts_in(&keg) };
+        if !intl && texts.is_empty() {
             bail!("no licence file in {}", keg.display());
         }
         parts.push(Part {
-            title: format!("{name} {version}"),
-            license: String::new(),
+            title: if intl {
+                format!("libintl from gettext {version}")
+            } else {
+                format!("{name} {version}")
+            },
+            license: if intl {
+                "LGPL-2.1-or-later".into()
+            } else {
+                String::new()
+            },
             source: format!(
                 "https://formulae.brew.sh/formula/{name} (the source, unchanged: brew fetch \
                  --build-from-source {name})"
@@ -293,7 +304,9 @@ fn texts_in(dir: &Path) -> Vec<String> {
 
 fn is_license_file(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
-    let code = [".RS", ".PY", ".C", ".H", ".SH", ".TOML", ".JSON", ".HTML"];
+    let code = [
+        ".RS", ".PY", ".C", ".H", ".SH", ".TOML", ".JSON", ".HTML", ".CFG",
+    ];
     [
         "LICENSE",
         "LICENCE",
@@ -362,7 +375,12 @@ mod tests {
         ] {
             assert!(is_license_file(name), "{name}");
         }
-        for name in ["license.rs", "README.md", "licenses.json", "Cargo.toml"] {
+        for name in [
+            "license.rs",
+            "README.md",
+            "licenses.json",
+            "license-checker.cfg",
+        ] {
             assert!(!is_license_file(name), "{name}");
         }
     }
