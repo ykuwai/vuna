@@ -10,7 +10,7 @@ Last changed on 27 December 2026. This is for vuna on macOS, Windows and Linux, 
 
 Your library, history, bookmarks, memos, tags, settings and, if vuna ever crashes, a crash log are files on your computer. They are not sent anywhere. Subtitles made from speech are made on your computer too, and the sound never leaves it.
 
-To delete all of it, remove vuna and its data folder. On macOS that is `~/Library/Application Support/vuna` with `~/Library/Caches/vuna`, or `~/Library/Containers/dev.vuna.player` for the copy from the App Store. On Windows it is the `vuna` folder under `%APPDATA%` and `%LOCALAPPDATA%`, and on Linux `~/.config/vuna`, `~/.local/share/vuna` and `~/.cache/vuna`.
+To delete all of it, remove vuna and its data folder. On macOS that is `~/Library/Application Support/vuna` with `~/Library/Caches/vuna`, or `~/Library/Containers/dev.vuna.player` for the copy from the App Store. On Windows it is `%APPDATA%\vuna` and `%LOCALAPPDATA%\vuna-cache`, and on Linux `~/.config/vuna`, `~/.local/share/vuna` and `~/.cache/vuna`.
 
 ## When vuna uses the network
 
@@ -22,7 +22,7 @@ Like any server, the ones below can see the internet address you connect from. v
 | vuna looks for a new version. Only the copies from GitHub, off in Settings, Updates | GitHub | nothing but the request |
 | You choose to download a Whisper model for subtitles. Not in the App Store's copy | Hugging Face | nothing but the request |
 | You make subtitles with Apple's speech recognition and the Mac has no model for that language yet | Apple, by macOS itself | see [Apple's privacy policy](https://www.apple.com/legal/privacy/) |
-| You play something on a Chromecast or a TV | that device, on your own network | the video, song or photo you play |
+| You switch on Play on a device in Settings, Playback. Off at first | your own network, to find a Chromecast or a TV, and the device you choose | a search for devices, then the video, song or photo you play there |
 | You choose to search the web for words, or to see on a map where a photo was taken | Google or OpenStreetMap, in your browser | those words, or that place |
 
 ## AI assistants
@@ -49,7 +49,7 @@ A change to this policy shows up here, and [its history](https://github.com/ykuw
 
 ライブラリ、履歴、ブックマーク、メモ、タグ、設定、そして vuna が異常終了したときの記録は、パソコンの中のファイルです。どこにも送りません。話し声からの字幕作成もパソコンの中で行い、音声は外に出ません。
 
-すべて消すには、vuna とそのデータのフォルダを削除します。macOS では `~/Library/Application Support/vuna` と `~/Library/Caches/vuna`、App Store 版は `~/Library/Containers/dev.vuna.player` です。Windows では `%APPDATA%` と `%LOCALAPPDATA%` の中の `vuna`、Linux では `~/.config/vuna`、`~/.local/share/vuna`、`~/.cache/vuna` です。
+すべて消すには、vuna とそのデータのフォルダを削除します。macOS では `~/Library/Application Support/vuna` と `~/Library/Caches/vuna`、App Store 版は `~/Library/Containers/dev.vuna.player` です。Windows では `%APPDATA%\vuna` と `%LOCALAPPDATA%\vuna-cache`、Linux では `~/.config/vuna`、`~/.local/share/vuna`、`~/.cache/vuna` です。
 
 ## ネットワークを使うとき
 
@@ -61,7 +61,7 @@ A change to this policy shows up here, and [its history](https://github.com/ykuw
 | 新しいバージョンを確かめるとき。GitHub から入れたものだけで、設定の「アップデート」で切れます | GitHub | 確認の通信だけ |
 | 字幕用の Whisper のモデルをダウンロードすると選んだとき。App Store 版にはありません | Hugging Face | ダウンロードの通信だけ |
 | Apple の音声認識で字幕を作り、その言語のモデルがまだ Mac にないとき | Apple (macOS が行います) | [Apple のプライバシーポリシー](https://www.apple.com/jp/legal/privacy/)をご覧ください |
-| Chromecast やテレビで再生するとき | 同じネットワークにあるその機器 | 再生する動画、曲、写真 |
+| 設定の「再生」で「デバイスで再生」をオンにしたとき。最初はオフです | 自分のネットワーク (Chromecast やテレビを探すため) と、選んだ機器 | 機器を探す通信と、そこで再生する動画、曲、写真 |
 | 言葉をウェブで検索したとき、写真の撮影場所を地図で開いたとき | ブラウザで開く Google または OpenStreetMap | その言葉、またはその場所 |
 
 ## AI アシスタント
