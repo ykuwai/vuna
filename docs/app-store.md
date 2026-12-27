@@ -86,5 +86,7 @@ The texts for the store page and for the reviewer are in [app-store-listing.md](
   [French declaration](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)
   if the app is offered in France, and nothing otherwise. The question comes with each upload: the
   Info.plist does not answer it.
+- **Countries.** Everywhere but France, for the declaration above, and mainland China, where
+  App Store Connect asks for a security assessment and an AI services declaration.
 - **EU.** The [trader status](https://developer.apple.com/support/upcoming-requirements/) of the
   developer has to be set for the app to be offered in the EU.
