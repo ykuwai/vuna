@@ -187,7 +187,8 @@ fn arrow(h: &GridHarness, key: Key, shift: bool) {
 }
 
 pub(crate) fn shift_arrows_extend_home_grid_ranges_and_shrink_them() {
-    for width in [900.0, 240.0] {
+    // Three columns of the narrowest cards, and one.
+    for width in [1000.0, 240.0] {
         let h = GridHarness::new().unwrap();
         h.set_grid_width(width);
         let cards: Rc<Vec<Card>> = Rc::new(

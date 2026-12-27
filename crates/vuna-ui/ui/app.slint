@@ -67,6 +67,8 @@ export { Features } from "features.slint";
 export { FolderAccess } from "folder_access.slint";
 export { TextSearch } from "selectabletext.slint";
 export { VideoView, VideoActions } from "videoview.slint";
+export { Tint } from "hoverplate.slint";
+export { PageGlow } from "pageglow.slint";
 export { NowPlaying, LyricsCandidate } from "nowplaying.slint";
 export { MusicBar, MusicRow } from "musicbar.slint";
 export { SongTags } from "songtags.slint";
@@ -328,6 +330,7 @@ export component AppWindow inherits Window {
     in property <bool> page-gone;
     in property <string> page-gone-name;
     callback reload-page;
+    callback stop-reading;
     // A folder page's videos marked "not interested": the last this many of page-videos, in a
     // row of their own at the bottom, opened by clicking it (D-034). Rust closes it again when
     // another page is shown.
@@ -998,6 +1001,9 @@ export component AppWindow inherits Window {
         reload-page => {
             root.reload-page();
         }
+        stop-reading => {
+            root.stop-reading();
+        }
         page-hidden: root.page-hidden;
         page-hidden-open <=> root.page-hidden-open;
         search-selected: root.search-selected;
@@ -1389,6 +1395,7 @@ export component AppWindow inherits Window {
     // (Before the sidebar: the sidebar opened over it as a drawer is drawn on top.)
     play-page := PlayPage {
         visible: root.play-shown;
+        ambient: root.ambient-mode;
         // Its player grows out of the mini player's corner (see `mini-morph`).
         grow-scale: root.growing && self.player-width > 0px ? root.morph-w0 / self.player-width + (1 - root.morph-w0 / self.player-width) * root.morph-e : 1;
         grow-dx: root.growing ? (1 - root.morph-e) * (root.morph-x0 - self.x - self.player-x) : 0px;

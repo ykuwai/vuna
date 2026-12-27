@@ -1,0 +1,34 @@
+// The glow of the video on the page behind the play page's player (ambient mode, see
+// src/ambient.rs), as YouTube's watch page has it on a dark page: the picture's own colours, very
+// blurred, reaching half the player's width and height past it and sinking into the page.
+
+import { Theme } from "theme.slint";
+
+export global PageGlow {
+    // The blurred picture, clear at its edges.
+    in property <image> frame;
+    // The play page shows a video and wants its glow (a light page has none, as on YouTube).
+    in-out property <bool> wanted;
+}
+
+export component PageLight inherits Rectangle {
+    in property <bool> on;
+    // The player's box, in the parent's coordinates.
+    in property <length> player-x;
+    in property <length> player-y;
+    in property <length> player-width;
+    in property <length> player-height;
+    x: root.player-x - root.player-width * 0.25;
+    y: root.player-y - root.player-height * 0.5;
+    width: root.player-width * 1.5;
+    height: root.player-height * 2;
+    glow := Image {
+        width: root.width;
+        height: root.height;
+        source: PageGlow.frame;
+        image-fit: fill;
+        opacity: root.on && PageGlow.frame.width > 0 ? Theme.page-glow : 0;
+        animate opacity { duration: 600ms; easing: ease-in-out; }
+        visible: self.opacity > 0.005;
+    }
+}

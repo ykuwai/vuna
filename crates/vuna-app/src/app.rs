@@ -325,6 +325,10 @@ pub struct App {
     palette: palette::Palette,
     /// Bumped by every `refresh_history`; see there.
     home_gen: Arc<AtomicU64>,
+    /// How the reading of the page stands, for the live updates (see `pages::PageReading`).
+    page_reading: Arc<pages::PageReading>,
+    /// When the page on show was opened.
+    page_shown_at: Option<Instant>,
     /// Which suggestions Home and the mix list page pick from their pool (see `app/mixes.rs`).
     mix_rotation: mixes::Rotation,
     /// The page whose list is in a random order of its own (see `app/listshuffle.rs`).
@@ -536,6 +540,8 @@ impl App {
             thumb_requests: Arc::default(),
             thumbs_asked: None,
             home_gen: Arc::default(),
+            page_reading: Arc::default(),
+            page_shown_at: None,
             mix_rotation: mixes::Rotation::new(),
             list_shuffle: Default::default(),
             prefs: shared.prefs.clone(),

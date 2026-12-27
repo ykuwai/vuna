@@ -44,7 +44,8 @@ impl App {
         }
         // A pointer passing over a card is not a request to read a removable volume, except on
         // the device's own folder page or for a saved folder (D-084).
-        if !self.device_read_allowed(&entry.path) {
+        // Nor is it one to download a file that is still in the cloud.
+        if !self.device_read_allowed(&entry.path) || vuna_core::cloud::is_placeholder(&entry.path) {
             return;
         }
         if self.preview.is_none() {

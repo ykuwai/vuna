@@ -9,7 +9,7 @@
 //! the library lock while reading a file.
 
 use super::PhotoFacts;
-use crate::folder::{MediaKind, MediaKinds, file_name, name_cmp, natural_cmp};
+use crate::folder::{MediaKind, MediaKinds, file_name, name_cmp};
 use crate::sync::MutexExt;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -160,36 +160,47 @@ pub fn census(dir: &Path) -> (usize, usize, usize) {
 /// How many photos lie directly in `dir`, and the first of them in natural name order (the cover
 /// of a folder tile). One directory read; only that photo is stat-ed.
 pub fn photo_summary(dir: &Path) -> (usize, Option<PhotoFile>) {
+    let (_, count, first) = tile_files(dir);
+    (count, first.and_then(photo_file))
+}
+
+/// What a folder's tile needs of the files directly in `dir`, from one read of it: the videos in
+/// natural name order, how many photos there are, and the first of those.
+pub fn tile_files(dir: &Path) -> (Vec<PathBuf>, usize, Option<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return (0, None);
+        return (Vec::new(), 0, None);
     };
-    let mut count = 0;
+    let mut videos = Vec::new();
+    let mut photos = 0;
     let mut first: Option<PathBuf> = None;
     for entry in entries.filter_map(|e| e.ok()) {
         if !entry.file_type().is_ok_and(|t| t.is_file()) {
             continue;
         }
         let path = entry.path();
-        if MediaKind::of(&path) != Some(MediaKind::Image) {
-            continue;
-        }
-        count += 1;
-        let earlier = first
-            .as_ref()
-            .is_none_or(|f| natural_cmp(&file_name(&path), &file_name(f)).is_lt());
-        if earlier {
-            first = Some(path);
+        match MediaKind::of(&path) {
+            Some(MediaKind::Video) => videos.push(path),
+            Some(MediaKind::Image) => {
+                photos += 1;
+                if first.as_ref().is_none_or(|f| name_cmp(&path, f).is_lt()) {
+                    first = Some(path);
+                }
+            }
+            _ => {}
         }
     }
-    let file = first.and_then(|path| {
-        let meta = std::fs::metadata(&path).ok()?;
-        Some(PhotoFile {
-            size: meta.len(),
-            mtime_ns: vuna_library::mtime_ns(&meta),
-            path,
-        })
-    });
-    (count, file)
+    videos.sort_by(|a, b| name_cmp(a, b));
+    (videos, photos, first)
+}
+
+/// `path` as a listing gives a photo, if it is there.
+pub fn photo_file(path: PathBuf) -> Option<PhotoFile> {
+    let meta = std::fs::metadata(&path).ok()?;
+    Some(PhotoFile {
+        size: meta.len(),
+        mtime_ns: vuna_library::mtime_ns(&meta),
+        path,
+    })
 }
 
 /// What each file of `files` is known to be, and which of them still have to be scanned
@@ -421,7 +432,8 @@ pub fn scan_files_with(
             if stopped {
                 break;
             }
-            if !allowed(&file.path) {
+            // A photo still in the cloud keeps no record, so it is read once it is here.
+            if !allowed(&file.path) || vuna_core::cloud::is_placeholder(&file.path) {
                 continue;
             }
             // An eject waits for this read to end.
@@ -583,6 +595,7 @@ impl Scanner {
 mod tests {
     use super::*;
     use crate::folder::MediaKinds;
+    use crate::folder::natural_cmp;
 
     fn touch(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
         let p = dir.join(name);

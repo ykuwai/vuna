@@ -20,6 +20,12 @@ const ASPECT_MAX: f32 = 8.0;
 
 /// Space between cards, both ways (what hangs under a card comes on top of it).
 pub const GAP: f32 = 6.0;
+/// The same on a page of nothing but videos with their titles, which stands like a video site's
+/// grid: room for the plate that comes up behind the card under the pointer (hoverplate.slint).
+pub const ROOMY_GAP: f32 = 16.0;
+/// What such a page gives each card on top of [`VIDEO_TEXT`], for its larger title. The interface
+/// tells its cards by it (`compact` in justifiedgrid.slint).
+const ROOMY_TEXT: f32 = 24.0;
 /// The height of the name under a photo while names are shown.
 pub const CAPTION: f32 = 24.0;
 /// The height of the title and details under a video's picture.
@@ -137,6 +143,8 @@ pub struct Layout {
     pub rows: Vec<Row>,
     /// Height of the whole section.
     pub height: f32,
+    /// Space between the cards, both ways.
+    gap: f32,
 }
 
 /// How far the shapes of cards may differ (relative) and still count as one shape.
@@ -156,11 +164,11 @@ fn common_aspect(items: &[Item]) -> Option<f32> {
 /// Cards of one shape in a grid: how many go in a row, and the height of every picture, a whole
 /// number of pixels, so the tiles are pixel-identical in every row. The count is the one that
 /// brings the height nearest the target; what is left of the width stays empty at the right.
-fn uniform_grid(aspect: f32, width: f32, target: f32) -> (usize, f32, f32) {
+fn uniform_grid(aspect: f32, width: f32, target: f32, gap: f32) -> (usize, f32, f32) {
     let mut best = (1usize, f32::MAX, 0.0f32, 0.0f32);
-    let max_cols = ((width + GAP) / (GAP + 1.0)).floor().max(1.0) as usize;
+    let max_cols = ((width + gap) / (gap + 1.0)).floor().max(1.0) as usize;
     for n in 1..=max_cols {
-        let tile_w = ((width - (n as f32 - 1.0) * GAP) / n as f32).floor();
+        let tile_w = ((width - (n as f32 - 1.0) * gap) / n as f32).floor();
         let h = (tile_w / aspect).floor();
         if h < 1.0 {
             break;
@@ -190,8 +198,15 @@ impl Layout {
 
     /// `new` with rows `scale` times as high as usual.
     pub fn scaled(items: &[Item], width: f32, scale: f32) -> Layout {
+        let roomy = items.iter().all(|i| i.video && i.below > 0.0);
+        let (gap, more) = if roomy {
+            (ROOMY_GAP, ROOMY_TEXT)
+        } else {
+            (GAP, 0.0)
+        };
         let mut layout = Layout {
             width,
+            gap,
             ..Layout::default()
         };
         if items.is_empty() || width < 1.0 {
@@ -206,7 +221,7 @@ impl Layout {
             // A distant size arriving must not switch the whole page between two layout
             // algorithms. Equal-shaped rows use the same pixel grid as a uniform folder.
             if shape != Some(items[at].aspect) {
-                grid = uniform_grid(items[at].aspect, width, target);
+                grid = uniform_grid(items[at].aspect, width, target, gap);
                 shape = Some(items[at].aspect);
             }
             let (cols, uniform_h, cell) = grid;
@@ -215,13 +230,14 @@ impl Layout {
             let (end, h, cell) = if same {
                 (end - at, uniform_h, Some(cell))
             } else {
-                let (end, h) = next_row(&items[at..], width, target);
+                let (end, h) = next_row(&items[at..], width, target, gap);
                 (end, h, None)
             };
             let below = items[at..at + end]
                 .iter()
                 .map(|i| i.below)
-                .fold(0.0, f32::max);
+                .fold(0.0, f32::max)
+                + more;
             layout.rows.push(Row {
                 items: at..at + end,
                 y,
@@ -229,10 +245,10 @@ impl Layout {
                 below,
                 cell,
             });
-            y += h + below + GAP;
+            y += h + below + gap;
             at += end;
         }
-        layout.height = (y - GAP).max(0.0);
+        layout.height = (y - gap).max(0.0);
         layout
     }
 
@@ -271,7 +287,7 @@ impl Layout {
                     below: row.below,
                     video: items[i].video,
                 });
-                x += w + GAP;
+                x += w + self.gap;
             }
         }
         out
@@ -287,7 +303,7 @@ impl Layout {
         };
         let x: f32 = items[row.items.start..i]
             .iter()
-            .map(|c| width(c) + GAP)
+            .map(|c| width(c) + self.gap)
             .sum();
         Some(Slot {
             index: i,
@@ -316,16 +332,16 @@ impl Layout {
 /// brings its height down to `target` or below, taking whichever of that card being in or out
 /// leaves the height nearer the target. What remains at the end of the list is a row at the
 /// target height, not stretched.
-fn next_row(items: &[Item], width: f32, target: f32) -> (usize, f32) {
+fn next_row(items: &[Item], width: f32, target: f32, gap: f32) -> (usize, f32) {
     let mut sum = 0.0;
     for (n, item) in items.iter().enumerate() {
         let a = item.aspect;
         sum += a;
         let count = (n + 1) as f32;
-        let h = (width - (count - 1.0) * GAP) / sum;
+        let h = (width - (count - 1.0) * gap) / sum;
         if h <= target {
             if n > 0 {
-                let before = (width - (count - 2.0) * GAP) / (sum - a);
+                let before = (width - (count - 2.0) * gap) / (sum - a);
                 if (before - target).abs() < (target - h).abs() {
                     return (n, before);
                 }
@@ -591,6 +607,25 @@ mod tests {
         let mixed = vec![Item::video(None), photos(&[1.5])[0], photos(&[1.5])[0]];
         let layout = Layout::new(&mixed, 900.0);
         assert_eq!(layout.rows[0].below, VIDEO_TEXT);
+    }
+
+    #[test]
+    fn a_page_of_nothing_but_named_videos_is_roomier() {
+        let videos = vec![Item::video(None); 9];
+        let layout = Layout::new(&videos, 1300.0);
+        let slots = layout.slots(&videos, 0..layout.rows.len());
+        assert_eq!(slots[1].x - slots[0].w, ROOMY_GAP);
+        assert_eq!(layout.rows[0].below, VIDEO_TEXT + ROOMY_TEXT);
+        assert_eq!(layout.rows[1].y, layout.rows[0].bottom() + ROOMY_GAP);
+        // One photo among them, or no names, and the cards stand close as ever.
+        let mut mixed = videos.clone();
+        mixed.push(Item::photo(300, 200, true));
+        let bare = vec![Item::video_with(None, false); 9];
+        for items in [mixed, bare] {
+            let layout = Layout::new(&items, 1300.0);
+            let slots = layout.slots(&items, 0..1);
+            assert!((slots[1].x - slots[0].w - GAP).abs() < 1e-3);
+        }
     }
 
     #[test]

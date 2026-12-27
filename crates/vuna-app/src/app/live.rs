@@ -100,23 +100,37 @@ impl App {
         };
         let search = (self.on_search_page() || self.suggestions_showing()) && seen.index_changed();
         let page_dir = self.live_page_dir();
-        let folder = page_dir
+        let real_dir = page_dir
             .as_deref()
-            .is_some_and(|d| seen.touches(&crate::folder::canonical(d)));
+            .map(|d| crate::watch::real_page(self.window, d));
+        let folder = real_dir.as_deref().is_some_and(|d| seen.touches(d));
         if !search && !folder {
             // Nothing on screen depends on it: Home and the other pages read it on next visit.
             self.live.seen = seen.generation;
             return;
         }
+        // Stopped by the user: it is read again when they ask for it.
+        if page_dir.is_some() && self.reading_stopped() {
+            self.live.seen = seen.generation;
+            return;
+        }
         let now = Instant::now();
-        if let Some(last) = self.live.last_refresh
-            && now.duration_since(last) < MIN_INTERVAL
+        // The page may still be on its first reading, which no live refresh started.
+        let last = self.live.last_refresh.max(self.page_shown_at);
+        let gap = if page_dir.is_some() {
+            self.live_refresh_gap(MIN_INTERVAL)
+        } else {
+            MIN_INTERVAL
+        };
+        if let Some(last) = last
+            && now.duration_since(last) < gap
         {
             if !self.live.later.running() {
                 let weak = self.ui.clone();
                 self.live.later.start(
                     slint::TimerMode::SingleShot,
-                    MIN_INTERVAL - now.duration_since(last),
+                    // Looked at again soon: a page still being read may be done by then.
+                    (gap - now.duration_since(last)).min(MIN_INTERVAL),
                     move || {
                         if let Some(ui) = weak.upgrade() {
                             ui.invoke_sync_tick();
@@ -129,7 +143,14 @@ impl App {
         self.live.seen = seen.generation;
         self.live.last_refresh = Some(now);
         if let Some(dir) = &page_dir {
-            crate::folder::media_tree::shared().forget_under(dir);
+            let scanner = crate::folder::media_tree::shared();
+            // The changes are told by the folder's real path.
+            match seen.paths() {
+                Some(paths) if real_dir.as_ref() == Some(dir) => {
+                    scanner.forget_changed(paths);
+                }
+                _ => scanner.forget_under(dir),
+            }
         }
         if self.on_search_page() || page_dir.is_some() {
             self.live_note_row();

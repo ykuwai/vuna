@@ -306,6 +306,9 @@ export component JustifiedGrid inherits Rectangle {
                 thumb-aspect: slot.w / slot.h;
                 // The layout gave the card room under its picture for the title, or did not.
                 show-text: slot.below > 0;
+                // A page of nothing but videos has more room under them, and between them (ROOMY_GAP
+                // and ROOMY_TEXT in photo/justified.rs).
+                compact: slot.below < 70px;
                 removable: false;
                 interactive: !slot.ghost;
                 alpha: self.item.dimmed && !self.hovered ? 0.45 : 1;

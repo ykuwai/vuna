@@ -5,6 +5,7 @@ import { Badge, BadgeSize, RoundIconButton, NavTouch } from "buttons.slint";
 import { TabStop, TabState } from "tabstop.slint";
 import { Theme, Ease, WindowResize, CardLayout } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
+import { HoverPlate } from "hoverplate.slint";
 import { VideoDrag } from "preview.slint";
 import { EditMenu } from "editmenu.slint";
 
@@ -53,6 +54,13 @@ export component PlaylistCard inherits Rectangle {
     property <bool> dragging;
     property <bool> dropped;
 
+    plate := HoverPlate {
+        on: root.hovered && root.interactive && !root.lifted && !root.dragging;
+        picture: root.tile.thumb;
+        has-picture: root.tile.has-thumb;
+        box-width: root.width;
+        box-height: content.preferred-height;
+    }
     ta := NavTouch {
         enabled: root.interactive;
         swallow: root.dragging || root.dropped;
@@ -90,8 +98,9 @@ export component PlaylistCard inherits Rectangle {
         }
     }
 
-    VerticalLayout {
+    content := VerticalLayout {
         spacing: Theme.gap-l;
+        alignment: start;
         Rectangle {
             height: root.cover-height + 16px;
             // Up to two sheets behind the cover, showing the playlist's 2nd and 3rd videos,
@@ -181,14 +190,14 @@ export component PlaylistCard inherits Rectangle {
                 Text {
                     text: root.tile.name;
                     color: Theme.text;
-                    font-size: Theme.font-body;
-                    font-weight: 600;
+                    font-size: Theme.font-section;
+                    font-weight: Theme.weight-medium;
                     overflow: elide;
                 }
                 Text {
                     text: root.detail != "" ? root.detail : root.tile.count == "" ? @tr("No videos yet") : @tr("View full playlist");
-                    color: ta.has-hover && !root.on-cover ? Theme.text : Theme.text-muted;
-                    font-size: Theme.font-small;
+                    color: ta.has-hover && !root.on-cover ? Theme.text : plate.on ? plate.ink : Theme.text-muted;
+                    font-size: Theme.font-body;
                     overflow: elide;
                 }
             }
