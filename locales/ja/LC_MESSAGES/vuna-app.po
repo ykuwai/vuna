@@ -8911,3 +8911,7 @@ msgstr "vuna {} が出ています。"
 msgctxt "UpdateStatus"
 msgid "vuna {} is ready to go in."
 msgstr "vuna {} の準備ができました。"
+
+msgctxt "Strings"
+msgid "vuna is installed. Next time, open it from the Start menu."
+msgstr "vuna をインストールしました。次からはスタートメニューから開けます。"
