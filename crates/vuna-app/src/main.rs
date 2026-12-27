@@ -94,6 +94,7 @@ mod tabghost;
 mod tags_page_tests;
 mod thumbs;
 mod tilenav;
+mod tint;
 mod upnext;
 mod view;
 mod viewer;

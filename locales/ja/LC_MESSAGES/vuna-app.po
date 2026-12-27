@@ -773,6 +773,10 @@ msgid "Folder suggestions"
 msgstr "フォルダの候補"
 
 msgctxt "RecentCard"
+msgid "More actions"
+msgstr "その他の操作"
+
+msgctxt "RecentCard"
 msgid "Unmute"
 msgstr "ミュート解除"
 

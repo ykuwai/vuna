@@ -149,6 +149,9 @@ export global Theme {
     out property <color> chip-selected-text: root.dark ? #0f0f0f : #ffffff;
     out property <color> toggle-off: root.dark ? #ffffff2e : #00000029;
 
+    // The hover plate behind a card, of its picture's own colour (hoverplate.slint).
+    out property <float> plate-alpha: root.dark ? 0.17 : 0.13;
+
     // ---- page: shadows ----
     out property <color> shadow: root.dark ? #00000099 : #00000033;        // dialogs, menus
     out property <color> shadow-soft: root.dark ? #00000080 : #0000002e;   // tooltips
@@ -189,6 +192,8 @@ export global Theme {
     // How strong the ambient glow in the letterbox bars is (a glow on black, so it looks the
     // same in both themes; light gets a little less, its window around the picture is bright).
     out property <float> ambient-opacity: root.dark ? 0.75 : 0.6;
+    // The same glow on the page behind the play page's player.
+    out property <float> page-glow: 0.42;
     out property <color> over-fg: #ffffff;                 // icons and labels on a picture
     out property <color> over-text: #f2f2f3;               // menus and notes over video
     out property <color> over-text-muted: #a1a1a6;
@@ -287,6 +292,8 @@ export global Theme {
     out property <duration> hide: 100ms;
     out property <duration> hover: 200ms;
     out property <duration> quick: 120ms;
+    // The hover plate growing in behind a card.
+    out property <duration> plate: 300ms;
     // Tabs growing in, closing, and sliding into the gap (Chrome's tab strip takes 200ms).
     // Rust reads it to drop a closed tab's row once it has shrunk away.
     out property <duration> tab-motion: 200ms;
@@ -294,7 +301,7 @@ export global Theme {
     out property <duration> fade: 160ms;
     // How long the pointer rests on a card before its preview starts, and on a small row before
     // its highlights start.
-    out property <duration> preview-delay: 600ms;
+    out property <duration> preview-delay: 250ms;
     out property <duration> highlight-delay: 350ms;
     // How long the pointer rests on a button before its tip, and on a tab before its card.
     out property <duration> hover-card-delay: 500ms;
@@ -309,9 +316,10 @@ export global Theme {
 // stays empty at the right edge.
 export global CardLayout {
     out property <length> gap: 16px;
-    // Narrowest and widest a card gets while there is room for more than one column.
-    out property <length> min-width: 280px;
-    out property <length> max-width: 360px;
+    // Narrowest and widest a card gets while there is room for more than one column (YouTube
+    // shows three of about 420px beside an open sidebar in a window of 1570px).
+    out property <length> min-width: 320px;
+    out property <length> max-width: 440px;
     out property <length> extra-gap: 24px;
 
     // As many columns as fit with every card at least `min-width` wide.
