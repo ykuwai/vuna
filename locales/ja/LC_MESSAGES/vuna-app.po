@@ -4904,6 +4904,18 @@ msgid "vuna is free software, licensed under the GNU General Public License, ver
 msgstr "vuna はフリーソフトウェアです。GNU General Public License バージョン3以降（GPL-3.0-or-later）の下で配布されます。"
 
 msgctxt "AboutSheet"
+msgid "The source code of vuna is open, under the GNU General Public License, version 3 or later, at github.com/ykuwai/vuna."
+msgstr "vuna のソースコードは github.com/ykuwai/vuna で、GNU General Public License バージョン3以降の下で公開しています。"
+
+msgctxt "AboutSheet"
+msgid "Privacy policy"
+msgstr "プライバシーポリシー"
+
+msgctxt "AboutSheet"
+msgid "Licenses"
+msgstr "ライセンス一覧"
+
+msgctxt "AboutSheet"
 msgid "Built with"
 msgstr "使っているもの"
 

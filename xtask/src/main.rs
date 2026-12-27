@@ -17,6 +17,7 @@ mod icons;
 mod libmpv;
 mod licensing;
 mod msix;
+mod notices;
 #[path = "testdata/photo_dupes.rs"]
 mod photo_dupes;
 #[path = "testdata/photo_folders.rs"]
@@ -72,6 +73,7 @@ Tasks:
                            (vuna, plus libmpv-2.dll on Windows); dist/ is emptied first.
                            macOS --app-store: vuna.app runs in the App Sandbox (the Mac App
                            Store's), signed ad hoc with its entitlements; no zip or disk image
+                           (scripts/mac-store-pkg.sh then makes the package to upload)
   deb <vuna.AppImage>      Linux: wrap a packed AppImage in vuna-linux-Setup.deb beside it, which
                            Ubuntu and Debian install with a double-click (needs dpkg-deb)
   msix <folder>            Windows: the Microsoft Store's package around a release's files (vuna.exe

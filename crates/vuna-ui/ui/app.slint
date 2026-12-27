@@ -303,6 +303,11 @@ export component AppWindow inherits Window {
     in-out property <bool> shortcuts-open;
     in-out property <bool> about-open;
     in property <string> app-version;
+    // About vuna: see about.slint.
+    in property <bool> from-store;
+    in property <bool> has-licenses;
+    callback open-privacy;
+    callback open-licenses;
     /// Linux uses narrower caption cells with smaller glyphs; Windows and macOS the wide ones.
     in property <bool> narrow-caption;
     /// macOS: the OS draws the window buttons and the resizing; the bar leaves room for them.
@@ -2013,6 +2018,14 @@ export component AppWindow inherits Window {
     AboutSheet {
         open: root.about-open;
         version: root.app-version;
+        from-store: root.from-store;
+        has-licenses: root.has-licenses;
+        open-privacy => {
+            root.open-privacy();
+        }
+        open-licenses => {
+            root.open-licenses();
+        }
         close => {
             root.about-open = false;
             keys.focus();
