@@ -3,9 +3,12 @@
 Drafts for App Store Connect ([app-store.md](app-store.md)). Other companies' names stay out of the
 name, the subtitle and the keywords (guidelines 2.3.7 and 5.2.1).
 
+The name "vuna" alone was taken in the App Store. Only the store shows the longer one: the app itself is
+called vuna.
+
 | Field | Limit | English | Japanese |
 | --- | --- | --- | --- |
-| Name | 30 | vuna | vuna |
+| Name | 30 | vuna - Video Player | vuna - 動画プレーヤー |
 | Subtitle | 30 | Play, browse and edit videos | 動画と写真を見て、探して、編集 |
 | Category | | Photo & Video, then Entertainment | the same |
 | Price | | Free | Free |
