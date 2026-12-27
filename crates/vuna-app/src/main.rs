@@ -51,6 +51,7 @@ mod music;
 #[cfg(test)]
 mod music_list_tests;
 mod photo;
+mod pinch;
 mod pip;
 #[cfg(test)]
 mod play_edit_tests;

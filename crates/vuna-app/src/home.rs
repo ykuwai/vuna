@@ -1601,9 +1601,14 @@ fn suggested_folders() -> Vec<(PathBuf, String)> {
     let home = dirs.home_dir().to_path_buf();
     let sandboxed = vuna_core::sandbox::sandboxed();
     let mut out: Vec<(PathBuf, String)> = Vec::new();
-    for dir in [dirs.download_dir(), dirs.desktop_dir(), dirs.video_dir()]
-        .into_iter()
-        .flatten()
+    for dir in [
+        dirs.video_dir(),
+        dirs.picture_dir(),
+        dirs.download_dir(),
+        dirs.desktop_dir(),
+    ]
+    .into_iter()
+    .flatten()
     {
         // XDG falls back to the home folder when a folder isn't set up.
         if *dir == home || !dir.is_dir() {
