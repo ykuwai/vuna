@@ -18,6 +18,21 @@ export function noiseTexture() {
   return noise;
 }
 
+// The demo pictures, one layer each, shared by the scenes that show them.
+let photos;
+export async function photoLayers(base, lite) {
+  photos ??= (async () => {
+    const w = lite ? 800 : 1600, h = (w * 9) / 16, n = 16, data = new Uint8Array(w * h * 4 * n), c = document.createElement("canvas"); c.width = w; c.height = h;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    const all = Array.from({ length: n }, (_, i) => { const im = new Image(); im.src = `${base}img/photos/${i}.webp`; return im.decode().then(() => im); });
+    for (let i = 0; i < n; i++) { g.drawImage(await all[i], 0, 0, w, h); data.set(g.getImageData(0, 0, w, h).data, i * w * h * 4); await new Promise((r) => setTimeout(r)); }
+    return { data, w, h, n };
+  })();
+  const { data, w, h, n } = await photos, t = new THREE.DataArrayTexture(data, w, h, n);
+  t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;
+  return t;
+}
+
 export class Stage {
   constructor(canvas, { lite, see = false, bloom = 0.5 }) {
     this.canvas = canvas; this.lite = lite; this.quality = 1; this.pointer = { x: 0, y: 0, vx: 0, vy: 0, in: 0 };
@@ -38,13 +53,15 @@ export class Stage {
   }
   resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight; if (!w || !h) return false;
-    const k = Math.min(devicePixelRatio || 1, this.lite ? 1.5 : 1.75) * this.quality;
+    const k = Math.min(devicePixelRatio || 1, this.lite ? 3 : 2) * this.quality; // as fine as the screen itself
     this.w = w; this.h = h; this.aspect = w / h; this.W = Math.max(2, Math.round(w * k)); this.H = Math.max(2, Math.round(h * k));
     this.renderer.setSize(this.W, this.H, false);
-    this.target("main", this.W, this.H, { depthBuffer: true, samples: this.lite ? 2 : 4 });
+    this.target("main", this.W, this.H, { depthBuffer: true, samples: this.lite && k > 2 ? 2 : 4 });
     for (const [n, d] of [["b1", 4], ["b1b", 4], ["b2", 14], ["b2b", 14]]) this.target(n, this.W / d, this.H / d);
     return true;
   }
+  // Out of sight: gives its picture memory back. It is made again with the next picture.
+  rest() { for (const t of Object.values(this.targets)) t.dispose(); this.fresh = true; }
   blur(src, tmp) {
     const u = this.mBlur.uniforms;
     u.t.value = src.texture; u.uDir.value.set(1 / src.width, 0); this.run(this.mBlur, tmp);

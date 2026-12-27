@@ -7,48 +7,63 @@ vec4 nz(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); ret
 float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 `;
 
-// The sky lives in one map: azimuth across (160 degrees, mirrored beyond), elevation up.
-// Everything that shows or mirrors the sky reads it by direction.
+// The sky by direction, for everything that is lit by it or mirrors it: azimuth across, all the
+// way round, elevation up. What the viewer sees directly is drawn apart, sharper, by VIEW.
 export const SKY_AT = `
 uniform sampler2D uSky;
-vec3 skyAt(vec3 d, float lod){ float az = atan(d.x, -d.z), el = asin(clamp(abs(d.y), 0., 1.)); return texture2D(uSky, vec2(az / 2.7925 + .5, pow(el / 1.5708, .6)), lod).rgb; }
+vec3 skyAt(vec3 d, float lod){ float az = atan(d.x, -d.z), el = asin(clamp(abs(d.y), 0., 1.)); return textureLod(uSky, vec2(az / 6.28319 + .5, pow(el / 1.5708, .6)), max(lod - 1.2, 0.)).rgb; }
 `;
 
-// ---- the sky map: curtains of light, marched through their height
-export const SKY = `precision highp float; varying vec2 v; uniform float uTime, uSurge, uSteps, uPush, uFresh; uniform vec3 uPtr; ${NOISE}
+// ---- the aurora. FIELD is its plan, seen from above: where the curtains stand and how bright
+// their rays are. The plan is denser near the viewer. The sky then only has to look it up, many
+// times on the way through the height of the curtains.
+const WARP = `const float M = 3.33; vec2 warp(vec2 p){ return p / (1. + .3 * length(p)) / M * .5 + .5; } vec2 unwarp(vec2 u){ vec2 m = (u * 2. - 1.) * M; return m / max(1. - .3 * length(m), .04); }`;
+export const FIELD = `precision highp float; varying vec2 v; uniform sampler2D uNoise; uniform float uTime, uPush; uniform vec3 uPtr; ${WARP}
+// Texture units blend in coarse steps, which would show as terraces in the light: blend here instead.
+vec4 ns(vec2 p){ ivec2 i = ivec2(floor(p)); vec2 f = fract(p); f = f * f * f * (f * (f * 6. - 15.) + 10.);
+  return mix(mix(texelFetch(uNoise, i & 255, 0), texelFetch(uNoise, (i + ivec2(1, 0)) & 255, 0), f.x), mix(texelFetch(uNoise, (i + ivec2(0, 1)) & 255, 0), texelFetch(uNoise, (i + 1) & 255, 0), f.x), f.y); }
 void main(){
-  float az = (v.x - .5) * 2.7925, el = pow(v.y, 1.6667) * 1.5708;
-  vec3 d = vec3(sin(az) * cos(el), sin(el), -cos(az) * cos(el));
-  vec3 col = mix(vec3(.010, .034, .046), vec3(.0022, .0055, .014), smoothstep(0., .5, d.y));
-  float t = uTime, j = hash(gl_FragCoord.xy + fract(t) * 61.); vec3 sum = vec3(0.);
-  vec2 dir = d.xz / (d.y + .16);
-  vec2 ptr = uPtr.xz / (max(uPtr.y, .02) + .16);
-  for (float i = 0.; i < 64.; i++) {
-    if (i >= uSteps) break;
-    float k = (i + j) / uSteps, h = 1. + 2.1 * k; vec2 p = dir * h;
-    // The curtains lean towards the pointer and part around it.
-    vec2 q = p - ptr * 1.5; float near = exp(-dot(q, q) * .5) * uPush; p -= q * near * .85;
-    vec2 w = p * .30 + vec2(t * .010, -t * .006); vec4 a = nz(w * 1.7 + t * .012), b = nz(w * 4.1 - t * .02);
-    vec2 s = w + (a.xy - .5) * 1.15 + (b.xy - .5) * .30;
-    float n = nz(s * 1.35 + 11.).x, m = nz(s * 1.0 + 41.).y;
-    float sheet = pow(1. - abs(2. * n - 1.), 20.) + .5 * pow(1. - abs(2. * m - 1.), 26.);
-    float rays = .10 + 2.1 * nz(p * 5.5 + vec2(t * .16, t * .05)).x * nz(p * 14. - vec2(t * .22, 0.)).y;
-    float fall = smoothstep(0., .035, k) * exp(-k * 4.4);
-    vec3 c = mix(vec3(.10, 1., .42), vec3(.08, .62, .80), smoothstep(.05, .42, k)); c = mix(c, vec3(.62, .22, .95), smoothstep(.30, .85, k)); c += vec3(.55, .02, .30) * smoothstep(.06, 0., k);
-    sum += c * sheet * rays * fall * (1. + near * 1.6);
-  }
-  sum *= 13. / uSteps * (.85 + .3 * nz(vec2(t * .15, 3.)).x + uSurge * 1.5);
-  sum *= smoothstep(.015, .20, d.y) * smoothstep(1.45, .8, el);
-  sum *= mix(.40, 1., smoothstep(-.75, .25, az));
-  col += sum + vec3(.015, .10, .06) * exp(-d.y * 7.) * (.6 + uSurge);
-  gl_FragColor = vec4(col, uFresh); // laid over the last ones, which smooths the grain
+  vec2 p = unwarp(v); float t = uTime;
+  // The curtains lean towards the pointer and part around it.
+  vec2 ptr = uPtr.xz / (max(uPtr.y, .02) + .16), q = p - ptr * 1.5; float near = exp(-dot(q, q) * .5) * uPush; p -= q * near * .85;
+  vec2 w = p * .30 + vec2(t * .010, -t * .006); vec4 a = ns(w * 1.7 + t * .012), b = ns(w * 4.1 - t * .02);
+  vec2 s = w + (a.xy - .5) * 1.15 + (b.xy - .5) * .30;
+  float n = ns(s * 1.35 + 11.).x, m = ns(s + 41.).y, sheet = 1.15 * pow(1. - abs(2. * n - 1.), 30.) + .55 * pow(1. - abs(2. * m - 1.), 38.);
+  float broad = ns(p * 3.1 + vec2(t * .10, t * .04)).z, fine = ns(p * 7.5 + vec2(t * .16, t * .05)).x * .6 + ns(p * 17. - vec2(t * .22, 0.)).y * .4;
+  float rays = .10 + 4.6 * broad * broad * smoothstep(.22, .85, fine);
+  gl_FragColor = vec4(sheet * rays * (1. + near * 1.6), 0., 0., 1.);
 }`;
+const AURORA = `uniform sampler2D uField, uNoise; uniform float uTime, uSurge, uSteps, uTexel; ${WARP}
+vec3 aurora(vec3 d, float j){
+  vec3 col = mix(vec3(.010, .034, .046), vec3(.0022, .0055, .014), smoothstep(0., .5, d.y)), sum = vec3(0.); if (d.y < 0.) d.y = 0.;
+  vec2 dir = d.xz / (d.y + .16); float r = length(dir);
+  if (d.y > .014) for (float i = 0.; i < 96.; i++) {
+    if (i >= uSteps) break;
+    // Closer steps at the bright lower edge.
+    float u = (i + j) / uSteps, k = u * u, w = 2. * u / uSteps, h = 1. + 2.1 * k, l = 1. + .3 * r * h;
+    float e = textureLod(uField, warp(dir * h), log2(max(1., r * 2.1 * w / (l * l) / uTexel * .6))).r;
+    vec3 c = mix(vec3(.10, 1., .42), vec3(.08, .62, .80), smoothstep(.05, .42, k)); c = mix(c, vec3(.62, .22, .95), smoothstep(.30, .85, k)); c += vec3(.55, .02, .30) * smoothstep(.06, 0., k);
+    sum += c * e * smoothstep(0., .05, k) * exp(-k * 4.4) * w;
+  }
+  sum *= 13. / (1. + 9. * max(sum.g, sum.b)); // bright parts keep their colour
+  float az = atan(d.x, -d.z) + 1.15;
+  sum *= (1. + .12 * sin(uTime * .5) + uSurge * 1.5) * smoothstep(.015, .20, d.y) * smoothstep(1., .72, d.y) * (1. - .55 * exp(-az * az * 4.));
+  return col + sum + vec3(.015, .10, .06) * exp(-d.y * 7.) * (.6 + uSurge);
+}
+// Even, unlike plain noise: a small blur takes it out again.
+float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
+`;
+export const SKY = `precision highp float; varying vec2 v; uniform float uFresh; ${AURORA}
+void main(){ float az = (v.x - .5) * 6.28319, el = pow(v.y, 1.6667) * 1.5708; gl_FragColor = vec4(aurora(vec3(sin(az) * cos(el), sin(el), -cos(az) * cos(el)), ign(gl_FragCoord.xy + 5.588 * mod(floor(uTime * 60.), 64.))), uFresh); }`;
+export const VIEW = `precision highp float; varying vec2 v; uniform mat4 uUnproject; uniform vec3 uEye; ${AURORA}
+void main(){ vec4 h = uUnproject * vec4(v * 2. - 1., 1., 1.); vec3 d = normalize(h.xyz / h.w - uEye); if (d.y < -.03) discard; gl_FragColor = vec4(aurora(d, ign(gl_FragCoord.xy)), 1.); }`;
 
-export const BACKDROP = `precision highp float; varying vec2 v; uniform mat4 uUnproject; uniform vec3 uEye; uniform float uTime; ${NOISE} ${SKY_AT}
+export const BACKDROP = `precision highp float; varying vec2 v; uniform mat4 uUnproject; uniform vec3 uEye; uniform sampler2D uView; uniform vec2 uPx; uniform float uTime; ${NOISE}
 void main(){
   vec4 h = uUnproject * vec4(v * 2. - 1., 1., 1.); vec3 d = normalize(h.xyz / h.w - uEye);
   if (d.y < -.01) discard;
-  vec3 c = skyAt(d, 0.);
+  // The grain of VIEW repeats about every three pixels: nine soft taps level it.
+  vec3 c = vec3(0.); for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) c += texture2D(uView, v + vec2(i, j) * uPx).rgb * (i == 0 ? 1.1 : .95) * (j == 0 ? 1.1 : .95) / 9.;
   // Stars, and the pale band of the Milky Way behind them.
   vec2 g = vec2(atan(d.x, -d.z), asin(d.y)); float band = exp(-pow((g.y - .62 - g.x * .55) * 3.2, 2.));
   c += vec3(.10, .13, .20) * band * .16 * (.3 + nz(g * 9.).x * nz(g * 23. + 4.).y * 2.2);
@@ -74,8 +89,10 @@ export const LAND_F = `precision highp float; varying vec3 vW, vN; uniform float
 void main(){
   vec3 W = vW, N = normalize(vN), V; world(W, N, V);
   vec4 a = nz(W.xz * .35), b = nz(W.zy * .55) * abs(N.x) + nz(W.xy * .55 + 9.) * abs(N.z) + .5 * (1. - abs(N.x) - abs(N.z)), e = nz(W.xz * 1.7 + W.y);
-  N = normalize(N + vec3(a.x + b.x * .8 + e.x * .5 - 1.15, 0., a.y + b.y * .8 + e.y * .5 - 1.15) * .85);
-  float snow = smoothstep(.54, .72, N.y + (a.z - .5) * .5 + W.y * .006 - .12) * smoothstep(7., 20., W.y + a.w * 10.);
+  // Close to the viewer the rock has grain and cracks of its own.
+  float close = exp(-distance(W, uEye) * .011); vec4 u1 = nz(W.xz * 4.3 + W.y * 3.1), u2 = nz(W.zx * 11. + W.y * 7.); vec2 grit = ((u1.xy - .5) * .9 + (u2.xy - .5) * .7) * close;
+  N = normalize(N + vec3(a.x + b.x * .8 + e.x * .5 - 1.15, 0., a.y + b.y * .8 + e.y * .5 - 1.15) * .85 + vec3(grit.x, 0., grit.y));
+  float snow = smoothstep(.56, .68, N.y + (a.z - .5) * .4 + (u1.z - .5) * .25 * close + W.y * .006 - .12) * smoothstep(7., 20., W.y + a.w * 10.);
   vec3 alb = mix(vec3(.030, .036, .042), vec3(.62, .70, .80), snow);
   vec3 moon = normalize(vec3(-.65, .55, .35)), sky = skyAt(normalize(N + vec3(0., .7, 0.)), 6.);
   vec3 c = alb * (vec3(.34, .44, .62) * max(dot(N, moon), 0.) * .46 + sky * 1.05 + vec3(.004, .008, .012));
@@ -156,7 +173,7 @@ void main(){
   if (uMirror > .5) back = skyAt(refract(-V, N, .7), 2.);
   else { vec2 s = gl_FragCoord.xy / uRes, o = -vec2(dot(N, uRight) * uRes.y / uRes.x, dot(N, uUp)) * (.10 + .22 * pow(1. - nv, 1.5)) + vein * .004; float l = 1.2 + 2.2 * (1. - nv);
     back = vec3(texture2D(uBack, s + o * .92, l).r, texture2D(uBack, s + o, l).g, texture2D(uBack, s + o * 1.09, l).b); }
-  vec3 c = back * tint * mix(1.25, 1.15, side) + body * (.42 + .5 * max(dot(N, normalize(vec3(-.5, .65, .6))), 0.) + .22 * N.y);
+  vec3 c = back * tint * mix(1.25, 1.15, side) + body * (.30 + .5 * max(dot(N, normalize(vec3(-.5, .65, .6))), 0.) + .22 * N.y);
   // Light gathers towards the rim, as it does in thick glass.
   c += tint * vec3(.45, .75, .5) * (pow(1. - nv, 2.4) * .85 + exp(-pow((nv - .50) * 6., 2.)) * .10); c *= 1. - .45 * exp(-pow((nv - .30) * 9., 2.));
   c = mix(c, vec3(.70, 1., .80), line * .7); c += tint * vein * .045;
