@@ -141,6 +141,10 @@ impl Index {
         if let Some(s) = self.paths.get(path) {
             return Some(s);
         }
+        // No folder is looked up on disk for an index that holds nothing.
+        if self.paths.is_empty() {
+            return None;
+        }
         let dir = path.parent()?;
         let canonical = real
             .entry(dir.to_path_buf())
@@ -751,6 +755,7 @@ fn candidates(lib: &Library, cancel: &AtomicBool, photos: bool) -> (Vec<PathBuf>
     let mut add = |p: PathBuf, out: &mut Vec<PathBuf>| {
         if allowed(&p)
             && (is_video_file(&p) || (photos && crate::folder::is_photo_file(&p)))
+            && !vuna_core::cloud::is_placeholder(&p)
             && seen.insert(p.clone())
         {
             out.push(p);

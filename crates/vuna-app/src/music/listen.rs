@@ -161,7 +161,7 @@ fn may_listen(row: &AudioEntry, allowed: &impl Fn(&Path) -> bool) -> bool {
     if crate::volumes::is_released(&row.path) || !allowed(&row.path) {
         return false;
     }
-    if crate::cloud::is_placeholder(&row.path) {
+    if vuna_core::cloud::is_placeholder(&row.path) {
         return false;
     }
     std::fs::metadata(&row.path)

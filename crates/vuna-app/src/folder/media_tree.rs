@@ -5,7 +5,7 @@
 //! shows the folder: nothing is hidden on a guess. Everything here blocks on the disk, so it
 //! runs on worker threads only.
 
-use super::{MediaKind, MediaKinds, file_name, is_media_file, subfolders};
+use super::{MediaKind, MediaKinds, file_name, is_media_file, subfolders, subfolders_by_name};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -32,6 +32,9 @@ const CACHE_TTL: Duration = Duration::from_secs(20);
 
 /// The longest chain followed into one entry.
 const MAX_CHAIN: usize = 32;
+
+/// The clock is looked at after this many entries of one folder.
+const ENTRIES_PER_LOOK: usize = 32;
 
 /// How many entries a folder usually has, for judging how long reading one takes.
 const USUAL_FOLDER: usize = 256;
@@ -173,6 +176,8 @@ pub struct Chain {
     pub names: Vec<String>,
     /// How many folders `deepest` has to show.
     pub folders: usize,
+    /// The folder was looked into. Otherwise time ran out before it: only its name is known.
+    pub known: bool,
 }
 
 impl Chain {
@@ -183,6 +188,18 @@ impl Chain {
             deepest: dir.to_path_buf(),
             names: vec![file_name(dir)],
             folders: subfolders(dir).len(),
+            known: true,
+        }
+    }
+
+    /// `dir` by its name alone. Nothing is read.
+    pub fn unread(dir: &Path) -> Chain {
+        Chain {
+            head: dir.to_path_buf(),
+            deepest: dir.to_path_buf(),
+            names: vec![file_name(dir)],
+            folders: 0,
+            known: false,
         }
     }
 
@@ -209,7 +226,7 @@ pub struct TreeNode {
 impl TreeNode {
     fn of(chain: Chain) -> TreeNode {
         TreeNode {
-            has_children: chain.folders > 0,
+            has_children: chain.folders > 0 || !chain.known,
             head: chain.head,
             path: chain.deepest,
             names: chain.names,
@@ -238,7 +255,7 @@ pub type TreeChildren = HashMap<PathBuf, Vec<TreeNode>>;
 
 /// The subfolders of `dir` as they are before anything is known: all of them, with a chevron.
 pub fn raw_nodes(dir: &Path) -> Vec<TreeNode> {
-    subfolders(dir)
+    subfolders_by_name(dir)
         .into_iter()
         .map(|p| TreeNode::unknown(p, true, true))
         .collect()
@@ -248,9 +265,13 @@ pub fn raw_nodes(dir: &Path) -> Vec<TreeNode> {
 /// are compacted; without it every folder is a row of its own, as it always was.
 pub fn tree_nodes(dir: &Path, tidy: bool, kinds: MediaKinds, deadline: Instant) -> Vec<TreeNode> {
     let scanner = shared();
-    subfolders(dir)
+    subfolders_by_name(dir)
         .into_iter()
         .map(|p| {
+            // Out of time: the rest is listed as it is, without being looked into.
+            if Instant::now() >= deadline {
+                return TreeNode::unknown(p, true, true);
+            }
             if !tidy {
                 let has_children = !subfolders(&p).is_empty();
                 return TreeNode::unknown(p, has_children, true);
@@ -265,17 +286,93 @@ pub fn tree_nodes(dir: &Path, tidy: bool, kinds: MediaKinds, deadline: Instant) 
 }
 
 /// The entries of a folder page: `dir`'s subfolders, in name order. With `tidy`, without the
-/// ones that hold no media, and chains compacted.
+/// ones that hold no media, and chains compacted. The folders not reached by `deadline` are
+/// listed by name (`Chain::known` is false).
 pub fn page_entries(dir: &Path, tidy: bool, kinds: MediaKinds, deadline: Instant) -> Vec<Chain> {
+    page_entries_with(dir, tidy, kinds, deadline, |chain| chain)
+}
+
+/// [`page_entries`], with `make` applied to each entry. Several folders are looked into at once:
+/// on a slow or distant disk nearly all of the time is spent waiting for it.
+pub fn page_entries_with<T: Send>(
+    dir: &Path,
+    tidy: bool,
+    kinds: MediaKinds,
+    deadline: Instant,
+    make: impl Fn(Chain) -> T + Sync,
+) -> Vec<T> {
+    let dirs = subfolders_by_name(dir);
+    let workers = if crate::volumes::is_removable_path(dir) {
+        1
+    } else {
+        crate::budget::workers_here(READERS)
+    };
+    in_parallel(&dirs, workers, |p| {
+        page_entry(p, tidy, kinds, deadline).map(&make)
+    })
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The page's entry for the subfolder `dir`: `None` for one that is not shown.
+pub fn page_entry(dir: &Path, tidy: bool, kinds: MediaKinds, deadline: Instant) -> Option<Chain> {
+    if Instant::now() >= deadline {
+        return Some(Chain::unread(dir));
+    }
     if !tidy {
-        return subfolders(dir).iter().map(|p| Chain::plain(p)).collect();
+        return std::fs::read_dir(dir).is_ok().then(|| Chain::plain(dir));
     }
     let scanner = shared();
     scanner
-        .visible_subfolders(dir, kinds, deadline)
-        .iter()
-        .map(|p| scanner.chain(p, kinds, deadline))
-        .collect()
+        .worth_showing(dir, kinds, deadline)
+        .then(|| scanner.chain(dir, kinds, deadline))
+}
+
+/// Folders of one page looked into at once.
+const READERS: usize = 4;
+
+/// `f` of every item, in the order of the items, worked out by up to `workers` threads.
+fn in_parallel<I: Sync, T: Send>(
+    items: &[I],
+    workers: usize,
+    f: impl Fn(&I) -> T + Sync,
+) -> Vec<T> {
+    let workers = workers.min(items.len());
+    if workers < 2 {
+        return items.iter().map(f).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done: Vec<(usize, T)> = Vec::new();
+        loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let Some(item) = items.get(at) else {
+                return done;
+            };
+            done.push((at, f(item)));
+        }
+    };
+    let mut all: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let others: Vec<_> = (1..workers)
+            .filter_map(|_| {
+                std::thread::Builder::new()
+                    .name("vuna-page-folders".into())
+                    .spawn_scoped(scope, work)
+                    .ok()
+            })
+            .collect();
+        let mut all = work();
+        for t in others {
+            match t.join() {
+                Ok(done) => all.extend(done),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        all
+    });
+    all.sort_by_key(|(at, _)| *at);
+    all.into_iter().map(|(_, value)| value).collect()
 }
 
 impl Scanner {
@@ -307,6 +404,20 @@ impl Scanner {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|d, _| !d.starts_with(dir));
+    }
+
+    /// Forgets the answers that a change at `paths` makes out of date: those of the folders that
+    /// hold one of them, and of what lies below them. The rest of a big tree stays known.
+    pub fn forget_changed(&self, paths: &[PathBuf]) {
+        let keep = |d: &PathBuf| !paths.iter().any(|p| p.starts_with(d) || d.starts_with(p));
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|d, _| keep(d));
+        self.totals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|d, _| keep(d));
     }
 
     /// The totals of `dir` if a fresh answer is kept (no disk is touched but the folder's own
@@ -560,7 +671,9 @@ impl Scanner {
             };
             for entry in entries.filter_map(|e| e.ok()) {
                 read += 1;
-                if read > self.limits.entries {
+                // A folder on a slow disk can take longer than all of the time by itself.
+                let late = read.is_multiple_of(ENTRIES_PER_LOOK) && Instant::now() >= deadline;
+                if read > self.limits.entries || late {
                     return Seen {
                         answer: Media::Unknown,
                         complete: false,
@@ -635,13 +748,18 @@ impl Scanner {
         kinds: MediaKinds,
         deadline: Instant,
     ) -> Vec<PathBuf> {
-        subfolders(dir)
+        subfolders_by_name(dir)
             .into_iter()
-            .filter(|p| !is_system_folder(&file_name(p)))
-            // A folder with nothing in it yet (one just made) is shown too: it is where the
-            // next files are going.
-            .filter(|p| self.media_below(p, kinds, deadline).shown() || is_empty_dir(p))
+            .filter(|p| self.worth_showing(p, kinds, deadline))
             .collect()
+    }
+
+    /// Whether `dir` holds media as far as is known. A folder with nothing in it yet (one just
+    /// made) is shown too: it is where the next files are going.
+    pub fn worth_showing(&self, dir: &Path, kinds: MediaKinds, deadline: Instant) -> bool {
+        Instant::now() >= deadline
+            || self.media_below(dir, kinds, deadline).shown()
+            || is_empty_dir(dir)
     }
 
     /// How many of `dir`'s subfolders a page showing only `kinds` leaves out although they hold
@@ -651,9 +769,9 @@ impl Scanner {
         if kinds == MediaKinds::EVERYTHING || kinds.is_empty() {
             return 0;
         }
-        subfolders(dir)
+        subfolders_by_name(dir)
             .into_iter()
-            .filter(|p| !is_system_folder(&file_name(p)))
+            .take_while(|_| Instant::now() < deadline)
             .filter(|p| {
                 self.media_below(p, kinds, deadline) == Media::No
                     && self.media_below(p, MediaKinds::EVERYTHING, deadline) == Media::Yes
@@ -662,11 +780,15 @@ impl Scanner {
     }
 
     /// Follows `head` down while a folder has no media of its own and exactly one folder to
-    /// show. `head` itself is taken as shown.
+    /// show. `head` itself is taken as shown. When time runs out on the way, the answer is what
+    /// is known by then: the chain is not `known`, so its folder can be looked into later.
     pub fn chain(&self, head: &Path, kinds: MediaKinds, deadline: Instant) -> Chain {
         let mut names = vec![file_name(head)];
         let mut current = head.to_path_buf();
         loop {
+            if Instant::now() >= deadline {
+                return Chain::unread(head);
+            }
             let subs = self.visible_subfolders(&current, kinds, deadline);
             if subs.len() != 1 || names.len() >= MAX_CHAIN || has_direct_media(&current, kinds) {
                 return Chain {
@@ -674,6 +796,7 @@ impl Scanner {
                     folders: subs.len(),
                     deepest: current,
                     names,
+                    known: true,
                 };
             }
             current = subs.into_iter().next().unwrap_or_default();

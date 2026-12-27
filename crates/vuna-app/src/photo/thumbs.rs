@@ -118,6 +118,8 @@ pub struct Delivery {
 pub enum Failure {
     Picture(vuna_image::Error),
     Cancelled,
+    /// The photo is still in the cloud: its picture would have to download it.
+    InCloud,
 }
 
 fn pixels_of(p: vuna_image::Thumbnail) -> Pixels {
@@ -203,6 +205,9 @@ pub fn render(
             return Ok(Some(p));
         }
     }
+    if vuna_core::cloud::is_placeholder(&req.path) {
+        return Err(Failure::InCloud);
+    }
     let spec = ThumbSpec {
         cancel: cancel.cloned(),
         ..spec_at(req.edge)
@@ -248,6 +253,7 @@ pub fn placeholder(req: &Request, dir: &Path) -> Option<Pixels> {
         || dir
             .join(cache_name_at(&req.path, req.size, req.mtime, req.edge))
             .is_file()
+        || vuna_core::cloud::is_placeholder(&req.path)
     {
         return None;
     }
@@ -472,7 +478,7 @@ fn work(shared: &Shared) {
         match render(&req, &dir, Some(&cancel)) {
             Ok(Some(p)) => deliver(shared, &req, p, false),
             Ok(None) => {}
-            Err(Failure::Cancelled) => {}
+            Err(Failure::Cancelled | Failure::InCloud) => {}
             Err(Failure::Picture(e)) => {
                 tracing::debug!("no thumbnail for {}: {e}", req.path.display());
             }

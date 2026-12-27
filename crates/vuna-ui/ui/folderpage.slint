@@ -23,6 +23,8 @@ export component FolderPage inherits VerticalLayout {
     in property <bool> page-gone;
     in property <string> gone-name;
     callback reload;
+    // "Stop" beside the note that the folder is being read.
+    callback stop-reading;
     // Switching between the grid and the list: what is listed fades in instead of changing at
     // once.
     property <bool> view: FolderTools.list-view;
@@ -77,7 +79,8 @@ export component FolderPage inherits VerticalLayout {
     in property <[RecentItem]> photo-ghosts;
     // The page lists the folders below too (D-132): how the reading of the tree stands (0 not
     // flat, 1 reading, 2 done, 3 done and cut at `flat-limit`), with the number of files found
-    // so far.
+    // so far. Of a page that is not flat: 4 the head of a huge folder is up, 5 the subfolders are
+    // still being looked into. 6: the user stopped the reading.
     in property <int> flat-state;
     in property <int> flat-count;
     in property <int> flat-limit;
@@ -144,11 +147,28 @@ export component FolderPage inherits VerticalLayout {
         // The toolbar (kinds, order, shuffle, sizes, grid or list) is in the page's head, which
         // stays at the top while this scrolls (start.slint).
         // The reading of the tree below, quietly; and the limit, once it was hit.
-        if root.flat-state == 1: Text {
-            text: @tr("Reading the subfolders, {} files so far", root.flat-count);
-            color: Theme.text-muted;
-            font-size: Theme.font-label;
-            overflow: elide;
+        if root.flat-state == 1 || root.flat-state == 5 || root.flat-state == 6: HorizontalLayout {
+            alignment: start;
+            spacing: Theme.gap-m;
+            Text {
+                text: root.flat-state == 1 ? @tr("Reading the subfolders, {} files so far", root.flat-count)
+                    : root.flat-state == 5 ? @tr("Looking into the subfolders")
+                    : @tr("Reading was stopped, so some of this folder may be missing");
+                color: Theme.text-muted;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            LinkButton {
+                text: root.flat-state == 6 ? @tr("Read again") : @tr("Stop");
+                clicked => {
+                    if (root.flat-state == 6) {
+                        root.reload();
+                    } else {
+                        root.stop-reading();
+                    }
+                }
+            }
         }
         if root.flat-state == 3: Text {
             text: @tr("Showing the first {} files only, there are more below", root.flat-limit);
@@ -325,7 +345,7 @@ export component FolderPage inherits VerticalLayout {
         }
         // Nothing of the kinds chosen. The choice is kept for every folder, so a folder that has
         // only the other kind says so, and the way back to everything is right here.
-        if !root.page-loading && root.flat-state != 1 && root.page-videos.length == 0 && root.page-folders.length == 0: VerticalLayout {
+        if !root.page-loading && root.flat-state != 1 && root.flat-state != 5 && root.flat-state != 6 && root.page-videos.length == 0 && root.page-folders.length == 0: VerticalLayout {
             spacing: Theme.gap-l;
             padding-top: Theme.gap-xl;
             Text {
@@ -349,6 +369,15 @@ export component FolderPage inherits VerticalLayout {
             wrap: word-wrap;
             color: Theme.text-muted;
             horizontal-alignment: center;
+        }
+        if root.page-loading && root.slow: HorizontalLayout {
+            alignment: center;
+            GhostButton {
+                text: @tr("Stop");
+                clicked => {
+                    root.stop-reading();
+                }
+            }
         }
     }
 }

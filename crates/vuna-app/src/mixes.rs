@@ -96,6 +96,9 @@ pub fn build(
         order,
         |p| p.is_file(),
         |p| {
+            if vuna_core::cloud::is_placeholder(p) {
+                return None;
+            }
             let _reading = crate::volumes::read_guard(p);
             match vuna_library::fingerprint(p) {
                 Ok(id) if !hidden.has_media(&id) => Some(id),

@@ -99,12 +99,25 @@ fn lists(facts: &KindFacts, ext: &str) -> bool {
 /// module starts with its song title. Every other extension is decided by the name alone,
 /// which costs no file access.
 fn starts_like_mpeg(path: &Path) -> bool {
+    if let Some(answer) = cloud_file_is_video(path) {
+        return answer;
+    }
     let mut head = [0u8; 4];
     std::fs::File::open(path)
         .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
         .is_ok()
         && head[..3] == [0, 0, 1]
         && head[3] >= 0xB0
+}
+
+/// A cloud file of an ambiguous name that is not on this computer is judged by its size, not its
+/// first bytes: reading those would download it, and a course with its exercises in TypeScript
+/// would be downloaded file by file just to be listed. `None` for a file that is here.
+fn cloud_file_is_video(path: &Path) -> Option<bool> {
+    /// Source files and tracker modules are smaller than this, recordings larger.
+    const RECORDING: u64 = 4 << 20;
+    vuna_core::cloud::is_placeholder(path)
+        .then(|| std::fs::metadata(path).is_ok_and(|m| m.len() >= RECORDING))
 }
 
 /// `ts` and `mts` are TypeScript as well as MPEG transport streams (broadcast recordings,
@@ -114,6 +127,9 @@ fn starts_like_mpeg(path: &Path) -> bool {
 /// there now) keeps what its name says, so a video known from before is not lost.
 fn could_be_transport_stream(path: &Path) -> bool {
     use std::io::Read;
+    if let Some(answer) = cloud_file_is_video(path) {
+        return answer;
+    }
     let Ok(file) = std::fs::File::open(path) else {
         return true;
     };
@@ -340,6 +356,32 @@ mod tests {
 
     fn kind(name: &str) -> Option<MediaKind> {
         MediaKind::of(Path::new(name))
+    }
+
+    #[test]
+    fn a_file_still_in_the_cloud_is_judged_without_reading_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        // It would pass for a stream if its first byte were read.
+        let source = tmp.path().join("main.cloudonly.ts");
+        std::fs::write(&source, b"G").unwrap();
+        assert_eq!(MediaKind::of(&source), None);
+        // Text, but large: a recording, as far as its size tells.
+        let recording = tmp.path().join("news.cloudonly.ts");
+        std::fs::write(&recording, b"import").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&recording)
+            .unwrap()
+            .set_len(5 << 20)
+            .unwrap();
+        assert_eq!(MediaKind::of(&recording), Some(MediaKind::Video));
+        // The same files on this computer are judged by what they hold.
+        let here = tmp.path().join("main.ts");
+        std::fs::copy(&source, &here).unwrap();
+        assert_eq!(MediaKind::of(&here), Some(MediaKind::Video));
+        let here = tmp.path().join("news.ts");
+        std::fs::copy(&recording, &here).unwrap();
+        assert_eq!(MediaKind::of(&here), None);
     }
 
     #[test]
