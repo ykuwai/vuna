@@ -4,6 +4,7 @@
 //! the sidebar in [`home_page`], the Devices section in [`devices`] and the title bar's tabs in
 //! [`tabs`].
 
+mod age;
 pub(crate) mod devices;
 mod home_page;
 pub(crate) use home_page::apply_pending_scroll;

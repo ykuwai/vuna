@@ -1669,6 +1669,8 @@ component ShuffleGhost inherits Rectangle {
 component ItemRow inherits Rectangle {
     in property <PanelItem> item;
     in property <int> index;
+    // The taller rows of the column beside the player have a larger picture.
+    property <bool> large: root.height > 110px;
     border-radius: Theme.radius-card;
     background: root.item.current ? Theme.row-selected : transparent;
     plate := HoverPlate {
@@ -1692,8 +1694,8 @@ component ItemRow inherits Rectangle {
         padding-left: 28px;
         spacing: Theme.gap-l;
         VideoThumb {
-            width: 168px;
-            height: 94px;
+            width: root.large ? 208px : 168px;
+            height: root.large ? 117px : 94px;
             border-radius: Theme.radius-control;
             placeholder-size: 26px;
             placeholder-icon: root.item.photo ? Icons.image : Icons.movie;
@@ -1871,7 +1873,7 @@ export component PlayPage inherits Rectangle {
         Theater.available = !root.narrow;
     }
     property <length> pad: 24px;
-    property <length> rw: 384px;
+    property <length> rw: 416px;
     property <length> lw: root.narrow ? root.width - 2 * root.pad : root.width - 3 * root.pad - root.rw;
     // The player's width on the page: the left part's, or the whole page's in theater mode.
     property <length> page-stage-w: root.theater ? root.width - 2 * root.pad : root.lw;
@@ -1881,7 +1883,8 @@ export component PlayPage inherits Rectangle {
     property <length> stage-h: max(160px, min(root.page-stage-w * 9 / 16, root.height - 150px));
     // The list: the viewer's rows (built in a window around what is in sight) or the songs.
     property <int> cols: root.under ? 2 : 1;
-    property <length> row-h: root.song ? 76px : 102px;
+    // Beside the player the pictures are large; two columns of a narrow page have no room for that.
+    property <length> row-h: root.song ? 76px : root.under ? 102px : 129px;
     property <int> total: root.song ? MusicBar.rows.length : PhotoState.panel-total;
     // What of the column is in sight, in the column's own coordinates: the column scrolls by
     // itself beside the player, and with the page under it in a narrow window.

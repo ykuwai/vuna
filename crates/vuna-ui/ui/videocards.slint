@@ -51,6 +51,8 @@ export component RecentCard inherits Rectangle {
     // In the justified rows of a page that mixes photos in: the cards stand 6px apart with one line of room
     // under the picture, so the text stays small and there is no plate and no ⋮ button.
     in property <bool> compact;
+    // Where the lines under the picture end, below the first one's top.
+    property <length> text-end;
     callback drag(length, length);
     callback drop;
     property <bool> dragging;
@@ -120,7 +122,9 @@ export component RecentCard inherits Rectangle {
             picture: root.item.thumb;
             has-picture: root.item.has-thumb;
             box-width: root.width;
-            box-height: content.preferred-height;
+            // Down to the last line under the picture. The layout's preferred height would count a
+            // title of two lines as one: it does not know the width the title wraps at.
+            box-height: root.show-text && root.text-end > 0px ? content.y + thumb.height + content.spacing + root.text-end : content.preferred-height;
         }
 
         // The whole card (thumbnail and text) opens the video. Ctrl (⌘) held at the press, or a middle
@@ -568,6 +572,14 @@ export component RecentCard inherits Rectangle {
                         }
                     }
                 }
+                // How old the file is, on a page that has nothing else to say there. The way to start
+                // over takes its place: the card has room for one of them.
+                if root.item.age != "" && root.item.detail == "" && !root.compact && !root.renaming && !root.item.has-resume: Text {
+                    text: root.item.age;
+                    color: plate.on ? plate.ink : Theme.text-muted;
+                    font-size: Theme.font-body;
+                    overflow: elide;
+                }
                 if root.item.has-resume && !root.renaming && root.interactive: Rectangle {
                     height: other-label.preferred-height;
                     other-label := Text {
@@ -600,6 +612,17 @@ export component RecentCard inherits Rectangle {
                                 ResumeNote.start-card(root.section, root.index);
                             }
                         }
+                    }
+                }
+                // The end of the lines, for the plate.
+                Rectangle {
+                    height: 0px;
+                    property <length> end: self.y - Theme.gap-xs;
+                    init => {
+                        root.text-end = self.end;
+                    }
+                    changed end => {
+                        root.text-end = self.end;
                     }
                 }
             }

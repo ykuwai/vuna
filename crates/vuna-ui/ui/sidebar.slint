@@ -53,7 +53,7 @@ component NavItem inherits Rectangle {
     // Folded away (the rail's buttons without anything to list): a button of no height still
     // draws a sliver of its icon.
     visible: self.height > 1px;
-    border-radius: Theme.radius-card;
+    border-radius: self.height / 2;
     clip: true;
     background: root.drop-target ? Theme.accent-ink.transparentize(80%) : root.active ? Theme.selected : ta.has-hover ? Theme.hover-soft : transparent;
     border-width: root.drop-target ? 1.5px : 0px;
@@ -123,7 +123,7 @@ component NavItem inherits Rectangle {
     }
     TabStop {
         available: root.height > 20px;
-        ring-radius: Theme.radius-card;
+        ring-radius: root.height / 2;
         activated => {
             ta.activated();
         }
@@ -187,7 +187,7 @@ component TreeRow inherits Rectangle {
     height: 36px;
     // Folded away in the rail: a row of no height still draws a sliver of its icon.
     visible: self.height > 1px;
-    border-radius: Theme.radius-card;
+    border-radius: self.height / 2;
     clip: true;
     background: root.folder.active ? Theme.selected : ta.has-hover ? Theme.hover-soft : transparent;
     animate background { duration: Theme.quick; }
@@ -254,7 +254,7 @@ component TreeRow inherits Rectangle {
     }
     TabStop {
         available: root.height > 20px;
-        ring-radius: Theme.radius-card;
+        ring-radius: root.height / 2;
         activated => {
             ta.activated();
         }
@@ -286,7 +286,7 @@ component DeviceRow inherits Rectangle {
     height: 40px;
     // Folded away in the rail: nothing of it may peek out.
     visible: self.height > 1px;
-    border-radius: Theme.radius-card;
+    border-radius: self.height / 2;
     clip: true;
     background: root.device.active ? Theme.selected : root.hot ? Theme.hover-soft : transparent;
     animate background { duration: Theme.quick; }
@@ -371,7 +371,7 @@ component IncomingRow inherits Rectangle {
         self.shown = true;
     }
     height: 36px;
-    border-radius: Theme.radius-card;
+    border-radius: self.height / 2;
     border-width: 1.5px;
     border-color: Theme.accent-ink.transparentize(0.5 + 0.35 * (0.5 + 0.5 * sin(animation-tick() / 900ms * 360deg)));
     background: Theme.accent-ink.transparentize(88%);
@@ -1099,7 +1099,7 @@ export component AppSidebar inherits Rectangle {
         y: root.drag-y - root.absolute-position.y - 20px;
         width: root.rail ? 52px : min(root.width - 24px, 200px);
         height: 40px;
-        border-radius: Theme.radius-card;
+        border-radius: self.height / 2;
         background: Theme.selected;
         border-width: 1px;
         border-color: Theme.accent-ink;

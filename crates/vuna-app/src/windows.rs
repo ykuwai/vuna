@@ -501,9 +501,72 @@ pub fn cascade(
     ((pos.0 + step, pos.1 + step), (!filled).then_some(size))
 }
 
+/// The default size of a window (`app.slint`), in logical pixels.
+#[cfg(any(windows, test))]
+const DEFAULT_SIZE: (f64, f64) = (1280.0, 720.0);
+
+/// Where the first window goes on a screen that is small for the default size: centered, at most
+/// nine tenths of the screen without its taskbar (`x`, `y`, width and height in physical pixels).
+/// `None` when there is room enough: the system places the window then, some way from the corner.
+#[cfg(any(windows, test))]
+fn fit(area: (i32, i32, i32, i32), scale: f64) -> Option<((i32, i32), (u32, u32))> {
+    let (x, y, width, height) = area;
+    let (w, h) = (DEFAULT_SIZE.0 * scale, DEFAULT_SIZE.1 * scale);
+    let (across, down) = (f64::from(width), f64::from(height));
+    if width <= 0 || height <= 0 || (w <= across * 0.8 && h <= down * 0.8) {
+        return None;
+    }
+    let (w, h) = (w.min(across * 0.9) as i32, h.min(down * 0.9) as i32);
+    Some((
+        (x + (width - w) / 2, y + (height - h) / 2),
+        (w as u32, h as u32),
+    ))
+}
+
+/// Windows places a new window some way from the corner, whether it still fits there or not: on
+/// a screen 1280 points wide the buttons that maximize and close it were out of sight.
+#[cfg(windows)]
+fn place_first(ui: &AppWindow) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+    };
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    // SAFETY: plain queries; the structures are ours and outlive the calls.
+    let (area, scale) = unsafe {
+        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        let (mut dpi, mut dpi_y) = (0, 0);
+        if GetMonitorInfoW(monitor, &mut info) == 0
+            || GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y) != 0
+        {
+            return;
+        }
+        let work = info.rcWork;
+        (
+            (
+                work.left,
+                work.top,
+                work.right - work.left,
+                work.bottom - work.top,
+            ),
+            f64::from(dpi) / 96.0,
+        )
+    };
+    if let Some(((x, y), (w, h))) = fit(area, scale) {
+        ui.window().set_size(slint::PhysicalSize::new(w, h));
+        ui.window().set_position(slint::PhysicalPosition::new(x, y));
+    }
+}
+
 fn place(ui: &AppWindow, placement: Placement) {
     let (from, at) = match placement {
-        Placement::Default => return,
+        Placement::Default => {
+            #[cfg(windows)]
+            place_first(ui);
+            return;
+        }
         Placement::Cascade(from) => (from, None),
         Placement::At { from, x, y } => (from, Some((x, y))),
     };
@@ -1082,6 +1145,21 @@ mod tests {
         assert!(Start::Page(Page::Library).has_home());
         assert!(!Start::FilesAlone(vec![]).has_home());
         assert!(!Start::Video(Box::new(moved)).has_home());
+    }
+
+    #[test]
+    fn the_first_window_fits_a_small_screen() {
+        // 2560×1600 at 200 %, with a taskbar: 1280 points wide, as the window would be.
+        let ((x, y), (w, h)) = fit((0, 0, 2560, 1504), 2.0).unwrap();
+        assert_eq!((w, h), (2304, 1353));
+        assert_eq!((x, y), (128, 75));
+        // Wide enough but low: only the height gives way.
+        let ((x, y), (w, h)) = fit((0, 40, 1920, 700), 1.0).unwrap();
+        assert_eq!((w, h), (1280, 630));
+        assert_eq!((x, y), (320, 75));
+        // Room enough: left to the system.
+        assert_eq!(fit((0, 0, 1920, 1040), 1.0), None);
+        assert_eq!(fit((0, 0, 0, 0), 1.0), None);
     }
 
     #[test]

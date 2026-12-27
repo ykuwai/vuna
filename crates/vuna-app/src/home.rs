@@ -359,6 +359,8 @@ pub struct VideoEntry {
     /// How many places hold this exact file (D-069): 0 when the scan knows of no duplicate,
     /// else the number of copies. A card says "in 2 places" from 2 on.
     pub copies: usize,
+    /// When the file was last changed (unix seconds). Only a folder's own listing fills it.
+    pub modified: Option<i64>,
     /// The shape of the video's picture (width over height) once its thumbnail is known; the
     /// folder page lays the card out as 16:9 until then.
     pub aspect: Option<f32>,
@@ -1767,6 +1769,12 @@ pub fn known_entries(lib: &Library, known: Vec<vuna_library::KnownMedia>) -> Vec
         .collect()
 }
 
+/// When a file was last changed (unix seconds), for its card on a folder page. Blocking.
+fn changed_at(path: &Path) -> Option<i64> {
+    let time = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    Some(crate::folder::unix_secs(time))
+}
+
 /// A folder page's videos in the chosen order (ties keep the natural name order), the ones
 /// marked not interested gathered at the end in the same order.
 fn folder_videos(
@@ -1782,6 +1790,7 @@ fn folder_videos(
         .zip(marked)
         .map(|(p, m)| VideoEntry {
             not_interested: m,
+            modified: changed_at(p),
             ..file_entry(p)
         })
         .collect();
@@ -1933,6 +1942,7 @@ fn folder_entries(
         .zip(marked)
         .map(|(p, m)| VideoEntry {
             not_interested: m,
+            modified: changed_at(p),
             ..file_entry(p)
         })
         .collect();

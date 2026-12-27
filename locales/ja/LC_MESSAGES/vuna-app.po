@@ -8933,5 +8933,33 @@ msgid "vuna {} is ready to go in."
 msgstr "vuna {} の準備ができました。"
 
 msgctxt "Strings"
+msgid "Today"
+msgstr "今日"
+
+msgctxt "Strings"
+msgid "Yesterday"
+msgstr "昨日"
+
+msgctxt "Strings"
+msgid "{} day ago"
+msgid_plural "{} days ago"
+msgstr[0] "{} 日前"
+
+msgctxt "Strings"
+msgid "{} month ago"
+msgid_plural "{} months ago"
+msgstr[0] "{} か月前"
+
+msgctxt "Strings"
+msgid "{} week ago"
+msgid_plural "{} weeks ago"
+msgstr[0] "{} 週間前"
+
+msgctxt "Strings"
+msgid "{} year ago"
+msgid_plural "{} years ago"
+msgstr[0] "{} 年前"
+
+msgctxt "Strings"
 msgid "vuna is installed. Next time, open it from the Start menu."
 msgstr "vuna をインストールしました。次からはスタートメニューから開けます。"
