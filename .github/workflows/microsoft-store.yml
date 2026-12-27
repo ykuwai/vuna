@@ -90,5 +90,5 @@ jobs:
         with:
           name: vuna-win-Store
           path: target/msix/vuna-win-Store.msix
-          retention-days: 30
+          retention-days: 1
           if-no-files-found: error
