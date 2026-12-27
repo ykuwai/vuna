@@ -30,7 +30,8 @@ the workflow. A package with others is refused. The name lapses if nothing is su
 late March 2027.
 
 To send it to the Store, run the workflow `microsoft-store` and, once both of its jobs are
-green, upload `vuna-win-Store.msix` in a submission.
+green, upload `vuna-win-Store.msix` in a submission. The texts are in
+[microsoft-store-listing.md](microsoft-store-listing.md).
 
 The submission asks why the app needs `runFullTrust`: vuna is an ordinary desktop program (Win32)
 that plays and edits the files the user chooses, wherever they are on the computer.
