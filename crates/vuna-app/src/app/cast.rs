@@ -77,7 +77,7 @@ const PROBE_FOR: Duration = Duration::from_secs(5);
 
 impl App {
     pub fn cast_enabled(&self) -> bool {
-        !self.prefs.borrow().cast_off
+        self.prefs.borrow().plays_on_devices()
     }
 
     /// A send is running in this window.
@@ -90,7 +90,7 @@ impl App {
         if self.cast_enabled() == on {
             return;
         }
-        crate::prefs::update(&self.prefs, |p| p.cast_off = !on);
+        crate::prefs::update(&self.prefs, |p| p.cast_on = Some(on));
         if !on {
             if self.cast.send.is_some() {
                 self.end_cast(End::User);
@@ -579,7 +579,8 @@ const PROBE_AGAIN: Duration = Duration::from_secs(300);
 
 /// Looks for devices for a few seconds, once, and tells every window whether the play on a
 /// device button has anything to offer. It does not stay to watch for devices coming and going:
-/// the list asks again when it is opened.
+/// the list asks again when it is opened. The search listens on the network, for which Windows
+/// and macOS ask the user, so it must not run unless play on a device is on.
 pub fn probe_devices_at_start(enabled: bool) {
     use std::sync::atomic::Ordering;
     if !enabled || PROBING.swap(true, Ordering::AcqRel) {

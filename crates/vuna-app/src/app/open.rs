@@ -425,7 +425,7 @@ impl App {
         // Chapters made by the old scene detection are made again, but only for the video in
         // front: it is the one being looked at, and the scan is a whole read of the file.
         if cast_probe_due {
-            super::cast::probe_again_if_due(!self.prefs.borrow().cast_off);
+            super::cast::probe_again_if_due(self.prefs.borrow().plays_on_devices());
         }
         if self.front_video().is_some_and(|t| rescan.contains(&t.id)) {
             self.detect_scenes();

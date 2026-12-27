@@ -5196,8 +5196,8 @@ msgid "Stop playing on the device"
 msgstr "キャストを止める"
 
 msgctxt "Strings"
-msgid "Play on a device is turned off in the settings"
-msgstr "デバイスで再生は設定で切ってあります"
+msgid "To play on a device, turn it on in Settings, Playback"
+msgstr "デバイスで再生するには、設定の「再生」でオンにしてください"
 
 msgctxt "Strings"
 msgid "This device may not be able to play this video"
@@ -5244,8 +5244,8 @@ msgid "Play on a device"
 msgstr "デバイスで再生"
 
 msgctxt "Preferences"
-msgid "Shows the button that plays a video on a Chromecast on your home network, when there is one. vuna looks for devices once when it starts and again when you open the list. The video is sent over the network only while it plays on the device."
-msgstr "あれば、家のネットワークにある Chromecast で動画を再生するボタンを出します。デバイスを探すのは、起動したときと、一覧を開いたときだけです。動画は、デバイスで再生している間だけ、ネットワークを通して送られます。"
+msgid "Plays a video on a Chromecast on your home network, with a button that shows when there is one. vuna looks for devices only while this is on, and your system may ask you to let vuna use the network. The video is sent over the network only while it plays on the device."
+msgstr "家のネットワークにある Chromecast で動画を再生します。見つかると、再生するボタンが出ます。デバイスを探すのは、これがオンの間だけです。オンにすると、vuna にネットワークの利用を許可するか、パソコンが確認することがあります。動画は、デバイスで再生している間だけ、ネットワークを通して送られます。"
 
 msgctxt "ShortcutState"
 msgid "Play on a device"
