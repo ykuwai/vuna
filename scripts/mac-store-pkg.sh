@@ -27,7 +27,10 @@ buddy() { /usr/libexec/PlistBuddy -c "$1" "$2"; }
 
 # What the profile is for.
 security cms -D -i "$PROFILE" -o "$WORK/profile.plist"
-APP_ID=$(buddy "Print :Entitlements:com.apple.application-identifier" "$WORK/profile.plist")
+APP_ID=$(buddy "Print :Entitlements:com.apple.application-identifier" "$WORK/profile.plist" 2> /dev/null) || {
+    echo "$PROFILE is not a profile for macOS: make a Mac App Store Connect one" >&2
+    exit 1
+}
 TEAM=$(buddy "Print :Entitlements:com.apple.developer.team-identifier" "$WORK/profile.plist")
 BUNDLE_ID=$(buddy "Print :CFBundleIdentifier" "$SOURCE/Contents/Info.plist")
 if [[ $APP_ID != *".$BUNDLE_ID" ]]; then
@@ -39,9 +42,9 @@ if buddy "Print :ProvisionedDevices" "$WORK/profile.plist" > /dev/null 2>&1; the
     exit 1
 fi
 
-# identity <name>: the SHA-1 of the team's certificate of that kind.
+# identity <name>: the SHA-1 of the team's certificate of that kind, or nothing.
 identity() {
-    security find-identity -v | grep -E "\"($1): .*\($TEAM\)\"" | awk 'NR == 1 { print $2 }'
+    security find-identity -v | grep -E "\"($1): .*\($TEAM\)\"" | awk 'NR == 1 { print $2 }' || true
 }
 SIGN=$(identity "Apple Distribution|3rd Party Mac Developer Application")
 SIGN_PKG=$(identity "3rd Party Mac Developer Installer|Mac Installer Distribution")

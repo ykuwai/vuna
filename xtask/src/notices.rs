@@ -201,10 +201,13 @@ fn libraries(root: &Path, frameworks: &Path) -> Result<Vec<Part>> {
             } else {
                 format!("{name} {version}")
             },
-            license: if intl {
-                "LGPL-2.1-or-later".into()
-            } else {
-                String::new()
+            license: match name.as_str() {
+                "gettext" => "LGPL-2.1-or-later".into(),
+                // Its file holds the texts of all three it may be used under.
+                "uchardet" => {
+                    "MPL-1.1 (chosen from MPL-1.1, GPL-2.0-or-later or LGPL-2.1-or-later)".into()
+                }
+                _ => String::new(),
             },
             source: format!(
                 "https://formulae.brew.sh/formula/{name} (the source, unchanged: brew fetch \
@@ -314,6 +317,7 @@ fn is_license_file(name: &str) -> bool {
         "COPYRIGHT",
         "NOTICE",
         "UNLICENSE",
+        "LGPL-",
     ]
     .iter()
     .any(|start| name.starts_with(start))
@@ -372,6 +376,7 @@ mod tests {
             "COPYING.LGPLv2.1",
             "UNLICENSE",
             "LICENCE.txt",
+            "LGPL-2.1-or-later.txt",
         ] {
             assert!(is_license_file(name), "{name}");
         }
