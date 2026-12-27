@@ -7,6 +7,9 @@ use i_slint_core::timers::{Timer, TimerMode};
 
 #[cfg(target_vendor = "apple")]
 mod apple_display_link;
+// vuna patch
+#[cfg(target_os = "windows")]
+mod windows_dwm;
 
 use crate::winitwindowadapter::WinitWindowAdapter;
 
@@ -22,6 +25,11 @@ pub fn create_frame_throttle(
         if let Some(throttle) =
             apple_display_link::try_create(window_adapter.clone(), _winit_window)
         {
+            return throttle;
+        }
+        // vuna patch
+        #[cfg(target_os = "windows")]
+        if let Some(throttle) = windows_dwm::try_create(window_adapter.clone()) {
             return throttle;
         }
         TimerBasedFrameThrottle::create(window_adapter)

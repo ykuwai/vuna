@@ -347,7 +347,7 @@ impl Player {
         (st.position, !st.paused && !st.eof)
     }
 
-    /// The A-B repeat and the delays as mpv has them.
+    /// The A-B repeat as mpv has it, and the delays as they were last set.
     pub fn sync(&self) -> SyncInfo {
         *self.shared.sync()
     }
@@ -765,7 +765,7 @@ impl Player {
 
     /// Moves a delay (`sub-delay`, `audio-delay`) by `by` seconds, inside the limit. A key held
     /// down sends presses faster than mpv answers, so the delay is worked out here, from the last
-    /// value known, and set absolutely.
+    /// value set, and set absolutely.
     fn add_delay(&self, name: &str, by: f64) -> crate::mpv::Result<()> {
         let wanted = {
             let mut sync = self.shared.sync();
@@ -1204,13 +1204,11 @@ fn run_steps(mpv: &Mpv, shared: &Shared, f: impl FnOnce(&mut StepQueue, Instant)
     }
 }
 
-/// A change of the A-B repeat or a delay, into what the app reads.
+/// A change of the A-B repeat, into what the app reads.
 fn apply_sync_property(sync: &mut SyncInfo, name: &str, change: &PropertyData<'_>) {
     match (name, change) {
         ("ab-loop-a", PropertyData::Str(t)) => sync.ab.a = AbLoop::parse_point(t),
         ("ab-loop-b", PropertyData::Str(t)) => sync.ab.b = AbLoop::parse_point(t),
-        ("sub-delay", PropertyData::Double(d)) => sync.delays.subtitle = *d,
-        ("audio-delay", PropertyData::Double(d)) => sync.delays.audio = *d,
         _ => {}
     }
 }
@@ -1251,13 +1249,20 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 false
             }
             Ok(Event::PropertyChange {
-                name: name @ ("ab-loop-a" | "ab-loop-b" | "sub-delay" | "audio-delay"),
+                name: name @ ("ab-loop-a" | "ab-loop-b"),
                 change,
                 ..
             }) => {
                 apply_sync_property(&mut shared.sync(), name, &change);
                 true
             }
+            // Only the player sets the delays, and it wrote down the newest one as it did
+            // (`Player::set_delay`). mpv may still be telling of one before that: taken as the
+            // delay, the next press would count from it, and a press would be lost.
+            Ok(Event::PropertyChange {
+                name: "sub-delay" | "audio-delay",
+                ..
+            }) => true,
             Ok(Event::PropertyChange { name, change, .. }) => {
                 apply_property(&mut shared.state(), name, change);
                 true
