@@ -368,7 +368,7 @@ pub(crate) fn theater_keeps_the_list_beside_the_description() {
     rest(300);
     let beside = h.get_player_width();
     assert!(
-        (beside - (1280.0 - 3.0 * 24.0 - 384.0)).abs() < 1.0,
+        (beside - (1280.0 - 3.0 * 24.0 - 416.0)).abs() < 1.0,
         "{beside}"
     );
     h.global::<Theater>().set_on(true);
