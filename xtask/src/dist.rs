@@ -535,7 +535,7 @@ fn dedupe_rpaths(file: &Path) -> Result<()> {
 }
 
 /// The version of the `[workspace.package]` in the root Cargo.toml.
-fn workspace_version(root: &Path) -> Result<String> {
+pub fn workspace_version(root: &Path) -> Result<String> {
     let text = fs::read_to_string(root.join("Cargo.toml"))?;
     text.lines()
         .skip_while(|l| l.trim() != "[workspace.package]")

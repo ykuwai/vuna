@@ -60,13 +60,13 @@ pub fn run(args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-struct Masters {
+pub struct Masters {
     full: usvg::Tree,
     small: usvg::Tree,
 }
 
 impl Masters {
-    fn load(dir: &Path) -> Result<Self> {
+    pub fn load(dir: &Path) -> Result<Self> {
         Ok(Masters {
             full: tree(&dir.join("icon.svg"))?,
             small: tree(&dir.join("icon-small.svg"))?,
@@ -85,6 +85,22 @@ impl Masters {
             tree,
             Transform::from_scale(scale, scale),
             &mut pixmap.as_mut(),
+        );
+        Ok(pixmap)
+    }
+
+    /// The icon at `size` in the middle of a transparent square of `canvas`.
+    pub fn render_centred(&self, size: u32, canvas: u32) -> Result<Pixmap> {
+        let icon = self.render(size)?;
+        let mut pixmap = Pixmap::new(canvas, canvas).context("empty icon size")?;
+        let at = (canvas.saturating_sub(size) / 2) as i32;
+        pixmap.draw_pixmap(
+            at,
+            at,
+            icon.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
         );
         Ok(pixmap)
     }
