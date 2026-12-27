@@ -71,7 +71,8 @@ pub struct View {
 }
 
 /// Looks into the folders of `todo` and puts them on the page, then makes the covers of those
-/// tiles. Stops when `latest` says the page was read again. Blocking: a worker.
+/// tiles. Stops when `latest` says the page was read again. Returns the folders whose totals are
+/// not known as they are now: a tile may go on showing older ones. Blocking: a worker.
 pub fn run(
     lib: &Library,
     slot: &Mutex<HomeData>,
@@ -79,7 +80,8 @@ pub fn run(
     view: View,
     latest: &dyn Fn() -> bool,
     tick: &dyn Fn(),
-) {
+) -> Vec<PathBuf> {
+    let mut unknown = Vec::new();
     let kinds = slot.locked().hidden_tiles_kind;
     let hidden = NotInterested::load(lib);
     let mut found: Vec<(usize, Option<SubfolderEntry>)> = Vec::new();
@@ -88,7 +90,7 @@ pub fn run(
     let count = todo.len();
     for (at, item) in todo.into_iter().enumerate() {
         if !latest() {
-            return;
+            return unknown;
         }
         let tile = look(&item.dir, view.tidy, kinds, &hidden).map(|tile| SubfolderEntry {
             rank: item.rank,
@@ -97,12 +99,15 @@ pub fn run(
         if let Some(tile) = tile.as_ref().filter(|t| t.cover.is_some()) {
             covers.push(tile.path.clone());
         }
+        if let Some(tile) = tile.as_ref().filter(|t| t.totals.is_none()) {
+            unknown.push(tile.path.clone());
+        }
         found.push((item.rank, tile));
         let last = at + 1 == count;
         if last || told.elapsed() >= TELL_EVERY {
             let mut home = slot.locked();
             if !latest() {
-                return;
+                return unknown;
             }
             put(&mut home, std::mem::take(&mut found));
             home.order_folders(view.sort);
@@ -115,7 +120,7 @@ pub fn run(
     }
     for dir in covers {
         if !latest() {
-            return;
+            return unknown;
         }
         let cover = slot
             .locked()
@@ -128,7 +133,7 @@ pub fn run(
         };
         let mut home = slot.locked();
         if !latest() {
-            return;
+            return unknown;
         }
         if let Some(tile) = home.page_folders.iter_mut().find(|f| f.path == dir) {
             tile.cover = Some(cover);
@@ -137,6 +142,7 @@ pub fn run(
         drop(home);
         tick();
     }
+    unknown
 }
 
 /// The tile of `dir`; `None` for a folder the page does not show.
@@ -319,5 +325,28 @@ mod tests {
                 ("c / inner".to_owned(), true)
             ]
         );
+    }
+
+    #[test]
+    fn totals_carried_over_from_before_are_worked_out_again() {
+        let (_tmp, lib, page) = fixture();
+        let load = || HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::ALL_VISUAL);
+        let mut old = load();
+        let a = old.page_folders[0].path.clone();
+        let stale = crate::folder::media_tree::Totals::default();
+        assert!(old.set_totals(&a, stale));
+        let mut new =
+            HomeData::load_quick(&lib, &page, FolderSort::Name, true, MediaKinds::ALL_VISUAL);
+        let todo = todo(&new, usize::MAX);
+        carry(&mut new, &old);
+        assert!(new.page_folders[0].totals.is_some(), "shown meanwhile");
+        let slot = Mutex::new(new);
+        let view = View {
+            tidy: true,
+            sort: FolderSort::Name,
+        };
+        let unknown = run(&lib, &slot, todo, view, &|| true, &|| {});
+        assert!(unknown.contains(&a));
+        assert!(slot.locked().page_folders[0].totals.is_some());
     }
 }

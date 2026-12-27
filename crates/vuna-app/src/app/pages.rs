@@ -302,7 +302,7 @@ impl App {
                         // First the tiles the page had no time for, so that all of them say
                         // what they hold before the first one is added up.
                         if !tiles_todo.is_empty() {
-                            crate::folder::tiles::run(
+                            let unknown = crate::folder::tiles::run(
                                 &lib,
                                 &slot,
                                 tiles_todo,
@@ -316,7 +316,13 @@ impl App {
                             if !latest() {
                                 return;
                             }
-                            todo = crate::folder::totals::todo(&slot.locked());
+                            // Those tiles come after the ones the page knew to need their
+                            // totals; a tile that went away needs none.
+                            let known: std::collections::HashSet<_> =
+                                todo.iter().cloned().collect();
+                            todo.extend(unknown.into_iter().filter(|dir| !known.contains(dir)));
+                            let home = slot.locked();
+                            todo.retain(|dir| home.page_folders.iter().any(|f| f.path == *dir));
                         }
                         reading.finished(generation, loading.elapsed());
                         crate::folder::totals::run(
