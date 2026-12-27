@@ -84,5 +84,8 @@ repository, until they download the file again.
     Store Connect (Users and Access, Integrations) with the Developer role
   - The certificates run out on 21 January 2028. Make new ones as the team's Account Holder and
     replace the first two secrets before then. Releases already out keep working.
-- Windows, not yet: apply to [SignPath Foundation](https://signpath.org/) after the first release,
-  then add its signing step to the Windows job. Until then SmartScreen warns on the first start.
+- Windows, the download from GitHub: not yet. Apply to [SignPath Foundation](https://signpath.org/),
+  then add its signing step to the Windows job. A signature puts a name in the place of "Unknown
+  publisher", but SmartScreen goes on warning until enough people have installed vuna.
+- Windows, the Microsoft Store: Microsoft signs it, and there is no warning
+  ([microsoft-store.md](microsoft-store.md)).
