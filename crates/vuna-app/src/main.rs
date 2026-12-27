@@ -14,7 +14,6 @@ mod cast;
 mod chapter_thumbs;
 mod clipboard;
 mod cliptext;
-mod cloud;
 mod codes;
 mod crashlog;
 mod dialog;

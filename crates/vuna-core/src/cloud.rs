@@ -1,12 +1,22 @@
 //! Files that a cloud folder (OneDrive, iCloud Drive, Dropbox, ...) lists but has not stored on
-//! this computer yet. Reading one makes the system download it first, which can take minutes and
-//! is cancelled by a picture maker that gives up; so the page leaves such a file alone until it
-//! is on the disk, and looks again now and then.
+//! this computer yet. Reading one, even its first bytes, makes the system download it first, which
+//! can take minutes and is cancelled by a picture maker that gives up. Nothing that runs without
+//! the user asking for that very file reads one: pages list it by name and look again now and
+//! then, and only opening it downloads it.
 
 use std::path::Path;
 
 /// Whether `path` is a placeholder: listed, but its content is still in the cloud.
+/// Costs one `stat`, which downloads nothing. In debug builds a file named `*.cloudonly.*` counts
+/// as one too, so that tests can have such files on any system.
 pub fn is_placeholder(path: &Path) -> bool {
+    #[cfg(debug_assertions)]
+    if path
+        .file_stem()
+        .is_some_and(|s| s.to_string_lossy().ends_with(".cloudonly"))
+    {
+        return true;
+    }
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
@@ -51,6 +61,7 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
         assert!(!is_placeholder(&file));
         assert!(!is_placeholder(&dir.join("missing.mp4")));
+        assert!(is_placeholder(&dir.join("b.cloudonly.mp4")));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -2130,6 +2130,22 @@ msgid "Reload"
 msgstr "再読み込み"
 
 msgctxt "FolderPage"
+msgid "Looking into the subfolders"
+msgstr "フォルダの中を調べています"
+
+msgctxt "FolderPage"
+msgid "Reading was stopped, so some of this folder may be missing"
+msgstr "読み込みを中止しました。表示されていないものがあるかもしれません"
+
+msgctxt "FolderPage"
+msgid "Read again"
+msgstr "もう一度読み込む"
+
+msgctxt "FolderPage"
+msgid "Stop"
+msgstr "中止"
+
+msgctxt "FolderPage"
 msgid "This is taking a while to read."
 msgstr "読み込みに時間がかかっています。"
 

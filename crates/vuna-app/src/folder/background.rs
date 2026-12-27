@@ -409,7 +409,7 @@ struct Pace {
 
 /// Lowers the priority of the calling thread as far as the OS allows (and of the threads it
 /// starts, on the systems where those inherit it).
-fn lower_priority() {
+pub fn lower_priority() {
     use thread_priority::{ThreadPriority, set_current_thread_priority};
     if let Err(e) = set_current_thread_priority(ThreadPriority::Min) {
         tracing::debug!("the page's background work keeps its priority: {e:?}");
@@ -694,7 +694,7 @@ fn make_picture(
     );
     let in_cloud = outcome == Picture::Missing
         && entry.thumbnail.is_none()
-        && crate::cloud::is_placeholder(&entry.path);
+        && vuna_core::cloud::is_placeholder(&entry.path);
     if in_cloud {
         // Not downloaded yet: no try is used up; the file is looked at again later, which costs
         // one `stat`.

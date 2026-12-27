@@ -40,7 +40,7 @@ const PAGE_SCAN_TIME: Duration = Duration::from_millis(1500);
 /// Columns of a subfolder tile's name; the window wraps and elides what does not fit, so only an absurd chain is cut here.
 const TILE_LABEL_WIDTH: usize = 400;
 /// The subfolder tiles of a folder page on a removable volume whose contents are read.
-const DEVICE_TILE_LIMIT: usize = 60;
+pub const DEVICE_TILE_LIMIT: usize = 60;
 /// How many tiles of the Library's photo folders look for a cover.
 const COVER_LIMIT: usize = 60;
 
@@ -374,6 +374,29 @@ pub struct VideoEntry {
     /// An audio file's cover, of which `thumbnail` is the small picture once made (see
     /// `music::cards`).
     pub cover: Option<PathBuf>,
+    /// The file's size and modification time as the listing saw them, for the list view (`None`:
+    /// not looked at).
+    pub disk: Option<DiskFacts>,
+}
+
+/// See [`VideoEntry::disk`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskFacts {
+    pub size: u64,
+    pub mtime_ns: i64,
+}
+
+impl DiskFacts {
+    pub fn of(meta: &std::fs::Metadata) -> Self {
+        DiskFacts {
+            size: meta.len(),
+            mtime_ns: vuna_library::mtime_ns(meta),
+        }
+    }
+
+    pub fn modified(&self) -> std::time::SystemTime {
+        PhotoFacts::listed(self.size, self.mtime_ns).mtime()
+    }
 }
 
 /// What a finished video card knows that a fresh listing of its folder does not (see
@@ -507,6 +530,68 @@ pub struct SubfolderEntry {
     pub counted: bool,
 }
 
+impl SubfolderEntry {
+    /// The tile of a folder known by name only.
+    pub fn unread(chain: media_tree::Chain) -> Self {
+        SubfolderEntry {
+            name: chain.label(TILE_LABEL_WIDTH),
+            videos: 0,
+            photos: 0,
+            songs: 0,
+            folders: chain.folders,
+            cover: None,
+            below: None,
+            totals: None,
+            modified: None,
+            rank: 0,
+            path: chain.deepest,
+            counted: false,
+        }
+    }
+
+    /// The tile with what the folder holds, for a page that shows tiles of `kinds`. Blocking.
+    pub fn read(
+        chain: media_tree::Chain,
+        hidden: &NotInterested,
+        kinds: MediaKinds,
+        deadline: Instant,
+    ) -> Self {
+        let (videos, photos, first_photo) = crate::photo::scan::tile_files(&chain.deepest);
+        // The cover is a video the user still wants to see, if there is one.
+        let marked = hidden.in_folder(&chain.deepest, &videos);
+        let cover = videos
+            .iter()
+            .zip(&marked)
+            .find(|(_, m)| !**m)
+            .map(|(p, _)| p)
+            .or(videos.first());
+        // A folder that holds only pictures is covered by its first one.
+        let cover = cover.map(|p| file_entry(p)).or_else(|| {
+            first_photo
+                .filter(|_| kinds.has_images())
+                .and_then(crate::photo::scan::photo_file)
+                .map(photo_cover)
+        });
+        let census = media_tree::shared().census_below(&chain.deepest, deadline);
+        SubfolderEntry {
+            videos: videos.len(),
+            photos: if kinds.has_images() { photos } else { 0 },
+            // Counted only where the page lists songs, and only once the whole subtree was seen.
+            songs: if kinds.has_audio() && census.complete {
+                census.audio
+            } else {
+                0
+            },
+            cover,
+            below: census.complete.then_some((census.videos, census.photos)),
+            totals: media_tree::shared().cached_totals(&chain.deepest),
+            modified: folder_modified(&chain.deepest),
+            counted: true,
+            ..SubfolderEntry::unread(chain)
+        }
+    }
+}
+
 /// How many files the first page of a huge folder holds (see [`HomeData::load_head`]): more than
 /// a screen takes at the smallest thumbnails.
 pub const HEAD_ITEMS: usize = 400;
@@ -608,6 +693,12 @@ pub struct HomeData {
     /// A folder page that lists the folders below it too: how far the reading is. `None` for
     /// every other page.
     pub flat: Option<FlatState>,
+    /// A folder page whose subfolders are still being looked into: some tiles are only names yet
+    /// (see [`HomeData::load_quick`] and `folder::tiles`).
+    pub looking: bool,
+    /// The user stopped the reading of this page: it holds what was found until then, and is
+    /// not read again on its own.
+    pub stopped: bool,
     /// A folder page that holds only the head of a huge folder, the rest still being read: how
     /// many files the folder has in all. `None` for a page that is complete.
     pub partial: Option<usize>,
@@ -702,7 +793,44 @@ impl HomeData {
         kinds: MediaKinds,
         flat: bool,
     ) -> Self {
-        Self::load_inner(lib, page, sort, tidy, kinds, flat, false)
+        Self::load_inner(lib, page, sort, tidy, kinds, flat, false, false)
+    }
+
+    /// A folder page from one read of the folder itself: its own files, and its subfolders by
+    /// name, none of them looked into. For showing something while [`HomeData::load_with`] is
+    /// held up by a slow disk, a cloud folder or a very large tree.
+    pub fn load_quick(
+        lib: &Library,
+        page: &Page,
+        sort: FolderSort,
+        tidy: bool,
+        kinds: MediaKinds,
+    ) -> Self {
+        let mut data = Self::load_inner(
+            lib,
+            page,
+            sort,
+            tidy,
+            kinds,
+            false,
+            sort == FolderSort::Name,
+            true,
+        );
+        // The whole load that follows says what is left to scan, and how much there is.
+        data.photo_todo = Vec::new();
+        data.looking = true;
+        data
+    }
+
+    /// The sizes and dates the list view shows, for the files the listing gave none for. Reads
+    /// the disk: on a worker, never in the window.
+    pub fn fill_disk_facts(&mut self, keep_going: &dyn Fn() -> bool) {
+        for e in self.page_videos.iter_mut().filter(|e| e.disk.is_none()) {
+            if !keep_going() {
+                return;
+            }
+            e.disk = std::fs::metadata(&e.path).ok().map(|m| DiskFacts::of(&m));
+        }
     }
 
     /// [`HomeData::load_with`] for a folder page in name order: a folder with [`HEAD_FROM`] photos
@@ -725,9 +853,11 @@ impl HomeData {
             kinds,
             false,
             sort == FolderSort::Name,
+            false,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn load_inner(
         lib: &Library,
         page: &Page,
@@ -736,6 +866,7 @@ impl HomeData {
         kinds: MediaKinds,
         flat: bool,
         head: bool,
+        quick: bool,
     ) -> Self {
         let flat = flat && matches!(page, Page::Folder(_));
         let kinds_asked = kinds;
@@ -758,6 +889,8 @@ impl HomeData {
                 // the videos here and the albums in folders of their own).
                 let (below, complete) = if direct == MediaKinds::EVERYTHING {
                     (direct, true)
+                } else if quick {
+                    (direct, false)
                 } else {
                     media_tree::shared().kinds_below(dir, page_deadline)
                 };
@@ -877,7 +1010,9 @@ impl HomeData {
                 .collect();
         }
         let hidden_tiles = match page {
-            Page::Folder(dir) if tidy && !flat && tile_kinds != MediaKinds::EVERYTHING => {
+            Page::Folder(dir)
+                if tidy && !flat && !quick && tile_kinds != MediaKinds::EVERYTHING =>
+            {
                 media_tree::shared().hidden_by_kinds(dir, tile_kinds, page_deadline)
             }
             _ => 0,
@@ -982,73 +1117,35 @@ impl HomeData {
         let page_folders = match page {
             // The flat listing has no folder tiles: the folders are in the files' captions.
             Page::Folder(_) if flat => Vec::new(),
+            Page::Folder(dir) if quick => crate::folder::subfolders_by_name(dir)
+                .iter()
+                .enumerate()
+                .map(|(rank, dir)| SubfolderEntry {
+                    rank,
+                    ..SubfolderEntry::unread(media_tree::Chain::unread(dir))
+                })
+                .collect(),
             Page::Folder(dir) => {
                 // Judged here, before the page is delivered, so its tiles do not jump around:
                 // a folder that holds a video of its own needs no search, and a search is
-                // bounded, and the whole page has a time budget too (see `media_tree`).
-                let deadline = page_deadline;
+                // bounded, and the whole page has a time budget too (see `media_tree`). The
+                // tiles it did not reach are filled in later (`folder::tiles`).
+                let looked = std::sync::atomic::AtomicUsize::new(0);
                 let removable = crate::volumes::is_removable_path(dir);
-                media_tree::page_entries(dir, tidy, tile_kinds, deadline)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(n, chain)| {
-                        if removable && n >= DEVICE_TILE_LIMIT {
-                            return SubfolderEntry {
-                                name: chain.label(TILE_LABEL_WIDTH),
-                                videos: 0,
-                                photos: 0,
-                                songs: 0,
-                                folders: chain.folders,
-                                cover: None,
-                                below: None,
-                                totals: None,
-                                modified: None,
-                                rank: n,
-                                path: chain.deepest,
-                                counted: false,
-                            };
-                        }
-                        let videos = videos_in(&chain.deepest);
-                        // The cover is a video the user still wants to see, if there is one.
-                        let marked = hidden.in_folder(&chain.deepest, &videos);
-                        let cover = videos
-                            .iter()
-                            .zip(&marked)
-                            .find(|(_, m)| !**m)
-                            .map(|(p, _)| p)
-                            .or(videos.first());
-                        // A folder that holds only pictures is covered by its first one.
-                        let (photos, first_photo) = if tile_kinds.has_images() {
-                            crate::photo::scan::photo_summary(&chain.deepest)
-                        } else {
-                            (0, None)
-                        };
-                        let cover = cover
-                            .map(|p| file_entry(p))
-                            .or_else(|| first_photo.map(photo_cover));
-                        let census = media_tree::shared().census_below(&chain.deepest, deadline);
-                        SubfolderEntry {
-                            name: chain.label(TILE_LABEL_WIDTH),
-                            videos: videos.len(),
-                            photos,
-                            // Counted only where the page lists songs, and only once the whole
-                            // subtree was seen.
-                            songs: if tile_kinds.has_audio() && census.complete {
-                                census.audio
-                            } else {
-                                0
-                            },
-                            folders: chain.folders,
-                            cover,
-                            below: census.complete.then_some((census.videos, census.photos)),
-                            totals: media_tree::shared().cached_totals(&chain.deepest),
-                            modified: folder_modified(&chain.deepest),
-                            rank: n,
-                            path: chain.deepest,
-                            counted: true,
-                        }
-                    })
-                    .collect()
+                media_tree::page_entries_with(dir, tidy, tile_kinds, page_deadline, |chain| {
+                    let n = looked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if !chain.known
+                        || Instant::now() >= page_deadline
+                        || (removable && n >= DEVICE_TILE_LIMIT)
+                    {
+                        return SubfolderEntry::unread(chain);
+                    }
+                    SubfolderEntry::read(chain, &hidden, tile_kinds, page_deadline)
+                })
+                .into_iter()
+                .enumerate()
+                .map(|(rank, tile)| SubfolderEntry { rank, ..tile })
+                .collect()
             }
             // The Library page opened from the sidebar's photos entry: the folders that hold
             // photos (D-112).
@@ -1080,6 +1177,8 @@ impl HomeData {
             photo_dir,
             photo_hint,
             partial,
+            looking: false,
+            stopped: false,
             chip: kinds_asked,
             hidden_tiles,
             hidden_tiles_kind: tile_kinds,
@@ -1840,6 +1939,10 @@ fn folder_entries(
             .map(|(f, facts)| VideoEntry {
                 kind: EntryKind::Photo,
                 photo: *facts,
+                disk: Some(DiskFacts {
+                    size: f.size,
+                    mtime_ns: f.mtime_ns,
+                }),
                 ..file_entry(&f.path)
             }),
     );
@@ -1988,7 +2091,7 @@ pub fn complete_picture(lib: &Library, e: &mut VideoEntry, attempt: usize) -> Pi
     // An eject waits for this read to end.
     // A file still in the cloud is not read: that would download it, and a picture maker that
     // gives up cancels the download. It is looked at again later (see `folder::background`).
-    if e.thumbnail.is_none() && crate::cloud::is_placeholder(&e.path) {
+    if e.thumbnail.is_none() && vuna_core::cloud::is_placeholder(&e.path) {
         return Picture::Missing;
     }
     let _reading = crate::volumes::read_guard(&e.path);
@@ -2071,7 +2174,7 @@ pub fn ensure_length(lib: &Library, e: &mut VideoEntry) -> bool {
     let info = match lib.probed_info(&e.path) {
         Ok(Some(info)) => info,
         Ok(None) => {
-            if crate::cloud::is_placeholder(&e.path) {
+            if vuna_core::cloud::is_placeholder(&e.path) {
                 return false;
             }
             let _reading = crate::volumes::read_guard(&e.path);
@@ -3215,6 +3318,28 @@ mod tests {
         // A deadline that has passed leaves every folder unknown, and unknown is shown.
         let chains = media_tree::page_entries(&top, true, MediaKinds::IMAGE, Instant::now());
         assert_eq!(chains.len(), 2);
+    }
+
+    /// How long the page of a big tree takes: `VUNA_TIME_DIR=/some/tree cargo test -p vuna-app
+    /// --release page_of_a_big_tree -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn time_the_page_of_a_big_tree() {
+        let Some(dir) = std::env::var_os("VUNA_TIME_DIR") else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open(&tmp.path().join("library.sqlite3")).unwrap();
+        let page = Page::Folder(canonical(Path::new(&dir)));
+        let began = Instant::now();
+        let data = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::ALL_VISUAL);
+        println!(
+            "{} tiles, {} read, {} files in {:?}",
+            data.page_folders.len(),
+            data.page_folders.iter().filter(|f| f.counted).count(),
+            data.page_videos.len(),
+            began.elapsed()
+        );
     }
 
     #[test]

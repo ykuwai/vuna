@@ -2,6 +2,7 @@
 //! the player state everyone reads, and content-based media identity.
 
 pub mod appearance;
+pub mod cloud;
 pub mod command;
 pub mod i18n;
 pub mod kinds;

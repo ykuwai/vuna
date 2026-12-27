@@ -89,6 +89,7 @@ export component StartScreen inherits Rectangle {
     in property <bool> page-gone;             // the folder's drive was taken out (D-085)
     in property <string> page-gone-name;
     callback reload-page;
+    callback stop-reading;
     // Folder page: the last `page-hidden` of page-videos are marked "not interested"; they sit
     // folded at the bottom, shown when `page-hidden-open`.
     in property <int> page-hidden;
@@ -669,6 +670,9 @@ export component StartScreen inherits Rectangle {
                         gone-name: root.page-gone-name;
                         reload => {
                             root.reload-page();
+                        }
+                        stop-reading => {
+                            root.stop-reading();
                         }
                         page-hidden: root.page-hidden;
                         page-hidden-open <=> root.page-hidden-open;

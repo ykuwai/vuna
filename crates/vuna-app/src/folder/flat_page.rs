@@ -118,6 +118,7 @@ impl<'a> FlatPage<'a> {
                     title: stem_title(&f.path),
                     folder: found.rel.clone(),
                     not_interested: marked,
+                    disk: Some(disk_facts(f)),
                     ..VideoEntry::bare(&f.path)
                 },
                 keys: Keys {
@@ -146,6 +147,7 @@ impl<'a> FlatPage<'a> {
         for (f, mut entry) in audio.into_iter().zip(cards) {
             self.present = self.present.union(MediaKinds::AUDIO);
             entry.folder = found.rel.clone();
+            entry.disk = Some(disk_facts(f));
             self.rows.push(Row {
                 keys: Keys {
                     size: f.size,
@@ -207,6 +209,13 @@ impl<'a> FlatPage<'a> {
     }
 }
 
+fn disk_facts(f: &super::flat::FlatFile) -> crate::home::DiskFacts {
+    crate::home::DiskFacts {
+        size: f.size,
+        mtime_ns: f.mtime_ns,
+    }
+}
+
 fn kind_bit(kind: EntryKind) -> MediaKinds {
     match kind {
         EntryKind::Video => MediaKinds::VIDEO,
@@ -221,6 +230,7 @@ fn photo_entry(f: &super::flat::FlatFile, rel: String, facts: PhotoFacts) -> Vid
         folder: rel,
         kind: EntryKind::Photo,
         photo: facts,
+        disk: Some(disk_facts(f)),
         ..VideoEntry::bare(&f.path)
     }
 }
