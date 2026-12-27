@@ -63,6 +63,19 @@ pub fn wire(ui: &AppWindow, prefs: &std::rc::Rc<RefCell<prefs::Prefs>>) {
     });
 }
 
+/// The installer closes without a word and starts vuna: vuna says that it is installed, and where
+/// to find it next time. A little after the window is there, so that it is not missed.
+pub fn say_installed() {
+    slint::Timer::single_shot(std::time::Duration::from_secs(1), || {
+        if let Some(entry) = windows::last_active()
+            && let Ok(app) = entry.app.try_borrow()
+        {
+            let text = entry.ui.global::<crate::Strings>().get_just_installed();
+            app.note_requested_for(text, 6000);
+        }
+    });
+}
+
 /// As vuna quits: a downloaded version goes in once the process has exited.
 pub fn on_exit() {
     if let Some(updater) = UPDATER.get() {

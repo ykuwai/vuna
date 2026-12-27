@@ -85,6 +85,8 @@ export global Strings {
     public pure function cast-converting(name: string, percent: int) -> string {
         return @tr("Preparing the video for {} ({}%)", name, percent);
     }
+    // Windows, when the installer has just started vuna.
+    out property <string> just-installed: @tr("vuna is installed. Next time, open it from the Start menu.");
     out property <string> loop-cleared: @tr("Loop cleared");
     out property <string> loop-on: @tr("Loop turned on");
     out property <string> loop-off: @tr("Loop turned off");
