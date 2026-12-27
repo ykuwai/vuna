@@ -772,6 +772,10 @@ msgctxt "Hero"
 msgid "Folder suggestions"
 msgstr "フォルダの候補"
 
+msgctxt "FolderSuggestions"
+msgid "Folder suggestions"
+msgstr "フォルダの候補"
+
 msgctxt "RecentCard"
 msgid "More actions"
 msgstr "その他の操作"

@@ -5,6 +5,7 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { ClickArea, PillButton, PillKind } from "buttons.slint";
+import { SectionTitle } from "pageparts.slint";
 
 // "Downloads  +": adds the folder to the sidebar and shows it.
 component FolderChip inherits Rectangle {
@@ -40,6 +41,36 @@ component FolderChip inherits Rectangle {
         }
     }
     ta := ClickArea { }
+}
+
+// The suggested folders in a row; a click on one adds it.
+component FolderChips inherits HorizontalLayout {
+    in property <[string]> names;
+    callback add(int);
+    spacing: Theme.gap-l;
+    for name[i] in root.names: FolderChip {
+        name: name;
+        clicked => {
+            root.add(i);
+        }
+    }
+}
+
+// The same on a Home that has folders already (the welcome is gone with the first one).
+export component FolderSuggestions inherits VerticalLayout {
+    in property <[string]> names;
+    callback add(int);
+    spacing: Theme.gap-l;
+    SectionTitle {
+        text: @tr("Folder suggestions");
+    }
+    FolderChips {
+        alignment: start;
+        names: root.names;
+        add(i) => {
+            root.add(i);
+        }
+    }
 }
 
 // The big "start here" block for an empty Home.
@@ -107,14 +138,11 @@ export component Hero inherits VerticalLayout {
             font-weight: 600;
             horizontal-alignment: center;
         }
-        HorizontalLayout {
+        FolderChips {
             alignment: center;
-            spacing: Theme.gap-l;
-            for name[i] in root.suggested: FolderChip {
-                name: name;
-                clicked => {
-                    root.add-suggested(i);
-                }
+            names: root.suggested;
+            add(i) => {
+                root.add-suggested(i);
             }
         }
     }

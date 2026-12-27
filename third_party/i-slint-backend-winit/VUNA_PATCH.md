@@ -31,3 +31,8 @@ selected and then typed over in Japanese stayed on screen beside the pre-edit un
 first non-empty pre-edit now carries a `replacement_range` covering the selection, which the core
 deletes before showing the pre-edit; later updates, an empty pre-edit and a cancel delete nothing.
 The commit is delivered as before. Drop it when Slint replaces the selection itself.
+
+Another change, in the new `pinch.rs` (exported from `lib.rs` as `dispatch_pinch`): hands the window
+a pinch that winit does not report. Windows sends a touchpad's pinch as Ctrl and the wheel; vuna
+recognizes it (`crates/vuna-app/src/pinch.rs`) and the same `ScaleRotateGestureHandler`s as on macOS
+get it. Drop it when winit reports `PinchGesture` for Windows touchpads.
