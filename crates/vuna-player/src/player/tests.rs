@@ -522,6 +522,31 @@ fn the_delays_step_stay_in_range_and_reset_when_the_next_file_opens() {
 }
 
 #[test]
+fn a_press_is_not_lost_to_a_late_word_of_the_delay_before_it() {
+    let player = crate::test_support::headless(true);
+    for round in 0..300u64 {
+        player.apply(PlayerCommand::SetSubtitleDelay(0.0));
+        for press in 1..=5 {
+            player.apply(PlayerCommand::AdjustSubtitleDelay(0.1));
+            // The word of a press comes in at a different moment of the ones after it.
+            std::thread::sleep(Duration::from_micros(round * 7 % 400));
+            let delay = player.sync().delays.subtitle;
+            assert!(
+                (delay - f64::from(press) * 0.1).abs() < 1e-6,
+                "round {round}, press {press}: {delay}"
+            );
+        }
+    }
+    assert!(
+        wait_until(|| {
+            let d: f64 = player.mpv().get_property("sub-delay").unwrap_or(0.0);
+            (d - 0.5).abs() < 1e-3
+        }),
+        "mpv follows"
+    );
+}
+
+#[test]
 fn a_failure_is_forgotten_when_the_next_file_is_asked_for() {
     if !lavfi_plays() {
         return;
