@@ -45,6 +45,10 @@ pub trait WindowExtStartupNotify {
     ///
     /// The token will be delivered inside
     fn request_activation_token(&self) -> Result<AsyncRequestSerial, NotSupportedError>;
+
+    /// vuna patch: use a token somebody else was given (a second launch of the program) on this
+    /// window, which is open already.
+    fn activate_with_token(&self, token: ActivationToken);
 }
 
 pub trait WindowAttributesExtStartupNotify {
@@ -71,6 +75,11 @@ impl EventLoopExtStartupNotify for ActiveEventLoop {
 impl WindowExtStartupNotify for Window {
     fn request_activation_token(&self) -> Result<AsyncRequestSerial, NotSupportedError> {
         self.window.request_activation_token()
+    }
+
+    // vuna patch
+    fn activate_with_token(&self, token: ActivationToken) {
+        self.window.activate_with_token(token)
     }
 }
 

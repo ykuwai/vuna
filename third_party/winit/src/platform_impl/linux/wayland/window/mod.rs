@@ -543,6 +543,13 @@ impl Window {
         xdg_activation_token.commit();
     }
 
+    // vuna patch
+    pub fn activate_with_token(&self, token: crate::window::ActivationToken) {
+        if let Some(xdg_activation) = self.xdg_activation.as_ref() {
+            xdg_activation.activate(token.token, self.surface());
+        }
+    }
+
     pub fn request_activation_token(&self) -> Result<AsyncRequestSerial, NotSupportedError> {
         let xdg_activation = match self.xdg_activation.as_ref() {
             Some(xdg_activation) => xdg_activation,

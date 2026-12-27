@@ -180,6 +180,7 @@ fn drags_on_the_boxes_and_bars() {
     crate::rightcol_tests::dragging_across_two_columns();
     crate::rightcol_tests::shared_sort_and_shuffle_tools();
     crate::rightcol_tests::tagged_files_offer_the_folder_tools();
+    crate::selectable_tests::tab_selects_the_text_and_goes_on();
     crate::selectable_tests::text_drag_and_multiple_clicks_select_without_scrolling();
     crate::selectable_tests::shift_arrows_extend_home_grid_ranges_and_shrink_them();
     crate::tab_focus_tests::tab_walks_the_page();

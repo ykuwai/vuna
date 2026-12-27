@@ -5,7 +5,8 @@
 //! Transport: a TCP listener on 127.0.0.1 (works the same on Windows, macOS and Linux without
 //! platform-specific pipes), guarded by the same per-install token as the MCP server.
 //! Message: `vuna-open <token>\n` (or `vuna-open <token> new-window\n`) followed by one absolute
-//! path per line, then an empty line.
+//! path per line, then an empty line. The first line may end in ` activate=<desktop token>`
+//! (`activation`), which vuna before 0.1.2 refuses: the launcher then asks again without it.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -23,17 +24,34 @@ fn addr() -> SocketAddr {
     SocketAddr::from((Ipv4Addr::LOCALHOST, port))
 }
 
-/// Tries to hand `paths` to a running vuna. Returns true if one accepted them.
-pub fn forward_to_running(paths: &[PathBuf], new_window: bool, token: &str) -> bool {
-    forward_to(addr(), paths, new_window, token)
+/// What a later launch hands over.
+#[derive(Debug, Default, PartialEq)]
+pub struct Handoff {
+    pub paths: Vec<PathBuf>,
+    /// They asked for a new window.
+    pub new_window: bool,
+    /// The desktop's token of that launch, for the window that comes to the front.
+    pub activation: Option<String>,
 }
 
-fn forward_to(addr: SocketAddr, paths: &[PathBuf], new_window: bool, token: &str) -> bool {
+/// Tries to hand `paths` to a running vuna. Returns true if one accepted them.
+pub fn forward_to_running(
+    paths: &[PathBuf],
+    new_window: bool,
+    token: &str,
+    activation: Option<&str>,
+) -> bool {
+    let first = header(token, new_window);
+    activation.is_some_and(|a| forward_to(addr(), paths, &format!("{first}{ACTIVATE}{a}")))
+        || forward_to(addr(), paths, &first)
+}
+
+fn forward_to(addr: SocketAddr, paths: &[PathBuf], first: &str) -> bool {
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
         return false;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let mut message = header(token, new_window);
+    let mut message = first.to_string();
     message.push('\n');
     for p in paths {
         let abs = crate::folder::canonical(p);
@@ -48,7 +66,9 @@ fn forward_to(addr: SocketAddr, paths: &[PathBuf], new_window: bool, token: &str
     BufReader::new(stream).read_line(&mut reply).is_ok() && reply.trim() == "ok"
 }
 
-/// The first line of a message.
+const ACTIVATE: &str = " activate=";
+
+/// The first line of a message, without the desktop's token.
 fn header(token: &str, new_window: bool) -> String {
     if new_window {
         format!("vuna-open {token} new-window")
@@ -57,19 +77,14 @@ fn header(token: &str, new_window: bool) -> String {
     }
 }
 
-/// Accepts files from later launches. `on_open` runs on the listener thread, with the files and
-/// whether they asked for a new window.
-pub fn listen(token: String, on_open: impl Fn(Vec<PathBuf>, bool) + Send + 'static) {
+/// Accepts files from later launches. `on_open` runs on the listener thread.
+pub fn listen(token: String, on_open: impl Fn(Handoff) + Send + 'static) {
     listen_on(addr(), token, on_open);
 }
 
 /// Returns whether the listener thread runs. When the port is taken (another vuna with another
 /// token, or an unrelated program) nothing is started and this vuna simply runs on its own.
-fn listen_on(
-    addr: SocketAddr,
-    token: String,
-    on_open: impl Fn(Vec<PathBuf>, bool) + Send + 'static,
-) -> bool {
+fn listen_on(addr: SocketAddr, token: String, on_open: impl Fn(Handoff) + Send + 'static) -> bool {
     let listener = match TcpListener::bind(addr) {
         Ok(l) => l,
         Err(e) => {
@@ -90,7 +105,12 @@ fn listen_on(
             if reader.read_line(&mut first).is_err() {
                 continue;
             }
-            let new_window = match first.trim_end() {
+            let first = first.trim_end_matches(['\r', '\n']);
+            let (first, activation) = match first.split_once(ACTIVATE) {
+                Some((first, a)) => (first, Some(a.to_string())),
+                None => (first, None),
+            };
+            let new_window = match first {
                 line if line == header(&token, false) => false,
                 line if line == header(&token, true) => true,
                 _ => continue,
@@ -106,7 +126,11 @@ fn listen_on(
                 line.clear();
             }
             let _ = (&stream).write_all(b"ok\n");
-            on_open(paths, new_window);
+            on_open(Handoff {
+                paths,
+                new_window,
+                activation,
+            });
         }
     })
 }
@@ -128,7 +152,7 @@ mod tests {
     fn taken_port_returns_at_once_without_a_listener() {
         let (_holder, taken) = free_addr();
         let started = Instant::now();
-        assert!(!listen_on(taken, "t".into(), |_, _| panic!(
+        assert!(!listen_on(taken, "t".into(), |_| panic!(
             "no files expected"
         )));
         assert!(started.elapsed() < Duration::from_secs(1));
@@ -141,22 +165,29 @@ mod tests {
         let (probe, addr) = free_addr();
         drop(probe);
         let (tx, rx) = mpsc::channel();
-        assert!(listen_on(addr, "mine".into(), move |p, w| {
-            let _ = tx.send((p, w));
+        assert!(listen_on(addr, "mine".into(), move |files| {
+            let _ = tx.send(files);
         }));
         let started = Instant::now();
         assert!(!forward_to(
             addr,
             &[PathBuf::from("/x/a.mp4")],
-            false,
-            "theirs"
+            &header("theirs", false)
         ));
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(rx.try_recv().is_err());
         // The same token is accepted, with the window flag.
-        assert!(forward_to(addr, &[PathBuf::from("/x/a.mp4")], true, "mine"));
-        let (paths, new_window) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(new_window);
-        assert_eq!(paths.len(), 1);
+        let first = header("mine", true);
+        assert!(forward_to(addr, &[PathBuf::from("/x/a.mp4")], &first));
+        let files = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(files.new_window);
+        assert_eq!(files.paths.len(), 1);
+        assert_eq!(files.activation, None);
+        // And with the desktop's token, which may hold a space.
+        let first = format!("{first}{ACTIVATE}gnome shell/7_TIME1");
+        assert!(forward_to(addr, &[], &first));
+        let files = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(files.new_window);
+        assert_eq!(files.activation.as_deref(), Some("gnome shell/7_TIME1"));
     }
 }
