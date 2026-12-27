@@ -56,6 +56,10 @@ impl FrameThrottle for TimerBasedFrameThrottle {
         let timer = Rc::downgrade(&self.timer);
         let interval =
             std::time::Duration::from_millis((1000 * 1000) / refresh_interval_millihertz);
+        // vuna patch: on Windows the swap already waits for the display. A whole refresh of waiting
+        // here, then the drawing, then the swap came to more than a refresh, so an animation
+        // missed one every few frames. Half a refresh leaves the rest of it for the drawing.
+        let interval = if cfg!(windows) { interval / 2 } else { interval };
         self.timer.start(TimerMode::Repeated, interval, move || {
             redraw_now(&window_adapter);
 

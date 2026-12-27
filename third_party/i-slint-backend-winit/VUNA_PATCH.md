@@ -36,3 +36,9 @@ Another change, in the new `pinch.rs` (exported from `lib.rs` as `dispatch_pinch
 a pinch that winit does not report. Windows sends a touchpad's pinch as Ctrl and the wheel; vuna
 recognizes it (`crates/vuna-app/src/pinch.rs`) and the same `ScaleRotateGestureHandler`s as on macOS
 get it. Drop it when winit reports `PinchGesture` for Windows touchpads.
+
+Another change, in `frame_throttle.rs` (marked "vuna patch"): on Windows the timer that paces redraws
+waits half a refresh of the display instead of a whole one. The buffer swap waits for the display as
+well, so waiting a whole refresh and then drawing took longer than one, and animations missed a frame
+every now and then (50 to 58 frames a second on a 60 Hz laptop). Drop it when Slint paces its frames
+by the display on Windows.
