@@ -98,7 +98,7 @@ vuna is an ordinary desktop program (Win32), built with Rust. It plays, shows an
 vuna is a player, browser and editor for the user's own video, photo and music files. There is no account and nothing to buy. To try it, open any video, or add a folder with videos and photos from the sidebar.
 
 - **ffmpeg** is not in the package. Only editing videos and making subtitles need it. Without it, vuna shows how to install it, and the rest works.
-- **Network.** Lyrics from lrclib.net, a free public service, for songs without lyrics (Settings, Playback turns it off). A speech model from Hugging Face, only when the user chooses to download one. Playing on a Chromecast or a TV in the local network, off until the user switches it on. This copy does not update itself.
+- **Network.** Lyrics from lrclib.net, a free public service, for songs without lyrics (Settings, Playback turns it off). A speech model from Hugging Face, only when the user chooses to download one. Playing on a Chromecast or a TV in the local network, off until the user switches on Play on a device in Settings, Playback. This copy does not update itself.
 - **Local connections.** vuna listens on 127.0.0.1 only, so that a second launch hands its files to the running app, and so that an AI assistant the user has set up can control playback (Model Context Protocol). That needs a secret key and can be turned off in Settings, AI assistants. There is no AI in vuna.
 - **Microphone.** Only for recording a voice in the video editor.
 
