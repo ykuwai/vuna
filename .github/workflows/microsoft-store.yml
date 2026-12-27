@@ -12,6 +12,7 @@ on:
     paths:
       - .github/workflows/microsoft-store.yml
       - xtask/src/msix.rs
+      - scripts/check-window.ps1
   workflow_dispatch:
 
 permissions:
@@ -88,6 +89,10 @@ jobs:
             sleep 5
           } | "$vuna" mcp | tee answer.txt
           grep -q '"serverInfo"' answer.txt
+      - name: Does its window come up?
+        shell: pwsh
+        timeout-minutes: 5
+        run: scripts/check-window.ps1 "$env:LOCALAPPDATA\Microsoft\WindowsApps\vuna.exe"
       - uses: actions/upload-artifact@v7
         with:
           name: vuna-win-Store
