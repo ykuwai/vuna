@@ -19,6 +19,8 @@ $any = [Windows.Automation.Condition]::TrueCondition
 $tree = [Windows.Automation.TreeScope]
 
 function Save-Screen([string]$Name) {
+    # The names of the buttons change before the window is drawn, and the desktop draws its icons later still.
+    Start-Sleep -Seconds 2
     $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $picture = [Drawing.Bitmap]::new($area.Width, $area.Height)
     $canvas = [Drawing.Graphics]::FromImage($picture)

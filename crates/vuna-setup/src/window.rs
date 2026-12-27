@@ -260,6 +260,7 @@ fn work(root: &Path, log: &Path, window: &Weak<SetupWindow>) -> io::Result<()> {
             return Err(io::Error::other("Setup did not end in ten minutes"));
         }
     };
+    system::refresh_icons();
     // Its word alone is not enough: without a window it also says that all is well when it
     // stopped for a missing part.
     if !status.success() || system::installed_version(root).as_deref() != Some(VERSION) {

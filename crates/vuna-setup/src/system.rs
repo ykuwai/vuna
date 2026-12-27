@@ -16,6 +16,7 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SPI_GETWORKAREA,
     SystemParametersInfoW, WM_CLOSE,
@@ -91,6 +92,20 @@ pub fn open_vuna(root: &Path) -> io::Result<()> {
         .current_dir(root)
         .spawn()
         .map(drop)
+}
+
+/// Has the desktop and the taskbar read their icons anew. While Velopack replaces the files there
+/// is no vuna.exe, and a shortcut drawn in that moment keeps the blank page of a missing program.
+pub fn refresh_icons() {
+    // SAFETY: this event takes no items.
+    unsafe {
+        SHChangeNotify(
+            SHCNE_ASSOCCHANGED as i32,
+            SHCNF_IDLIST,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
 }
 
 /// Shows a file in the program for its kind.
