@@ -35,6 +35,28 @@ impl VelopackBackend {
     }
 }
 
+/// Whether vuna.app belongs to somebody else: root, as the installers of 0.1.0 and 0.1.1 left it,
+/// or another user of this Mac. The updater then has to ask for an administrator's password,
+/// which it does only when it is not silent. After that the app is this user's.
+#[cfg(target_os = "macos")]
+fn needs_password() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let owner = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| m.uid());
+    let exe = std::env::current_exe().ok();
+    // vuna.app/Contents/MacOS/vuna
+    let app = exe.as_deref().and_then(|e| e.ancestors().nth(3));
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    match (app.and_then(owner), home.as_deref().and_then(owner)) {
+        (Some(app), Some(user)) => app != user,
+        _ => false,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn needs_password() -> bool {
+    false
+}
+
 impl Backend for VelopackBackend {
     fn pending(&self) -> Option<String> {
         self.waiting.as_ref().map(|a| a.Version.clone())
@@ -80,8 +102,9 @@ impl Backend for VelopackBackend {
             (None, None) => return Err("nothing was downloaded".into()),
         };
         let restart_now = restart.is_some();
+        let silent = !(restart_now && needs_password());
         self.manager
-            .wait_exit_then_apply_updates(&asset, true, restart_now, restart.unwrap_or_default())
+            .wait_exit_then_apply_updates(&asset, silent, restart_now, restart.unwrap_or_default())
             .map_err(|e| e.to_string())
     }
 }

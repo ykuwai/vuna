@@ -16,7 +16,7 @@ use std::sync::atomic::Ordering;
 /// app. Shown even if the server can't start now (the setup stays the same once the port is
 /// free).
 pub(super) fn mcp_setup(ui: &AppWindow, shared: &Rc<Shared>) {
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = crate::program() {
         ui.set_mcp_command(vuna_mcp::claude_add_command(&exe).into());
         ui.set_mcp_json(vuna_mcp::mcp_json(&exe).into());
     }

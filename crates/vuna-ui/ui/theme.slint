@@ -358,4 +358,6 @@ export global Ease {
 // the control is (the app wires it to `AppWindow.focus-keys`).
 export global KeyFocus {
     callback focus();
+    // The last press was of the pointer, not of a key (window/events.rs).
+    in property <bool> by-pointer;
 }

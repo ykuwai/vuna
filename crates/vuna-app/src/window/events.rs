@@ -244,6 +244,17 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
                 }
             });
         }
+        // What moves the keyboard next, for the texts that can be selected (`KeyFocus`).
+        let by_pointer = match event {
+            E::MouseInput { .. } | E::Touch(_) => Some(true),
+            E::KeyboardInput { .. } => Some(false),
+            _ => None,
+        };
+        if let Some(by_pointer) = by_pointer
+            && let Some(ui) = weak.upgrade()
+        {
+            ui.global::<crate::KeyFocus>().set_by_pointer(by_pointer);
+        }
         let Ok(mut app) = app.try_borrow_mut() else {
             return EventResult::Propagate;
         };

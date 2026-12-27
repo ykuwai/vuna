@@ -17,6 +17,7 @@ import { CastState } from "cast.slint";
 import { Features } from "features.slint";
 import { Updates, UpdateStatus } from "update.slint";
 import { EditMenu } from "editmenu.slint";
+import { ReadOnlyText } from "selectabletext.slint";
 import { SpeechChoices, SpeechState } from "speech.slint";
 
 export struct AccentChoice {
@@ -54,18 +55,15 @@ export component CodeBlock inherits Rectangle {
     border-width: 1px;
     border-color: Theme.edge;
     height: code.preferred-height + 20px;
-    code := TextInput {
+    code := ReadOnlyText {
         x: 10px;
         y: 10px;
         width: parent.width - 20px;
         text: root.text;
-        read-only: true;
         wrap: char-wrap;
         color: Theme.accent-ink;
         font-size: Theme.font-small;
         font-family: "monospace";
-        selection-background-color: Theme.selection;
-        selection-foreground-color: Theme.selection-text;
     }
     EditMenu {
         read-only: true;

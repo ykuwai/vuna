@@ -1826,6 +1826,16 @@ impl UnownedWindow {
         Ok(token)
     }
 
+    // vuna patch
+    #[inline]
+    pub fn activate_with_token(&self, token: crate::window::ActivationToken) {
+        if let Err(err) =
+            self.xconn.remove_activation_token(self.xwindow as xproto::Window, &token.token)
+        {
+            warn!("Failed to use the activation token: {err}");
+        }
+    }
+
     #[inline]
     pub fn request_activation_token(&self) -> Result<AsyncRequestSerial, NotSupportedError> {
         let serial = AsyncRequestSerial::get();
