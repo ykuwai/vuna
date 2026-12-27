@@ -116,9 +116,16 @@ use vuna_library::Library;
 pub use vuna_ui::*;
 
 /// The file to start vuna again with, now or later. An AppImage runs from a folder that is there
-/// only while it runs, so for one it is the AppImage itself.
+/// only while it runs, so for one it is the AppImage itself. The Microsoft Store's copy is in a
+/// folder named after its version, so for it it is the alias Windows keeps for it.
 fn program() -> std::io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
+    #[cfg(windows)]
+    if let Some(alias) = store_alias_of(&exe, std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .filter(|a| a.symlink_metadata().is_ok())
+    {
+        return Ok(alias);
+    }
     Ok(appimage_of(
         &exe,
         std::env::var_os("APPDIR").map(PathBuf::from),
@@ -137,10 +144,34 @@ fn appimage_of(
     exe.starts_with(appdir?).then_some(appimage?)
 }
 
+/// The alias of the Microsoft Store's copy (`xtask msix`), if `exe` is that copy. It can be turned
+/// off in Windows' settings, so it may not be there.
+#[cfg(any(windows, test))]
+fn store_alias_of(exe: &std::path::Path, local_app_data: Option<PathBuf>) -> Option<PathBuf> {
+    let packages = std::ffi::OsStr::new("WindowsApps");
+    exe.components()
+        .any(|c| c.as_os_str().eq_ignore_ascii_case(packages))
+        .then_some(local_app_data?)
+        .map(|dir| dir.join("Microsoft").join("WindowsApps").join("vuna.exe"))
+}
+
 #[cfg(test)]
 mod program_tests {
-    use super::appimage_of;
+    use super::{appimage_of, store_alias_of};
     use std::path::Path;
+
+    #[test]
+    fn the_stores_copy_goes_by_its_alias() {
+        let local = Path::new("local");
+        let packaged = Path::new("files/WindowsApps/1234.vuna_1.1.2.0_x64__abc/vuna.exe");
+        assert_eq!(
+            store_alias_of(packaged, Some(local.into())),
+            Some(local.join("Microsoft/WindowsApps/vuna.exe"))
+        );
+        assert_eq!(store_alias_of(packaged, None), None);
+        let plain = Path::new("local/vuna/current/vuna.exe");
+        assert_eq!(store_alias_of(plain, Some(local.into())), None);
+    }
 
     #[test]
     fn only_the_appimage_vuna_runs_from_counts() {
