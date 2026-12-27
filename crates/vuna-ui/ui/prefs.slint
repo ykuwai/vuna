@@ -1215,7 +1215,7 @@ export component Preferences inherits ModalSheet {
 
                             ToggleRow {
                                 heading: @tr("Play on a device");
-                                note: @tr("Shows the button that plays a video on a Chromecast on your home network, when there is one. vuna looks for devices once when it starts and again when you open the list. The video is sent over the network only while it plays on the device.");
+                                note: @tr("Plays a video on a Chromecast on your home network, with a button that shows when there is one. vuna looks for devices only while this is on, and your system may ask you to let vuna use the network. The video is sent over the network only while it plays on the device.");
                                 on: CastState.enabled;
                                 toggled => {
                                     CastState.toggle-enabled();
