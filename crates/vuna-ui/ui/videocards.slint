@@ -6,6 +6,7 @@ import { Badge, BadgeSize, ClickArea, NavTouch, RoundIconButton } from "buttons.
 import { CardEdit, PreviewGate, PreviewState, VideoDrag } from "preview.slint";
 import { RenameField } from "renamefield.slint";
 import { CardLayout, Ease, Theme, WindowResize } from "theme.slint";
+import { HoverPlate } from "hoverplate.slint";
 import { FavoriteMark, SceneMark } from "favoritemark.slint";
 import { Icon, Icons, ItemIcon } from "icons.slint";
 import { RecentItem } from "types.slint";
@@ -47,6 +48,9 @@ export component RecentCard inherits Rectangle {
     // its title comes up over the foot of it while the pointer is on it (the folder page when
     // file names are not shown).
     in property <bool> show-text: true;
+    // In the justified rows of a page that mixes photos in: the cards stand 6px apart with one line of room
+    // under the picture, so the text stays small and there is no plate and no ⋮ button.
+    in property <bool> compact;
     callback drag(length, length);
     callback drop;
     property <bool> dragging;
@@ -65,7 +69,8 @@ export component RecentCard inherits Rectangle {
     property <bool> folder-hot;
     property <bool> other-hot;
     property <bool> dupe-hot;
-    out property <bool> hovered: card-ta.has-hover || remove-btn.hovered || bar-ta.has-hover || mute-btn.hovered || cc-btn.hovered || check.hovered || root.folder-hot || root.other-hot || root.dupe-hot;
+    property <bool> more-hot;
+    out property <bool> hovered: card-ta.has-hover || remove-btn.hovered || bar-ta.has-hover || mute-btn.hovered || cc-btn.hovered || check.hovered || root.folder-hot || root.other-hot || root.dupe-hot || root.more-hot;
     // The pointer is on the preview's seek bar: it thickens and the mini window shows.
     property <bool> bar-hot: root.previewing && bar-ta.has-hover;
     // Like YouTube: while the preview just plays, a thin translucent line flush with the bottom
@@ -108,6 +113,14 @@ export component RecentCard inherits Rectangle {
                 self.running = false;
                 root.remove();
             }
+        }
+
+        plate := HoverPlate {
+            on: root.hovered && root.interactive && !root.compact && !root.lifted && !root.dragging && !root.leaving;
+            picture: root.item.thumb;
+            has-picture: root.item.has-thumb;
+            box-width: root.width;
+            box-height: content.preferred-height;
         }
 
         // The whole card (thumbnail and text) opens the video. Ctrl (⌘) held at the press, or a middle
@@ -185,8 +198,8 @@ export component RecentCard inherits Rectangle {
             pic-h: root.width / root.thumb-aspect;
         }
 
-        VerticalLayout {
-        spacing: Theme.gap-m;
+        content := VerticalLayout {
+        spacing: root.compact ? Theme.gap-m : Theme.gap-l;
         // The texts sit right under the picture, whatever room the card was given (a title of one
         // line did not pull the folder up to it).
         alignment: start;
@@ -503,82 +516,110 @@ export component RecentCard inherits Rectangle {
                 }
             }
         }
-        // The title, or a field in its place while it's renamed (right-click, Rename).
-        if root.show-text && !root.renaming: Text {
-            text: FileNames.display(root.item.title, root.item.path);
-            color: Theme.text;
-            font-size: Theme.font-body;
-            font-weight: Theme.weight-title;
-            // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
-            // every font run of the last line, wherever Japanese meets Latin.
-            wrap: word-wrap;
-            max-lines: 2;
-            overflow: clip;
-        }
-        if root.show-text && root.renaming: RenameField {
-            path: root.item.path;
-        }
-        // Under the title, flush left: where it is (a click goes to that folder), and, for a video
-        // left part-way, the other way to start than a click on the card takes (text only).
-        if root.show-text: Rectangle {
-            height: detail-text.preferred-height;
-            detail-text := Text {
-                x: 0px;
-                width: parent.width;
-                text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
-                color: root.renaming && CardEdit.error != "" ? Theme.danger-text : folder-ta.has-hover && folder-ta.enabled ? Theme.accent-ink : Theme.text-muted;
-                font-size: Theme.font-small;
-                horizontal-alignment: left;
-                overflow: elide;
-            }
-            folder-ta := TouchArea {
-                x: 0px;
-                width: min(detail-text.preferred-width, parent.width);
-                changed has-hover => {
-                    root.folder-hot = self.has-hover;
+        if root.show-text: HorizontalLayout {
+            spacing: Theme.gap-xs;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                spacing: Theme.gap-xs;
+                // The title, or a field in its place while it's renamed (right-click, Rename).
+                if !root.renaming: Text {
+                    text: FileNames.display(root.item.title, root.item.path);
+                    color: Theme.text;
+                    font-size: root.compact ? Theme.font-body : Theme.font-section;
+                    font-weight: root.compact ? Theme.weight-title : Theme.weight-medium;
+                    // Up to two lines, then cut. Not elided: with an ellipsis Slint 1.18 draws dots after
+                    // every font run of the last line, wherever Japanese meets Latin.
+                    wrap: word-wrap;
+                    max-lines: 2;
+                    overflow: clip;
                 }
-                enabled: root.item.detail != "" && !root.renaming && root.interactive && !Selection.picking(root.section);
-                mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
-                pointer-event(e) => {
-                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
-                        root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                if root.renaming: RenameField {
+                    path: root.item.path;
+                }
+                // Under the title, flush left: where it is (a click goes to that folder), and, for a video
+                // left part-way, the other way to start than a click on the card takes (text only).
+                if root.item.detail != "" || (root.renaming && CardEdit.error != ""): Rectangle {
+                    height: detail-text.preferred-height;
+                    detail-text := Text {
+                        x: 0px;
+                        width: parent.width;
+                        text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
+                        color: root.renaming && CardEdit.error != "" ? Theme.danger-text : folder-ta.has-hover && folder-ta.enabled ? Theme.accent-ink : plate.on ? plate.ink : Theme.text-muted;
+                        font-size: root.compact ? Theme.font-small : Theme.font-body;
+                        horizontal-alignment: left;
+                        overflow: elide;
+                    }
+                    folder-ta := TouchArea {
+                        x: 0px;
+                        width: min(detail-text.preferred-width, parent.width);
+                        changed has-hover => {
+                            root.folder-hot = self.has-hover;
+                        }
+                        enabled: root.item.detail != "" && !root.renaming && root.interactive && !Selection.picking(root.section);
+                        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                        pointer-event(e) => {
+                            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
+                        clicked => {
+                            ResumeNote.open-folder(root.section, root.index);
+                        }
                     }
                 }
-                clicked => {
-                    ResumeNote.open-folder(root.section, root.index);
-                }
-            }
-        }
-        if root.show-text && root.item.has-resume && !root.renaming && root.interactive: Rectangle {
-            height: other-label.preferred-height;
-            other-label := Text {
-                x: 0px;
-                width: parent.width;
-                text: ResumeNote.mode-beginning ? root.item.resume-label : @tr("From the start");
-                color: other-ta.has-hover ? Theme.accent-ink : Theme.text-muted;
-                font-size: Theme.font-small;
-                font-weight: 600;
-                horizontal-alignment: left;
-                overflow: elide;
-            }
-            other-ta := TouchArea {
-                x: 0px;
-                width: min(other-label.preferred-width, parent.width);
-                changed has-hover => {
-                    root.other-hot = self.has-hover;
-                }
-                enabled: !Selection.picking(root.section);
-                mouse-cursor: MouseCursor.pointer;
-                pointer-event(e) => {
-                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
-                        root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                if root.item.has-resume && !root.renaming && root.interactive: Rectangle {
+                    height: other-label.preferred-height;
+                    other-label := Text {
+                        x: 0px;
+                        width: parent.width;
+                        text: ResumeNote.mode-beginning ? root.item.resume-label : @tr("From the start");
+                        color: other-ta.has-hover ? Theme.accent-ink : plate.on ? plate.ink : Theme.text-muted;
+                        font-size: Theme.font-small;
+                        font-weight: 600;
+                        horizontal-alignment: left;
+                        overflow: elide;
+                    }
+                    other-ta := TouchArea {
+                        x: 0px;
+                        width: min(other-label.preferred-width, parent.width);
+                        changed has-hover => {
+                            root.other-hot = self.has-hover;
+                        }
+                        enabled: !Selection.picking(root.section);
+                        mouse-cursor: MouseCursor.pointer;
+                        pointer-event(e) => {
+                            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
+                        clicked => {
+                            if ResumeNote.mode-beginning {
+                                ResumeNote.resume-card(root.section, root.index);
+                            } else {
+                                ResumeNote.start-card(root.section, root.index);
+                            }
+                        }
                     }
                 }
-                clicked => {
-                    if ResumeNote.mode-beginning {
-                        ResumeNote.resume-card(root.section, root.index);
-                    } else {
-                        ResumeNote.start-card(root.section, root.index);
+            }
+            // ⋮ : the card's menu, for those who don't right-click. Its room is kept, so the title
+            // does not move when it comes.
+            if !root.compact && root.interactive: Rectangle {
+                width: 26px;
+                more := RoundIconButton {
+                    x: 0px;
+                    y: -5px;
+                    tint: Theme.text;
+                    icon: Icons.more;
+                    label: @tr("More actions");
+                    enabled: root.hovered && !root.renaming && !Selection.picking(root.section);
+                    alpha: self.enabled ? 1 : 0;
+                    changed hovered => {
+                        root.more-hot = self.hovered;
+                    }
+                    clicked => {
+                        root.menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                     }
                 }
             }
@@ -647,7 +688,15 @@ export component RelatedRow inherits Rectangle {
     }
     height: 94px;
     border-radius: Theme.radius-card;
-    background: ta.has-hover ? Theme.hover-soft : transparent;
+    plate := HoverPlate {
+        on: root.hovered && !root.carrying;
+        picture: root.item.thumb;
+        has-picture: root.item.has-thumb;
+        box-width: root.width;
+        box-height: root.height;
+        reach: 0px;
+        radius: Theme.radius-panel;
+    }
     HorizontalLayout {
         padding: 4px;
         spacing: Theme.gap-xl;
@@ -697,7 +746,7 @@ export component RelatedRow inherits Rectangle {
             }
             Text {
                 text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
-                color: root.renaming && CardEdit.error != "" ? Theme.danger-text : Theme.text-muted;
+                color: root.renaming && CardEdit.error != "" ? Theme.danger-text : plate.on ? plate.ink : Theme.text-muted;
                 font-size: Theme.font-small;
                 overflow: elide;
             }
@@ -796,7 +845,7 @@ export component CardGrid inherits Rectangle {
     out property <int> columns: CardLayout.columns(self.width);
     property <length> card-width: CardLayout.card-width(self.width, self.columns);
     property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
-    property <length> card-height: self.card-width * 9 / 16 + 84px;
+    property <length> card-height: self.card-width * 9 / 16 + 100px;
     // With `whole-rows` a last row that would be part empty is left out, but never below
     // `min-shown` cards (Home's recently watched: two full rows when there is the history for them).
     in property <bool> whole-rows;
@@ -1046,8 +1095,16 @@ export component SearchRow inherits Rectangle {
     // memo line and the Enter hint beside a small picture).
     height: max(root.thumb-width * 9 / 16, info.preferred-height) + 16px;
     border-radius: Theme.radius-sheet;
-    background: root.selected ? Theme.row-selected : ta.has-hover ? Theme.hover-faint : transparent;
+    background: root.selected ? Theme.row-selected : transparent;
     animate background { duration: Theme.quick; }
+    plate := HoverPlate {
+        on: root.hovered && !root.ghost && !root.selected;
+        picture: root.item.thumb;
+        has-picture: root.item.has-thumb;
+        box-width: root.width;
+        box-height: root.height;
+        reach: 0px;
+    }
     // Marked "not interested": listed after the others, faded until pointed at or picked.
     opacity: root.ghost ? root.ghost-alpha * (root.item.dimmed ? 0.45 : 1) : root.arrive-alpha * (root.item.dimmed && !root.hovered && !root.selected ? 0.45 : 1);
     animate opacity { duration: root.ghost || ShuffleFade.active ? 0ms : Theme.hover; }
@@ -1137,7 +1194,7 @@ export component SearchRow inherits Rectangle {
                 }
                 Text {
                     text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
-                    color: root.renaming && CardEdit.error != "" ? Theme.danger-text : Theme.text-muted;
+                    color: root.renaming && CardEdit.error != "" ? Theme.danger-text : plate.on ? plate.ink : Theme.text-muted;
                     font-size: Theme.font-small;
                     vertical-alignment: center;
                     overflow: elide;

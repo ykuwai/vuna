@@ -33,7 +33,7 @@ alone. If that gives up too (20 attempts or six hours), use `gh run rerun <run i
 | Linux, others | an AppImage (needs the system's libmpv 2) | vuna itself |
 
 The Mac App Store and the Microsoft Store build from the same sources and update through the
-store. Their copies have no Velopack updater, so the update settings say so and nothing is
+store ([docs/app-store.md](app-store.md) for Apple). Their copies have no Velopack updater, so the update settings say so and nothing is
 checked.
 
 ## How an installed copy updates

@@ -18,6 +18,8 @@ import { Theme, KeyFocus, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Chip, RoundIconButton, BadgeSize } from "buttons.slint";
 import { VideoThumb } from "thumb.slint";
+import { HoverPlate } from "hoverplate.slint";
+import { PageGlow, PageLight } from "pageglow.slint";
 import { PanelItem } from "panelrow.slint";
 import { PhotoView, PhotoState } from "photoview.slint";
 import { VideoView, VideoActions } from "videoview.slint";
@@ -1668,7 +1670,16 @@ component ItemRow inherits Rectangle {
     in property <PanelItem> item;
     in property <int> index;
     border-radius: Theme.radius-card;
-    background: root.item.current ? Theme.row-selected : hit.has-hover ? Theme.hover-soft : transparent;
+    background: root.item.current ? Theme.row-selected : transparent;
+    plate := HoverPlate {
+        on: hit.has-hover;
+        picture: root.item.thumb;
+        has-picture: root.item.has-thumb;
+        box-width: root.width;
+        box-height: root.height;
+        reach: 0px;
+        radius: Theme.radius-panel;
+    }
     hit := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
@@ -1710,7 +1721,7 @@ component ItemRow inherits Rectangle {
             }
             Text {
                 text: root.item.current ? @tr("Now playing") : root.index < PhotoState.panel-current ? @tr("Previous item") : root.index == PhotoState.panel-current + 1 ? @tr("Up next") : root.item.photo ? root.item.detail : "";
-                color: root.item.current ? Theme.accent-ink : Theme.text-muted;
+                color: root.item.current ? Theme.accent-ink : plate.on ? plate.ink : Theme.text-muted;
                 font-size: Theme.font-small;
                 overflow: elide;
             }
@@ -1839,6 +1850,8 @@ export component PlayPage inherits Rectangle {
     in property <bool> fullscreen;
     in property <bool> chrome: true;
     in property <bool> cursor-hidden;
+    // Ambient mode is on (Settings): the video lights the page around its player.
+    in property <bool> ambient;
     out property <bool> hovered: stage.hovered || song-stage.hovered;
     callback video-clicked;
     callback menu(length, length);
@@ -1977,6 +1990,21 @@ export component PlayPage inherits Rectangle {
         width: root.width;
         height: root.height;
         content-height: max(root.height, max(left.y + left.height, root.with-page ? side.y + side.height : 0px) + root.tail);
+        // The video's light on the page. Off for a photo and a song, and on a light page.
+        PageLight {
+            property <bool> wanted: Theme.dark && !root.song && PlayState.kind == 0 && root.visible;
+            init => {
+                PageGlow.wanted = self.wanted;
+            }
+            changed wanted => {
+                PageGlow.wanted = self.wanted;
+            }
+            on: self.wanted && root.ambient;
+            player-x: left.x;
+            player-y: left.y;
+            player-width: root.page-stage-w;
+            player-height: root.stage-h;
+        }
         left := VerticalLayout {
             x: root.pad;
             y: 16px;

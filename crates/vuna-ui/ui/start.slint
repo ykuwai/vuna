@@ -523,7 +523,8 @@ export component StartScreen inherits Rectangle {
                     padding: 28px;
                     // The head above keeps its own gap; a little room here keeps the focus ring of
                     // the first row from being cut by the edge. Home has no head: room of its own.
-                    padding-top: root.page == 0 ? 24px : Theme.gap-m;
+                    // (Enough for the plate of a card in the first row, which reaches 12px past the card.)
+                    padding-top: root.page == 0 ? 24px : Theme.gap-l;
                     // Room under the last row for the bar of picked cards.
                     padding-bottom: selection-bar.up ? 96px : 28px;
                     spacing: Theme.gap-xl;

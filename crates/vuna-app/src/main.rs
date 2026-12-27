@@ -94,6 +94,7 @@ mod tabghost;
 mod tags_page_tests;
 mod thumbs;
 mod tilenav;
+mod tint;
 mod upnext;
 mod view;
 mod viewer;
@@ -373,7 +374,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let shared = Rc::new(windows::Shared::new(prefs, library));
     windows::init(shared.clone());
     // The play-on-a-device button shows only when there is a device (D-216).
-    app::cast::probe_devices_at_start(!shared.prefs.borrow().cast_off);
+    app::cast::probe_devices_at_start(shared.prefs.borrow().plays_on_devices());
     // Online lyrics: the worker follows the setting (music/online.rs).
     music::online::set_enabled(!shared.prefs.borrow().online_lyrics_off);
     // Light or dark and the zoom, before the first window shows.

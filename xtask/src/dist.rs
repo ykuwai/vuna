@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::libmpv;
 use crate::licensing;
+use crate::notices;
 use crate::util::{self, repo_root};
 
 /// Where cargo puts the build: `CARGO_TARGET_DIR` when set (a relative one is relative to the
@@ -19,6 +20,11 @@ fn target_dir(root: &Path, env: Option<std::ffi::OsString>) -> PathBuf {
         _ => root.join("target"),
     }
 }
+
+/// What the App Store's vuna is built with: not the self update (the store updates it, and review
+/// guideline 2.4.5 allows no other way) nor whisper.cpp, whose models are downloads that add a
+/// feature (2.4.5 too). "Make subtitles" uses Apple's speech recognition there.
+const APP_STORE_FEATURES: [&str; 3] = ["--no-default-features", "--features", "edit"];
 
 /// The files that make a runnable vuna, as (source, name inside dist/).
 fn payload(root: &Path, windows: bool) -> Vec<(PathBuf, &'static str)> {
@@ -57,12 +63,13 @@ pub fn run(app_store: bool) -> Result<()> {
 
     // Cargo does nothing when the release build is up to date.
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    util::run(Command::new(cargo).current_dir(&root).args([
-        "build",
-        "--release",
-        "-p",
-        "vuna-app",
-    ]))?;
+    let features: &[&str] = if app_store { &APP_STORE_FEATURES } else { &[] };
+    util::run(
+        Command::new(cargo)
+            .current_dir(&root)
+            .args(["build", "--release", "-p", "vuna-app"])
+            .args(features),
+    )?;
 
     let dist = root.join("dist");
     prepare(&dist)?;
@@ -77,7 +84,7 @@ pub fn run(app_store: bool) -> Result<()> {
     }
 
     if cfg!(target_os = "macos") {
-        bundle_macos(&root, &dist, app_store)?;
+        bundle_macos(&root, &dist, app_store, features)?;
     }
 
     println!("{}", dist.display());
@@ -102,7 +109,7 @@ const LGPL_DIR: &str = "vendor/mpv-lgpl";
 /// With `app_store` the app runs in the App Sandbox, as the Mac App Store requires: it is signed
 /// with [`APP_ENTITLEMENTS`] and its helpers with [`HELPER_ENTITLEMENTS`], and no zip or disk
 /// image is made (the store takes an installer package, made with the owner's own certificates).
-fn bundle_macos(root: &Path, dist: &Path, app_store: bool) -> Result<()> {
+fn bundle_macos(root: &Path, dist: &Path, app_store: bool, features: &[&str]) -> Result<()> {
     let app = dist.join("vuna.app");
     let contents = app.join("Contents");
     let (macos, frameworks, resources) = (
@@ -154,6 +161,13 @@ fn bundle_macos(root: &Path, dist: &Path, app_store: bool) -> Result<()> {
         contents.join("Info.plist"),
         info_plist(&workspace_version(root)?),
     )?;
+    fs::write(resources.join("PrivacyInfo.xcprivacy"), PRIVACY_MANIFEST)?;
+    let english = "/* The English texts are in Info.plist. */\n";
+    for (language, texts) in [("en", english), ("ja", JAPANESE_INFO)] {
+        let dir = resources.join(format!("{language}.lproj"));
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("InfoPlist.strings"), texts)?;
+    }
 
     // The icon: an iconset of the macOS icon's sizes (the mark on its white plate), turned into
     // .icns by the system's own tool.
@@ -207,6 +221,13 @@ fn bundle_macos(root: &Path, dist: &Path, app_store: bool) -> Result<()> {
     licensing::check_dir(
         &frameworks,
         "Build the LGPL libmpv with scripts/build-libmpv-lgpl.sh, then run `cargo xtask dist` again.",
+    )?;
+    notices::write(
+        root,
+        features,
+        &frameworks,
+        app_store,
+        &resources.join("Licenses.txt"),
     )?;
     // The App Store refuses an app that links functions Apple does not publish (winit's blur
     // did, see third_party/winit/VUNA_PATCH.md): none may come back with an update.
@@ -525,6 +546,51 @@ pub fn workspace_version(root: &Path) -> Result<String> {
         .context("no version in [workspace.package]")
 }
 
+/// What vuna collects (nothing) and the functions Apple wants a reason for, with the reasons it
+/// lists (https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api).
+/// Apple does not ask it of Mac apps so far; being there, it has to be true:
+/// the dates of the files the user gave access to are shown to them (3B52.1, DDA9.1), the free
+/// space decides whether a file fits (E174.1), and time is measured inside the app
+/// (35F9.1).
+const PRIVACY_MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSPrivacyTracking</key><false/>
+  <key>NSPrivacyTrackingDomains</key><array/>
+  <key>NSPrivacyCollectedDataTypes</key><array/>
+  <key>NSPrivacyAccessedAPITypes</key>
+  <array>
+    <dict>
+      <key>NSPrivacyAccessedAPIType</key>
+      <string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+      <key>NSPrivacyAccessedAPITypeReasons</key>
+      <array><string>3B52.1</string><string>DDA9.1</string></array>
+    </dict>
+    <dict>
+      <key>NSPrivacyAccessedAPIType</key>
+      <string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+      <key>NSPrivacyAccessedAPITypeReasons</key>
+      <array><string>E174.1</string></array>
+    </dict>
+    <dict>
+      <key>NSPrivacyAccessedAPIType</key>
+      <string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+      <key>NSPrivacyAccessedAPITypeReasons</key>
+      <array><string>35F9.1</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>
+"#;
+
+/// The Japanese of what macOS says when it asks for a permission (`ja.lproj/InfoPlist.strings`).
+const JAPANESE_INFO: &str = r#""NSLocalNetworkUsageDescription" = "同じネットワークにある Chromecast やテレビを探して、動画をそこで再生するために使います。";
+"NSAppleMusicUsageDescription" = "キーボードやヘッドセットの再生、一時停止、次へ、前へのボタンに応えるために使います。ミュージックのライブラリは読みません。";
+"NSMicrophoneUsageDescription" = "動画の一部の音声を録り直すときに、声を録音するために使います。";
+"NSSpeechRecognitionUsageDescription" = "字幕の作成を頼まれたときに、動画の中の話し声をこの Mac の中で文字にするために使います。";
+"#;
+
 fn info_plist(version: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -536,6 +602,12 @@ fn info_plist(version: &str) -> String {
   <key>CFBundleExecutable</key><string>vuna</string>
   <key>CFBundleIdentifier</key><string>dev.vuna.player</string>
   <key>CFBundleIconFile</key><string>vuna</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array><string>en</string><string>ja</string></array>
+  <key>CFBundleSupportedPlatforms</key>
+  <array><string>MacOSX</string></array>
+  <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Yasuyuki Kuwai</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>{version}</string>
   <key>CFBundleVersion</key><string>{version}</string>
@@ -659,6 +731,22 @@ mod tests {
         assert!(info_plist(&v).contains("<key>LSMinimumSystemVersion</key><string>26.0</string>"));
         // Without it macOS ends the app the moment vuna-record opens the microphone.
         assert!(info_plist(&v).contains("<key>NSMicrophoneUsageDescription</key>"));
+    }
+
+    /// A text for every permission macOS asks about, and none that is not asked.
+    #[test]
+    fn every_permission_text_is_in_japanese_too() {
+        let plist = info_plist("1.2.3");
+        let asked: Vec<&str> = plist
+            .split("<key>")
+            .filter_map(|r| r.split_once("</key>").map(|(k, _)| k))
+            .filter(|k| k.ends_with("UsageDescription"))
+            .collect();
+        let translated: Vec<&str> = JAPANESE_INFO
+            .lines()
+            .filter_map(|l| l.strip_prefix('"')?.split_once('"').map(|(k, _)| k))
+            .collect();
+        assert_eq!(asked, translated);
     }
 
     fn scratch(name: &str) -> PathBuf {

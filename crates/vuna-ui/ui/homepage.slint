@@ -52,7 +52,7 @@ export component HomePage inherits VerticalLayout {
         }
     }
     if root.recent.length > 0: VerticalLayout {
-        spacing: Theme.gap-l;
+        spacing: Theme.gap-xl;
         HorizontalLayout {
             SectionTitle {
                 horizontal-stretch: 1;
@@ -90,7 +90,7 @@ export component HomePage inherits VerticalLayout {
     }
     // ---- The next episode of each series being watched (D-044) ----
     if root.next-up.length > 0: VerticalLayout {
-        spacing: Theme.gap-l;
+        spacing: Theme.gap-xl;
         SectionTitle {
             text: @tr("Next episodes");
         }
