@@ -16,6 +16,16 @@ fn main() {
         println!("cargo::rustc-cfg=x11_backend");
     }
 
+    // Windows gives the main thread 1 MB of stack, against 8 MB on macOS and Linux. Making the
+    // first window takes more than that in an optimized build, and 0.1.2 ended right there.
+    if os == "windows" {
+        let stack = 8 * 1024 * 1024;
+        match target("CARGO_CFG_TARGET_ENV").as_str() {
+            "msvc" => println!("cargo::rustc-link-arg-bins=/STACK:{stack}"),
+            _ => println!("cargo::rustc-link-arg-bins=-Wl,--stack,{stack}"),
+        }
+    }
+
     // Windows: embed the app icon into the .exe.
     #[cfg(windows)]
     {
