@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <title>vuna</title>
-<meta name="claude:search" content="The product site of vuna, a free desktop app that plays, organizes and edits the videos, photos and music on your own computer. An ordinary scrolling page with a living mountain lake at the top that follows the mouse, a short introduction video, app screenshots and downloads. Also a landing page or homepage for the vuna app.">
+<meta name="claude:search" content="The product site of vuna, a free desktop app that plays, organizes and edits the videos, photos and music on your own computer. A dark, ordinary scrolling page with real-time 3D scenes that follow the mouse: an aurora over a mountain lake with falling beech leaves and a glass logo, a curved wall of videos and a winding strip of film. It also has a short introduction video and downloads. Also a landing page or homepage for the vuna app.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="vuna is a free app that plays and organizes the videos, photos and music saved on your computer. You can edit videos too. For Windows, macOS and Linux.">
 <meta property="og:title" content="vuna"><meta property="og:description" content="Your own videos, the way you watch YouTube.">
 <meta property="og:type" content="website"><meta property="og:image" content="https://ykuwai.github.io/vuna/img/share.jpg"><meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0f1512" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#070d10">
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/ninter-p.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/site.css">
 <script>
 // The page is written in English; Japanese sits beside it in data-ja.
@@ -18,6 +19,8 @@
 </head>
 <body>
 <a class="skip" href="#main" data-ja="本文へ移動">Skip to content</a>
+<div class="hero">
+<canvas class="scene" data-scene="lake" aria-hidden="true"></canvas>
 <header class="wide">
   <a class="logo" href="#main" aria-label="vuna"><svg viewBox="0 0 3512 1024" aria-hidden="true"><use href="#logo"/></svg></a>
   <nav>
@@ -28,71 +31,62 @@
   </nav>
 </header>
 
+<div class="wide words" id="top">
+  <h1 data-ja="手元の動画を、<br>YouTube のように">Your own videos, the way you watch YouTube</h1>
+  <p class="lead" data-ja="vuna は、パソコンに保存してある動画、写真、音楽を、見たり聴いたり整理したりできる無料のアプリです。動画の編集もできます。">vuna is a free app that plays and organizes the videos, photos and music saved on your computer. You can edit videos too.</p>
+  <p class="row"><a class="btn" href="#download" data-ja="ダウンロード">Download</a><a class="btn plain" href="#video" data-ja="紹介動画を見る">Watch the video</a></p>
+  <p class="note" data-ja="Windows、macOS、Linux で使えます">For Windows, macOS and Linux</p>
+</div>
+</div>
+
 <main id="main">
-<section class="hero">
-  <div class="wide words">
-    <h1 data-ja="手元の動画を、<wbr>YouTube のように">Your own videos, the way you watch YouTube</h1>
-    <p class="lead" data-ja="vuna は、パソコンに保存してある動画、写真、音楽を、見たり聴いたり整理したりできる無料のアプリです。動画の編集もできます。">vuna is a free app that plays and organizes the videos, photos and music saved on your computer. You can edit videos too.</p>
-    <p class="row"><a class="btn" href="#download" data-ja="ダウンロード">Download</a><a class="btn plain" href="#video" data-ja="紹介動画を見る">Watch the video</a></p>
-    <p class="note" data-ja="Windows、macOS、Linux で使えます">For Windows, macOS and Linux</p>
-  </div>
-  <div class="scene" data-name="alpine" data-leaves="0.45" data-fade="0.34"><canvas aria-hidden="true"></canvas>
-    <img class="window" src="img/app/player-chapters-dark.webp" width="1600" height="1000" data-ja-label="vuna で動画を再生している画面。シークバーの上に場面の画像が、右にチャプターの一覧が出ている" alt="A video playing in vuna, with a preview above the seek bar and the chapter list on the right">
-  </div>
+<section class="wide center" id="features">
+  <h2 data-ja="YouTube と同じ操作で再生できます">Play videos with YouTube’s controls</h2>
+  <p class="lead" data-ja="キーボードの操作も画面の並びも YouTube と同じなので、すぐに使えます。シークバーにマウスを重ねると、その場面の画像が出ます。">The keyboard shortcuts and the layout are the ones you know from YouTube. Point at the seek bar to see a picture of that moment.</p>
+  <div class="deck" role="img" data-ja-label="vuna で動画を再生している画面。シークバーの上に場面の画像が、右にチャプターの一覧が出ている" aria-label="A video playing in vuna, with a preview above the seek bar and the chapter list on the right"><div class="body">
+    <img src="img/app/player-base.webp" width="1600" height="1000" alt="">
+    <img class="up" style="left:77.56%;top:3.7%;width:22.44%;--z:46px" src="img/app/player-chapters.webp" width="359" height="963" alt="">
+    <img class="up pill" style="left:.75%;top:94.8%;width:25.31%;--z:34px" src="img/app/player-left.webp" width="405" height="40" alt="">
+    <img class="up pill" style="left:61%;top:94.8%;width:15.75%;--z:34px" src="img/app/player-right.webp" width="252" height="40" alt="">
+    <img class="up pill" style="left:33.38%;top:75.6%;width:15%;--z:92px" src="img/app/player-preview.webp" width="240" height="167" alt="">
+  </div></div>
+  <dl class="keys">
+    <div><dt><kbd>K</kbd></dt><dd data-ja="再生と一時停止">Play or pause</dd></div>
+    <div><dt><kbd>J</kbd><kbd>L</kbd></dt><dd data-ja="10秒戻る、進む">Back or forward 10 seconds</dd></div>
+    <div><dt><kbd>F</kbd></dt><dd data-ja="全画面で表示">Full screen</dd></div>
+    <div><dt><kbd>B</kbd></dt><dd data-ja="好きな場面に印を付ける">Mark a favorite scene</dd></div>
+  </dl>
+  <ul class="three facts">
+    <li data-ja="前回見たところから再開できます">Picks up where you stopped</li>
+    <li data-ja="場面の変わり目からチャプターを自動で作れます">Can make chapters from the scene changes</li>
+    <li data-ja="ほとんどの動画形式を再生できます">Plays almost any video format</li>
+  </ul>
 </section>
 
-<section class="wide" id="video">
-  <h2 data-ja="1分ほどの紹介動画">See it in about a minute</h2>
-  <video controls playsinline preload="none" poster="img/poster.webp" width="1600" height="900" src="video/vuna.mp4"></video>
-  <p class="note" data-ja="英語の動画です。音が出ます。">The video has sound.</p>
-</section>
-
-<div id="features">
-<section class="wide feature">
-  <div>
-    <h2 data-ja="YouTube と同じ操作で再生できます">Play videos with YouTube’s controls</h2>
-    <p data-ja="キーボードの操作も画面の並びも YouTube と同じなので、すぐに使えます。シークバーにマウスを重ねると、その場面の画像が出ます。">The keyboard shortcuts and the layout are the ones you know from YouTube. Point at the seek bar to see a picture of that moment.</p>
-    <ul>
-      <li data-ja="前回見たところから再開できます">Picks up where you stopped</li>
-      <li data-ja="場面の変わり目からチャプターを自動で作れます">Can make chapters from the scene changes</li>
-      <li data-ja="ほとんどの動画形式を再生できます">Plays almost any video format</li>
-    </ul>
-  </div>
-  <figure>
-    <img src="img/app/seek-dark.webp" width="940" height="440" loading="lazy" data-ja-label="シークバーの上に出た場面の画像と、お気に入りの場面の星印" alt="A picture of the scene above the seek bar, and stars on favorite scenes">
-    <dl class="keys">
-      <div><dt><kbd>K</kbd></dt><dd data-ja="再生と一時停止">Play or pause</dd></div>
-      <div><dt><kbd>J</kbd><kbd>L</kbd></dt><dd data-ja="10秒戻る、進む">Back or forward 10 seconds</dd></div>
-      <div><dt><kbd>F</kbd></dt><dd data-ja="全画面で表示">Full screen</dd></div>
-      <div><dt><kbd>B</kbd></dt><dd data-ja="好きな場面に印を付ける">Mark a favorite scene</dd></div>
-    </dl>
-  </figure>
-</section>
-
-<section class="wide feature flip">
-  <div>
+<section class="full">
+  <div class="wide center">
     <h2 data-ja="動画と写真を<wbr><span class=nb>一か所で</span><wbr>管理できます">Keep videos and photos in one place</h2>
-    <p data-ja="フォルダを追加すると、中の動画と写真が一覧で並びます。追加していないフォルダを vuna が勝手に調べることはありません。">Add a folder, and its videos and photos appear as a grid or a list. vuna never looks into folders you have not added.</p>
-    <ul>
-      <li data-ja="お気に入り、タグ、メモ、再生リストで整理できます">Favorites, tags, memos and playlists</li>
-      <li data-ja="名前の検索ですぐに見つかります">Search by name</li>
-      <li data-ja="重複した動画や写真を探せます">Finds duplicate videos and photos</li>
-    </ul>
+    <p class="lead" data-ja="フォルダを追加すると、中の動画と写真が一覧で並びます。追加していないフォルダを vuna が勝手に調べることはありません。">Add a folder, and its videos and photos appear as a grid or a list. vuna never looks into folders you have not added.</p>
   </div>
-  <figure><img src="img/app/favorites-dark.webp" width="1600" height="1000" loading="lazy" data-ja-label="お気に入りの動画と写真が並んだ画面" alt="The Favorites page with videos and photos in a grid"></figure>
+  <canvas class="scene wall" data-scene="wall" aria-hidden="true"></canvas>
+  <ul class="wide three facts">
+    <li data-ja="お気に入り、タグ、メモ、再生リストで整理できます">Favorites, tags, memos and playlists</li>
+    <li data-ja="名前の検索ですぐに見つかります">Search by name</li>
+    <li data-ja="重複した動画や写真を探せます">Finds duplicate videos and photos</li>
+  </ul>
 </section>
 
-<section class="wide feature">
-  <div>
+<section class="full">
+  <div class="wide center">
     <h2 data-ja="見ている動画をそのまま編集できます">Edit the video you are watching</h2>
-    <p data-ja="再生中に E キーを押すと、編集の画面が開きます。書き出すと新しいファイルができるので、元の動画は変わりません。">Press E while a video plays and the editor opens under it. Exporting always writes a new file, so the original does not change.</p>
-    <ul>
-      <li data-ja="いらない部分のカット、分割、動画どうしの結合">Cut, split and join videos</li>
-      <li data-ja="動く顔にも付けられるモザイクとぼかし">Blur or pixelate faces, even when they move</li>
-      <li data-ja="文字、画像、音楽、録音した声の追加">Add text, images, music or your voice</li>
-    </ul>
+    <p class="lead" data-ja="再生中に E キーを押すと、編集の画面が開きます。書き出すと新しいファイルができるので、元の動画は変わりません。">Press E while a video plays and the editor opens under it. Exporting always writes a new file, so the original does not change.</p>
   </div>
-  <figure><img src="img/app/edit-dark.webp" width="1240" height="460" loading="lazy" data-ja-label="動画の下に開いた編集画面。使う部分をフィルムの帯から選べる" alt="The editor under a video, with a filmstrip for choosing the parts to use"></figure>
+  <canvas class="scene strip" data-scene="strip" aria-hidden="true"></canvas>
+  <ul class="wide three facts">
+    <li data-ja="いらない部分のカット、分割、動画どうしの結合">Cut, split and join videos</li>
+    <li data-ja="動く顔にも付けられるモザイクとぼかし">Blur or pixelate faces, even when they move</li>
+    <li data-ja="文字、画像、音楽、録音した声の追加">Add text, images, music or your voice</li>
+  </ul>
 </section>
 
 <section class="wide feature flip">
@@ -104,9 +98,14 @@
       <li data-ja="ポッドキャストとオーディオブックは続きから再生">Podcasts and audiobooks resume where you stopped</li>
     </ul>
   </div>
-  <figure><img src="img/app/song.webp" width="1600" height="900" loading="lazy" data-ja-label="曲の再生画面。右に歌詞が出ている" alt="A song playing in vuna, with its lyrics on the right"></figure>
+  <figure class="tilt"><img src="img/app/song.webp" width="1600" height="900" loading="lazy" data-ja-label="曲の再生画面。右に歌詞が出ている" alt="A song playing in vuna, with its lyrics on the right"></figure>
 </section>
-</div>
+
+<section class="wide center" id="video">
+  <h2 data-ja="1分ほどの紹介動画">See it in about a minute</h2>
+  <video controls playsinline preload="none" poster="img/poster.webp" width="1600" height="900" src="video/vuna.mp4"></video>
+  <p class="note" data-ja="英語の動画です。音が出ます。">The video has sound.</p>
+</section>
 
 <section class="green"><div class="wide">
   <h2 data-ja="アップロードも、会員登録も、広告もありません">No uploads, no accounts, no ads</h2>
@@ -132,7 +131,7 @@
       <div class="code"><code id="command">claude mcp add vuna -- /path/to/vuna mcp</code><button id="copy" data-ja="コピー">Copy</button></div>
     </details>
   </div>
-  <figure><img src="img/app/assistant.webp" width="1600" height="900" loading="lazy" data-ja-label="Claude に「最初のチャプターを切り取って」と頼み、vuna で編集された画面" alt="Claude asked to cut the first chapter, next to vuna with the edit done"></figure>
+  <figure class="tilt"><img src="img/app/assistant.webp" width="1600" height="900" loading="lazy" data-ja-label="Claude に「最初のチャプターを切り取って」と頼み、vuna で編集された画面" alt="Claude asked to cut the first chapter, next to vuna with the edit done"></figure>
 </section>
 
 <section class="wide" id="more">
@@ -153,19 +152,18 @@
   <ul class="systems">
     <li><a href="https://github.com/ykuwai/vuna/releases/latest/download/vuna-win-Setup.exe"><b>Windows</b><span data-ja="64ビット版">64-bit</span></a></li>
     <li><a href="https://github.com/ykuwai/vuna/releases/latest/download/vuna-osx-Setup.pkg"><b>macOS</b><span data-ja="macOS 26 以降、Apple シリコン">macOS 26 or later, Apple silicon</span></a></li>
-    <li><a href="https://github.com/ykuwai/vuna/releases/latest/download/vuna.AppImage"><b>Linux</b><span data-ja="64ビット版、AppImage">64-bit, AppImage</span></a></li>
+    <li><a href="https://github.com/ykuwai/vuna/releases/latest/download/vuna-linux-Setup.deb"><b>Linux</b><span data-ja="Ubuntu 24.04 以降、64ビット版">Ubuntu 24.04 or later, 64-bit</span></a></li>
   </ul>
   <p class="note" data-ja="Windows では、最初に開くときに「Windows によって PC が保護されました」と表示されます。インストーラーにまだ署名がないためです。「詳細情報」を選び、「実行」を押すと進めます。">On Windows, SmartScreen says it protected your PC the first time, because the installer is not signed yet. Choose “More info”, then “Run anyway”.</p>
-  <p class="note" data-ja="Linux では、先に libmpv 2 を入れてください。Ubuntu 24.04 以降なら <code>sudo apt install libmpv2</code> で入ります。その後、ダウンロードしたファイルに実行の許可を付けて開きます。">On Linux, install libmpv 2 first. On Ubuntu 24.04 or later, run <code>sudo apt install libmpv2</code>. Then make the downloaded file executable and open it.</p>
-  <p class="note" data-ja="Windows と Linux で動画を編集するには、無料のソフト ffmpeg も必要です。入れ方は vuna の画面で案内します。">To edit videos on Windows and Linux you also need ffmpeg, which is free. vuna shows how to install it.</p>
+  <p class="note" data-ja="Ubuntu 以外の Linux では、<a href='https://github.com/ykuwai/vuna/releases/latest/download/vuna.AppImage'>AppImage 版</a>を使ってください。先に libmpv 2 を入れ、ダウンロードしたファイルに実行の許可を付けて開きます。">On other Linux systems, use the <a href="https://github.com/ykuwai/vuna/releases/latest/download/vuna.AppImage">AppImage</a>. Install libmpv 2 first, then make the file executable and open it.</p>
+  <p class="note" data-ja="Windows と AppImage 版で動画を編集するには、無料のソフト ffmpeg も必要です。入れ方は vuna の画面で案内します。">To edit videos on Windows or with the AppImage you also need ffmpeg, which is free. vuna shows how to install it.</p>
   <p class="note" data-ja="vuna はオープンソースです。ソースコードと、自分でビルドする方法は <a href='https://github.com/ykuwai/vuna'>GitHub</a> にあります。各版の変更点は<a href='https://github.com/ykuwai/vuna/releases'>リリースの一覧</a>で見られます。">vuna is open source. The code and the steps to build it yourself are on <a href="https://github.com/ykuwai/vuna">GitHub</a>, and so are the <a href="https://github.com/ykuwai/vuna/releases">release notes</a>.</p>
 </section>
 </main>
 
-<div class="scene end" data-name="aurora" data-leaf data-leaves="0.25" data-fade="0"><canvas aria-hidden="true"></canvas></div>
 <footer><div class="wide">
   <p data-ja="vuna の名前はブナの木から取りました。ロゴは、ブナの葉と再生ボタンを重ねた形です。">vuna is named after buna, the Japanese beech. The logo is a beech leaf in the shape of a play button.</p>
-  <p data-ja="YouTube は Google LLC の商標です。vuna は Google とは関係のないアプリです。このページの風景は、写真ではなくプログラムで描いたものです。">YouTube is a trademark of Google LLC. vuna is not affiliated with Google. The landscapes on this page are drawn by a program.</p>
+  <p data-ja="YouTube は Google LLC の商標です。vuna は Google とは関係のないアプリです。このページの風景は、写真ではなくプログラムで描いたものです。文字には <a href='https://ykuwai.github.io/ninter/'>Ninter</a> を使っています。">YouTube is a trademark of Google LLC. vuna is not affiliated with Google. The landscapes on this page are drawn by a program. The typeface is <a href="https://ykuwai.github.io/ninter/">Ninter</a>.</p>
   <p class="links"><a href="https://github.com/ykuwai/vuna">GitHub</a><a href="https://github.com/ykuwai/vuna/issues" data-ja="不具合の報告">Report a problem</a><a href="https://github.com/ykuwai/vuna/blob/main/LICENSE" data-ja="ライセンス (GPL 3.0)">License (GPL 3.0)</a></p>
 </div></footer>
 
