@@ -659,6 +659,9 @@ fn page_video_card(
     let mut item = card_with(images, e, d, picture);
     mark_resume(&mut item, strings, e);
     item.rel = rel.into();
+    if let Some(t) = e.modified {
+        item.age = super::age::text(strings, t);
+    }
     if list {
         list_facts(&mut item, e);
     }
