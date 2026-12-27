@@ -2,8 +2,8 @@ name: microsoft-store
 
 # Makes the Microsoft Store's package (docs/microsoft-store.md) from the Windows files of the
 # latest release, installs it on a Windows here and checks that it starts. The result is the
-# artifact `vuna-win-Store`, to upload in Partner Center. It runs once a release is out, by hand,
-# and as a check on changes to how the package is made.
+# artifact `vuna-win-Store`, to upload in Partner Center once the whole run is green. It runs once
+# a release is out, by hand, and as a check on changes to how the package is made.
 on:
   workflow_run:
     workflows: [release]
@@ -13,6 +13,7 @@ on:
       - .github/workflows/microsoft-store.yml
       - xtask/src/msix.rs
       - scripts/check-window.ps1
+      - scripts/software-opengl.sh
   workflow_dispatch:
 
 permissions:
@@ -88,30 +89,40 @@ jobs:
             sleep 5
           } | "$vuna" mcp | tee answer.txt
           grep -q '"serverInfo"' answer.txt
-      # vuna draws with OpenGL, which a computer without a graphics card lacks. A copy of the same
-      # files gets Mesa's software OpenGL beside it. Nothing of that goes into the package.
-      - name: Software OpenGL
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MESA: "26.3.3"
-          MESA_SHA256: 13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
-        run: |
-          cd "$RUNNER_TEMP"
-          gh release download "$MESA" --repo pal1000/mesa-dist-win --pattern "mesa3d-$MESA-release-msvc.7z" --output mesa.7z
-          echo "$MESA_SHA256 *mesa.7z" | sha256sum --check
-          7z x -y mesa.7z -omesa > /dev/null
-          cp -r release/lib/app window-check
-          cp mesa/x64/{opengl32,libgallium_wgl}.dll window-check/
-      - name: Does the window come up?
-        shell: pwsh
-        timeout-minutes: 5
-        env:
-          GALLIUM_DRIVER: llvmpipe
-          VUNA_PROFILE_DIR: ${{ runner.temp }}/window-profile
-        run: scripts/check-window.ps1 "$env:RUNNER_TEMP/window-check/vuna.exe"
       - uses: actions/upload-artifact@v7
         with:
           name: vuna-win-Store
           path: target/msix/vuna-win-Store.msix
           retention-days: 1
           if-no-files-found: error
+
+  # Tries the package that `package` made and kept. Mesa, a third party's program, runs only here:
+  # nothing from this job goes to anybody, and it holds no secrets.
+  window:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: vuna-win-Store
+          path: store
+      - name: Software OpenGL
+        shell: bash
+        run: |
+          7z x -y store/vuna-win-Store.msix -otry > /dev/null
+          exe=$(find try -name vuna.exe)
+          scripts/software-opengl.sh "$(dirname "$exe")"
+          echo "EXE=$(cygpath -w "$PWD/$exe")" >> "$GITHUB_ENV"
+      - name: Does the window come up?
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          GALLIUM_DRIVER: llvmpipe
+          VUNA_PROFILE_DIR: ${{ runner.temp }}/window-profile
+        run: scripts/check-window.ps1 $env:EXE
