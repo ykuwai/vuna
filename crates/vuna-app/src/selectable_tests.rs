@@ -31,17 +31,49 @@ fn tick() {
     update_timers_and_animations();
 }
 
+/// Tab selects the whole text, so that the next Tab goes on instead of starting over.
+pub(crate) fn tab_selects_the_text_and_goes_on() {
+    let h = TextHarness::new().unwrap();
+    h.show().unwrap();
+    let tab = || {
+        let text = slint::SharedString::from(Key::Tab);
+        h.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        h.window().dispatch_event(WindowEvent::KeyReleased { text });
+        tick();
+    };
+    tick();
+    // The harness has a field for the copies before it.
+    for _ in 0..2 {
+        if !h.get_focused() {
+            tab();
+        }
+    }
+    assert!(h.get_focused());
+    assert_eq!(
+        h.get_anchor().abs_diff(h.get_cursor()) as usize,
+        h.get_text().len()
+    );
+    tab();
+    assert!(!h.get_focused(), "Tab is not caught here");
+}
+
 pub(crate) fn text_drag_and_multiple_clicks_select_without_scrolling() {
     let h = TextHarness::new().unwrap();
     h.show().unwrap();
+    h.global::<KeyFocus>().set_by_pointer(true);
     tick();
     pointer(h.window(), 4.0, 12.0, true);
+    tick();
+    assert!(!h.get_focused(), "a press shows no caret");
     h.window().dispatch_event(WindowEvent::PointerMoved {
         position: LogicalPosition::new(100.0, 55.0),
     });
     tick();
     pointer(h.window(), 100.0, 55.0, false);
     assert_ne!(h.get_anchor(), h.get_cursor(), "drag selects text");
+    tick();
+    assert!(h.get_focused(), "Ctrl+C copies what was selected");
     assert_eq!(h.get_scroll(), 0.0, "drag never pans the page");
     let tags = Rc::new(RefCell::new(Vec::new()));
     let got = tags.clone();
@@ -68,6 +100,7 @@ pub(crate) fn text_drag_and_multiple_clicks_select_without_scrolling() {
             assert_eq!(&h.get_text()[a..c], h.get_text().as_str());
         }
         tick();
+        assert_eq!(h.get_focused(), count > 1, "a caret after {count} clicks");
     }
     // A read-only selection must not be replaced by ordinary typing.
     h.window()
@@ -154,7 +187,8 @@ fn arrow(h: &GridHarness, key: Key, shift: bool) {
 }
 
 pub(crate) fn shift_arrows_extend_home_grid_ranges_and_shrink_them() {
-    for width in [900.0, 240.0] {
+    // Three columns of the narrowest cards, and one.
+    for width in [1000.0, 240.0] {
         let h = GridHarness::new().unwrap();
         h.set_grid_width(width);
         let cards: Rc<Vec<Card>> = Rc::new(

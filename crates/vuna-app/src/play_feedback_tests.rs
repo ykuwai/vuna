@@ -237,10 +237,10 @@ fn theater_and_the_fold_headers() {
         theater.get_available(),
         "a wide page has a column to put away"
     );
-    assert_eq!(h.get_player_width(), 1280.0 - 3.0 * 24.0 - 384.0);
+    assert_eq!(h.get_player_width(), 1280.0 - 3.0 * 24.0 - 416.0);
 
     // Up next's header: a click anywhere on it (not only the chevron) folds and opens.
-    let header = (1280.0 - 24.0 - 384.0 + 60.0, 16.0 + 24.0);
+    let header = (1280.0 - 24.0 - 416.0 + 60.0, 16.0 + 24.0);
     click(w, &marks, header.0, header.1);
     assert!(st.get_upnext_folded(), "the title of the header folds");
     tick(400);
@@ -256,7 +256,7 @@ fn theater_and_the_fold_headers() {
     assert!(!st.get_upnext_folded());
     theater.set_on(false);
     tick(32);
-    assert_eq!(h.get_player_width(), 1280.0 - 3.0 * 24.0 - 384.0);
+    assert_eq!(h.get_player_width(), 1280.0 - 3.0 * 24.0 - 416.0);
 
     // A video with chapters: the panel's header folds and opens with a click anywhere on it.
     st.set_chapter_count(2);

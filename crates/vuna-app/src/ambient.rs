@@ -5,6 +5,9 @@
 //! little more, its colors lifted, and a few times per new sample eased into the one shown, so
 //! the glow drifts with the picture instead of flickering. What Slint gets is a small image
 //! (`SHOWN`), smooth enough that stretching it over the bars shows no blocks.
+//!
+//! The play page has the same glow behind its player instead of in bars ([`Ambient::page_frame`]):
+//! the image then fades out towards its edges by itself, so the light sinks into the page.
 
 use slint::ComponentHandle;
 use std::time::{Duration, Instant};
@@ -39,6 +42,10 @@ pub struct Ambient {
     told_aspect: u32,
     /// Called to draw again when a sample is due but the picture is not being redrawn (paused).
     retry: slint::Timer,
+    /// The last sample was the same as the one before: the picture stands still. The next
+    /// sample then waits for the picture to be drawn again by itself, so a paused video does
+    /// not keep the window drawing.
+    still: bool,
 }
 
 /// Where the picture sits in a `width`×`height` area (physical pixels): mpv fits it with its
@@ -102,7 +109,7 @@ impl Ambient {
             }
             None => self.disarm(),
         }
-        if let Some(image) = self.image() {
+        if let Some(image) = self.image(false) {
             let weak = weak.clone();
             slint::Timer::single_shot(Duration::ZERO, move || {
                 if let Some(ui) = weak.upgrade() {
@@ -116,10 +123,53 @@ impl Ambient {
         }
     }
 
+    /// [`Ambient::frame`] for the video of the play page, whose glow lies on the page behind the
+    /// player: the whole picture is sampled, whether it leaves bars or not.
+    pub fn page_frame(
+        &mut self,
+        surface: &mut crate::surface::VideoSurface,
+        ui: &crate::AppWindow,
+        weak: &slint::Weak<crate::AppWindow>,
+        aspect: Option<f32>,
+        area: (u32, u32),
+    ) {
+        let view = ui.global::<crate::PageGlow>();
+        let wanted = ui.get_ambient_mode()
+            && !ui.get_fullscreen()
+            && view.get_wanted()
+            && surface.can_sample()
+            && area.0 >= GRID.0
+            && area.1 >= GRID.1;
+        if !wanted {
+            self.disarm();
+            return;
+        }
+        let rect = aspect
+            .and_then(|a| picture_rect(a, area.0, area.1))
+            .unwrap_or((0, 0, area.0, area.1));
+        if self.due(weak)
+            && let Some(rgba) = surface.sample(rect, GRID)
+        {
+            self.push(&rgba);
+        }
+        if let Some(image) = self.image(true) {
+            let weak = weak.clone();
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.global::<crate::PageGlow>().set_frame(image);
+                }
+            });
+        }
+        if self.easing() {
+            ui.window().request_redraw();
+        }
+    }
+
     /// The glow is not wanted now (off, full screen, no bars): the next time it is, a sample
     /// is taken right away.
     fn disarm(&mut self) {
         self.armed = false;
+        self.still = false;
         self.retry.stop();
     }
 
@@ -136,7 +186,7 @@ impl Ambient {
             return true;
         }
         // Not yet: make sure a frame comes when it is, even if the picture stands still.
-        if !self.retry.running() {
+        if !self.still && !self.retry.running() {
             let window = window.clone();
             self.retry
                 .start(slint::TimerMode::SingleShot, wait, move || {
@@ -166,6 +216,16 @@ impl Ambient {
         for c in &mut grid {
             *c = lift(*c);
         }
+        self.still = self.to.len() == grid.len()
+            && self
+                .to
+                .iter()
+                .zip(&grid)
+                .all(|(a, b)| (0..3).all(|i| (a[i] - b[i]).abs() < 1.0));
+        if self.still {
+            self.last_sample = Some(Instant::now());
+            return;
+        }
         // Ease from what is showing now, so a sample that arrives mid-ease does not jump.
         let now = Instant::now();
         self.from = if self.to.is_empty() {
@@ -185,7 +245,8 @@ impl Ambient {
     }
 
     /// The image to show now, if it changed enough to be worth rebuilding.
-    fn image(&mut self) -> Option<slint::Image> {
+    /// With `fading` it is the one behind the play page's player.
+    fn image(&mut self, fading: bool) -> Option<slint::Image> {
         let now = Instant::now();
         let started = self.started?;
         if self
@@ -200,7 +261,7 @@ impl Ambient {
             return None;
         }
         self.last_build = Some(now);
-        Some(upsample(&self.current(now)))
+        Some(upsample(&self.current(now), fading))
     }
 
     fn current(&self, now: Instant) -> Grid {
@@ -244,8 +305,9 @@ fn lift(c: [f32; 3]) -> [f32; 3] {
 }
 
 /// The grid as a `SHOWN` image, interpolated with a smoothstep between its pixels so that
-/// there are no creases (plain bilinear leaves visible diamonds when stretched a lot).
-fn upsample(g: &Grid) -> slint::Image {
+/// there are no creases (plain bilinear leaves visible diamonds when stretched a lot). With
+/// `fading` it goes from full in the middle to nothing at its edges.
+fn upsample(g: &Grid, fading: bool) -> slint::Image {
     let (gw, gh) = (GRID.0 as i32, GRID.1 as i32);
     let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(SHOWN.0, SHOWN.1);
     let px = buf.make_mut_slice();
@@ -274,7 +336,17 @@ fn upsample(g: &Grid) -> slint::Image {
                 let bottom = p01[i] + (p11[i] - p01[i]) * tx;
                 out[i] = (top + (bottom - top) * ty).round().clamp(0.0, 255.0) as u8;
             }
-            px[(y * SHOWN.0 + x) as usize] = slint::Rgba8Pixel::new(out[0], out[1], out[2], 255);
+            let alpha = if fading {
+                // Full until a little past the middle, then gone at the edge.
+                let from_edge = |at: u32, of: u32| {
+                    let t = (at as f32 + 0.5) / of as f32;
+                    smooth((t.min(1.0 - t) / 0.34).min(1.0))
+                };
+                (255.0 * from_edge(x, SHOWN.0) * from_edge(y, SHOWN.1)).round() as u8
+            } else {
+                255
+            };
+            px[(y * SHOWN.0 + x) as usize] = slint::Rgba8Pixel::new(out[0], out[1], out[2], alpha);
         }
     }
     slint::Image::from_rgba8(buf)
@@ -305,12 +377,35 @@ mod tests {
     #[test]
     fn smooth_image_keeps_flat_color() {
         let g: Grid = vec![[200.0, 100.0, 50.0]; (GRID.0 * GRID.1) as usize];
-        let img = upsample(&g);
+        let img = upsample(&g, false);
         let buf = img.to_rgba8().unwrap();
         assert!(
             buf.as_slice()
                 .iter()
                 .all(|p| p.r == 200 && p.g == 100 && p.b == 50)
         );
+    }
+
+    #[test]
+    fn the_page_glow_is_full_in_the_middle_and_gone_at_the_edges() {
+        let g: Grid = vec![[200.0, 100.0, 50.0]; (GRID.0 * GRID.1) as usize];
+        let buf = upsample(&g, true).to_rgba8().unwrap();
+        let at = |x: u32, y: u32| buf.as_slice()[(y * SHOWN.0 + x) as usize].a;
+        assert_eq!(at(SHOWN.0 / 2, SHOWN.1 / 2), 255);
+        for (x, y) in [(0, 27), (95, 27), (48, 0), (48, 53)] {
+            assert!(at(x, y) < 4, "{x},{y}: {}", at(x, y));
+        }
+    }
+
+    #[test]
+    fn a_picture_that_stands_still_stops_the_drift() {
+        let mut a = Ambient::default();
+        let picture = vec![120u8; (GRID.0 * GRID.1 * 4) as usize];
+        a.push(&picture);
+        assert!(!a.still);
+        a.push(&picture);
+        assert!(a.still);
+        a.push(&vec![60u8; picture.len()]);
+        assert!(!a.still);
     }
 }

@@ -56,13 +56,24 @@ struct Registry {
     watcher: Option<Arc<Watcher>>,
     /// Each window's sidebar folders (canonical), and the search index's.
     saved: BTreeMap<WindowId, Vec<PathBuf>>,
-    pages: BTreeMap<WindowId, PathBuf>,
+    pages: BTreeMap<WindowId, PageDir>,
+    /// How often each window told what it shows: the newest word wins (see `set_window`).
+    told: BTreeMap<WindowId, u64>,
+}
+
+/// The folder a window shows as a page.
+struct PageDir {
+    /// As the page names it.
+    dir: PathBuf,
+    /// Its canonical path, by which changes are reported.
+    real: PathBuf,
 }
 
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
     watcher: None,
     saved: BTreeMap::new(),
     pages: BTreeMap::new(),
+    told: BTreeMap::new(),
 });
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -91,8 +102,8 @@ impl Registry {
                 depth: SAVED_DEPTH,
             })
             .collect();
-        wants.extend(self.pages.values().map(|dir| Want {
-            root: dir.clone(),
+        wants.extend(self.pages.values().map(|page| Want {
+            root: page.real.clone(),
             depth: PAGE_DEPTH,
         }));
         if STOPPED.load(Ordering::Acquire) || (wants.is_empty() && self.watcher.is_none()) {
@@ -107,26 +118,61 @@ impl Registry {
 }
 
 /// Window `id` shows these sidebar folders, and (if it shows a folder page) that folder. Call
-/// it when either changes, from the UI thread; it returns at once.
+/// it when either changes, from the UI thread; it returns at once. The folders are looked up on
+/// a thread of their own: a drive that is asleep or a server that is gone takes its time to say
+/// what a folder is called.
 pub fn set_window(id: WindowId, saved: &[PathBuf], page: Option<&Path>) {
-    let mut reg = REGISTRY.locked();
-    reg.saved.insert(id, allowed_roots(saved));
-    // A folder page is something the user opened, so its folder may be watched even on a
-    // removable volume that is not in the sidebar.
-    match page.filter(|dir| crate::volumes::allowed_on_page(dir, saved, Some(dir))) {
-        Some(dir) => reg.pages.insert(id, canonical(dir)),
-        None => reg.pages.remove(&id),
+    let turn = {
+        let mut reg = REGISTRY.locked();
+        let turn = reg.told.entry(id).or_default();
+        *turn += 1;
+        *turn
     };
-    let request = reg.request();
-    drop(reg);
-    if let Some((watcher, wants)) = request {
-        watcher.set_wanted(wants, crate::volumes::generation());
-    }
+    let (saved, page) = (saved.to_vec(), page.map(Path::to_path_buf));
+    crate::spawn::named("vuna-watch-window", move || {
+        let volumes = crate::volumes::generation();
+        let roots = allowed_roots(&saved);
+        // A folder page is something the user opened, so its folder may be watched even on a
+        // removable volume that is not in the sidebar.
+        let page = page
+            .filter(|dir| crate::volumes::allowed_on_page(dir, &saved, Some(dir)))
+            .map(|dir| PageDir {
+                real: canonical(&dir),
+                dir,
+            });
+        let mut reg = REGISTRY.locked();
+        // The window moved on, or is gone.
+        if reg.told.get(&id) != Some(&turn) {
+            return;
+        }
+        reg.saved.insert(id, roots);
+        match page {
+            Some(page) => reg.pages.insert(id, page),
+            None => reg.pages.remove(&id),
+        };
+        let request = reg.request();
+        drop(reg);
+        if let Some((watcher, wants)) = request {
+            watcher.set_wanted(wants, volumes);
+        }
+    });
+}
+
+/// The path by which changes in `dir`, the folder page of window `id`, are reported. `dir`
+/// itself until that is known. Touches no disk.
+pub fn real_page(id: WindowId, dir: &Path) -> PathBuf {
+    REGISTRY
+        .locked()
+        .pages
+        .get(&id)
+        .filter(|page| page.dir == dir)
+        .map_or_else(|| dir.to_path_buf(), |page| page.real.clone())
 }
 
 /// The window is gone.
 pub fn forget_window(id: WindowId) {
     let mut reg = REGISTRY.locked();
+    reg.told.remove(&id);
     let had = reg.saved.remove(&id).is_some() | reg.pages.remove(&id).is_some();
     let request = if had { reg.request() } else { None };
     drop(reg);
@@ -138,8 +184,10 @@ pub fn forget_window(id: WindowId) {
 /// The search index is about to be walked over `roots`: have them watched first, and wait until
 /// they are, so that nothing that happens during the walk is missed. For worker threads.
 pub fn ensure(roots: &[PathBuf]) {
+    // Looked up before the lock is taken: the UI thread takes it too.
+    let roots = allowed_roots(roots);
     let mut reg = REGISTRY.locked();
-    reg.saved.insert(SEARCH, allowed_roots(roots));
+    reg.saved.insert(SEARCH, roots);
     let request = reg.request();
     drop(reg);
     if let Some((watcher, wants)) = request {
@@ -202,6 +250,7 @@ pub fn shutdown() {
         let mut reg = REGISTRY.locked();
         reg.saved.clear();
         reg.pages.clear();
+        reg.told.clear();
         reg.watcher.take()
     };
     if let Some(watcher) = watcher {
@@ -252,6 +301,11 @@ impl Seen {
     /// The search index changed, so results and suggestions may be out of date.
     pub fn index_changed(&self) -> bool {
         self.index
+    }
+
+    /// The paths that changed; `None` when everything may have.
+    pub fn paths(&self) -> Option<&[PathBuf]> {
+        self.paths.as_deref()
     }
 
     /// Something changed in `dir`, below it, or in a folder that holds it.

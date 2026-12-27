@@ -136,6 +136,7 @@ impl App {
                 ),
             slideshow: self.slideshow_on(),
             panel: self.photo_side_open(),
+            play_page: self.video_layer_open(),
         };
         match opening::escape(front) {
             opening::Escape::Pass => None,
@@ -749,6 +750,7 @@ impl App {
     /// A pinch on a touch screen or a trackpad (where the system sends one): `ratio` is the
     /// change since the last report.
     pub fn photo_pinch(&mut self, ratio: f32, at: (f32, f32)) {
+        crate::pinch::taken();
         self.photo_zoom_at(ratio, at);
     }
 

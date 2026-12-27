@@ -32,8 +32,9 @@ pub mod all {
         import { SelectableText } from "../vuna-ui/ui/selectabletext.slint";
         import { StartScreen } from "../vuna-ui/ui/start.slint";
         import { TabState } from "../vuna-ui/ui/tabstop.slint";
+        import { KeyFocus } from "../vuna-ui/ui/theme.slint";
         import { TagsPage, TagsState, TagRow, TagDeleteConfirm } from "../vuna-ui/ui/tagspage.slint";
-        export { PictureBox, LaneBar, FolderAccess, FolderTools, FolderTile, RecentItem, TileFocus, LaneState, SnapState, NowPlaying, MusicState, MusicSong, MusicAlbum, MusicArtist, MusicSpoken, PlayState, MarkEdit, MusicBar, MusicRow, MemoLine, TagSuggest, Theater, PhotoState, VideoView, VideoActions, DupeState, QueuePreview, FilterState, Selection, TabState, FolderSection, TagsState, TagRow }
+        export { PictureBox, LaneBar, FolderAccess, FolderTools, FolderTile, RecentItem, TileFocus, LaneState, SnapState, NowPlaying, MusicState, MusicSong, MusicAlbum, MusicArtist, MusicSpoken, PlayState, MarkEdit, MusicBar, MusicRow, MemoLine, TagSuggest, Theater, PhotoState, VideoView, VideoActions, DupeState, QueuePreview, FilterState, Selection, TabState, FolderSection, TagsState, TagRow, KeyFocus }
         // The harness of `crates/vuna-app/src/folder_access_tests.rs`.
         export component NoteHarness inherits Window {
             width: 1100px;
@@ -406,6 +407,7 @@ pub mod all {
             out property <int> cursor: input.cursor-position-byte-offset;
             out property <length> scroll: flick.content-y;
             out property <string> text: input.text;
+            out property <bool> focused: input.has-focus;
             callback tag(string, int, int);
             public function request-tag() { input.request-tag(); }
             out property <string> clipboard-copy: pasted.text;
@@ -565,7 +567,7 @@ pub mod rightcol {
 
 /// The harness of `crates/vuna-app/src/selectable_tests.rs`.
 pub mod selectable {
-    pub use super::all::{GridHarness, RecentItem, Selection, TextHarness};
+    pub use super::all::{GridHarness, KeyFocus, RecentItem, Selection, TextHarness};
 }
 
 /// The harness of `crates/vuna-app/src/tab_focus_tests.rs`.

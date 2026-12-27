@@ -1,0 +1,68 @@
+name: apt
+
+# Publishes the latest release's Debian package as an apt repository on GitHub Pages, for
+# `sudo apt install vuna` (docs/release.md). It runs once a release is out, and by hand.
+#
+# GitHub Pages replaces the whole site each time, so whatever else is to be on it has to be put
+# into site/ here as well.
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+
+jobs:
+  publish:
+    # Not after a rehearsal: only a tag's run publishes a release.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/apt
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y apt-utils
+      - name: The signing key
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          if [ -z "$APT_SIGNING_KEY" ]; then
+            echo "The secret APT_SIGNING_KEY is missing (docs/release.md)" >&2
+            exit 1
+          fi
+          gpg --batch --import <<< "$APT_SIGNING_KEY"
+      - name: The repository
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern vuna-linux-Setup.deb
+          scripts/apt-repo.sh vuna-linux-Setup.deb site/apt "$URL"
+      # As a user's computer does it, but from a server here, before anybody else sees it.
+      - name: Does apt accept it?
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory site &
+          sed 's|^URIs: .*|URIs: http://127.0.0.1:8000/apt/|' site/apt/vuna.sources |
+            sudo tee /etc/apt/sources.list.d/vuna.sources
+          sudo apt-get update --error-on=any
+          sudo apt-get install -y vuna
+          test "$(dpkg-query -W -f='${Version}' vuna)" = "$(dpkg-deb --field vuna-linux-Setup.deb Version)"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - uses: actions/deploy-pages@v5
+        id: deploy

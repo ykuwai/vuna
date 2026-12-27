@@ -4,7 +4,7 @@
 import { CardGrid, RelatedRow } from "videocards.slint";
 import { ClickArea, RoundIconButton } from "buttons.slint";
 import { FolderSection, RecentItem } from "types.slint";
-import { Hero, Intro } from "welcome.slint";
+import { FolderSuggestions, Hero, Intro } from "welcome.slint";
 import { Icon, Icons } from "icons.slint";
 import { LinkButton, SectionTitle } from "pageparts.slint";
 import { MixGrid } from "mixes.slint";
@@ -52,7 +52,7 @@ export component HomePage inherits VerticalLayout {
         }
     }
     if root.recent.length > 0: VerticalLayout {
-        spacing: Theme.gap-l;
+        spacing: Theme.gap-xl;
         HorizontalLayout {
             SectionTitle {
                 horizontal-stretch: 1;
@@ -90,7 +90,7 @@ export component HomePage inherits VerticalLayout {
     }
     // ---- The next episode of each series being watched (D-044) ----
     if root.next-up.length > 0: VerticalLayout {
-        spacing: Theme.gap-l;
+        spacing: Theme.gap-xl;
         SectionTitle {
             text: @tr("Next episodes");
         }
@@ -140,6 +140,13 @@ export component HomePage inherits VerticalLayout {
             menu(i, x, y) => {
                 root.mix-menu(i, x, y);
             }
+        }
+    }
+    // Until something was watched or the tour is put away: the folders still not added.
+    if (root.recent.length == 0 || root.show-intro) && (root.recent.length > 0 || root.folders.length > 0) && root.suggested.length > 0: FolderSuggestions {
+        names: root.suggested;
+        add(i) => {
+            root.add-suggested(i);
         }
     }
     VerticalLayout {

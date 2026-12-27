@@ -177,6 +177,7 @@ impl App {
         let Some((aspect, tab)) = self.zoomable() else {
             return;
         };
+        crate::pinch::taken();
         if w < 1.0 || h < 1.0 {
             return;
         }

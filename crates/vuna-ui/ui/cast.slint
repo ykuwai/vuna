@@ -19,8 +19,8 @@ export struct CastDevice {
 }
 
 export global CastState {
-    // Settings, "Use play on a device" (on by default): off, the button and the menu rows go.
-    in-out property <bool> enabled: true;
+    // Settings, "Use play on a device" (off by default): off, there is no button and nothing looks for devices.
+    in-out property <bool> enabled;
     // A device that can play was found (at the start, or when the list was open): without one the
     // button has nothing to offer and stays away.
     in-out property <bool> has-devices;

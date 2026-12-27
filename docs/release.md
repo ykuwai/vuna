@@ -10,8 +10,17 @@ A release is one tag. Everything else is done by `.github/workflows/release.yml`
    workflow refuses a tag that differs from `Cargo.toml`.
 3. The workflow builds vuna on Windows, macOS and Linux, packs each with
    [Velopack](https://github.com/velopack/velopack) and checks that each starts. When all three
-   are packed it uploads them to a draft release and publishes it. A draft is invisible to installed copies, so nobody is
-   offered a release that is missing a system.
+   are packed, `scripts/publish-release.sh` uploads them to drafts and publishes those. A draft is
+   invisible to installed copies, so nobody is offered a release that is missing a system.
+
+There are two releases for a version. `v<version>` is the one people see and has only the
+installers. `updates-v<version>` has the files that installed copies update from, is never the
+latest release, and replaces the one of the version before. Do not delete it or make it a
+prerelease: installed copies would stop finding updates.
+
+GitHub's Macs are often all taken, and a Mac job that gets none within 15 minutes is cancelled.
+`.github/workflows/retry-queued-mac.yml` runs it again until it gets one, so leave such a run
+alone. If that gives up too (20 attempts or six hours), use `gh run rerun <run id> --failed`.
 
 ## What people get
 
@@ -19,10 +28,12 @@ A release is one tag. Everything else is done by `.github/workflows/release.yml`
 | --- | --- | --- |
 | Windows | a `Setup.exe` that installs for the user alone (no administrator) | vuna itself |
 | macOS 26 or later, Apple silicon | a `Setup.pkg` | vuna itself |
-| Linux | an AppImage (needs the system's libmpv 2, `libmpv2` on Ubuntu 24.04 and later) | vuna itself |
+| Linux, Ubuntu 24.04 or later and relatives | `vuna-linux-Setup.deb`, installed with a double-click together with libmpv 2 | vuna itself |
+| The same, from a terminal | `sudo apt install vuna`, from the apt repository below | vuna itself, and `apt upgrade` |
+| Linux, others | an AppImage (needs the system's libmpv 2) | vuna itself |
 
 The Mac App Store and the Microsoft Store build from the same sources and update through the
-store. Their copies have no Velopack updater, so the update settings say so and nothing is
+store ([docs/app-store.md](app-store.md) for Apple). Their copies have no Velopack updater, so the update settings say so and nothing is
 checked.
 
 ## How an installed copy updates
@@ -32,6 +43,35 @@ downloads the new version in the background (only the difference when a delta pa
 and swaps it in after vuna exits. A button in the toolbar offers to restart at once; the video on
 show opens again where it was. Settings, Updates offers Automatically (the default), Ask first and
 Never. A check reads the list of releases and sends nothing else.
+
+On a Mac the updater can replace only an app that belongs to the user, and an installer package
+leaves its files to root. `scripts/mac-pkg-owner.sh` changes vpk's package so that it hands the app
+over. For an app that belongs to somebody else, "Restart to update" asks for a password.
+
+`.github/workflows/update-check.yml` installs the previous release on Ubuntu and macOS after each
+release and checks that it updates itself.
+
+The Debian package (`cargo xtask deb`, `xtask/src/deb.rs`) holds the same AppImage. Its
+`/usr/bin/vuna` starts a copy in `~/.local/share/vuna-app/`, made on the first start, because the
+updater can replace a file of the user's without a password but not one of root's. Removing the
+package leaves that copy behind.
+
+## The apt repository
+
+`https://ykuwai.github.io/vuna/apt/` is an apt repository on GitHub Pages with the Debian package
+of the latest release. `.github/workflows/apt.yml` makes it again after each release
+(`scripts/apt-repo.sh`), installs vuna from it with apt, and publishes it only if that worked. If
+it failed, run it again by hand (`gh workflow run apt.yml`): it always takes the latest release.
+
+People add it with one file, `vuna.sources`, which holds the address and the public key. So the key
+must stay the same: with another one, apt refuses the updates of everybody who added the
+repository, until they download the file again.
+
+- The secret `APT_SIGNING_KEY` holds the private key (`gpg --armor --export-secret-keys`), which has
+  no password and does not run out. The maintainer keeps a copy outside GitHub.
+- Under Settings, Pages, the source has to be "GitHub Actions".
+- GitHub Pages replaces the whole site each time. Anything else that is to be on it, such as a
+  website, has to be published by the same workflow.
 
 ## Signing
 
@@ -44,5 +84,8 @@ Never. A check reads the list of releases and sends nothing else.
     Store Connect (Users and Access, Integrations) with the Developer role
   - The certificates run out on 21 January 2028. Make new ones as the team's Account Holder and
     replace the first two secrets before then. Releases already out keep working.
-- Windows, not yet: apply to [SignPath Foundation](https://signpath.org/) after the first release,
-  then add its signing step to the Windows job. Until then SmartScreen warns on the first start.
+- Windows, the download from GitHub: not yet. Apply to [SignPath Foundation](https://signpath.org/),
+  then add its signing step to the Windows job. A signature puts a name in the place of "Unknown
+  publisher", but SmartScreen goes on warning until enough people have installed vuna.
+- Windows, the Microsoft Store: Microsoft signs it, and there is no warning
+  ([microsoft-store.md](microsoft-store.md)).

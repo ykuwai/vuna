@@ -58,7 +58,7 @@ export global Strings {
     out property <string> frame-save-failed: @tr("Could not save the picture");
     // The A-B repeat and the delays of subtitles and sound (keys, menus, palette).
     // Play on a device.
-    out property <string> cast-off: @tr("Play on a device is turned off in the settings");
+    out property <string> cast-off: @tr("To play on a device, turn it on in Settings, Playback");
     out property <string> cast-may-not-play: @tr("This device may not be able to play this video");
     out property <string> cast-cannot-convert: @tr("This video would have to be converted to play on a device, which vuna cannot do yet");
     out property <string> cast-no-ffmpeg: @tr("Playing on a device needs ffmpeg. Install it, or say where it is in the video editor");
@@ -73,6 +73,21 @@ export global Strings {
     public pure function text-styles-imported(n: int) -> string {
         return @tr("Added {} text style" | "Added {} text styles" % n, n);
     }
+    // How long ago a file was changed, under its card on a folder page.
+    out property <string> age-today: @tr("Today");
+    out property <string> age-yesterday: @tr("Yesterday");
+    public pure function age-days(n: int) -> string {
+        return @tr("{} day ago" | "{} days ago" % n, n);
+    }
+    public pure function age-weeks(n: int) -> string {
+        return @tr("{} week ago" | "{} weeks ago" % n, n);
+    }
+    public pure function age-months(n: int) -> string {
+        return @tr("{} month ago" | "{} months ago" % n, n);
+    }
+    public pure function age-years(n: int) -> string {
+        return @tr("{} year ago" | "{} years ago" % n, n);
+    }
     out property <string> text-styles-none: @tr("No text style was found in that file");
     out property <string> text-styles-none-saved: @tr("There are no saved text styles yet");
     out property <string> text-styles-not-saved: @tr("The text styles could not be saved");
@@ -85,6 +100,8 @@ export global Strings {
     public pure function cast-converting(name: string, percent: int) -> string {
         return @tr("Preparing the video for {} ({}%)", name, percent);
     }
+    // Windows, when the installer has just started vuna.
+    out property <string> just-installed: @tr("vuna is installed. Next time, open it from the Start menu.");
     out property <string> loop-cleared: @tr("Loop cleared");
     out property <string> loop-on: @tr("Loop turned on");
     out property <string> loop-off: @tr("Loop turned off");

@@ -772,6 +772,14 @@ msgctxt "Hero"
 msgid "Folder suggestions"
 msgstr "フォルダの候補"
 
+msgctxt "FolderSuggestions"
+msgid "Folder suggestions"
+msgstr "フォルダの候補"
+
+msgctxt "RecentCard"
+msgid "More actions"
+msgstr "その他の操作"
+
 msgctxt "RecentCard"
 msgid "Unmute"
 msgstr "ミュート解除"
@@ -2128,6 +2136,22 @@ msgstr "つなぐと自動で読み込みます。"
 msgctxt "FolderPage"
 msgid "Reload"
 msgstr "再読み込み"
+
+msgctxt "FolderPage"
+msgid "Looking into the subfolders"
+msgstr "フォルダの中を調べています"
+
+msgctxt "FolderPage"
+msgid "Reading was stopped, so some of this folder may be missing"
+msgstr "読み込みを中止しました。表示されていないものがあるかもしれません"
+
+msgctxt "FolderPage"
+msgid "Read again"
+msgstr "もう一度読み込む"
+
+msgctxt "FolderPage"
+msgid "Stop"
+msgstr "中止"
 
 msgctxt "FolderPage"
 msgid "This is taking a while to read."
@@ -4904,6 +4928,18 @@ msgid "vuna is free software, licensed under the GNU General Public License, ver
 msgstr "vuna はフリーソフトウェアです。GNU General Public License バージョン3以降（GPL-3.0-or-later）の下で配布されます。"
 
 msgctxt "AboutSheet"
+msgid "The source code of vuna is open, under the GNU General Public License, version 3 or later, at github.com/ykuwai/vuna."
+msgstr "vuna のソースコードは github.com/ykuwai/vuna で、GNU General Public License バージョン3以降の下で公開しています。"
+
+msgctxt "AboutSheet"
+msgid "Privacy policy"
+msgstr "プライバシーポリシー"
+
+msgctxt "AboutSheet"
+msgid "Licenses"
+msgstr "ライセンス一覧"
+
+msgctxt "AboutSheet"
 msgid "Built with"
 msgstr "使っているもの"
 
@@ -5184,8 +5220,8 @@ msgid "Stop playing on the device"
 msgstr "キャストを止める"
 
 msgctxt "Strings"
-msgid "Play on a device is turned off in the settings"
-msgstr "デバイスで再生は設定で切ってあります"
+msgid "To play on a device, turn it on in Settings, Playback"
+msgstr "デバイスで再生するには、設定の「再生」でオンにしてください"
 
 msgctxt "Strings"
 msgid "This device may not be able to play this video"
@@ -5232,8 +5268,8 @@ msgid "Play on a device"
 msgstr "デバイスで再生"
 
 msgctxt "Preferences"
-msgid "Shows the button that plays a video on a Chromecast on your home network, when there is one. vuna looks for devices once when it starts and again when you open the list. The video is sent over the network only while it plays on the device."
-msgstr "あれば、家のネットワークにある Chromecast で動画を再生するボタンを出します。デバイスを探すのは、起動したときと、一覧を開いたときだけです。動画は、デバイスで再生している間だけ、ネットワークを通して送られます。"
+msgid "Plays a video on a Chromecast on your home network, with a button that shows when there is one. vuna looks for devices only while this is on, and your system may ask you to let vuna use the network. The video is sent over the network only while it plays on the device."
+msgstr "家のネットワークにある Chromecast で動画を再生します。見つかると、再生するボタンが出ます。デバイスを探すのは、これがオンの間だけです。オンにすると、vuna にネットワークの利用を許可するか、パソコンが確認することがあります。動画は、デバイスで再生している間だけ、ネットワークを通して送られます。"
 
 msgctxt "ShortcutState"
 msgid "Play on a device"
@@ -8817,10 +8853,6 @@ msgid "Updates"
 msgstr "アップデート"
 
 msgctxt "Preferences"
-msgid "vuna does not look for new versions. Download them from GitHub yourself."
-msgstr "vuna は新しい版を探しません。GitHub からご自分でダウンロードしてください。"
-
-msgctxt "Preferences"
 msgid "vuna looks for a new version and shows a button at the top when one is out. Nothing is downloaded until you press it."
 msgstr "vuna は新しい版を探し、出ていれば上にボタンを出します。押すまでは何もダウンロードしません。"
 
@@ -8847,3 +8879,87 @@ msgstr "vuna {} が出ています。ダウンロードしますか？"
 msgctxt "UpdateButton"
 msgid "vuna {} is ready. Restart now, or it goes in when vuna closes."
 msgstr "vuna {} の準備ができました。今すぐ再起動するか、閉じたときに入れ替わります。"
+
+msgctxt "CategoryRow"
+msgid "A new version is waiting"
+msgstr "新しい版があります"
+
+msgctxt "Preferences"
+msgid "vuna looks for new versions only when you press the button above."
+msgstr "上のボタンを押したときだけ、新しい版を探します。"
+
+msgctxt "UpdateStatus"
+msgid "Check for updates"
+msgstr "アップデートを確認"
+
+msgctxt "UpdateStatus"
+msgid "Checking for updates…"
+msgstr "アップデートを確認しています…"
+
+msgctxt "UpdateStatus"
+msgid "Could not get the update. Check your internet connection and try again."
+msgstr "アップデートを取得できませんでした。インターネット接続を確かめて、もう一度お試しください。"
+
+msgctxt "UpdateStatus"
+msgid "Download the update"
+msgstr "アップデートをダウンロード"
+
+msgctxt "UpdateStatus"
+msgid "Downloading the new version. {}%"
+msgstr "新しい版をダウンロードしています。{}%"
+
+msgctxt "UpdateStatus"
+msgid "Restart now and update"
+msgstr "今すぐ再起動してアップデート"
+
+msgctxt "UpdateStatus"
+msgid "See whether a new version is out."
+msgstr "新しい版が出ているか確認できます。"
+
+msgctxt "UpdateStatus"
+msgid "This is the newest version."
+msgstr "最新の版です。"
+
+msgctxt "UpdateStatus"
+msgid "Version {}"
+msgstr "バージョン {}"
+
+msgctxt "UpdateStatus"
+msgid "vuna {} is out."
+msgstr "vuna {} が出ています。"
+
+msgctxt "UpdateStatus"
+msgid "vuna {} is ready to go in."
+msgstr "vuna {} の準備ができました。"
+
+msgctxt "Strings"
+msgid "Today"
+msgstr "今日"
+
+msgctxt "Strings"
+msgid "Yesterday"
+msgstr "昨日"
+
+msgctxt "Strings"
+msgid "{} day ago"
+msgid_plural "{} days ago"
+msgstr[0] "{} 日前"
+
+msgctxt "Strings"
+msgid "{} month ago"
+msgid_plural "{} months ago"
+msgstr[0] "{} か月前"
+
+msgctxt "Strings"
+msgid "{} week ago"
+msgid_plural "{} weeks ago"
+msgstr[0] "{} 週間前"
+
+msgctxt "Strings"
+msgid "{} year ago"
+msgid_plural "{} years ago"
+msgstr[0] "{} 年前"
+
+msgctxt "Strings"
+msgid "vuna is installed. Next time, open it from the Start menu."
+msgstr "vuna をインストールしました。次からはスタートメニューから開けます。"

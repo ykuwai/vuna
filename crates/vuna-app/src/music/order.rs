@@ -82,15 +82,17 @@ pub fn songs_in(lib: Option<&Library>, dir: &Path) -> Vec<PathBuf> {
         .into_iter()
         .map(|path| match scanned.get(&path) {
             Some(n) => n.clone(),
-            None if read_tags => match vuna_audio::tags::read(&path) {
-                Ok(tags) => Numbered {
-                    album: tags.album,
-                    disc: tags.disc_no,
-                    track: tags.track_no,
-                    path,
-                },
-                Err(_) => Numbered::plain(path),
-            },
+            None if read_tags && !vuna_core::cloud::is_placeholder(&path) => {
+                match vuna_audio::tags::read(&path) {
+                    Ok(tags) => Numbered {
+                        album: tags.album,
+                        disc: tags.disc_no,
+                        track: tags.track_no,
+                        path,
+                    },
+                    Err(_) => Numbered::plain(path),
+                }
+            }
             None => Numbered::plain(path),
         })
         .collect();

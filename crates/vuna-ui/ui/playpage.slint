@@ -18,6 +18,8 @@ import { Theme, KeyFocus, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Chip, RoundIconButton, BadgeSize } from "buttons.slint";
 import { VideoThumb } from "thumb.slint";
+import { HoverPlate } from "hoverplate.slint";
+import { PageGlow, PageLight } from "pageglow.slint";
 import { PanelItem } from "panelrow.slint";
 import { PhotoView, PhotoState } from "photoview.slint";
 import { VideoView, VideoActions } from "videoview.slint";
@@ -1667,8 +1669,19 @@ component ShuffleGhost inherits Rectangle {
 component ItemRow inherits Rectangle {
     in property <PanelItem> item;
     in property <int> index;
+    // The taller rows of the column beside the player have a larger picture.
+    property <bool> large: root.height > 110px;
     border-radius: Theme.radius-card;
-    background: root.item.current ? Theme.row-selected : hit.has-hover ? Theme.hover-soft : transparent;
+    background: root.item.current ? Theme.row-selected : transparent;
+    plate := HoverPlate {
+        on: hit.has-hover;
+        picture: root.item.thumb;
+        has-picture: root.item.has-thumb;
+        box-width: root.width;
+        box-height: root.height;
+        reach: 0px;
+        radius: Theme.radius-panel;
+    }
     hit := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
@@ -1681,8 +1694,8 @@ component ItemRow inherits Rectangle {
         padding-left: 28px;
         spacing: Theme.gap-l;
         VideoThumb {
-            width: 168px;
-            height: 94px;
+            width: root.large ? 208px : 168px;
+            height: root.large ? 117px : 94px;
             border-radius: Theme.radius-control;
             placeholder-size: 26px;
             placeholder-icon: root.item.photo ? Icons.image : Icons.movie;
@@ -1710,7 +1723,7 @@ component ItemRow inherits Rectangle {
             }
             Text {
                 text: root.item.current ? @tr("Now playing") : root.index < PhotoState.panel-current ? @tr("Previous item") : root.index == PhotoState.panel-current + 1 ? @tr("Up next") : root.item.photo ? root.item.detail : "";
-                color: root.item.current ? Theme.accent-ink : Theme.text-muted;
+                color: root.item.current ? Theme.accent-ink : plate.on ? plate.ink : Theme.text-muted;
                 font-size: Theme.font-small;
                 overflow: elide;
             }
@@ -1839,6 +1852,8 @@ export component PlayPage inherits Rectangle {
     in property <bool> fullscreen;
     in property <bool> chrome: true;
     in property <bool> cursor-hidden;
+    // Ambient mode is on (Settings): the video lights the page around its player.
+    in property <bool> ambient;
     out property <bool> hovered: stage.hovered || song-stage.hovered;
     callback video-clicked;
     callback menu(length, length);
@@ -1858,7 +1873,7 @@ export component PlayPage inherits Rectangle {
         Theater.available = !root.narrow;
     }
     property <length> pad: 24px;
-    property <length> rw: 384px;
+    property <length> rw: 416px;
     property <length> lw: root.narrow ? root.width - 2 * root.pad : root.width - 3 * root.pad - root.rw;
     // The player's width on the page: the left part's, or the whole page's in theater mode.
     property <length> page-stage-w: root.theater ? root.width - 2 * root.pad : root.lw;
@@ -1868,7 +1883,8 @@ export component PlayPage inherits Rectangle {
     property <length> stage-h: max(160px, min(root.page-stage-w * 9 / 16, root.height - 150px));
     // The list: the viewer's rows (built in a window around what is in sight) or the songs.
     property <int> cols: root.under ? 2 : 1;
-    property <length> row-h: root.song ? 76px : 102px;
+    // Beside the player the pictures are large; two columns of a narrow page have no room for that.
+    property <length> row-h: root.song ? 76px : root.under ? 102px : 129px;
     property <int> total: root.song ? MusicBar.rows.length : PhotoState.panel-total;
     // What of the column is in sight, in the column's own coordinates: the column scrolls by
     // itself beside the player, and with the page under it in a narrow window.
@@ -1977,6 +1993,21 @@ export component PlayPage inherits Rectangle {
         width: root.width;
         height: root.height;
         content-height: max(root.height, max(left.y + left.height, root.with-page ? side.y + side.height : 0px) + root.tail);
+        // The video's light on the page. Off for a photo and a song, and on a light page.
+        PageLight {
+            property <bool> wanted: Theme.dark && !root.song && PlayState.kind == 0 && root.visible;
+            init => {
+                PageGlow.wanted = self.wanted;
+            }
+            changed wanted => {
+                PageGlow.wanted = self.wanted;
+            }
+            on: self.wanted && root.ambient;
+            player-x: left.x;
+            player-y: left.y;
+            player-width: root.page-stage-w;
+            player-height: root.stage-h;
+        }
         left := VerticalLayout {
             x: root.pad;
             y: 16px;

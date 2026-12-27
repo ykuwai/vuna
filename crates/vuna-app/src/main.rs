@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod access;
+mod activation;
 mod ambient;
 mod app;
 mod appearance;
@@ -13,7 +14,6 @@ mod cast;
 mod chapter_thumbs;
 mod clipboard;
 mod cliptext;
-mod cloud;
 mod codes;
 mod crashlog;
 mod dialog;
@@ -50,6 +50,7 @@ mod music;
 #[cfg(test)]
 mod music_list_tests;
 mod photo;
+mod pinch;
 mod pip;
 #[cfg(test)]
 mod play_edit_tests;
@@ -93,6 +94,7 @@ mod tabghost;
 mod tags_page_tests;
 mod thumbs;
 mod tilenav;
+mod tint;
 mod upnext;
 mod view;
 mod viewer;
@@ -114,12 +116,82 @@ use vuna_library::Library;
 // The interface, compiled once in its own crate (see vuna-ui).
 pub use vuna_ui::*;
 
+/// The file to start vuna again with, now or later. An AppImage runs from a folder that is there
+/// only while it runs, so for one it is the AppImage itself. The Microsoft Store's copy is in a
+/// folder named after its version, so for it it is the alias Windows keeps for it.
+fn program() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    #[cfg(windows)]
+    if let Some(alias) = store_alias_of(&exe, std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .filter(|a| a.symlink_metadata().is_ok())
+    {
+        return Ok(alias);
+    }
+    Ok(appimage_of(
+        &exe,
+        std::env::var_os("APPDIR").map(PathBuf::from),
+        std::env::var_os("APPIMAGE").map(PathBuf::from),
+    )
+    .unwrap_or(exe))
+}
+
+/// The AppImage that `exe` runs from. A program started by another AppImage inherits that one's
+/// variables, so they count only if `exe` is in that folder.
+fn appimage_of(
+    exe: &std::path::Path,
+    appdir: Option<PathBuf>,
+    appimage: Option<PathBuf>,
+) -> Option<PathBuf> {
+    exe.starts_with(appdir?).then_some(appimage?)
+}
+
+/// The alias of the Microsoft Store's copy (`xtask msix`), if `exe` is that copy. It can be turned
+/// off in Windows' settings, so it may not be there.
+#[cfg(any(windows, test))]
+fn store_alias_of(exe: &std::path::Path, local_app_data: Option<PathBuf>) -> Option<PathBuf> {
+    let packages = std::ffi::OsStr::new("WindowsApps");
+    exe.components()
+        .any(|c| c.as_os_str().eq_ignore_ascii_case(packages))
+        .then_some(local_app_data?)
+        .map(|dir| dir.join("Microsoft").join("WindowsApps").join("vuna.exe"))
+}
+
+#[cfg(test)]
+mod program_tests {
+    use super::{appimage_of, store_alias_of};
+    use std::path::Path;
+
+    #[test]
+    fn the_stores_copy_goes_by_its_alias() {
+        let local = Path::new("local");
+        let packaged = Path::new("files/WindowsApps/1234.vuna_1.1.2.0_x64__abc/vuna.exe");
+        assert_eq!(
+            store_alias_of(packaged, Some(local.into())),
+            Some(local.join("Microsoft/WindowsApps/vuna.exe"))
+        );
+        assert_eq!(store_alias_of(packaged, None), None);
+        let plain = Path::new("local/vuna/current/vuna.exe");
+        assert_eq!(store_alias_of(plain, Some(local.into())), None);
+    }
+
+    #[test]
+    fn only_the_appimage_vuna_runs_from_counts() {
+        let dir = Some("/tmp/.mount_vunaX".into());
+        let image = Some("/home/a/vuna.AppImage".into());
+        let inside = Path::new("/tmp/.mount_vunaX/usr/bin/vuna");
+        assert_eq!(appimage_of(inside, dir.clone(), image.clone()), image);
+        let outside = Path::new("/usr/bin/vuna");
+        assert_eq!(appimage_of(outside, dir, image), None);
+        assert_eq!(appimage_of(outside, None, None), None);
+    }
+}
+
 /// `vuna mcp`: a standard stdio MCP server for AI assistants (Claude Code etc.). It relays to
 /// the running vuna window, starting vuna if needed. Nothing may be printed to stdout here: it
 /// carries the protocol.
 fn run_mcp_bridge() -> Result<(), slint::PlatformError> {
     init_logging(true);
-    let exe = std::env::current_exe().map_err(|e| slint::PlatformError::Other(e.to_string()))?;
+    let exe = program().map_err(|e| slint::PlatformError::Other(e.to_string()))?;
     let launch: vuna_mcp::LaunchApp = Box::new(move || {
         let mut cmd = std::process::Command::new(&exe);
         cmd.stdin(std::process::Stdio::null())
@@ -213,13 +285,14 @@ fn adopt_desktop_cursor() {
 fn main() -> Result<(), slint::PlatformError> {
     // Velopack's install, update and uninstall steps run vuna with flags of their own, and
     // end the process here when it is one of them.
-    vuna_update::run_install_hooks();
+    let just_installed = vuna_update::run_install_hooks();
     // A panic of any mode, the MCP bridge's too, goes to the crash log.
     crashlog::install();
     // Before anything else (logging to stdout, single-instance forwarding): `vuna mcp`.
     if std::env::args_os().nth(1).is_some_and(|a| a == "mcp") {
         return run_mcp_bridge();
     }
+    let activation = activation::take_from_env();
     app::limit_malloc_arenas();
 
     init_logging(false);
@@ -229,9 +302,12 @@ fn main() -> Result<(), slint::PlatformError> {
     // `--new-window`) and this process exits.
     let (initial_paths, new_window) = parse_args(std::env::args_os().skip(1));
     let token = mcp_host::load_or_create_token();
-    if instance::forward_to_running(&initial_paths, new_window, &token) {
+    if instance::forward_to_running(&initial_paths, new_window, &token, activation.as_deref()) {
         return Ok(());
     }
+    activation::for_next_window(activation);
+
+    vuna_library::profile::move_old_cache();
 
     // The App Sandbox: the folders and files the user gave vuna in earlier runs, open again
     // before anything reads the library's paths.
@@ -260,6 +336,16 @@ fn main() -> Result<(), slint::PlatformError> {
             if tabghost::creating() {
                 return tabghost::attributes(attributes);
             }
+            // The desktop's busy pointer ends with this window.
+            #[cfg(target_os = "linux")]
+            let attributes = match activation::take() {
+                Some(token) => {
+                    use slint::winit_030::winit::platform::startup_notify::WindowAttributesExtStartupNotify;
+                    use slint::winit_030::winit::window::ActivationToken;
+                    attributes.with_activation_token(ActivationToken::from_raw(token))
+                }
+                None => attributes,
+            };
             // macOS: the traffic lights stay, over our own bar (the content fills the window).
             #[cfg(target_os = "macos")]
             let attributes = {
@@ -288,7 +374,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let shared = Rc::new(windows::Shared::new(prefs, library));
     windows::init(shared.clone());
     // The play-on-a-device button shows only when there is a device (D-216).
-    app::cast::probe_devices_at_start(!shared.prefs.borrow().cast_off);
+    app::cast::probe_devices_at_start(shared.prefs.borrow().plays_on_devices());
     // Online lyrics: the worker follows the setting (music/online.rs).
     music::online::set_enabled(!shared.prefs.borrow().online_lyrics_off);
     // Light or dark and the zoom, before the first window shows.
@@ -329,6 +415,9 @@ fn main() -> Result<(), slint::PlatformError> {
     // the folder given there.
     let start = windows::Launch::from_paths(initial_paths).start(false);
     windows::open(start, windows::Placement::Default)?;
+    if just_installed {
+        self_update::say_installed();
+    }
     // macOS: the menu bar, which outlives the windows (a no-op elsewhere).
     menubar::install();
 
@@ -368,8 +457,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // Files from later launches open in the window used last, which comes to the front.
     {
         let handoff = shared.handoff.clone();
-        instance::listen(token, move |paths, new_window| {
-            handoff.locked().push((paths, new_window));
+        instance::listen(token, move |files| {
+            handoff.locked().push(files);
             let _ = slint::invoke_from_event_loop(windows::handoff);
         });
     }

@@ -24,6 +24,7 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(80);
 
 /// UI callbacks.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    crate::tint::wire(ui);
     // A click on a control anywhere gives the keyboard back to the player.
     let weak = ui.as_weak();
     ui.global::<crate::KeyFocus>().on_focus(move || {
@@ -571,6 +572,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         }
     );
     on!(app, ui.on_reload_page, |a| a.reload_page());
+    on!(app, ui.on_stop_reading, |a| a.stop_reading_page());
     on!(app, ui.on_open_crumb, |a, i| a.open_crumb(i as usize));
     on!(app, ui.on_open_subfolder, |a, i| a
         .open_subfolder(i as usize));

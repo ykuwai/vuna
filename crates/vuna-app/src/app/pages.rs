@@ -6,6 +6,81 @@ use crate::folder::media_tree;
 /// How long one round of listing the sidebar tree may search for media (D-081).
 const TREE_SCAN_TIME: Duration = Duration::from_secs(5);
 
+/// How long a folder page may take before what is known of it without looking into its subfolders
+/// is shown (see [`crate::home::HomeData::load_quick`]). A page that is ready sooner comes up at
+/// once in its final form.
+const QUICK_AFTER: Duration = Duration::from_millis(350);
+
+/// How far the reading of a window's page is. A change in the folder does not start the reading
+/// over while it is under way: a folder that keeps changing (a cloud folder being synchronised)
+/// would never be shown.
+#[derive(Default)]
+pub(crate) struct PageReading {
+    /// The newest refresh (`App::home_gen`) whose page was read to its end.
+    done: AtomicU64,
+    /// How long that took, in milliseconds.
+    took_ms: AtomicU64,
+}
+
+impl PageReading {
+    fn finished(&self, generation: u64, took: Duration) {
+        self.took_ms
+            .store(took.as_millis() as u64, Ordering::Relaxed);
+        self.done.fetch_max(generation, Ordering::AcqRel);
+    }
+
+    /// The refresh `generation` is still reading.
+    pub(super) fn under_way(&self, generation: u64) -> bool {
+        self.done.load(Ordering::Acquire) < generation
+    }
+
+    pub(super) fn took(&self) -> Duration {
+        Duration::from_millis(self.took_ms.load(Ordering::Relaxed))
+    }
+}
+
+/// Shows a folder page as [`crate::home::HomeData::load_quick`] gives it when the page itself is
+/// not there after [`QUICK_AFTER`]. `delivered` is set, under the lock of `slot`, once it is.
+#[allow(clippy::too_many_arguments)]
+fn show_quick(
+    lib: std::sync::Arc<Library>,
+    slot: std::sync::Arc<std::sync::Mutex<crate::home::HomeData>>,
+    ui: slint::Weak<crate::AppWindow>,
+    page: crate::home::Page,
+    how: (
+        crate::home::FolderSort,
+        bool,
+        crate::folder::MediaKinds,
+        bool,
+    ),
+    delivered: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    latest: impl Fn() -> bool + Send + 'static,
+) {
+    let (sort, tidy, kinds, list) = how;
+    crate::spawn::named("vuna-home-quick", move || {
+        std::thread::sleep(QUICK_AFTER);
+        let wanted = || latest() && !delivered.load(Ordering::Acquire);
+        // A page that is up already keeps what it shows until all of it was read again.
+        let up = |home: &crate::home::HomeData| home.page == page && !home.stopped;
+        if !wanted() || up(&slot.locked()) {
+            return;
+        }
+        let mut quick = crate::home::HomeData::load_quick(&lib, &page, sort, tidy, kinds);
+        if list {
+            quick.fill_disk_facts(&wanted);
+        }
+        let mut home = slot.locked();
+        if !wanted() || up(&home) {
+            return;
+        }
+        carry_home_lists(&mut quick, &home);
+        quick.version = home.version + 1;
+        *home = quick;
+        drop(home);
+        notify::tick(&ui);
+    });
+}
+
 impl App {
     /// Rebuilds the Home pages' data on a worker thread, then fills in thumbnails one by one.
     pub fn refresh_history(&self) {
@@ -55,6 +130,21 @@ impl App {
         let generation = self.home_gen.fetch_add(1, Ordering::AcqRel) + 1;
         let current = self.home_gen.clone();
         let latest = move || current.load(Ordering::Acquire) == generation;
+        let list = self.list_view_showing();
+        let reading = self.page_reading.clone();
+        let delivered = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // Something to show for a folder that takes long to read, unless its page is up already.
+        if matches!(page, crate::home::Page::Folder(_)) && !flat && slot.locked().page != page {
+            show_quick(
+                lib.clone(),
+                slot.clone(),
+                ui.clone(),
+                page.clone(),
+                (sort, tidy, kinds, list),
+                delivered.clone(),
+                latest.clone(),
+            );
+        }
         crate::spawn::named("vuna-home-load", move || {
             let loading = Instant::now();
             // The head of a huge folder first, so the top of the page is not waited for the rest.
@@ -85,16 +175,23 @@ impl App {
                     if let Some(finished) = &finished {
                         head.carry_finished(finished);
                     }
+                    if list {
+                        head.fill_disk_facts(&latest);
+                    }
                     {
                         let mut home = slot.locked();
                         if !latest() {
                             return;
                         }
+                        delivered.store(true, Ordering::Release);
                         carry_home_lists(&mut head, &home);
                         head.version = home.version + 1;
                         *home = head;
                     }
                     notify::tick(&ui);
+                    if !latest() {
+                        return;
+                    }
                     crate::home::HomeData::load_with(&lib, &page, sort, tidy, kinds, false)
                 } else {
                     head
@@ -102,8 +199,15 @@ impl App {
             } else {
                 crate::home::HomeData::load_with(&lib, &page, sort, tidy, kinds, flat)
             };
+            // The page moved on while this was read: nothing more is read for it.
+            if !latest() {
+                return;
+            }
             if let Some(finished) = &finished {
                 data.carry_finished(finished);
+            }
+            if list {
+                data.fill_disk_facts(&latest);
             }
             // A suggestion's page lists the very videos its card counted, taken from the card.
             let mut mix_carried = false;
@@ -149,17 +253,31 @@ impl App {
                 })
                 .collect();
             let mut scan = (std::mem::take(&mut data.photo_todo), data.photo_dir.clone());
-            let (keeps_list, totals_todo) = {
+            let (keeps_list, totals_todo, tiles_todo) = {
                 let mut home = slot.locked();
                 if !latest() {
                     return;
                 }
                 // The order as the page reads it for what it shows (no Length without videos).
+                delivered.store(true, Ordering::Release);
+                let tiles_todo = match &page {
+                    crate::home::Page::Folder(dir) if !flat => {
+                        let limit = if crate::volumes::is_removable_path(dir) {
+                            crate::home::DEVICE_TILE_LIMIT
+                        } else {
+                            usize::MAX
+                        };
+                        crate::folder::tiles::todo(&data, limit)
+                    }
+                    _ => Vec::new(),
+                };
+                data.looking = !tiles_todo.is_empty();
+                crate::folder::tiles::carry(&mut data, &home);
                 let totals_todo = carry_and_order(&mut data, &home, sort.within(kinds));
                 let keeps_list = flat && keep_flat_list(&mut data, &mut home);
                 data.version = home.version + 1;
                 *home = data;
-                (keeps_list, totals_todo)
+                (keeps_list, totals_todo, tiles_todo)
             };
             notify::tick(&ui);
             // The totals of the subfolder tiles (length, size on disk) are worked out on a
@@ -167,16 +285,46 @@ impl App {
             if let crate::home::Page::Folder(dir) = &page
                 && !flat
             {
-                let todo = totals_todo;
-                if !todo.is_empty() {
-                    let (lib, slot, ui, dir, latest) = (
+                let mut todo = totals_todo;
+                if todo.is_empty() && tiles_todo.is_empty() {
+                    reading.finished(generation, loading.elapsed());
+                } else {
+                    let (lib, slot, ui, dir, latest, reading) = (
                         lib.clone(),
                         slot.clone(),
                         ui.clone(),
                         dir.clone(),
                         latest.clone(),
+                        reading.clone(),
                     );
                     crate::spawn::named("vuna-folder-totals", move || {
+                        crate::folder::background::lower_priority();
+                        // First the tiles the page had no time for, so that all of them say
+                        // what they hold before the first one is added up.
+                        if !tiles_todo.is_empty() {
+                            let unknown = crate::folder::tiles::run(
+                                &lib,
+                                &slot,
+                                tiles_todo,
+                                crate::folder::tiles::View {
+                                    tidy,
+                                    sort: sort.within(kinds),
+                                },
+                                &latest,
+                                &|| notify::tick(&ui),
+                            );
+                            if !latest() {
+                                return;
+                            }
+                            // Those tiles come after the ones the page knew to need their
+                            // totals; a tile that went away needs none.
+                            let known: std::collections::HashSet<_> =
+                                todo.iter().cloned().collect();
+                            todo.extend(unknown.into_iter().filter(|dir| !known.contains(dir)));
+                            let home = slot.locked();
+                            todo.retain(|dir| home.page_folders.iter().any(|f| f.path == *dir));
+                        }
+                        reading.finished(generation, loading.elapsed());
                         crate::folder::totals::run(
                             &lib,
                             &slot,
@@ -247,6 +395,7 @@ impl App {
                 let Some(found) = super::flat::stream(&stream, &latest) else {
                     return;
                 };
+                reading.finished(generation, loading.elapsed());
                 scan = found;
                 let home = slot.locked();
                 (pictures, lengths) = crate::folder::background::jobs(&home, true);
@@ -445,6 +594,54 @@ impl App {
         super::devices::is_ejecting(id)
     }
 
+    /// "Stop" on a folder page that is being read: what was found stays, and nothing more is read
+    /// for it until the user asks (or opens it again).
+    pub fn stop_reading_page(&mut self) {
+        // Whatever is reading for the page sees that it is not the newest any more.
+        let generation = self.home_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        self.page_reading
+            .finished(generation, self.page_reading.took());
+        // The photo scan goes by the folder on show.
+        *self.photo_scan_dir.locked() = None;
+        {
+            let mut home = self.home.locked();
+            if home.page != self.page {
+                // Nothing of it was there yet: an empty page that says so.
+                home.page = self.page.clone();
+                home.page_videos.clear();
+                home.page_folders.clear();
+                home.flat = None;
+                home.partial = None;
+                home.photo_hint = 0;
+                home.hidden_tiles = 0;
+                home.present = crate::folder::MediaKinds::NONE;
+            }
+            home.stopped = true;
+            home.looking = false;
+            if let Some(flat) = home.flat.as_mut() {
+                flat.reading = false;
+            }
+            home.version += 1;
+        }
+        self.sync();
+    }
+
+    /// The page on show was stopped while it was read.
+    pub(super) fn reading_stopped(&self) -> bool {
+        self.with_home(|h| h.stopped && h.page == self.page)
+    }
+
+    /// The page is being read, or was a moment ago: no change on the disk starts it over before
+    /// this much time has passed since the last start.
+    pub(super) fn live_refresh_gap(&self, usual: Duration) -> Duration {
+        let generation = self.home_gen.load(Ordering::Acquire);
+        refresh_gap(
+            usual,
+            self.page_reading.under_way(generation),
+            self.page_reading.took(),
+        )
+    }
+
     /// Reads the page again (the button of a page whose drive was out).
     pub fn reload_page(&mut self) {
         self.refresh_history();
@@ -524,10 +721,11 @@ impl App {
         if !matches!(page, crate::home::Page::Search(..)) {
             self.leave_search();
         }
-        // A page on a removable volume may take long to list: show it at once, in its loading
-        // state, instead of leaving the old page up until the listing arrives (D-085).
-        let slow = matches!(&page, crate::home::Page::Folder(dir) if crate::volumes::is_removable_path(dir));
+        // A folder may take long to list: show its page at once, in its loading state, instead of
+        // leaving the old page up until the listing arrives (D-085).
+        let slow = matches!(&page, crate::home::Page::Folder(_));
         self.navigate_front_with(page, kinds);
+        self.page_shown_at = Some(Instant::now());
         if !self.showing_home {
             self.go_home();
         } else {
@@ -735,6 +933,17 @@ impl App {
     }
 }
 
+/// See [`App::live_refresh_gap`]: a page that takes long to read is read again less often, so that
+/// the disk is not kept busy by a folder that keeps changing.
+fn refresh_gap(usual: Duration, under_way: bool, took: Duration) -> Duration {
+    const LONGEST: Duration = Duration::from_secs(60);
+    if under_way {
+        LONGEST
+    } else {
+        (took * 5).clamp(usual, LONGEST)
+    }
+}
+
 /// What a photo scan needs of the window to go in the order of what it shows and to tell the
 /// page what it found as it goes.
 struct ScanLive {
@@ -931,6 +1140,7 @@ fn carry_home_lists(new: &mut crate::home::HomeData, old: &crate::home::HomeData
 
 #[cfg(test)]
 mod carry_tests {
+    use super::{PageReading, refresh_gap};
     use super::{carry_and_order, carry_home_lists, keep_flat_list};
     use crate::home::{FlatState, HomeData, Page, VideoEntry};
 
@@ -943,6 +1153,27 @@ mod carry_tests {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    /// Regression: every change in the folder started its reading over, so a big folder that kept
+    /// changing (OneDrive downloading into it) was never shown.
+    #[test]
+    fn a_page_being_read_is_not_started_over_by_changes() {
+        use std::time::Duration;
+        let s = Duration::from_secs;
+        assert_eq!(refresh_gap(s(2), false, s(0)), s(2));
+        assert_eq!(refresh_gap(s(2), false, s(4)), s(20));
+        assert_eq!(refresh_gap(s(2), false, s(500)), s(60));
+        assert_eq!(refresh_gap(s(2), true, s(0)), s(60));
+        let reading = PageReading::default();
+        assert!(!reading.under_way(0));
+        assert!(reading.under_way(3));
+        reading.finished(3, s(1));
+        assert!(!reading.under_way(3));
+        // An older refresh that ends late says nothing of the newest.
+        reading.finished(2, s(1));
+        assert!(!reading.under_way(3));
+        assert!(reading.under_way(4));
     }
 
     /// Regression: a page read again after its totals expired (20 s) or a change below it

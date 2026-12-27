@@ -63,7 +63,13 @@ impl Policy {
 pub enum Status {
     /// Nothing to show: not checked yet, up to date, or the last check failed.
     Idle,
-    /// A newer version is out and waits for the user to ask for it (under [`Policy::Notify`]).
+    /// Looking, because the user asked ([`Updater::check_now`]).
+    Checking,
+    /// The check the user asked for found nothing newer.
+    UpToDate,
+    /// The check the user asked for, or the download after it, failed (offline, most often).
+    CheckFailed,
+    /// A newer version is out and waits for the user to ask for it (not under [`Policy::Auto`]).
     Available { version: String },
     /// Downloading the newer version, `percent` from 0 to 100.
     Downloading { version: String, percent: u8 },
@@ -91,13 +97,20 @@ pub(crate) trait Backend: Send + Sync + 'static {
 /// A downloaded version is not put in at start: that is the worker's to decide, under the
 /// user's setting. Velopack reads the arguments as UTF-8 and panics on others; its own are
 /// plain words, so a launch with a path that is not UTF-8 (Unix) is no hook and skips this.
-pub fn run_install_hooks() {
+///
+/// Returns whether the installer has just put vuna in and started it (the Setup.exe of Windows
+/// does; an update does not count).
+pub fn run_install_hooks() -> bool {
+    #[allow(unused_mut)]
+    let mut just_installed = false;
     #[cfg(feature = "velopack")]
     if std::env::args_os().all(|a| a.to_str().is_some()) {
         velopack::VelopackApp::build()
             .set_auto_apply_on_startup(false)
+            .on_first_run(|_| just_installed = true)
             .run();
     }
+    just_installed
 }
 
 /// The backend of this copy of vuna, or `None` when Velopack did not install it.

@@ -89,6 +89,7 @@ export component StartScreen inherits Rectangle {
     in property <bool> page-gone;             // the folder's drive was taken out (D-085)
     in property <string> page-gone-name;
     callback reload-page;
+    callback stop-reading;
     // Folder page: the last `page-hidden` of page-videos are marked "not interested"; they sit
     // folded at the bottom, shown when `page-hidden-open`.
     in property <int> page-hidden;
@@ -523,7 +524,8 @@ export component StartScreen inherits Rectangle {
                     padding: 28px;
                     // The head above keeps its own gap; a little room here keeps the focus ring of
                     // the first row from being cut by the edge. Home has no head: room of its own.
-                    padding-top: root.page == 0 ? 24px : Theme.gap-m;
+                    // (Enough for the plate of a card in the first row, which reaches 12px past the card.)
+                    padding-top: root.page == 0 ? 24px : Theme.gap-l;
                     // Room under the last row for the bar of picked cards.
                     padding-bottom: selection-bar.up ? 96px : 28px;
                     spacing: Theme.gap-xl;
@@ -669,6 +671,9 @@ export component StartScreen inherits Rectangle {
                         gone-name: root.page-gone-name;
                         reload => {
                             root.reload-page();
+                        }
+                        stop-reading => {
+                            root.stop-reading();
                         }
                         page-hidden: root.page-hidden;
                         page-hidden-open <=> root.page-hidden-open;

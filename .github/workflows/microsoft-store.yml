@@ -1,0 +1,96 @@
+name: microsoft-store
+
+# Makes the Microsoft Store's package (docs/microsoft-store.md) from the Windows files of the
+# latest release, installs it on a Windows here and checks that it starts. The result is the
+# artifact `vuna-win-Store`, to upload in Partner Center. It runs once a release is out, by hand,
+# and as a check on changes to how the package is made.
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  pull_request:
+    paths:
+      - .github/workflows/microsoft-store.yml
+      - xtask/src/msix.rs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: microsoft-store-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    # Not after a rehearsal: only a tag's run publishes a release.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Partner Center, Product identity. They are public (every installed copy shows them), so
+      # they are repository variables, not secrets. Without them the package is only for trying.
+      STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME }}
+      STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+      STORE_PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME }}
+      # The name reserved for the app.
+      STORE_APP_NAME: ${{ vars.STORE_APP_NAME }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The Windows files of the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName | ltrimstr("v")')
+          here=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          # The package is numbered after Cargo.toml. A pull request may be a version ahead.
+          if [ "$version" != "$here" ] && [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "The latest release is $version, Cargo.toml says $here" >&2
+            exit 1
+          fi
+          gh release download "updates-v$version" --repo "$GITHUB_REPOSITORY" --pattern "vuna-$version-full.nupkg" --dir "$RUNNER_TEMP"
+          7z x -y "$RUNNER_TEMP/vuna-$version-full.nupkg" "-o$RUNNER_TEMP/release" > /dev/null
+          ls -l "$RUNNER_TEMP/release/lib/app"
+      - name: Install Rust (from rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+      - name: Package
+        run: cargo xtask msix "$RUNNER_TEMP/release/lib/app"
+      # The Store signs what it gives out. Here a copy gets a signature of our own, which this
+      # computer is told to trust.
+      - name: Install it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $publisher = if ($env:STORE_PUBLISHER) { $env:STORE_PUBLISHER } else { 'CN=vuna test' }
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature `
+            -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          Export-Certificate -Cert $cert -FilePath "$env:RUNNER_TEMP\test.cer" | Out-Null
+          Import-Certificate -FilePath "$env:RUNNER_TEMP\test.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          Copy-Item target\msix\vuna-win-Store.msix "$env:RUNNER_TEMP\test.msix"
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          & $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint "$env:RUNNER_TEMP\test.msix"
+          if ($LASTEXITCODE) { exit 1 }
+          Add-AppxPackage "$env:RUNNER_TEMP\test.msix"
+          Get-AppxPackage | Where-Object { $_.Publisher -eq $publisher } | Format-List Name, Version, PackageFullName, InstallLocation, Status
+      # As in release.yml: `vuna mcp` answers only when every library was found.
+      - name: Does the installed program start?
+        timeout-minutes: 5
+        run: |
+          vuna="$(cygpath "$LOCALAPPDATA")/Microsoft/WindowsApps/vuna.exe"
+          {
+            echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"store-check","version":"1"}}}'
+            echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+            sleep 5
+          } | "$vuna" mcp | tee answer.txt
+          grep -q '"serverInfo"' answer.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vuna-win-Store
+          path: target/msix/vuna-win-Store.msix
+          retention-days: 1
+          if-no-files-found: error

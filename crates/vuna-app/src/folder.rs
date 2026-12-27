@@ -10,6 +10,7 @@ pub mod flat;
 pub mod flat_page;
 pub mod kinds;
 pub mod media_tree;
+pub mod tiles;
 pub mod totals;
 
 pub use kinds::{
@@ -34,8 +35,17 @@ pub fn videos_in(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Subfolders of `dir` in natural order, hidden ones skipped. Unreadable folders give an empty
-/// list.
+/// list. Looks into every one of them once (see [`subfolders_by_name`]).
 pub fn subfolders(dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = subfolders_by_name(dir);
+    // Folders we can't read are left out, like the scanner does.
+    dirs.retain(|p| std::fs::read_dir(p).is_ok());
+    dirs
+}
+
+/// [`subfolders`] from one read of `dir` alone: none of the folders is opened, so one that cannot
+/// be read is listed too. For a listing that must not take longer the more folders there are.
+pub fn subfolders_by_name(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -46,8 +56,6 @@ pub fn subfolders(dir: &Path) -> Vec<PathBuf> {
         .filter(|p| !file_name(p).starts_with('.'))
         // The folders systems keep on volumes for themselves ($RECYCLE.BIN, lost+found...).
         .filter(|p| !media_tree::is_system_folder(&file_name(p)))
-        // Folders we can't read are left out, like the scanner does.
-        .filter(|p| std::fs::read_dir(p).is_ok())
         .collect();
     dirs.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
     dirs

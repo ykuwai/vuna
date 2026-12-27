@@ -16,7 +16,7 @@ use std::sync::atomic::Ordering;
 /// app. Shown even if the server can't start now (the setup stays the same once the port is
 /// free).
 pub(super) fn mcp_setup(ui: &AppWindow, shared: &Rc<Shared>) {
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = crate::program() {
         ui.set_mcp_command(vuna_mcp::claude_add_command(&exe).into());
         ui.set_mcp_json(vuna_mcp::mcp_json(&exe).into());
     }
@@ -29,6 +29,36 @@ pub(super) fn mcp_setup(ui: &AppWindow, shared: &Rc<Shared>) {
     }
 }
 
+/// What vuna keeps and what it sends, for anyone to read before or after installing it.
+const PRIVACY_POLICY: &str = "https://github.com/ykuwai/vuna/blob/main/docs/privacy.md";
+
+/// About vuna: its two buttons, and the words that differ in the App Store's copy.
+fn about(ui: &AppWindow) {
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_from_store(vuna_core::sandbox::sandboxed());
+    ui.on_open_privacy(|| open_outside(PRIVACY_POLICY.into()));
+    // `cargo xtask dist` puts it into vuna.app; other copies have none.
+    let licenses = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/Licenses.txt")))
+        .filter(|p| p.is_file());
+    ui.set_has_licenses(licenses.is_some());
+    ui.on_open_licenses(move || {
+        if let Some(file) = &licenses {
+            open_outside(file.clone().into_os_string());
+        }
+    });
+}
+
+/// Opens an address or a file in the program the system has for it.
+fn open_outside(what: std::ffi::OsString) {
+    crate::spawn::named("vuna-open-outside", move || {
+        if let Err(e) = opener::open(&what) {
+            tracing::warn!("open {}: {e}", what.to_string_lossy());
+        }
+    });
+}
+
 /// Settings. They are the app's: a change shows in every window (D-062).
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) {
     let prefs = shared.prefs.clone();
@@ -37,7 +67,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     ui.set_narrow_caption(cfg!(target_os = "linux"));
     // macOS keeps the OS frame for its traffic lights; the bar is drawn under it.
     ui.set_native_frame(cfg!(target_os = "macos"));
-    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    about(ui);
     crate::keymap::publish_hints(ui);
     crate::self_update::wire(ui, &prefs);
     let p = prefs.clone();

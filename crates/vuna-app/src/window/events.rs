@@ -5,7 +5,8 @@ use crate::codes::ResizeEdge;
 use crate::sync::MutexExt;
 use crate::windows::WindowId;
 use crate::{
-    AppWindow, WindowResize, appearance, dragout, refocus, resize, tabdrag, tabdrive, windows, zoom,
+    AppWindow, WindowResize, appearance, dragout, pinch, refocus, resize, tabdrag, tabdrive,
+    windows, zoom,
 };
 use slint::ComponentHandle;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
@@ -97,6 +98,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
     // mouse that sends many turns for one notch makes one step, not a jump to 300 %.
     let wheel_turns = Cell::new(0.0f64);
     let wheel_step_at: Cell<Option<std::time::Instant>> = Cell::new(None);
+    let pinch = std::cell::RefCell::new(pinch::Detector::default());
     ui.window().on_winit_window_event(move |window, event| {
         use winit::event::WindowEvent as E;
         if let EventResult::PreventDefault = pacer.on_window_event(window, event) {
@@ -194,7 +196,10 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
         }
         match event {
             E::ModifiersChanged(m) => {
-                zoom_modifier.set(m.state().control_key() || m.state().super_key())
+                zoom_modifier.set(m.state().control_key() || m.state().super_key());
+                pinch
+                    .borrow_mut()
+                    .control(m.state().control_key(), std::time::Instant::now());
             }
             E::MouseWheel { delta, .. } if zoom_modifier.get() => {
                 // Over the video editor's strip the wheel zooms the strip (its own handler),
@@ -210,6 +215,24 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
                     winit::event::MouseScrollDelta::LineDelta(_, y) => *y as f64,
                     winit::event::MouseScrollDelta::PixelDelta(p) => p.y / 40.0,
                 };
+                // Windows sends a touchpad's pinch as this too. Over a video or a photo it makes
+                // the picture larger, and a pinch never changes the size of the whole window.
+                if cfg!(windows) {
+                    let focused = window
+                        .with_winit_window(|w: &winit::window::Window| w.has_focus())
+                        .unwrap_or(true);
+                    let pinched = pinch
+                        .borrow_mut()
+                        .wheel(y, focused, std::time::Instant::now());
+                    let at = app.try_borrow().ok().and_then(|a| a.pointer.get());
+                    if at.is_some_and(|at| pinch::over_picture(window, at, y)) {
+                        wheel_turns.set(0.0);
+                        return EventResult::PreventDefault;
+                    }
+                    if pinched && !app.try_borrow().is_ok_and(|a| a.thumb_keys_apply()) {
+                        return EventResult::PreventDefault;
+                    }
+                }
                 // Turns the other way start again; a step needs a whole turn, and the steps
                 // are at least [`ZOOM_STEP_GAP`] apart.
                 if y * wheel_turns.get() < 0.0 {
@@ -243,6 +266,17 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
                     ui.global::<WindowResize>().set_active(false);
                 }
             });
+        }
+        // What moves the keyboard next, for the texts that can be selected (`KeyFocus`).
+        let by_pointer = match event {
+            E::MouseInput { .. } | E::Touch(_) => Some(true),
+            E::KeyboardInput { .. } => Some(false),
+            _ => None,
+        };
+        if let Some(by_pointer) = by_pointer
+            && let Some(ui) = weak.upgrade()
+        {
+            ui.global::<crate::KeyFocus>().set_by_pointer(by_pointer);
         }
         let Ok(mut app) = app.try_borrow_mut() else {
             return EventResult::Propagate;

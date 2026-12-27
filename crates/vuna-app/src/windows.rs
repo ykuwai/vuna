@@ -9,6 +9,7 @@
 use crate::app::App;
 use crate::edit_host::Closing;
 use crate::home::Page;
+use crate::instance::Handoff;
 use crate::mcp_host::{Request, StatusBoard};
 use crate::prefs::Prefs;
 use crate::sync::MutexExt;
@@ -51,9 +52,6 @@ pub enum McpProblem {
     PortInUse(u16),
     Other(String),
 }
-
-/// Files from a later launch, and whether it asked for a new window.
-pub type Handoff = (Vec<PathBuf>, bool);
 
 /// What the windows share. UI thread only.
 pub struct Shared {
@@ -791,7 +789,10 @@ pub fn open_from_system(paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;
     }
-    shared().handoff.locked().push((paths, false));
+    shared().handoff.locked().push(Handoff {
+        paths,
+        ..Handoff::default()
+    });
     let _ = slint::invoke_from_event_loop(handoff);
 }
 
@@ -799,7 +800,12 @@ pub fn open_from_system(paths: Vec<PathBuf>) {
 /// window with `--new-window`, which comes to the front.
 pub fn handoff() {
     let batches: Vec<Handoff> = std::mem::take(&mut *shared().handoff.locked());
-    for (paths, new_window) in batches {
+    for Handoff {
+        paths,
+        new_window,
+        activation,
+    } in batches
+    {
         let target = if new_window { None } else { last_active() };
         let launch = Launch::from_paths(paths);
         match target {
@@ -812,10 +818,12 @@ pub fn handoff() {
                     }
                 }
                 raise(&e.ui);
+                activate(&e.ui, activation);
             }
             None => {
                 let placement =
                     last_active().map_or(Placement::Default, |e| Placement::Cascade(e.id));
+                crate::activation::for_next_window(activation);
                 let start = launch.start(true);
                 match open(start, placement) {
                     Ok(id) => {
@@ -835,6 +843,18 @@ pub fn raise(ui: &AppWindow) {
     ui.window().set_minimized(false);
     ui.window()
         .with_winit_window(|w: &winit::window::Window| w.focus_window());
+}
+
+/// Gives an open window the desktop's token of a later launch (Linux, see `activation`).
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+fn activate(ui: &AppWindow, token: Option<String>) {
+    #[cfg(target_os = "linux")]
+    if let Some(token) = token {
+        use winit::platform::startup_notify::WindowExtStartupNotify;
+        let token = winit::window::ActivationToken::from_raw(token);
+        ui.window()
+            .with_winit_window(|w: &winit::window::Window| w.activate_with_token(token));
+    }
 }
 
 /// A drag out of the app started from window `id`, or (None) no drag is running.

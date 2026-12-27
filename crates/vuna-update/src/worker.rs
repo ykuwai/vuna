@@ -18,6 +18,12 @@ struct State {
     status: Status,
     /// The user asked for the download (under [`Policy::Notify`]).
     download_asked: bool,
+    /// The user asked for the check ([`Updater::check_now`]), so its result is said even when
+    /// there is nothing new, and it is made under [`Policy::Off`] too.
+    check_asked: bool,
+    /// The version in [`Status::Ready`] was downloaded because the user asked for it, so it goes
+    /// in under [`Policy::Off`] too.
+    wanted: bool,
     /// Check now instead of at the next turn (policy changed, or start).
     check_now: bool,
     /// The apply was already arranged, at exit or for a restart.
@@ -64,6 +70,8 @@ impl Updater {
                 policy,
                 status: status.clone(),
                 download_asked: false,
+                check_asked: false,
+                wanted: false,
                 check_now: true,
                 applied: false,
                 restart: None,
@@ -98,10 +106,19 @@ impl Updater {
         }
     }
 
+    /// "Check for updates": looks now, whatever the policy, and says how it went
+    /// ([`Status::Checking`], then what was found, [`Status::UpToDate`] or
+    /// [`Status::CheckFailed`]). Under [`Policy::Off`] a version found waits to be asked for.
+    pub fn check_now(&self) {
+        self.shared.lock().check_asked = true;
+        self.shared.wake.notify_all();
+    }
+
     /// Downloads the version that [`Status::Available`] named.
     pub fn download_now(&self) {
         let mut st = self.shared.lock();
         st.download_asked = true;
+        st.wanted = true;
         self.shared.wake.notify_all();
     }
 
@@ -118,13 +135,13 @@ impl Updater {
     }
 
     /// Call as vuna quits: a downloaded version goes in after the process has exited, and
-    /// starts again if the user asked for a restart. Without that ask, nothing goes in while
-    /// updates are turned off.
+    /// starts again if the user asked for a restart. While updates are turned off, only a version
+    /// the user asked for goes in.
     pub fn on_exit(&self) {
         let restart = {
             let mut st = self.shared.lock();
             let restart = st.restart.take();
-            if restart.is_none() && st.policy == Policy::Off {
+            if restart.is_none() && st.policy == Policy::Off && !st.wanted {
                 return;
             }
             restart
@@ -174,23 +191,27 @@ impl Shared {
 fn run(shared: &Shared, backend: &dyn Backend, every: Duration) {
     let mut next_check = Instant::now();
     loop {
-        let (policy, status, check, download) = {
+        let (policy, status, check, asked_check, download) = {
             let mut st = shared.lock();
             loop {
                 if st.quit {
                     return;
                 }
-                let due = st.check_now || Instant::now() >= next_check;
+                let on = st.policy != Policy::Off;
+                let due = on && (st.check_now || Instant::now() >= next_check);
                 let asked = st.download_asked && matches!(st.status, Status::Available { .. });
                 let ready = matches!(st.status, Status::Ready { .. });
-                if !ready && st.policy != Policy::Off && (due || asked) {
+                if !ready && (due || asked || st.check_asked) {
+                    let asked_check = std::mem::take(&mut st.check_asked);
                     st.check_now = false;
                     st.download_asked = false;
-                    break (st.policy, st.status.clone(), due, asked);
+                    let check = due || asked_check;
+                    break (st.policy, st.status.clone(), check, asked_check, asked);
                 }
                 let wait = next_check.saturating_duration_since(Instant::now());
                 st.check_now = false;
-                st = if ready || st.policy == Policy::Off {
+                st.check_asked = false;
+                st = if ready || !on {
                     shared.wake.wait(st).unwrap_or_else(|e| e.into_inner())
                 } else {
                     shared
@@ -205,21 +226,31 @@ fn run(shared: &Shared, backend: &dyn Backend, every: Duration) {
             Status::Available { version } if !check => Some(version),
             _ => None,
         };
+        if asked_check {
+            shared.set(Status::Checking);
+        }
         if check {
             next_check = Instant::now() + every;
             match backend.check() {
                 Ok(v) => found = v,
                 Err(e) => {
                     tracing::info!("update: the check failed: {e}");
+                    if asked_check {
+                        shared.set(Status::CheckFailed);
+                    }
                     continue;
                 }
             }
         }
         let Some(version) = found else {
-            shared.set(Status::Idle);
+            shared.set(if asked_check {
+                Status::UpToDate
+            } else {
+                Status::Idle
+            });
             continue;
         };
-        if policy == Policy::Notify && !download {
+        if policy != Policy::Auto && !download {
             shared.set(Status::Available { version });
             continue;
         }
@@ -238,8 +269,9 @@ fn run(shared: &Shared, backend: &dyn Backend, every: Duration) {
             Err(e) => {
                 tracing::info!("update: the download of {version} failed: {e}");
                 shared.set(match policy {
-                    Policy::Notify => Status::Available { version },
-                    _ => Status::Idle,
+                    Policy::Notify | Policy::Off => Status::Available { version },
+                    Policy::Auto if asked_check => Status::CheckFailed,
+                    Policy::Auto => Status::Idle,
                 });
             }
         }
@@ -257,6 +289,7 @@ mod tests {
         newer: Mutex<Option<String>>,
         checks: Mutex<u32>,
         fail_download: bool,
+        fail_check: bool,
         applied: Mutex<Vec<Option<Vec<OsString>>>>,
     }
 
@@ -266,6 +299,9 @@ mod tests {
         }
         fn check(&self) -> Result<Option<String>, String> {
             *self.checks.lock().unwrap() += 1;
+            if self.fail_check {
+                return Err("offline".into());
+            }
             Ok(self.newer.lock().unwrap().clone())
         }
         fn download(&self, progress: &dyn Fn(u8)) -> Result<(), String> {
@@ -412,6 +448,38 @@ mod tests {
         u.on_exit();
         assert_eq!(*fake.checks.lock().unwrap(), 1);
         assert!(fake.applied.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_check_that_was_asked_for_says_how_it_went() {
+        let (u, _fake, rx) = start(Fake::default(), Policy::Off);
+        u.check_now();
+        assert_eq!(
+            until(&rx, &Status::UpToDate),
+            [Status::Checking, Status::UpToDate]
+        );
+
+        let offline = Fake {
+            fail_check: true,
+            ..Fake::default()
+        };
+        let (u, _fake, rx) = start(offline, Policy::Off);
+        u.check_now();
+        until(&rx, &Status::CheckFailed);
+    }
+
+    #[test]
+    fn off_offers_what_an_asked_check_finds_and_puts_it_in_when_wanted() {
+        let (u, fake, rx) = start(newer("0.2.0"), Policy::Off);
+        u.check_now();
+        let version = "0.2.0".into();
+        until(&rx, &Status::Available { version });
+        u.on_exit();
+        assert!(fake.applied.lock().unwrap().is_empty());
+        u.download_now();
+        until(&rx, &ready("0.2.0"));
+        u.on_exit();
+        assert_eq!(*fake.applied.lock().unwrap(), vec![None]);
     }
 
     #[test]

@@ -1,0 +1,62 @@
+// The soft plate that comes up behind a card or a row under the pointer, tinted with the main
+// colour of its picture. The numbers are measured from YouTube's (December 2026): it grows from
+// 90% to its full size while it fades in, 300 ms with a curve that does most of the way at once,
+// 17% of the colour on the dark page, and the detail line takes a lighter tone of the same colour.
+
+import { Ease, Theme } from "theme.slint";
+
+export global Tint {
+    // The main colour of a picture (tint.rs): a hue at a fixed, middle lightness, or a plain grey
+    // for a picture without much colour.
+    pure callback of(image) -> color;
+    // Of a card with no picture.
+    out property <color> none: #878787;
+}
+
+// Placed before the card's own content (not in a layout). The caller gives it the card's box, and
+// how far the plate reaches past it on every side.
+export component HoverPlate inherits Rectangle {
+    in property <bool> on;
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <length> box-width;
+    in property <length> box-height;
+    in property <length> reach: 12px;
+    in property <length> radius: Theme.radius-sheet;
+    // The detail line's colour while the plate is up.
+    out property <color> ink: Theme.dark ? root.tone.mix(#ffffff, 0.5) : root.tone.darker(45%);
+
+    // The colour is asked for when the pointer comes, and kept while the plate fades away.
+    property <color> tone: Tint.none;
+    changed on => {
+        if self.on {
+            self.tone = root.has-picture ? Tint.of(root.picture) : Tint.none;
+        }
+    }
+    init => {
+        if self.on {
+            self.tone = root.has-picture ? Tint.of(root.picture) : Tint.none;
+        }
+    }
+    property <float> up: root.on ? 1 : 0;
+    animate up { duration: Theme.plate; easing: Ease.seek; }
+    property <float> size: 0.9 + 0.1 * root.up;
+
+    x: 0px;
+    y: 0px;
+    width: 0px;
+    height: 0px;
+    // (The plate is an inner rectangle: a root that animates its opacity is copied by the Slint
+    // compiler into every place the component is used.)
+    Rectangle {
+        property <length> full-w: root.box-width + 2 * root.reach;
+        property <length> full-h: root.box-height + 2 * root.reach;
+        visible: root.up > 0;
+        width: self.full-w * root.size;
+        height: self.full-h * root.size;
+        x: (root.box-width - self.width) / 2;
+        y: (root.box-height - self.height) / 2;
+        border-radius: root.radius;
+        background: root.tone.with-alpha(Theme.plate-alpha * root.up);
+    }
+}

@@ -2,7 +2,7 @@
 //! "Restart to update" button in the toolbar and Settings, Updates. A copy that a store or a
 //! distribution installed has no updater, and both stay quiet.
 
-use crate::{AppWindow, Updates, prefs, windows};
+use crate::{AppWindow, UpdateStage, Updates, prefs, windows};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::sync::OnceLock;
@@ -29,6 +29,7 @@ pub fn wire(ui: &AppWindow, prefs: &std::rc::Rc<RefCell<prefs::Prefs>>) {
         return;
     };
     updates.set_installed(true);
+    updates.set_current(env!("CARGO_PKG_VERSION").into());
     updates.set_policy(code(Policy::parse(&prefs.borrow().update_policy)));
     show(ui, &updater.status());
     let p = prefs.clone();
@@ -42,6 +43,7 @@ pub fn wire(ui: &AppWindow, prefs: &std::rc::Rc<RefCell<prefs::Prefs>>) {
         updater.set_policy(policy);
         windows::each_ui(|ui| ui.global::<Updates>().set_policy(code));
     });
+    updates.on_check(move || updater.check_now());
     updates.on_download(move || updater.download_now());
     updates.on_restart(move || {
         // The video on show comes back after the restart, where it was left (the resume
@@ -58,6 +60,19 @@ pub fn wire(ui: &AppWindow, prefs: &std::rc::Rc<RefCell<prefs::Prefs>>) {
                 updater.cancel_restart();
             }
         });
+    });
+}
+
+/// The installer closes without a word and starts vuna: vuna says that it is installed, and where
+/// to find it next time. A little after the window is there, so that it is not missed.
+pub fn say_installed() {
+    slint::Timer::single_shot(std::time::Duration::from_secs(1), || {
+        if let Some(entry) = windows::last_active()
+            && let Ok(app) = entry.app.try_borrow()
+        {
+            let text = entry.ui.global::<crate::Strings>().get_just_installed();
+            app.note_requested_for(text, 6000);
+        }
     });
 }
 
@@ -79,7 +94,7 @@ fn code(policy: Policy) -> i32 {
 fn show(ui: &AppWindow, status: &Status) {
     let updates = ui.global::<Updates>();
     let (available, ready, percent) = match status {
-        Status::Idle => ("", "", -1),
+        Status::Idle | Status::Checking | Status::UpToDate | Status::CheckFailed => ("", "", -1),
         Status::Available { version } => (version.as_str(), "", -1),
         Status::Downloading { version, percent } => {
             // In the background (Auto) nothing shows until it is ready; after "Update" the
@@ -92,6 +107,19 @@ fn show(ui: &AppWindow, status: &Status) {
         }
         Status::Ready { version } => ("", version.as_str(), -1),
     };
+    // Settings, Updates says all of it, a download in the background too.
+    updates.set_stage(match status {
+        Status::Idle => UpdateStage::Idle,
+        Status::Checking => UpdateStage::Checking,
+        Status::UpToDate => UpdateStage::UpToDate,
+        Status::CheckFailed => UpdateStage::Failed,
+        Status::Available { .. } => UpdateStage::Available,
+        Status::Downloading { percent, .. } => {
+            updates.set_progress(i32::from(*percent));
+            UpdateStage::Downloading
+        }
+        Status::Ready { .. } => UpdateStage::Ready,
+    });
     updates.set_available(available.into());
     updates.set_ready(ready.into());
     updates.set_percent(percent);
