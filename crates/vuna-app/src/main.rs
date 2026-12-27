@@ -306,6 +306,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     activation::for_next_window(activation);
 
+    vuna_library::profile::move_old_cache();
+
     // The App Sandbox: the folders and files the user gave vuna in earlier runs, open again
     // before anything reads the library's paths.
     access::restore();
