@@ -149,16 +149,29 @@ fn appimage_of(
 /// off in Windows' settings, so it may not be there.
 #[cfg(any(windows, test))]
 fn store_alias_of(exe: &std::path::Path, local_app_data: Option<PathBuf>) -> Option<PathBuf> {
-    let packages = std::ffi::OsStr::new("WindowsApps");
-    exe.components()
-        .any(|c| c.as_os_str().eq_ignore_ascii_case(packages))
+    in_store_folder(exe)
         .then_some(local_app_data?)
         .map(|dir| dir.join("Microsoft").join("WindowsApps").join("vuna.exe"))
 }
 
+/// Whether vuna runs from the Microsoft Store's package. The package holds the same `vuna.exe` as
+/// the download from GitHub, so what the Store's copy leaves out is decided while it runs.
+fn from_microsoft_store() -> bool {
+    static STORE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STORE.get_or_init(|| {
+        cfg!(windows) && std::env::current_exe().is_ok_and(|exe| in_store_folder(&exe))
+    })
+}
+
+/// Whether `exe` is in the folder Windows keeps packages in (`WindowsApps`, on any drive).
+fn in_store_folder(exe: &std::path::Path) -> bool {
+    exe.components()
+        .any(|c| c.as_os_str().eq_ignore_ascii_case("WindowsApps"))
+}
+
 #[cfg(test)]
 mod program_tests {
-    use super::{appimage_of, store_alias_of};
+    use super::{appimage_of, in_store_folder, store_alias_of};
     use std::path::Path;
 
     #[test]
@@ -172,6 +185,19 @@ mod program_tests {
         assert_eq!(store_alias_of(packaged, None), None);
         let plain = Path::new("local/vuna/current/vuna.exe");
         assert_eq!(store_alias_of(plain, Some(local.into())), None);
+    }
+
+    #[test]
+    fn the_stores_copy_is_told_by_its_folder() {
+        for packaged in [
+            "Program Files/WindowsApps/1234.vuna_1.1.5.0_x64__abc/vuna.exe",
+            "windowsapps/1234.vuna_1.1.5.0_x64__abc/vuna.exe",
+        ] {
+            assert!(in_store_folder(Path::new(packaged)), "{packaged}");
+        }
+        for other in ["local/vuna/current/vuna.exe", "My WindowsApps/vuna.exe"] {
+            assert!(!in_store_folder(Path::new(other)), "{other}");
+        }
     }
 
     #[test]

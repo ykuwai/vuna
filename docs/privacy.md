@@ -18,7 +18,7 @@ Like any server, the ones below can see the internet address you connect from. v
 
 | When | Who is contacted | What is sent |
 | --- | --- | --- |
-| A song has no lyrics of its own. On at first, off in Settings, Playback. Not in the copy from Apple's App Store | [LRCLIB](https://lrclib.net) | the song's title, artist, album and length, or the words you search for, and vuna's version |
+| A song has no lyrics of its own. On at first, off in Settings, Playback. Not in the copies from Apple's App Store and the Microsoft Store | [LRCLIB](https://lrclib.net) | the song's title, artist, album and length, or the words you search for, and vuna's version |
 | vuna looks for a new version. Only the copies from GitHub, off in Settings, Updates | GitHub | nothing but the request |
 | You choose to download a Whisper model for subtitles. Not in the copy from Apple's App Store | Hugging Face | nothing but the request |
 | You make subtitles with Apple's speech recognition and the Mac has no model for that language yet | Apple, by macOS itself | see [Apple's privacy policy](https://www.apple.com/legal/privacy/) |
@@ -57,7 +57,7 @@ A change to this policy shows up here, and [its history](https://github.com/ykuw
 
 | いつ | 相手 | 送るもの |
 | --- | --- | --- |
-| 曲に歌詞が付いていないとき。最初はオンで、設定の「再生」で切れます。Apple の App Store 版にはありません | [LRCLIB](https://lrclib.net) | 曲名、アーティスト、アルバム、長さ、または検索した言葉と、vuna のバージョン |
+| 曲に歌詞が付いていないとき。最初はオンで、設定の「再生」で切れます。Apple の App Store 版と Microsoft Store 版にはありません | [LRCLIB](https://lrclib.net) | 曲名、アーティスト、アルバム、長さ、または検索した言葉と、vuna のバージョン |
 | 新しいバージョンを確かめるとき。GitHub から入れたものだけで、設定の「アップデート」で切れます | GitHub | 確認の通信だけ |
 | 字幕用の Whisper のモデルをダウンロードすると選んだとき。Apple の App Store 版にはありません | Hugging Face | ダウンロードの通信だけ |
 | Apple の音声認識で字幕を作り、その言語のモデルがまだ Mac にないとき | Apple (macOS が行います) | [Apple のプライバシーポリシー](https://www.apple.com/jp/legal/privacy/)をご覧ください |
