@@ -36,6 +36,7 @@ same entitlements, and start it. It gets a container of its own. Denials show wi
 
 Review guideline 2.4.5 lets only the store update an app, and lets no app download something that
 adds a feature. So this build has neither the Velopack updater nor whisper.cpp with its models.
+It has no lyrics lookup either (see Content rights below).
 "Make subtitles" uses Apple's speech recognition, which is there on every Mac vuna runs on.
 
 ## What goes into every vuna.app
@@ -79,8 +80,11 @@ The texts for the store page and for the reviewer are in [app-store-listing.md](
 
 ## Questions App Store Connect asks
 
-- **Privacy.** "Data Not Collected". Nothing reaches the makers of vuna. The lyrics lookup sends a
-  song's name to LRCLIB only to answer that one request, which Apple does not count as collecting.
+- **Privacy.** "Data Not Collected". Nothing reaches the makers of vuna. The store build
+  has no lyrics lookup, so no song names leave the Mac either.
+- **Content rights.** No content of others: the store build leaves out the lyrics from LRCLIB (the
+  `online-lyrics` feature), whose terms say nothing on the rights to the lyrics (guideline 5.2.2). Its
+  Lyrics tab opens a web search in the browser instead, and takes lyrics the user copied.
 - **Encryption.** vuna uses standard encryption (TLS) from its own library (rustls), not only what
   macOS brings. Apple then wants a
   [French declaration](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)

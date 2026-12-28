@@ -333,7 +333,7 @@ impl App {
         let ready: Vec<OpenReady> = std::mem::take(&mut *self.pending_opens.locked());
         let mut rescan = Vec::new();
         let mut cast_probe_due = false;
-        let online_lyrics = !self.prefs.borrow().online_lyrics_off;
+        let online_lyrics = self.online_lyrics_enabled();
         let mut lyrics_wanted = Vec::new();
         for r in ready {
             let pending_start = self.pending_start;

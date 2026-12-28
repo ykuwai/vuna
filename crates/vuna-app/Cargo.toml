@@ -13,7 +13,7 @@ name = "vuna"
 path = "src/main.rs"
 
 [features]
-default = ["edit", "speech-whisper", "self-update"]
+default = ["edit", "speech-whisper", "self-update", "online-lyrics"]
 # Photo and video editing (D-110). Without it the editing crates are not built and the app's
 # entry points to them are stubs that do nothing; the editors' windows (Slint) are still part of
 # the interface. The `cfg`s on it live mostly in `edit_host.rs`.
@@ -27,6 +27,9 @@ speech-whisper = ["vuna-speech/whisper"]
 # The self update of the copies installed from GitHub (vuna-update). A build that a store or a
 # distribution updates can leave it out; the installed check finds nothing to update either way.
 self-update = ["vuna-update/velopack"]
+# Looking lyrics up on lrclib.net, with its row in Settings. The App Store's vuna leaves it out: the
+# store asks for the rights to what an app shows from other services.
+online-lyrics = []
 
 [dependencies]
 dunce = "1"

@@ -81,7 +81,8 @@ export global NowPlaying {
 
     // Lyrics candidates from LRCLIB (`music::hunt`): 0 none shown, 1 "No lyrics" with a search
     // button, 2 searching, 3 the candidates, 4 nothing found, 5 the search failed, 6 the search
-    // field alone. From 2 on they take the lyrics' place.
+    // field alone, 7 a search in the browser and "Paste lyrics" (a build that looks nothing up).
+    // From 2 on they take the lyrics' place.
     in property <int> hunt;
     in property <[LyricsCandidate]> candidates;
     // The words of the search field.
@@ -96,6 +97,9 @@ export global NowPlaying {
     callback hunt-start();
     callback hunt-search(string);
     callback hunt-pick(int);
+    // "Paste lyrics": the ones the user copied. And whether the clipboard held none.
+    callback hunt-paste();
+    in property <bool> hunt-paste-failed;
     // "None of these".
     callback hunt-none();
     callback hunt-cancel();
@@ -265,6 +269,12 @@ component HuntField inherits Rectangle {
 // candidates"), or that it is under way, found nothing or failed, and "None of these" (and
 // "Cancel" over lyrics already shown).
 export component LyricsHunt inherits Rectangle {
+    property <bool> by-hand: NowPlaying.hunt == 7;
+    function search() {
+        if NowPlaying.hunt-words != "" || !root.by-hand {
+            NowPlaying.hunt-search(root.by-hand ? @tr("{} lyrics", NowPlaying.hunt-words) : NowPlaying.hunt-words);
+        }
+    }
     VerticalLayout {
         padding-top: Theme.gap-m;
         padding-bottom: Theme.gap-l;
@@ -275,15 +285,15 @@ export component LyricsHunt inherits Rectangle {
             field := HuntField {
                 horizontal-stretch: 1;
                 search => {
-                    NowPlaying.hunt-search(NowPlaying.hunt-words);
+                    root.search();
                 }
             }
             PillButton {
-                text: @tr("Search");
+                text: root.by-hand ? @tr("Search in browser") : @tr("Search");
                 pill-height: 36px;
                 pad: 28px;
                 clicked => {
-                    NowPlaying.hunt-search(NowPlaying.hunt-words);
+                    root.search();
                     KeyFocus.focus();
                 }
             }
@@ -293,6 +303,8 @@ export component LyricsHunt inherits Rectangle {
                 : NowPlaying.hunt == 2 ? @tr("Searching LRCLIB…")
                 : NowPlaying.hunt == 4 ? @tr("Nothing found. Try other words.")
                 : NowPlaying.hunt == 5 ? @tr("Could not search. Try again later.")
+                : root.by-hand && NowPlaying.hunt-paste-failed ? @tr("No lyrics to paste. Copy them in the browser first.")
+                : root.by-hand ? @tr("Copy the lyrics in the browser, then paste them here. Lyrics with times, as in [00:12.00], follow the song.")
                 : @tr("Type a title and an artist to search LRCLIB.");
             font-size: NowPlaying.hunt == 3 ? Theme.font-section : Theme.font-body;
             font-weight: NowPlaying.hunt == 3 ? Theme.weight-title : 400;
@@ -320,6 +332,29 @@ export component LyricsHunt inherits Rectangle {
             vertical-stretch: 0;
             alignment: start;
             spacing: Theme.gap-m;
+            if root.by-hand: PillButton {
+                kind: PillKind.filled;
+                text: @tr("Paste lyrics");
+                pill-height: 32px;
+                pad: 24px;
+                font-size: Theme.font-label;
+                clicked => {
+                    NowPlaying.hunt-paste();
+                    KeyFocus.focus();
+                }
+            }
+            if root.by-hand && NowPlaying.changing-lyrics: PillButton {
+                kind: PillKind.ghost;
+                muted: true;
+                text: @tr("Remove lyrics");
+                pill-height: 32px;
+                pad: 24px;
+                font-size: Theme.font-label;
+                clicked => {
+                    NowPlaying.hunt-none();
+                    KeyFocus.focus();
+                }
+            }
             if NowPlaying.hunt == 3 || NowPlaying.hunt == 4: PillButton {
                 kind: PillKind.ghost;
                 muted: true;
@@ -332,7 +367,7 @@ export component LyricsHunt inherits Rectangle {
                     KeyFocus.focus();
                 }
             }
-            if NowPlaying.changing-lyrics: PillButton {
+            if NowPlaying.changing-lyrics || root.by-hand: PillButton {
                 kind: PillKind.ghost;
                 muted: true;
                 text: @tr("Cancel");

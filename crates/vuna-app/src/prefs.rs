@@ -6,6 +6,9 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use vuna_core::Accent;
 
+/// Whether this build looks lyrics up on lrclib.net. The App Store's does not (see Cargo.toml).
+pub const ONLINE_LYRICS: bool = cfg!(feature = "online-lyrics");
+
 /// A sort remembered per folder, by folder path. Keyed by string (JSON keys must be; a path
 /// that isn't valid Unicode is stored lossily and simply never matches).
 type Sorts = std::collections::BTreeMap<String, FolderSort>;
@@ -243,7 +246,8 @@ pub struct Prefs {
     /// The question before the first send to a device was answered with yes (D-205). Asked once.
     pub cast_consented: bool,
     /// Settings, Playback, "Online lyrics (LRCLIB)" switched off (it is on by default): a song
-    /// without lyrics of its own is not looked up on lrclib.net, and nothing is sent there.
+    /// without lyrics of its own is not looked up on lrclib.net, and nothing is sent there. Read it through
+    /// [`Prefs::online_lyrics`].
     pub online_lyrics_off: bool,
     /// The size of the lyrics on the play page of a song (the lyrics tab's 小/中/大): -1 small,
     /// 0 medium (the default), 1 large. Another value reads as medium.
@@ -540,6 +544,11 @@ impl Prefs {
         MediaKinds::from_bits(self.media_filter).unwrap_or(MediaKinds::ALL_VISUAL)
     }
 
+    /// Whether lyrics are looked up on lrclib.net: the setting, in a build that does it at all.
+    pub fn online_lyrics(&self) -> bool {
+        ONLINE_LYRICS && !self.online_lyrics_off
+    }
+
     /// Missing or unreadable settings fall back to the defaults (see `load_from`).
     /// Whether play on a device is on: no button, and nothing looks for devices, without it.
     /// Settings of an older version, where it was on by default, keep it on only if a video
@@ -809,6 +818,8 @@ mod tests {
         assert!(off.online_lyrics_off);
         let text = serde_json::to_string(&off).unwrap();
         assert!(parse(&text).online_lyrics_off);
+        assert!(!off.online_lyrics());
+        assert_eq!(Prefs::default().online_lyrics(), ONLINE_LYRICS);
     }
 
     #[test]

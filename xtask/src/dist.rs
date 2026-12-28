@@ -24,6 +24,7 @@ fn target_dir(root: &Path, env: Option<std::ffi::OsString>) -> PathBuf {
 /// What the App Store's vuna is built with: not the self update (the store updates it, and review
 /// guideline 2.4.5 allows no other way) nor whisper.cpp, whose models are downloads that add a
 /// feature (2.4.5 too). "Make subtitles" uses Apple's speech recognition there.
+/// Nor the lyrics lookup: an app may only show what another service's terms clearly let it (5.2.2).
 const APP_STORE_FEATURES: [&str; 3] = ["--no-default-features", "--features", "edit"];
 
 /// The files that make a runnable vuna, as (source, name inside dist/).
