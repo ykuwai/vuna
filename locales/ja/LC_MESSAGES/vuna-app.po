@@ -1991,7 +1991,7 @@ msgstr[0] "{} 組、合わせて {} を減らせます"
 
 msgctxt "DuplicatesPage"
 msgid "Copies you remove go to the trash of your computer. Nothing is deleted for good."
-msgstr "取り除いたコピーは、この PC のゴミ箱に移ります。完全には削除されません。"
+msgstr "取り除いたコピーは、このパソコンのゴミ箱に移ります。完全には削除されません。"
 
 msgctxt "DuplicatesPage"
 msgid "Most to free"
@@ -5165,7 +5165,7 @@ msgstr "デバイスで再生"
 
 msgctxt "CastPage"
 msgid "This computer"
-msgstr "この PC"
+msgstr "このパソコン"
 
 msgctxt "CastPage"
 msgid "Looking for devices"
@@ -5181,7 +5181,7 @@ msgstr "見つかりませんでした"
 
 msgctxt "CastPage"
 msgid "Check that the device is on and that this computer is on the same network. A firewall can also block the search."
-msgstr "デバイスの電源が入っていること、この PC が同じネットワークにつながっていることを確かめてください。ファイアウォールが探すのをさえぎっていることもあります。"
+msgstr "デバイスの電源が入っていること、このパソコンが同じネットワークにつながっていることを確かめてください。ファイアウォールが探すのをさえぎっていることもあります。"
 
 msgctxt "CastConsent"
 msgid "Play on {}"
@@ -7947,6 +7947,10 @@ msgstr "停止"
 msgctxt "Preferences"
 msgid "'Make subtitles' in a video's settings menu writes subtitles from what is said in it. Everything happens on this computer: the sound is never sent anywhere. Only a Whisper model is downloaded, from Hugging Face, when you ask for it."
 msgstr "動画の設定メニューの「字幕を作る」で、話している内容から字幕を作れます。処理はすべてこのパソコンの中で行われ、音声がどこかに送られることはありません。ダウンロードするのは、指示したときの Whisper モデル（Hugging Face から）だけです。"
+
+msgctxt "Preferences"
+msgid "'Make subtitles' in a video's settings menu writes subtitles from what is said in it. Everything happens on this computer: the sound is never sent anywhere."
+msgstr "動画の設定メニューの「字幕を作る」で、話している内容から字幕を作れます。処理はすべてこのパソコンの中で行われ、音声がどこかに送られることはありません。"
 
 msgctxt "Preferences"
 msgid "Automatic subtitles"

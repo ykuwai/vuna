@@ -200,6 +200,9 @@ export component Chip inherits Rectangle {
         accessible-label: root.text;
         accessible-checkable: root.focusable;
         accessible-checked: root.focusable && root.selected;
+        accessible-action-default => {
+            self.clicked();
+        }
     }
     Tip {
         hover: ta.has-hover;
@@ -305,6 +308,11 @@ export component PillButton inherits Rectangle {
             enabled: root.enabled;
             accessible-role: button;
             accessible-label: root.text;
+            accessible-action-default => {
+                if root.enabled {
+                    self.clicked();
+                }
+            }
         }
         if root.focusable: TabStop {
             available: root.enabled;
@@ -377,6 +385,11 @@ export component RoundIconButton inherits Rectangle {
             enabled: root.enabled;
             accessible-role: button;
             accessible-label: root.label != "" ? root.label : root.tip;
+            accessible-action-default => {
+                if root.enabled {
+                    self.clicked();
+                }
+            }
         }
         if root.focusable: TabStop {
             available: root.enabled;
