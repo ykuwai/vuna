@@ -7664,6 +7664,30 @@ msgctxt "LyricsHunt"
 msgid "Type a title and an artist to search LRCLIB."
 msgstr "曲名とアーティストを入力して LRCLIB を検索します。"
 
+msgctxt "LyricsHunt"
+msgid "{} lyrics"
+msgstr "{} 歌詞"
+
+msgctxt "LyricsHunt"
+msgid "Search in browser"
+msgstr "ブラウザで検索"
+
+msgctxt "LyricsHunt"
+msgid "No lyrics to paste. Copy them in the browser first."
+msgstr "貼り付ける歌詞がありません。先にブラウザで歌詞をコピーしてください。"
+
+msgctxt "LyricsHunt"
+msgid "Copy the lyrics in the browser, then paste them here. Lyrics with times, as in [00:12.00], follow the song."
+msgstr "ブラウザで歌詞をコピーして、ここに貼り付けます。[00:12.00] のような時刻付きの歌詞なら、曲に合わせて動きます。"
+
+msgctxt "LyricsHunt"
+msgid "Paste lyrics"
+msgstr "歌詞を貼り付け"
+
+msgctxt "LyricsHunt"
+msgid "Remove lyrics"
+msgstr "歌詞を外す"
+
 msgctxt "LyricsPanel"
 msgid "Change lyrics"
 msgstr "別の歌詞を探す"
