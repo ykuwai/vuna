@@ -2966,17 +2966,12 @@ fn wire_text_search(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) 
             return;
         }
         // The words leave vuna only on this click, for the browser the system opens.
-        open_web_search(words);
-    });
-}
-
-/// Searches the web for `words` in the system's browser.
-pub(super) fn open_web_search(words: &str) {
-    let url = web_search_url(words);
-    crate::spawn::named("vuna-web-search", move || {
-        if let Err(e) = opener::open(&url) {
-            tracing::warn!("search the web: {e}");
-        }
+        let url = web_search_url(words);
+        crate::spawn::named("vuna-web-search", move || {
+            if let Err(e) = opener::open(&url) {
+                tracing::warn!("search the web: {e}");
+            }
+        });
     });
 }
 

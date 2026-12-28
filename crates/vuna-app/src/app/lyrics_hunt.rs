@@ -8,7 +8,7 @@ use crate::music::online::{self, Ask, Candidates, Job};
 use crate::music::track::{FoundLyrics, LyricsSource};
 use slint::ComponentHandle;
 use std::time::SystemTime;
-use vuna_audio::lrclib::{Candidate, Pick, Query, Search};
+use vuna_audio::lrclib::{Pick, Query, Search};
 use vuna_core::MediaId;
 
 impl App {
@@ -158,18 +158,12 @@ impl App {
         let Some(track) = self.music_tab().and_then(|t| t.audio.as_deref()) else {
             return;
         };
-        if track.spoken || !(self.online_lyrics_enabled() || hunt::BY_HAND) {
+        if !self.online_lyrics_enabled() || track.spoken {
             return;
         }
         let mut h = self.music.hunt.borrow_mut();
         h.open = true;
-        h.paste_failed = false;
         h.changed();
-        if hunt::BY_HAND {
-            drop(h);
-            self.sync();
-            return;
-        }
         if matches!(h.state, State::Idle | State::Failed) {
             match hunt::start(&h, track) {
                 hunt::Start::Send(search) => self.send_search(&mut h, search, None),
@@ -186,13 +180,6 @@ impl App {
 
     /// A search with the user's words (allowed whatever the tags say).
     pub(crate) fn music_hunt_search(&mut self, words: &str) {
-        if hunt::BY_HAND {
-            // In the browser, on this click only.
-            if !words.trim().is_empty() {
-                super::play_page::open_web_search(words.trim());
-            }
-            return;
-        }
         let Some(track) = self.music_tab().and_then(|t| t.audio.as_deref()) else {
             return;
         };
@@ -217,43 +204,10 @@ impl App {
     /// The user picked candidate `index`: its lyrics are the song's, now and at every open of
     /// the file.
     pub(crate) fn music_hunt_pick(&mut self, index: usize) {
-        let chosen = self.music.hunt.borrow().found().get(index).cloned();
-        if let Some(chosen) = chosen {
-            self.use_lyrics(chosen);
-        }
-    }
-
-    /// "Paste lyrics": the lyrics the user copied are the song's, as a picked candidate is.
-    pub(crate) fn music_hunt_paste(&mut self) {
-        let text = arboard::Clipboard::new()
-            .and_then(|mut c| c.get_text())
-            .inspect_err(|e| tracing::debug!("clipboard: {e}"))
-            .unwrap_or_default();
-        let Some(lyrics) = hunt::pasted(&text) else {
-            let mut h = self.music.hunt.borrow_mut();
-            h.paste_failed = true;
-            h.changed();
-            drop(h);
-            self.sync();
-            return;
-        };
-        let Some(track) = self.music_tab().and_then(|t| t.audio.as_deref()) else {
-            return;
-        };
-        let pasted = Candidate {
-            id: 0,
-            track: track.title.clone().unwrap_or_default(),
-            artist: track.artist.clone().unwrap_or_default(),
-            album: track.album.clone().unwrap_or_default(),
-            duration: track.duration,
-            lyrics,
-        };
-        self.use_lyrics(pasted);
-    }
-
-    /// Makes `chosen` the song's lyrics and keeps it for the file.
-    fn use_lyrics(&mut self, chosen: Candidate) {
         let mut h = self.music.hunt.borrow_mut();
+        let Some(chosen) = h.found().get(index).cloned() else {
+            return;
+        };
         let Some(tab) = self.music.tab.as_mut().filter(|t| t.loaded) else {
             return;
         };

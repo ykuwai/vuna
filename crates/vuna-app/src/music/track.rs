@@ -267,13 +267,7 @@ pub fn local_lyrics(path: &Path, embedded: Option<&str>) -> Option<FoundLyrics> 
 }
 
 /// The lyrics cache (`<cache>/lyrics`), where online answers and the user's picks are kept.
-/// Without the online lookup it holds only lyrics the user pasted (`music::hunt::BY_HAND`), which
-/// nothing could find again: they are kept with the user's data.
 pub fn lyrics_cache() -> Option<vuna_audio::lrclib::Cache> {
-    if super::hunt::BY_HAND {
-        let data = vuna_library::profile::profile()?.data;
-        return Some(vuna_audio::lrclib::Cache::new(data.join("lyrics")));
-    }
     crate::png_cache::dir("lyrics").map(vuna_audio::lrclib::Cache::new)
 }
 
