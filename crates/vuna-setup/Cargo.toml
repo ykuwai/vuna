@@ -1,0 +1,22 @@
+[package]
+name = "vuna-setup"
+description = "The window of vuna's installer on Windows, around the Setup.exe that Velopack makes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# Only Windows has this installer: elsewhere the program is an empty shell without dependencies.
+[target.'cfg(windows)'.dependencies]
+# Drawn by the processor, not with OpenGL: an installer has to open on every PC.
+slint = { version = "1.18", default-features = false, features = ["std", "backend-winit", "renderer-software", "accessibility", "compat-1-2"] }
+sys-locale = "0.3"
+tempfile.workspace = true
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

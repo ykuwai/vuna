@@ -48,6 +48,14 @@ On a Mac the updater can replace only an app that belongs to the user, and an in
 leaves its files to root. `scripts/mac-pkg-owner.sh` changes vpk's package so that it hands the app
 over. For an app that belongs to somebody else, "Restart to update" asks for a password.
 
+On Windows, people see the window of `crates/vuna-setup`. Velopack's own Setup.exe is inside it and
+does the installing without a word (`--silent`), so the workflow builds that crate after `vpk pack`
+and puts it in the place of vpk's Setup.exe. Velopack would ask before it replaces a vuna that is
+there. Ours updates an older one without a question, and asks only when this version or a newer one
+is there, or when vuna is open. `scripts/check-setup.ps1` goes through all of that in the `window`
+job and keeps pictures of the window as the artifact `installer-pictures`. `vuna-win-Setup.exe
+--silent` installs without the window. Installed copies do not update through it.
+
 `.github/workflows/update-check.yml` installs the previous release on Ubuntu and macOS after each
 release and checks that it updates itself.
 
