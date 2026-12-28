@@ -46,13 +46,13 @@ pub fn run(os: TargetOs) -> Result<()> {
     let cmake = util::which("cmake").and_then(|path| util::output(path, &["--version"]));
     let cmake_hint = match os {
         TargetOs::Windows => {
-            "not found; install CMake (winget install Kitware.CMake) or build with --no-default-features --features edit"
+            "not found; install CMake (winget install Kitware.CMake) or build with --no-default-features --features edit,online-lyrics"
         }
         TargetOs::MacOs => {
-            "not found; brew install cmake, or build with --no-default-features --features edit"
+            "not found; brew install cmake, or build with --no-default-features --features edit,online-lyrics"
         }
         TargetOs::Linux | TargetOs::Other => {
-            "not found; apt install cmake (or your distribution's), or build with --no-default-features --features edit"
+            "not found; apt install cmake (or your distribution's), or build with --no-default-features --features edit,online-lyrics"
         }
     };
     check(

@@ -1,5 +1,6 @@
 //! Lyrics from LRCLIB for a song that has none of its own (D-083): Settings, Playback, "Online
-//! lyrics (LRCLIB)", on by default.
+//! lyrics (LRCLIB)", on by default. A build without the `online-lyrics` feature (the App Store's)
+//! never asks and has no such row.
 //!
 //! When an open has read a song ([`super::track::gather`]) and found no lyrics in the file or
 //! beside it, the tab asks [`submit`] for them. One worker thread, started at the first ask,
@@ -55,11 +56,11 @@ pub fn enabled() -> bool {
 impl crate::app::App {
     /// Settings, Playback, "Online lyrics (LRCLIB)".
     pub fn online_lyrics_enabled(&self) -> bool {
-        !self.prefs.borrow().online_lyrics_off
+        self.prefs.borrow().online_lyrics()
     }
 
     pub fn set_online_lyrics_enabled(&mut self, on: bool) {
-        if self.online_lyrics_enabled() == on {
+        if !crate::prefs::ONLINE_LYRICS || self.online_lyrics_enabled() == on {
             return;
         }
         crate::prefs::update(&self.prefs, |p| p.online_lyrics_off = !on);

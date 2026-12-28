@@ -624,6 +624,7 @@ export component Preferences inherits ModalSheet {
     in property <bool> video-zoom: true;
     callback toggle-video-zoom;
     in property <bool> online-lyrics: true;
+    in property <bool> online-lyrics-offered: true;
     callback toggle-online-lyrics;
     in property <int> mix-dismissed;          // how many words were dismissed from Home's mix list suggestions
     callback reset-mix-dismissed;
@@ -1224,7 +1225,7 @@ export component Preferences inherits ModalSheet {
 
                             Divider { }
 
-                            ToggleRow {
+                            if root.online-lyrics-offered: ToggleRow {
                                 heading: @tr("Online lyrics (LRCLIB)");
                                 note: @tr("For a song without lyrics of its own, sends its title, artist, album and length to lrclib.net to look them up. A song without an artist or a title is searched for with words from its file name, and the lyrics found are offered to choose from.");
                                 on: root.online-lyrics;
@@ -1233,7 +1234,7 @@ export component Preferences inherits ModalSheet {
                                 }
                             }
 
-                            Divider { }
+                            if root.online-lyrics-offered: Divider { }
 
                             Heading {
                                 text: @tr("What full screen shows for keyboard actions");
