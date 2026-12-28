@@ -83,8 +83,7 @@ The texts for the store page and for the reviewer are in [app-store-listing.md](
 - **Privacy.** "Data Not Collected". Nothing reaches the makers of vuna. The store build
   has no lyrics lookup, so no song names leave the Mac either.
 - **Content rights.** No content of others: the store build leaves out the lyrics from LRCLIB (the
-  `online-lyrics` feature), whose terms say nothing on the rights to the lyrics (guideline 5.2.2). Its
-  Lyrics tab opens a web search in the browser instead, and takes lyrics the user copied.
+  `online-lyrics` feature), whose terms say nothing on the rights to the lyrics (guideline 5.2.2).
 - **Encryption.** vuna uses standard encryption (TLS) from its own library (rustls), not only what
   macOS brings. Apple then wants a
   [French declaration](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)

@@ -13,10 +13,6 @@
 //! kept for the file (`lrclib::Cache::keep_pick`, by its fingerprint) and read at the next open
 //! (`track::gather`).
 //!
-//! A build without the lookup ([`BY_HAND`], the App Store's) asks LRCLIB nothing. There the same
-//! place in the Lyrics tab opens a web search in the browser and takes the lyrics the user copied
-//! ([`pasted`]).
-//!
 //! This module holds the state and what the view shows; the window's side is
 //! `app::lyrics_hunt`.
 
@@ -27,14 +23,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use vuna_audio::Lyrics;
 use vuna_audio::lrclib::{Candidate, Search};
-
-/// Lyrics are found by the user in the browser and pasted, not looked up by vuna.
-pub const BY_HAND: bool = !crate::prefs::ONLINE_LYRICS;
-
-/// The longest text taken as lyrics, in bytes.
-const PASTE_MAX: usize = 200_000;
 
 /// The song must have played this long before its candidates are searched for, unless the
 /// Lyrics tab is shown first: songs skipped through ask nothing.
@@ -72,8 +61,6 @@ pub struct Hunt {
     /// The words of the search field.
     pub words: String,
     pub state: State,
-    /// The clipboard held no lyrics at the last "Paste lyrics".
-    pub paste_failed: bool,
     /// Bumped by every pick or "none", so the view fills its lyrics again.
     pub picks: u64,
     /// Bumped by every change of the list or the words the view shows.
@@ -136,26 +123,6 @@ pub enum View {
     Failed = 5,
     /// The search field alone: there were no words to start with.
     Typing = 6,
-    /// The search field for the browser, and "Paste lyrics" ([`BY_HAND`]).
-    ByHand = 7,
-}
-
-/// [`View`] in a build without the lookup: nothing is ever asked, so only the field is left.
-fn by_hand(view: View) -> View {
-    match view {
-        View::Typing => View::ByHand,
-        other => other,
-    }
-}
-
-/// The lyrics in a text the user copied: LRC or plain. `None` for a text that is no lyrics (empty,
-/// a single line such as a link, or far too long).
-pub fn pasted(text: &str) -> Option<Lyrics> {
-    let lines = text.lines().filter(|l| !l.trim().is_empty()).count();
-    if lines < 2 || text.len() > PASTE_MAX {
-        return None;
-    }
-    Some(vuna_audio::lrc::parse(text)).filter(|l| !l.is_empty())
 }
 
 /// What the Lyrics tab shows for `track` (`None` while it is being read).
@@ -257,7 +224,6 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         }
     };
     np.on_hunt_start(with(App::music_hunt_start));
-    np.on_hunt_paste(with(App::music_hunt_paste));
     np.on_hunt_none(with(App::music_hunt_none));
     np.on_hunt_cancel(with(App::music_hunt_cancel));
     let a = app.clone();
@@ -287,15 +253,11 @@ fn length_text(duration: Option<f64>) -> SharedString {
 /// `nowplaying::sync`; sets only what changed.
 pub fn show(ui: &AppWindow, hunt: &Hunt, track: Option<&Track>, enabled: bool) {
     let np = ui.global::<NowPlaying>();
-    let view = if BY_HAND {
-        by_hand(view(hunt, track, true))
-    } else {
-        view(hunt, track, enabled)
-    } as i32;
+    let view = view(hunt, track, enabled) as i32;
     if np.get_hunt() != view {
         np.set_hunt(view);
     }
-    let change = can_change(hunt, track, enabled || BY_HAND);
+    let change = can_change(hunt, track, enabled);
     if np.get_can_change_lyrics() != change {
         np.set_can_change_lyrics(change);
     }
@@ -311,7 +273,6 @@ pub fn show(ui: &AppWindow, hunt: &Hunt, track: Option<&Track>, enabled: bool) {
         hunt.words_shown.replace(hunt.words.clone());
         np.set_hunt_words(hunt.words.as_str().into());
     }
-    np.set_hunt_paste_failed(hunt.paste_failed);
     let rows: Vec<LyricsCandidate> = hunt
         .found()
         .iter()
@@ -350,26 +311,6 @@ mod tests {
             heard: true,
             mood: Mood::from_tags("", "", "", "", None, false),
         }
-    }
-
-    #[test]
-    fn copied_lyrics_are_told_from_other_texts() {
-        let synced = pasted("[00:01.00]One\r\n[00:02.50]Two").unwrap();
-        assert_eq!(synced.synced.unwrap().len(), 2);
-        let plain = pasted("One\n\nTwo\n").unwrap();
-        assert!(plain.synced.is_none() && plain.plain.is_some());
-        assert_eq!(pasted(""), None);
-        assert_eq!(pasted("https://example.com/song\n"), None);
-        assert_eq!(pasted(&"la la\n".repeat(PASTE_MAX)), None);
-    }
-
-    #[test]
-    fn without_the_lookup_the_lyrics_are_pasted() {
-        let t = track("Coldplay - Yellow.mp3", None, None);
-        let mut h = Hunt::default();
-        assert_eq!(by_hand(view(&h, Some(&t), true)), View::Offer);
-        h.open = true;
-        assert_eq!(by_hand(view(&h, Some(&t), true)), View::ByHand);
     }
 
     fn words(t: &Track) -> Option<String> {

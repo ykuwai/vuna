@@ -85,7 +85,7 @@ vuna is a player, browser and editor for the user's own video, photo and music f
 
 - **Movies, Music, Pictures and Downloads folders (read and write).** vuna shows the media folders that the user adds, and saves edited files, frames and subtitles beside them. Any other folder is chosen in the open dialog and kept with a security-scoped bookmark. vuna scans nothing the user has not added.
 - **Incoming connections.** (1) While the user plays a video on a Chromecast or a DLNA TV, vuna serves that one file to it on the local network. This is off until the user switches on Settings, Playback, Play on a device; before that vuna neither looks for devices nor asks for the local network. (2) vuna listens on 127.0.0.1 only, so that a second launch hands its files to the running app, and so that an AI assistant the user has set up can control playback (Model Context Protocol). That needs a secret key and can be turned off in Settings, AI assistants.
-- **Outgoing connections.** Only Chromecast and TV playback, once it is switched on. Lyrics come from the user's own files, or are pasted by the user; "Search in browser" only opens the default browser.
+- **Outgoing connections.** Only Chromecast and TV playback, once it is switched on. Lyrics come from the user's own files.
 - **Microphone.** Only for recording a voice in the video editor (open a video, press E, choose the sound tools).
 - **Apple Music permission.** The media keys use MPRemoteCommandCenter and the Now Playing panel. vuna does not read the music library.
 - **Helper programs.** Contents/Helpers has ffmpeg and ffprobe (LGPL builds, for editing) and a small program for Apple's Speech framework. They run only while vuna needs them, inside vuna's own sandbox. Nothing is downloaded or installed.
