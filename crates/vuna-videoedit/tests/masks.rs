@@ -788,7 +788,9 @@ fn masks_that_cannot_be_drawn_fail_the_export() {
 
 /// Many masks at once run as fast as a few: each takes its copy of the frames from one split
 /// (masks that each split the previous one's output made ffmpeg's frame requests double with
-/// every mask: 14 masks took a minute before the first frame, 30 never finished).
+/// every mask: 14 masks took a minute before the first frame, 30 never finished). Ten times the
+/// masks may take about ten times as long. It is timed against the few, not against a number of
+/// seconds, which a busy computer goes over.
 #[test]
 fn thirty_masks_run_as_fast_as_a_few() {
     let Some(ff) = tools() else { return };
@@ -802,24 +804,32 @@ fn thirty_masks_run_as_fast_as_a_few() {
             m
         })
         .collect();
-    let chain = filter_chain(&masks, &pic, 0.0, None).unwrap();
-    let started = std::time::Instant::now();
-    ffmpeg(
-        &ff,
-        &[
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=640x360:r=30:d=2",
-            "-vf",
-            &chain,
-            "-f",
-            "null",
-            "-",
-        ],
+    let time = |masks: &[Mask]| {
+        let chain = filter_chain(masks, &pic, 0.0, None).unwrap();
+        let started = std::time::Instant::now();
+        ffmpeg(
+            &ff,
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=640x360:r=30:d=2",
+                "-vf",
+                &chain,
+                "-f",
+                "null",
+                "-",
+            ],
+        );
+        started.elapsed()
+    };
+    let few = time(&masks[..3]);
+    let many = time(&masks);
+    println!("3 masks took {few:?}, 30 took {many:?}");
+    assert!(
+        many < few * 50,
+        "3 masks over 60 frames took {few:?}, 30 took {many:?}"
     );
-    let took = started.elapsed();
-    assert!(took.as_secs() < 30, "30 masks over 60 frames took {took:?}");
 }
 
 /// A white mask that sways left and right along `n` keyframes from 2 s to 18 s (a curve, so
