@@ -216,7 +216,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         let on = !a.video_zoom_enabled();
         a.set_video_zoom_enabled(on);
     });
-    ui.set_online_lyrics_offered(crate::prefs::ONLINE_LYRICS);
+    ui.set_online_lyrics_offered(crate::prefs::offers_online_lyrics());
     ui.set_online_lyrics(prefs.borrow().online_lyrics());
     on!(app, ui.on_toggle_online_lyrics, |a| {
         let on = !a.online_lyrics_enabled();

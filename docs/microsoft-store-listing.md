@@ -43,7 +43,7 @@ BROWSE
 • Finds duplicate videos and photos and suggests which one to keep
 
 LISTEN
-• Songs, albums and artists from your folders, with lyrics line by line
+• Songs, albums and artists from your folders, with the lyrics in your files line by line
 • Podcasts and audiobooks go on where you stopped
 
 EDIT
@@ -52,7 +52,7 @@ EDIT
 • Crop, straighten and adjust photos
 • Export always makes a new file. Your original is untouched
 
-Free, with no ads, no account and no tracking. For a song without lyrics, vuna looks them up on LRCLIB by its title, artist, album and length. Settings, Playback turns that off. The source code is open.
+Free, with no ads, no account and no tracking. The source code is open.
 
 ## Description, Japanese
 
@@ -74,7 +74,7 @@ Free, with no ads, no account and no tracking. For a song without lyrics, vuna l
 • 重複した動画と写真を見つけ、残すほうを提案
 
 聴く
-• フォルダの曲を、曲、アルバム、アーティストで。歌詞は1行ずつ表示
+• フォルダの曲を、曲、アルバム、アーティストで。ファイルに入っている歌詞は1行ずつ表示
 • ポッドキャストとオーディオブックは続きから
 
 編集する
@@ -83,7 +83,7 @@ Free, with no ads, no account and no tracking. For a song without lyrics, vuna l
 • 写真の切り抜き、傾きの補正、明るさと色の調整
 • 書き出しはいつも新しいファイル。元のファイルは変わりません
 
-無料です。広告、アカウント、追跡はありません。歌詞の付いていない曲は、曲名、アーティスト、アルバム、長さを使って LRCLIB で歌詞を探します。設定の「再生」で切れます。ソースコードも公開しています。
+無料です。広告、アカウント、追跡はありません。ソースコードも公開しています。
 
 ## System requirements
 
@@ -98,9 +98,10 @@ vuna is an ordinary desktop program (Win32), built with Rust. It plays, shows an
 vuna is a player, browser and editor for the user's own video, photo and music files. There is no account and nothing to buy. To try it, open any video, or add a folder with videos and photos from the sidebar.
 
 - **ffmpeg** is not in the package. Only editing videos and making subtitles need it. Without it, vuna shows how to install it, and the rest works.
-- **Network.** Lyrics from lrclib.net, a free public service, for songs without lyrics (Settings, Playback turns it off). A speech model from Hugging Face, only when the user chooses to download one. Playing on a Chromecast or a TV in the local network, off until the user switches on Play on a device in Settings, Playback. This copy does not update itself.
+- **Network.** A speech model from Hugging Face, only when the user chooses to download one. Playing on a Chromecast or a TV in the local network, off until the user switches on Play on a device in Settings, Playback. This copy does not update itself, and it does not look lyrics up: they come from the user's own files.
 - **Local connections.** vuna listens on 127.0.0.1 only, so that a second launch hands its files to the running app, and so that an AI assistant the user has set up can control playback (Model Context Protocol). That needs a secret key and can be turned off in Settings, AI assistants. There is no AI in vuna.
 - **Microphone.** Only for recording a voice in the video editor.
+- **Graphics.** vuna draws with OpenGL 2.0 or later. A virtual machine without a graphics driver cannot show its window.
 
 ## Screenshots
 

@@ -6,8 +6,11 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use vuna_core::Accent;
 
-/// Whether this build looks lyrics up on lrclib.net. The App Store's does not (see Cargo.toml).
-pub const ONLINE_LYRICS: bool = cfg!(feature = "online-lyrics");
+/// Whether this copy looks lyrics up on lrclib.net. The two stores' do not: they ask for the rights
+/// to what an app shows. The App Store has a build of its own (see Cargo.toml).
+pub fn offers_online_lyrics() -> bool {
+    cfg!(feature = "online-lyrics") && !crate::from_microsoft_store()
+}
 
 /// A sort remembered per folder, by folder path. Keyed by string (JSON keys must be; a path
 /// that isn't valid Unicode is stored lossily and simply never matches).
@@ -544,9 +547,9 @@ impl Prefs {
         MediaKinds::from_bits(self.media_filter).unwrap_or(MediaKinds::ALL_VISUAL)
     }
 
-    /// Whether lyrics are looked up on lrclib.net: the setting, in a build that does it at all.
+    /// Whether lyrics are looked up on lrclib.net: the setting, in a copy that does it at all.
     pub fn online_lyrics(&self) -> bool {
-        ONLINE_LYRICS && !self.online_lyrics_off
+        offers_online_lyrics() && !self.online_lyrics_off
     }
 
     /// Missing or unreadable settings fall back to the defaults (see `load_from`).
@@ -819,7 +822,7 @@ mod tests {
         let text = serde_json::to_string(&off).unwrap();
         assert!(parse(&text).online_lyrics_off);
         assert!(!off.online_lyrics());
-        assert_eq!(Prefs::default().online_lyrics(), ONLINE_LYRICS);
+        assert_eq!(Prefs::default().online_lyrics(), offers_online_lyrics());
     }
 
     #[test]

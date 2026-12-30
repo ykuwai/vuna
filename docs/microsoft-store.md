@@ -14,6 +14,10 @@ Run it by hand to get the package again.
 ## What is different in the Store's copy
 
 - **Updates** come from the Store. Velopack's updater is not in the package, so vuna checks nothing.
+- **Lyrics** are not looked up on LRCLIB, and Settings has no row for it. The Store asks for the
+  rights to everything an app shows (policy 11.2), and LRCLIB says nothing on the rights to its
+  lyrics. The package holds the same vuna.exe as the download from GitHub, so vuna looks at the
+  folder it runs from (`WindowsApps`). Lyrics in the user's files show as everywhere.
 - **The version** is vuna's with one added to the first number: 0.1.2 is 1.1.2.0. The Store refuses
   a version that starts with 0 and keeps the fourth number for itself.
 - **The command** `vuna` works in a terminal (an app execution alias), and the MCP setup in the
