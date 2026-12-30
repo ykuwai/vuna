@@ -101,6 +101,7 @@ vuna is a player, browser and editor for the user's own video, photo and music f
 - **Network.** A speech model from Hugging Face, only when the user chooses to download one. Playing on a Chromecast or a TV in the local network, off until the user switches on Play on a device in Settings, Playback. This copy does not update itself, and it does not look lyrics up: they come from the user's own files.
 - **Local connections.** vuna listens on 127.0.0.1 only, so that a second launch hands its files to the running app, and so that an AI assistant the user has set up can control playback (Model Context Protocol). That needs a secret key and can be turned off in Settings, AI assistants. There is no AI in vuna.
 - **Microphone.** Only for recording a voice in the video editor.
+- **Graphics.** vuna draws with OpenGL 2.0 or later. A virtual machine without a graphics driver cannot show its window.
 
 ## Screenshots
 
